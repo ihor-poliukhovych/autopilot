@@ -618,3 +618,24 @@ input.pool-switch:checked::after { left: 19px; background: var(--accent-text); }
   .te-head { height: var(--h-touch); }
 }
 @media (prefers-reduced-motion: reduce) { .te-chevron { transition: none; } }
+
+/* Task edit label chips (taskedit-labels.js). Colours come from tokens only. */
+.te-labels { display: flex; flex-direction: column; gap: var(--sp-8); }
+.te-chips, .te-suggest { display: flex; flex-wrap: wrap; gap: var(--sp-6); }
+.te-chip { display: inline-flex; align-items: center; gap: var(--sp-4); min-height: var(--h-chip); padding: 0 var(--sp-4) 0 var(--sp-10); border-radius: var(--radius-pill); background: var(--surface-2); border: 1px solid var(--border); color: var(--text); font-size: var(--fs-sm); }
+.te-chip-x { width: 20px; height: 20px; min-height: 0; padding: 0; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--muted); cursor: pointer; line-height: 1; }
+.te-chip-x:hover { background: var(--surface-3); color: var(--text); }
+.te-labels-empty { color: var(--muted); font-size: var(--fs-sm); }
+.te-label-row { display: flex; gap: var(--sp-6); }
+.te-label-input, .te-suggest-input { flex: 1; min-width: 0; height: var(--h-control); }
+.te-label-add { height: var(--h-control); flex: none; }
+.te-suggest-chip { display: inline-flex; align-items: center; gap: var(--sp-4); min-height: var(--h-chip); padding: 0 var(--sp-10); border-radius: var(--radius-pill); border: 1px dashed var(--border-strong); background: transparent; color: var(--muted); font-size: var(--fs-sm); cursor: pointer; }
+.te-suggest-chip:hover { background: var(--surface-2); color: var(--text); border-color: var(--accent); }
+.te-suggest-chip.editing { cursor: default; padding: 0 var(--sp-4) 0 var(--sp-10); }
+.te-suggest-chip.editing .te-suggest-input { width: 7em; flex: none; height: 24px; }
+.te-chip-x:focus-visible, .te-suggest-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (max-width: 640px) {
+  .te-chip, .te-suggest-chip { min-height: var(--h-touch); }
+  .te-chip-x { width: var(--h-touch); height: var(--h-touch); }
+  .te-label-input, .te-label-add, .te-suggest-chip.editing .te-suggest-input { height: var(--h-touch); }
+}
