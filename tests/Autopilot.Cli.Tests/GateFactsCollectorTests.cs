@@ -206,6 +206,56 @@ public sealed class GateFactsCollectorTests
     }
 
     [Fact]
+    public async Task Jest_json_report_found_through_the_collector_is_counted()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
+        {
+            ["reports/jest.json"] = "{\"numTotalTests\":7,\"numFailedTests\":1,\"numPendingTests\":2,\"numTodoTests\":1}",
+        });
+        var commit = await repo.Git.GetCommitAsync("main");
+        var config = new AutopilotConfig
+        {
+            Commands = new CommandsConfig { Build = "echo ok", Test = "echo ok" },
+            Gate = new GateConfig { TestReport = new TestReportConfig { Kind = TestReportKinds.JestJson, Path = "reports/*.json" } },
+        };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", commit, commit, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.TestCountsKnown, input.Tests.Log);
+        Assert.Equal(7, input.Tests.TestCountAfter);
+        Assert.Equal(7, input.Tests.TestCountBefore);
+        Assert.Contains("test report (jest-json)", input.Tests.Log);
+    }
+
+    [Fact]
+    public async Task Dotnet_test_with_a_report_path_reads_that_report_instead_of_the_harness_trx()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
+        {
+            ["result.trx"] = Trx(3, 0),
+            ["out/junit.xml"] = "<testsuite tests=\"2\"><testcase name=\"a\"/><testcase name=\"b\"/></testsuite>",
+        });
+        var commit = await repo.Git.GetCommitAsync("main");
+        var config = new AutopilotConfig
+        {
+            Commands = new CommandsConfig { Build = "echo ok", Test = "dotnet test" },
+            Gate = new GateConfig { TestReport = new TestReportConfig { Kind = TestReportKinds.Junit, Path = "out/*.xml" } },
+        };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", commit, commit, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.TestsSucceeded, input.Tests.Log);
+        Assert.True(input.Tests.TestCountsKnown, input.Tests.Log);
+        Assert.Equal(2, input.Tests.TestCountAfter);
+    }
+
+    [Fact]
     public async Task Failed_build_skips_tests()
     {
         using var repo = await TestRepo.CreateAsync();

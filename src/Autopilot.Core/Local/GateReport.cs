@@ -41,6 +41,9 @@ public sealed record GateReport(
 {
     public const string FileName = "gate.json";
 
+    /// <summary>Things a person should see that did not reject the change, such as "test count unknown".</summary>
+    public IReadOnlyList<GateFinding> Warnings { get; init; } = [];
+
     public static GateReport Create(GateInput input, GateDecision decision, AutopilotConfig config)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -80,7 +83,10 @@ public sealed record GateReport(
                 evidence?.SelfReview is not null,
                 evidence?.Review is null ? null : evidence.Review.Verdict == ReviewVerdict.Approve ? "approve" : "request-changes",
                 evidence?.Review?.Findings.Count ?? 0,
-                files.Where(f => f.Test && f.Kind != FileChangeKind.Deleted).Sum(f => f.Added)));
+                files.Where(f => f.Test && f.Kind != FileChangeKind.Deleted).Sum(f => f.Added)))
+        {
+            Warnings = decision.Warnings,
+        };
     }
 
     public string ToJson() => JsonSerializer.Serialize(this, ConfigLoader.JsonOptions);
@@ -109,6 +115,11 @@ public sealed record GateReport(
         text.AppendLine($"| Triage | {Evidence.Triage ?? "none"} |");
         text.AppendLine($"| Self-review | {(Evidence.SelfReviewPresent ? "present" : "missing")} |");
         text.AppendLine($"| Reviewer | {Evidence.ReviewVerdict ?? "no review"} |");
+        foreach (var warning in Warnings)
+        {
+            text.AppendLine($"| Warning | {warning.RuleId}: {warning.Message} |");
+        }
+
         text.AppendLine();
         if (Files.Count > 0)
         {
