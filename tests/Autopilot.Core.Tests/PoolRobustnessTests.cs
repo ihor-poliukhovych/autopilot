@@ -266,6 +266,49 @@ public sealed class PoolRobustnessTests : IDisposable
         Assert.Null(MasterGuard.SafetyNet("x", ["config/.env.production"], [PoolCategories.Paid]));
     }
 
+    // ---------- 362: the slot says what the running task does ----------
+
+    [Fact]
+    public async Task A_running_slot_carries_the_stage_and_attempt_and_keeps_the_total_start()
+    {
+        Add("1");
+        PoolSlot? seen = null;
+        var result = await RunAsync(id =>
+        {
+            seen = _state.Slots().Single();
+            return Task.FromResult(Result(id, ImplementOutcome.Published));
+        });
+
+        Assert.Single(result.Done);
+        Assert.NotNull(seen);
+        Assert.Equal("running", seen!.State);
+        Assert.Equal(PoolStages.Implementer, seen.Stage);
+        Assert.Equal(1, seen.Attempt);
+        Assert.NotNull(seen.StageSince);
+        Assert.Equal(_clock.GetUtcNow(), seen.Since);
+    }
+
+    [Fact]
+    public void Stage_columns_are_optional_old_callers_get_null_and_SetStage_keeps_Since()
+    {
+        var start = _clock.GetUtcNow();
+        _state.SetSlot("7", "running", "slot 1", start);
+        var old = Assert.Single(_state.Slots());
+        Assert.Null(old.Stage);
+        Assert.Null(old.Attempt);
+        Assert.Null(old.StageSince);
+
+        _state.SetStage("7", PoolStages.Reviewer(2), 1, start.AddMinutes(13));
+        var now = Assert.Single(_state.Slots());
+        Assert.Equal("reviewer round 2", now.Stage);
+        Assert.Equal(1, now.Attempt);
+        Assert.Equal(start.AddMinutes(13), now.StageSince);
+        Assert.Equal(start, now.Since);
+
+        _state.SetSlot("8", "running", null, start, "gate", 2, start.AddMinutes(1));
+        Assert.Equal("gate", _state.Slots().Single(s => s.WorkItemId == "8").Stage);
+    }
+
     // ---------- 232: paths come from triage, tasks with disjoint paths run together ----------
 
     [Fact]

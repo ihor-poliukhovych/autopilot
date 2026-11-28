@@ -710,7 +710,7 @@ public sealed class PoolRunner(
             var firstAttempt = true;
 
             // Triage comes first: implementing a task that has no triage only wastes an agent run.
-            if (master is not null && _options.Tasks is { } preparing && await PrepareAsync(master, config, preparing).ConfigureAwait(false) is { } unready)
+            if (master is not null && _options.Tasks is { } preparing && Stage(PoolStages.Triage) &&await PrepareAsync(master, config, preparing).ConfigureAwait(false) is { } unready)
             {
                 return unready;
             }
@@ -724,6 +724,7 @@ public sealed class PoolRunner(
 
                 firstAttempt = false;
                 ImplementResult result;
+                Stage(PoolStages.Implementer, attempts + 1);
                 try
                 {
                     result = await implement(id, ct).ConfigureAwait(false);
@@ -746,6 +747,7 @@ public sealed class PoolRunner(
                 {
                     case ImplementOutcome.Published:
                         _options.State?.ClearNotes(id);
+                        Stage(PoolStages.Merging, attempts + 1);
                         return await IntegrateAsync(result, ct).ConfigureAwait(false);
 
                     case ImplementOutcome.NotReady when master is not null && _options.Tasks is { } tasks:
@@ -828,6 +830,14 @@ public sealed class PoolRunner(
         finally
         {
             taskLock?.Dispose();
+        }
+
+        // Writes the stage of this task's slot; true so it can sit in a condition. A failing state write never stops the task.
+        bool Stage(string stage, int? attempt = null)
+        {
+            try { _options.State?.SetStage(id, stage, attempt, _options.Clock.GetUtcNow()); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { }
+            return true;
         }
 
         Processed Parked(ImplementResult result, string? category, string reason)

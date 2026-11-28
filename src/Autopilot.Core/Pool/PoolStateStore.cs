@@ -26,7 +26,18 @@ public sealed record PoolDecision(
 public sealed record ParkedTask(string WorkItemId, string? Category, string Reason, DateTimeOffset ParkedAt);
 
 /// <summary>A task the running pool works on ("running") or holds back ("waiting", with the reason).</summary>
-public sealed record PoolSlot(string WorkItemId, string State, string? Detail, DateTimeOffset Since);
+/// <summary>The stage words a running slot carries. A reviewer stage reads "reviewer round N".</summary>
+public static class PoolStages
+{
+    public const string Triage = "triage";
+    public const string Implementer = "implementer";
+    public const string Gate = "gate";
+    public const string Merging = "merging";
+
+    public static string Reviewer(int round) => $"reviewer round {round}";
+}
+
+public sealed record PoolSlot(string WorkItemId, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null);
 
 public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeOffset CreatedAt);
 
@@ -193,11 +204,20 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
     // ---------- slots ----------
 
-    public void SetSlot(string workItemId, string state, string? detail, DateTimeOffset at)
+    public void SetSlot(string workItemId, string state, string? detail, DateTimeOffset at, string? stage = null, int? attempt = null, DateTimeOffset? stageSince = null)
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, "INSERT OR REPLACE INTO pool_status (project_key, work_item_id, state, detail, since) VALUES ($k, $i, $s, $d, $t)",
-            ("$k", projectKey), ("$i", workItemId), ("$s", state), ("$d", detail), ("$t", Db.Stamp(at)));
+        Db.Execute(connection, "INSERT OR REPLACE INTO pool_status (project_key, work_item_id, state, detail, since, stage, attempt, stage_since) VALUES ($k, $i, $s, $d, $t, $g, $a, $u)",
+            ("$k", projectKey), ("$i", workItemId), ("$s", state), ("$d", detail), ("$t", Db.Stamp(at)),
+            ("$g", stage), ("$a", attempt), ("$u", stageSince is { } since ? Db.Stamp(since) : null));
+    }
+
+    /// <summary>Records the stage and attempt of a running slot; the slot's start (Since) stays the task's total start.</summary>
+    public void SetStage(string workItemId, string stage, int? attempt, DateTimeOffset at)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, "UPDATE pool_status SET stage = $g, attempt = $a, stage_since = $u WHERE project_key = $k AND work_item_id = $i AND state = 'running'",
+            ("$k", projectKey), ("$i", workItemId), ("$g", stage), ("$a", attempt), ("$u", Db.Stamp(at)));
     }
 
     public void ClearSlot(string workItemId)
@@ -215,8 +235,9 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public IReadOnlyList<PoolSlot> Slots()
     {
         using var connection = workspace.Open();
-        return Db.Query(connection, r => new PoolSlot(r.GetString(0), r.GetString(1), Db.StringOrNull(r, 2), Db.ParseStamp(r.GetString(3))),
-            "SELECT work_item_id, state, detail, since FROM pool_status WHERE project_key = $k ORDER BY since", ("$k", projectKey));
+        return Db.Query(connection, r => new PoolSlot(r.GetString(0), r.GetString(1), Db.StringOrNull(r, 2), Db.ParseStamp(r.GetString(3)),
+                Db.StringOrNull(r, 4), r.IsDBNull(5) ? null : r.GetInt32(5), Db.StringOrNull(r, 6) is { } s ? Db.ParseStamp(s) : null),
+            "SELECT work_item_id, state, detail, since, stage, attempt, stage_since FROM pool_status WHERE project_key = $k ORDER BY since", ("$k", projectKey));
     }
 
     // ---------- heartbeat ----------
