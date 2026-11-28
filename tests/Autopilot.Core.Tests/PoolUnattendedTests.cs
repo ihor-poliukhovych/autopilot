@@ -103,8 +103,16 @@ internal sealed class FakeTasks : IPoolTasks
         return Task.CompletedTask;
     }
 
-    public Task<PoolTriage> RetriageAsync(string id, CancellationToken ct)
+    /// <summary>Runs while a triage is in progress (before its result is stored): a test makes triages slow with it.</summary>
+    public Func<string, Task>? RetriageHook { get; set; }
+
+    public async Task<PoolTriage> RetriageAsync(string id, CancellationToken ct)
     {
+        if (RetriageHook is { } hook)
+        {
+            await hook(id);
+        }
+
         var triage = Retriage(id);
         lock (Triaged)
         {
@@ -124,7 +132,7 @@ internal sealed class FakeTasks : IPoolTasks
             }
         }
 
-        return Task.FromResult(triage);
+        return triage;
     }
 
     public Task PrepareRetryAsync(string id, CancellationToken ct)

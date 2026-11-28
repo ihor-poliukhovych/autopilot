@@ -302,6 +302,15 @@ public static class ConfigLoader
             problems.Add($"pool.concurrency is {pool.Concurrency}. Use a number from 1 to {PoolConfig.MaxConcurrency}.");
         }
 
+        if (pool.Triage is null)
+        {
+            problems.Add("pool.triage is missing. Remove it to use the defaults.");
+        }
+        else if (pool.Triage.Concurrency < 1)
+        {
+            problems.Add($"pool.triage.concurrency is {pool.Triage.Concurrency}. Use a number of 1 or more.");
+        }
+
         if (pool.Master is null)
         {
             problems.Add("pool.master is missing. Remove it to use the defaults.");
