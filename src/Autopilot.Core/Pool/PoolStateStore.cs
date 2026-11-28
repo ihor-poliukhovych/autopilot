@@ -19,7 +19,8 @@ public sealed record PoolDecision(
     string Reason,
     string? Category,
     DateTimeOffset CreatedAt,
-    DateTimeOffset? RevertedAt);
+    DateTimeOffset? RevertedAt,
+    bool SelfAnsweredForHuman = false);
 
 /// <summary>A task the pool left for a person.</summary>
 public sealed record ParkedTask(string WorkItemId, string? Category, string Reason, DateTimeOffset ParkedAt);
@@ -37,21 +38,22 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 {
     // ---------- decisions ----------
 
-    public PoolDecision AddDecision(string workItemId, string kind, string question, string answer, string reason, string? category, DateTimeOffset at)
+    public PoolDecision AddDecision(string workItemId, string kind, string question, string answer, string reason, string? category, DateTimeOffset at, bool selfAnsweredForHuman = false)
     {
         using var connection = workspace.Open();
         Db.Execute(connection,
-            "INSERT INTO pool_decisions (project_key, work_item_id, kind, question, answer, reason, category, created_at) VALUES ($k, $i, $kind, $q, $a, $r, $c, $t)",
-            ("$k", projectKey), ("$i", workItemId), ("$kind", kind), ("$q", question), ("$a", answer), ("$r", reason), ("$c", category), ("$t", Db.Stamp(at)));
+            "INSERT INTO pool_decisions (project_key, work_item_id, kind, question, answer, reason, category, created_at, self_answered_for_human) VALUES ($k, $i, $kind, $q, $a, $r, $c, $t, $s)",
+            ("$k", projectKey), ("$i", workItemId), ("$kind", kind), ("$q", question), ("$a", answer), ("$r", reason), ("$c", category), ("$t", Db.Stamp(at)),
+            ("$s", selfAnsweredForHuman ? 1 : null));
         using var id = Db.Command(connection, "SELECT last_insert_rowid()");
-        return new PoolDecision(Convert.ToInt64(id.ExecuteScalar()), workItemId, kind, question, answer, reason, category, at, null);
+        return new PoolDecision(Convert.ToInt64(id.ExecuteScalar()), workItemId, kind, question, answer, reason, category, at, null, selfAnsweredForHuman);
     }
 
     public IReadOnlyList<PoolDecision> Decisions(int? limit = null)
     {
         using var connection = workspace.Open();
         return Db.Query(connection, ReadDecision,
-            "SELECT id, work_item_id, kind, question, answer, reason, category, created_at, reverted_at FROM pool_decisions WHERE project_key = $k ORDER BY id DESC" + (limit is { } n ? $" LIMIT {n}" : string.Empty),
+            "SELECT id, work_item_id, kind, question, answer, reason, category, created_at, reverted_at, self_answered_for_human FROM pool_decisions WHERE project_key = $k ORDER BY id DESC" + (limit is { } n ? $" LIMIT {n}" : string.Empty),
             ("$k", projectKey));
     }
 
@@ -59,7 +61,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     {
         using var connection = workspace.Open();
         return Db.Query(connection, ReadDecision,
-            "SELECT id, work_item_id, kind, question, answer, reason, category, created_at, reverted_at FROM pool_decisions WHERE project_key = $k AND id = $id",
+            "SELECT id, work_item_id, kind, question, answer, reason, category, created_at, reverted_at, self_answered_for_human FROM pool_decisions WHERE project_key = $k AND id = $id",
             ("$k", projectKey), ("$id", id)).FirstOrDefault();
     }
 
@@ -80,7 +82,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     }
 
     private static PoolDecision ReadDecision(SqliteDataReader r) =>
-        new(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), Db.StringOrNull(r, 6), Db.ParseStamp(r.GetString(7)), Db.ParseStampOrNull(r, 8));
+        new(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), Db.StringOrNull(r, 6), Db.ParseStamp(r.GetString(7)), Db.ParseStampOrNull(r, 8), !r.IsDBNull(9) && r.GetInt64(9) != 0);
 
     // ---------- pool-level overrides of the project's settings ----------
 
@@ -89,8 +91,9 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     {
         using var connection = workspace.Open();
         return Db.Query(connection,
-            r => new PoolOverride(Bool(r, 0), Int(r, 1), Bool(r, 2), Int(r, 3), Bool(r, 4)),
-            "SELECT unattended, concurrency, master_enabled, budget_stop_percent, integration_enabled FROM pool_overrides WHERE project_key = $k",
+            r => new PoolOverride(Bool(r, 0), Int(r, 1), Bool(r, 2), Int(r, 3), Bool(r, 4), Bool(r, 5),
+                r.IsDBNull(6) ? null : r.GetString(6).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)),
+            "SELECT unattended, concurrency, master_enabled, budget_stop_percent, integration_enabled, answer_human_questions, stay_human FROM pool_overrides WHERE project_key = $k",
             ("$k", projectKey)).FirstOrDefault();
     }
 
@@ -106,9 +109,10 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
         using var connection = workspace.Open();
         Db.Execute(connection,
-            "INSERT INTO pool_overrides (project_key, unattended, concurrency, master_enabled, budget_stop_percent, integration_enabled) VALUES ($k, $u, $c, $m, $b, $i) "
-            + "ON CONFLICT(project_key) DO UPDATE SET unattended = $u, concurrency = $c, master_enabled = $m, budget_stop_percent = $b, integration_enabled = $i",
-            ("$k", projectKey), ("$u", value.Unattended), ("$c", value.Concurrency), ("$m", value.MasterEnabled), ("$b", value.BudgetStopPercent), ("$i", value.IntegrationEnabled));
+            "INSERT INTO pool_overrides (project_key, unattended, concurrency, master_enabled, budget_stop_percent, integration_enabled, answer_human_questions, stay_human) VALUES ($k, $u, $c, $m, $b, $i, $a, $s) "
+            + "ON CONFLICT(project_key) DO UPDATE SET unattended = $u, concurrency = $c, master_enabled = $m, budget_stop_percent = $b, integration_enabled = $i, answer_human_questions = $a, stay_human = $s",
+            ("$k", projectKey), ("$u", value.Unattended), ("$c", value.Concurrency), ("$m", value.MasterEnabled), ("$b", value.BudgetStopPercent), ("$i", value.IntegrationEnabled),
+            ("$a", value.AnswerHumanQuestions), ("$s", value.StayHuman is null ? null : string.Join(',', value.StayHuman)));
     }
 
     public void ClearOverride()

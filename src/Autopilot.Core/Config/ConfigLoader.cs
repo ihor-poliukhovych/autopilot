@@ -302,6 +302,14 @@ public static class ConfigLoader
             problems.Add("pool.master.maxDecisionsPerRun cannot be negative.");
         }
 
+        foreach (var category in pool.Master?.StayHuman ?? [])
+        {
+            if (!PoolCategories.All.Contains(category, StringComparer.Ordinal))
+            {
+                problems.Add($"pool.master.stayHuman entry \"{category}\" is unknown. Use any of: {string.Join(", ", PoolCategories.All)}.");
+            }
+        }
+
         if (pool.OnFailure is null)
         {
             problems.Add("pool.onFailure is missing. Remove it to use the defaults.");
