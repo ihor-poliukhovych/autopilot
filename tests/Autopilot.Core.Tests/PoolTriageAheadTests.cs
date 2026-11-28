@@ -82,7 +82,7 @@ public sealed class PoolTriageAheadTests : IDisposable
             {
             }
 
-            await Task.Delay(150);
+            await Task.Delay(600);
             Interlocked.Decrement(ref active);
         };
 
