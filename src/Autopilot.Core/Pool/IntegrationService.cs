@@ -125,7 +125,7 @@ public sealed class IntegrationService(
         try
         {
             var before = (await GitClient.RunAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).StandardOutput.Trim();
-            var head = await git.MergeNoFastForwardAsync(worktree, taskBranch, $"Merge task {workItemId} ({taskBranch})", ct).ConfigureAwait(false);
+            var head = await git.MergeNoFastForwardAsync(worktree, taskBranch, $"chore: merge task {workItemId}", ct).ConfigureAwait(false);
             if (head is null)
             {
                 return new IntegrationResult(false, $"Task {workItemId} conflicts with what is already in {branch}. A person has to resolve it.");
@@ -182,7 +182,9 @@ public sealed class IntegrationService(
     public (string Title, string Body) FinalPrText()
     {
         var info = Info();
-        var title = $"Pool work: {info.Merges.Count} task(s) from {info.Branch}";
+        var title = info.Merges.Count == 1
+            ? $"feat(pool): merge task {info.Merges[0].WorkItemId} from {info.Branch}"
+            : $"feat(pool): merge {info.Merges.Count} tasks from {info.Branch}";
         var body = new StringBuilder()
             .AppendLine("## What and why")
             .AppendLine()
