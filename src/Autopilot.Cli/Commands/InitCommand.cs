@@ -285,7 +285,7 @@ public static class InitCommand
           `DOTNET_*`, `NUGET_*`, `MSBUILD*`, ...). `ANTHROPIC_*` and `AUTOPILOT_*` are never passed.
         - `commands.test`: when it starts with `dotnet test`, the gate adds a TRX logger and counts tests
           from the TRX files. With any other test command the gate reads a JUnit XML or Jest/Vitest JSON report
-          from the checkout (`gate.testReport`: `kind` auto, trx, junit or jest-json, and a `path` pattern).
+          from the checkout (`gate.testReport`: `kind` auto, trx, junit, jest-json or vitest-json, and a `path` pattern).
           When no report is found the test count is unknown: the gate records a warning and still applies the other rules.
         - `gate.maxFilesChanged`: most files one change may touch.
         - `gate.maxSourceLinesChanged`: most added plus removed lines outside test files.

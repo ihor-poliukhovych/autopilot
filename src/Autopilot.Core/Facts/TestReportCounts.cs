@@ -68,7 +68,7 @@ public static class TestReportCounts
         var extension = Path.GetExtension(path);
         if (extension.Equals(".json", StringComparison.OrdinalIgnoreCase))
         {
-            if (kind is not (TestReportKinds.Auto or TestReportKinds.JestJson))
+            if (kind is not (TestReportKinds.Auto or TestReportKinds.JestJson or TestReportKinds.VitestJson))
             {
                 return null;
             }
@@ -76,7 +76,7 @@ public static class TestReportCounts
             return ReadJestJson(path, name, tolerant: kind == TestReportKinds.Auto && !explicitPath);
         }
 
-        if (kind == TestReportKinds.JestJson)
+        if (kind is TestReportKinds.JestJson or TestReportKinds.VitestJson)
         {
             return null;
         }

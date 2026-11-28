@@ -190,7 +190,9 @@ public static class TestReportKinds
     public const string Junit = "junit";
     public const string JestJson = "jest-json";
 
-    public static IReadOnlyList<string> All { get; } = [Auto, Trx, Junit, JestJson];
+    public const string VitestJson = "vitest-json";
+
+    public static IReadOnlyList<string> All { get; } = [Auto, Trx, Junit, JestJson, VitestJson];
 }
 
 public static class GateScopes

@@ -71,6 +71,18 @@ public sealed class TestReportCountsTests : IDisposable
     }
 
     [Fact]
+    public void Vitest_json_is_read_and_accepted_by_config_validation()
+    {
+        Assert.DoesNotContain(ConfigLoader.Validate(new AutopilotConfig { Gate = new GateConfig { TestReport = new TestReportConfig { Kind = "vitest-json" } } }),
+            p => p.Contains("gate.testReport", StringComparison.Ordinal));
+        Write("reports/vitest.json", Jest);
+
+        var counts = Read(new TestReportConfig { Kind = "vitest-json", Path = "reports/vitest.json" });
+
+        Assert.Equal(new TrxCounts(1, 7, 2, 2), counts);
+    }
+
+    [Fact]
     public void Trx_is_read_through_the_reader()
     {
         Write("TestResults/run.trx", Trx);

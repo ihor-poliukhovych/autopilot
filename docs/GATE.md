@@ -49,7 +49,7 @@ reviews and merges.
 All rules run every time, so a rejection lists everything that is wrong at once.
 
 Test counts come from TRX (`dotnet test`), JUnit XML, or a Jest/Vitest JSON report, set by `gate.testReport`
-(`kind`: `auto`, `trx`, `junit`, `jest-json`; `path`: a glob pattern relative to the checkout; default is auto-detect).
+(`kind`: `auto`, `trx`, `junit`, `jest-json`, `vitest-json`; `path`: a glob pattern relative to the checkout; default is auto-detect).
 When no supported report is found the count is unknown: the gate records the warning "test count unknown" (shown in
 `gate.json`, the gate facts table and `gate-log.txt`) and still applies the other rules (tests changed, build, tests passed).
 
