@@ -153,8 +153,7 @@ function detailPanel(key, item, c, tabState, repaint) {
     onclick: () => { tabState.tab = id; repaint(); } }, label);
   const stages = c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, state: d.state, subSteps: [] }));
   return h('section', { class: 'card pdetail', 'aria-label': `Task ${item.id}` },
-    h('div', { class: 'pdetail-id' }, `#${item.id}`),
-    h('h2', { class: 'pdetail-title' }, item.title),
+    h('div', { class: 'pdetail-head' }, h('span', { class: 'pdetail-id' }, `#${item.id}`), h('h2', { class: 'pdetail-title', title: item.title }, item.title)),
     joined.length ? h('div', { class: 'pdetail-meta mono small muted' }, joined) : null,
     h('div', { class: 'tabs', role: 'tablist' }, tab('progress', 'Progress'), tab('diff', 'System diff')),
     tabState.tab === 'diff'
@@ -192,7 +191,7 @@ export async function render({ view, key, rest, go }) {
       return;
     }
 
-    const list = h('div', { class: 'stack', 'data-part': 'pipeline-list' });
+    const list = h('div', { class: 'plist', 'data-part': 'pipeline-list' });
     const detail = h('div', { class: 'stack', 'data-part': 'pipeline-detail' });
     const paintDetail = () => {
       clear(detail);
