@@ -138,6 +138,8 @@ internal static class PoolUnattendedCommands
                 FinalPrUrl = () => integration.Info().FinalPrUrl,
             });
 
+        pipeline.StageReporter = runner.ReportStage;
+
         if (branch is not null)
         {
             await context.Out.WriteLineAsync($"Integration branch: {branch} (task branches start from it; nothing is merged into {integration.BaseBranch}).").ConfigureAwait(false);

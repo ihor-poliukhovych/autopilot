@@ -25,7 +25,6 @@ public sealed record PoolDecision(
 /// <summary>A task the pool left for a person.</summary>
 public sealed record ParkedTask(string WorkItemId, string? Category, string Reason, DateTimeOffset ParkedAt);
 
-/// <summary>A task the running pool works on ("running") or holds back ("waiting", with the reason).</summary>
 /// <summary>The stage words a running slot carries. A reviewer stage reads "reviewer round N".</summary>
 public static class PoolStages
 {
@@ -37,6 +36,7 @@ public static class PoolStages
     public static string Reviewer(int round) => $"reviewer round {round}";
 }
 
+/// <summary>A task the running pool works on ("running") or holds back ("waiting", with the reason).</summary>
 public sealed record PoolSlot(string WorkItemId, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null);
 
 public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeOffset CreatedAt);

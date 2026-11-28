@@ -118,6 +118,25 @@ public sealed class PoolRunner(
 
     private readonly PoolRunOptions _options = options ?? new PoolRunOptions();
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _attempts = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Writes the stage of a running task's slot (see <see cref="PoolStages"/>) with the task's current attempt.
+    /// The implement step calls it for the reviewer rounds and the gate; the runner itself writes triage,
+    /// implementer and merging. A failing state write never stops the task.
+    /// </summary>
+    public void ReportStage(string workItemId, string stage)
+    {
+        try
+        {
+            int? attempt = _attempts.TryGetValue(workItemId, out var number) ? number : null;
+            _options.State?.SetStage(workItemId, stage, attempt, _options.Clock.GetUtcNow());
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+        }
+    }
+
     private sealed record Processed(string Bucket, ImplementResult? Result, string? StopBecause, bool Keep, string? Message = null);
 
     private const string BucketDone = "done";
@@ -710,9 +729,13 @@ public sealed class PoolRunner(
             var firstAttempt = true;
 
             // Triage comes first: implementing a task that has no triage only wastes an agent run.
-            if (master is not null && _options.Tasks is { } preparing && Stage(PoolStages.Triage) &&await PrepareAsync(master, config, preparing).ConfigureAwait(false) is { } unready)
+            if (master is not null && _options.Tasks is { } preparing)
             {
-                return unready;
+                Stage(PoolStages.Triage);
+                if (await PrepareAsync(master, config, preparing).ConfigureAwait(false) is { } unready)
+                {
+                    return unready;
+                }
             }
 
             while (true)
@@ -832,12 +855,15 @@ public sealed class PoolRunner(
             taskLock?.Dispose();
         }
 
-        // Writes the stage of this task's slot; true so it can sit in a condition. A failing state write never stops the task.
-        bool Stage(string stage, int? attempt = null)
+        // Writes the stage of this task's slot. A failing state write never stops the task.
+        void Stage(string stage, int? attempt = null)
         {
-            try { _options.State?.SetStage(id, stage, attempt, _options.Clock.GetUtcNow()); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { }
-            return true;
+            if (attempt is { } number)
+            {
+                _attempts[id] = number;
+            }
+
+            ReportStage(id, stage);
         }
 
         Processed Parked(ImplementResult result, string? category, string reason)

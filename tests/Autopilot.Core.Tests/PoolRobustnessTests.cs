@@ -309,6 +309,100 @@ public sealed class PoolRobustnessTests : IDisposable
         Assert.Equal("gate", _state.Slots().Single(s => s.WorkItemId == "8").Stage);
     }
 
+    [Fact]
+    public async Task The_runner_writes_all_five_stages_in_order_with_the_attempt()
+    {
+        Add("1");
+        PoolRunner? runner = null;
+        var seen = new List<(string? Stage, int? Attempt)>();
+        void Note() { var s = _state.Slots().Single(); seen.Add((s.Stage, s.Attempt)); }
+
+        runner = Runner(async id =>
+        {
+            Note();
+            runner!.ReportStage(id, PoolStages.Reviewer(1));
+            Note();
+            runner.ReportStage(id, PoolStages.Gate);
+            Note();
+            // The merging stage is written by the runner after implement returns; the fake integration reads it.
+            return Result(id, ImplementOutcome.Published);
+        });
+        _tasks.Integrate = _ => { Note(); return null; };
+
+        var result = await runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        Assert.Single(result.Done);
+        Assert.Equal(
+            [(PoolStages.Implementer, (int?)1), ("reviewer round 1", 1), (PoolStages.Gate, 1), (PoolStages.Merging, 1)],
+            seen.ToArray());
+        Assert.Empty(_state.Slots());
+    }
+
+    [Fact]
+    public async Task The_triage_stage_is_written_before_the_task_is_prepared()
+    {
+        Add("1");
+        string? during = null;
+        _tasks.Untriaged.Add("1");
+        _tasks.Retriage = _ =>
+        {
+            during ??= _state.Slots().SingleOrDefault()?.Stage;
+            return new PoolTriage(PoolTriageState.AgentReady, "Clear.");
+        };
+
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal(PoolStages.Triage, during);
+    }
+
+    [Fact]
+    public void LatestVersion_is_16_and_an_old_database_opens_with_the_new_stage_columns()
+    {
+        // The work item named migration 012, but 012 already exists; the stage columns are migration 016.
+        Assert.Equal(16, Ws.LatestVersion);
+
+        var path = Path.Combine(_temp, "old");
+        var old = new Ws(path);
+        using (var connection = old.Open())
+        {
+            Run(connection, "INSERT INTO pool_status (project_key, work_item_id, state, detail, since) VALUES ('demo', '9', 'running', 'slot 1', '2026-11-28T01:00:00.0000000+00:00')");
+            Run(connection, "ALTER TABLE pool_status DROP COLUMN stage; ALTER TABLE pool_status DROP COLUMN attempt; ALTER TABLE pool_status DROP COLUMN stage_since; DELETE FROM schema_version WHERE version = 16;");
+        }
+
+        SqliteConnection.ClearAllPools();
+        var reopened = new Ws(path);
+        using (var connection = reopened.Open())
+        {
+            using var columns = connection.CreateCommand();
+            columns.CommandText = "SELECT name FROM pragma_table_info('pool_status')";
+            var names = new List<string>();
+            using (var reader = columns.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    names.Add(reader.GetString(0));
+                }
+            }
+
+            Assert.Contains("stage", names);
+            Assert.Contains("attempt", names);
+            Assert.Contains("stage_since", names);
+        }
+
+        var slot = Assert.Single(new PoolStateStore(reopened, "demo").Slots());
+        Assert.Equal("9", slot.WorkItemId);
+        Assert.Null(slot.Stage);
+        Assert.Null(slot.Attempt);
+        Assert.Null(slot.StageSince);
+    }
+
+    private static void Run(SqliteConnection connection, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
     // ---------- 232: paths come from triage, tasks with disjoint paths run together ----------
 
     [Fact]
