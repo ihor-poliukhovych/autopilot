@@ -208,6 +208,15 @@ public static class ConfigLoader
             {
                 problems.Add($"gate.scope is \"{config.Gate.Scope}\". Use one of: {string.Join(", ", GateScopes.All)}.");
             }
+
+            if (config.Gate.TestReport is null)
+            {
+                problems.Add("gate.testReport is missing. Remove the key to auto-detect the report format.");
+            }
+            else if (!TestReportKinds.All.Contains(config.Gate.TestReport.Kind ?? string.Empty, StringComparer.Ordinal))
+            {
+                problems.Add($"gate.testReport.kind is \"{config.Gate.TestReport.Kind}\". Use one of: {string.Join(", ", TestReportKinds.All)}.");
+            }
         }
 
         if (config.Roles is null)
