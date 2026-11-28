@@ -1,6 +1,7 @@
 import { get, post, put } from './api.js';
 import { h, clear, toast, badge, ago, field, emptyState, busy, ask } from './dom.js';
 
+const TRACKER_NOTE = /live in its tracker/i;
 const base = key => `/projects/${encodeURIComponent(key)}`;
 
 /**
@@ -249,7 +250,16 @@ async function renderDetail(ctx, id, changed) {
   async function load() {
     let detail;
     try { detail = await get(`${base(key)}/tasks/${number}`); }
-    catch (e) { clear(holder); holder.append(h('div', { class: 'banner bad' }, e.message)); return; }
+    catch (e) {
+      clear(holder);
+      if (TRACKER_NOTE.test(e.message)) {
+        // Tracker task: the workspace has no copy of it. This is information, not an error.
+        holder.append(h('div', { class: 'card stack', 'data-part': 'tracker-empty' },
+          h('p', { class: 'task-note muted', role: 'note' }, e.message),
+          emptyState(`Task #${number} lives in the tracker, so its text and history are not shown here. Open it in the tracker to read or edit it, or triage it or add it to the pool from the task list.`, null, 'No detail here')));
+      } else holder.append(h('div', { class: 'banner bad' }, e.message));
+      return;
+    }
     const t = detail.task;
     const title = h('input', { type: 'text', value: t.title, maxlength: 300 });
     const body = h('textarea', { rows: 8 }); body.value = t.body;
