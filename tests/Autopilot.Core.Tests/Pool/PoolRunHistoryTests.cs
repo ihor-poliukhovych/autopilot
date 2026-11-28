@@ -125,6 +125,26 @@ public sealed class PoolRunHistoryTests : IDisposable
     }
 
     [Fact]
+    public async Task A_run_stopped_by_the_budget_while_an_unrelated_pause_is_active_ends_Stopped()
+    {
+        var clock = new FakeClock(T0);
+        var state = new PoolStateStore(_workspace, "demo");
+        var used = false;
+        var runner = Runner(Pool("1", "2"), clock, Options(clock, state: state, usage: () => used ? 99 : 1), id =>
+        {
+            used = true;
+            state.Pause("some infrastructure trouble", T0.AddHours(1), T0);
+            return new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id);
+        });
+
+        var result = await runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        Assert.NotNull(result.StoppedBecause);
+        Assert.NotNull(state.CurrentPause());
+        Assert.Equal(PoolRunEnd.Stopped, Assert.Single(_history.List("demo")).EndState);
+    }
+
+    [Fact]
     public async Task A_run_that_dies_on_an_unexpected_error_ends_Failed()
     {
         var clock = new FakeClock(T0);

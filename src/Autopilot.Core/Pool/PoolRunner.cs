@@ -167,6 +167,7 @@ public sealed class PoolRunner(
         var decisionsMade = 0;
         string? stopped = null;
         var crashed = false;
+        var stoppedByPause = false;
         var runStartedAt = clock.GetUtcNow();
         var budgetLock = new object();
         var cleanedUp = new List<string>();
@@ -185,6 +186,7 @@ public sealed class PoolRunner(
             if (PoolStateStore.IsPersonPause(pause))
             {
                 stopped = PersonPauseStop;
+                stoppedByPause = true;
             }
             else if (pause.Reason.StartsWith(BudgetPausePrefix, StringComparison.Ordinal))
             {
@@ -195,6 +197,7 @@ public sealed class PoolRunner(
             else if (pause.RetryAt is { } retry && retry > clock.GetUtcNow())
             {
                 stopped = $"The pool is paused until {retry.ToLocalTime():yyyy-MM-dd HH:mm}: {pause.Reason}";
+                stoppedByPause = true;
             }
             else
             {
@@ -324,6 +327,7 @@ public sealed class PoolRunner(
                     if (state?.CurrentPause() is { } personPause && PoolStateStore.IsPersonPause(personPause))
                     {
                         stopped = PersonPauseStop;
+                        stoppedByPause = true;
                         break;
                     }
 
@@ -489,7 +493,7 @@ public sealed class PoolRunner(
         {
             var end = crashed ? PoolRunEnd.Failed
                 : stopped is null ? PoolRunEnd.Done
-                : state?.CurrentPause() is not null ? PoolRunEnd.Paused
+                : stoppedByPause ? PoolRunEnd.Paused
                 : PoolRunEnd.Stopped;
             history.Add(new PoolRunHistoryRecord(
                 runId, projectKey, runStartedAt, finishedAt, end,

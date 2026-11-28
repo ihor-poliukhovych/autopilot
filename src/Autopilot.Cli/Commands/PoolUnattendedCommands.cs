@@ -134,6 +134,8 @@ internal static class PoolUnattendedCommands
                 Until = stopAt,
                 Events = new PoolRunEventStore(workspace),
                 History = new PoolRunHistoryStore(workspace),
+                IntegrationBranch = () => branch,
+                FinalPrUrl = () => integration.Info().FinalPrUrl,
             });
 
         if (branch is not null)
