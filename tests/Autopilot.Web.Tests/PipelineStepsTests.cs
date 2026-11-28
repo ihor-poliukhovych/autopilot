@@ -299,6 +299,34 @@ public sealed class PipelineStepsTests
     }
 
     [Fact]
+    public void Compact_pipeline_css_carries_the_mockup_sizes()
+    {
+        var dir = AppContext.BaseDirectory;
+        while (dir is not null && !File.Exists(Path.Combine(dir, "src", "Autopilot.Web", "wwwroot", "app.css")))
+            dir = Path.GetDirectoryName(dir);
+        Assert.NotNull(dir);
+        var css = File.ReadAllText(Path.Combine(dir!, "src", "Autopilot.Web", "wwwroot", "app.css"));
+        foreach (var rule in new[]
+        {
+            ".pipeline-filters .pf { height: 28px;",
+            "grid-template-columns: 340px minmax(0, 1fr)",
+            ".pipeline-page .plist > .pcard + .pcard { border-top: 1px solid",
+            "padding: 6px 10px; box-sizing: border-box; min-height: 77px;",
+            ".pcard-title { margin: 2px 0 4px; font-size: 13px;",
+            ".pcard .dot { width: 9px; height: 9px; }",
+            ".pcard-strip .btn.sm { min-height: 24px; height: 24px;",
+            ".pdetail.card { padding: 12px 14px; }",
+            ".pdetail-id { font-size: 18px;",
+            ".pdetail-title { margin: 0; font-size: 14.5px;",
+            ".pdetail-meta { margin: 2px 0 8px; font-size: 11px; }",
+            ".stepper .node { width: 14px; height: 14px;",
+            ".pdetail table tr { height: 22px; }",
+            ".pdetail-log { margin-top: 8px; font-size: 11px; }",
+        })
+            Assert.Contains(rule, css);
+    }
+
+    [Fact]
     public void Detail_note_falls_back_to_the_run_message()
     {
         var run = new RunRecord(1, "p", "7", null, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "failed", null, false, false, null, null, null, "build broke");
