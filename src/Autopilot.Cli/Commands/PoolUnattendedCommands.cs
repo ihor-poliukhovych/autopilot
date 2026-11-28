@@ -133,6 +133,7 @@ internal static class PoolUnattendedCommands
                 Clock = clock,
                 Until = stopAt,
                 Events = new PoolRunEventStore(workspace),
+                History = new PoolRunHistoryStore(workspace),
             });
 
         if (branch is not null)

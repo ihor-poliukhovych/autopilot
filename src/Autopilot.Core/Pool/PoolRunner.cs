@@ -81,6 +81,15 @@ public sealed class PoolRunOptions
 
     /// <summary>Where the run's events are appended (one run id per <c>RunAsync</c> call). Null records nothing.</summary>
     public PoolRunEventStore? Events { get; init; }
+
+    /// <summary>Where the record of the finished run is written. Null keeps no history.</summary>
+    public PoolRunHistoryStore? History { get; init; }
+
+    /// <summary>The integration branch of the run, read when it finishes. Null or a null result means none.</summary>
+    public Func<string?>? IntegrationBranch { get; init; }
+
+    /// <summary>The link of the final pull request, read when the run finishes. Null or a null result means none.</summary>
+    public Func<string?>? FinalPrUrl { get; init; }
 }
 
 /// <summary>
@@ -157,6 +166,8 @@ public sealed class PoolRunner(
         var agentRuns = 0;
         var decisionsMade = 0;
         string? stopped = null;
+        var crashed = false;
+        var runStartedAt = clock.GetUtcNow();
         var budgetLock = new object();
         var cleanedUp = new List<string>();
         var pid = (_options.CurrentPid ?? (() => Environment.ProcessId))();
@@ -446,6 +457,7 @@ public sealed class PoolRunner(
         {
             // Whatever went wrong, the report is still written and the exit code follows the result.
             stopped ??= $"The pool stopped on an unexpected error: {ex.GetType().Name}: {ex.Message}";
+            crashed = true;
         }
 
         ct.ThrowIfCancellationRequested();
@@ -470,7 +482,22 @@ public sealed class PoolRunner(
             CleanedUp = cleanedUp,
         };
         Directory.CreateDirectory(reportFolder);
-        await File.WriteAllTextAsync(result.ReportPath!, Report(result, clock.GetUtcNow()), ct).ConfigureAwait(false);
+        var finishedAt = clock.GetUtcNow();
+        var report = Report(result, finishedAt);
+        await File.WriteAllTextAsync(result.ReportPath!, report, ct).ConfigureAwait(false);
+        if (_options.History is { } history)
+        {
+            var end = crashed ? PoolRunEnd.Failed
+                : stopped is null ? PoolRunEnd.Done
+                : state?.CurrentPause() is not null ? PoolRunEnd.Paused
+                : PoolRunEnd.Stopped;
+            history.Add(new PoolRunHistoryRecord(
+                runId, projectKey, runStartedAt, finishedAt, end,
+                _options.IntegrationBranch?.Invoke(), _options.FinalPrUrl?.Invoke(),
+                done.Count, rejected.Count, parked.Count, needsHuman.Count, agentRuns,
+                _options.UsagePercent?.Invoke(), report));
+        }
+
         return result;
 
         async Task<PoolTaskInfo> InfoAsync(string id)
