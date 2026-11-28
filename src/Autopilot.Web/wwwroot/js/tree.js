@@ -56,6 +56,14 @@ export function expandedStore(storageKey, storage = globalThis.localStorage) {
   };
 }
 
+/** A node may move to a group unless that is itself or one of its own descendants (null = top level is always fine). */
+export function canMoveTo(nodes, id, parentId) {
+  if (parentId === null || parentId === undefined) return true;
+  const node = findNode(nodes, id);
+  if (!node) return true;
+  return String(node.id) !== String(parentId) && !inside(node).has(String(parentId));
+}
+
 export function findNode(nodes, id) {
   for (const n of nodes) {
     if (String(n.id) === String(id)) return n;
@@ -140,7 +148,7 @@ export function renderTree(box, opts) {
         ...common, class: 'tree-row tree-group', 'aria-expanded': String(open),
         ondragover: ev => { ev.preventDefault(); ev.stopPropagation(); ev.currentTarget.classList.add('drop-target'); },
         ondragleave: ev => ev.currentTarget.classList.remove('drop-target'),
-        ondrop: ev => { ev.preventDefault(); ev.stopPropagation(); ev.currentTarget.classList.remove('drop-target'); const id = ev.dataTransfer.getData('text/plain'); if (id && String(id) !== String(node.id)) onMove(id, node.id); },
+        ondrop: ev => { ev.preventDefault(); ev.stopPropagation(); ev.currentTarget.classList.remove('drop-target'); const id = ev.dataTransfer.getData('text/plain'); if (id && canMoveTo(nodes, id, node.id)) onMove(id, node.id); },
       },
       handle,
       h('button', { type: 'button', class: 'tree-chevron', tabindex: '-1', 'aria-expanded': String(open), 'aria-label': `${open ? 'Collapse' : 'Expand'} #${node.id}`,
