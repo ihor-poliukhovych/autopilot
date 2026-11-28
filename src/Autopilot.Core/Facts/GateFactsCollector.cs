@@ -226,6 +226,10 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
                 {
                     plan = TestPlan.FullByFallback("the test command is not dotnet test");
                 }
+                else if (plan is { IsAffected: true } && !UsesHarnessTrx())
+                {
+                    plan = TestPlan.FullByFallback("gate.testReport is set, so the configured report is read from a full run");
+                }
 
                 if (plan is not null)
                 {
@@ -234,8 +238,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 
                 if (plan is { IsAffected: true })
                 {
-                    // Only reached for dotnet test (checked above), whose TRX files the harness counts:
-                    // gate.testReport (kind or path) is intentionally ignored on this path.
+                    // Only reached for dotnet test with the default report setting (checked above): the harness' TRX files are counted.
                     return await RunAffectedAsync(path, label, plan, results, build, log, ct).ConfigureAwait(false);
                 }
 
@@ -347,10 +350,16 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         IReadOnlyDictionary<string, (long Length, long Ticks)> before, StringBuilder log)
     {
         var report = config.Gate.TestReport ?? new TestReportConfig();
-        var harnessTrx = IsDotnetTest(config.Commands.Test)
+        return UsesHarnessTrx() ? ReadCounts(results, started, log) : ReadReportCounts(checkout, report, before, log);
+    }
+
+    /// <summary>True for <c>dotnet test</c> with the default report setting: the harness' own TRX folder is counted.</summary>
+    private bool UsesHarnessTrx()
+    {
+        var report = config.Gate.TestReport ?? new TestReportConfig();
+        return IsDotnetTest(config.Commands.Test)
             && string.IsNullOrWhiteSpace(report.Path)
             && report.Kind is TestReportKinds.Auto or TestReportKinds.Trx;
-        return harnessTrx ? ReadCounts(results, started, log) : ReadReportCounts(checkout, report, before, log);
     }
 
     private static TrxCounts ReadReportCounts(string checkout, TestReportConfig report,

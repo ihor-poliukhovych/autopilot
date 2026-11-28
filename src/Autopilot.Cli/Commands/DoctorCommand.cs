@@ -386,12 +386,12 @@ public static partial class DoctorCommand
         string countText;
         if (counts.Found)
         {
-            countText = $", {counts.Total} tests, {counts.Skipped} skipped (from the test report)";
+            countText = $", {counts.Total} tests, {counts.Skipped} skipped (from TRX)";
         }
         else
         {
             var summary = TestSummaryParser.Parse(test.Output);
-            countText = summary.Found ? $", {summary.Total} tests, {summary.Skipped} skipped" : ", no test summary found (the gate will warn \"test count unknown\" and still apply its other rules; set gate.testReport to count tests)";
+            countText = summary.Found ? $", {summary.Total} tests, {summary.Skipped} skipped" : ", no test summary found";
         }
 
         checks.Add(test.Succeeded

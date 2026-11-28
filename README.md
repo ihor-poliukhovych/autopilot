@@ -73,7 +73,7 @@ flowchart LR
 3. **Review.** A second agent with a different prompt and read-only tools sees only
    the task and the diff, and approves or asks for changes. One revision round at most.
 4. **Gate.** C# code collects its own facts: the diff, a build and test run on clean
-   checkouts of the base and the branch, test counts from TRX, JUnit or Jest/Vitest JSON reports, the evidence
+   checkouts of the base and the branch, test counts from TRX files, the evidence
    chain. It passes or rejects with every reason listed. See [docs/GATE.md](docs/GATE.md).
 5. **Draft.** A local bundle (`PULL_REQUEST.md`, patch, gate report), or a draft pull
    request in Azure DevOps opened by the agent's own restricted identity. Nothing is

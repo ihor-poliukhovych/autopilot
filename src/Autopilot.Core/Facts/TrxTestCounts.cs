@@ -22,7 +22,7 @@ public static class TrxTestCounts
     /// <summary>
     /// Returns the test command with <c>--logger trx --results-directory "&lt;folder&gt;"</c> added, or null
     /// when the command does not start with <c>dotnet test</c> (then no TRX is written and the counts
-    /// stay unknown, which the gate records as a warning).
+    /// stay unknown, which the gate rejects).
     /// </summary>
     public static string? WithTrxLogger(string testCommand, string resultsDirectory)
     {

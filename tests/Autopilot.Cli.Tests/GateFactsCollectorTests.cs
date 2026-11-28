@@ -381,6 +381,31 @@ public sealed class GateFactsCollectorTests
     }
 
     [Fact]
+    public async Task Affected_scope_with_a_custom_test_report_runs_the_full_suite_and_says_why()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(TwoProjectFiles());
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("src/Lib/a.cs", "class A { int x; }\n");
+        var head = await repo.Git.CommitAllAsync(repo.Root, "change lib");
+        var config = new AutopilotConfig
+        {
+            Gate = new GateConfig { Scope = "affected", TestReport = new TestReportConfig { Kind = TestReportKinds.Junit, Path = "reports/*.xml" } },
+            Commands = new CommandsConfig { Build = "echo ok", Test = "dotnet test" },
+        };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None);
+
+        Assert.Contains("gate scope: full by fallback (gate.testReport is set", input.Tests.Log);
+        Assert.DoesNotContain("--no-build", input.Tests.Log);
+    }
+
+    [Fact]
     public async Task Full_scope_log_says_full()
     {
         if (!OperatingSystem.IsWindows())
