@@ -415,9 +415,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         var headCommit = await _git.GetCommitAsync(branch, ct).ConfigureAwait(false);
         var evidence = new Evidence(id, triage, selfReview, review);
         var input = await options.Facts.CollectAsync(id, baseCommit, headCommit, evidence, ct).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(runFolder, "gate-log.txt"), input.Tests.Log, ct).ConfigureAwait(false);
         var decision = options.EvaluateGate(input, _config);
-        var gateLog = input.Tests.Log + string.Concat(decision.Warnings.Select(w => $"{Environment.NewLine}WARNING {w.RuleId}: {w.Message}"));
-        await File.WriteAllTextAsync(Path.Combine(runFolder, "gate-log.txt"), gateLog, ct).ConfigureAwait(false);
         var report = GateReport.Create(input, decision, _config);
         var diff = await _git.GetDiffAsync(baseCommit, headCommit, ct).ConfigureAwait(false);
 

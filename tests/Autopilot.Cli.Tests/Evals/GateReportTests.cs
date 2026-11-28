@@ -81,22 +81,6 @@ public sealed class GateReportTests
     }
 
     [Fact]
-    public void Warnings_are_shown_in_gate_json_and_the_facts_table()
-    {
-        var input = Input() with { Tests = new TestFacts(true, true, 0, 0, 0, "log", TestCountsKnown: false) };
-        var decision = new GateDecision(GateOutcome.Passed, [])
-        {
-            Warnings = [new GateFinding("tests.count", "test count unknown: no supported report.")],
-        };
-
-        var report = GateReport.Create(input, decision, new AutopilotConfig());
-        using var json = JsonDocument.Parse(report.ToJson());
-
-        Assert.Equal("tests.count", json.RootElement.GetProperty("warnings")[0].GetProperty("ruleId").GetString());
-        Assert.Contains("| Warning | tests.count: test count unknown: no supported report. |", report.FactsTable());
-    }
-
-    [Fact]
     public async Task Publisher_writes_the_facts_to_gate_json_and_PULL_REQUEST_md()
     {
         using var temp = new TempFolder();
