@@ -330,11 +330,53 @@ function toolbar(ctx, data, query, load, search, add) {
         search,
         run,
         h('button', { type: 'button', class: 'tb-btn', onclick: go }, 'Refresh'),
+        data.localTasks ? groupMenu(ctx, go) : null,
         data.localTasks ? h('button', { class: 'primary tb-btn', type: 'button', onclick: add }, '+ Add a task') : null)),
     hasTasks ? h('div', { class: 'tb-filters', 'data-part': 'task-filters', role: 'group', 'aria-label': 'Filter tasks' }, STATES.map(([value, label, count]) => h('button', {
       type: 'button', class: `tb-chip${query.state === value ? ' active' : ''}`, 'aria-pressed': String(query.state === value),
       onclick: () => { query.state = value; query.page = 1; go(); },
     }, label, h('span', { class: 'tb-chip-count' }, String(data.counts[count]))))) : null);
+}
+
+/** The "Group" menu of the toolbar: group the ungrouped tasks by title scope (with a preview) and undo the last grouping. */
+function groupMenu(ctx, reload) {
+  const { key } = ctx;
+  const menu = h('details', { class: 'tb-menu', 'data-part': 'group-menu' });
+  const close = () => { menu.open = false; };
+  menu.append(h('summary', { class: 'tb-btn' }, 'Group'),
+    h('div', { class: 'tb-menu-list card stack' },
+      h('button', { type: 'button', onclick: async () => { close(); await groupAutomatically(key, reload); } }, 'Group automatically'),
+      h('button', { type: 'button', onclick: async () => {
+        close();
+        try { const r = await post(`${base(key)}/tasks/grouping/undo`); toast(`Grouping undone: ${r.restored} tasks restored.`); await reload(); }
+        catch (e) { toast(e.message, true); }
+      } }, 'Undo last grouping')));
+  return menu;
+}
+
+/** Shows the proposal (nothing is changed yet); applies the groups with their edited names only after the person confirms. */
+export async function groupAutomatically(key, reload) {
+  let preview;
+  try { preview = await get(`${base(key)}/tasks/grouping`); } catch (e) { toast(e.message, true); return; }
+  if (!preview.groups.length) { toast('Every task is already in a group.'); return; }
+  const rows = preview.groups.map(g => {
+    const name = h('input', { type: 'text', value: g.name, maxlength: 300, 'aria-label': `Name of the group ${g.name}`, 'data-part': 'group-name' });
+    const view = h('div', { class: 'card stack', 'data-part': 'group-proposal' },
+      h('div', { class: 'row between' }, name, h('span', { class: 'muted' }, `${g.count} ${g.count === 1 ? 'task' : 'tasks'}`)),
+      h('ul', { class: 'small muted' }, g.titles.map(t => h('li', {}, t)), g.count > g.titles.length ? h('li', {}, `and ${g.count - g.titles.length} more`) : null));
+    return { g, name, view };
+  });
+  const ok = await ask({
+    title: 'Group tasks automatically',
+    body: [h('p', { class: 'muted' }, 'Only tasks that are not in a group yet are moved. You can rename the groups. Nothing changes until you confirm.'), ...rows.map(r => r.view)],
+    confirm: 'Create groups',
+  });
+  if (!ok) return;
+  try {
+    const r = await post(`${base(key)}/tasks/grouping`, { groups: rows.map(x => ({ name: x.name.value, taskIds: x.g.taskIds })) });
+    toast(`${r.moved} tasks grouped.`);
+    await reload();
+  } catch (e) { toast(e.message, true); }
 }
 
 function pager(data, query, load) {

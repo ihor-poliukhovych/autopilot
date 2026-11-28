@@ -47,6 +47,8 @@ public sealed record TaskQuery(string? State = null, string? Search = null, int 
     }
 }
 
+public sealed record GroupingPreview(IReadOnlyList<GroupProposal> Groups, bool CanUndo);
+
 public sealed record TaskTreeCounts(int Done, int InProgress, int NeedsYou, int NotStarted);
 
 /// <summary>One node of the task tree. <see cref="Counts"/> is set on groups (tasks with children) only.</summary>
@@ -168,6 +170,22 @@ public sealed class TaskOperations(WebUiOptions options)
 
     /// <summary>Moves a task or group under another task, or to the root (null). Cycles and unknown ids are rejected.</summary>
     public LocalTask SetParent(ProjectScope scope, int number, int? parentId) => Local(scope).SetParent(number, parentId);
+
+    private static TaskGrouping Grouping(ProjectScope scope) =>
+        new(Local(scope), Path.Combine(scope.Workspace.ProjectFolder(scope.Project.Key), "task-grouping-undo.json"));
+
+    /// <summary>The proposed groups. Changes nothing.</summary>
+    public GroupingPreview GroupPreview(ProjectScope scope)
+    {
+        var grouping = Grouping(scope);
+        return new GroupingPreview(grouping.Preview(), grouping.CanUndo);
+    }
+
+    /// <summary>Applies the (edited) groups; only tasks not in a group yet are moved.</summary>
+    public object GroupApply(ProjectScope scope, IReadOnlyList<GroupChoice> groups) => new { moved = Grouping(scope).Apply(groups) };
+
+    /// <summary>Restores the state from before the last grouping.</summary>
+    public object GroupUndo(ProjectScope scope) => new { restored = Grouping(scope).Undo() };
 
     /// <summary>The task tree. A group's counts are taken over all its descendant leaf tasks.</summary>
     public async Task<IReadOnlyList<TaskTreeNode>> TreeAsync(ProjectScope scope, CancellationToken ct)
