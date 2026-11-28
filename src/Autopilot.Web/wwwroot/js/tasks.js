@@ -1,5 +1,6 @@
 import { get, post, put } from './api.js';
 import { h, clear, toast, badge, ago, field, emptyState, busy, ask } from './dom.js';
+import { renderTree, expandedStore, findNode } from './tree.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 
@@ -29,15 +30,6 @@ export async function render(ctx) {
   const stop = await renderList({ ...ctx, view: left }, sel, select);
   await sel.loadDetail();
   return stop;
-}
-
-function findNode(nodes, id) {
-  for (const n of nodes) {
-    if (String(n.id) === String(id)) return n;
-    const hit = findNode(n.children || [], id);
-    if (hit) return hit;
-  }
-  return null;
 }
 
 function descendantIds(node, out = new Set()) {
@@ -151,49 +143,6 @@ const STATES = [['', 'All', 'all'], ['needs-human', 'Needs a person', 'needsHuma
 const PAGE_SIZE = 25;
 const TREE_PAGE_SIZE = 200;
 
-/** One tree node and, when it is an expanded group, its children. A group shows chevron, kind chip, progress bar and "N of M". */
-function treeRows(node, depth, byId, data, expanded, select, repaint, bulk) {
-  const frag = document.createDocumentFragment();
-  const indent = `padding-left:calc(var(--sp-8) + ${depth} * var(--sp-16))`;
-  if (node.counts) {
-    const c = node.counts;
-    const total = c.done + c.inProgress + c.needsYou + c.notStarted;
-    const open = expanded.get(node.id) !== false;
-    const chevron = h('button', {
-      type: 'button', class: 'tree-chevron', 'aria-expanded': String(open), 'aria-label': `${open ? 'Collapse' : 'Expand'} #${node.id}`,
-      onclick: ev => { ev.stopPropagation(); expanded.set(node.id, !open); repaint(); },
-    }, open ? '▾' : '▸');
-    frag.append(h('div', { class: 'tree-row tree-group', role: 'treeitem', 'data-id': String(node.id), 'aria-expanded': String(open), style: indent, onclick: () => select(node.id),
-      ondragover: ev => { ev.preventDefault(); ev.currentTarget.classList.add('drop-target'); },
-      ondragleave: ev => ev.currentTarget.classList.remove('drop-target'),
-      ondrop: ev => { ev.preventDefault(); ev.currentTarget.classList.remove('drop-target'); bulk.drop(ev.dataTransfer.getData('text/plain'), node.id); } },
-      chevron,
-      h('span', { class: 'chip tree-kind' }, node.kind || 'group'),
-      h('span', { class: 'tree-title' }, `#${node.id} ${node.title}`),
-      h('span', { class: 'tree-progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(c.done) },
-        h('span', { class: 'tree-progress-fill', style: `width:${total ? Math.round(100 * c.done / total) : 0}%` })),
-      h('span', { class: 'tree-count muted small' }, `${c.done} of ${total}`)));
-    if (open) for (const child of node.children) frag.append(treeRows(child, depth + 1, byId, data, expanded, select, repaint, bulk));
-    return frag;
-  }
-  const item = byId[String(node.id)];
-  const check = h('input', {
-    type: 'checkbox', class: 'tree-check', 'aria-label': `Select #${node.id}`,
-    onclick: ev => { ev.stopPropagation(); bulk.toggle(node.id, ev.currentTarget.checked); },
-  });
-  check.checked = bulk.selected.has(String(node.id));
-  frag.append(h('div', {
-    class: 'tree-row tree-task', role: 'treeitem', 'data-id': String(node.id), style: indent, draggable: 'true', onclick: () => select(node.id),
-    ondragstart: ev => { ev.dataTransfer.setData('text/plain', String(node.id)); ev.dataTransfer.effectAllowed = 'move'; },
-  },
-  check,
-  h('span', { class: 'inbox-id' }, `#${node.id}`),
-    h('span', { class: 'tree-title' }, node.title),
-    item ? triageBadges(item) : null,
-    h('span', { class: `tree-status status-${node.status.replace(/ /g, '-')}` }, node.status)));
-  return frag;
-}
-
 async function renderList(ctx, sel, select) {
   const { view, key } = ctx;
   const holder = h('div', { class: 'stack' });
@@ -201,7 +150,7 @@ async function renderList(ctx, sel, select) {
   let timer = null;
   const query = { state: '', q: '', page: 1 };
   const selected = new Set(); // ids of the checked task rows; survives a list reload
-  const expanded = new Map(); // group id -> false when collapsed; kept here so it survives a list refresh
+  const expanded = expandedStore(`autopilot.tasks.tree.${key}`); // collapsed groups, remembered in localStorage
 
   // One search input for the life of the list, so typing keeps its focus while the list reloads under it.
   const search = h('input', { type: 'search', class: 'tb-search', placeholder: 'Search by title or number', 'aria-label': 'Search tasks', maxlength: 100 });
@@ -235,8 +184,7 @@ async function renderList(ctx, sel, select) {
     if (tree && tree.length) {
       sel.tree = tree;
       if (sel.auto || !sel.id) { sel.id = String(tree[0].id); sel.auto = false; }
-      const box = h('div', { class: 'task-tree card', 'data-part': 'task-tree', role: 'tree' },
-        h('div', { class: 'tree-head' }, 'TASKS AND GROUPS / PROGRESS'));
+      const box = h('div', { class: 'task-tree card', 'data-part': 'task-tree' });
       const byId = Object.fromEntries(data.items.map(i => [String(i.id), i]));
       const groups = [];
       const collect = ns => { for (const n of ns) if (n.counts) { groups.push(n); collect(n.children); } };
@@ -253,7 +201,14 @@ async function renderList(ctx, sel, select) {
       const bulk = {
         selected,
         toggle: (id, on) => { if (on) selected.add(String(id)); else selected.delete(String(id)); paintBar(); },
-        drop: (id, groupId) => { if (id) moveTo([id], groupId); },
+        check: node => {
+          const check = h('input', {
+            type: 'checkbox', class: 'tree-check', 'aria-label': `Select #${node.id}`,
+            onclick: ev => { ev.stopPropagation(); bulk.toggle(node.id, ev.currentTarget.checked); },
+          });
+          check.checked = selected.has(String(node.id));
+          return check;
+        },
       };
       function paintBar() {
         clear(bar);
@@ -277,7 +232,15 @@ async function renderList(ctx, sel, select) {
             } }, 'Add to the pool'),
             h('button', { type: 'button', class: 'ghost', onclick: () => { selected.clear(); paint(); } }, 'Close')));
       }
-      const paint = () => { clear(box); box.append(h('div', { class: 'tree-head' }, 'TASKS AND GROUPS / PROGRESS'), ...tree.map(n => treeRows(n, 0, byId, data, expanded, select, paint, bulk))); paintBar(); sel.paintList(); };
+      const paint = () => {
+        renderTree(box, {
+          nodes: tree, expanded, onSelect: select, onMove: (id, parentId) => moveTo([id], parentId),
+          onRepaint: () => { paintBar(); sel.paintList(); },
+          extra: node => bulk.check(node), rowId: node => `#${node.id} `,
+          badges: node => { const item = byId[String(node.id)]; return item ? triageBadges(item) : null; },
+        });
+        paintBar(); sel.paintList();
+      };
       sel.paintList = () => {
         for (const r of box.querySelectorAll('.tree-row')) {
           const on = r.dataset.id === sel.id;
