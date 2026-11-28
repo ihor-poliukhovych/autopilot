@@ -37,7 +37,8 @@ public sealed record GateReport(
     int TestCountAfter,
     int SkipsAdded,
     bool TestCountsKnown,
-    GateReportEvidence Evidence)
+    GateReportEvidence Evidence,
+    IReadOnlyList<GateFinding>? Warnings = null)
 {
     public const string FileName = "gate.json";
 
@@ -80,7 +81,8 @@ public sealed record GateReport(
                 evidence?.SelfReview is not null,
                 evidence?.Review is null ? null : evidence.Review.Verdict == ReviewVerdict.Approve ? "approve" : "request-changes",
                 evidence?.Review?.Findings.Count ?? 0,
-                files.Where(f => f.Test && f.Kind != FileChangeKind.Deleted).Sum(f => f.Added)));
+                files.Where(f => f.Test && f.Kind != FileChangeKind.Deleted).Sum(f => f.Added)),
+            decision.Warnings);
     }
 
     public string ToJson() => JsonSerializer.Serialize(this, ConfigLoader.JsonOptions);
@@ -104,7 +106,7 @@ public sealed record GateReport(
         text.AppendLine($"| Tests on a clean checkout | {(TestsSucceeded ? "passed" : "failed")} |");
         text.AppendLine(TestCountsKnown
             ? $"| Test count (base -> branch) | {N(TestCountBefore)} -> {N(TestCountAfter)} |"
-            : "| Test count (base -> branch) | could not be counted |");
+            : "| Test count (base -> branch) | test count unknown (could not be counted) |");
         text.AppendLine($"| Tests newly skipped | {SkipsAdded} |");
         text.AppendLine($"| Triage | {Evidence.Triage ?? "none"} |");
         text.AppendLine($"| Self-review | {(Evidence.SelfReviewPresent ? "present" : "missing")} |");

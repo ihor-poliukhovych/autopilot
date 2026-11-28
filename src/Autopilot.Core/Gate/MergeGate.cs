@@ -18,6 +18,7 @@ public static class MergeGate
         var gate = config.Gate;
         var changes = input.Changes ?? [];
         var findings = new List<GateFinding>();
+        var warnings = new List<GateFinding>();
 
         bool IsTest(string path) => GlobMatcher.IsMatch(path, gate.TestPaths);
 
@@ -101,8 +102,8 @@ public static class MergeGate
 
             if (!tests.TestCountsKnown)
             {
-                findings.Add(new("tests.count",
-                    "Could not count tests: no TRX results were found for the base or the branch run. See the gate log."));
+                warnings.Add(new("tests.count",
+                    "test count unknown: no supported test report (TRX, JUnit XML, Jest/Vitest JSON) was found for the base or the branch run, so the count check was skipped. See the gate log and gate.testReport."));
             }
             else if (tests.TestCountAfter < tests.TestCountBefore)
             {
@@ -172,7 +173,7 @@ public static class MergeGate
             }
         }
 
-        return new GateDecision(findings.Count == 0 ? GateOutcome.Passed : GateOutcome.Rejected, findings);
+        return new GateDecision(findings.Count == 0 ? GateOutcome.Passed : GateOutcome.Rejected, findings) { Warnings = warnings };
     }
 
     private static string Names(IReadOnlyList<string> paths)

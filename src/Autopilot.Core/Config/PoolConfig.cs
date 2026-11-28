@@ -58,6 +58,15 @@ public sealed record PoolMasterConfig
 
     /// <summary>The master decides at most this many questions in one pool run; later ones are parked.</summary>
     public int MaxDecisionsPerRun { get; init; } = 10;
+
+    /// <summary>
+    /// Autopilot mode. When true the master may also answer questions in the always-ask categories, except the
+    /// ones in <see cref="StayHuman"/>. Every such answer is stored with the flag selfAnsweredForHuman. Off by default.
+    /// </summary>
+    public bool AnswerHumanQuestions { get; init; }
+
+    /// <summary>Categories that stay with a person even when <see cref="AnswerHumanQuestions"/> is on.</summary>
+    public IReadOnlyList<string> StayHuman { get; init; } = [.. PoolCategories.DefaultStayHuman];
 }
 
 public sealed record PoolFailureConfig
@@ -119,4 +128,7 @@ public static class PoolCategories
     public const string Other = "other";
 
     public static IReadOnlyList<string> All { get; } = [Secrets, StoredData, Contracts, Paid, Settings, Rules];
+
+    /// <summary>Categories a person keeps in Autopilot mode unless the project says otherwise.</summary>
+    public static IReadOnlyList<string> DefaultStayHuman { get; } = [Secrets, Paid];
 }
