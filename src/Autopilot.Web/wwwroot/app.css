@@ -639,3 +639,14 @@ input.pool-switch:checked::after { left: 19px; background: var(--accent-text); }
   .te-chip-x { width: var(--h-touch); height: var(--h-touch); }
   .te-label-input, .te-label-add, .te-suggest-chip.editing .te-suggest-input { height: var(--h-touch); }
 }
+
+/* Task edit triage card (taskedit-triage.js). Tokens only. */
+.te-triage { display: flex; flex-direction: column; gap: var(--sp-8); }
+.te-stale { margin: 0; padding: var(--sp-6) var(--sp-10); font-weight: 650; }
+.te-verdict-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); }
+.te-risk, .te-triaged-at, .te-triage-empty { color: var(--muted); font-size: var(--fs-sm); }
+.te-reasons { margin: 0; padding-left: var(--sp-16); font-size: var(--fs-sm); }
+.te-pool-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); }
+.te-pool-warn { color: var(--warn); font-size: var(--fs-sm); flex-basis: 100%; }
+.te-add-pool:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 640px) { .te-triage button { min-height: var(--h-touch); } }
