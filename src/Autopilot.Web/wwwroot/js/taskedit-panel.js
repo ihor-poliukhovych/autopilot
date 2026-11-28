@@ -2,6 +2,7 @@ import { h } from './dom.js';
 import { section } from './taskedit-section.js';
 import { LabelChips } from './taskedit-labels.js';
 import { TriageCard } from './taskedit-triage.js';
+import { PoolCard } from './taskedit-pool.js';
 
 /** The side panel sections, in display order. */
 export const SECTION_NAMES = ['Labels', 'Paths', 'Parent group', 'Triage', 'Pool'];
@@ -11,7 +12,7 @@ export const SECTION_NAMES = ['Labels', 'Paths', 'Parent group', 'Triage', 'Pool
  * `labels` (a list), with `onLabels(list)` and `readOnly` for tracker projects. `sections` maps a name to the
  * section element; `labelChips` is the chips element (use its `setLabels`) when present.
  */
-export function sidePanel({ labels, onLabels, readOnly = false, triage } = {}) {
+export function sidePanel({ labels, onLabels, readOnly = false, triage, pool } = {}) {
   const sections = {};
   const el = h('aside', { class: 'te-panel', 'aria-label': 'Task details' });
   for (const name of SECTION_NAMES) {
@@ -25,6 +26,10 @@ export function sidePanel({ labels, onLabels, readOnly = false, triage } = {}) {
   if (triage) {
     el.triageCard = TriageCard({ ...triage, onStale: stale => sections.Triage.setChanged(stale) });
     sections.Triage.body.append(el.triageCard);
+  }
+  if (pool) {
+    el.poolCard = PoolCard(pool);
+    sections.Pool.body.append(el.poolCard);
   }
   el.sections = sections;
   return el;
