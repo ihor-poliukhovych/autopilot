@@ -225,7 +225,7 @@ async function renderList(ctx, sel, select) {
       holder.append(h('div', { class: 'banner' }, 'This project still has task files in its folder. Run ', h('code', {}, 'autopilot task import-files'), ' to move them into the workspace so you can edit them here.'));
     }
     if (data.counts.all > 0 && !data.items.length) {
-      holder.append(h('div', { class: 'card' }, emptyState('No task matches this filter.', { label: 'Clear the filter', onclick: () => { query.state = ''; query.q = ''; query.page = 1; load().catch(e => toast(e.message, true)); } }, 'Nothing to show')));
+      holder.append(h('div', { class: 'card' }, emptyState('No task matches this filter.', { label: 'Clear the filter', onclick: () => { query.state = ''; query.q = ''; search.value = ''; query.page = 1; load().catch(e => toast(e.message, true)); } }, 'Nothing to show')));
       return data;
     }
     if (!data.items.length) {
@@ -364,7 +364,7 @@ function toolbar(ctx, data, query, load, search, add) {
     h('div', { class: 'tasks-toolbar', 'data-part': 'tasks-toolbar' },
       h('div', { class: 'tb-title' }, h('h1', {}, 'Tasks'), h('span', { class: 'muted tb-counts' }, `${data.counts.all} open`)),
       h('div', { class: 'tb-controls' },
-        hasTasks || query.q ? search : null,
+        search,
         run,
         h('button', { type: 'button', class: 'tb-btn', onclick: go }, 'Refresh'),
         data.localTasks ? h('button', { class: 'primary tb-btn', type: 'button', onclick: add }, '+ Add a task') : null)),

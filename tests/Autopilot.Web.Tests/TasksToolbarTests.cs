@@ -40,6 +40,21 @@ public sealed class TasksToolbarTests
         Assert.Contains("ev.key === 'Enter'", js);
         Assert.Contains("query.q = search.value.trim()", js);
         Assert.Contains("if (keepFocus) search.focus()", js);
+
+        // The input handler must debounce into runSearch, which rebuilds the query and reloads the list.
+        Assert.Matches(@"search\.addEventListener\('input', \(\) => \{ clearTimeout\(debounce\); debounce = setTimeout\(runSearch, 300\); \}\);", js);
+        Assert.Matches(@"const runSearch = \(\) => \{ query\.q = search\.value\.trim\(\); query\.page = 1; load\(\)", js);
+        // The list request carries the query to the server, whose filtering is covered by TaskTriageAndListTests.
+        Assert.Contains("if (query.q) params.set('q', query.q)", js);
+    }
+
+    [Fact]
+    public void Search_input_is_always_in_the_toolbar_and_clear_the_filter_empties_it()
+    {
+        var js = Wwwroot("js/tasks.js");
+        Assert.DoesNotContain("hasTasks || query.q ? search : null", js);
+        Assert.Matches(@"h\('div', \{ class: 'tb-controls' \},\s*search,", js);
+        Assert.Contains("query.q = ''; search.value = '';", js);
     }
 
     [Fact]
