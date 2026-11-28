@@ -696,6 +696,9 @@ input.pool-switch:checked::after { left: 19px; background: var(--accent-text); }
 .tb-controls { display: flex; align-items: center; gap: var(--gutter); flex-wrap: wrap; margin-left: auto; }
 .tb-controls input.tb-search { width: 16rem; max-width: 100%; min-height: var(--h-control); }
 .tb-btn { min-height: var(--h-control); padding: 0 var(--sp-12); font-size: var(--fs-body); }
+.tb-menu { position: relative; }
+.tb-menu > summary { display: inline-flex; align-items: center; cursor: pointer; list-style: none; }
+.tb-menu-list { position: absolute; right: 0; z-index: 5; min-width: 12rem; }
 .tb-run { text-decoration: none; }
 .tb-filters { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
 .tb-chip { min-height: var(--h-control); padding: 0 var(--sp-10); gap: var(--sp-6); font-size: var(--fs-sm); font-weight: 550; border-radius: var(--radius-control); border: 1px solid var(--border); background: var(--surface); color: var(--text-2); }
