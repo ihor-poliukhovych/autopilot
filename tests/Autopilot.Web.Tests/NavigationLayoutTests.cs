@@ -17,6 +17,44 @@ public sealed class NavigationLayoutTests
     }
 
     [Fact]
+    public void Page_column_token_exists_and_header_tabs_and_main_use_it_without_fixed_widths()
+    {
+        var css = Wwwroot("app.css");
+        Assert.Matches(@":root\s*\{[^}]*--page-max:\s*1400px", css);
+        Assert.Matches(@"--left-col:\s*340px", css);
+        foreach (var sel in new[] { @"\.topbar", @"\.tabs", "main" })
+        {
+            var rule = Regex.Match(css, @"^" + sel + @" \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value;
+            Assert.Contains("max-width: var(--page-max)", rule);
+            Assert.Contains("margin-inline: auto", rule);
+            // No fixed width, so the column shrinks below 1400px and never scrolls sideways at 1280, 1440 or 1920.
+            Assert.DoesNotMatch(@"(^|[\s;])(min-)?width:", rule);
+        }
+        Assert.DoesNotMatch(@"(^|[\s;])(min-)?width:\s*\d{4,}px", css);
+    }
+
+    [Fact]
+    public void Main_keeps_the_gutter_and_the_stats_strip_is_34px()
+    {
+        var css = Wwwroot("app.css");
+        var main = Regex.Match(css, @"^main \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value;
+        Assert.Contains("var(--gutter)", main);
+        var strip = Regex.Match(css, @"^\.stats-strip \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value;
+        Assert.Contains("height: 34px", strip);
+        Assert.DoesNotContain("overflow", strip);
+    }
+
+    [Fact]
+    public void Stats_strip_helper_is_exported_and_shown_on_the_pool_view()
+    {
+        var dom = Wwwroot("js/dom.js");
+        Assert.Contains("export function statsStrip(", dom);
+        Assert.Contains("'Refresh'", dom);
+        Assert.Contains("updated ${clock()} every", dom);
+        Assert.Contains("statsStrip({", Wwwroot("js/app.js"));
+    }
+
+    [Fact]
     public void Tab_bar_is_exactly_Inbox_Tasks_Pipeline_Pool_Settings_in_order()
     {
         var js = Wwwroot("js/app.js");
@@ -75,10 +113,10 @@ public sealed class NavigationLayoutTests
     }
 
     [Fact]
-    public void Css_defines_left_col_420px_and_the_shared_layout_class()
+    public void Css_defines_left_col_340px_and_the_shared_layout_class()
     {
         var css = Wwwroot("app.css");
-        Assert.Matches(@"--left-col:\s*420px", css);
+        Assert.Matches(@"--left-col:\s*340px", css);
         Assert.Matches(@"\.app-layout\s*\{[^}]*grid-template-columns:\s*var\(--left-col\)\s+minmax\(0,\s*1fr\)", css);
         Assert.Matches(@"@media \(max-width: 760px\)\s*\{[^@]*\.app-right\s*\{[^}]*position: static", css);
     }

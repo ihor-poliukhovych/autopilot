@@ -27,7 +27,26 @@ public sealed record PoolConfig
 
     public IntegrationConfig Integration { get; init; } = new();
 
+    public PoolRetryConfig Retry { get; init; } = new();
+
+    public PoolTriageConfig Triage { get; init; } = new();
+
     public const int MaxConcurrency = 4;
+}
+
+public sealed record PoolTriageConfig
+{
+    /// <summary>How many queued tasks are triaged at the same time, in the background while the pool works. At least 1.</summary>
+    public int Concurrency { get; init; } = 3;
+}
+
+public sealed record PoolRetryConfig
+{
+    /// <summary>
+    /// When true (the default) a retry continues from the previous attempt's kept branch, merged with the
+    /// current base, and its prompt carries the earlier findings. False starts every attempt clean.
+    /// </summary>
+    public bool Continue { get; init; } = true;
 }
 
 public sealed record PoolMasterConfig
@@ -39,6 +58,15 @@ public sealed record PoolMasterConfig
 
     /// <summary>The master decides at most this many questions in one pool run; later ones are parked.</summary>
     public int MaxDecisionsPerRun { get; init; } = 10;
+
+    /// <summary>
+    /// Autopilot mode. When true the master may also answer questions in the always-ask categories, except the
+    /// ones in <see cref="StayHuman"/>. Every such answer is stored with the flag selfAnsweredForHuman. Off by default.
+    /// </summary>
+    public bool AnswerHumanQuestions { get; init; }
+
+    /// <summary>Categories that stay with a person even when <see cref="AnswerHumanQuestions"/> is on.</summary>
+    public IReadOnlyList<string> StayHuman { get; init; } = [.. PoolCategories.DefaultStayHuman];
 }
 
 public sealed record PoolFailureConfig
@@ -100,4 +128,7 @@ public static class PoolCategories
     public const string Other = "other";
 
     public static IReadOnlyList<string> All { get; } = [Secrets, StoredData, Contracts, Paid, Settings, Rules];
+
+    /// <summary>Categories a person keeps in Autopilot mode unless the project says otherwise.</summary>
+    public static IReadOnlyList<string> DefaultStayHuman { get; } = [Secrets, Paid];
 }

@@ -18,7 +18,7 @@ reviews and merges.
   version, so changing any of them makes a new key. The gate log says when it reused a
   cached result. Only a complete result (build passed, tests counted) is cached; delete
   the folder to force a fresh run.
-- Test counts from TRX files that `dotnet test` writes into a folder the gate owns.
+- Test counts from report files: TRX that `dotnet test` writes into a folder the gate owns, JUnit XML, or Jest/Vitest JSON.
   Summary text in the output is ignored, so a test that prints a fake summary changes
   nothing.
 - The evidence chain: the work item, the stored triage result (and a hash of the work
@@ -37,7 +37,7 @@ reviews and merges.
 | `paths.risk` | a change touches `riskPaths` | yes |
 | `tests.build` | the branch does not build | |
 | `tests.pass` | the branch's tests fail | |
-| `tests.count` | fewer tests than on the base, or tests could not be counted | |
+| `tests.count` | fewer tests than on the base | |
 | `tests.skips` | tests newly skipped | |
 | `tests.deleted` | a test file deleted or renamed out of the test paths | |
 | `evidence.work-item` | no work item id | |
@@ -47,6 +47,11 @@ reviews and merges.
 | `evidence.test-change` | non-test code changed but no test file gained a line (`gate.requireTestChange`) | |
 
 All rules run every time, so a rejection lists everything that is wrong at once.
+
+Test counts come from TRX (`dotnet test`), JUnit XML, or a Jest/Vitest JSON report, set by `gate.testReport`
+(`kind`: `auto`, `trx`, `junit`, `jest-json`, `vitest-json`; `path`: a glob pattern relative to the checkout; default is auto-detect).
+When no supported report is found the count is unknown: the gate records the warning "test count unknown" (written to the `warnings` list in
+`gate.json`, shown as "test count unknown" in the gate facts table, and printed by the CLI) and still applies the other rules (tests changed, build, tests passed).
 
 ## Rules enforced before the gate
 

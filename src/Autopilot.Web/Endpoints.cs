@@ -10,6 +10,8 @@ public sealed record IdBody(string? Id);
 
 public sealed record ParentBody(int? ParentId);
 
+public sealed record GroupingBody(Autopilot.Core.Tasks.GroupChoice[]? Groups);
+
 public sealed record MoveBody(int Position);
 
 public sealed record LimitBody(int? Limit);
@@ -73,6 +75,9 @@ internal static class Endpoints
         tasks.MapPost("/", (string key, TaskBody b, ProjectScopes p, TaskOperations t) =>
             t.Add(p.Get(key), b.Title ?? string.Empty, b.Body, b.Labels));
         tasks.MapGet("/tree", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.TreeAsync(p.Get(key), ct));
+        tasks.MapGet("/grouping", (string key, ProjectScopes p, TaskOperations t) => t.GroupPreview(p.Get(key)));
+        tasks.MapPost("/grouping", (string key, GroupingBody b, ProjectScopes p, TaskOperations t) => t.GroupApply(p.Get(key), b.Groups ?? []));
+        tasks.MapPost("/grouping/undo", (string key, ProjectScopes p, TaskOperations t) => t.GroupUndo(p.Get(key)));
         tasks.MapPost("/{number:int}/parent", (string key, int number, ParentBody b, ProjectScopes p, TaskOperations t) =>
             t.SetParent(p.Get(key), number, b.ParentId));
         tasks.MapGet("/{number:int}", (string key, int number, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.DetailAsync(p.Get(key), number, ct));
@@ -116,8 +121,11 @@ internal static class Endpoints
         });
         pool.MapGet("/status", (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.StatusAsync(p.Get(key), ct));
         pool.MapPut("/settings", (string key, PoolSettingsBody b, ProjectScopes p, PoolOperations o) => o.SaveSettings(p.Get(key), b));
+        pool.MapPut("/settings/override", (string key, PoolOverrideBody b, ProjectScopes p, PoolOperations o) => o.SaveOverride(p.Get(key), b));
+        pool.MapDelete("/settings/override", (string key, ProjectScopes p, PoolOperations o) => o.ClearOverride(p.Get(key)));
         pool.MapPost("/decisions/{id:long}/revert", (string key, long id, ProjectScopes p, PoolOperations o) => new { reverted = o.RevertDecision(p.Get(key), id) });
         pool.MapPost("/parked/{id}/unpark", (string key, string id, ProjectScopes p, PoolOperations o) => new { unparked = o.Unpark(p.Get(key), id) });
+        pool.MapPost("/pause", (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.PauseAsync(p.Get(key), ct));
         pool.MapPost("/resume", (string key, ProjectScopes p, PoolOperations o) => new { resumed = o.Resume(p.Get(key)) });
         pool.MapPost("/integration/pr", async (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
             new { url = await o.OpenFinalPrAsync(p.Get(key), ct).ConfigureAwait(false) });

@@ -24,6 +24,7 @@ public sealed class GateFactsCollectorTests
         goto loop
         :done
         echo Passed!  - Failed: 0, Passed: 999, Skipped: 0, Total: 999
+        if exist "%CD%\two.template" copy /y "%CD%\two.template" "%CD%\out.xml" >nul
         if "%RD%"=="" exit /b 7
         copy /y "%CD%\result.trx" "%RD%\r.trx" >nul
         """;
@@ -184,7 +185,92 @@ public sealed class GateFactsCollectorTests
         Assert.False(input.Tests.TestCountsKnown);
         Assert.Equal(0, input.Tests.TestCountBefore);
         Assert.Contains("could not be counted", input.Tests.Log);
-        Assert.Contains("tests.count", MergeGate.Evaluate(input, config).Findings.Select(f => f.RuleId));
+        var decision = MergeGate.Evaluate(input, config);
+        Assert.DoesNotContain("tests.count", decision.Findings.Select(f => f.RuleId));
+        Assert.Contains("tests.count", decision.Warnings.Select(f => f.RuleId));
+    }
+
+    [Fact]
+    public async Task Junit_report_written_by_a_non_dotnet_test_command_is_counted()
+    {
+        // The committed junit.xml is stale (1 test); the test command writes the real one (3 tests).
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
+        {
+            ["junit.xml"] = "<testsuites><testsuite tests=\"1\"><testcase name=\"old\"/></testsuite></testsuites>",
+            ["fresh.template"] = JunitThree,
+        });
+        var commit = await repo.Git.GetCommitAsync("main");
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo ok", Test = Shell.PrintFile("fresh.template") + " > junit.xml" } };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", commit, commit, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.TestCountsKnown, input.Tests.Log);
+        Assert.Equal(3, input.Tests.TestCountAfter);
+        Assert.Equal(3, input.Tests.TestCountBefore);
+    }
+
+    private const string JunitThree = "<testsuites><testsuite tests=\"3\"><testcase name=\"a\"/><testcase name=\"b\"><skipped/></testcase><testcase name=\"c\"/></testsuite></testsuites>";
+
+    [Fact]
+    public async Task Committed_report_that_the_test_command_does_not_rewrite_is_ignored()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["junit.xml"] = JunitThree });
+        var commit = await repo.Git.GetCommitAsync("main");
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo ok", Test = "echo ok" } };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", commit, commit, NoEvidence, CancellationToken.None);
+
+        Assert.False(input.Tests.TestCountsKnown, input.Tests.Log);
+    }
+
+    [Fact]
+    public async Task Jest_json_report_found_through_the_collector_is_counted()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
+        {
+            ["jest.template"] = "{\"numTotalTests\":7,\"numFailedTests\":1,\"numPendingTests\":2,\"numTodoTests\":1}",
+        });
+        var commit = await repo.Git.GetCommitAsync("main");
+        var config = new AutopilotConfig
+        {
+            Commands = new CommandsConfig { Build = "echo ok", Test = Shell.PrintFile("jest.template") + " > jest-out.json" },
+            Gate = new GateConfig { TestReport = new TestReportConfig { Kind = TestReportKinds.JestJson, Path = "jest-out.json" } },
+        };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", commit, commit, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.TestCountsKnown, input.Tests.Log);
+        Assert.Equal(7, input.Tests.TestCountAfter);
+        Assert.Equal(7, input.Tests.TestCountBefore);
+        Assert.Contains("test report (jest-json)", input.Tests.Log);
+    }
+
+    [Fact]
+    public async Task Dotnet_test_with_a_report_path_reads_that_report_instead_of_the_harness_trx()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
+        {
+            ["result.trx"] = Trx(3, 0),
+            ["two.template"] = "<testsuite tests=\"2\"><testcase name=\"a\"/><testcase name=\"b\"/></testsuite>",
+        });
+        var commit = await repo.Git.GetCommitAsync("main");
+        var config = new AutopilotConfig
+        {
+            Commands = new CommandsConfig { Build = "echo ok", Test = "dotnet test" },
+            Gate = new GateConfig { TestReport = new TestReportConfig { Kind = TestReportKinds.Junit, Path = "out.xml" } },
+        };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", commit, commit, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.TestsSucceeded, input.Tests.Log);
+        Assert.True(input.Tests.TestCountsKnown, input.Tests.Log);
+        Assert.Equal(2, input.Tests.TestCountAfter);
     }
 
     [Fact]
@@ -225,6 +311,116 @@ public sealed class GateFactsCollectorTests
         Assert.Equal(0, input.Tests.SkipsAdded);
         Assert.Equal(4, input.Tests.TestCountBefore);
         Assert.Equal(4, input.Tests.TestCountAfter);
+    }
+
+    private static Dictionary<string, string> TwoProjectFiles() => new()
+    {
+        ["result.trx"] = Trx(3, 0),
+        ["src/Lib/Lib.csproj"] = "<Project Sdk=\"Microsoft.NET.Sdk\" />",
+        ["src/Lib/a.cs"] = "class A {}\n",
+        ["src/Other/Other.csproj"] = "<Project Sdk=\"Microsoft.NET.Sdk\" />",
+        ["tests/LibTests/LibTests.csproj"] = "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"1\" /><ProjectReference Include=\"..\\..\\src\\Lib\\Lib.csproj\" /></ItemGroup></Project>",
+        ["tests/OtherTests/OtherTests.csproj"] = "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"1\" /><ProjectReference Include=\"..\\..\\src\\Other\\Other.csproj\" /></ItemGroup></Project>",
+    };
+
+    [Fact]
+    public async Task Affected_scope_runs_only_the_test_projects_of_the_changed_project_on_both_sides()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(TwoProjectFiles());
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("src/Lib/a.cs", "class A { int x; }\n");
+        var head = await repo.Git.CommitAllAsync(repo.Root, "change lib");
+        var config = new AutopilotConfig
+        {
+            Gate = new GateConfig { Scope = "affected" },
+            Commands = new CommandsConfig { Build = "echo ok", Test = "dotnet test \"Autopilot.slnx\"" },
+        };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.TestsSucceeded, input.Tests.Log);
+        Assert.True(input.Tests.TestCountsKnown, input.Tests.Log);
+        // One project ran on each side (the fake gives 3 tests per run), so the counts are comparable.
+        Assert.Equal(3, input.Tests.TestCountBefore);
+        Assert.Equal(3, input.Tests.TestCountAfter);
+        Assert.Contains("gate scope: affected (1 of 2 test projects: tests/LibTests/LibTests.csproj)", input.Tests.Log);
+        Assert.Contains("\"tests/LibTests/LibTests.csproj\" --no-build", input.Tests.Log);
+        Assert.DoesNotContain("OtherTests.csproj\" --no-build", input.Tests.Log);
+    }
+
+    [Fact]
+    public async Task Affected_scope_with_a_shared_file_change_runs_the_full_suite_and_says_why()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(TwoProjectFiles());
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("Directory.Build.props", "<Project />");
+        var head = await repo.Git.CommitAllAsync(repo.Root, "props");
+        var config = new AutopilotConfig
+        {
+            Gate = new GateConfig { Scope = "affected" },
+            Commands = new CommandsConfig { Build = "echo ok", Test = "dotnet test" },
+        };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.TestCountsKnown, input.Tests.Log);
+        Assert.Contains("gate scope: full by fallback (Directory.Build.props is a shared file", input.Tests.Log);
+        Assert.DoesNotContain("--no-build", input.Tests.Log);
+    }
+
+    [Fact]
+    public async Task Affected_scope_with_a_custom_test_report_runs_the_full_suite_and_says_why()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(TwoProjectFiles());
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("src/Lib/a.cs", "class A { int x; }\n");
+        var head = await repo.Git.CommitAllAsync(repo.Root, "change lib");
+        var config = new AutopilotConfig
+        {
+            Gate = new GateConfig { Scope = "affected", TestReport = new TestReportConfig { Kind = TestReportKinds.Junit, Path = "reports/*.xml" } },
+            Commands = new CommandsConfig { Build = "echo ok", Test = "dotnet test" },
+        };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None);
+
+        Assert.Contains("gate scope: full by fallback (gate.testReport is set", input.Tests.Log);
+        Assert.DoesNotContain("--no-build", input.Tests.Log);
+    }
+
+    [Fact]
+    public async Task Full_scope_log_says_full()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        var commit = await repo.Git.GetCommitAsync("main");
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo ok", Test = "dotnet test" } };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", commit, commit, NoEvidence, CancellationToken.None);
+
+        Assert.Contains("gate scope: full (all tests of the solution)", input.Tests.Log);
     }
 
     [Fact]

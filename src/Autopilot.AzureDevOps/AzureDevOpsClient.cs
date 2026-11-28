@@ -11,7 +11,7 @@ namespace Autopilot.AzureDevOps;
 /// from <see cref="IAzureDevOpsTokenProvider"/> in the Authorization header only. Requests are retried
 /// on 429 and 5xx (honouring Retry-After), never on other errors.
 /// </summary>
-public sealed partial class AzureDevOpsClient
+public sealed partial class AzureDevOpsClient : IAzureDevOpsClient
 {
     public const string ApiVersion = "7.1";
 

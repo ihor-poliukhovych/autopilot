@@ -24,7 +24,7 @@ public sealed class PipelinePoolTasks(
     PoolStateStore? state = null,
     TimeProvider? clock = null) : IPoolTasks
 {
-    private readonly SemaphoreSlim _triageGate = new(1, 1);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _triageGates = new(StringComparer.Ordinal);
 
     public async Task<PoolTaskInfo?> DescribeAsync(string workItemId, CancellationToken ct)
     {
@@ -102,10 +102,22 @@ public sealed class PipelinePoolTasks(
 
     public async Task<PoolTriage> RetriageAsync(string workItemId, CancellationToken ct)
     {
-        // The pipeline triages in one shared worktree; two triages at once would remove each other's.
-        await _triageGate.WaitAsync(ct).ConfigureAwait(false);
+        // Triages of different tasks may run at the same time; two triages of one task never do (a per-task gate).
+        var gate = _triageGates.GetOrAdd(workItemId, _ => new SemaphoreSlim(1, 1));
+        var waited = !gate.Wait(0);
+        if (waited)
+        {
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+        }
+
         try
         {
+            // Another triage of this task finished while we waited: use its stored result instead of triaging again.
+            if (waited && await TriageStateAsync(workItemId, ct).ConfigureAwait(false) is { State: not PoolTriageState.Missing } stored)
+            {
+                return stored;
+            }
+
             var results = await pipeline.TriageAsync(workItemId, ct).ConfigureAwait(false);
             if (results.Count == 0 || results[0].Triage is null)
             {
@@ -114,7 +126,7 @@ public sealed class PipelinePoolTasks(
         }
         finally
         {
-            _triageGate.Release();
+            gate.Release();
         }
 
         // Read the stored result back: that is what implement will see.
@@ -158,6 +170,9 @@ public sealed class PipelinePoolTasks(
             return null;
         }
 
-        return await integration.MergeAsync(result.WorkItemId, result.BranchName, ct).ConfigureAwait(false);
+        // The pipeline keeps its runs under the same data folder as the triage store: <data>/out/triage.
+        var dataFolder = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(triage.Folder)));
+        return await integration.MergeAsync(result.WorkItemId, result.BranchName, ct,
+            Path.Combine(ProjectPaths.RunFolder(git.RepositoryPath, result.WorkItemId, dataFolder), "post-merge-check.log")).ConfigureAwait(false);
     }
 }
