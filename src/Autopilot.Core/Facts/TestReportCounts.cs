@@ -1,0 +1,187 @@
+using System.Text.Json;
+using System.Xml;
+using System.Xml.Linq;
+using Autopilot.Core.Config;
+using Autopilot.Core.Paths;
+
+namespace Autopilot.Core.Facts;
+
+/// <summary>
+/// Reads test counts from report files a test runner wrote: TRX, JUnit XML, or the JSON report of Jest
+/// and Vitest. No file found means the counts are unknown (<see cref="TrxCounts.Found"/> is false).
+/// </summary>
+public static class TestReportCounts
+{
+    /// <summary>Where a runner usually writes its report when gate.testReport.path is empty.</summary>
+    public static IReadOnlyList<string> DefaultPatterns { get; } =
+    [
+        "junit.xml", "junit*.xml", "**/junit*.xml", "test-results/**/*.xml", "test-results/**/*.json",
+        "reports/**/*.xml", "reports/**/*.json", "jest-results.json", "test-results.json", "vitest-results.json",
+        "results.json", "report.json", "**/TestResults/**/*.trx",
+    ];
+
+    private static readonly string[] SkippedFolders = ["node_modules", ".git"];
+
+    public static TrxCounts Read(string root, TestReportConfig report, DateTime notBeforeUtc)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        if (!Directory.Exists(root))
+        {
+            return TrxCounts.None;
+        }
+
+        var kind = report.Kind ?? TestReportKinds.Auto;
+        var patterns = string.IsNullOrWhiteSpace(report.Path) ? DefaultPatterns : [report.Path.Trim()];
+        var explicitPath = !string.IsNullOrWhiteSpace(report.Path);
+
+        int files = 0, total = 0, skipped = 0, failed = 0;
+        foreach (var file in Files(root, patterns))
+        {
+            if (File.GetLastWriteTimeUtc(file) < notBeforeUtc)
+            {
+                continue;
+            }
+
+            var counts = ReadFile(file, kind, explicitPath);
+            if (counts is null)
+            {
+                continue;
+            }
+
+            files++;
+            total += counts.Total;
+            skipped += counts.Skipped;
+            failed += counts.Failed;
+        }
+
+        return new TrxCounts(files, total, skipped, failed);
+    }
+
+    /// <summary>
+    /// Counts one file. Returns null for a file that is not a supported report, when the kind is auto or the
+    /// path was not set by the person (a default pattern may match unrelated files). Throws
+    /// <see cref="InvalidDataException"/> for a file of the chosen kind that cannot be read.
+    /// </summary>
+    public static TrxCounts? ReadFile(string path, string kind, bool explicitPath)
+    {
+        var name = Path.GetFileName(path);
+        var extension = Path.GetExtension(path);
+        if (extension.Equals(".json", StringComparison.OrdinalIgnoreCase))
+        {
+            if (kind is not (TestReportKinds.Auto or TestReportKinds.JestJson))
+            {
+                return null;
+            }
+
+            return ReadJestJson(path, name, tolerant: kind == TestReportKinds.Auto && !explicitPath);
+        }
+
+        if (kind == TestReportKinds.JestJson)
+        {
+            return null;
+        }
+
+        XDocument document;
+        try
+        {
+            using var stream = File.OpenRead(path);
+            document = XDocument.Load(stream, LoadOptions.None);
+        }
+        catch (XmlException ex)
+        {
+            if (kind == TestReportKinds.Auto && !explicitPath)
+            {
+                return null;
+            }
+
+            throw new InvalidDataException($"{name} is not valid XML: {ex.Message}", ex);
+        }
+
+        var root = document.Root?.Name.LocalName;
+        var isTrx = root == "TestRun";
+        var isJunit = root is "testsuites" or "testsuite";
+        if (isTrx && kind is TestReportKinds.Auto or TestReportKinds.Trx)
+        {
+            return TrxTestCounts.ReadFile(path);
+        }
+
+        if (isJunit && kind is TestReportKinds.Auto or TestReportKinds.Junit)
+        {
+            return ReadJunit(document, name);
+        }
+
+        if (kind != TestReportKinds.Auto && explicitPath)
+        {
+            throw new InvalidDataException($"{name} is not a {kind} report.");
+        }
+
+        return null;
+    }
+
+    private static TrxCounts ReadJunit(XDocument document, string name)
+    {
+        var cases = document.Descendants().Where(e => e.Name.LocalName == "testcase").ToList();
+        var skipped = cases.Count(c => c.Elements().Any(e => e.Name.LocalName == "skipped"));
+        var failed = cases.Count(c => c.Elements().Any(e => e.Name.LocalName is "failure" or "error"));
+        if (cases.Count == 0 && document.Root is { } root
+            && int.TryParse(root.Attribute("tests")?.Value, out var declared) && declared > 0)
+        {
+            throw new InvalidDataException($"{name} declares {declared} tests but has no testcase elements.");
+        }
+
+        return new TrxCounts(1, cases.Count, skipped, failed);
+    }
+
+    private static TrxCounts? ReadJestJson(string path, string name, bool tolerant)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            using var document = JsonDocument.Parse(stream);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("numTotalTests", out var totalElement)
+                || !totalElement.TryGetInt32(out var total))
+            {
+                return tolerant ? null : throw new InvalidDataException($"{name} has no numTotalTests; it is not a Jest or Vitest JSON report.");
+            }
+
+            var skipped = Number(root, "numPendingTests") + Number(root, "numTodoTests");
+            var failed = Number(root, "numFailedTests");
+            return new TrxCounts(1, total, skipped, failed);
+        }
+        catch (JsonException ex)
+        {
+            return tolerant ? null : throw new InvalidDataException($"{name} is not valid JSON: {ex.Message}", ex);
+        }
+    }
+
+    private static int Number(JsonElement root, string property) =>
+        root.TryGetProperty(property, out var value) && value.TryGetInt32(out var number) ? number : 0;
+
+    private static IEnumerable<string> Files(string root, IReadOnlyList<string> patterns)
+    {
+        var stack = new Stack<string>();
+        stack.Push(root);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (stack.Count > 0)
+        {
+            var folder = stack.Pop();
+            foreach (var file in Directory.EnumerateFiles(folder))
+            {
+                var relative = GlobMatcher.Normalize(Path.GetRelativePath(root, file));
+                if (GlobMatcher.IsMatch(relative, patterns) && seen.Add(file))
+                {
+                    yield return file;
+                }
+            }
+
+            foreach (var sub in Directory.EnumerateDirectories(folder))
+            {
+                if (!SkippedFolders.Contains(Path.GetFileName(sub), StringComparer.OrdinalIgnoreCase))
+                {
+                    stack.Push(sub);
+                }
+            }
+        }
+    }
+}

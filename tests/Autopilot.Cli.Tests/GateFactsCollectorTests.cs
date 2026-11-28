@@ -184,7 +184,25 @@ public sealed class GateFactsCollectorTests
         Assert.False(input.Tests.TestCountsKnown);
         Assert.Equal(0, input.Tests.TestCountBefore);
         Assert.Contains("could not be counted", input.Tests.Log);
-        Assert.Contains("tests.count", MergeGate.Evaluate(input, config).Findings.Select(f => f.RuleId));
+        var decision = MergeGate.Evaluate(input, config);
+        Assert.DoesNotContain("tests.count", decision.Findings.Select(f => f.RuleId));
+        Assert.Contains("tests.count", decision.Warnings.Select(f => f.RuleId));
+    }
+
+    [Fact]
+    public async Task Junit_report_written_by_a_non_dotnet_test_command_is_counted()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
+        {
+            ["junit.xml"] = "<testsuites><testsuite tests=\"3\"><testcase name=\"a\"/><testcase name=\"b\"><skipped/></testcase><testcase name=\"c\"/></testsuite></testsuites>",
+        });
+        var commit = await repo.Git.GetCommitAsync("main");
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo ok", Test = "echo ok" } };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", commit, commit, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.TestCountsKnown);
+        Assert.Equal(3, input.Tests.TestCountAfter);
     }
 
     [Fact]

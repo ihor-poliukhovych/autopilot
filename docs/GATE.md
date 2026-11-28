@@ -37,7 +37,12 @@ reviews and merges.
 | `paths.risk` | a change touches `riskPaths` | yes |
 | `tests.build` | the branch does not build | |
 | `tests.pass` | the branch's tests fail | |
-| `tests.count` | fewer tests than on the base, or tests could not be counted | |
+| `tests.count` | fewer tests than on the base | |
+
+Test counts come from TRX (`dotnet test`), JUnit XML, or a Jest/Vitest JSON report, set by `gate.testReport`
+(`kind`: `auto`, `trx`, `junit`, `jest-json`; `path`: a glob pattern relative to the checkout; default is auto-detect).
+When no supported report is found the count is unknown: the gate records the warning "test count unknown" and still applies
+the other rules (tests changed, build, tests passed).
 | `tests.skips` | tests newly skipped | |
 | `tests.deleted` | a test file deleted or renamed out of the test paths | |
 | `evidence.work-item` | no work item id | |

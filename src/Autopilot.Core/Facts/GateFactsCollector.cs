@@ -242,7 +242,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
                 var started = DateTime.UtcNow.AddSeconds(-2);
                 var test = await ShellRunner.RunAsync(testCommand, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
                 AppendLog(log, test);
-                var counts = ReadCounts(results, started, log);
+                var counts = ReadRunCounts(results, path, started, log);
                 return new CheckoutRun(true, test.Succeeded, counts, build, test, testCommand, Plan: plan);
             }
             finally
@@ -333,6 +333,36 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         var found = ran == 0 || files > 0;
         return new CheckoutRun(true, succeeded, ran == 0 ? new TrxCounts(1, 0, 0, 0) : new TrxCounts(found ? files : 0, total, skipped, failed),
             build, last, config.Commands.Test, Plan: plan);
+    }
+
+    /// <summary>
+    /// For <c>dotnet test</c> with the default report setting the harness' TRX folder is read. Otherwise the
+    /// report files the test command wrote into the checkout are read, by gate.testReport.
+    /// </summary>
+    private TrxCounts ReadRunCounts(string results, string checkout, DateTime started, StringBuilder log)
+    {
+        var report = config.Gate.TestReport ?? new TestReportConfig();
+        var harnessTrx = IsDotnetTest(config.Commands.Test)
+            && string.IsNullOrWhiteSpace(report.Path)
+            && report.Kind is TestReportKinds.Auto or TestReportKinds.Trx;
+        return harnessTrx ? ReadCounts(results, started, log) : ReadReportCounts(checkout, report, started, log);
+    }
+
+    private static TrxCounts ReadReportCounts(string checkout, TestReportConfig report, DateTime started, StringBuilder log)
+    {
+        try
+        {
+            var counts = TestReportCounts.Read(checkout, report, started);
+            log.AppendLine(counts.Found
+                ? $"-> test report ({report.Kind}): {counts.Files} file(s), {counts.Total} tests, {counts.Skipped} skipped, {counts.Failed} failed"
+                : "-> test report: no supported report file found, so the tests could not be counted and the test count is unknown (set gate.testReport to point at the report)");
+            return counts;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            log.AppendLine($"-> test report could not be read, so the tests could not be counted: {ex.Message}");
+            return TrxCounts.None;
+        }
     }
 
     private static TrxCounts ReadCounts(string results, DateTime started, StringBuilder log)
