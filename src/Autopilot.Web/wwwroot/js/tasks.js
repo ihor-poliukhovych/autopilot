@@ -203,6 +203,13 @@ async function renderList(ctx, sel, select) {
   const selected = new Set(); // ids of the checked task rows; survives a list reload
   const expanded = new Map(); // group id -> false when collapsed; kept here so it survives a list refresh
 
+  // One search input for the life of the list, so typing keeps its focus while the list reloads under it.
+  const search = h('input', { type: 'search', class: 'tb-search', placeholder: 'Search by title or number', 'aria-label': 'Search tasks', maxlength: 100 });
+  let debounce = null;
+  const runSearch = () => { query.q = search.value.trim(); query.page = 1; load().catch(e => toast(e.message, true)); };
+  search.addEventListener('input', () => { clearTimeout(debounce); debounce = setTimeout(runSearch, 300); });
+  search.addEventListener('keydown', ev => { if (ev.key === 'Enter') { clearTimeout(debounce); runSearch(); } });
+
   async function load() {
     const filtered = !!(query.state || query.q);
     const params = new URLSearchParams({ pageSize: String(filtered ? PAGE_SIZE : TREE_PAGE_SIZE), page: String(filtered ? query.page : 1) });
@@ -210,22 +217,15 @@ async function renderList(ctx, sel, select) {
     if (query.q) params.set('q', query.q);
     const [data, tree] = await Promise.all([get(`${base(key)}/tasks?${params}`), filtered ? null : get(`${base(key)}/tasks/tree`)]);
     query.page = data.page;
+    const keepFocus = document.activeElement === search;
     clear(holder);
-    holder.append(
-      h('div', { class: 'page-head' },
-        h('div', {}, h('h1', {}, 'Tasks'), h('p', {}, 'Open work items with their triage, last run and pool state.')),
-        h('div', { class: 'row' },
-          h('button', { type: 'button', onclick: () => load().catch(e => toast(e.message, true)) }, 'Refresh'),
-          data.localTasks ? h('button', { class: 'primary', type: 'button', onclick: () => showAddForm(ctx, holder, load) }, 'Add a task') : null)));
+    holder.append(toolbar(ctx, data, query, load, search, () => showAddForm(ctx, holder, load)));
+    if (keepFocus) search.focus();
     if (data.legacyTaskFiles) {
       holder.append(h('div', { class: 'banner' }, 'This project still has task files in its folder. Run ', h('code', {}, 'autopilot task import-files'), ' to move them into the workspace so you can edit them here.'));
     }
-    if (data.status.busy) {
-      holder.append(h('div', { class: 'banner info' }, `A run is active (${data.status.owner}). `, h('a', { href: `#/p/${encodeURIComponent(key)}/runs` }, 'Follow it on the Runs page.')));
-    }
-    if (data.counts.all > 0) holder.append(filterBar(data, query, load));
     if (data.counts.all > 0 && !data.items.length) {
-      holder.append(h('div', { class: 'card' }, emptyState('No task matches this filter.', { label: 'Clear the filter', onclick: () => { query.state = ''; query.q = ''; query.page = 1; load().catch(e => toast(e.message, true)); } }, 'Nothing to show')));
+      holder.append(h('div', { class: 'card' }, emptyState('No task matches this filter.', { label: 'Clear the filter', onclick: () => { query.state = ''; query.q = ''; search.value = ''; query.page = 1; load().catch(e => toast(e.message, true)); } }, 'Nothing to show')));
       return data;
     }
     if (!data.items.length) {
@@ -322,7 +322,7 @@ async function renderList(ctx, sel, select) {
   sel.reloadList = () => load().catch(() => {});
   const data = await load();
   if (data.status.busy || Object.values(data.triageJobs).some(j => j.isActive)) timer = setInterval(() => load().catch(() => {}), 5000);
-  return () => { if (timer) clearInterval(timer); };
+  return () => { if (timer) clearInterval(timer); clearTimeout(debounce); };
 }
 
 async function start(button, { key }, item, reload) {
@@ -352,16 +352,26 @@ function triageJobBadge(job) {
   return null;
 }
 
-function filterBar(data, query, load) {
+/** One compact toolbar: title and counts, search, Refresh, Add, the run chip; the filter chips sit in a row directly under it. */
+function toolbar(ctx, data, query, load, search, add) {
   const go = () => load().catch(e => toast(e.message, true));
-  const search = h('input', { type: 'search', placeholder: 'Search by title or number', value: query.q, 'aria-label': 'Search tasks', maxlength: 100 });
-  search.addEventListener('keydown', ev => { if (ev.key === 'Enter') { query.q = search.value.trim(); query.page = 1; go(); } });
-  return h('div', { class: 'card stack' },
-    h('div', { class: 'row' }, STATES.map(([value, label, count]) => h('button', {
-      type: 'button', class: query.state === value ? 'primary' : 'ghost', 'aria-pressed': String(query.state === value),
+  const hasTasks = data.counts.all > 0;
+  const run = data.status.busy
+    ? h('a', { class: 'chip run tb-run', href: `#/p/${encodeURIComponent(ctx.key)}/runs`, title: `A run is active (${data.status.owner}). Follow it on the Runs page.` },
+      h('span', { class: 'dot' }), 'Run active')
+    : null;
+  return h('div', { class: 'tasks-head', 'data-part': 'tasks-head' },
+    h('div', { class: 'tasks-toolbar', 'data-part': 'tasks-toolbar' },
+      h('div', { class: 'tb-title' }, h('h1', {}, 'Tasks'), h('span', { class: 'muted tb-counts' }, `${data.counts.all} open`)),
+      h('div', { class: 'tb-controls' },
+        search,
+        run,
+        h('button', { type: 'button', class: 'tb-btn', onclick: go }, 'Refresh'),
+        data.localTasks ? h('button', { class: 'primary tb-btn', type: 'button', onclick: add }, '+ Add a task') : null)),
+    hasTasks ? h('div', { class: 'tb-filters', 'data-part': 'task-filters', role: 'group', 'aria-label': 'Filter tasks' }, STATES.map(([value, label, count]) => h('button', {
+      type: 'button', class: `tb-chip${query.state === value ? ' active' : ''}`, 'aria-pressed': String(query.state === value),
       onclick: () => { query.state = value; query.page = 1; go(); },
-    }, `${label} (${data.counts[count]})`))),
-    h('div', { class: 'row' }, search, h('button', { type: 'button', onclick: () => { query.q = search.value.trim(); query.page = 1; go(); } }, 'Search')));
+    }, label, h('span', { class: 'tb-chip-count' }, String(data.counts[count]))))) : null);
 }
 
 function pager(data, query, load) {
