@@ -22,7 +22,36 @@ public static class TestReportCounts
 
     private static readonly string[] SkippedFolders = ["node_modules", ".git"];
 
-    public static TrxCounts Read(string root, TestReportConfig report, DateTime notBeforeUtc)
+    /// <summary>
+    /// Remembers size and write time of every file the report patterns match, taken before the test command
+    /// runs. A report that was committed to the repository is in this snapshot and is ignored by
+    /// <c>Read(root, report, before)</c> unless the run rewrote it.
+    /// </summary>
+    public static IReadOnlyDictionary<string, (long Length, long Ticks)> Snapshot(string root, TestReportConfig report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        var result = new Dictionary<string, (long Length, long Ticks)>(StringComparer.OrdinalIgnoreCase);
+        if (!Directory.Exists(root))
+        {
+            return result;
+        }
+
+        var patterns = string.IsNullOrWhiteSpace(report.Path) ? DefaultPatterns : [report.Path.Trim()];
+        foreach (var file in Files(root, patterns))
+        {
+            var info = new FileInfo(file);
+            result[file] = (info.Length, info.LastWriteTimeUtc.Ticks);
+        }
+
+        return result;
+    }
+
+    /// <summary>Counts only the report files that are new or changed since <paramref name="before"/>.</summary>
+    public static TrxCounts Read(string root, TestReportConfig report, IReadOnlyDictionary<string, (long Length, long Ticks)> before) =>
+        Read(root, report, DateTime.MinValue, before);
+
+    public static TrxCounts Read(string root, TestReportConfig report, DateTime notBeforeUtc,
+        IReadOnlyDictionary<string, (long Length, long Ticks)>? before = null)
     {
         ArgumentNullException.ThrowIfNull(report);
         if (!Directory.Exists(root))
@@ -40,6 +69,15 @@ public static class TestReportCounts
             if (File.GetLastWriteTimeUtc(file) < notBeforeUtc)
             {
                 continue;
+            }
+
+            if (before is not null && before.TryGetValue(file, out var old))
+            {
+                var info = new FileInfo(file);
+                if (old.Length == info.Length && old.Ticks == info.LastWriteTimeUtc.Ticks)
+                {
+                    continue; // There before the run and not rewritten by it: a committed or stale report.
+                }
             }
 
             var counts = ReadFile(file, kind, explicitPath);

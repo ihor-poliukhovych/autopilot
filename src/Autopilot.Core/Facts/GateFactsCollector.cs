@@ -234,15 +234,19 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 
                 if (plan is { IsAffected: true })
                 {
+                    // Only reached for dotnet test (checked above), whose TRX files the harness counts:
+                    // gate.testReport (kind or path) is intentionally ignored on this path.
                     return await RunAffectedAsync(path, label, plan, results, build, log, ct).ConfigureAwait(false);
                 }
 
                 var testCommand = TrxTestCounts.WithTrxLogger(config.Commands.Test, results) ?? config.Commands.Test;
                 log.AppendLine($"== {label}: {testCommand}");
                 var started = DateTime.UtcNow.AddSeconds(-2);
+                // Report files already in the checkout (committed to the repo) are not this run's result.
+                var before = TestReportCounts.Snapshot(path, config.Gate.TestReport ?? new TestReportConfig());
                 var test = await ShellRunner.RunAsync(testCommand, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
                 AppendLog(log, test);
-                var counts = ReadRunCounts(results, path, started, log);
+                var counts = ReadRunCounts(results, path, started, before, log);
                 return new CheckoutRun(true, test.Succeeded, counts, build, test, testCommand, Plan: plan);
             }
             finally
@@ -339,20 +343,22 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     /// For <c>dotnet test</c> with the default report setting the harness' TRX folder is read. Otherwise the
     /// report files the test command wrote into the checkout are read, by gate.testReport.
     /// </summary>
-    private TrxCounts ReadRunCounts(string results, string checkout, DateTime started, StringBuilder log)
+    private TrxCounts ReadRunCounts(string results, string checkout, DateTime started,
+        IReadOnlyDictionary<string, (long Length, long Ticks)> before, StringBuilder log)
     {
         var report = config.Gate.TestReport ?? new TestReportConfig();
         var harnessTrx = IsDotnetTest(config.Commands.Test)
             && string.IsNullOrWhiteSpace(report.Path)
             && report.Kind is TestReportKinds.Auto or TestReportKinds.Trx;
-        return harnessTrx ? ReadCounts(results, started, log) : ReadReportCounts(checkout, report, started, log);
+        return harnessTrx ? ReadCounts(results, started, log) : ReadReportCounts(checkout, report, before, log);
     }
 
-    private static TrxCounts ReadReportCounts(string checkout, TestReportConfig report, DateTime started, StringBuilder log)
+    private static TrxCounts ReadReportCounts(string checkout, TestReportConfig report,
+        IReadOnlyDictionary<string, (long Length, long Ticks)> before, StringBuilder log)
     {
         try
         {
-            var counts = TestReportCounts.Read(checkout, report, started);
+            var counts = TestReportCounts.Read(checkout, report, before);
             log.AppendLine(counts.Found
                 ? $"-> test report ({report.Kind}): {counts.Files} file(s), {counts.Total} tests, {counts.Skipped} skipped, {counts.Failed} failed"
                 : "-> test report: no supported report file found, so the tests could not be counted and the test count is unknown (set gate.testReport to point at the report)");

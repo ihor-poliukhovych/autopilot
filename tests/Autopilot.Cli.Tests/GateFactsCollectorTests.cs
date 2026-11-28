@@ -24,6 +24,7 @@ public sealed class GateFactsCollectorTests
         goto loop
         :done
         echo Passed!  - Failed: 0, Passed: 999, Skipped: 0, Total: 999
+        if exist "%CD%\two.template" copy /y "%CD%\two.template" "%CD%\out.xml" >nul
         if "%RD%"=="" exit /b 7
         copy /y "%CD%\result.trx" "%RD%\r.trx" >nul
         """;
@@ -192,17 +193,34 @@ public sealed class GateFactsCollectorTests
     [Fact]
     public async Task Junit_report_written_by_a_non_dotnet_test_command_is_counted()
     {
+        // The committed junit.xml is stale (1 test); the test command writes the real one (3 tests).
         using var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
         {
-            ["junit.xml"] = "<testsuites><testsuite tests=\"3\"><testcase name=\"a\"/><testcase name=\"b\"><skipped/></testcase><testcase name=\"c\"/></testsuite></testsuites>",
+            ["junit.xml"] = "<testsuites><testsuite tests=\"1\"><testcase name=\"old\"/></testsuite></testsuites>",
+            ["fresh.template"] = JunitThree,
         });
+        var commit = await repo.Git.GetCommitAsync("main");
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo ok", Test = Shell.PrintFile("fresh.template") + " > junit.xml" } };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", commit, commit, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.TestCountsKnown, input.Tests.Log);
+        Assert.Equal(3, input.Tests.TestCountAfter);
+        Assert.Equal(3, input.Tests.TestCountBefore);
+    }
+
+    private const string JunitThree = "<testsuites><testsuite tests=\"3\"><testcase name=\"a\"/><testcase name=\"b\"><skipped/></testcase><testcase name=\"c\"/></testsuite></testsuites>";
+
+    [Fact]
+    public async Task Committed_report_that_the_test_command_does_not_rewrite_is_ignored()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["junit.xml"] = JunitThree });
         var commit = await repo.Git.GetCommitAsync("main");
         var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo ok", Test = "echo ok" } };
 
         var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", commit, commit, NoEvidence, CancellationToken.None);
 
-        Assert.True(input.Tests.TestCountsKnown);
-        Assert.Equal(3, input.Tests.TestCountAfter);
+        Assert.False(input.Tests.TestCountsKnown, input.Tests.Log);
     }
 
     [Fact]
@@ -210,13 +228,13 @@ public sealed class GateFactsCollectorTests
     {
         using var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
         {
-            ["reports/jest.json"] = "{\"numTotalTests\":7,\"numFailedTests\":1,\"numPendingTests\":2,\"numTodoTests\":1}",
+            ["jest.template"] = "{\"numTotalTests\":7,\"numFailedTests\":1,\"numPendingTests\":2,\"numTodoTests\":1}",
         });
         var commit = await repo.Git.GetCommitAsync("main");
         var config = new AutopilotConfig
         {
-            Commands = new CommandsConfig { Build = "echo ok", Test = "echo ok" },
-            Gate = new GateConfig { TestReport = new TestReportConfig { Kind = TestReportKinds.JestJson, Path = "reports/*.json" } },
+            Commands = new CommandsConfig { Build = "echo ok", Test = Shell.PrintFile("jest.template") + " > jest-out.json" },
+            Gate = new GateConfig { TestReport = new TestReportConfig { Kind = TestReportKinds.JestJson, Path = "jest-out.json" } },
         };
 
         var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", commit, commit, NoEvidence, CancellationToken.None);
@@ -239,13 +257,13 @@ public sealed class GateFactsCollectorTests
         using var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
         {
             ["result.trx"] = Trx(3, 0),
-            ["out/junit.xml"] = "<testsuite tests=\"2\"><testcase name=\"a\"/><testcase name=\"b\"/></testsuite>",
+            ["two.template"] = "<testsuite tests=\"2\"><testcase name=\"a\"/><testcase name=\"b\"/></testsuite>",
         });
         var commit = await repo.Git.GetCommitAsync("main");
         var config = new AutopilotConfig
         {
             Commands = new CommandsConfig { Build = "echo ok", Test = "dotnet test" },
-            Gate = new GateConfig { TestReport = new TestReportConfig { Kind = TestReportKinds.Junit, Path = "out/*.xml" } },
+            Gate = new GateConfig { TestReport = new TestReportConfig { Kind = TestReportKinds.Junit, Path = "out.xml" } },
         };
 
         var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", commit, commit, NoEvidence, CancellationToken.None);
