@@ -18,7 +18,7 @@ reviews and merges.
   version, so changing any of them makes a new key. The gate log says when it reused a
   cached result. Only a complete result (build passed, tests counted) is cached; delete
   the folder to force a fresh run.
-- Test counts from TRX files that `dotnet test` writes into a folder the gate owns.
+- Test counts from report files: TRX that `dotnet test` writes into a folder the gate owns, JUnit XML, or Jest/Vitest JSON.
   Summary text in the output is ignored, so a test that prints a fake summary changes
   nothing.
 - The evidence chain: the work item, the stored triage result (and a hash of the work
@@ -38,7 +38,6 @@ reviews and merges.
 | `tests.build` | the branch does not build | |
 | `tests.pass` | the branch's tests fail | |
 | `tests.count` | fewer tests than on the base | |
-
 | `tests.skips` | tests newly skipped | |
 | `tests.deleted` | a test file deleted or renamed out of the test paths | |
 | `evidence.work-item` | no work item id | |
