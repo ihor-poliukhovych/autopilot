@@ -166,6 +166,33 @@ public sealed record GateConfig
     /// reference a changed project. The pool's final PR check and the post-merge check are always full.
     /// </summary>
     public string Scope { get; init; } = GateScopes.Full;
+
+    /// <summary>Where the gate reads test counts from. Default: detect the format from the files found.</summary>
+    public TestReportConfig TestReport { get; init; } = new();
+}
+
+public sealed record TestReportConfig
+{
+    /// <summary>One of <see cref="TestReportKinds.All"/>.</summary>
+    public string Kind { get; init; } = TestReportKinds.Auto;
+
+    /// <summary>
+    /// Glob pattern, relative to the checkout, of the report files the test command writes
+    /// (for example <c>reports/junit.xml</c>). Empty means the usual locations for the kind.
+    /// </summary>
+    public string Path { get; init; } = string.Empty;
+}
+
+public static class TestReportKinds
+{
+    public const string Auto = "auto";
+    public const string Trx = "trx";
+    public const string Junit = "junit";
+    public const string JestJson = "jest-json";
+
+    public const string VitestJson = "vitest-json";
+
+    public static IReadOnlyList<string> All { get; } = [Auto, Trx, Junit, JestJson, VitestJson];
 }
 
 public static class GateScopes

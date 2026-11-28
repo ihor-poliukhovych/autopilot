@@ -208,6 +208,15 @@ public static class ConfigLoader
             {
                 problems.Add($"gate.scope is \"{config.Gate.Scope}\". Use one of: {string.Join(", ", GateScopes.All)}.");
             }
+
+            if (config.Gate.TestReport is null)
+            {
+                problems.Add("gate.testReport is missing. Remove the key to auto-detect the report format.");
+            }
+            else if (!TestReportKinds.All.Contains(config.Gate.TestReport.Kind ?? string.Empty, StringComparer.Ordinal))
+            {
+                problems.Add($"gate.testReport.kind is \"{config.Gate.TestReport.Kind}\". Use one of: {string.Join(", ", TestReportKinds.All)}.");
+            }
         }
 
         if (config.Roles is null)
@@ -293,6 +302,15 @@ public static class ConfigLoader
             problems.Add($"pool.concurrency is {pool.Concurrency}. Use a number from 1 to {PoolConfig.MaxConcurrency}.");
         }
 
+        if (pool.Triage is null)
+        {
+            problems.Add("pool.triage is missing. Remove it to use the defaults.");
+        }
+        else if (pool.Triage.Concurrency < 1)
+        {
+            problems.Add($"pool.triage.concurrency is {pool.Triage.Concurrency}. Use a number of 1 or more.");
+        }
+
         if (pool.Master is null)
         {
             problems.Add("pool.master is missing. Remove it to use the defaults.");
@@ -300,6 +318,14 @@ public static class ConfigLoader
         else if (pool.Master.MaxDecisionsPerRun < 0)
         {
             problems.Add("pool.master.maxDecisionsPerRun cannot be negative.");
+        }
+
+        foreach (var category in pool.Master?.StayHuman ?? [])
+        {
+            if (!PoolCategories.All.Contains(category, StringComparer.Ordinal))
+            {
+                problems.Add($"pool.master.stayHuman entry \"{category}\" is unknown. Use any of: {string.Join(", ", PoolCategories.All)}.");
+            }
         }
 
         if (pool.OnFailure is null)
