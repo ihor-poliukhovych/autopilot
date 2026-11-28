@@ -342,6 +342,11 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .tree-status.status-in-progress { color: var(--run); }
 .tree-status.status-needs-you { color: var(--warn); }
 .task-card .inbox-title { -webkit-line-clamp: 3; line-clamp: 3; }
+/* The Tasks page uses the full width (no big side margins) and never overflows horizontally. */
+main:has(.tasks-layout) { max-width: none; padding-left: var(--s3); padding-right: var(--s3); }
+.tasks-layout { max-width: 100%; }
+.tasks-layout .app-left, .tasks-layout .app-right { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.task-note { min-width: 0; max-width: 100%; margin: 0; padding: var(--s2) var(--s3); color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; white-space: normal; border-left: 3px solid var(--border-strong); }
 /* Up to 900px both pages are one usable column: the right area stays in the flow (no drawer), nothing overflows. */
 @media (max-width: 900px) {
   .pool-layout, .tasks-layout { grid-template-columns: minmax(0, 1fr); }
