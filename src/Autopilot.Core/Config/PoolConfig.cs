@@ -29,7 +29,15 @@ public sealed record PoolConfig
 
     public PoolRetryConfig Retry { get; init; } = new();
 
+    public PoolTriageConfig Triage { get; init; } = new();
+
     public const int MaxConcurrency = 4;
+}
+
+public sealed record PoolTriageConfig
+{
+    /// <summary>How many queued tasks are triaged at the same time, in the background while the pool works. At least 1.</summary>
+    public int Concurrency { get; init; } = 3;
 }
 
 public sealed record PoolRetryConfig

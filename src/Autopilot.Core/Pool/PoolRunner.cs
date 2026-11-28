@@ -273,6 +273,14 @@ public sealed class PoolRunner(
         var tried = 0;
         var lastWait = new Dictionary<string, string>(StringComparer.Ordinal);
 
+        // Queued tasks are triaged ahead of time in the background, so their expected paths are known early.
+        var queuedNow = Array.Empty<string>();
+        var aheadInflight = new System.Collections.Concurrent.ConcurrentDictionary<string, Task>(StringComparer.Ordinal);
+        var startedIds = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
+        Task AheadWaitAsync(string id) => aheadInflight.TryGetValue(id, out var ahead) ? ahead : Task.CompletedTask;
+        using var aheadCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var aheadTask = _options.Tasks is null ? Task.CompletedTask : Task.Run(() => TriageAheadAsync(aheadCts.Token), CancellationToken.None);
+
         try
         {
         while (!ct.IsCancellationRequested)
@@ -358,14 +366,18 @@ public sealed class PoolRunner(
 
                     pending.RemoveAt(i);
                     handled.Add(id);
+                    startedIds[id] = true;
                     tried++;
                     lastWait.Remove(id);
                     var started = clock.GetUtcNow();
                     state?.SetSlot(id, "running", $"slot {running.Count + 1}", started);
                     Record(PoolRunEvent.SlotGranted, id, $"slot {running.Count + 1}");
-                    running[Work(id, unattended, Reserve, decisions, bugs, cleanedUp, () => Interlocked.Increment(ref decisionsMade), Record, ct)] = (id, started);
+                    running[Work(id, unattended, Reserve, decisions, bugs, cleanedUp, () => Interlocked.Increment(ref decisionsMade), Record, AheadWaitAsync, ct)] = (id, started);
                 }
             }
+
+            // The tasks that still wait (the others have their slot) are the ones worth triaging ahead of time.
+            Volatile.Write(ref queuedNow, [.. pending]);
 
             if (running.Count == 0)
             {
@@ -448,6 +460,8 @@ public sealed class PoolRunner(
             stopped ??= $"The pool stopped on an unexpected error: {ex.GetType().Name}: {ex.Message}";
         }
 
+        await aheadCts.CancelAsync().ConfigureAwait(false);
+        await aheadTask.ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         state?.ClearSlots();
         Record(PoolRunEvent.WorkFinished);
@@ -472,6 +486,95 @@ public sealed class PoolRunner(
         Directory.CreateDirectory(reportFolder);
         await File.WriteAllTextAsync(result.ReportPath!, Report(result, clock.GetUtcNow()), ct).ConfigureAwait(false);
         return result;
+
+        // Triages the queued tasks that have no valid stored triage, in queue order, up to pool.triage.concurrency
+        // at a time. Each triage counts against the budget. Ends when the run ends, is cancelled or stops.
+        async Task TriageAheadAsync(CancellationToken token)
+        {
+            var tasks = _options.Tasks!;
+            var attempted = new HashSet<string>(StringComparer.Ordinal);
+            var active = new List<Task>();
+            try
+            {
+                while (!token.IsCancellationRequested && stopped is null)
+                {
+                    active.RemoveAll(t => t.IsCompleted);
+                    var width = Math.Max(1, _options.Config().Triage.Concurrency);
+                    var started = false;
+                    if (active.Count < width)
+                    {
+                        foreach (var id in Volatile.Read(ref queuedNow))
+                        {
+                            if (!attempted.Add(id))
+                            {
+                                continue;
+                            }
+
+                            if ((await tasks.TriageStateAsync(id, token).ConfigureAwait(false)).State != PoolTriageState.Missing
+                                || _options.TaskLock?.TriageHolder(projectKey, id) is not null)
+                            {
+                                continue;
+                            }
+
+                            // Announce first, then look whether the task's own run has begun: either that run sees
+                            // this triage and waits for it, or this step sees the run and leaves the task alone.
+                            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                            aheadInflight[id] = done.Task;
+                            if (startedIds.ContainsKey(id) || Reserve(id, "triage") is not null)
+                            {
+                                var budgetOut = !startedIds.ContainsKey(id);
+                                aheadInflight.TryRemove(id, out _);
+                                done.SetResult();
+                                if (budgetOut)
+                                {
+                                    return;
+                                }
+
+                                continue;
+                            }
+
+                            var triage = TriageOneAsync(id, done, token);
+                            active.Add(triage);
+                            started = true;
+                            break;
+                        }
+                    }
+
+                    if (!started)
+                    {
+                        await Task.Delay(Min(_options.PollInterval, TimeSpan.FromMilliseconds(200)), token).ConfigureAwait(false);
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception)
+            {
+                // A failing look-ahead never stops the pool: a task is triaged by its own run when it is not yet.
+            }
+            finally
+            {
+                try { await Task.WhenAll(active).ConfigureAwait(false); } catch (Exception) { }
+            }
+        }
+
+        async Task TriageOneAsync(string id, TaskCompletionSource done, CancellationToken token)
+        {
+            try
+            {
+                await _options.Tasks!.RetriageAsync(id, token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // The task's own run triages it again and reports what is wrong.
+            }
+            finally
+            {
+                aheadInflight.TryRemove(id, out _);
+                done.TrySetResult();
+            }
+        }
 
         async Task<PoolTaskInfo> InfoAsync(string id)
         {
@@ -541,10 +644,10 @@ public sealed class PoolRunner(
         }
     }
 
-    private Task<Processed> Work(string id, bool unattended, Func<string?, string, string?> reserve, List<PoolDecision> decisions, List<string> bugs, List<string> cleanedUp, Func<int> nextDecision, Action<PoolRunEvent, string?, string?> record, CancellationToken ct) =>
-        Task.Run(() => WorkAsync(id, unattended, reserve, decisions, bugs, cleanedUp, nextDecision, record, ct), CancellationToken.None);
+    private Task<Processed> Work(string id, bool unattended, Func<string?, string, string?> reserve, List<PoolDecision> decisions, List<string> bugs, List<string> cleanedUp, Func<int> nextDecision, Action<PoolRunEvent, string?, string?> record, Func<string, Task> aheadWait, CancellationToken ct) =>
+        Task.Run(() => WorkAsync(id, unattended, reserve, decisions, bugs, cleanedUp, nextDecision, record, aheadWait, ct), CancellationToken.None);
 
-    private async Task<Processed> WorkAsync(string id, bool unattended, Func<string?, string, string?> reserve, List<PoolDecision> decisions, List<string> bugs, List<string> cleanedUp, Func<int> nextDecision, Action<PoolRunEvent, string?, string?> record, CancellationToken ct)
+    private async Task<Processed> WorkAsync(string id, bool unattended, Func<string?, string, string?> reserve, List<PoolDecision> decisions, List<string> bugs, List<string> cleanedUp, Func<int> nextDecision, Action<PoolRunEvent, string?, string?> record, Func<string, Task> aheadWait, CancellationToken ct)
     {
         IDisposable? taskLock = null;
         try
@@ -706,6 +809,8 @@ public sealed class PoolRunner(
         // master answer a needs-human question and triages again. Null when the task is agent-ready.
         async Task<Processed?> PrepareAsync(IPoolMaster master, PoolConfig config, IPoolTasks tasks)
         {
+            // A background triage of this task may be running: wait for it, so the task is not triaged twice.
+            await aheadWait(id).ConfigureAwait(false);
             var triage = await tasks.TriageStateAsync(id, ct).ConfigureAwait(false);
             if (triage.State == PoolTriageState.Missing)
             {
