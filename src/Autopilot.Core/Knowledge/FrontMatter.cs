@@ -10,58 +10,34 @@ public static class FrontMatter
     public static KbEntry Parse(string path, string content, string? defaultKind = null)
     {
         var issues = new List<KbIssue>();
-        var lines = content.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-        if (lines.Length > 0 && lines[0].Length > 0 && lines[0][0] == '﻿') lines[0] = lines[0][1..];
-
+        var lines = content.TrimStart('﻿').Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
         Dictionary<string, List<string>>? fields = null;
         var bodyStart = 0;
-        if (lines.Length > 0 && lines[0].TrimEnd() == "---")
+        if (lines[0].TrimEnd() == "---")
         {
-            var end = -1;
-            for (var i = 1; i < lines.Length; i++)
-                if (lines[i].TrimEnd() == "---") { end = i; break; }
-            if (end > 0)
-            {
-                fields = ParseFields(lines[1..end]);
-                bodyStart = end + 1;
-            }
+            var end = Array.FindIndex(lines, 1, l => l.TrimEnd() == "---");
+            if (end > 0) { fields = ParseFields(lines[1..end]); bodyStart = end + 1; }
             else issues.Add(new(KbIssueSeverity.Warning, "Front matter is not closed with '---'; ignored."));
         }
 
         var body = string.Join("\n", lines[bodyStart..]);
         var hasFm = fields is not null;
         fields ??= new(StringComparer.OrdinalIgnoreCase);
-        if (!hasFm)
-            issues.Add(new(KbIssueSeverity.Warning, "No front matter; defaults applied."));
-
-        string? Scalar(string key) =>
-            fields.TryGetValue(key + RawSuffix, out var v) && v[0].Length > 0 ? v[0] : null;
-
+        if (!hasFm) issues.Add(new(KbIssueSeverity.Warning, "No front matter; defaults applied."));
+        string? Scalar(string key) => fields.TryGetValue(key + RawSuffix, out var v) && v[0].Length > 0 ? v[0] : null;
         var title = Scalar("title");
-        if (title is null)
-        {
-            if (hasFm) issues.Add(new(KbIssueSeverity.Error, "Missing title."));
-            title = HeadingOf(body) ?? System.IO.Path.GetFileNameWithoutExtension(path);
-        }
+        if (title is null && hasFm) issues.Add(new(KbIssueSeverity.Error, "Missing title."));
+        title ??= HeadingOf(body) ?? System.IO.Path.GetFileNameWithoutExtension(path);
 
         var kind = Scalar("kind")?.ToLowerInvariant();
         if (kind is null) kind = defaultKind ?? KbKinds.Note;
         else if (!KbKinds.IsValid(kind))
-            issues.Add(new(KbIssueSeverity.Error,
-                $"Unknown kind '{kind}'. Allowed: {string.Join(", ", KbKinds.All)}."));
-
-        var updated = Date("updated");
-        var reviewed = Date("reviewed");
+            issues.Add(new(KbIssueSeverity.Error, $"Unknown kind '{kind}'. Allowed: {string.Join(", ", KbKinds.All)}."));
 
         var always = false;
         var alwaysRaw = Scalar("always");
-        if (alwaysRaw is not null)
-        {
-            if (bool.TryParse(alwaysRaw, out var b)) always = b;
-            else issues.Add(new(KbIssueSeverity.Error, $"Bad value for always: '{alwaysRaw}' (expected true or false)."));
-        }
-
-        var sources = List("sources").Select(s => s.TrimStart('#')).Where(s => s.Length > 0).ToList();
+        if (alwaysRaw is not null && !bool.TryParse(alwaysRaw, out always))
+            issues.Add(new(KbIssueSeverity.Error, $"Bad value for always: '{alwaysRaw}' (expected true or false)."));
 
         return new KbEntry
         {
@@ -70,9 +46,9 @@ public static class FrontMatter
             Kind = kind,
             Tags = List("tags"),
             Status = Scalar("status"),
-            Updated = updated,
-            Reviewed = reviewed,
-            Sources = sources,
+            Updated = Date("updated"),
+            Reviewed = Date("reviewed"),
+            Sources = List("sources").Select(s => s.TrimStart('#')).Where(s => s.Length > 0).ToList(),
             Always = always,
             Roles = List("roles"),
             Body = body,
@@ -94,15 +70,8 @@ public static class FrontMatter
             fields.TryGetValue(key, out var v) ? v.Where(x => x.Length > 0).ToList() : [];
     }
 
-    private static string? HeadingOf(string body)
-    {
-        foreach (var l in body.Split('\n'))
-        {
-            var t = l.Trim();
-            if (t.StartsWith("# ", StringComparison.Ordinal)) return t[2..].Trim();
-        }
-        return null;
-    }
+    private static string? HeadingOf(string body) =>
+        body.Split('\n').Select(l => l.Trim()).FirstOrDefault(t => t.StartsWith("# ", StringComparison.Ordinal))?[2..].Trim();
 
     // Supports "key: value", "key: [a, b]", "key: a, b" and block lists ("- item").
     private static Dictionary<string, List<string>> ParseFields(string[] lines)
@@ -113,8 +82,8 @@ public static class FrontMatter
         foreach (var raw in lines)
         {
             var line = raw.TrimEnd();
-            if (line.Trim().Length == 0 || line.TrimStart().StartsWith('#')) continue;
             var trimmed = line.TrimStart();
+            if (trimmed.Length == 0 || trimmed[0] == '#') continue;
             if (trimmed.StartsWith("- ", StringComparison.Ordinal) || trimmed == "-")
             {
                 current?.Add(Unquote(trimmed[1..].Trim()));
@@ -124,18 +93,14 @@ public static class FrontMatter
             if (colon <= 0 || char.IsWhiteSpace(line[0])) { current = null; continue; }
             var key = line[..colon].Trim();
             var value = line[(colon + 1)..].Trim();
-            var list = new List<string>();
-            map[key] = list;
-            current = list;
+            map[key] = current = [];
             if (value.Length == 0) continue;
             map[key + RawSuffix] = [Unquote(value)];
             if (value.StartsWith('[') && value.EndsWith(']')) value = value[1..^1];
-            foreach (var part in value.Split(','))
-                list.Add(Unquote(part.Trim()));
+            current.AddRange(value.Split(',').Select(p => Unquote(p.Trim())));
         }
         return map;
     }
 
-    private static string Unquote(string s) =>
-        s.Length >= 2 && (s[0] == '"' && s[^1] == '"' || s[0] == '\'' && s[^1] == '\'') ? s[1..^1] : s;
+    private static string Unquote(string s) => s.Length >= 2 && s[0] == s[^1] && s[0] is '"' or '\'' ? s[1..^1] : s;
 }

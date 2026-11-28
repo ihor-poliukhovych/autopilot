@@ -10,7 +10,7 @@ public sealed partial class KnowledgeLinks
     public KnowledgeLinks(IEnumerable<KbEntry> entries)
     {
         var list = entries.ToList();
-        var known = new HashSet<string>(list.Select(e => e.Path), StringComparer.OrdinalIgnoreCase);
+        var known = list.Select(e => e.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var e in list)
             foreach (var target in Targets(e))
                 if (known.Contains(target) && !string.Equals(target, e.Path, StringComparison.OrdinalIgnoreCase))
@@ -36,25 +36,17 @@ public sealed partial class KnowledgeLinks
             if (hash >= 0) raw = raw[..hash];
             try { raw = Uri.UnescapeDataString(raw); } catch { continue; }
             if (!raw.EndsWith(".md", StringComparison.OrdinalIgnoreCase)) continue;
-            var resolved = Resolve(dir, raw);
-            if (resolved is not null) yield return resolved;
-        }
-    }
-
-    private static string? Resolve(string dir, string rel)
-    {
-        var parts = new List<string>(dir.Length == 0 ? [] : dir.Split('/'));
-        foreach (var seg in rel.Replace('\\', '/').Split('/'))
-        {
-            if (seg is "" or ".") continue;
-            if (seg == "..")
+            var parts = new List<string>(dir.Length == 0 ? [] : dir.Split('/'));
+            var escapes = false;
+            foreach (var seg in raw.Replace('\\', '/').Split('/'))
             {
-                if (parts.Count == 0) return null;
-                parts.RemoveAt(parts.Count - 1);
+                if (seg is "" or ".") continue;
+                if (seg != "..") parts.Add(seg);
+                else if (parts.Count == 0) { escapes = true; break; }
+                else parts.RemoveAt(parts.Count - 1);
             }
-            else parts.Add(seg);
+            if (!escapes) yield return string.Join('/', parts);
         }
-        return string.Join('/', parts);
     }
 
     [GeneratedRegex(@"\[[^\]]*\]\(\s*([^)\s]+)(?:\s+""[^""]*"")?\s*\)")]

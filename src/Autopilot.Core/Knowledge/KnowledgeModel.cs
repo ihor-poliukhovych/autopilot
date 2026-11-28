@@ -5,11 +5,9 @@ public static class KbKinds
     public const string Adr = "adr";
     public const string Note = "note";
 
-    public static readonly IReadOnlyList<string> All =
-        ["adr", "rule", "skill", "glossary", "context", "feature", "epic", "note"];
+    public static readonly IReadOnlyList<string> All = ["adr", "rule", "skill", "glossary", "context", "feature", "epic", "note"];
 
-    public static bool IsValid(string? kind) =>
-        kind is not null && All.Contains(kind, StringComparer.Ordinal);
+    public static bool IsValid(string? kind) => kind is not null && All.Contains(kind, StringComparer.Ordinal);
 }
 
 public enum KbIssueSeverity { Warning, Error }
@@ -36,10 +34,10 @@ public sealed record KbEntry
     public bool IsValid => Issues.All(i => i.Severity != KbIssueSeverity.Error);
 }
 
+/// <summary>A folder (no entry) or an entry; <see cref="Path"/> is project-relative, '/' separated.</summary>
 public sealed class KbNode
 {
     public required string Name { get; init; }
-    /// <summary>Path relative to the project root, '/' separated.</summary>
     public required string Path { get; init; }
     public KbEntry? Entry { get; init; }
     public bool IsFolder => Entry is null;
@@ -53,6 +51,5 @@ public sealed class KbTree
     public KbNode? AdrRoot { get; init; }
     public required IReadOnlyList<KbEntry> Entries { get; init; }
 
-    public KbEntry? Find(string path) =>
-        Entries.FirstOrDefault(e => string.Equals(e.Path, path, StringComparison.Ordinal));
+    public KbEntry? Find(string path) => Entries.FirstOrDefault(e => e.Path == path);
 }
