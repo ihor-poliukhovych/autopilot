@@ -40,6 +40,17 @@ public sealed class FakeAzureDevOpsClientTests
     }
 
     [Fact]
+    public void AzureDevOpsClient_is_assignable_to_the_interface_and_hides_credentials()
+    {
+        Assert.True(typeof(IAzureDevOpsClient).IsAssignableFrom(typeof(AzureDevOpsClient)));
+        Assert.True(typeof(IAzureDevOpsClient).IsAssignableFrom(typeof(FakeAzureDevOpsClient)));
+        var names = typeof(IAzureDevOpsClient).GetMethods().Select(m => m.Name).ToList();
+        Assert.DoesNotContain("EnsureTokenAsync", names);
+        Assert.DoesNotContain("GetCredentialAsync", names);
+        Assert.DoesNotContain("SendAsync", names);
+    }
+
+    [Fact]
     public async Task Real_client_can_be_used_through_the_interface()
     {
         var handler = new FakeHandler().On(HttpMethod.Get, Ado.Org + "/_apis/projects/", Ado.ProjectJson);
