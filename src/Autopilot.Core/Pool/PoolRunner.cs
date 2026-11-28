@@ -850,18 +850,39 @@ public sealed class PoolRunner(
         string id, PoolTaskInfo? info, string question, IPoolMaster master, PoolConfig config,
         Func<string?, string, string?> reserve, List<PoolDecision> decisions, Func<int> nextDecision, IPoolTasks tasks, CancellationToken ct)
     {
+        // Autopilot mode (off by default): the categories in stayHuman stay parked, the other always-ask ones may be answered.
+        var settings = PoolSettingsResolver.Resolve(config, _options.State?.Override());
+        var selfAnswer = settings.AnswerHumanQuestions?.Value == true;
+        IReadOnlyList<string> alwaysAsk = selfAnswer
+            ? [.. config.AlwaysAsk.Where(c => (settings.StayHuman?.Value ?? config.Master.StayHuman).Contains(c, StringComparer.OrdinalIgnoreCase))]
+            : config.AlwaysAsk;
+        string? selfCategory = null;
+
         // What the question is about comes from triage (and, below, from the master) as a structured field.
-        if (info?.Topic is { } topic && config.AlwaysAsk.Contains(topic, StringComparer.OrdinalIgnoreCase))
+        if (info?.Topic is { } topic)
         {
-            return new AnswerVerdict($"Triage says the question is about {topic}, which is always left to a person.", topic);
+            if (alwaysAsk.Contains(topic, StringComparer.OrdinalIgnoreCase))
+            {
+                return new AnswerVerdict($"Triage says the question is about {topic}, which is always left to a person.", topic);
+            }
+
+            if (selfAnswer && config.AlwaysAsk.Contains(topic, StringComparer.OrdinalIgnoreCase))
+            {
+                selfCategory = topic;
+            }
         }
 
         // Only a real signal stops the task without asking: a secret value in the text, or a sensitive file to change.
         var text = $"{info?.Title}\n{info?.Body}\n{question}";
         var writePaths = info is { PathSource: not PathSource.Project } ? info.Paths : [];
-        if (MasterGuard.SafetyNet(text, writePaths, config.AlwaysAsk) is { } hit)
+        if (MasterGuard.SafetyNet(text, writePaths, alwaysAsk) is { } hit)
         {
             return new AnswerVerdict(hit.Reason, hit.Category);
+        }
+
+        if (selfAnswer && selfCategory is null && MasterGuard.SafetyNet(text, writePaths, config.AlwaysAsk) is { } skipped)
+        {
+            selfCategory = skipped.Category;
         }
 
         if (nextDecision() > config.Master.MaxDecisionsPerRun)
@@ -875,15 +896,25 @@ public sealed class PoolRunner(
         }
 
         var answer = await master.DecideAsync(new MasterQuestion(id, info?.Title ?? id, info?.Body ?? string.Empty, question), ct).ConfigureAwait(false);
-        if (MasterGuard.ParkReason(answer, config.AlwaysAsk) is { } park)
+        if (MasterGuard.ParkReason(answer, alwaysAsk) is { } park)
         {
             return new AnswerVerdict(park, answer.Category);
         }
 
+        if (selfAnswer && selfCategory is null && config.AlwaysAsk.Contains(answer.Category, StringComparer.OrdinalIgnoreCase))
+        {
+            selfCategory = answer.Category;
+        }
+
         var line = MasterGuard.AnswerLine(answer, answer.Reason);
         await tasks.AnswerAsync(id, line, ct).ConfigureAwait(false);
-        lock (decisions) { decisions.Add(Store(id, DecisionKinds.Answer, question, string.IsNullOrWhiteSpace(answer.Answer) ? $"option {answer.Option}" : answer.Answer, answer.Reason, answer.Category)); }
-        return new AnswerVerdict(null, answer.Category);
+        lock (decisions)
+        {
+            decisions.Add(Store(id, DecisionKinds.Answer, question, string.IsNullOrWhiteSpace(answer.Answer) ? $"option {answer.Option}" : answer.Answer, answer.Reason,
+                selfCategory ?? answer.Category, selfCategory is not null));
+        }
+
+        return new AnswerVerdict(null, selfCategory ?? answer.Category);
     }
 
     private async Task<FailureVerdict> ClassifyAsync(string id, ImplementResult result, IPoolMaster master, Func<string?, string, string?> reserve, CancellationToken ct)
@@ -897,9 +928,9 @@ public sealed class PoolRunner(
         return await master.ClassifyFailureAsync(new FailureInfo(id, info?.Title ?? id, result.Outcome.ToString(), result.Message, Excerpt(result.Message)), ct).ConfigureAwait(false);
     }
 
-    private PoolDecision Store(string id, string kind, string question, string answer, string reason, string? category) =>
-        _options.State?.AddDecision(id, kind, question, answer, reason, category, _options.Clock.GetUtcNow())
-        ?? new PoolDecision(0, id, kind, question, answer, reason, category, _options.Clock.GetUtcNow(), null);
+    private PoolDecision Store(string id, string kind, string question, string answer, string reason, string? category, bool selfAnsweredForHuman = false) =>
+        _options.State?.AddDecision(id, kind, question, answer, reason, category, _options.Clock.GetUtcNow(), selfAnsweredForHuman)
+        ?? new PoolDecision(0, id, kind, question, answer, reason, category, _options.Clock.GetUtcNow(), null, selfAnsweredForHuman);
 
     private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
 
