@@ -408,7 +408,7 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .pipeline-filters { gap: 6px; margin-bottom: 8px; }
 .pipeline-filters .pf { height: 28px; box-sizing: border-box; padding: 0 10px; }
 .pipeline-filters .pf select { min-height: 0; height: 100%; }
-.pipeline-page .app-layout { --left-col: 340px; grid-template-columns: 340px minmax(0, 1fr); }
+@media (min-width: 761px) { .pipeline-page .app-layout { --left-col: 340px; grid-template-columns: 340px minmax(0, 1fr); } }
 .pipeline-page .plist { display: block; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
 .pipeline-page .plist > .pcard + .pcard { border-top: 1px solid var(--border); }
 .pcard { border: 0; border-left: 3px solid transparent; border-radius: 0; box-shadow: none; margin: 0; padding: 6px 10px; box-sizing: border-box; min-height: 77px; }

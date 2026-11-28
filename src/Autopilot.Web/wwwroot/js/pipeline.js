@@ -109,7 +109,7 @@ function pipelineCard(key, item, c, isSelected, onSelect) {
       h('span', { class: 'pcard-id' }, `#${item.id}`),
       c.outsideAutopilot ? h('span', { class: 'badge-dashed' }, 'outside autopilot') : null,
       h('span', { class: 'pcard-age muted small' }, when ? ago(when) : '')),
-    h('div', { class: 'pcard-title' }, item.title),
+    h('div', { class: 'pcard-title', title: item.title }, item.title),
     h('div', { class: 'pcard-strip' },
       h('ol', { class: 'dots', 'aria-label': 'Pipeline steps' }, c.dots.map(d =>
         h('li', { class: `dot ${d.state}`, title: `${d.step}: ${d.state}` }, h('span', { class: 'sr-only' }, `${d.step}: ${d.state}`)))),
