@@ -96,7 +96,7 @@ public sealed class TaskTreeApiTests
         Assert.Contains("expanded.set(node.id", js);
         Assert.Contains("n.status === 'needs you'", js); // a group row shows its tree status
         Assert.Matches(@"\.tasks-layout\s*\{\s*--left-col:\s*420px", css);
-        Assert.Matches(@"\.tree-progress-fill\s*\{[^}]*var\(--ok\)", css);
+        Assert.Matches(@"\.tree-progress-fill\s*\{[^}]*var\(--green\)", css);
         var treeCss = string.Join("\n", css.Split('\n').Where(l => l.Contains(".tree-") || l.Contains(".task-tree")));
         Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,6}\b", treeCss);
     }

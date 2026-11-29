@@ -4,7 +4,7 @@ namespace Autopilot.Web.Tests;
 
 /// <summary>
 /// "I merged it" / "I rejected it" stay for a single-task draft and are hidden for a pool task, where the final PR does
-/// the merge (D-050).
+/// the merge (D-051).
 /// </summary>
 public sealed class PoolTaskDecisionTests
 {

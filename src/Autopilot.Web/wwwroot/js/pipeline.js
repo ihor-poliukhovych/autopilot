@@ -380,7 +380,7 @@ export async function decide(key, run, decision, reload) {
 /** The run log link and the decision action for the task's last run. Null when the task has no run. */
 /**
  * The run log link and, for a single-task draft, the person's decision on it. A pool task gets no decision buttons:
- * the pool merges it into the integration branch and a person merges the final PR (D-050).
+ * the pool merges it into the integration branch and a person merges the final PR (D-051).
  */
 export function runSection(key, item, reload, byPool = false) {
   const r = item.lastRun;

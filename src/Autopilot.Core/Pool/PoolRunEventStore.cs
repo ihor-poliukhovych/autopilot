@@ -37,7 +37,7 @@ public sealed class PoolRunEventStore(Workspace.Workspace workspace)
     /// <summary>The events of one kind in any run, oldest first.</summary>
     public IReadOnlyList<PoolRunEventRecord> OfKind(PoolRunEvent kind) => Query("WHERE event = $e ORDER BY id", kind);
 
-    /// <summary>Every task any pool run worked on (an event names it), once each (D-050).</summary>
+    /// <summary>Every task any pool run worked on (an event names it), once each (D-051).</summary>
     public IReadOnlyList<string> TaskIds()
     {
         using var connection = workspace.Open();

@@ -80,4 +80,4 @@ page and the Pool stats strip use it. The Pipeline header has no Inbox or Runs l
 ## Decision buttons
 
 "I merged it" / "I rejected it" show only for a single-task draft. A card with `byPool` (the pool run log names
-the task, or it is in the pool) shows the run log link and a line about the final PR instead (D-050).
+the task, or it is in the pool) shows the run log link and a line about the final PR instead (D-051).
