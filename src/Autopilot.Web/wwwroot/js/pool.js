@@ -148,13 +148,13 @@ export async function render({ view, key }) {
     const branch = i?.enabled ? (i.branch ?? `new branch from ${i.baseBranch}`) : `no integration branch, PRs go to ${i?.baseBranch ?? 'the base branch'}`;
     const { lead, chips } = subChips(status);
     const problem = selfCheckBanner(status);
-    const run = runPoolButton(items.length);
+    const run = runPoolButton(items.length, status?.pause);
     // While a run works and nobody paused it, Pause stops new tasks; the started ones finish. Resume is in the pause block.
     const pause = h('button', { type: 'button', onclick: async () => { try { await post(`${base(key)}/pool/pause`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Pause');
     const action = status?.busy
       ? [status?.pause ? null : pause, h('a', { class: 'btn', href: pipelineHref(key, true) }, 'Follow the run')]
       : [run.hint ? h('span', { class: 'hint pool-run-hint', id: run.hint.id }, run.hint.text) : null,
-        h('button', { ...run.attrs, onclick: () => runPool() }, run.label)];
+        h('button', { ...run.attrs, onclick: () => runPool(run.resume) }, run.label)];
     put(heroCard,
       h('div', { class: 'pool-title' },
         h('div', { class: 'pool-title-text' }, h('h1', {}, 'Pool'),
@@ -273,7 +273,7 @@ export async function render({ view, key }) {
   }
 
   // ----- the run confirmation -----
-  async function runPool() {
+  async function runPool(resume = false) {
     await refresh(true);
     if (!items.length) { toast('The pool is empty. Add tasks to it first.', true); return; }
     const s = status.settings;
@@ -306,8 +306,8 @@ export async function render({ view, key }) {
     });
     if (!ok) return;
     try {
-      await post(`${base(key)}/pool/run`, { limit: limit.value ? Number(limit.value) : null });
-      toast('Pool run started. Follow it on the Runs page.');
+      await post(`${base(key)}/pool/run`, { limit: limit.value ? Number(limit.value) : null, resume });
+      toast(resume ? 'Pause lifted and pool run started. Follow it on the Runs page.' : 'Pool run started. Follow it on the Runs page.');
       await load();
     } catch (e) { toast(e.message, true); }
   }
