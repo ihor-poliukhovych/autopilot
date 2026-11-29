@@ -12,6 +12,7 @@ import { STEPS, runChecks, analyzeFolder, renderChecks, evidenceBox, needsBox, i
 export async function render({ view, go, refreshState }) {
   let draft = null;
   let analysis = null;
+  let contextWarning = '';
   let mode = 'folder';
   let step = 1;
   let folderText = '';
@@ -43,6 +44,7 @@ export async function render({ view, go, refreshState }) {
         const found = await analyzeFolder(folderText);
         draft = found.draft;
         analysis = found.analysis;
+        contextWarning = found.contextWarning;
         passed.clear();
         last.clear();
         mode = 'review';
@@ -94,7 +96,7 @@ export async function render({ view, go, refreshState }) {
     const section = (title, purpose, group, body) => h('section', { class: 'card stack' },
       h('h2', {}, title), h('div', { class: 'purpose' }, purpose), group ? evidenceBox(analysis, group) : null, body);
     const steps = Object.fromEntries(STEPS.map(s => [s.id, s]));
-    const build = id => steps[id].build(draft, { mode: 'review' });
+    const build = id => steps[id].build(draft, { mode: 'review', analysis, contextWarning });
 
     holder.append(
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Review the project'),
@@ -150,7 +152,7 @@ export async function render({ view, go, refreshState }) {
       h('h2', {}, `Step ${def.id}: ${def.title}`),
       h('div', { class: 'purpose' }, def.purpose),
       group ? evidenceBox(analysis, group) : null,
-      def.id === 1 ? identityFields(draft) : def.build(draft, { mode: 'new' }),
+      def.id === 1 ? identityFields(draft) : def.build(draft, { mode: 'new', analysis, contextWarning }),
       h('div', { class: 'row' },
         step > 1 ? h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back') : h('button', { type: 'button', onclick: () => { mode = 'review'; draw(); } }, 'Back to the review page'),
         checkOnly, next),

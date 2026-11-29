@@ -279,7 +279,8 @@ public sealed class ProjectCommandTests : IDisposable
         var config = ConfigLoader.Load(repo.Root, Path.Combine(WorkspacePath, "projects", "shop"));
         Assert.Equal("dotnet build \"App.sln\"", config.Commands.Build);
         Assert.Contains("src/**", config.WritablePaths);
-        Assert.Contains("CLAUDE.md", config.Context);
+        Assert.Empty(config.Context); // found rules documents are listed, not selected: a person adds them
+        Assert.Contains("CLAUDE.md", add.Out);
         Assert.Equal("azure-devops", config.Modules.WorkItems.Type);
         Assert.Equal("contoso", config.Modules.WorkItems.Settings["organizationUrl"].Split('/')[^1]);
         Assert.Equal("Shop", config.Modules.WorkItems.Settings["project"]);
