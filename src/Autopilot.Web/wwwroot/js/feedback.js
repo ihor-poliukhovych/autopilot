@@ -63,5 +63,6 @@ function open() {
   title.focus();
 }
 
-const button = h('button', { id: 'feedback-btn', class: 'feedback-btn', type: 'button', onclick: open, title: 'Report a bug or share an idea' }, 'Feedback');
-document.getElementById('theme-toggle').before(button);
+// A link-like button at the end of the header (after the theme icons), as in the design.
+const button = h('button', { id: 'feedback-btn', class: 'link feedback-btn', type: 'button', onclick: open, title: 'Report a bug or share an idea' }, 'Feedback');
+document.getElementById('feedback-slot').replaceWith(button);

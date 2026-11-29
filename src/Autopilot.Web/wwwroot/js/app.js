@@ -37,15 +37,21 @@ function storedTheme() { try { return localStorage.getItem('autopilot-theme'); }
 function applyTheme(theme) {
   if (theme) document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme;
 }
+// The three theme icons in the header: auto (the system's), light, dark; the chosen one is marked with aria-pressed.
+const themeButtons = [...document.querySelectorAll('[data-theme-choice]')];
+function markTheme(theme) {
+  for (const b of themeButtons) b.setAttribute('aria-pressed', String(b.dataset.themeChoice === (theme || 'auto')));
+}
 applyTheme(storedTheme());
-document.getElementById('theme-toggle').addEventListener('click', () => {
-  const dark = document.documentElement.dataset.theme
-    ? document.documentElement.dataset.theme === 'dark'
-    : matchMedia('(prefers-color-scheme: dark)').matches;
-  const next = dark ? 'light' : 'dark';
-  applyTheme(next);
-  try { localStorage.setItem('autopilot-theme', next); } catch { /* the choice just is not remembered */ }
-});
+markTheme(storedTheme());
+for (const b of themeButtons) {
+  b.addEventListener('click', () => {
+    const choice = b.dataset.themeChoice === 'auto' ? null : b.dataset.themeChoice;
+    applyTheme(choice);
+    markTheme(choice);
+    try { if (choice) localStorage.setItem('autopilot-theme', choice); else localStorage.removeItem('autopilot-theme'); } catch { /* the choice just is not remembered */ }
+  });
+}
 
 // ---- routing ----
 function parse() {
