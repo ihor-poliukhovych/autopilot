@@ -61,6 +61,9 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
     /// <summary>Test seams for the Azure DevOps commands (fake HTTP handler, token). Null means the real ones.</summary>
     public Autopilot.AzureDevOps.AzureDevOpsModuleOptions? AzureDevOps { get; init; }
 
+    /// <summary>A client for the <c>ado pr</c> commands (tests pass a fake). Null means the real client of the module.</summary>
+    public Autopilot.AzureDevOps.IAzureDevOpsClient? AzureDevOpsClient { get; init; }
+
     public static CliContext FromConsole() => new(Console.In, Console.Out, Console.Error);
 }
 
