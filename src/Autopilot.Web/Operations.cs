@@ -297,8 +297,11 @@ public sealed class TaskOperations(WebUiOptions options)
         var parkedEntries = store.Parked();
         var reasons = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var p in parkedEntries) reasons[p.WorkItemId] = p.Reason;
+        // A question of a task whose depends-on task is still open is not shown: the code it asks about does not exist
+        // yet, and the task is triaged again when that task is done.
+        bool WaitsForOpenTask(WorkItemListEntry i) => PoolTaskHints.DependenciesFrom(i.Labels ?? []).Any(titles.ContainsKey);
         var questions = items
-            .Where(i => i.Triage is { Label: "needs-human" })
+            .Where(i => i.Triage is { Label: "needs-human" } && !WaitsForOpenTask(i))
             .Select(i => new InboxItem(InboxKinds.Question, i.Id, i.Title, i.Triage!.TriagedAt, reasons.GetValueOrDefault(i.Id), Needs(scope, i)))
             .ToList();
         var questionIds = questions.Select(q => q.Id).ToHashSet(StringComparer.Ordinal);

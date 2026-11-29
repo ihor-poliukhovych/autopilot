@@ -22,6 +22,27 @@ public sealed class InboxApiTests
     }
 
     [Fact]
+    public async Task A_question_of_a_task_that_waits_for_an_open_task_is_not_shown()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        tasks.Add("base");                               // 1
+        tasks.Add("waits", labels: ["depends-on:1"]);    // 2
+        tasks.Add("waited", labels: ["depends-on:99"]);  // 3, its dependency is not open
+        var triage = new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"));
+        foreach (var n in new[] { 1, 2, 3 })
+        {
+            await triage.SaveAsync(LocalTaskWorkItemSource.ToItem(tasks.Get(n)!),
+                new TriageResult(TriageLabel.NeedsHuman, "The code it builds on does not exist yet. Wait?", [], RiskLevel.Low, ["wait", "build"], 0), CancellationToken.None);
+        }
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        Assert.Equal(["1", "3"], items.EnumerateArray().Select(e => e.GetProperty("id").GetString()).Order());
+    }
+
+    [Fact]
     public async Task A_closed_task_drops_its_parked_entry_and_question_but_an_open_one_stays()
     {
         await using var ui = new UiFixture();

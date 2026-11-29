@@ -127,6 +127,35 @@ public sealed class PoolTriageAheadTests : IDisposable
     }
 
     [Fact]
+    public async Task A_task_that_waits_for_a_task_still_in_the_pool_is_not_triaged_ahead()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        _pool.Add("3");
+        _tasks.Untriaged.UnionWith(["2", "3"]);
+        _tasks.Infos["2"] = new PoolTaskInfo("2", "", ["**"], ["1"]);
+        var gate = new TaskCompletionSource();
+        var run = RunAsync(async id =>
+        {
+            if (id == "1")
+            {
+                await gate.Task;
+            }
+
+            return Done(id);
+        });
+
+        await WaitAsync(() => Triages("3") == 1);
+        await Task.Delay(300);
+        Assert.Equal(0, Triages("2")); // task 1 still runs: triage now could only ask to wait for it
+        gate.SetResult();
+        var result = await run;
+
+        Assert.Equal(["1", "2", "3"], result.Done.Select(d => d.WorkItemId).Order());
+        Assert.Equal(1, Triages("2"));
+    }
+
+    [Fact]
     public async Task Untriaged_queued_tasks_are_triaged_in_the_background_while_another_task_runs_and_not_again_by_their_own_run()
     {
         var result = await TriagedWhileRunningAsync();

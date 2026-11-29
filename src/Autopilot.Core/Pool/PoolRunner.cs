@@ -546,7 +546,36 @@ public sealed class PoolRunner(
         {
             var tasks = _options.Tasks!;
             var attempted = new HashSet<string>(StringComparer.Ordinal);
+            var dependencies = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
             var active = new List<Task>();
+
+            // A task whose depends-on task is still in the pool is not triaged ahead: the code it builds on is not there
+            // yet, so triage could only ask a person to wait. It is triaged once its dependencies have left the pool.
+            async Task<bool> WaitsForDependencyAsync(string id)
+            {
+                if (!dependencies.TryGetValue(id, out var ids))
+                {
+                    try
+                    {
+                        ids = (await tasks.DescribeAsync(id, token).ConfigureAwait(false))?.DependsOn ?? [];
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        ids = [];
+                    }
+
+                    dependencies[id] = ids;
+                }
+
+                if (ids.Count == 0)
+                {
+                    return false;
+                }
+
+                var queued = pool.List().Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
+                return ids.Any(queued.Contains);
+            }
+
             try
             {
                 while (!token.IsCancellationRequested && stopped is null)
@@ -558,10 +587,12 @@ public sealed class PoolRunner(
                     {
                         foreach (var id in Volatile.Read(ref queuedNow))
                         {
-                            if (!attempted.Add(id))
+                            if (attempted.Contains(id) || await WaitsForDependencyAsync(id).ConfigureAwait(false))
                             {
                                 continue;
                             }
+
+                            attempted.Add(id);
 
                             if ((await tasks.TriageStateAsync(id, token).ConfigureAwait(false)).State != PoolTriageState.Missing
                                 || _options.TaskLock?.TriageHolder(projectKey, id) is not null)
