@@ -277,6 +277,30 @@ export function jobsSection(key, entries, reload) {
   return entries.length ? h('div', { class: 'pdetail-jobs', 'data-part': 'jobs' }, entries.map(e => jobSection(key, e, reload))) : null;
 }
 
+/** The task id a Pipeline address selects (#/p/<key>/pipeline/<id>), or null for the running hint, a job address or none. */
+export const taskFromRest = rest => (Array.isArray(rest) && rest[0] && rest[0] !== 'running' && rest[0] !== 'job' ? String(rest[0]) : null);
+
+/** Records the person's decision on a run (the call the Runs page makes), toasts, then reloads the panel. */
+export async function decide(key, run, decision, reload) {
+  try { await post(`${base(key)}/runs/${run.id}/decision`, { decision }); toast('Recorded.'); await reload(); }
+  catch (e) { toast(e.message, true); }
+}
+
+/** The run log link and the decision action for the task's last run. Null when the task has no run. */
+export function runSection(key, item, reload) {
+  const r = item.lastRun;
+  if (!r) return null;
+  const decided = r.humanDecision;
+  const showDecision = decided || r.gateVerdict;
+  return h('section', { class: 'pdetail-run', 'data-part': 'run', 'aria-label': 'Last run' },
+    h('p', {}, h('a', { href: link(key, `runs/${r.id}`), 'data-action': 'run-log' }, 'Open the run log')),
+    showDecision ? h('div', { 'data-part': 'decision' },
+      decided ? h('p', { 'data-row': 'decision' }, decided === 'merged' ? 'Decision: merged by a person' : 'Decision: rejected by a person') : null,
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: decided ? '' : 'primary', 'data-action': 'decide-merged', onclick: () => decide(key, r, 'merged', reload) }, 'I merged it'),
+        h('button', { type: 'button', 'data-action': 'decide-rejected', onclick: () => decide(key, r, 'rejected', reload) }, 'I rejected it'))) : null);
+}
+
 /** The meta line, Result and Note come from the server (PipelineSteps.DetailOf), which leaves out fields with no data. */
 export function detailPanel(key, item, c, tabState, repaint, jobs, reload) {
   const d = c.detail || { meta: [], result: '–', note: '–' };
@@ -292,7 +316,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload) {
     h('div', { class: 'tabs', role: 'tablist' }, tab('progress', 'Progress'), tab('diff', 'System diff')),
     tabState.tab === 'diff'
       ? h('p', { class: 'muted', 'data-part': 'diff-placeholder' }, 'System diff comes later.')
-      : h('div', {}, jobsSection(key, jobsForTask(jobs, item.id), reload), stepper(stages),
+      : h('div', {}, jobsSection(key, jobsForTask(jobs, item.id), reload), runSection(key, item, reload), stepper(stages),
         h('dl', { class: 'pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
         logBlock(d.log)));
 }
@@ -304,7 +328,7 @@ export async function render({ view, key, rest, go }) {
   let timer = null;
   // #/p/<key>/pipeline/running turns the filter on; with no hint the saved choice (default off) applies.
   const filters = { state: '', assignee: '', release: '', label: '', running: initialRunning(rest, key), active: new Set() };
-  let selected = null;
+  let selected = taskFromRest(rest);
   const tabState = { tab: 'progress' };
   let jobs = [];
   const sort = { mode: readSort(key) };
@@ -344,7 +368,7 @@ export async function render({ view, key, rest, go }) {
     const paintDetail = () => {
       clear(detail);
       requestAnimationFrame(() => keepStickyFit(detail));
-      const sel = selected && tasks.items.find(i => i.id === selected);
+      const sel = selected && tasks.items.find(i => String(i.id) === String(selected));
       if (sel) detail.append(detailPanel(key, sel, cardOf(tasks, sel), tabState, paintDetail, jobs, load));
       else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
     };

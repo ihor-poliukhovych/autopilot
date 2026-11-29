@@ -26,7 +26,7 @@ export function render({ view, state, go }) {
     h('div', { class: 'row', style: 'margin-top:.75rem' },
       h('a', { class: 'btn primary', href: `#/p/${encodeURIComponent(p.key)}/pipeline` }, 'Pipeline'),
       h('a', { class: 'btn', href: `#/p/${encodeURIComponent(p.key)}/tasks` }, 'Tasks'),
-      h('a', { class: 'btn', href: `#/p/${encodeURIComponent(p.key)}/runs` }, 'Runs'),
+      h('a', { class: 'btn', href: pipelineHref(p.key, false) }, 'Runs'),
       h('a', { class: 'btn', href: `#/p/${encodeURIComponent(p.key)}/settings` }, 'Settings')));
   })));
 }
