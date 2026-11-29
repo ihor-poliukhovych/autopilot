@@ -228,7 +228,6 @@ public sealed partial class SetupService(WebUiOptions options)
     [
         ("gate.maxFilesChanged", 1, 200),
         ("gate.maxSourceLinesChanged", 10, 5000),
-        ("gate.maxTestLinesChanged", 10, 5000),
     ];
 
     /// <summary>
@@ -238,8 +237,8 @@ public sealed partial class SetupService(WebUiOptions options)
     public static IReadOnlyList<string> GateLimitProblems(ProjectDraft draft, GateConfig current)
     {
         var problems = new List<string>();
-        var values = new[] { draft.MaxFilesChanged, draft.MaxSourceLinesChanged, draft.MaxTestLinesChanged };
-        var olds = new[] { current.MaxFilesChanged, current.MaxSourceLinesChanged, current.MaxTestLinesChanged };
+        var values = new[] { draft.MaxFilesChanged, draft.MaxSourceLinesChanged };
+        var olds = new[] { current.MaxFilesChanged, current.MaxSourceLinesChanged };
         for (var i = 0; i < GateLimitRanges.Count; i++)
         {
             var (field, min, max) = GateLimitRanges[i];
@@ -273,11 +272,6 @@ public sealed partial class SetupService(WebUiOptions options)
         if (before.MaxSourceLinesChanged != after.MaxSourceLinesChanged)
         {
             changes.Add(("gate.maxSourceLinesChanged", before.MaxSourceLinesChanged, after.MaxSourceLinesChanged));
-        }
-
-        if (before.MaxTestLinesChanged != after.MaxTestLinesChanged)
-        {
-            changes.Add(("gate.maxTestLinesChanged", before.MaxTestLinesChanged, after.MaxTestLinesChanged));
         }
 
         return changes;

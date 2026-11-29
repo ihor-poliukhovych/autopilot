@@ -28,9 +28,8 @@ reviews and merges.
 
 | Rule | Fails when | High risk |
 |---|---|---|
-| `scope.files` | more files changed than `gate.maxFilesChanged` (default 6) | |
-| `scope.source-lines` | added + removed lines outside tests above `gate.maxSourceLinesChanged` (150) | |
-| `scope.test-lines` | added + removed lines in tests above `gate.maxTestLinesChanged` (300) | |
+| `scope.files` | more files outside tests changed than `gate.maxFilesChanged` (default 6); test files do not count | |
+| `scope.source-lines` | added + removed lines outside tests above `gate.maxSourceLinesChanged` (150); test lines have no limit | |
 | `scope.binary` | a binary file changed | yes |
 | `paths.allowed` | a changed path (or a rename's old path) is outside `writablePaths` | |
 | `paths.protected` | a change touches `.autopilot/` or a `context` path | |

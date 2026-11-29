@@ -161,13 +161,11 @@ public sealed record CommandsConfig
 
 public sealed record GateConfig
 {
+    /// <summary>Files changed outside tests; test files do not count.</summary>
     public int MaxFilesChanged { get; init; } = 6;
 
     /// <summary>Added plus removed lines in files that are not tests.</summary>
     public int MaxSourceLinesChanged { get; init; } = 150;
-
-    /// <summary>Added plus removed lines in test files.</summary>
-    public int MaxTestLinesChanged { get; init; } = 300;
 
     /// <summary>Glob patterns that mark a file as a test file.</summary>
     public IReadOnlyList<string> TestPaths { get; init; } = ["tests/**", "**/*Tests/**", "**/*Tests.cs", "**/*Test.cs"];

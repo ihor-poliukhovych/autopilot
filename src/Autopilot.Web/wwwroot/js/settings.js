@@ -28,7 +28,7 @@ export function settingsStats(draft) {
     ['Base branch', draft.baseBranch || 'not set'],
     ['Task source', sourceLabel(draft)],
     ['Trust', trustLabel(draft.trust)],
-    ['Gate', `${draft.maxFilesChanged} files, ${draft.maxSourceLinesChanged} / ${draft.maxTestLinesChanged} lines`],
+    ['Gate', `${draft.maxFilesChanged} files, ${draft.maxSourceLinesChanged} lines outside tests`],
     ['Context', `${(draft.context || []).length} paths`],
   ];
 }

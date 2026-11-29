@@ -27,11 +27,10 @@ function number(draft, path, min = 1) {
   input.addEventListener('input', () => setPath(draft, path, Number(input.value)));
   return input;
 }
-/** The three merge gate size limits: the draft property, the config name, the label, the default and the range allowed when saving. */
+/** The two merge gate size limits (test files and test lines do not count): the draft property, the config name, the label, the default and the range allowed when saving. */
 export const GATE_LIMITS = [
-  { path: 'maxFilesChanged', name: 'gate.maxFilesChanged', label: 'Most files changed', def: 6, min: 1, max: 200 },
-  { path: 'maxSourceLinesChanged', name: 'gate.maxSourceLinesChanged', label: 'Most source lines changed', def: 150, min: 10, max: 5000 },
-  { path: 'maxTestLinesChanged', name: 'gate.maxTestLinesChanged', label: 'Most test lines changed', def: 300, min: 10, max: 5000 },
+  { path: 'maxFilesChanged', name: 'gate.maxFilesChanged', label: 'Most files changed (tests not counted)', def: 6, min: 1, max: 200 },
+  { path: 'maxSourceLinesChanged', name: 'gate.maxSourceLinesChanged', label: 'Most source lines changed (tests not counted)', def: 150, min: 10, max: 5000 },
 ];
 
 /**

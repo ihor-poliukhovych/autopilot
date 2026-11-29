@@ -540,3 +540,17 @@ option and typed text stay. A task whose question is hidden (D-024) or gone show
 `quiet` option for that. `pipeline.js` loads `needs.js` only when a task has a question.
 
 Consequences: one question card, two places; a change to the Inbox card shows on the Pipeline page too.
+
+## D-034 Tests do not count toward the gate's size limits (accepted, 2026-11-29)
+
+Context: the gate limited a change to 6 files and 300 test lines, and the file count included test files. A
+task that added good tests was rejected for its size, or had to cut its tests to pass; more tests never make
+a change riskier.
+
+Decision: `gate.maxFilesChanged` counts only files outside `gate.testPaths`, and `gate.maxSourceLinesChanged`
+counts only lines outside them, as before. The test line limit (`gate.maxTestLinesChanged`, rule
+`scope.test-lines`) is removed from the gate, the config, the settings page and the docs. The gate report still
+shows the test files and lines as facts.
+
+Consequences: a change can carry any number of tests. An old `maxTestLinesChanged` key in a project's
+`autopilot.json` is ignored.
