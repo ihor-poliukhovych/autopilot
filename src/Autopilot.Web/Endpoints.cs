@@ -43,7 +43,7 @@ internal static class Endpoints
         api.MapGet("/state", (WebUiOptions o) =>
         {
             var projects = new ProjectRegistry(o.Workspace).List();
-            return new { version = WebUi.Version, workspace = o.Workspace.Root, azureDevOps = o.AzureDevOps is not null, projects = projects.Select(Summary) };
+            return new { version = WebUi.Version, build = EmbeddedSite.BuildId, workspace = o.Workspace.Root, azureDevOps = o.AzureDevOps is not null, projects = projects.Select(Summary) };
         });
 
         // ----- Autopilot mode: one switch for the whole workspace (the site header) -----
@@ -112,7 +112,7 @@ internal static class Endpoints
             var scope = p.Get(key);
             var slot = new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).Slots()
                 .FirstOrDefault(s => s.WorkItemId == id && s.State == "running");
-            return PipelineRunView.For(scope.AgentRuns, id, slot);
+            return PipelineRunView.For(scope.AgentRuns, id, slot) with { Questions = TaskQuestions.For(scope, id) };
         });
         tasks.MapPost("/{id}/start", (string key, string id, ProjectScopes p, TaskOperations t) => t.Start(p.Get(key), id));
         tasks.MapPost("/{id}/triage", (string key, string id, ProjectScopes p, TaskOperations t) =>

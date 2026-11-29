@@ -54,7 +54,7 @@ async function triageAndWait(key, id, stopped, onState) {
  * `only` shows just that one question without the page header (the Inbox and the Pipeline panel use this); `onChange`
  * runs after a card was redrawn. `quiet` draws nothing when there is no question, instead of the empty-state card.
  */
-export async function render({ view, key, only = null, onChange = null, quiet = false }) {
+export async function render({ view, key, only = null, onChange = null, quiet = false, openOnly = false }) {
   const holder = h('div');
   const list = h('div', { class: 'stack' });
   const top = h('div');
@@ -66,7 +66,9 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
 
   async function fetchItems() {
     const all = await get(`${base(key)}/needs-human`);
-    return only === null ? all : all.filter(i => i.id === only);
+    // openOnly (the Pipeline panel): a question already answered and waiting for triage shows as one line there, not as a card.
+    const open = openOnly ? all.filter(i => !(i.answer && i.stale)) : all;
+    return only === null ? open : open.filter(i => i.id === only);
   }
 
   function header(items) {

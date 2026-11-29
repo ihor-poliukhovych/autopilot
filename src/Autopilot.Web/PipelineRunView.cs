@@ -14,7 +14,7 @@ public sealed record PipelineCost(
     IReadOnlyList<PipelineCostRow> Rows);
 
 /// <summary>What the detail panel loads for the selected task: the log by stage, the cost and the live sub-steps.</summary>
-public sealed record PipelineRunSteps(IReadOnlyList<PipelineLogGroup> Log, PipelineCost Cost, IReadOnlyList<PipelineStage> Stages, bool Live);
+public sealed record PipelineRunSteps(IReadOnlyList<PipelineLogGroup> Log, PipelineCost Cost, IReadOnlyList<PipelineStage> Stages, bool Live, IReadOnlyList<TaskQuestion>? Questions = null);
 
 /// <summary>Builds the log by stage and the Cost block from the stored steps of a task's run (D-030, task 366).</summary>
 public static class PipelineRunView

@@ -1,5 +1,5 @@
 import { get, post } from './api.js';
-import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit } from './dom.js';
+import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator } from './dom.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 const link = (key, path) => `#/p/${encodeURIComponent(key)}/${path}`;
@@ -74,6 +74,43 @@ function card(key, item, job, stage) {
 const EMPTY_CARD = { dots: [], outsideAutopilot: false, release: null, actionDue: false, actionLabel: null, labels: [] };
 const cardOf = (tasks, item) => (tasks.cards && tasks.cards[item.id]) || EMPTY_CARD;
 const labelsOf = (item, c) => item.labels || c.labels || [];
+
+/**
+ * How far down its column the detail panel starts so a task opened from a long list shows level with the view: 16 px
+ * under the top of the screen, never above the column (D-045). columnTop and scrollTop are page coordinates.
+ */
+export function panelOffset(columnTop, scrollTop, gap = 16) {
+  return Math.max(0, Math.round(scrollTop + gap - columnTop));
+}
+
+/**
+ * Places the panel of a task just opened level with the view, so the list stays where it is and the page never scrolls.
+ * It is measured from its column's top, so an earlier offset does not count.
+ */
+export function placePanel(panel) {
+  if (!panel || typeof panel.getBoundingClientRect !== 'function' || !panel.style) return;
+  panel.style.marginTop = '0px';
+  const y = globalThis.scrollY || 0;
+  panel.style.marginTop = `${panelOffset(panel.getBoundingClientRect().top + y, y)}px`;
+}
+
+/**
+ * The tasks that run now, by id: the pool's running slots (with their stage and since when) and active background jobs
+ * (D-044). "Running only" and the running rows use it, so a task the pool works on counts as running.
+ */
+export function runningOf(tasks, jobs = []) {
+  const out = new Map();
+  for (const [id, r] of Object.entries((tasks && tasks.poolRunning) || {})) {
+    out.set(String(id), { stage: (r && r.stage) || 'running', since: r && r.since, attempt: r && r.attempt, pool: true });
+  }
+  for (const e of jobs || []) {
+    const j = e && e.job;
+    if (j && j.isActive && !out.has(String(j.workItemId))) {
+      out.set(String(j.workItemId), { stage: j.step || j.status || 'running', since: j.stepStartedAt || j.startedAt || j.createdAt, job: j });
+    }
+  }
+  return out;
+}
 
 /** Filters only, no grouping: an item stays in the list when it matches every chosen value. */
 export function matches(item, c, f) {
@@ -468,11 +505,27 @@ export function needsAnswer(item, c) {
  * The open question of a task as the Inbox draws it (needs.js): picking an option only selects it, Save saves it.
  * The element is kept across refreshes, so a picked option and typed text stay. `stop` ends its background work.
  */
+/**
+ * The task's questions, one line each: the question, then the answer it got (D-046). Only the open question is expanded,
+ * highlighted, with its answer card (`card`, from questionBlock). Null when there is neither a question nor a card.
+ */
+export function questionsBlock(questions, card) {
+  const list = questions || [];
+  const open = list.length && !list[list.length - 1].answer ? list[list.length - 1] : null;
+  if (!list.length && !card) return null;
+  const line = q => h('li', { class: 'pq answered' },
+    h('span', { class: 'pq-q', title: q.question }, q.question), ' ', h('span', { class: 'pq-a', title: q.answer }, `→ ${q.answer}`));
+  return h('section', { class: 'pdetail-questions', 'data-part': 'questions', 'aria-label': 'Questions' },
+    h('ol', { class: 'pq-list' },
+      list.filter(q => q.answer).map(line),
+      open || card ? h('li', { class: 'pq open' }, card || h('p', { class: 'pq-q' }, open.question)) : null));
+}
+
 export async function questionBlock(key, item, onAnswered) {
   const holder = h('div', { class: 'pdetail-question-card' });
   const element = h('section', { class: 'pdetail-question', 'data-part': 'question', 'aria-label': 'Question for you' }, holder);
   const needs = await import('./needs.js'); // loaded only when a task has a question
-  const stop = await needs.render({ view: holder, key, only: String(item.id), quiet: true,
+  const stop = await needs.render({ view: holder, key, only: String(item.id), quiet: true, openOnly: true,
     onChange: current => { if (!current.length) onAnswered(); } });
   return { element, stop: typeof stop === 'function' ? stop : () => {} };
 }
@@ -504,7 +557,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     h('div', { class: 'pdetail-head' }, h('span', { class: 'pdetail-id' }, `#${item.id}`), h('h2', { class: 'pdetail-title', title: item.title }, item.title)),
     joined.length ? h('div', { class: 'pdetail-meta mono small muted' }, joined) : null,
     h('div', { class: 'tabs ptabs', role: 'tablist' }, tabs.map(tab)),
-    body || h('div', { class: 'pdetail-pipeline' }, question || null, jobsSection(key, jobsForTask(jobs, item.id), reload), runSection(key, item, reload), stepper(stages),
+    body || h('div', { class: 'pdetail-pipeline' }, questionsBlock(steps && steps.questions, question), jobsSection(key, jobsForTask(jobs, item.id), reload), runSection(key, item, reload), stepper(stages),
         h('dl', { class: 'pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
         costBlock(steps && steps.cost),
         logBlock(panelLog(steps, d.log))));
@@ -514,7 +567,6 @@ export async function render({ view, key, rest, go }) {
   if (rest[0] === 'job' && rest[1]) return renderJob({ view, key, go }, rest[1]);
   const holder = h('div', {}, loading());
   view.append(holder);
-  let timer = null;
   // #/p/<key>/pipeline/running turns the filter on; with no hint the saved choice (default off) applies.
   const filters = { state: '', assignee: '', release: '', label: '', running: initialRunning(rest, key), active: new Set() };
   let selected = taskFromRest(rest);
@@ -523,7 +575,6 @@ export async function render({ view, key, rest, go }) {
   let shown = null; // what the detail panel shows now: task id and tab
   let jobs = [];
   const steps = new Map(); // task id -> the stored steps (log, cost, live chips), loaded for the selected task only
-  let liveCheck = () => {};
   let question = null; // { id, element, stop } of the selected task's open question
   let taskTab = null; // { id, element } of the selected task's Task tab, kept across refreshes
   const dropQuestion = () => { if (question) { question.stop(); question = null; } };
@@ -534,25 +585,25 @@ export async function render({ view, key, rest, go }) {
   const sort = { mode: readSort(key) };
   let order = null; // row order; null means "sort on the next load" (page load or the Sort button)
 
+  const live = liveIndicator({ every: 10, onRefresh: () => load().then(() => live.beat(true), e => { live.beat(false); throw e; }) });
   async function load() {
     const [tasks, runs] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`), selected ? loadSteps(selected) : null]);
     jobs = runs.jobs;
-    filters.active = new Set(runs.jobs.filter(j => j.job.isActive).map(j => String(j.job.workItemId)));
+    const running = runningOf(tasks, runs.jobs);
+    filters.active = new Set(running.keys());
+    // Running rows come first and show their step: a pool task counts as running, with its slot's stage as the step.
     const activeJobs = new Map();
     for (const e of runs.jobs) {
       const j = e.job;
       if (j.isActive && (!activeJobs.has(String(j.workItemId)) || jobTime(j) > jobTime(activeJobs.get(String(j.workItemId))))) activeJobs.set(String(j.workItemId), j);
     }
+    for (const [id, r] of running) if (!activeJobs.has(id)) activeJobs.set(id, { isActive: true, step: r.stage, startedAt: r.since, stepStartedAt: r.since });
     const sortedIds = sortItems(tasks.items, sort.mode, activeJobs, tasks.cards).map(i => i.id);
     order = stableOrder(order, sortedIds);
     const resort = () => { order = null; load().catch(e => toast(e.message, true)); };
+    // The page reads itself every 10 s (D-047): the live indicator replaces the old links and the Refresh button.
     const head = h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Pipeline'),
-      h('p', {}, 'Every open task, from backlog to a draft a person merges.')),
-    h('div', { class: 'row' },
-      h('a', { href: link(key, 'inbox') }, 'Inbox'),
-      h('a', { href: link(key, 'runs') }, 'Runs'),
-      h('button', { type: 'button', onclick: () => load().catch(e => toast(e.message, true)) }, 'Refresh'),
-      null));
+      h('p', {}, 'Every open task, from backlog to a draft a person merges.')), live);
 
     if (!tasks.items.length) {
       ui = null; shown = null;
@@ -604,6 +655,14 @@ export async function render({ view, key, rest, go }) {
         { from: 'pipeline', taskTab: taskTab && taskTab.id === String(sel.id) ? taskTab.element : null }));
       else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
     };
+    const markSelected = () => {
+      for (const row of list.children || list.kids || []) {
+        if (!row || !row.classList || row.getAttribute === undefined && !row.attrs) continue;
+        const on = String((row.dataset && row.dataset.id) || (row.attrs && row.attrs['data-id'])) === String(selected);
+        row.classList.toggle('selected', on);
+        row.setAttribute('aria-current', on ? 'true' : 'false');
+      }
+    };
     const paintList = () => {
       clear(list);
       const byId = new Map(tasks.items.map(i => [i.id, i]));
@@ -611,8 +670,10 @@ export async function render({ view, key, rest, go }) {
       if (!shown.length) list.append(emptyState('No work item matches these filters.', null, 'Nothing to show'));
       for (const item of shown) {
         list.append(pipelineCard(key, item, cardOf(tasks, item), selected === item.id, () => {
-          selected = item.id; tabState.tab = null; paintList(); paintDetail(true);
-          loadSteps(item.id).then(ok => { if (ok && String(selected) === String(item.id)) { paintDetail(true); liveCheck(); } });
+          // Only the new row is marked: the list is not rebuilt, so it stays where it is (D-045).
+          selected = item.id; tabState.tab = null; markSelected(); paintDetail(true);
+          requestAnimationFrame(() => { keepStickyFit(detail); placePanel(detail); });
+          loadSteps(item.id).then(ok => { if (ok && String(selected) === String(item.id)) paintDetail(true); });
         }, activeJobs.get(String(item.id))));
       }
     };
@@ -633,12 +694,10 @@ export async function render({ view, key, rest, go }) {
     return runs;
   }
 
-  const first = await load();
-  const live = () => selected && steps.get(String(selected)) && steps.get(String(selected)).live;
-  if (first && (first.status.busy || first.jobs.some(j => j.job.isActive) || live())) timer = setInterval(() => load().catch(() => {}), 4000);
-  // A task picked later may run in the pool: start the refresh then, and stop it on leave.
-  liveCheck = () => { if (!timer && live()) timer = setInterval(() => load().catch(() => {}), 4000); };
-  return () => { if (timer) clearInterval(timer); dropQuestion(); };
+  // One read now, then every 10 s while the tab is visible; the selection, the open tab and the scroll stay.
+  await load().then(() => live.beat(true), e => { live.beat(false); throw e; });
+  live.start();
+  return () => { live.stop(); dropQuestion(); };
 }
 
 // ---- one job, live ----

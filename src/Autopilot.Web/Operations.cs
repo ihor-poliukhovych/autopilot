@@ -23,7 +23,11 @@ public sealed record TaskListView(
     int PageSize,
     TaskCounts Counts,
     IReadOnlyDictionary<string, JobRecord> TriageJobs,
-    IReadOnlyDictionary<string, PipelineCard>? Cards = null);
+    IReadOnlyDictionary<string, PipelineCard>? Cards = null,
+    IReadOnlyDictionary<string, PoolRunningView>? PoolRunning = null);
+
+/// <summary>A task the pool runs now: its stage, attempt and since when it is in that stage.</summary>
+public sealed record PoolRunningView(string? Stage, int? Attempt, DateTimeOffset Since);
 
 /// <summary>How many open tasks each state filter would show.</summary>
 public sealed record TaskCounts(int All, int NeedsHuman, int AgentReady, int NotTriaged, int Stale);
@@ -146,8 +150,16 @@ public sealed class TaskOperations(WebUiOptions options)
         var items = matching.Skip((page - 1) * pageSize).Take(pageSize).ToList();
         var eventCounts = scope.Runs.List().GroupBy(r => r.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         return new TaskListView(items, scope.LocalTasks is not null, scope.LegacyTaskFiles, active, Status(scope), matching.Count, page, pageSize, counts, triageJobs,
-            items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id)), StringComparer.Ordinal));
+            items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id)), StringComparer.Ordinal),
+            PoolRunning(scope));
     }
+
+    /// <summary>The tasks the pool runs now (its running slots), for "Running only" on the Pipeline page (D-044).</summary>
+    public static IReadOnlyDictionary<string, PoolRunningView> PoolRunning(ProjectScope scope) =>
+        new PoolStateStore(scope.Workspace, scope.Project.Key).Slots()
+            .Where(s => s.State == "running")
+            .GroupBy(s => s.WorkItemId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => { var s = g.First(); return new PoolRunningView(s.Stage, s.Attempt, s.StageSince ?? s.Since); }, StringComparer.Ordinal);
 
     /// <summary>
     /// One task with its Pipeline card, for the shared detail panel when the task is not in the page of the list the
