@@ -94,7 +94,7 @@ public sealed record PoolMasterConfig
     public string? Model { get; init; }
 
     /// <summary>The master decides at most this many questions in one pool run; later ones are parked.</summary>
-    public int MaxDecisionsPerRun { get; init; } = 10;
+    public int MaxDecisionsPerRun { get; init; } = 100;
 
     /// <summary>
     /// Autopilot mode. When true the master may also answer questions in the always-ask categories, except the

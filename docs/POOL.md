@@ -15,7 +15,7 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 ```json
 "pool": {
   "unattended": false,
-  "master": { "enabled": true, "model": null, "maxDecisionsPerRun": 10 },
+  "master": { "enabled": true, "model": null, "maxDecisionsPerRun": 100 },
   "onFailure": { "retries": 1, "then": "park", "pauseMinutes": 30 },
   "alwaysAsk": ["secrets", "stored-data", "contracts", "paid", "settings", "rules"],
   "budget": { "maxAgentRuns": null, "stopAtUsagePercent": 80 },
@@ -31,7 +31,7 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | --- | --- |
 | `unattended` | The pool never waits for a person. `pool run --unattended` turns it on for one run. |
 | `master` | The pool master: a read-only `claude -p` run that answers needs-human questions and classifies failures. Only used when the pool is unattended. |
-| `master.maxDecisionsPerRun` | After this many answers in one run the master parks the rest. |
+| `master.maxDecisionsPerRun` | After this many answers in one run the master parks the rest (default 100; it was 10, which parked ready tasks in long runs). |
 | `master.answerHumanQuestions` | Autopilot mode, off by default. When true the master may also answer questions in the `alwaysAsk` categories, except those in `master.stayHuman`. Each such answer is stored as a decision with `selfAnsweredForHuman`, its category and reason. A pool-level override wins over this value. |
 | `master.stayHuman` | Categories that always stay with a person in Autopilot mode. Default `["secrets", "paid"]`. |
 | `onFailure` | A task that failed for its own reasons is tried again `retries` times with the master's notes, then parked. `pauseMinutes` is how long an infrastructure failure pauses the pool. |
