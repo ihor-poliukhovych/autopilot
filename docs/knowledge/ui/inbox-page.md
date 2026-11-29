@@ -10,7 +10,7 @@ roles: [implementer, reviewer]
 # The Inbox page
 
 Part 4 of the new look (#573, D-052), built on the shared base (`look-base.md`). Code: `js/inbox.js`, the
-`Inbox (#573` block in `app.css`. Tests: `InboxPageTests` (the page, in node), `InboxApiTests` (what is in the list),
+`Inbox (task 573` block in `app.css`. Tests: `InboxPageTests` (the page, in node), `InboxApiTests` (what is in the list),
 `InboxAnsweredApiTests` (the answered group).
 
 ## What it shows
