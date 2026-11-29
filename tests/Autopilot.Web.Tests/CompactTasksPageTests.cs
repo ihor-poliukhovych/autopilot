@@ -150,11 +150,12 @@ public sealed class CompactTasksPageTests
     }
 
     [Fact]
-    public void Css_caps_the_table_at_1440px_uses_32px_rows_and_keeps_44px_targets_on_a_phone()
+    public void Css_fits_the_table_to_the_page_width_uses_32px_rows_and_keeps_44px_targets_on_a_phone()
     {
         var css = WwwrootFiles.Read("app.css");
         string Rule(string selector) => Regex.Match(css, "^" + Regex.Escape(selector) + @" \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value;
-        Assert.Contains("max-width: 1440px", Rule(".tasks-layout:not(.has-detail):not(.split)"));
+        // The table fills the centred page width (1400 px), like the header (D-048).
+        Assert.Contains("max-width: 100%", Rule(".tasks-layout:not(.has-detail):not(.split)"));
         Assert.Contains("display: none", Rule(".tasks-layout:not(.has-detail):not(.split) > .app-right"));
         Assert.Contains("min-height: 32px", Rule(".tt-row"));
         Assert.Contains("min-height: var(--h-control)", Rule(".tb-stat"));

@@ -365,8 +365,7 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .tree-status.status-in-progress { color: var(--run); }
 .tree-status.status-needs-you { color: var(--warn); }
 .task-card .inbox-title { -webkit-line-clamp: 3; line-clamp: 3; }
-/* The Tasks page uses the full width (no big side margins) and never overflows horizontally. */
-main:has(.tasks-layout) { max-width: none; padding-left: var(--s3); padding-right: var(--s3); }
+/* The Tasks page sits in the same centred width as the header and every other page, and never overflows sideways (D-048). */
 .tasks-layout { max-width: 100%; }
 .tasks-layout .app-left, .tasks-layout .app-right { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .task-note { min-width: 0; max-width: 100%; margin: 0; padding: var(--s2) var(--s3); color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; white-space: normal; border-left: 3px solid var(--border-strong); }
@@ -963,9 +962,11 @@ input.pool-switch:checked::after { left: 19px; background: var(--accent-text); }
 .tb-shown { margin-left: auto; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 
 /* The task table: one grid per row so the columns line up; 32px rows, the meta line only when there is one. */
-.tasks-layout:not(.has-detail):not(.split) { grid-template-columns: minmax(0, 1fr); max-width: 1440px; margin: 0 auto; width: 100%; }
+.tasks-layout:not(.has-detail):not(.split) { grid-template-columns: minmax(0, 1fr); max-width: 100%; margin: 0 auto; width: 100%; }
 .tasks-layout:not(.has-detail):not(.split) > .app-right { display: none; }
 .tasks-layout.has-detail { --left-col: 380px; }
+/* On a wide screen the list beside an open task is wide enough for the five count chips on one line (D-048). */
+@media (min-width: 1200px) { .tasks-layout.has-detail { --left-col: 520px; } }
 .tt { padding: 0; overflow: hidden; }
 .tt-row { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr) 9.5rem 12.5rem 11rem 5.5rem; align-items: center; gap: var(--sp-10); min-height: 32px; padding: var(--sp-4) var(--sp-12) var(--sp-4) var(--sp-6); border-top: 1px solid var(--border); font-size: var(--fs-body); cursor: pointer; }
 .tt-row:hover { background: var(--surface-2); }

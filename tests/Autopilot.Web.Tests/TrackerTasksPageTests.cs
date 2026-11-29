@@ -38,7 +38,8 @@ public sealed class TrackerTasksPageTests
         var side = Regex.Match(css, @"\.tasks-layout \.app-left, \.tasks-layout \.app-right\s*\{([^}]*)\}").Groups[1].Value;
         Assert.Contains("min-width: 0", side);
         Assert.Contains("max-width: 100%", side);
-        Assert.Matches(@"main:has\(\.tasks-layout\)\s*\{[^}]*max-width: none", css);
+        // The page keeps the centred page width like every other page (D-048); only overflow is guarded here.
+        Assert.DoesNotMatch(@"main:has\(\.tasks-layout\)\s*\{[^}]*max-width: none", css);
     }
 
     [Fact]
