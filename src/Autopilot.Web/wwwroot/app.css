@@ -503,6 +503,7 @@ main:has(.tasks-layout) { max-width: none; padding-left: var(--s3); padding-righ
 .pool-pill .pool-ov { margin-right: 0; }
 .pool-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border-strong); border-radius: 6px; padding: 1px 8px; font-size: var(--fs-xs); line-height: 20px; color: var(--text); }
 .pool-chip.need { color: var(--warn); border-color: var(--warn); }
+a.pool-chip { text-decoration: underline; }
 .pool-chip.run { border-color: var(--accent); }
 
 /* hero */

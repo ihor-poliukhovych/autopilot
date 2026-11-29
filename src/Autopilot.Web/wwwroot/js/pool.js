@@ -3,7 +3,7 @@ import { h, clear, put, toast, emptyState, ask } from './dom.js';
 import * as unattended from './poolunattended.js';
 import {
   STEPS, stepper, statePill, subChips, progressSegments, statLine, rowPill, queueWindow, eventView, eventWindow,
-  readinessCounts, estimateAgentRuns, startedAt, EVENT_CAP, stageLine, summarySentence, workingSlots,
+  readinessCounts, waitingPlace, estimateAgentRuns, startedAt, EVENT_CAP, stageLine, summarySentence, workingSlots,
 } from './poolstatus.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -82,7 +82,7 @@ function kebab(label, entries, { upward = false, id = null } = {}) {
 
 function stepperView(status) {
   return h('ol', { class: 'pool-steps', 'aria-label': 'Pool status' }, stepper(status).map(step => h('li', {
-    class: 'pool-step ' + step.state, 'aria-current': step.state === 'current' ? 'step' : null,
+    class: 'pool-step ' + step.state, title: step.count ? `Waiting for you: ${waitingPlace(status)}` : null, 'aria-current': step.state === 'current' ? 'step' : null,
   }, h('span', { class: 'pool-node', 'aria-hidden': 'true' }),
   h('span', { class: 'pool-step-name' }, step.name, step.count ? h('i', {}, step.count) : null),
   step.state === 'done' ? h('span', { class: 'sr-only' }, ' (done)') : null)));
@@ -97,7 +97,7 @@ function stripView(status) {
   return h('div', { class: 'pool-strip' },
     h('div', { class: 'pool-bar', role: 'img', 'aria-label': `${seg.done} done, ${seg.running} running, ${seg.waiting} waiting for you, ${seg.queued} queued` },
       empty ? h('span', { class: 'pool-seg-queued', style: 'flex:1' }) : [bar(seg.done, 'done'), bar(seg.running, 'running'), bar(seg.waiting, 'waiting'), bar(seg.queued, 'queued')]),
-    h('div', { class: 'pool-stat' }, h('span', {}, text(line.tasks)), h('span', {}, text(line.right))));
+    h('div', { class: 'pool-stat' }, h('span', { title: line.titles.tasks }, text(line.tasks)), h('span', { title: line.titles.right }, text(line.right))));
 }
 
 export async function render({ view, key }) {
@@ -157,7 +157,7 @@ export async function render({ view, key }) {
         h('p', {}, h('b', {}, 'Paused. '), status.pause.reason, status.pause.retryAt ? ` It can start again after ${new Date(status.pause.retryAt).toLocaleString()}.` : ''),
         h('button', { type: 'button', class: 'sm', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now')) : null,
       stepperView(status),
-      h('div', { class: 'pool-chips' }, h('span', { class: 'pool-lead' }, lead), chips.map(c => h('span', { class: 'pool-chip ' + c.tone }, c.tone === 'run' ? dot('run') : null, c.text))),
+      h('div', { class: 'pool-chips' }, h('span', { class: 'pool-lead' }, lead), chips.map(c => h(c.link ? 'a' : 'span', { class: 'pool-chip ' + c.tone + (c.link ? ' need' : ''), title: c.title ?? null, href: c.link ? `#/p/${encodeURIComponent(key)}/${c.link}` : null }, c.tone === 'run' ? dot('run') : null, c.text))),
       stripView(status));
   }
 
