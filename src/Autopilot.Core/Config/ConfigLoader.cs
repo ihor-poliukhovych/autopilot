@@ -177,6 +177,11 @@ public static class ConfigLoader
             problems.Add($"trust is \"{config.Trust}\". Use one of: {string.Join(", ", TrustLevels.All)}.");
         }
 
+        if (!Config.RepoAssets.All.Contains(config.RepoAssets ?? string.Empty, StringComparer.Ordinal))
+        {
+            problems.Add($"repoAssets is \"{config.RepoAssets}\". Use one of: {string.Join(", ", Config.RepoAssets.All)}.");
+        }
+
         if (!CommitStyles.All.Contains(config.CommitStyle ?? string.Empty, StringComparer.Ordinal))
         {
             problems.Add($"commitStyle is \"{config.CommitStyle}\". Use one of: {string.Join(", ", CommitStyles.All)}.");
