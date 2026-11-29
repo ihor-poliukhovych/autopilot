@@ -169,6 +169,10 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       create.disabled = true;
       markStale(editedText);
     };
+    // The edit count at which the newest run passed (-1: none); creating is set while Create runs the checks and POST /projects.
+    let passedAt = -1;
+    let creating = false;
+    const ready = () => passedAt === edits;
     const check = async () => {
       const at = edits;
       running = true;
@@ -176,18 +180,25 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       let result;
       try { result = await runChecks(6, draft, results); } finally { running = false; }
       if (result) { last.set(6, result); earlier.delete(6); persist(); }
-      create.disabled = !result?.passed || edits !== at;
+      passedAt = result?.passed ? at : -1;
+      create.disabled = creating || !ready();
       if (result && edits !== at) markStale(editedText);
       return result;
     };
     recheck.addEventListener('click', () => busy(recheck, check));
     create.addEventListener('click', async () => {
-      if (create.disabled) return;
+      if (create.disabled || creating) return;
+      creating = true;
+      create.disabled = true;
       recheck.disabled = true;
       try {
         const result = await check();
-        if (result?.passed && !create.disabled) await createProject(results);
-      } finally { recheck.disabled = false; }
+        if (result?.passed && ready()) await createProject(results);
+      } finally {
+        creating = false;
+        recheck.disabled = false;
+        create.disabled = !ready();
+      }
     });
 
     const section = (title, purpose, group, body) => h('section', { class: 'card stack' },
@@ -238,6 +249,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       const prior = last.get(6);
       earlier.delete(6);
       results.append(earlierNote(), h('p', {}, prior.passed ? badge('All checks passed', 'ok') : badge('Something needs fixing', 'bad')), renderChecks(prior));
+      passedAt = prior.passed ? edits : -1;
       create.disabled = !prior.passed;
     } else {
       busy(recheck, check);
@@ -292,19 +304,29 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       summaryList(),
       h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back'), create),
       results));
-    // Create stays disabled while the checks run and is enabled only when they passed.
+    // Create stays disabled while the checks run (and while the project is being created) and is enabled only when they passed.
+    let creating = false;
+    let ok = false;
     const check = async () => {
       create.disabled = true;
       const result = await runChecks(6, draft, results);
       if (result) { last.set(6, result); earlier.delete(6); persist(); }
-      create.disabled = !result?.passed;
+      ok = !!result?.passed;
+      create.disabled = creating || !ok;
       return result;
     };
     // Create runs the checks once more, so a draft that changed (or results from earlier) are never trusted.
     create.addEventListener('click', async () => {
-      if (create.disabled) return;
-      const result = await check();
-      if (result?.passed) await createProject(results);
+      if (create.disabled || creating) return;
+      creating = true;
+      create.disabled = true;
+      try {
+        const result = await check();
+        if (result?.passed) await createProject(results);
+      } finally {
+        creating = false;
+        create.disabled = !ok;
+      }
     });
     await check();
   }

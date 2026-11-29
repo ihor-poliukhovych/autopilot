@@ -274,7 +274,6 @@ export function renderChecks(result) {
   return box;
 }
 
-/** Runs the checks of a step and shows them in `target`. Resolves to the result (or null on a transport error). */
 /** The time a check has been running, for the progress line: "0 s", "45 s", "1 min 20 s". */
 export function elapsedText(ms) {
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -282,6 +281,7 @@ export function elapsedText(ms) {
   return min ? `${min} min ${total % 60} s` : `${total} s`;
 }
 
+/** Runs the checks of a step and shows them in `target`. Resolves to the result (or null on a transport error). */
 export async function runChecks(step, draft, target, { projectKey } = {}) {
   clear(target);
   // The progress line shows how long the checks have been running; the timer stops when they end or fail.

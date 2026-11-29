@@ -154,6 +154,22 @@ public sealed class WizardPageTests
     }
 
     [Theory]
+    [InlineData("review-create-posting", true)]
+    [InlineData("summary-create-posting", false)]
+    public void Create_stays_disabled_until_the_project_is_created_and_a_second_press_sends_nothing(string scenario, bool hasRecheck)
+    {
+        if (Page(scenario) is not { } r) return;
+        Assert.True(r.GetProperty("enabledBefore").GetBoolean());
+        Assert.Equal(1, r.GetProperty("projectsPosting").GetInt32());
+        Assert.True(r.GetProperty("createDisabledWhilePosting").GetBoolean());
+        if (hasRecheck) Assert.True(r.GetProperty("recheckDisabledWhilePosting").GetBoolean());
+        Assert.Equal(0, r.GetProperty("secondPressChecks").GetInt32());
+        Assert.Equal(1, r.GetProperty("secondPressProjects").GetInt32());
+        Assert.Equal(1, r.GetProperty("projectsAfter").GetInt32());
+        Assert.Equal(1, r.GetProperty("goes").GetArrayLength());
+    }
+
+    [Theory]
     [InlineData(".wizard button, .wizard input:not([type=\"checkbox\"]):not([type=\"radio\"]), .wizard select { min-height: var(--h-control); }")]
     [InlineData(".wizard .evidence > summary, .wizard .evidence-row, .wizard .check-row, .wizard .radio-line { min-height: var(--h-control); }")]
     [InlineData("@media (max-width: 640px) { .wizard button, .wizard input:not([type=\"checkbox\"]):not([type=\"radio\"]), .wizard select, .wizard .steps li { min-height: var(--h-touch); }")]

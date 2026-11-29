@@ -115,6 +115,7 @@ const D = await import(new URL('wizard-draft.js', base).href);
 const calls = [];
 let checkRound = 0;
 let holdChecks = false;  // when set, each check call waits until release() answers it
+let holdProjects = false;  // when set, POST /projects waits until release() answers it
 const held = [];
 const release = async () => { while (held.length) held.shift()(); await settle(); };
 globalThis.__api = {
@@ -135,6 +136,7 @@ globalThis.__api = {
     }
     if (path === '/wizard/check' && holdChecks) await new Promise(r => held.push(r));
     if (path === '/wizard/check') { checkRound++; return { passed: true, checks: [{ name: `Round ${checkRound}`, status: 'ok' }] }; }
+    if (path === '/projects' && holdProjects) await new Promise(r => held.push(r));
     if (path === '/projects') return {};
     throw new Error('unexpected ' + path);
   },
@@ -317,6 +319,36 @@ switch (scenario) {
     o.projectsDuring = count('POST /projects');
     await release(); await Promise.all(pressing); await settle();
     o.projectsAfter = count('POST /projects');
+    result = o;
+    break;
+  }
+  case 'review-create-posting':
+  case 'summary-create-posting': {
+    // Create passes its checks and POST /projects is held: Create (and Run the checks again) stay disabled, a second press does nothing.
+    const view = await mount();
+    await analyze(view, 'C:\\code\\demo');
+    if (scenario === 'summary-create-posting') {
+      await click(button(view, 'Advanced: go through the settings step by step'));
+      for (let i = 0; i < 4; i++) await click(button(view, 'Check and continue'));
+      await click(button(view, 'Check and go to the summary'));
+    }
+    const create = () => button(view, 'Add this project');
+    const recheck = () => button(view, 'Run the checks again');
+    const o = { enabledBefore: !create().disabled };
+    holdProjects = true;
+    const first = fire(create(), 'click');
+    await settle();
+    o.projectsPosting = count('POST /projects');
+    o.createDisabledWhilePosting = create().disabled;
+    o.recheckDisabledWhilePosting = recheck() ? recheck().disabled : null;
+    const checks = count('POST /wizard/check');
+    const second = fire(create(), 'click');
+    await settle();
+    o.secondPressChecks = count('POST /wizard/check') - checks;
+    o.secondPressProjects = count('POST /projects');
+    await release(); await Promise.all(first); await Promise.all(second); await settle();
+    o.projectsAfter = count('POST /projects');
+    o.goes = goes;
     result = o;
     break;
   }
