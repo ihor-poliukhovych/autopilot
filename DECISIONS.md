@@ -825,8 +825,8 @@ sortable header and status dots are shared helpers in `js/ui.js`; the live indic
 takes the new style. The header, the tabs and every page share one centred 1440px column (16px side padding at
 phone width). Pages adopt the helpers in parts 2-5; `docs/knowledge/ui/look-base.md` lists them.
 
-Consequences: Overpass is only used where it is installed until the font files are served by the app (the content
-policy forbids Google Fonts), so most machines show Segoe UI for now. Dark `--red` (the reference value) is 4.25:1 on
+Consequences: the app serves Overpass and Overpass Mono itself (`wwwroot/fonts`, latin subset, variable weight, OFL),
+because the content policy forbids Google Fonts. Dark `--red` (the reference value) is 4.25:1 on
 `--surface`; red text stays bold or next to an icon.
 
 ## D-051 "I merged it" / "I rejected it" only for single-task drafts (accepted, 2026-11-29)
