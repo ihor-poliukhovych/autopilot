@@ -78,6 +78,16 @@ public sealed class PipelinePoolTasks(
             return new PoolTriage(PoolTriageState.Missing, "The text of the task changed since it was triaged.");
         }
 
+        // A needs-human answer often says "this code does not exist yet". When the integration branch has moved
+        // since that triage, the code may be there now, so the answer is not current: triage again.
+        if (record.Result.Label == TriageLabel.NeedsHuman && git is not null
+            && await triage.LoadBaseCommitAsync(workItemId, ct).ConfigureAwait(false) is { Length: > 0 } triagedAt
+            && await git.ResolveBranchAsync(integration?.CurrentBranch() ?? config.BaseBranch, ct).ConfigureAwait(false) is { } head
+            && !string.Equals(head.Commit, triagedAt, StringComparison.OrdinalIgnoreCase))
+        {
+            return new PoolTriage(PoolTriageState.Missing, "The integration branch moved since the task was triaged.");
+        }
+
         return new PoolTriage(record.Result.Label == TriageLabel.AgentReady ? PoolTriageState.AgentReady : PoolTriageState.NeedsHuman, record.Result.Reason);
     }
 
