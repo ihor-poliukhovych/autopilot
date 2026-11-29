@@ -163,15 +163,26 @@ export const STEPS = [
           field('Query (optional)', text(draft, 'ado.query', { mono: true, placeholder: 'Leave empty: open items tagged autopilot' }), 'A WIQL query. Empty uses the built-in one.'),
           h('div', {}, previewBtn), preview);
       };
-      const radio = (value, label, hint) => {
+      // One choice. When the analysis found an Azure DevOps remote, that option says "detected" and where; local stays the default.
+      const guess = ctx && ctx.analysis && ctx.analysis.azureDevOps;
+      const where = guess ? `${guess.organizationUrl.value} / ${guess.project.value} / ${guess.repository.value}` : null;
+      const radio = (value, label, hint, extra = null) => {
         const input = h('input', { type: 'radio', name: 'task-source', value, checked: draft.taskSource === value });
-        input.addEventListener('change', () => { draft.taskSource = value; renderAdo(); });
-        return h('label', { class: 'radio-line' }, input, h('span', {}, h('b', {}, label), h('div', { class: 'hint' }, hint)));
+        input.addEventListener('change', () => {
+          draft.taskSource = value;
+          renderAdo();
+          if (ctx && ctx.onSourceChange) ctx.onSourceChange(value);
+        });
+        return h('label', { class: 'radio-line' }, input, h('span', {}, h('b', {}, label), extra ? [' ', extra] : null, h('div', { class: 'hint' }, hint)));
       };
-      source.append(radio('local', 'Local tasks', 'Write tasks and comments in this tool. Nothing is sent to any tracker.'),
-        radio('azure-devops', 'Azure DevOps', 'Read work items from Azure DevOps and write back labels, comments and draft pull requests.'));
+      source.append(radio('local', 'Local tasks', 'Write tasks and comments in this tool. Nothing is sent to any tracker. You can connect Azure DevOps later in the project settings.'),
+        radio('azure-devops', 'Azure DevOps',
+          where
+            ? `This repository's remote is on Azure DevOps (${where}). Read work items from there and write back labels, comments and draft pull requests.`
+            : 'Read work items from Azure DevOps and write back labels, comments and draft pull requests.',
+          where ? badge('detected', 'info') : null));
       renderAdo();
-      return h('div', { class: 'stack' }, source, adoBox);
+      return h('div', { class: 'stack' }, h('div', { role: 'radiogroup', 'aria-label': 'Task source' }, source), adoBox);
     },
   },
   {

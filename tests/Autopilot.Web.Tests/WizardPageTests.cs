@@ -43,7 +43,45 @@ public sealed class WizardPageTests
         Assert.Contains("'Advanced: go through the settings step by step'", js);
         Assert.Contains("function drawAdvanced()", js);
         Assert.Contains("function drawSummary()", js);
-        Assert.Contains("connectAzureDevOps(draft, { analysis, wizard: true })", js);
+        Assert.Contains("connectAzureDevOps(draft, { analysis, wizard: true, onSourceChange })", js);
+    }
+
+    [Fact]
+    public void Task_source_is_one_radio_choice_with_the_detected_option_labelled()
+    {
+        var form = Asset("js", "setupform.js");
+        Assert.Contains("h('input', { type: 'radio', name: 'task-source', value, checked: draft.taskSource === value })", form);
+        Assert.Contains("radio('local', 'Local tasks',", form);
+        Assert.Contains("radio('azure-devops', 'Azure DevOps',", form);
+        Assert.Contains("where ? badge('detected', 'info') : null", form);
+        Assert.Contains("${guess.organizationUrl.value} / ${guess.project.value} / ${guess.repository.value}", form);
+        Assert.Contains("role: 'radiogroup'", form);
+        // the choice sets the draft at once and tells the page, which checks the task source again
+        Assert.Contains("draft.taskSource = value;", form);
+        Assert.Contains("ctx.onSourceChange(value)", form);
+    }
+
+    [Fact]
+    public void Wizard_defaults_to_local_tasks_and_has_no_connect_buttons()
+    {
+        var js = Wizard();
+        var connect = Asset("js", "connect.js");
+        Assert.Contains("draft.taskSource = 'local';", js);
+        Assert.Contains("if (wizard) return STEPS[3].build(draft, { mode: 'new', analysis, onSourceChange });", connect);
+        Assert.DoesNotContain("No, keep local tasks", connect);
+        Assert.DoesNotContain("No, keep local tasks", js);
+        Assert.DoesNotContain("'Connect Azure DevOps'", js);
+        // the settings page of a local project still offers connecting
+        Assert.Contains("'Connect Azure DevOps')", connect);
+    }
+
+    [Fact]
+    public void Changing_the_task_source_reruns_its_checks_and_marks_old_results_out_of_date()
+    {
+        var js = Wizard();
+        Assert.Contains("await runChecks(4, draft, sourceResults)", js);
+        Assert.Contains("badge('Out of date', 'warn')", js);
+        Assert.Contains("onSourceChange: () => run()", js);
     }
 
     [Theory]
