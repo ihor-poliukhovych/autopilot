@@ -737,8 +737,13 @@ input.pool-switch:checked::after { left: 19px; background: var(--accent-text); }
 
 @media (prefers-reduced-motion: reduce) { input.pool-switch::after { transition: none; } }
 
-/* Autopilot mode: the badge (top bar and Pool page), the Back to normal row and the hold button of the confirmation. */
-.autopilot-badge[hidden], .autopilot-banner[hidden] { display: none; }
+/* Autopilot mode: the switch in the site header, the state on the Pool page and the hold button of the confirmation. */
+.autopilot-banner[hidden] { display: none; }
+.autopilot-toggle { display: inline-flex; align-items: center; gap: .4rem; min-height: var(--h-control); padding: 0 .65rem; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--surface); color: var(--text-2); font-size: var(--fs-sm); }
+.autopilot-toggle .autopilot-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); }
+.autopilot-toggle[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.autopilot-toggle[aria-checked="true"] .autopilot-dot { background: var(--accent); }
+.autopilot-off { margin: 0; }
 .autopilot-banner { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; padding: .4rem .6rem; border: 1px solid var(--accent); border-radius: var(--radius-panel); background: var(--accent-soft); color: var(--text); }
 .autopilot-banner button { margin-left: auto; }
 .pool-selfcheck { margin: .15rem 0 .4rem; }

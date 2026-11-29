@@ -105,7 +105,7 @@ public sealed class AutopilotModeTests : IDisposable
     }
 
     [Fact]
-    public void The_pool_value_wins_over_the_project_value()
+    public void The_workspace_switch_wins_and_the_old_project_key_counts_only_until_it_is_set()
     {
         var project = new PoolConfig { Master = new PoolMasterConfig { AnswerHumanQuestions = true, StayHuman = ["secrets"] } };
 
@@ -114,17 +114,58 @@ public sealed class AutopilotModeTests : IDisposable
         Assert.Equal(PoolSettingSources.Project, none.AnswerHumanQuestions.Source);
         Assert.Equal(["secrets"], none.StayHuman!.Value);
 
-        var pool = PoolSettingsResolver.Resolve(project, new PoolOverride(null, null, null, null, null, false, ["paid", "rules"]));
-        Assert.False(pool.AnswerHumanQuestions!.Value);
-        Assert.Equal(PoolSettingSources.Pool, pool.AnswerHumanQuestions.Source);
-        Assert.Equal(["paid", "rules"], pool.StayHuman!.Value);
-        Assert.Equal(PoolSettingSources.Pool, pool.StayHuman.Source);
+        var off = PoolSettingsResolver.Resolve(project, new PoolOverride(null, null, null, null, null, ["paid", "rules"]), workspaceAutopilotMode: false);
+        Assert.False(off.AnswerHumanQuestions!.Value);
+        Assert.Equal(PoolSettingSources.Workspace, off.AnswerHumanQuestions.Source);
+        Assert.Equal(["paid", "rules"], off.StayHuman!.Value);
+        Assert.Equal(PoolSettingSources.Pool, off.StayHuman.Source);
 
-        // The override is stored in the workspace and read back.
-        _state.SetOverride(new PoolOverride(null, null, null, null, null, true, ["paid"]));
-        var stored = _state.Override()!;
-        Assert.True(stored.AnswerHumanQuestions);
-        Assert.Equal(["paid"], stored.StayHuman);
+        var on = PoolSettingsResolver.Resolve(new PoolConfig(), null, workspaceAutopilotMode: true);
+        Assert.True(on.AnswerHumanQuestions!.Value);
+        Assert.Equal(PoolSettingSources.Workspace, on.AnswerHumanQuestions.Source);
+
+        // The switch is stored in the workspace and read back by the pool state.
+        Assert.Null(_state.AutopilotMode());
+        new Autopilot.Core.Workspace.WorkspaceSettings(_workspace).SetAutopilotMode(true);
+        Assert.True(_state.AutopilotMode());
+        _state.SetOverride(new PoolOverride(null, null, null, null, null, ["paid"]));
+        Assert.Equal(["paid"], _state.Override()!.StayHuman);
+    }
+
+    [Fact]
+    public void The_old_project_key_moves_to_the_workspace_switch_and_leaves_the_file()
+    {
+        var file = Path.Combine(_temp, "move", "autopilot.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, """{ "pool": { "concurrency": 2, "master": { "enabled": true, "answerHumanQuestions": true } } }""");
+        var settings = new Autopilot.Core.Workspace.WorkspaceSettings(_workspace);
+
+        Assert.True(Autopilot.Core.Settings.AutopilotModeMigration.MoveToWorkspace(settings, file));
+
+        Assert.True(settings.AutopilotModeValue());
+        var text = File.ReadAllText(file);
+        Assert.DoesNotContain("answerHumanQuestions", text, StringComparison.Ordinal);
+        Assert.Equal(2, ConfigLoader.Parse(text).Pool.Concurrency);
+        Assert.True(ConfigLoader.Parse(text).Pool.Master.Enabled);
+
+        // Nothing left to move: the file stays as it is.
+        Assert.Null(Autopilot.Core.Settings.AutopilotModeMigration.MoveToWorkspace(settings, file));
+        Assert.Equal(text, File.ReadAllText(file));
+    }
+
+    [Fact]
+    public void A_switch_already_set_is_kept_when_an_old_key_is_found()
+    {
+        var file = Path.Combine(_temp, "kept", "autopilot.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, """{ "pool": { "master": { "answerHumanQuestions": true } } }""");
+        var settings = new Autopilot.Core.Workspace.WorkspaceSettings(_workspace);
+        settings.SetAutopilotMode(false);
+
+        Assert.True(Autopilot.Core.Settings.AutopilotModeMigration.MoveToWorkspace(settings, file));
+
+        Assert.False(settings.AutopilotModeValue());
+        Assert.DoesNotContain("answerHumanQuestions", File.ReadAllText(file), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -234,9 +275,10 @@ public sealed class AutopilotModeTests : IDisposable
     }
 
     [Fact]
-    public async Task A_category_removed_from_stayHuman_can_be_answered_and_a_pool_override_turns_the_mode_on()
+    public async Task A_category_removed_from_stayHuman_can_be_answered_and_the_workspace_switch_turns_the_mode_on()
     {
-        _state.SetOverride(new PoolOverride(null, null, null, null, null, true, ["secrets"]));
+        new Autopilot.Core.Workspace.WorkspaceSettings(_workspace).SetAutopilotMode(true);
+        _state.SetOverride(new PoolOverride(null, null, null, null, null, ["secrets"]));
         Ask("1", PoolCategories.Paid);
         _master.Answer = _ => Answer(PoolCategories.Other);
 
@@ -248,10 +290,10 @@ public sealed class AutopilotModeTests : IDisposable
     }
 
     [Fact]
-    public async Task A_pool_override_can_turn_the_mode_off_again()
+    public async Task The_workspace_switch_off_wins_over_the_old_project_key()
     {
         _config = _config with { Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
-        _state.SetOverride(new PoolOverride(null, null, null, null, null, false));
+        new Autopilot.Core.Workspace.WorkspaceSettings(_workspace).SetAutopilotMode(false);
         Ask("1", PoolCategories.StoredData);
         _master.Answer = _ => Answer(PoolCategories.Other);
 

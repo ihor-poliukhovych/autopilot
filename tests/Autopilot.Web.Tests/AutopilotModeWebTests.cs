@@ -9,9 +9,28 @@ namespace Autopilot.Web.Tests;
 /// <summary>Autopilot mode in the Web UI (#360): the endpoint, the confirmation rule, the badges, Back to normal and the warp.</summary>
 public sealed class AutopilotModeWebTests
 {
-    private const string Mode = "/api/projects/demo/pool/autopilot-mode";
+    private const string Mode = "/api/autopilot-mode";
 
-    // ---------- endpoint ----------
+    private static string SettingsFile(UiFixture ui, string key) =>
+        Autopilot.Core.Config.ConfigLoader.ConfigPath(ui.RepoFolder, ui.Workspace.ProjectFolder(key));
+
+    /// <summary>Writes the old per-project key the way autopilot.json held it before the workspace switch.</summary>
+    private static void WriteOldKey(UiFixture ui, string key, bool value)
+    {
+        var path = SettingsFile(ui, key);
+        var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        var pool = root["pool"] as System.Text.Json.Nodes.JsonObject ?? new System.Text.Json.Nodes.JsonObject();
+        root["pool"] = pool;
+        var master = pool["master"] as System.Text.Json.Nodes.JsonObject ?? new System.Text.Json.Nodes.JsonObject();
+        pool["master"] = master;
+        master["answerHumanQuestions"] = value;
+        File.WriteAllText(path, root.ToJsonString());
+    }
+
+    private static async Task<JsonElement> EffectiveMode(UiFixture ui, string key) =>
+        (await ui.GetAsync($"/api/projects/{key}/pool/status")).Body.GetProperty("settings").GetProperty("effective").GetProperty("answerHumanQuestions");
+
+    // ---------- endpoint: one switch for the whole workspace ----------
 
     [Fact]
     public async Task The_mode_is_off_by_default_and_names_what_stays_with_a_person()
@@ -23,54 +42,64 @@ public sealed class AutopilotModeWebTests
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.False(off.GetProperty("enabled").GetBoolean());
-        Assert.Equal("project", off.GetProperty("source").GetString());
+        Assert.Equal("workspace", off.GetProperty("source").GetString());
         Assert.Equal(["secrets", "paid"], off.GetProperty("stayHuman").EnumerateArray().Select(e => e.GetString()));
     }
 
     [Fact]
-    public async Task Turning_it_on_saves_the_project_setting_and_the_pool_reads_it()
+    public async Task Turning_it_on_once_turns_it_on_for_every_project()
     {
         await using var ui = new UiFixture();
-        await ui.CreateProjectAsync();
+        await ui.CreateProjectAsync("demo");
+        await ui.CreateProjectAsync("shop");
 
         var (saved, on) = await ui.SendAsync(HttpMethod.Put, Mode, new { enabled = true });
 
         Assert.Equal(HttpStatusCode.OK, saved);
         Assert.True(on.GetProperty("enabled").GetBoolean());
-        Assert.Equal("project", on.GetProperty("source").GetString());
-        var effective = (await ui.GetAsync("/api/projects/demo/pool/status")).Body.GetProperty("settings").GetProperty("effective");
-        Assert.True(effective.GetProperty("answerHumanQuestions").GetProperty("value").GetBoolean());
-        Assert.True((await ui.GetAsync(Mode)).Body.GetProperty("enabled").GetBoolean());
+        Assert.Equal("workspace", on.GetProperty("source").GetString());
+        Assert.True(new Autopilot.Core.Workspace.WorkspaceSettings(ui.Workspace).AutopilotModeValue());
+        foreach (var key in new[] { "demo", "shop" })
+        {
+            var effective = await EffectiveMode(ui, key);
+            Assert.True(effective.GetProperty("value").GetBoolean());
+            Assert.Equal("workspace", effective.GetProperty("source").GetString());
+            Assert.DoesNotContain("answerHumanQuestions", File.ReadAllText(SettingsFile(ui, key)), StringComparison.Ordinal);
+        }
     }
 
     [Fact]
-    public async Task A_pool_override_of_the_mode_is_changed_too_so_the_switch_wins()
+    public async Task The_old_project_key_counts_until_the_switch_is_used_and_the_switch_wins_after()
     {
         await using var ui = new UiFixture();
         await ui.CreateProjectAsync();
-        new PoolStateStore(ui.Workspace, "demo").SetOverride(new PoolOverride(null, 3, null, null, null, false, null));
+        WriteOldKey(ui, "demo", true);
 
-        var (_, on) = await ui.SendAsync(HttpMethod.Put, Mode, new { enabled = true });
+        var (_, before) = await ui.GetAsync(Mode);
+        Assert.True(before.GetProperty("enabled").GetBoolean());
+        Assert.Equal("project", before.GetProperty("source").GetString());
+        Assert.Equal("project", (await EffectiveMode(ui, "demo")).GetProperty("source").GetString());
 
-        Assert.True(on.GetProperty("enabled").GetBoolean());
-        Assert.Equal("pool", on.GetProperty("source").GetString());
-        var kept = new PoolStateStore(ui.Workspace, "demo").Override()!;
-        Assert.True(kept.AnswerHumanQuestions);
-        Assert.Equal(3, kept.Concurrency);
+        new Autopilot.Core.Workspace.WorkspaceSettings(ui.Workspace).SetAutopilotMode(false);
+        Assert.False((await EffectiveMode(ui, "demo")).GetProperty("value").GetBoolean());
+        Assert.False((await ui.GetAsync(Mode)).Body.GetProperty("enabled").GetBoolean());
     }
 
     [Fact]
-    public async Task Back_to_normal_turns_the_mode_off_with_one_request()
+    public async Task Back_to_normal_turns_the_mode_off_and_removes_the_old_project_key()
     {
         await using var ui = new UiFixture();
         await ui.CreateProjectAsync();
+        WriteOldKey(ui, "demo", true);
         await ui.SendAsync(HttpMethod.Put, Mode, new { enabled = true });
+        Assert.Contains("answerHumanQuestions", File.ReadAllText(SettingsFile(ui, "demo")), StringComparison.Ordinal);
 
         var (status, off) = await ui.SendAsync(HttpMethod.Put, Mode, new { enabled = false });
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.False(off.GetProperty("enabled").GetBoolean());
-        Assert.False((await ui.GetAsync(Mode)).Body.GetProperty("enabled").GetBoolean());
+        Assert.DoesNotContain("answerHumanQuestions", File.ReadAllText(SettingsFile(ui, "demo")), StringComparison.Ordinal);
+        Assert.False((await EffectiveMode(ui, "demo")).GetProperty("value").GetBoolean());
     }
 
     [Fact]
@@ -82,21 +111,21 @@ public sealed class AutopilotModeWebTests
         var (status, _) = await ui.SendAsync(HttpMethod.Put, Mode, JsonSerializer.Deserialize<JsonElement>("{}"));
 
         Assert.Equal(HttpStatusCode.BadRequest, status);
-        Assert.False((await ui.GetAsync(Mode)).Body.GetProperty("enabled").GetBoolean());
+        Assert.Null(new Autopilot.Core.Workspace.WorkspaceSettings(ui.Workspace).AutopilotModeValue());
     }
 
     [Fact]
-    public async Task Saving_the_pool_override_or_the_pool_settings_keeps_the_mode()
+    public async Task Saving_the_pool_override_keeps_stay_human_and_the_mode()
     {
         await using var ui = new UiFixture();
         await ui.CreateProjectAsync();
-        new PoolStateStore(ui.Workspace, "demo").SetOverride(new PoolOverride(null, null, null, null, null, true, ["secrets"]));
-        await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/pool/settings", new { masterEnabled = true });
+        await ui.SendAsync(HttpMethod.Put, Mode, new { enabled = true });
+        new PoolStateStore(ui.Workspace, "demo").SetOverride(new PoolOverride(null, null, null, null, null, ["secrets"]));
 
         await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/pool/settings/override", new { concurrency = 2 });
+        await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/pool/settings", new { masterEnabled = true });
 
         var kept = new PoolStateStore(ui.Workspace, "demo").Override()!;
-        Assert.True(kept.AnswerHumanQuestions);
         Assert.Equal(["secrets"], kept.StayHuman);
         Assert.Equal(2, kept.Concurrency);
         Assert.True((await ui.GetAsync(Mode)).Body.GetProperty("enabled").GetBoolean());
@@ -105,18 +134,20 @@ public sealed class AutopilotModeWebTests
     // ---------- the page wiring ----------
 
     [Fact]
-    public void The_top_bar_the_pool_page_and_settings_show_the_mode()
+    public void The_switch_is_in_the_site_header_and_the_pool_page_only_shows_the_state()
     {
         var index = WwwrootFiles.Read("index.html");
-        Assert.Contains("id=\"autopilot-badge\"", index);
-        Assert.Contains("hidden>Autopilot mode<", index);
+        Assert.Contains("id=\"autopilot-toggle\"", index);
+        Assert.Contains("role=\"switch\"", index);
         var app = WwwrootFiles.Read("js/app.js");
-        Assert.Contains("refreshTopBadge(", app);
+        Assert.Contains("headerSwitch()", app);
+        Assert.Contains("refreshMode()", app);
         var pool = WwwrootFiles.Read("js/poolunattended.js");
-        Assert.Contains("poolBanner(key)", pool);
-        Assert.Contains("autopilotSwitch(key)", pool);
-        Assert.Contains("autopilotSwitch(key)", WwwrootFiles.Read("js/settings.js"));
+        Assert.Contains("poolBanner()", pool);
+        Assert.DoesNotContain("autopilotSwitch", pool);
+        Assert.DoesNotContain("settingsautopilot", WwwrootFiles.Read("js/settings.js"));
         var mode = WwwrootFiles.Read("js/settingsautopilot.js");
+        Assert.Contains("'/autopilot-mode'", mode);
         Assert.Contains("Back to normal", mode);
         Assert.Contains("onSwitchedOn(", mode);
         Assert.Contains("from './warp.js'", mode);

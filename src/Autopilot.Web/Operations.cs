@@ -448,8 +448,11 @@ public sealed record PoolSettingsView(
     public PoolOverride? Override { get; init; }
 }
 
-/// <summary>Autopilot mode: the agent answers questions meant for a person. <c>Source</c> is "pool" or "project".</summary>
-/// <param name="StayHuman">The categories that still wait for a person.</param>
+/// <summary>
+/// Autopilot mode of the workspace: the agent answers questions meant for a person, in every project.
+/// <c>Source</c> is "workspace", or "project" while only the old per-project key holds it.
+/// </summary>
+/// <param name="StayHuman">The categories that still wait for a person in at least one project.</param>
 public sealed record AutopilotModeView(bool Enabled, string Source, IReadOnlyList<string> StayHuman);
 
 public sealed record AutopilotModeBody(bool? Enabled);
@@ -690,14 +693,14 @@ public sealed class PoolOperations(WebUiOptions options)
             AgentRunsToday = state.AgentRunsInLastDay(DateTimeOffset.UtcNow),
             MergedTaskIds = integration.Branch is null ? events.MergedTaskIds() : [],
             Warning = RunWarning(runEvents),
-            SelfCheck = SelfCheckView(pool, state.Override(), events, DateTimeOffset.UtcNow),
+            SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow),
         };
     }
 
     /// <summary>The self-check part of the status: null while Autopilot mode is off.</summary>
-    public static PoolSelfCheckView? SelfCheckView(Autopilot.Core.Config.PoolConfig pool, PoolOverride? stored, PoolRunEventStore events, DateTimeOffset now)
+    public static PoolSelfCheckView? SelfCheckView(Autopilot.Core.Config.PoolConfig pool, bool? workspaceMode, PoolRunEventStore events, DateTimeOffset now)
     {
-        if (!PoolSelfCheck.ModeOn(pool, stored))
+        if (!PoolSelfCheck.ModeOn(pool, workspaceMode))
         {
             return null;
         }
@@ -797,42 +800,10 @@ public sealed class PoolOperations(WebUiOptions options)
             throw new ArgumentException("The budget stop percent must be 1 to 100.");
         }
 
-        // The body has no Autopilot mode fields: the stored ones stay as they are.
-        var kept = state.Override();
+        // The body has no stayHuman field: the stored one stays as it is.
         state.SetOverride(new PoolOverride(body.Unattended, body.Concurrency, body.MasterEnabled, body.BudgetStopPercent, body.IntegrationEnabled,
-            kept?.AnswerHumanQuestions, kept?.StayHuman));
+            state.Override()?.StayHuman));
         return SettingsView(scope, ReadPool(scope));
-    }
-
-    /// <summary>Autopilot mode as the pool resolves it: the pool override when one is stored, else the project's autopilot.json.</summary>
-    public AutopilotModeView GetAutopilotMode(ProjectScope scope)
-    {
-        var effective = PoolSettingsResolver.Resolve(ReadPool(scope), new PoolStateStore(scope.Workspace, scope.Project.Key).Override());
-        return new AutopilotModeView(effective.AnswerHumanQuestions!.Value, effective.AnswerHumanQuestions.Source, effective.StayHuman!.Value);
-    }
-
-    /// <summary>
-    /// Saves Autopilot mode in the project's autopilot.json (pool.master.answerHumanQuestions). When the pool override
-    /// also holds the mode, it gets the same value, so what the switch shows is what the pool does.
-    /// </summary>
-    public AutopilotModeView SetAutopilotMode(ProjectScope scope, AutopilotModeBody body)
-    {
-        if (body.Enabled is not { } enabled)
-        {
-            throw new ArgumentException("Say whether Autopilot mode is on (enabled: true or false).");
-        }
-
-        scope.Settings.Save(new System.Text.Json.Nodes.JsonObject
-        {
-            ["pool"] = new System.Text.Json.Nodes.JsonObject { ["master"] = new System.Text.Json.Nodes.JsonObject { ["answerHumanQuestions"] = enabled } },
-        });
-        var state = new PoolStateStore(scope.Workspace, scope.Project.Key);
-        if (state.Override() is { AnswerHumanQuestions: not null } stored)
-        {
-            state.SetOverride(stored with { AnswerHumanQuestions = enabled });
-        }
-
-        return GetAutopilotMode(scope);
     }
 
     public PoolSettingsView ClearOverride(ProjectScope scope)
@@ -844,7 +815,7 @@ public sealed class PoolOperations(WebUiOptions options)
     private static PoolSettingsView SettingsView(ProjectScope scope, Autopilot.Core.Config.PoolConfig p)
     {
         var overrides = new PoolStateStore(scope.Workspace, scope.Project.Key).Override();
-        var effective = PoolSettingsResolver.Resolve(p, overrides);
+        var effective = PoolSettingsResolver.Resolve(p, overrides, new WorkspaceSettings(scope.Workspace).AutopilotModeValue());
         return new PoolSettingsView(effective.Unattended.Value, effective.Concurrency.Value, Autopilot.Core.Config.PoolConfig.MaxConcurrency,
             effective.MasterEnabled.Value, effective.IntegrationEnabled.Value,
             p.Budget.MaxAgentRuns, effective.BudgetStopPercent.Value, p.AlwaysAsk, p.OnFailure.Retries)
@@ -1022,4 +993,63 @@ public sealed class RunOperations(WebUiOptions options)
 
     private static async Task<string?> ReadAsync(string path, CancellationToken ct) =>
         File.Exists(path) ? await File.ReadAllTextAsync(path, ct).ConfigureAwait(false) : null;
+}
+
+/// <summary>Autopilot mode: one switch for the whole workspace, shown in the site header (D-036).</summary>
+public sealed class AutopilotModeOperations(WebUiOptions options)
+{
+    public AutopilotModeView Get()
+    {
+        var stored = new WorkspaceSettings(options.Workspace).AutopilotModeValue();
+        var configs = Projects().Select(TryRead).OfType<Autopilot.Core.Config.AutopilotConfig>().ToList();
+        var stayHuman = configs.SelectMany(c => c.Pool.Master.StayHuman).Distinct(StringComparer.Ordinal).ToList();
+        if (configs.Count == 0)
+        {
+            stayHuman = [.. Autopilot.Core.Config.PoolCategories.DefaultStayHuman];
+        }
+
+        // Until the switch is used, a project that still has the old key true keeps the mode on (its pool reads it).
+        return stored is { } on
+            ? new AutopilotModeView(on, PoolSettingSources.Workspace, stayHuman)
+            : configs.Any(c => c.Pool.Master.AnswerHumanQuestions)
+                ? new AutopilotModeView(true, PoolSettingSources.Project, stayHuman)
+                : new AutopilotModeView(false, PoolSettingSources.Workspace, stayHuman);
+    }
+
+    /// <summary>
+    /// Switches the mode for every project. Turning it off also removes the old per-project key, so a pool that
+    /// still reads only that key stops answering too.
+    /// </summary>
+    public AutopilotModeView Set(AutopilotModeBody body)
+    {
+        if (body.Enabled is not { } enabled)
+        {
+            throw new ArgumentException("Say whether Autopilot mode is on (enabled: true or false).");
+        }
+
+        new WorkspaceSettings(options.Workspace).SetAutopilotMode(enabled);
+        if (!enabled)
+        {
+            foreach (var project in Projects())
+            {
+                Autopilot.Core.Settings.AutopilotModeMigration.RemoveKey(new ProjectScope(options, project).Settings.Path);
+            }
+        }
+
+        return Get();
+    }
+
+    private IReadOnlyList<ProjectRecord> Projects() => new ProjectRegistry(options.Workspace).List();
+
+    private Autopilot.Core.Config.AutopilotConfig? TryRead(ProjectRecord project)
+    {
+        try
+        {
+            return new ProjectScope(options, project).Settings.Read().Config;
+        }
+        catch (Autopilot.Core.Config.ConfigException)
+        {
+            return null;
+        }
+    }
 }

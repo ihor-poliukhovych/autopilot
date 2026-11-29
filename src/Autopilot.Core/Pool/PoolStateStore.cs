@@ -98,12 +98,15 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
     // ---------- pool-level overrides of the project's settings ----------
 
+    /// <summary>Autopilot mode of the whole workspace; null when it was never switched (see <see cref="PoolSettingsResolver.Resolve"/>).</summary>
+    public bool? AutopilotMode() => new WorkspaceSettings(workspace).AutopilotModeValue();
+
     /// <summary>The pool-level override of this project, or null when it has no row.</summary>
     public PoolOverride? Override()
     {
         using var connection = workspace.Open();
         return Db.Query(connection,
-            r => new PoolOverride(Bool(r, 0), Int(r, 1), Bool(r, 2), Int(r, 3), Bool(r, 4), Bool(r, 5),
+            r => new PoolOverride(Bool(r, 0), Int(r, 1), Bool(r, 2), Int(r, 3), Bool(r, 4),
                 r.IsDBNull(6) ? null : r.GetString(6).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)),
             "SELECT unattended, concurrency, master_enabled, budget_stop_percent, integration_enabled, answer_human_questions, stay_human FROM pool_overrides WHERE project_key = $k",
             ("$k", projectKey)).FirstOrDefault();
@@ -124,7 +127,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             "INSERT INTO pool_overrides (project_key, unattended, concurrency, master_enabled, budget_stop_percent, integration_enabled, answer_human_questions, stay_human) VALUES ($k, $u, $c, $m, $b, $i, $a, $s) "
             + "ON CONFLICT(project_key) DO UPDATE SET unattended = $u, concurrency = $c, master_enabled = $m, budget_stop_percent = $b, integration_enabled = $i, answer_human_questions = $a, stay_human = $s",
             ("$k", projectKey), ("$u", value.Unattended), ("$c", value.Concurrency), ("$m", value.MasterEnabled), ("$b", value.BudgetStopPercent), ("$i", value.IntegrationEnabled),
-            ("$a", value.AnswerHumanQuestions), ("$s", value.StayHuman is null ? null : string.Join(',', value.StayHuman)));
+            ("$a", null), ("$s", value.StayHuman is null ? null : string.Join(',', value.StayHuman)));
     }
 
     public void ClearOverride()

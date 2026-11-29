@@ -100,6 +100,8 @@ internal static class PoolUnattendedCommands
             ? new LocalTaskWorkItemSource(local, triage)
             : ProjectServices.CreateModules(target.RepoRoot, config, target.DataFolder, target.LocalTasks).WorkItems;
         var settings = new ProjectSettingsService(target.RepoRoot, target.DataFolder);
+        // Autopilot mode is one workspace switch now: the old per-project key moves there (D-036).
+        AutopilotModeMigration.MoveToWorkspace(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), settings.Path);
         var current = config;
         PoolConfig ReadPool()
         {

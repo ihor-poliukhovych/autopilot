@@ -570,23 +570,32 @@ runs the base itself.
 Consequences: tasks with the same base start their branch run later, but the machine runs one base suite
 instead of several. Runs in different processes (two pools, or a CLI gate next to the pool) do not share.
 
-## D-036 The Autopilot mode switch saves the project setting and asks for a deliberate confirmation (accepted, 2026-11-29)
+## D-036 Autopilot mode is one switch for the whole workspace, in the site header (accepted, 2026-11-29)
 
-Context: Autopilot mode (`pool.master.answerHumanQuestions`, tasks 359 and 361) could be turned on only by
-editing `autopilot.json`. An earlier attempt (42db0fa) saved it only as a pool-level override, so the UI and
-the file could disagree, and saving the other override fields wiped it.
+Context: Autopilot mode (tasks 359 and 361) was the per-project key `pool.master.answerHumanQuestions`, with a
+pool-level override of the same name, and could be turned on only by editing `autopilot.json`. The owner wants
+one switch for the whole account: turning it on turns it on for every project, and it lives in the site header,
+not in one project's settings.
 
-Decision: `PUT /api/projects/{key}/pool/autopilot-mode {enabled}` writes `pool.master.answerHumanQuestions`
-into the project's `autopilot.json`. When the pool override also holds the mode, it gets the same value, so the
-switch always shows what the pool does; `GET` returns the effective value, its source and `stayHuman`.
-Saving the pool override keeps its Autopilot mode fields. Turning the mode on needs `AUTOPILOT` typed exactly
-or the button held for 2 seconds; turning it off ("Back to normal") needs nothing. A badge shows in the top
-bar and on the Pool page while it is on. After a confirmed switch-on, `warp.js` draws light streaks for
-2 seconds on a transparent canvas (theme colours, clicks pass through, a key or click skips it, a 0.3 s fade
-under prefers-reduced-motion).
+Decision: the mode is the workspace setting `pool.autopilotMode` (table `workspace_settings`).
+`GET`/`PUT /api/autopilot-mode {enabled}` read and switch it; the response names the source and the
+`stayHuman` categories of the projects. The pool resolves `answerHumanQuestions` from it with source
+"workspace". The workspace switch wins; there is no project or pool-level override of the mode any more, and
+`stayHuman` stays per project (and in the pool override). The old project key counts only while the switch was
+never set, so nothing changes for a pool that still runs an older build. The pool moves the old key to the
+switch and removes it from `autopilot.json` when it starts (`AutopilotModeMigration`); turning the mode off in
+the UI also removes the old key from every project, so an older pool stops answering too. Nothing writes the
+old key any more.
 
-Consequences: one place holds the mode, and the running pool reads it on its next question. The animation is
-decoration only: if it fails, the mode is already saved.
+The switch is a pill in the site header, on every page. Turning it on needs `AUTOPILOT` typed exactly or the
+button held for 2 seconds; turning it off ("Back to normal") needs nothing. The Pool page shows the state: the
+"Autopilot mode" badge with Back to normal, or one line saying it is off. After a confirmed switch-on,
+`warp.js` draws light streaks for 2 seconds on a transparent canvas (theme colours, clicks pass through, a key
+or click skips it, a 0.3 s fade under prefers-reduced-motion).
+
+Consequences: one place holds the mode for every project. Until the running pool is restarted with this build
+the old key stays in `dev-autopilot`'s `autopilot.json`; the header shows the mode on (source "project") in the
+meantime. The animation is decoration only: if it fails, the mode is already saved.
 
 ## D-037 The self-check of Autopilot mode is read-only and lives in the pool run (accepted, 2026-11-29)
 
@@ -595,7 +604,7 @@ another, idle slots) were noticed only when a person asked for a status (task 43
 first the timer and the read-only checks, then the banner, the automatic actions later.
 
 Decision: `PoolSelfCheck` runs inside the pool run loop, once per `pool.selfCheckMinutes` (default 20, at least
-5, `ConfigLoader` refuses less) and only while Autopilot mode is on (project setting or pool override). It is
+5, `ConfigLoader` refuses less) and only while Autopilot mode is on (the workspace switch, D-036). It is
 plain code with no model call. It checks: running or paused; idle slots and why (file overlap, dependencies,
 empty queue); time since the last merge (a warning after 1 hour, a problem after 2, only while tasks run or
 wait); tasks parked in a row since the last merge (3 is a problem); tasks parked since the last check; the

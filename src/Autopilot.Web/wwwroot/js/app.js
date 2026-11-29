@@ -11,9 +11,9 @@ import * as knowledge from './knowledge.js';
 import * as settings from './settings.js';
 import * as wizard from './wizard.js';
 import { pipelineHref, isOldRunsList } from './pipelinelink.js';
-import { topBadge, refreshTopBadge } from './settingsautopilot.js';
+import { headerSwitch, refreshMode } from './settingsautopilot.js';
 import './feedback.js';
-topBadge();
+headerSwitch();
 
 const TABS = [
   ['inbox', 'Inbox', inbox], ['tasks', 'Tasks', tasks], ['pipeline', 'Pipeline', pipeline], ['pool', 'Pool', pool],
@@ -85,7 +85,7 @@ async function route() {
   // A click must show something at once: put a skeleton in place of the old page while the new one loads.
   view.replaceChildren(loading(), h('div', { class: 'skeleton' }), h('div', { class: 'skeleton' }));
   document.title = 'Autopilot';
-  refreshTopBadge(r.name === 'project' ? r.key : null);
+  refreshMode();
   try {
     if (r.name === 'project') {
       if (!state.projects.some(p => p.key === r.key)) await refreshState();

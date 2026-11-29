@@ -1089,7 +1089,7 @@ public sealed class PoolRunner(
         Func<string?, string, string?> reserve, List<PoolDecision> decisions, Func<int> nextDecision, IPoolTasks tasks, CancellationToken ct)
     {
         // Autopilot mode (off by default): the categories in stayHuman stay parked, the other always-ask ones may be answered.
-        var settings = PoolSettingsResolver.Resolve(config, _options.State?.Override());
+        var settings = PoolSettingsResolver.Resolve(config, _options.State?.Override(), _options.State?.AutopilotMode());
         var selfAnswer = settings.AnswerHumanQuestions?.Value == true;
         IReadOnlyList<string> alwaysAsk = selfAnswer
             ? [.. config.AlwaysAsk.Where(c => (settings.StayHuman?.Value ?? config.Master.StayHuman).Contains(c, StringComparer.OrdinalIgnoreCase))]

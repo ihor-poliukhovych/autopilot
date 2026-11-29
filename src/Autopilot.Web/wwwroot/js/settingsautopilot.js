@@ -3,8 +3,9 @@ import { h, clear, toast, badge } from './dom.js';
 import { CONFIRM_WORD, HOLD_MS, SWITCH_LABEL, BADGE_TEXT, typedConfirms, createHold, visibleParts, switchedOn, onSwitchedOn } from './settingsautopilotrule.js';
 import { warp } from './warp.js';
 
-// Autopilot mode in the page: the switch (Pool page and Settings), the confirmation, both badges and Back to normal.
-const url = key => `/projects/${encodeURIComponent(key)}/pool/autopilot-mode`;
+// Autopilot mode in the page: one switch for the whole workspace in the site header, the confirmation, and the
+// state with Back to normal on the Pool page.
+const URL = '/autopilot-mode';
 
 onSwitchedOn(() => { try { warp(); } catch { /* the animation is decoration; the mode is already on */ } });
 
@@ -21,15 +22,15 @@ function publish(view) {
 }
 function follow(el, fn) { fn.el = el; listeners.add(fn); fn(current.enabled); }
 
-async function save(key, enabled) {
-  const view = await put(url(key), { enabled });
+async function save(enabled) {
+  const view = await put(URL, { enabled });
   publish(view);
   return view.enabled;
 }
 
 /** Back to normal: off at once, no confirmation. */
-export async function backToNormal(key) {
-  try { await save(key, false); toast('Back to normal. Questions for you wait for you again.'); }
+export async function backToNormal() {
+  try { await save(false); toast('Back to normal. Questions for you wait for you again, in every project.'); }
   catch (e) { toast(e.message, true); }
 }
 
@@ -59,7 +60,7 @@ export function confirmAutopilot(stayHuman = current.stayHuman) {
     dialog.append(
       h('h2', {}, 'Turn on Autopilot mode?'),
       h('div', { class: 'stack autopilot-confirm' },
-        h('p', {}, 'The pool master will answer the questions that now wait for you, so tasks keep moving while you are away.'),
+        h('p', {}, 'In every project, the pool master will answer the questions that now wait for you, so tasks keep moving while you are away.'),
         h('div', {}, h('b', {}, 'What the agent decides'),
           h('ul', {}, ['Which option to take when a task asks a question', 'Settings, stored data, contracts, rules and similar choices that normally wait for you'].map(t => h('li', {}, t)))),
         h('div', {}, h('b', {}, 'What stays with a person'), h('ul', {}, stays.map(t => h('li', {}, t)))),
@@ -75,50 +76,45 @@ export function confirmAutopilot(stayHuman = current.stayHuman) {
 }
 
 /** Turns the mode on after the confirmation. Leaves it off (and returns false) on a cancel, wrong text or early release. */
-export async function enableWithConfirmation(key) {
+export async function enableWithConfirmation() {
   if (!await confirmAutopilot()) return false;
-  try { await save(key, true); } catch (e) { toast(e.message, true); return false; }
+  try { await save(true); } catch (e) { toast(e.message, true); return false; }
   switchedOn(); // starts the warp
   return true;
 }
 
-/** The switch. It shows the saved mode; turning it on asks first, turning it off does not. */
-export function autopilotSwitch(key) {
-  const box = h('input', { id: 'set-autopilot-mode', type: 'checkbox', role: 'switch', class: 'pool-switch autopilot-switch', 'aria-describedby': 'set-autopilot-mode-hint' });
-  box.addEventListener('change', async () => {
-    const wantOn = box.checked;
-    box.checked = !wantOn; // the saved mode decides what shows, not the click
-    if (wantOn) await enableWithConfirmation(key);
-    else await backToNormal(key);
+/** The switch in the site header. Off: asks first, then turns the mode on. On: Back to normal at once. */
+export function headerSwitch() {
+  const btn = document.getElementById('autopilot-toggle');
+  if (!btn) return null;
+  btn.addEventListener('click', async () => {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try { if (current.enabled) await backToNormal(); else await enableWithConfirmation(); }
+    finally { btn.disabled = false; }
   });
-  const row = h('div', { class: 'pool-set autopilot-set', 'data-part': 'autopilot-switch' },
-    h('div', { class: 'what' }, h('label', { for: 'set-autopilot-mode', id: 'set-autopilot-mode-label' }, SWITCH_LABEL),
-      h('p', { class: 'hint', id: 'set-autopilot-mode-hint' }, 'Secrets and paid things still wait for you. Every answer can be undone.')),
-    h('div', { class: 'control' }, h('span', { class: 'pool-switch-hit' }, box)));
-  follow(row, on => { box.checked = on; });
-  get(url(key)).then(publish).catch(e => toast(e.message, true));
-  return row;
+  follow(btn, on => {
+    btn.setAttribute('aria-checked', on ? 'true' : 'false');
+    btn.title = on
+      ? 'Autopilot mode is on: the agent answers questions for you in every project. Click for Back to normal.'
+      : `${SWITCH_LABEL} (every project)`;
+  });
+  return btn;
 }
 
-/** The badge of the Pool page, with the Back to normal button. Hidden while the mode is off. */
-export function poolBanner(key) {
-  const el = h('div', { class: 'autopilot-banner', 'data-part': 'autopilot-pool-badge', role: 'status' },
+/** The state on the Pool page: the badge with Back to normal while on, one quiet line while off. */
+export function poolBanner() {
+  const on = h('div', { class: 'autopilot-banner', 'data-part': 'autopilot-pool-badge', role: 'status' },
     badge(BADGE_TEXT, 'info'),
-    h('span', { class: 'small' }, 'The agent answers questions for you.'),
-    h('button', { type: 'button', class: 'sm', onclick: () => backToNormal(key) }, 'Back to normal'));
-  follow(el, on => { el.hidden = !visibleParts(on).poolBadge; });
-  return el;
+    h('span', { class: 'small' }, 'The agent answers questions for you, in every project.'),
+    h('button', { type: 'button', class: 'sm', onclick: () => backToNormal() }, 'Back to normal'));
+  const off = h('p', { class: 'hint autopilot-off', 'data-part': 'autopilot-pool-off' }, 'Autopilot mode is off. Questions wait for you; switch it on in the header.');
+  const box = h('div', {}, on, off);
+  follow(box, isOn => { const v = visibleParts(isOn); on.hidden = !v.poolBadge; off.hidden = v.poolBadge; });
+  return box;
 }
 
-/** The badge in the top bar. */
-export function topBadge() {
-  const el = document.getElementById('autopilot-badge');
-  if (el) follow(el, on => { el.hidden = !visibleParts(on).topBadge; });
-  return el;
-}
-
-/** Reads the saved mode for a project (or hides the badge when no project is open). */
-export async function refreshTopBadge(key) {
-  if (!key) { publish({ enabled: false }); return; }
-  try { publish(await get(url(key))); } catch { publish({ enabled: false }); }
+/** Reads the saved mode of the workspace; every part that shows it follows. */
+export async function refreshMode() {
+  try { publish(await get(URL)); } catch { /* keep what is shown */ }
 }

@@ -10,6 +10,7 @@ public sealed class PoolSelfCheckTests : IDisposable
 {
     private const string Run = "run1";
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+    private readonly Ws _workspace;
     private readonly PoolService _pool;
     private readonly PoolStateStore _state;
     private readonly PoolRunEventStore _events;
@@ -19,10 +20,10 @@ public sealed class PoolSelfCheckTests : IDisposable
 
     public PoolSelfCheckTests()
     {
-        var workspace = new Ws(Path.Combine(_temp, "ws"));
-        _pool = new PoolService(workspace, "demo");
-        _state = new PoolStateStore(workspace, "demo");
-        _events = new PoolRunEventStore(workspace);
+        _workspace = new Ws(Path.Combine(_temp, "ws"));
+        _pool = new PoolService(_workspace, "demo");
+        _state = new PoolStateStore(_workspace, "demo");
+        _events = new PoolRunEventStore(_workspace);
         _check = new PoolSelfCheck(_state, _events, _pool, () => _config, _clock);
     }
 
@@ -92,12 +93,18 @@ public sealed class PoolSelfCheckTests : IDisposable
     }
 
     [Fact]
-    public void Autopilot_mode_from_the_pool_override_starts_the_timer_too()
+    public void The_workspace_switch_starts_the_timer_and_wins_over_the_old_project_key()
     {
         _config = new PoolConfig();
-        _state.SetOverride(new PoolOverride(null, null, null, null, null, true, null));
+        new Autopilot.Core.Workspace.WorkspaceSettings(_workspace).SetAutopilotMode(true);
 
         Assert.NotNull(FirstCheck());
+        Assert.Single(Checks());
+
+        _config = _config with { Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
+        new Autopilot.Core.Workspace.WorkspaceSettings(_workspace).SetAutopilotMode(false);
+        _clock.Advance(TimeSpan.FromMinutes(20));
+        Assert.Null(_check.Tick(Run));
         Assert.Single(Checks());
     }
 

@@ -31,7 +31,7 @@ public sealed class PoolSelfCheckWebTests
     {
         await using var ui = new UiFixture();
         await ui.CreateProjectAsync();
-        await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/pool/autopilot-mode", new { enabled = true });
+        await ui.SendAsync(HttpMethod.Put, "/api/autopilot-mode", new { enabled = true });
         var at = DateTimeOffset.UtcNow.AddMinutes(-5);
         WriteCheck(ui, at.AddMinutes(-20), "Self-check: ok. pool running.");
         WriteCheck(ui, at, "Self-check: problem. pool running; failures in a row 3. Why: 3 tasks failed in a row since the last merge. Action: read the reasons of the parked tasks.");
@@ -54,7 +54,7 @@ public sealed class PoolSelfCheckWebTests
     {
         await using var ui = new UiFixture();
         await ui.CreateProjectAsync();
-        await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/pool/autopilot-mode", new { enabled = true });
+        await ui.SendAsync(HttpMethod.Put, "/api/autopilot-mode", new { enabled = true });
         WriteCheck(ui, DateTimeOffset.UtcNow.AddMinutes(-41), "Self-check: ok. pool running.");
 
         var (_, body) = await ui.GetAsync(Status);

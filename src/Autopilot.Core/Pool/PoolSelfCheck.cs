@@ -54,15 +54,15 @@ public sealed class PoolSelfCheck(
     /// <summary>When the next check is due. Null while Autopilot mode is off.</summary>
     public DateTimeOffset? NextAt => _nextAt;
 
-    /// <summary>Is Autopilot mode on: the pool override when it holds the mode, else the project setting.</summary>
-    public static bool ModeOn(PoolConfig settings, PoolOverride? stored) =>
-        PoolSettingsResolver.Resolve(settings, stored).AnswerHumanQuestions?.Value == true;
+    /// <summary>Is Autopilot mode on: the workspace switch, or the old project key while that was never switched.</summary>
+    public static bool ModeOn(PoolConfig settings, bool? workspaceMode) =>
+        PoolSettingsResolver.Resolve(settings, null, workspaceMode).AnswerHumanQuestions?.Value == true;
 
     /// <summary>Runs a check when one is due and Autopilot mode is on. Returns it, or null when nothing was done.</summary>
     public SelfCheckResult? Tick(string runId)
     {
         var settings = config();
-        if (!ModeOn(settings, state.Override()))
+        if (!ModeOn(settings, state.AutopilotMode()))
         {
             _nextAt = null;
             return null;
