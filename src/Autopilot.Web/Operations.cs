@@ -713,8 +713,12 @@ public sealed class PoolOperations(WebUiOptions options)
 
     public bool Move(ProjectScope scope, string id, int position) => scope.Pool.Move(id, position);
 
-    /// <summary>Starts <c>pool run</c> in the background. The run takes the project lock itself; this only checks it is free.</summary>
-    public int RunNow(ProjectScope scope, int? limit)
+    /// <summary>
+    /// Starts <c>pool run</c> in the background. The run takes the project lock itself; this only checks it is free.
+    /// A paused pool would stop at once, so (D-049): a person pause is refused unless <paramref name="resume"/> lifts it
+    /// first ("Resume and run"); a timed pause (a usage limit) is refused until its time, with the time and the reason.
+    /// </summary>
+    public int RunNow(ProjectScope scope, int? limit, bool resume = false)
     {
         if (limit is <= 0)
         {
@@ -727,6 +731,24 @@ public sealed class PoolOperations(WebUiOptions options)
         }
 
         TaskOperations.RequireIdle(scope);
+        var state = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        if (state.CurrentPause() is { } pause)
+        {
+            if (PoolStateStore.IsPersonPause(pause))
+            {
+                if (!resume)
+                {
+                    throw new ConflictException("The pool is paused by a person, so a run would stop at once. Use Resume and run to lift the pause and start.");
+                }
+
+                state.Resume();
+            }
+            else if (pause.RetryAt is { } until && until > DateTimeOffset.UtcNow)
+            {
+                throw new ConflictException($"Paused until {until.ToLocalTime():HH:mm}: {pause.Reason}");
+            }
+        }
+
         List<string> args = [.. options.Program.Arguments, "pool", "run", "--project", scope.Project.Key, "--workspace", scope.Workspace.Root];
         if (limit is { } n)
         {
