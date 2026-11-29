@@ -133,7 +133,7 @@ public sealed class NavigationLayoutTests
         Assert.Contains("h('div', { class: 'app-layout tasks-layout', 'data-page': 'tasks' }, left, right)", js);
         Assert.Contains("class: 'app-left stack', 'data-part': 'task-list'", js);
         Assert.Contains("class: 'app-right open', 'data-part': 'task-detail'", js);
-        Assert.Contains("renderList({ ...ctx, view: left }", js);
+        Assert.Contains("renderList({ ...ctx, view: left, head: top }", js);
         // The right side is the shared detail panel (D-036), opened on the Task tab once a task is opened (task 436):
         // without one the table takes the page and no task is picked for the person.
         Assert.Contains("renderTaskPanel({ ...ctx, view: box }", js);
