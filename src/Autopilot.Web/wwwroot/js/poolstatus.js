@@ -17,7 +17,8 @@ export const AGENT_RUNS_PER_TASK = 2;
 // (verify, attack, judge, fix) is the Final PR step; a run that needs a person waits for you.
 const STEP_OF = {
   Planned: 'Planned', Queued: 'Planned',
-  Running: 'Running',
+  // A person pause keeps the run on the Running step: tasks that started finish, nothing new starts.
+  Running: 'Running', Paused: 'Running',
   NeedsPerson: 'Waiting for you',
   Reviewing: 'Final PR', ReadyForPerson: 'Final PR',
   Done: 'Done',
@@ -209,6 +210,7 @@ export function statePill(status, busy) {
   if (name === 'NeedsPerson') return { text: 'Needs you', tone: 'need' };
   if (name === 'Done') return { text: 'Done', tone: 'ok' };
   if (name === 'Failed') return { text: 'Failed', tone: 'bad' };
+  if (name === 'Paused') return { text: 'Paused', tone: 'idle' };
   return { text: 'Cancelled', tone: 'idle' };
 }
 
@@ -242,6 +244,8 @@ export function subChips(status) {
     else chip(SUB_TEXT[sub] ?? sub);
     if (slots.waiting && sub === 'Working') chip(`${slots.waiting} waiting for a slot`);
     if (status?.pause && sub !== 'PausedInfrastructure' && sub !== 'PausedBudget') chip('paused');
+  } else if (name === 'Paused') {
+    chip(sub ?? 'paused, nothing is running');
   } else if (name === 'Reviewing') {
     chip(SUB_TEXT[sub] ?? 'reviewing', 'run');
   } else if (name === 'ReadyForPerson') {

@@ -55,3 +55,24 @@ the tabs **Task** (the task's text, triage, comments and history), **Pipeline** 
 through the pipeline: stepper, question card, Cost, Log) and **System diff** (when a diff page exists). From
 Tasks it opens on Task, from Pipeline on Pipeline. The Pipeline tab looks like the GoOps Autopilot Pipelines
 panel: stations on one track, a ring on the current one, step pills, "Cost ... at API prices" and "Log".
+
+## Running only
+
+"Running only" shows the tasks a background job runs and the tasks the pool runs now (`poolRunning` in the task
+list: stage, attempt, since). Their rows sort first and show the stage and its time (D-044).
+
+## Opening a task keeps the list where it is
+
+A click on a row only marks that row; the panel opens level with the view (`panelOffset`, `placePanel` in
+`pipeline.js`, used by the Tasks page too), and the detail column has `overflow-anchor: none` (D-045).
+
+## Questions in the panel
+
+The steps read returns `questions` (question, asked at, answer, answered at) from the task's history. The panel
+shows answered questions on one line each and expands only the open one with its answer card (D-046).
+
+## The live indicator
+
+`liveIndicator({ every, onRefresh })` in `dom.js` (D-047) is the one component for pages that read themselves:
+`start()` reads every N s while the tab is visible, `stop()` ends it, and `beat(ok)` marks a read. The Pipeline
+page and the Pool stats strip use it. The Pipeline header has no Inbox or Runs links and no Refresh button.

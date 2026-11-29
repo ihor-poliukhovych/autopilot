@@ -1,39 +1,49 @@
 import { get, post, put } from './api.js';
 import { h, clear, toast, badge, ago, field, emptyState, busy, ask } from './dom.js';
 import { pipelineHref } from './pipelinelink.js';
-import { renderTree, expandedStore, findNode } from './tree.js';
+import { expandedStore, findNode } from './tree.js';
 import { parseEditRoute, renderShell } from './taskedit.js';
-import { detailPanel, needsAnswer, questionBlock } from './pipeline.js';
+import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel } from './pipeline.js';
+import { renderTable, treeRows } from './tasks-table.js';
 
 const TRACKER_NOTE = /live in its tracker/i;
 const base = key => `/projects/${encodeURIComponent(key)}`;
 
 /**
- * Master-detail: the task list is always in the left column, the selected task is on the right.
- * #/p/key/tasks/ID selects that task; otherwise the first task of the list is shown.
+ * The task table takes the whole page (up to 1440px, centred). Opening a task (#/p/key/tasks/ID or a click on a row)
+ * narrows the table to a list on the left and shows the shared panel on the right; Close goes back to the table.
  */
 export async function render(ctx) {
   const right = h('div', { class: 'app-right open', 'data-part': 'task-detail' });
   const left = h('div', { class: 'app-left stack', 'data-part': 'task-list' });
-  const sel = { id: ctx.rest[0] ? String(ctx.rest[0]) : null, auto: !ctx.rest[0], paintList: () => {}, loadDetail: async () => {} };
+  const sel = { id: ctx.rest[0] ? String(ctx.rest[0]) : null, paintList: () => {}, loadDetail: async () => {} };
   const editing = parseEditRoute(ctx.rest).edit;
   const layout = h('div', { class: 'app-layout tasks-layout', 'data-page': 'tasks' }, left, right);
   if (editing) layout.className += ' split';
+  const paintLayout = () => layout.classList.toggle('has-detail', !!sel.id);
+  paintLayout();
   ctx.view.append(layout);
 
   const select = async id => {
-    sel.id = String(id);
-    sel.auto = false;
+    sel.id = id === null ? null : String(id);
+    paintLayout();
+    replaceHash(`#/p/${encodeURIComponent(ctx.key)}/tasks${sel.id ? '/' + encodeURIComponent(sel.id) : ''}`);
     sel.paintList();
     await sel.loadDetail();
+    // The task opens level with the view; the list is not moved (D-045, panelOffset( in pipeline.js).
+    if (sel.id) placePanel(right);
   };
   sel.loadDetail = async () => {
     clear(right);
-    if (!sel.id) { right.append(h('div', { class: 'card' }, emptyState('Pick a task in the list to see its text, triage and comments here.', null, 'Select a task'))); return; }
+    if (!sel.id) return;
+    right.append(h('div', { class: 'tt-close-row' },
+      h('button', { type: 'button', class: 'ghost sm tt-close', 'data-action': 'close-task', 'aria-label': 'Close the task and show the whole table', onclick: () => select(null) }, 'Close')));
     if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) { right.append(renderShell(sel.id)); return; }
     const group = findNode(sel.tree || [], sel.id);
-    if (group && group.counts) { await renderGroupPanel({ ...ctx, view: right }, group, sel.tree, select, async () => { await sel.reloadList?.(); await sel.loadDetail(); }); return; }
-    await renderTaskPanel({ ...ctx, view: right }, sel, () => sel.reloadList?.());
+    const box = h('div', { class: 'stack' });
+    right.append(box);
+    if (group && group.counts) { await renderGroupPanel({ ...ctx, view: box }, group, sel.tree, select, async () => { await sel.reloadList?.(); await sel.loadDetail(); }); return; }
+    await renderTaskPanel({ ...ctx, view: box }, sel, () => sel.reloadList?.());
   };
   const stop = await renderList({ ...ctx, view: left }, sel, select);
   await sel.loadDetail();
@@ -131,16 +141,6 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
         : h('p', { class: 'muted' }, 'Nothing in this group yet.')));
 }
 
-function triageBadges(item) {
-  if (!item.triage) return [badge('not triaged')];
-  const t = item.triage;
-  return [
-    badge(t.label, t.label === 'agent-ready' ? 'ok' : 'warn'),
-    badge(`${t.risk} risk`, t.risk === 'high' ? 'bad' : ''),
-    t.stale ? badge('stale: text changed since triage', 'warn') : null,
-  ];
-}
-
 function lastRun(item) {
   const r = item.lastRun;
   if (!r) return h('span', { class: 'muted' }, 'never');
@@ -149,7 +149,6 @@ function lastRun(item) {
 
 const STATES = [['', 'All', 'all'], ['needs-human', 'Needs a person', 'needsHuman'], ['agent-ready', 'Agent-ready', 'agentReady'], ['not-triaged', 'Not triaged', 'notTriaged'], ['stale', 'Stale triage', 'stale']];
 const PAGE_SIZE = 25;
-const TREE_PAGE_SIZE = 200;
 
 async function renderList(ctx, sel, select) {
   const { view, key } = ctx;
@@ -161,7 +160,7 @@ async function renderList(ctx, sel, select) {
   const expanded = expandedStore(`autopilot.tasks.tree.${key}`); // collapsed groups, remembered in localStorage
 
   // One search input for the life of the list, so typing keeps its focus while the list reloads under it.
-  const search = h('input', { type: 'search', class: 'tb-search', placeholder: 'Search by title or number', 'aria-label': 'Search tasks', maxlength: 100 });
+  const search = h('input', { type: 'search', class: 'tb-search', placeholder: '#id or words in the title', 'aria-label': 'Search tasks', maxlength: 100 });
   let debounce = null;
   const runSearch = () => { query.q = search.value.trim(); query.page = 1; load().catch(e => toast(e.message, true)); };
   search.addEventListener('input', () => { clearTimeout(debounce); debounce = setTimeout(runSearch, 300); });
@@ -169,10 +168,11 @@ async function renderList(ctx, sel, select) {
 
   async function load() {
     const filtered = !!(query.state || query.q);
-    const params = new URLSearchParams({ pageSize: String(filtered ? PAGE_SIZE : TREE_PAGE_SIZE), page: String(filtered ? query.page : 1) });
+    // A filter pages the flat list; the whole table is the tree with every task, so it asks for the list without a page size.
+    const params = new URLSearchParams(filtered ? { pageSize: String(PAGE_SIZE), page: String(query.page) } : {});
     if (query.state) params.set('state', query.state);
     if (query.q) params.set('q', query.q);
-    const [data, tree] = await Promise.all([get(`${base(key)}/tasks?${params}`), filtered ? null : get(`${base(key)}/tasks/tree`)]);
+    const [data, tree] = await Promise.all([get(`${base(key)}/tasks${filtered ? '?' + params : ''}`), filtered ? null : get(`${base(key)}/tasks/tree`)]);
     sel.data = data; // the detail panel takes the task's card from here, so selecting a task loads no list
     query.page = data.page;
     const keepFocus = document.activeElement === search;
@@ -190,104 +190,72 @@ async function renderList(ctx, sel, select) {
       holder.append(h('div', { class: 'card' }, emptyState(data.localTasks ? 'Write down one thing you want done. It does not need to be perfect: triage tells you what is missing.' : 'No open work items were found in the tracker.', data.localTasks ? { label: 'Add a task', onclick: () => showAddForm(ctx, holder, load) } : { label: 'Check the task source', href: `#/p/${encodeURIComponent(key)}/settings` }, data.localTasks ? 'No tasks yet' : 'Nothing to show')));
       return data;
     }
-    if (tree && tree.length) {
-      sel.tree = tree;
-      if (sel.auto || !sel.id) { sel.id = String(tree[0].id); sel.auto = false; }
-      const box = h('div', { class: 'task-tree card', 'data-part': 'task-tree' });
-      const byId = Object.fromEntries(data.items.map(i => [String(i.id), i]));
-      const groups = [];
-      const collect = ns => { for (const n of ns) if (n.counts) { groups.push(n); collect(n.children); } };
-      collect(tree);
-      const bar = h('div', { class: 'card row between bulk-bar', 'data-part': 'selection-bar', hidden: true });
-      const moveTo = async (ids, parentId) => {
-        try {
-          for (const id of ids) await post(`${base(key)}/tasks/${encodeURIComponent(id)}/parent`, { parentId });
-          selected.clear();
-          toast(ids.length === 1 ? 'Task moved.' : `${ids.length} tasks moved.`);
-          await load();
-        } catch (e) { toast(e.message, true); await load().catch(() => {}); }
-      };
-      const bulk = {
-        selected,
-        toggle: (id, on) => { if (on) selected.add(String(id)); else selected.delete(String(id)); paintBar(); },
-        check: node => {
-          const check = h('input', {
-            type: 'checkbox', class: 'tree-check', 'aria-label': `Select #${node.id}`,
-            onclick: ev => { ev.stopPropagation(); bulk.toggle(node.id, ev.currentTarget.checked); },
-          });
-          check.checked = selected.has(String(node.id));
-          return check;
-        },
-      };
-      function paintBar() {
-        clear(bar);
-        bar.hidden = selected.size === 0;
-        if (!selected.size) return;
-        const picker = h('select', { 'aria-label': 'Move to group', hidden: true },
-          h('option', { value: '' }, 'Pick a group'),
-          groups.map(g => h('option', { value: String(g.id) }, `#${g.id} ${g.title}`)));
-        picker.addEventListener('change', () => { if (picker.value) moveTo([...selected], Number(picker.value)); });
-        bar.append(
-          h('span', {}, `${selected.size} selected`),
-          h('div', { class: 'row' },
-            h('button', { type: 'button', onclick: () => { picker.hidden = !picker.hidden; } }, 'Move to group...'),
-            picker,
-            h('button', { type: 'button', onclick: async () => {
-              const ids = [...selected];
-              try {
-                for (const id of ids) await post(`${base(key)}/pool`, { id: String(id) });
-                toast(ids.length === 1 ? 'Added to the pool.' : `${ids.length} tasks added to the pool.`);
-              } catch (e) { toast(e.message, true); }
-            } }, 'Add to the pool'),
-            h('button', { type: 'button', class: 'ghost', onclick: () => { selected.clear(); paint(); } }, 'Close')));
-      }
-      const paint = () => {
-        renderTree(box, {
-          nodes: tree, expanded, onSelect: select, onMove: (id, parentId) => moveTo([id], parentId),
-          onRepaint: () => { paintBar(); sel.paintList(); },
-          extra: node => bulk.check(node), rowId: node => `#${node.id} `,
-          badges: node => { const item = byId[String(node.id)]; return item ? triageBadges(item) : null; },
-        });
-        paintBar(); sel.paintList();
-      };
-      sel.paintList = () => {
-        for (const r of box.querySelectorAll('.tree-row')) {
-          const on = r.dataset.id === sel.id;
-          r.classList.toggle('selected', on);
-          if (on) r.setAttribute('aria-current', 'true'); else r.removeAttribute('aria-current');
-        }
-      };
-      paint();
-      holder.append(bar, box);
-      return data;
+    const byId = Object.fromEntries(data.items.map(i => [String(i.id), i]));
+    const box = h('div', { class: 'tt card', role: 'table', 'aria-label': 'Tasks', 'data-part': 'task-table' });
+    const groups = [];
+    const collect = ns => { for (const n of ns) if (n.counts) { groups.push(n); collect(n.children); } };
+    if (tree) { sel.tree = tree; collect(tree); }
+    const bar = h('div', { class: 'card row between bulk-bar', 'data-part': 'selection-bar', hidden: true });
+    const moveTo = async (ids, parentId) => {
+      try {
+        for (const id of ids) await post(`${base(key)}/tasks/${encodeURIComponent(id)}/parent`, { parentId });
+        selected.clear();
+        toast(ids.length === 1 ? 'Task moved.' : `${ids.length} tasks moved.`);
+        await load();
+      } catch (e) { toast(e.message, true); await load().catch(() => {}); }
+    };
+    const check = node => {
+      const box = h('input', {
+        type: 'checkbox', class: 'tree-check', 'aria-label': `Select #${node.id}`,
+        onclick: ev => { ev.stopPropagation(); if (ev.currentTarget.checked) selected.add(String(node.id)); else selected.delete(String(node.id)); paintBar(); },
+      });
+      box.checked = selected.has(String(node.id));
+      return box;
+    };
+    function paintBar() {
+      clear(bar);
+      bar.hidden = selected.size === 0;
+      if (!selected.size) return;
+      const picker = h('select', { 'aria-label': 'Move to group', hidden: true },
+        h('option', { value: '' }, 'Pick a group'),
+        groups.map(g => h('option', { value: String(g.id) }, `#${g.id} ${g.title}`)));
+      picker.addEventListener('change', () => { if (picker.value) moveTo([...selected], Number(picker.value)); });
+      bar.append(
+        h('span', {}, `${selected.size} selected`),
+        h('div', { class: 'row' },
+          groups.length ? h('button', { type: 'button', onclick: () => { picker.hidden = !picker.hidden; } }, 'Move to group...') : null,
+          picker,
+          h('button', { type: 'button', onclick: async () => {
+            const ids = [...selected];
+            try {
+              for (const id of ids) await post(`${base(key)}/pool`, { id: String(id) });
+              toast(ids.length === 1 ? 'Added to the pool.' : `${ids.length} tasks added to the pool.`);
+            } catch (e) { toast(e.message, true); }
+          } }, 'Add to the pool'),
+          h('button', { type: 'button', class: 'ghost', onclick: () => { selected.clear(); paint(); } }, 'Close')));
     }
-    if (sel.auto || !sel.id) { sel.id = String(data.items[0].id); sel.auto = false; }
-    const cards = h('div', { class: 'stack', 'data-part': 'task-cards' });
+    // A filtered list is flat and paged; the whole list is the group tree with its tasks indented under each group.
+    const rowsNow = () => tree && tree.length
+      ? treeRows(tree, byId, expanded)
+      : data.items.map(item => ({ node: null, item, depth: 0 }));
+    const paint = () => {
+      renderTable(box, rowsNow(), {
+        cards: data.cards || {}, jobs: data.activeJobs || {}, triageJobs: data.triageJobs || {}, expanded, nodes: tree || [],
+        onSelect: select, onRepaint: paint, check,
+        onMove: tree && data.localTasks ? (id, parentId) => moveTo([id], parentId) : null,
+      });
+      paintBar(); sel.paintList();
+    };
     sel.paintList = () => {
-      for (const c of cards.children) {
-        const on = c.dataset.id === sel.id;
-        c.classList.toggle('selected', on);
-        if (on) c.setAttribute('aria-current', 'true'); else c.removeAttribute('aria-current');
+      for (const r of box.querySelectorAll('.tt-item')) {
+        const on = !!sel.id && r.dataset.id === sel.id;
+        r.classList.toggle('selected', on);
+        if (on) r.setAttribute('aria-current', 'true'); else r.removeAttribute('aria-current');
       }
     };
-    for (const item of data.items) {
-      const running = data.activeJobs[item.id];
-      const triaging = data.triageJobs[item.id];
-      cards.append(h('button', {
-        type: 'button', class: 'card inbox-card task-card', 'data-id': String(item.id),
-        onclick: () => select(item.id),
-      },
-      h('div', { class: 'inbox-head' },
-        h('span', { class: 'inbox-id' }, `#${item.id}`),
-        running ? badge('running', 'info') : null,
-        item.inPool ? badge(`pool #${item.poolPosition}`, 'info') : null),
-      h('div', { class: 'inbox-title' }, item.title),
-      h('div', { class: 'row', style: 'margin-top:.25rem' }, triageBadges(item)),
-      triageJobBadge(triaging)));
-    }
-    holder.append(cards);
-    sel.paintList();
-    holder.append(pager(data, query, load));
+    paint();
+    holder.append(bar, box);
+    if (!tree) holder.append(pager(data, query, load));
     return data;
   }
 
@@ -326,34 +294,35 @@ async function toPool(button, { key }, item, reload) {
   });
 }
 
-function triageJobBadge(job) {
-  if (!job) return null;
-  if (job.isActive) return h('div', { class: 'row', style: 'margin-top:.25rem' }, badge('triage running', 'info'));
-  if (job.status === 'failed') return h('div', { class: 'small', style: 'margin-top:.25rem' }, badge('last triage failed', 'bad'), ' ', h('span', { class: 'muted' }, job.message || 'See the job log.'));
-  return null;
-}
-
-/** One compact toolbar: title and counts, search, Refresh, Add, the run chip; the filter chips sit in a row directly under it. */
+/**
+ * The page head (no page title: the active tab is the title). Row one: the stats strip, whose counts are also the triage
+ * filter (the person's answer to task 436 replaced the 'N open' text and the chip row with it), and the actions on the right.
+ * Row two: the search, how many rows show and Clear.
+ */
 function toolbar(ctx, data, query, load, search, add) {
   const go = () => load().catch(e => toast(e.message, true));
   const hasTasks = data.counts.all > 0;
+  const filtered = !!(query.state || query.q);
   const run = data.status.busy
     ? h('a', { class: 'chip run tb-run', href: pipelineHref(ctx.key, true), title: `A run is active (${data.status.owner}). Follow it on the Pipeline page.` },
       h('span', { class: 'dot' }), 'Run active')
     : null;
   return h('div', { class: 'tasks-head', 'data-part': 'tasks-head' },
     h('div', { class: 'tasks-toolbar', 'data-part': 'tasks-toolbar' },
-      h('div', { class: 'tb-title' }, h('h1', {}, 'Tasks'), h('span', { class: 'muted tb-counts' }, `${data.counts.all} open`)),
+      hasTasks ? h('div', { class: 'tb-stats', 'data-part': 'task-filters', role: 'group', 'aria-label': 'Filter tasks by triage' }, STATES.map(([value, label, count]) => h('button', {
+        type: 'button', class: `tb-stat${query.state === value ? ' active' : ''}${value === 'needs-human' && data.counts[count] > 0 ? ' hot' : ''}`,
+        'aria-pressed': String(query.state === value),
+        onclick: () => { query.state = value; query.page = 1; go(); },
+      }, label, h('b', { class: 'tb-stat-count' }, String(data.counts[count]))))) : h('div', { class: 'tb-stats' }),
       h('div', { class: 'tb-controls' },
-        search,
         run,
         h('button', { type: 'button', class: 'tb-btn', onclick: go }, 'Refresh'),
         data.localTasks ? groupMenu(ctx, go) : null,
-        data.localTasks ? h('button', { class: 'primary tb-btn', type: 'button', onclick: add }, '+ Add a task') : null)),
-    hasTasks ? h('div', { class: 'tb-filters', 'data-part': 'task-filters', role: 'group', 'aria-label': 'Filter tasks' }, STATES.map(([value, label, count]) => h('button', {
-      type: 'button', class: `tb-chip${query.state === value ? ' active' : ''}`, 'aria-pressed': String(query.state === value),
-      onclick: () => { query.state = value; query.page = 1; go(); },
-    }, label, h('span', { class: 'tb-chip-count' }, String(data.counts[count]))))) : null);
+        data.localTasks ? h('button', { class: 'primary tb-btn', type: 'button', onclick: add }, '+ New task') : null)),
+    h('div', { class: 'tb-filters', 'data-part': 'task-search' },
+      search,
+      filtered ? h('button', { type: 'button', class: 'ghost tb-btn tb-clear', onclick: () => { query.state = ''; query.q = ''; search.value = ''; query.page = 1; go(); } }, 'Clear') : null,
+      hasTasks ? h('span', { class: 'muted tb-shown' }, filtered ? `${data.total} of ${data.counts.all}` : `${data.counts.all} tasks`) : null));
 }
 
 /** The "Group" menu of the toolbar: group the ungrouped tasks by title scope (with a preview) and undo the last grouping. */
