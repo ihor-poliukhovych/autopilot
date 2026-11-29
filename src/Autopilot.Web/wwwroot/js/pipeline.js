@@ -1,5 +1,7 @@
 import { get, post } from './api.js';
-import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator } from './dom.js';
+import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, svgIcon } from './dom.js';
+import { filterChip, sortHeader } from './ui.js';
+import { tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows } from './pipeline-list.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 const link = (key, path) => `#/p/${encodeURIComponent(key)}/${path}`;
@@ -140,7 +142,7 @@ export function initialRunning(rest, key, storage = store()) {
 
 /** The 'Running now' toggle; its state shows in aria-pressed and the on class. */
 export function runningToggle(key, filters, repaint) {
-  const btn = h('button', { type: 'button', class: 'pf-running', 'data-filter': 'running' }, 'Running only');
+  const btn = h('button', { type: 'button', class: 'toggle-pill pf-running', 'data-filter': 'running' }, h('i', { 'aria-hidden': 'true' }), 'Running only');
   const sync = () => { btn.setAttribute('aria-pressed', String(!!filters.running)); btn.classList.toggle('on', !!filters.running); };
   btn.addEventListener('click', () => { filters.running = !filters.running; saveRunning(key, filters.running); sync(); repaint(); });
   sync();
@@ -217,52 +219,7 @@ export function runningLine(job, now = Date.now()) {
   return `${job.step || job.status} · ${duration(now - new Date(since))}`;
 }
 
-/** The sort select and the Sort button. Changing the select saves the choice and re-sorts; Sort re-sorts now. */
-export function sortControl(key, sort, resort) {
-  const select = h('select', { 'data-sort': 'mode', 'aria-label': 'Sort by', onchange: ev => { sort.mode = readableMode(ev.target.value); saveSort(key, sort.mode); resort(); } },
-    SORTS.map(([id, label]) => h('option', { value: id }, label)));
-  select.value = sort.mode;
-  return h('div', { class: 'pipeline-sort', role: 'group', 'aria-label': 'Sort' },
-    h('span', { class: 'muted small' }, 'Sort by'), select,
-    h('button', { type: 'button', class: 'pipeline-sort-btn', 'data-action': 'sort', onclick: () => resort() }, 'Sort'));
-}
-const readableMode = v => (SORTS.some(([id]) => id === v) ? v : 'activity');
 
-function filtersBar(key, tasks, filters, repaint) {
-  const uniq = values => [...new Set(values.filter(Boolean))].sort();
-  const cards = tasks.items.map(i => [i, cardOf(tasks, i)]);
-  const select = (name, label, values) => {
-    const el = h('select', { 'data-filter': name, onchange: ev => { filters[name] = ev.target.value; repaint(); } },
-      h('option', { value: '' }, 'All'), values.map(v => h('option', { value: v }, v)));
-    if (values.includes(filters[name])) el.value = filters[name]; else filters[name] = '';
-    return h('label', { class: 'pf' }, h('span', { class: 'muted small' }, label), el);
-  };
-  return h('div', { class: 'pipeline-filters', role: 'group', 'aria-label': 'Filters' },
-    runningToggle(key, filters, repaint),
-    select('state', 'State', uniq(tasks.items.map(i => i.state))),
-    select('assignee', 'Assignee', uniq(tasks.items.map(i => i.assignedTo))),
-    select('release', 'Release', uniq(cards.map(([, c]) => c.release))),
-    select('label', 'Label', uniq(cards.flatMap(([i, c]) => labelsOf(i, c)))));
-}
-
-/** One card: id, outside-autopilot badge and age, the wrapped title, then the dot strip and a button only when a person is due. */
-function pipelineCard(key, item, c, isSelected, onSelect, job) {
-  const r = item.lastRun;
-  const when = (r && r.finishedAt) || (item.triage && item.triage.triagedAt);
-  const target = r && c.actionDue ? link(key, `runs/${r.id}`) : (item.url || link(key, `tasks/${encodeURIComponent(item.id)}`));
-  return h('div', { class: 'card pcard' + (isSelected ? ' selected' : '') + (job ? ' is-running' : ''), 'data-id': item.id, 'aria-current': isSelected ? 'true' : null, onclick: onSelect },
-    h('div', { class: 'pcard-head' },
-      h('span', { class: 'pcard-id' }, `#${item.id}`),
-      c.outsideAutopilot ? h('span', { class: 'badge-dashed' }, 'outside autopilot') : null,
-      h('span', { class: 'pcard-age muted small' }, when ? ago(when) : '')),
-    h('div', { class: 'pcard-title', title: item.title }, item.title),
-    hasDiff(item, c) ? h('a', { class: 'pcard-diff small', 'data-action': 'card-diff', href: taskHash(key, item.id, 'diff'), onclick: ev => ev.stopPropagation() }, 'System diff') : null,
-    job ? h('div', { class: 'pcard-running small', 'data-row': 'running-step' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), ' ', runningLine(job)) : null,
-    h('div', { class: 'pcard-strip' },
-      h('ol', { class: 'dots', 'aria-label': 'Pipeline steps' }, c.dots.map(d =>
-        h('li', { class: `dot ${d.state}`, title: `${d.step}: ${d.state}` }, h('span', { class: 'sr-only' }, `${d.step}: ${d.state}`)))),
-      c.actionDue ? h('a', { class: 'btn sm primary', href: target, onclick: ev => ev.stopPropagation() }, c.actionLabel || 'Open') : null));
-}
 
 
 /** Minutes or seconds since an ISO time, for a chip that runs now. */
@@ -600,48 +557,65 @@ export async function render({ view, key, rest, go }) {
     catch { return false; }
   };
   const sort = { mode: readSort(key) };
-  let order = null; // row order; null means "sort on the next load" (page load or the Sort button)
+  let colSort = readColumnSort(key); // { key, dir } from a column header, or null for the activity order
+  let order = null; // row order; null means "sort on the next load" (page load or a column header)
+  const picks = { state: [], step: [], next: [], label: [], owner: [] };
+  let query = '';
 
   const live = liveIndicator({ every: 10, onRefresh: () => load().then(() => live.beat(true), e => { live.beat(false); throw e; }) });
   async function load() {
-    const [tasks, runs] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`), selected ? loadSteps(selected) : null]);
+    const [tasks, runs, inbox] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`),
+      get(`${base(key)}/inbox`).catch(() => null), selected ? loadSteps(selected) : null]);
     jobs = runs.jobs;
     const running = runningOf(tasks, runs.jobs);
     filters.active = new Set(running.keys());
-    // Running rows come first and show their step: a pool task counts as running, with its slot's stage as the step.
+    // Running rows come first in the activity order: a pool task counts as running, with its slot's stage as the step.
     const activeJobs = new Map();
     for (const e of runs.jobs) {
       const j = e.job;
       if (j.isActive && (!activeJobs.has(String(j.workItemId)) || jobTime(j) > jobTime(activeJobs.get(String(j.workItemId))))) activeJobs.set(String(j.workItemId), j);
     }
     for (const [id, r] of running) if (!activeJobs.has(id)) activeJobs.set(id, { isActive: true, step: r.stage, startedAt: r.since, stepStartedAt: r.since });
-    const sortedIds = sortItems(tasks.items, sort.mode, activeJobs, tasks.cards).map(i => i.id);
+    const sortedIds = (colSort ? sortRows(tasks.items, colSort, tasks.cards, running) : sortItems(tasks.items, sort.mode, activeJobs, tasks.cards)).map(i => i.id);
     order = stableOrder(order, sortedIds);
     const resort = () => { order = null; load().catch(e => toast(e.message, true)); };
-    // The page reads itself every 10 s (D-047): the live indicator replaces the old links and the Refresh button.
-    const head = h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Pipeline'),
-      h('p', {}, 'Every open task, from backlog to a draft a person merges.')), live);
 
     if (!tasks.items.length) {
       ui = null; shown = null;
       clear(holder);
-      holder.append(head, h('div', { class: 'card' }, emptyState(
+      holder.append(h('div', { class: 'bar' }, h('div', { class: 'stats' }), live), h('div', { class: 'card' }, emptyState(
         tasks.localTasks ? 'Add a task and it appears here. Triage it, put it in the pool, and the agent turns it into a draft pull request.' : 'No open work items were found in the tracker.',
         tasks.localTasks ? { label: 'Add your first task', href: link(key, 'tasks') } : { label: 'Check the task source', href: link(key, 'settings') },
         'Nothing in the pipeline yet')));
-      return;
+      return runs;
     }
 
     const first = !ui;
+    const options = filterOptions(tasks.items, tasks.cards, running);
     if (first) {
-      ui = { list: h('div', { class: 'plist', 'data-part': 'pipeline-list' }), detail: h('div', { class: 'stack', 'data-part': 'pipeline-detail' }),
-        sortBar: sortControl(key, sort, resort), filterBar: null };
+      const chip = (name, label) => filterChip({ key: name, label, options: options[name], selected: picks[name], onChange: v => { picks[name] = v; paintList(); } });
+      const search = h('input', { type: 'search', placeholder: '#id or words in the title', 'aria-label': 'Search the tasks' });
+      search.addEventListener('input', () => { query = search.value; paintList(); });
+      ui = {
+        list: h('div', { class: 'plist', 'data-part': 'pipeline-list' }), detail: h('div', { class: 'stack', 'data-part': 'pipeline-detail' }),
+        stats: h('div', { class: 'stats', 'data-part': 'pipeline-stats' }), shown: h('span', { class: 'shown' }), search,
+        chips: { state: chip('state', 'State'), step: chip('step', 'Step'), next: chip('next', 'Next'), label: chip('label', 'Label'), owner: chip('owner', 'Owner') },
+        head: sortHeader({ columns: TABLE_COLUMNS, sort: colSort || { key: null, dir: 'asc' },
+          onSort: next => { colSort = next; saveColumnSort(key, next); resort(); } }),
+        layout: null, compact: null,
+      };
+    } else {
+      for (const name of Object.keys(ui.chips)) ui.chips[name].update(options[name]);
     }
     const { list, detail } = ui;
+    ui.stats.replaceChildren(...statsOf(tasks.items, tasks.cards, running, Array.isArray(inbox) ? inbox.length : null)
+      .map(s => h('span', { class: s.hot && s.n ? 'hot' : null }, s.label, h('b', {}, String(s.n)))));
+    const close = () => { selected = null; tabState.tab = null; replaceHash(link(key, 'pipeline')); paintList(); paintDetail(true); };
     // force: a person's action. A refresh (not forced) leaves an open diff frame alone, so it keeps its scroll.
     const paintDetail = (force = false) => {
       const sel = selected && tasks.items.find(i => String(i.id) === String(selected));
       const c = sel ? cardOf(tasks, sel) : null;
+      if (ui.layout) ui.layout.className = `app-layout ${sel ? 'pipe-split' : 'pipe-wide'}`;
       const tab = sel ? resolveTab(sel, c, tabState.tab, 'pipeline', steps.get(String(sel.id)), jobs) : null;
       if (sel) replaceHash(taskHash(key, sel.id, tab));
       if (!force && tab === 'diff' && shown && shown.id === String(sel.id) && shown.tab === 'diff' && shown.run === sel.lastRun.id) return;
@@ -669,43 +643,72 @@ export async function render({ view, key, rest, go }) {
       }
       if (sel) detail.append(detailPanel(key, sel, c, tabState, () => paintDetail(true), jobs, load, steps.get(String(sel.id)),
         question && question.id === String(sel.id) ? question.element : null,
-        { from: 'pipeline', taskTab: taskTab && taskTab.id === String(sel.id) ? taskTab.element : null }));
+        { from: 'pipeline', taskTab: taskTab && taskTab.id === String(sel.id) ? taskTab.element : null, onClose: close }));
       else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
     };
     const markSelected = () => {
-      for (const row of list.children || list.kids || []) {
-        if (!row || !row.classList || row.getAttribute === undefined && !row.attrs) continue;
+      for (const row of list.kids ? rowsOf(list) : [...list.querySelectorAll('[data-id]')]) {
         const on = String((row.dataset && row.dataset.id) || (row.attrs && row.attrs['data-id'])) === String(selected);
-        row.classList.toggle('selected', on);
+        row.classList.toggle('cur', on);
         row.setAttribute('aria-current', on ? 'true' : 'false');
       }
     };
-    const paintList = () => {
-      clear(list);
-      const byId = new Map(tasks.items.map(i => [i.id, i]));
-      const shown = order.map(id => byId.get(id)).filter(i => i && matches(i, cardOf(tasks, i), filters));
-      if (!shown.length) list.append(emptyState('No work item matches these filters.', null, 'Nothing to show'));
-      for (const item of shown) {
-        list.append(pipelineCard(key, item, cardOf(tasks, item), selected === item.id, () => {
-          // Only the new row is marked: the list is not rebuilt, so it stays where it is (D-045).
-          selected = item.id; tabState.tab = null; markSelected(); paintDetail(true);
-          requestAnimationFrame(() => { keepStickyFit(detail); placePanel(detail); });
-          loadSteps(item.id).then(ok => { if (ok && String(selected) === String(item.id)) paintDetail(true); });
-        }, activeJobs.get(String(item.id))));
-      }
+    const select = item => {
+      const id = String(item.id);
+      const wasCompact = ui.compact;
+      // From the wide table the list turns compact: the clicked task stays where it was on the screen (D-045, D-052).
+      const before = rowTop(list, id);
+      selected = item.id; tabState.tab = null;
+      if (wasCompact) markSelected(); else paintList();
+      paintDetail(true);
+      requestAnimationFrame(() => {
+        const after = rowTop(list, id);
+        if (!wasCompact && before !== null && after !== null && typeof globalThis.scrollBy === 'function') globalThis.scrollBy(0, after - before);
+        keepStickyFit(detail); placePanel(detail);
+      });
+      loadSteps(item.id).then(ok => { if (ok && String(selected) === id) paintDetail(true); });
     };
-    const filterBar = filtersBar(key, tasks, filters, paintList);
+    const paintList = () => {
+      const compact = !!selected;
+      ui.compact = compact;
+      const byId = new Map(tasks.items.map(i => [i.id, i]));
+      const f = { ...picks, running: filters.running, q: query };
+      const rows = order.map(id => byId.get(id)).filter(i => i && matchesFilters(i, cardOf(tasks, i), f, running));
+      ui.shown.textContent = `${rows.length} of ${tasks.items.length}`;
+      const now = new Date();
+      const built = rows.map(item => {
+        const id = String(item.id);
+        const opts = { running: running.get(id), selected: String(selected) === id, now, onSelect: () => select(item) };
+        return compact ? listItem(key, item, cardOf(tasks, item), opts) : tableRow(key, item, cardOf(tasks, item), opts);
+      });
+      const empty = rows.length ? null : emptyState(filters.running ? 'Nothing runs right now.' : 'No work item matches these filters.', null, 'Nothing to show');
+      list.className = compact ? 'plist panel compact' : 'plist panel';
+      clear(list);
+      list.append(compact ? h('div', { class: 'list-head' }, h('span', {}, 'Work item'), h('span', {}, 'Last')) : ui.head, ...built, empty);
+    };
+    const clearAll = () => {
+      for (const name of Object.keys(picks)) { picks[name] = []; ui.chips[name].choose([]); }
+      query = ''; ui.search.value = '';
+      if (filters.running) { filters.running = false; saveRunning(key, false); }
+      paintList();
+      ui.filterBar.replaceWith(ui.filterBar = filtersRow());
+    };
+    const filtersRow = () => h('div', { class: 'filters pipeline-filters', role: 'group', 'aria-label': 'Filters' },
+      ui.chips.state, ui.chips.step, ui.chips.next, ui.chips.label, ui.chips.owner,
+      runningToggle(key, filters, paintList),
+      h('button', { type: 'button', class: 'link', 'data-action': 'clear-filters', onclick: clearAll }, 'Clear'),
+      h('label', { class: 'search' }, svgIcon('M11 11l3 3M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10z', 13, 16), ui.search), ui.shown);
     paintList();
     paintDetail();
     if (first) {
-      ui.head = head; ui.filterBar = filterBar;
+      const filterBar = filtersRow();
+      ui.filterBar = filterBar;
+      ui.layout = h('div', { class: 'app-layout', 'data-page': 'pipeline' },
+        h('div', { class: 'app-left' }, list), h('div', { class: 'app-right open' }, detail));
+      ui.layout.className = `app-layout ${selected ? 'pipe-split' : 'pipe-wide'}`;
       clear(holder);
-      holder.append(head, h('div', { class: 'pipeline-page' }, filterBar, ui.sortBar,
-        h('div', { class: 'app-layout', 'data-page': 'pipeline' },
-          h('div', { class: 'app-left' }, list), h('div', { class: 'app-right open' }, detail))));
-    } else {
-      ui.head.replaceWith(head); ui.head = head;
-      ui.filterBar.replaceWith(filterBar); ui.filterBar = filterBar;
+      holder.append(h('div', { class: 'bar', 'data-part': 'pipeline-bar' }, ui.stats, live),
+        h('div', { class: 'pipeline-page' }, filterBar, ui.layout));
     }
     keepStickyFit(detail);
     return runs;
@@ -715,6 +718,30 @@ export async function render({ view, key, rest, go }) {
   await load().then(() => live.beat(true), e => { live.beat(false); throw e; });
   live.start();
   return () => { live.stop(); dropQuestion(); };
+}
+
+/** The table's columns (D-052): the design's widths are set in app.css on .ptable rows and the header. */
+export const TABLE_COLUMNS = [
+  { key: 'item', text: 'Work item' }, { key: 'next', text: 'Next' }, { key: 'steps', text: 'Autopilot steps' },
+  { key: 'cost', text: 'Cost', align: 'end' }, { key: 'last', text: 'Last', align: 'end' },
+];
+
+const colSortKey = key => `autopilot.pipeline.columns.${key}`;
+/** The column sort a person chose last for the project, or null (the activity order). A bad value gives null. */
+export function readColumnSort(key, storage = store()) {
+  try {
+    const v = JSON.parse((storage && storage.getItem(colSortKey(key))) || 'null');
+    return v && TABLE_COLUMNS.some(c => c.key === v.key) && (v.dir === 'asc' || v.dir === 'desc') ? { key: v.key, dir: v.dir } : null;
+  } catch { return null; }
+}
+export function saveColumnSort(key, value, storage = store()) {
+  try { if (storage) storage.setItem(colSortKey(key), JSON.stringify(value)); } catch { /* not remembered */ }
+}
+
+const rowsOf = list => (list.kids || []).filter(k => k && k.attrs && k.attrs['data-id'] !== undefined);
+function rowTop(list, id) {
+  const row = list.querySelector ? list.querySelector(`[data-id="${globalThis.CSS && globalThis.CSS.escape ? globalThis.CSS.escape(id) : id}"]`) : null;
+  return row && typeof row.getBoundingClientRect === 'function' ? row.getBoundingClientRect().top : null;
 }
 
 // ---- one job, live ----

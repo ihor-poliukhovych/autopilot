@@ -172,6 +172,20 @@ button.link:disabled { background: none; }
 .dd-menu input[type="checkbox"] { width: 14px; height: 14px; margin: 0; }
 .toggle-pill { min-height: 28px; height: 28px; padding: 0 12px; border-radius: 999px; background: var(--surface); font-size: 12px; }
 .toggle-pill[aria-pressed="true"] { border-color: var(--blue); background: var(--sel); color: var(--link); }
+.toggle-pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--unlit); }
+.toggle-pill[aria-pressed="true"] i { background: var(--green); }
+/* the bar above a list (D-052, shared): counts on the left, the live indicator on the right */
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
+.stats { display: flex; gap: 18px; flex-wrap: wrap; }
+.stats b { margin-left: 4px; color: var(--text); font-weight: 800; }
+.stats .hot b { color: var(--red); }
+/* a search box at the end of a filter row, and "14 of 268" after it (D-052, shared) */
+.filters .search { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; height: 28px; width: 250px; max-width: 100%; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--muted); }
+.filters .search input { all: unset; flex: 1; min-width: 0; font-size: 12.5px; color: var(--text); }
+.filters .search:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+.shown { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+/* a panel: the surface of a table, a list or the detail panel (D-052, shared) */
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
 
 /* sortable table header (js/ui.js sortHeader): raised, 11.5px 800 uppercase; a click sorts, the arrow marks the column.
    The page sets grid-template-columns to match its rows. */
@@ -644,6 +658,51 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .pcard-running { display: flex; align-items: center; gap: .3rem; margin: .15rem 0; font-weight: 600; }
 .pipeline-filters .pf-running:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 @media (min-width: 761px) { .pipeline-page .app-layout { --left-col: 340px; grid-template-columns: 340px minmax(0, 1fr); } }
+/* ===== Pipeline page, GoOps look (#571, D-052) ===== */
+/* No task open: the table takes the whole column. A task open: the compact list (340px) beside the panel. */
+.pipeline-page > .app-layout.pipe-wide { grid-template-columns: minmax(0, 1fr); }
+.pipeline-page > .app-layout.pipe-wide > .app-right { display: none; }
+.pipeline-page > .pipeline-filters { margin: 0 0 12px; }
+.pipeline-page .plist.panel { overflow: hidden; }
+.plist .sort-head, .plist .prow.g { grid-template-columns: minmax(0, 1fr) 120px 236px 72px 80px; }
+.plist .sort-head { border-radius: 8px 8px 0 0; }
+.plist .prow.g { display: grid; gap: 16px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line-soft); cursor: pointer; transition: background-color .12s; }
+.plist .prow, .plist .it { outline-offset: -2px; }
+.plist .prow:last-child, .plist .it:last-child { border-bottom: 0; }
+.plist .prow:hover, .plist .it:hover { background: var(--raised); }
+.plist .prow.cur, .plist .it.cur { background: var(--sel); box-shadow: inset 4px 0 var(--blue); }
+.plist .wi { min-width: 0; }
+.plist .wi .t { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.plist .wi .id { font-family: var(--mono); font-size: 13px; color: var(--link); flex: none; }
+.plist .wi .ttl { font-weight: 600; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plist .wi .m { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 2px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.plist .wi .m .lnk { font-family: var(--mono); font-size: 11.5px; font-weight: 400; }
+.plist .next .note { font-size: 12px; color: var(--muted); }
+.plist .next .btn.outline { width: 100%; }
+.plist .num { font-family: var(--mono); font-size: 11.5px; color: var(--muted); text-align: right; white-space: nowrap; }
+.plist .num.has { color: var(--text); font-weight: 600; }
+.ap { display: flex; align-items: center; }
+.ap b { width: 20px; height: 2px; background: var(--unlit); flex: none; }
+.ap b.ok { background: var(--green); }
+.plist .it .ap b { width: 14px; }
+.stg { margin-top: 5px; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stg.now { color: var(--green); }
+.stg.wait { color: var(--red); }
+.stg.done { color: var(--text); }
+.stg.idle { color: var(--muted); font-weight: 400; }
+.plist .list-head { display: flex; justify-content: space-between; padding: 9px 12px; background: var(--raised); border-bottom: 1px solid var(--line); font: 800 11.5px/1.2 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.plist .it { padding: 10px 12px; border-bottom: 1px solid var(--line-soft); cursor: pointer; }
+.plist .it .top { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.plist .it .top span:first-child { color: var(--link); }
+.plist .it .tt { font-weight: 600; font-size: 13.5px; line-height: 1.35; margin: 2px 0 7px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.plist .it .stg { margin-top: 4px; }
+@media (max-width: 900px) {
+  .plist .sort-head { display: none; }
+  .plist .prow.g { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
+  .plist .prow .wi, .plist .prow .steps { grid-column: 1 / -1; }
+  .plist .prow .next { grid-column: 1; }
+  .filters .search { margin-left: 0; width: 100%; }
+}
 .pipeline-page .plist { display: block; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
 .pipeline-page .plist > .pcard + .pcard { border-top: 1px solid var(--line); }
 .pcard { border: 0; border-left: 3px solid transparent; border-radius: 0; box-shadow: none; margin: 0; padding: 6px 10px; box-sizing: border-box; min-height: 77px; }
