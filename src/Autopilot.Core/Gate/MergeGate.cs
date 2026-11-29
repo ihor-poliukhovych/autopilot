@@ -24,10 +24,12 @@ public static class MergeGate
 
         // ---------- Scope ----------
 
-        if (changes.Count > gate.MaxFilesChanged)
+        // Test files do not count toward the size limits: more tests never make a change riskier (D-034).
+        var sourceFiles = changes.Count(c => !IsTest(c.Path));
+        if (sourceFiles > gate.MaxFilesChanged)
         {
             findings.Add(new("scope.files",
-                $"{changes.Count} files changed; the limit is {gate.MaxFilesChanged}. Split the work into smaller items."));
+                $"{sourceFiles} files changed outside tests; the limit is {gate.MaxFilesChanged}. Split the work into smaller items."));
         }
 
         var sourceLines = changes.Where(c => !IsTest(c.Path)).Sum(c => c.AddedLines + c.RemovedLines);
@@ -35,13 +37,6 @@ public static class MergeGate
         {
             findings.Add(new("scope.source-lines",
                 $"{sourceLines} lines changed outside tests; the limit is {gate.MaxSourceLinesChanged}."));
-        }
-
-        var testLines = changes.Where(c => IsTest(c.Path)).Sum(c => c.AddedLines + c.RemovedLines);
-        if (testLines > gate.MaxTestLinesChanged)
-        {
-            findings.Add(new("scope.test-lines",
-                $"{testLines} lines changed in tests; the limit is {gate.MaxTestLinesChanged}."));
         }
 
         var binary = changes.Where(c => c.Binary).Select(c => GlobMatcher.Normalize(c.Path)).ToList();
