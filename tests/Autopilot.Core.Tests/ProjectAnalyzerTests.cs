@@ -607,7 +607,8 @@ public sealed class ProjectAnalyzerTests
         var config = AnalysisApplier.ToConfig(a);
 
         Assert.Empty(ConfigLoader.Validate(config));
-        Assert.Contains("CLAUDE.md", config.Context);
+        Assert.Contains(a.Context, c => c.Value == "CLAUDE.md");
+        Assert.Empty(config.Context);
         var json = a.ToJson();
         Assert.Contains("\"confidence\": \"high\"", json, StringComparison.Ordinal);
         Assert.Contains("\"evidence\"", json, StringComparison.Ordinal);
