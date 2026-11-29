@@ -56,7 +56,7 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
     public bool DoctorChecksTools { get; init; } = true;
 
     /// <summary>What <c>project add --detect</c> uses to look at a folder. Null means the real analyzer and the git history reader.</summary>
-    public Func<string, CancellationToken, Task<Commands.ProjectDetection>>? Detector { get; init; }
+    public Func<string, CancellationToken, Task<Core.Analysis.ProjectDetection>>? Detector { get; init; }
 
     /// <summary>Test seams for the Azure DevOps commands (fake HTTP handler, token). Null means the real ones.</summary>
     public Autopilot.AzureDevOps.AzureDevOpsModuleOptions? AzureDevOps { get; init; }

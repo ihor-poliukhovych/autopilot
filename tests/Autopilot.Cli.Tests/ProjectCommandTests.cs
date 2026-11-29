@@ -150,7 +150,7 @@ public sealed class ProjectCommandTests : IDisposable
     {
         var output = new StringWriter();
         var error = new StringWriter();
-        var detection = new Autopilot.Cli.Commands.ProjectDetection(
+        var detection = new Autopilot.Core.Analysis.ProjectDetection(
             new Autopilot.Core.Analysis.ProjectAnalysis
             {
                 Folder = repoRoot,
