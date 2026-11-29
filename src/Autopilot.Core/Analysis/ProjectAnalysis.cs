@@ -30,11 +30,20 @@ public sealed record ProjectAnalysis
     /// <summary>Every branch that could be the base branch, best first.</summary>
     public IReadOnlyList<string> BaseBranchCandidates { get; init; } = [];
 
+    /// <summary>Where the files were read: the base branch ref (for example origin/develop), or "working tree" before the first commit.</summary>
+    public Detected? ReadFrom { get; init; }
+
     public IReadOnlyList<DetectedStack> Stacks { get; init; } = [];
 
     public Detected? Build { get; init; }
 
     public Detected? Test { get; init; }
+
+    /// <summary>
+    /// Lint, type check and format check commands found next to the build. They are already part of
+    /// <see cref="Build"/> (run after it, in the same command); listed here so a person sees each one and its evidence.
+    /// </summary>
+    public IReadOnlyList<Detected> Checks { get; init; } = [];
 
     public IReadOnlyList<Detected> WritablePaths { get; init; } = [];
 

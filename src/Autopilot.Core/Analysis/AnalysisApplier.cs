@@ -83,9 +83,14 @@ public static class AnalysisApplier
         Line("Git root", a.GitRoot);
         text.AppendLine($"  Remotes       {(a.Remotes.Count == 0 ? "(none)" : string.Join("; ", a.Remotes.Select(r => $"{r.Name} = {r.Url} ({r.Kind})")))}");
         Line("Base branch", a.BaseBranch);
+        Line("Read from", a.ReadFrom);
         text.AppendLine($"  Stacks        {(a.Stacks.Count == 0 ? "(none recognised)" : string.Join("; ", a.Stacks.Select(s => $"{s.Kind} in {s.Path} ({s.Evidence})")))}");
         Line("Build", a.Build);
         Line("Test", a.Test);
+        foreach (var check in a.Checks)
+        {
+            Line("  in build", check);
+        }
         Line("Task source", a.TaskSource);
         if (a.AzureDevOps is { } ado)
         {

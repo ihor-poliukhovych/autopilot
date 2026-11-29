@@ -343,6 +343,86 @@ Consequences: no items are created in a tracker, a person is not asked to split,
 checked by the build and tests. Splitting into items stays for work that is really independent and can
 run in parallel slots.
 
+## D-026 Front-end repositories are detected as front-end repositories (accepted, 2026-11-29)
+
+Four parts, one per task (328, 329, 327, 325), so a person adding a front-end monorepo gets settings that fit it.
+
+### Part 1: build commands follow the workspace tool, install once, and include lint and type check
+
+The add-project flow proposed `npm ci && npm run build` and `npm ci && npm test` for a front-end monorepo
+only because the two scripts existed, both with high confidence. In an nx workspace `nx build` without a
+project builds one project only, the install ran twice per check, lint and type check were missing, and a
+test command that ran no test passed like a green one.
+
+Decision: the package manager comes from the manifest's `packageManager` field, else from the lock file
+(pnpm, yarn, bun, npm). With nx, turbo or lerna, a missing root script, or one that hands a target to nx
+without a project name, becomes the tool's run over every project (`nx run-many -t build`, medium
+confidence, the "affected" variant as another choice); a `pre<target>` script still runs first. Lint, type
+check and format check scripts are appended to the build command, so the gate runs them after the build and
+the person can edit or remove them in one field. The install is part of the build command only; the test
+command runs in the same checkout after it. The doctor's test check is a warning when the output does not
+say that any test ran. .NET, Python and the other stacks are unchanged.
+
+Consequences: a lint or type check failure shows as a failed build. A separate gate step per check, with its
+own result, is a later change.
+
+### Part 2: writable and risk paths follow the workspace layout and the stack
+
+For a front-end monorepo the add-project flow proposed only `apps/**` as writable, while most shared code
+was in `libs/`, and did not say which top folders it skipped. Its risk paths had .NET patterns
+(`**/web.config`) and name patterns (`**/*Auth*.*`, `**/*Security*/**`) that also block UI components such
+as `AuthButton.tsx`, and missed the files front-end teams guard.
+
+Decision: every workspace folder (`workspaces` in `package.json`, `pnpm-workspace.yaml`, `lerna.json`)
+and the conventional `libs/` and `projects/` folders are writable; a warning lists the top folders that were
+left out. A repository without a .NET stack gets no .NET-only risk rules and the authentication and
+security convention as folders named exactly `auth` and `security`. Node risk rules cover `.npmrc`, yarn
+and pnpm settings, `nx.json`, `project.json`, `angular.json`, `turbo.json`, `lerna.json`, the root
+`tsconfig` files, ESLint and Prettier settings, lint-staged, `.husky/` and the Node version pins. Each
+proposed risk pattern says how many files it matches now. .NET repositories keep their rules.
+
+Consequences: an auth component outside an `auth` folder is no longer guarded by the convention in a
+front-end repository; the person adds a pattern when the team keeps such code elsewhere.
+
+### Part 3: detection, checks and runs use one base commit, origin when the local base is only behind
+
+The add-project flow detected from the working tree of whatever branch was checked out, while the checks
+ran on a local base branch hundreds of commits behind origin. The lock file and the rules documents were on
+origin only, so the build check failed with an npm usage text and nothing named the stale branch; the fix
+offered was a `git branch -f` command to run by hand. A base that existed only on the remote was used
+without a word, so the two cases behaved differently. Task 185 had chosen to warn and keep the local
+branch, to stay safe offline, for local-only branches and for unpushed local commits.
+
+Decision: the base commit is `origin/<base>` when the local branch is behind it and has no commit of its
+own (its commits are all in origin), else the local branch, else the remote-tracking branch. Nothing is
+fetched and the local branch is never changed. The analyzer lists and reads the files of that commit
+(`git ls-tree`, `git show`), says which ref it read, and reads the working tree only before the first
+commit with files. The doctor and the pipeline use the same commit and say when it came from origin. A
+local branch with its own commits is kept; the doctor then warns, and a failing build or test check names
+the stale base as the likely cause first and suggests pushing or merging. This supersedes the "local branch
+only, with a warning" choice of task 185 for the ancestor case; the other cases keep it.
+
+Consequences: a new commit on origin reaches the runs after a `git fetch` without updating the local
+branch. The pool's integration branch is resolved by its own code and is not affected.
+
+### Part 4: the base branch proposal lists the long-lived branches and follows the rules document
+
+The add-project flow proposed only the remote default branch, with high confidence, for a repository whose
+origin/HEAD is the release branch while the team branches from and opens pull requests into a development
+branch, as its rules document says. Nothing hinted that a second long-lived branch exists, so agent
+branches and drafts would target the wrong branch.
+
+Decision: the candidates are origin/HEAD, the long-lived names (`main`, `master`, `develop`,
+`development`, `dev`, `trunk`), the release branches and the checked-out branch, shown as the other
+choices. A rules document on the default branch (`CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, the pull
+request template, `README.md`) that names an existing branch to branch from or open pull requests into is
+the proposal, cited with high confidence. Otherwise a long-lived branch with at least 3 merges in the last
+90 days and more than twice as many as the default branch is proposed at medium confidence; else
+origin/HEAD. With more than one long-lived branch the confidence is at most medium, the evidence lists
+them with their merge counts, and the wizard asks the person to confirm.
+
+Consequences: a repository with both `main` and a quiet `develop` now asks once which one is the base.
+
 ## D-027 Agent commands, test file patterns and tool checks follow the detected stack (accepted, 2026-11-29)
 
 A new project for a front-end repository got the .NET defaults in three places: the implementer could run

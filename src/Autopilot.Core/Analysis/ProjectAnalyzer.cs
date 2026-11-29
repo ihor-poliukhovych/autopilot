@@ -33,19 +33,19 @@ public static partial class ProjectAnalyzer
         var remotes = isGit ? await ReadRemotesAsync(root, ct).ConfigureAwait(false) : [];
         var (baseBranch, candidates) = isGit ? await ChooseBaseBranchAsync(root, ct).ConfigureAwait(false) : (new Detected("main", "This folder is not a git repository, so there is no branch yet; main is the usual name", Confidence.Low), []);
 
-        var index = FolderIndex.Build(root);
+        var (index, readFrom) = isGit ? await IndexAsync(root, baseBranch.Value, warnings, ct).ConfigureAwait(false) : (FolderIndex.Build(root), null);
         if (index.Truncated)
         {
             warnings.Add($"The folder is very large; only the first {FolderIndex.MaxEntries} entries were looked at.");
         }
 
         var stacks = StackDetector.Detect(index);
-        var (build, test) = StackDetector.Commands(index, stacks, warnings);
-        var writable = StackDetector.WritablePaths(index, stacks);
+        var (build, test, checks) = StackDetector.Commands(index, stacks, warnings);
+        var writable = StackDetector.WritablePaths(index, stacks, warnings);
         var agentCommands = StackProfile.AgentCommands(index, stacks);
         var testPaths = StackProfile.TestPaths(index, stacks, warnings);
         var tools = StackProfile.RequiredTools(index, stacks);
-        var risk = PathSuggester.RiskPaths(index);
+        var risk = PathSuggester.RiskPaths(index, stacks);
         var context = PathSuggester.Context(index, warnings);
         var (taskSource, ado) = ChooseTaskSource(remotes);
         var (key, displayName) = ChooseNames(root, remotes);
@@ -69,6 +69,10 @@ public static partial class ProjectAnalyzer
         {
             needs.Add(new NeedsInput("buildCommand", $"The build command is a low-confidence guess ({build.Evidence}). Is it right?"));
         }
+        else if (checks.Count > 0)
+        {
+            needs.Add(new NeedsInput("buildCommand", $"The build command also runs these checks after the build: {string.Join(", ", checks.Select(c => c.Value))}. Keep the ones your pull request check runs and remove the others."));
+        }
 
         if (test is null)
         {
@@ -88,6 +92,10 @@ public static partial class ProjectAnalyzer
         {
             needs.Add(new NeedsInput("baseBranch", $"Which branch should agent work start from? ({baseBranch.Evidence})"));
         }
+        else if (isGit && baseBranch.Confidence == Confidence.Medium && baseBranch.Evidence.Contains("More than one long-lived branch", StringComparison.Ordinal))
+        {
+            needs.Add(new NeedsInput("baseBranch", $"Is {baseBranch.Value} the branch your team branches from and opens pull requests into? ({baseBranch.Evidence})"));
+        }
 
         if (ado is not null)
         {
@@ -102,9 +110,11 @@ public static partial class ProjectAnalyzer
             Remotes = remotes,
             BaseBranch = baseBranch,
             BaseBranchCandidates = candidates,
+            ReadFrom = readFrom,
             Stacks = stacks,
             Build = build,
             Test = test,
+            Checks = checks,
             WritablePaths = writable,
             AgentCommands = agentCommands,
             TestPaths = testPaths,
@@ -136,6 +146,39 @@ public static partial class ProjectAnalyzer
 
         warnings.Add($"{folder} is inside the git repository at {root}. The whole repository is analyzed, because a project is always a whole repository.");
         return (root, new Detected(root, $"git rev-parse --show-toplevel from {folder}", Confidence.High));
+    }
+
+    /// <summary>
+    /// The files of the base commit: origin/&lt;base&gt; when the local branch is only behind it, else the local branch.
+    /// The checks and the runs use the same commit, so what is detected is what they build. The working tree is read only
+    /// when the base has no commit with files yet.
+    /// </summary>
+    private static async Task<(FolderIndex Index, Detected ReadFrom)> IndexAsync(string root, string branch, List<string> warnings, CancellationToken ct)
+    {
+        var git = new GitClient(root);
+        var resolution = await git.ResolveBaseAsync(branch, ct).ConfigureAwait(false);
+        if (resolution is not null)
+        {
+            var commit = resolution.Branch.Commit;
+            var list = await RunGitAsync(root, ["ls-tree", "-r", "-t", "-l", "-z", commit], ct).ConfigureAwait(false);
+            var index = list.Succeeded ? FolderIndex.FromCommit(root, commit, list.StandardOutput) : null;
+            if (index is not null && index.Files.Any())
+            {
+                var current = await git.GetCurrentBranchAsync(ct).ConfigureAwait(false);
+                var evidence = $"The files of {resolution.Branch.ShortRef} ({commit[..Math.Min(12, commit.Length)]}), the base the checks and runs use, not the working tree"
+                    + (resolution.Note is { } note ? $"; {note}" : string.Empty)
+                    + (current is not null && current != branch ? $"; {current} is checked out and was not read" : string.Empty);
+                if (resolution.StaleLocal)
+                {
+                    warnings.Add($"The {resolution.Note}. Detection and checks use that old code: push the local commits or merge origin/{branch} into it.");
+                }
+
+                return (index, new Detected(resolution.Branch.ShortRef, evidence, Confidence.High));
+            }
+        }
+
+        warnings.Add($"The base branch {branch} has no commit with files yet, so the files in the folder were read. The checks and runs use only committed files.");
+        return (FolderIndex.Build(root), new Detected("working tree", $"{branch} has no commit with files yet", Confidence.Low));
     }
 
     private static async Task<IReadOnlyList<RemoteInfo>> ReadRemotesAsync(string root, CancellationToken ct)
@@ -201,9 +244,11 @@ public static partial class ProjectAnalyzer
         }
 
         Add(originHead);
-        Add("main");
-        Add("master");
-        Add("develop");
+        foreach (var name in LongLivedNames)
+        {
+            Add(name);
+        }
+
         foreach (var release in all.Where(b => b.StartsWith("release/", StringComparison.Ordinal)).OrderByDescending(b => b, StringComparer.Ordinal))
         {
             Add(release);
@@ -212,36 +257,125 @@ public static partial class ProjectAnalyzer
         Add(current);
 
         string Where(string name) => local.Contains(name) ? "branch" : "remote branch";
+        string Ref(string name) => remote.Contains(name) ? $"origin/{name}" : name;
+
+        // Long-lived branches next to the default one: a team may integrate into develop while origin/HEAD is a release branch.
+        var longLived = candidates.Where(c => LongLivedNames.Contains(c, StringComparer.Ordinal) || c == originHead).ToList();
+        var merges = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (longLived.Count > 1)
+        {
+            foreach (var name in longLived)
+            {
+                var count = await RunGitAsync(root, ["rev-list", "--count", "--merges", "--since=90.days", Ref(name)], ct).ConfigureAwait(false);
+                merges[name] = count.Succeeded && int.TryParse(count.StandardOutput.Trim(), out var n) ? n : 0;
+            }
+        }
+
+        string Activity(string name) => merges.TryGetValue(name, out var n) ? $"{name} ({n} merge{(n == 1 ? string.Empty : "s")} in 90 days)" : name;
+        Detected Choose(string name, string evidence, Confidence confidence)
+        {
+            var others = candidates.Where(c => c != name).ToList();
+            if (longLived.Count > 1 && confidence == Confidence.High && !evidence.Contains(" says ", StringComparison.Ordinal))
+            {
+                confidence = Confidence.Medium;
+            }
+
+            if (longLived.Count > 1)
+            {
+                evidence += $". More than one long-lived branch: {string.Join(", ", longLived.Select(Activity))}; choose the one pull requests go into";
+            }
+
+            return new Detected(name, evidence, confidence, others.Count == 0 ? null : others);
+        }
+
+        // A rules document of the repository that names the base branch wins: it is what the team wrote down.
+        var docRef = originHead is not null ? Ref(originHead) : candidates.Count > 0 ? Ref(candidates[0]) : null;
+        if (docRef is not null && await BaseFromRulesAsync(root, docRef, all, ct).ConfigureAwait(false) is { } fromDoc)
+        {
+            if (!candidates.Contains(fromDoc.Branch))
+            {
+                candidates.Insert(0, fromDoc.Branch);
+            }
+
+            return (Choose(fromDoc.Branch, $"{fromDoc.File} on {docRef} says \"{fromDoc.Quote}\"", Confidence.High), candidates);
+        }
+
         if (originHead is not null && candidates.Contains(originHead))
         {
-            return (new Detected(originHead, $"origin/HEAD points to {originHead}", Confidence.High), candidates);
+            // When another long-lived branch clearly gets more merges than the default one, the team integrates there.
+            var busiest = merges.Where(m => m.Key != originHead).OrderByDescending(m => m.Value).FirstOrDefault();
+            if (busiest.Key is not null && busiest.Value >= 3 && busiest.Value > 2 * merges.GetValueOrDefault(originHead))
+            {
+                return (Choose(busiest.Key, $"{busiest.Key} has {busiest.Value} merges in 90 days, more than origin/HEAD ({originHead})", Confidence.Medium), candidates);
+            }
+
+            return (Choose(originHead, $"origin/HEAD points to {originHead}", Confidence.High), candidates);
         }
 
         foreach (var name in new[] { "main", "master" })
         {
             if (candidates.Contains(name))
             {
-                return (new Detected(name, $"The {Where(name)} {name} exists" + (candidates.Contains("develop") ? "; develop exists too" : string.Empty), Confidence.High), candidates);
+                return (Choose(name, $"The {Where(name)} {name} exists", Confidence.High), candidates);
             }
         }
 
-        if (candidates.Contains("develop"))
+        foreach (var name in new[] { "develop", "development", "dev", "trunk" })
         {
-            return (new Detected("develop", "The branch develop exists and there is no main or master", Confidence.Medium), candidates);
+            if (candidates.Contains(name))
+            {
+                return (Choose(name, $"The branch {name} exists and there is no main or master", Confidence.Medium), candidates);
+            }
         }
 
         var releaseBranch = candidates.FirstOrDefault(c => c.StartsWith("release/", StringComparison.Ordinal));
         if (releaseBranch is not null)
         {
-            return (new Detected(releaseBranch, "The newest release branch; there is no main, master or develop", Confidence.Low), candidates);
+            return (Choose(releaseBranch, "The newest release branch; there is no main, master or develop", Confidence.Low), candidates);
         }
 
         if (current is not null)
         {
-            return (new Detected(current, "The branch that is checked out; there is no main, master or develop", Confidence.Low), candidates);
+            return (Choose(current, "The branch that is checked out; there is no main, master or develop", Confidence.Low), candidates);
         }
 
         return (new Detected("main", "The repository has no branch yet (no commit); main is the usual name", Confidence.Low), candidates);
+    }
+
+    /// <summary>Branch names that usually live for the whole project, next to the remote default branch.</summary>
+    private static readonly string[] LongLivedNames = ["main", "master", "develop", "development", "dev", "trunk"];
+
+    /// <summary>Rule documents that may say which branch to branch from and open pull requests into, best first.</summary>
+    private static readonly string[] RuleDocuments = ["CLAUDE.md", "AGENTS.md", "CONTRIBUTING.md", ".github/CONTRIBUTING.md", "docs/CONTRIBUTING.md", ".github/pull_request_template.md", "README.md"];
+
+    /// <summary>The first existing branch a rules document names as the one to branch from or open pull requests into.</summary>
+    private static async Task<(string Branch, string File, string Quote)?> BaseFromRulesAsync(string root, string revision, HashSet<string> branches, CancellationToken ct)
+    {
+        foreach (var file in RuleDocuments)
+        {
+            var shown = await RunGitAsync(root, ["show", $"{revision}:{file}"], ct).ConfigureAwait(false);
+            if (!shown.Succeeded)
+            {
+                continue;
+            }
+
+            foreach (Match match in BaseSentence().Matches(shown.StandardOutput))
+            {
+                var name = match.Groups["name"].Value.TrimEnd('.', ',', ';', ':', ')');
+                if (name.StartsWith("origin/", StringComparison.Ordinal))
+                {
+                    name = name["origin/".Length..];
+                }
+
+                if (branches.Contains(name))
+                {
+                    var quote = match.Value.Trim();
+                    return (name, file, quote.Length > 80 ? quote[..80] + "..." : quote);
+                }
+            }
+        }
+
+        return null;
     }
 
     private static (Detected Source, AzureDevOpsGuess? Ado) ChooseTaskSource(IReadOnlyList<RemoteInfo> remotes)
@@ -287,6 +421,9 @@ public static partial class ProjectAnalyzer
 
     private static Task<ProcessResult> RunGitAsync(string folder, IReadOnlyList<string> arguments, CancellationToken ct) =>
         ProcessRunner.RunAsync("git", arguments, folder, GitTimeout, new Dictionary<string, string?> { ["GIT_TERMINAL_PROMPT"] = "0", ["LC_ALL"] = "C" }, ct);
+
+    [GeneratedRegex(@"(?:branch(?:es)?\s+(?:off\s+(?:of\s+)?|from)|(?:pull\s+requests?|PRs?|merge\s+requests?)\s+(?:\w+\s+){0,2}?(?:into|to|against|targeting)|base\s+branch\s+(?:is\s+)?|merge(?:d)?\s+into)\s*(?:the\s+)?[`'""*]*(?<name>[A-Za-z0-9][A-Za-z0-9._/-]*)", RegexOptions.IgnoreCase)]
+    private static partial Regex BaseSentence();
 
     [GeneratedRegex(@"^remote\.(?<name>.+)\.url\s+(?<url>.+)$")]
     private static partial Regex RemoteLine();

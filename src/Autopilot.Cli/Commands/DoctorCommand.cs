@@ -162,8 +162,9 @@ public static partial class DoctorCommand
             await Report(new CheckResult(CheckStatus.Fail, "config", ex.Message, "Run 'autopilot init', or fix the JSON in .autopilot/autopilot.json.")).ConfigureAwait(false);
         }
 
-        // Base branch: a local branch, or a remote-tracking one (accepted with a note).
+        // Base branch: a local branch, origin/<base> when the local one is only behind it, or a remote-tracking one (accepted with a note).
         ResolvedBranch? baseBranch = null;
+        BaseResolution? resolution = null;
         GitClient? git = isRepoRoot ? new GitClient(projectRoot) : null;
         if (config is null || git is null)
         {
@@ -171,24 +172,31 @@ public static partial class DoctorCommand
         }
         else
         {
-            baseBranch = await git.ResolveBranchAsync(config.BaseBranch, ct).ConfigureAwait(false);
+            resolution = await git.ResolveBaseAsync(config.BaseBranch, ct).ConfigureAwait(false);
+            baseBranch = resolution?.Branch;
             if (baseBranch is null)
             {
                 await Report(new CheckResult(CheckStatus.Fail, "base branch", $"branch \"{config.BaseBranch}\" does not exist, locally or as a remote-tracking branch",
                     $"Create it and commit to it, run 'git fetch' if it is on the server, or set baseBranch in .autopilot/autopilot.json.")).ConfigureAwait(false);
             }
-            else if (baseBranch.RemoteNote is { } note)
+            else if (baseBranch.RemoteNote is { } note && !resolution!.UsesOrigin)
             {
                 await Report(new CheckResult(CheckStatus.Warn, "base branch", note, $"git branch {baseBranch.Name} {baseBranch.ShortRef}")).ConfigureAwait(false);
             }
             else
             {
-                await Report(new CheckResult(CheckStatus.Ok, "base branch", $"{config.BaseBranch} ({Short(baseBranch.Commit)})")).ConfigureAwait(false);
-                if (await git.GetCommitsBehindOriginAsync(config.BaseBranch, ct).ConfigureAwait(false) is > 0 and var behind)
+                await Report(new CheckResult(CheckStatus.Ok, "base branch", $"{config.BaseBranch} ({Short(baseBranch.Commit)}{(resolution!.UsesOrigin ? $", from origin/{config.BaseBranch}" : string.Empty)})")).ConfigureAwait(false);
+                if (resolution.UsesOrigin)
                 {
                     await Report(new CheckResult(CheckStatus.Warn, "base freshness",
-                        $"{config.BaseBranch} is {behind} commits behind origin/{config.BaseBranch}; runs use the local {config.BaseBranch} ({Short(baseBranch.Commit)})",
-                        $"git fetch, then update the local branch (for example 'git branch -f {config.BaseBranch} origin/{config.BaseBranch}' when it is not checked out).")).ConfigureAwait(false);
+                        $"{config.BaseBranch} is {resolution.Behind} commits behind origin/{config.BaseBranch}; the checks and runs use origin/{config.BaseBranch} ({Short(baseBranch.Commit)}) because the local branch has no commit of its own",
+                        "Nothing is needed: runs use origin until the local branch catches up. Run 'git fetch' now and then to see newer commits.")).ConfigureAwait(false);
+                }
+                else if (resolution.StaleLocal)
+                {
+                    await Report(new CheckResult(CheckStatus.Warn, "base freshness",
+                        $"{config.BaseBranch} is {resolution.Behind} commits behind origin/{config.BaseBranch} and has {resolution.Ahead} commit(s) of its own; runs use the local {config.BaseBranch} ({Short(baseBranch.Commit)})",
+                        $"Push the local commits or merge origin/{config.BaseBranch} into {config.BaseBranch}, so the base contains the newer code.")).ConfigureAwait(false);
                 }
             }
         }
@@ -216,7 +224,7 @@ public static partial class DoctorCommand
         }
 
         // Build and tests.
-        foreach (var check in await BuildAndTestChecksAsync(projectRoot, config, git, baseBranch, options, ct).ConfigureAwait(false))
+        foreach (var check in await BuildAndTestChecksAsync(projectRoot, config, git, baseBranch, resolution, options, ct).ConfigureAwait(false))
         {
             await Report(check).ConfigureAwait(false);
         }
@@ -338,7 +346,7 @@ public static partial class DoctorCommand
     }
 
     private static async Task<IReadOnlyList<CheckResult>> BuildAndTestChecksAsync(
-        string projectRoot, AutopilotConfig? config, GitClient? git, ResolvedBranch? baseBranch, DoctorOptions options, CancellationToken ct)
+        string projectRoot, AutopilotConfig? config, GitClient? git, ResolvedBranch? baseBranch, BaseResolution? resolution, DoctorOptions options, CancellationToken ct)
     {
         if (options.SkipBuild)
         {
@@ -378,7 +386,7 @@ public static partial class DoctorCommand
                 return [new(CheckStatus.Skip, "build command", Reason), new(CheckStatus.Skip, "test command", Reason)];
             }
 
-            where = $"on a clean checkout of {config.BaseBranch} ({Short(baseBranch.Commit)}), like the gate";
+            where = $"on a clean checkout of {(resolution?.UsesOrigin == true ? "origin/" : string.Empty)}{config.BaseBranch} ({Short(baseBranch.Commit)}), like the gate";
             var worktreeRoot = options.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(projectRoot);
             var collector = new GateFactsCollector(git, config, worktreeRoot) { CommandTimeout = BuildTimeout };
             var run = await collector.BuildAndTestCommitAsync(CheckoutName, "check", baseBranch.Commit, new StringBuilder(), ct).ConfigureAwait(false);
@@ -387,12 +395,17 @@ public static partial class DoctorCommand
             counts = run.Counts;
         }
 
+        // On a local base that is behind origin, the old code is the first suspect of a failure.
+        var stale = !options.InPlace && resolution is { StaleLocal: true } ? resolution : null;
+        string Cause(string detail) => stale is null ? detail : $"Likely cause: {stale.Note}; the check ran on that old code.{Environment.NewLine}        {detail}";
+        string StaleFix(string fix) => stale is null ? fix : $"Push the local commits or merge origin/{config.BaseBranch} into {config.BaseBranch} first, then run the checks again. Otherwise: {fix}";
+
         var checks = new List<CheckResult>();
         await File.WriteAllTextAsync(buildLog, build.Output, ct).ConfigureAwait(false);
         checks.Add(build.Succeeded
             ? new CheckResult(CheckStatus.Ok, "build command", $"{config.Commands.Build} ({build.Duration.TotalSeconds:0}s, {where})")
-            : new CheckResult(CheckStatus.Fail, "build command", FailureDetail(config.Commands.Build, build, where, buildLog),
-                "Make the build pass on the base branch, or fix commands.build."));
+            : new CheckResult(CheckStatus.Fail, "build command", Cause(FailureDetail(config.Commands.Build, build, where, buildLog)),
+                StaleFix("Make the build pass on the base branch, or fix commands.build.")));
 
         if (test is null)
         {
@@ -402,20 +415,28 @@ public static partial class DoctorCommand
 
         await File.WriteAllTextAsync(testLog, test.Output, ct).ConfigureAwait(false);
         string countText;
+        int? total;
         if (counts.Found)
         {
             countText = $", {counts.Total} tests, {counts.Skipped} skipped (from TRX)";
+            total = counts.Total;
         }
         else
         {
             var summary = TestSummaryParser.Parse(test.Output);
             countText = summary.Found ? $", {summary.Total} tests, {summary.Skipped} skipped" : ", no test summary found";
+            total = summary.Found ? summary.Total : null;
         }
 
-        checks.Add(test.Succeeded
-            ? new CheckResult(CheckStatus.Ok, "test command", $"{config.Commands.Test} ({test.Duration.TotalSeconds:0}s{countText}, {where})")
-            : new CheckResult(CheckStatus.Fail, "test command", FailureDetail(config.Commands.Test, test, where, testLog),
-                "Make the tests pass on the base branch, or fix commands.test."));
+        // A test command that runs no test passes just like a green one, so it is a warning, not a pass.
+        var passedDetail = $"{config.Commands.Test} ({test.Duration.TotalSeconds:0}s{countText}, {where})";
+        checks.Add(!test.Succeeded
+            ? new CheckResult(CheckStatus.Fail, "test command", Cause(FailureDetail(config.Commands.Test, test, where, testLog)),
+                StaleFix("Make the tests pass on the base branch, or fix commands.test."))
+            : total is null or 0
+                ? new CheckResult(CheckStatus.Warn, "test command", passedDetail + (total is 0 ? "; it ran no test" : "; nothing in the output says how many tests ran"),
+                    $"Check that the test command finds the tests (full log: {testLog}). A command that runs no test passes like a green one.")
+                : new CheckResult(CheckStatus.Ok, "test command", passedDetail));
         return checks;
     }
 

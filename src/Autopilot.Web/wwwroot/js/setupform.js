@@ -259,9 +259,9 @@ export function evidenceBox(analysis, group) {
   if (!analysis) return null;
   const rows = [];
   if (group === 'folder') {
-    rows.push(evidenceRow('Base branch', analysis.baseBranch), evidenceRow('Project key', analysis.key), evidenceRow('Display name', analysis.displayName));
+    rows.push(evidenceRow('Base branch', analysis.baseBranch), ...(analysis.readFrom ? [evidenceRow('Files read from', analysis.readFrom)] : []), evidenceRow('Project key', analysis.key), evidenceRow('Display name', analysis.displayName));
   } else if (group === 'commands') {
-    rows.push(evidenceRow('Build', analysis.build), evidenceRow('Test', analysis.test));
+    rows.push(evidenceRow('Build', analysis.build), ...(analysis.checks || []).map(d => evidenceRow('In the build', d)), evidenceRow('Test', analysis.test));
   } else if (group === 'paths') {
     rows.push(...analysis.writablePaths.map(d => evidenceRow('Writable', d)), ...analysis.riskPaths.map(d => evidenceRow('Risk', d)), ...(analysis.testPaths || []).map(d => evidenceRow('Test files', d)), ...analysis.context.map(d => evidenceRow('Context', d)));
     if (!analysis.writablePaths.length) rows.unshift(evidenceRow('Writable', null));
