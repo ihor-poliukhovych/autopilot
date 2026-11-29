@@ -378,12 +378,21 @@ export async function decide(key, run, decision, reload) {
 }
 
 /** The run log link and the decision action for the task's last run. Null when the task has no run. */
-export function runSection(key, item, reload) {
+/**
+ * The run log link and, for a single-task draft, the person's decision on it. A pool task gets no decision buttons:
+ * the pool merges it into the integration branch and a person merges the final PR (D-050).
+ */
+export function runSection(key, item, reload, byPool = false) {
   const r = item.lastRun;
   if (!r) return null;
   const decided = r.humanDecision;
+  const log = h('p', {}, h('a', { href: link(key, `runs/${r.id}`), 'data-action': 'run-log' }, 'Open the run log'));
+  if (byPool || item.inPool) {
+    return h('section', { class: 'pdetail-run', 'data-part': 'run', 'aria-label': 'Last run' }, log,
+      h('p', { class: 'muted small', 'data-row': 'pool-merge' }, 'The pool merges this task into the integration branch; a person merges the final PR.'));
+  }
   return h('section', { class: 'pdetail-run', 'data-part': 'run', 'aria-label': 'Last run' },
-    h('p', {}, h('a', { href: link(key, `runs/${r.id}`), 'data-action': 'run-log' }, 'Open the run log')),
+    log,
     h('div', { 'data-part': 'decision' },
       decided ? h('p', { 'data-row': 'decision' }, decided === 'merged' ? 'Decision: merged by a person' : 'Decision: rejected by a person') : null,
       h('div', { class: 'row' },
@@ -565,7 +574,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     h('div', { class: 'pdetail-head' }, h('span', { class: 'pdetail-id' }, `#${item.id}`), h('h2', { class: 'pdetail-title', title: item.title }, item.title)),
     joined.length ? h('div', { class: 'pdetail-meta mono small muted' }, joined) : null,
     h('div', { class: 'tabs ptabs', role: 'tablist' }, tabs.map(tab)),
-    body || h('div', { class: 'pdetail-pipeline' }, questionsBlock(steps && steps.questions, question), jobsSection(key, jobsForTask(jobs, item.id), reload), runSection(key, item, reload), stepper(stages, steps && steps.models),
+    body || h('div', { class: 'pdetail-pipeline' }, questionsBlock(steps && steps.questions, question), jobsSection(key, jobsForTask(jobs, item.id), reload), runSection(key, item, reload, !!(c && c.byPool)), stepper(stages, steps && steps.models),
         h('dl', { class: 'pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
         costBlock(steps && steps.cost),
         logBlock(panelLog(steps, d.log))));

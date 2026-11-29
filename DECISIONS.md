@@ -810,3 +810,16 @@ hh:mm: <reason>" next to it, and the server refuses a run until then, even with 
 passed does not block a run; the pool lifts it itself.
 
 Consequences: a person pause is lifted by one deliberate click on "Resume and run" (or "Resume now").
+
+## D-050 "I merged it" / "I rejected it" only for single-task drafts (accepted, 2026-11-29)
+
+The panel offered "I merged it" and "I rejected it" on every task with a run. For a pool task they make no sense:
+the pool merges the task into the integration branch, and a person merges the final PR. Ihor accepted the
+recommendation to keep them for single-task drafts and hide them for pool tasks.
+
+Decision: a card says `byPool` when the pool run log names the task or the task is in the pool. For such a task the
+panel shows the run log link and the line "The pool merges this task into the integration branch; a person merges
+the final PR", without the buttons. A single-task draft keeps both buttons; they still record the person's decision
+that moves the draft past Merge and feeds "Person agrees with gate".
+
+Consequences: the Runs page's run view still has the buttons for every run.
