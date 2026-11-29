@@ -473,6 +473,29 @@ public sealed class PoolUnattendedCliTests : IDisposable
     }
 
     [Fact]
+    public async Task The_triage_command_reads_the_current_head_of_the_integration_branch_not_the_base_branch()
+    {
+        using var repo = await AddProjectAsync();
+        await Cli("task", "add", "Use the store", "--body", "Build on the Knowledge store.", "--project", "demo");
+        var branch = (await Service(repo, Config()).EnsureBranchAsync(DateTimeOffset.UtcNow, default))!;
+        var seen = new List<bool>();
+        var runner = new FakeAgentRunner((request, _) =>
+        {
+            seen.Add(File.Exists(Path.Combine(request.WorkingDirectory, "src", "Store.cs")));
+            return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "x" }, risk = "low" });
+        });
+        Assert.Equal(0, (await PoolRunAsync(runner, "triage", "1", "--project", "demo")).Exit);
+
+        // A task is merged into the integration branch; main stays as it was.
+        await TaskBranchAsync(repo, "autopilot/414", "src/Store.cs", "class Store {}\n");
+        await repo.GitAsync("branch", "-f", branch, "autopilot/414");
+        var again = await PoolRunAsync(runner, "triage", "1", "--project", "demo");
+
+        Assert.Equal(0, again.Exit);
+        Assert.Equal([false, true], seen);
+    }
+
+    [Fact]
     public async Task An_unattended_pool_run_lets_the_master_answer_a_question_and_goes_on()
     {
         using var repo = await AddProjectAsync();
