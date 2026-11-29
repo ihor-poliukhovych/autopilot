@@ -208,7 +208,7 @@ public sealed class TaskEditLifecycleTests
             Assert.DoesNotContain("api.js", js);
         }
         var css = File.ReadAllText(WwwrootFiles.FullPath("app.css"));
-        Assert.Matches(@"\.te-error\s*\{[^}]*color: var\(--bad\)", css);
+        Assert.Matches(@"\.te-error\s*\{[^}]*color: var\(--red\)", css);
         Assert.Matches(@"\.te-title::placeholder\s*\{[^}]*color: var\(--muted\)", css);
         Assert.Matches(@"\.te-section\.is-disabled \.te-head\s*\{[^}]*cursor: default", css);
         foreach (var rule in new[] { ".te-error", ".te-title::placeholder", ".te-section.is-disabled" })

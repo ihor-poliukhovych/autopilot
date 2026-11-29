@@ -785,3 +785,59 @@ Inbox and the Tasks page do not read themselves on a timer (Tasks only while a r
 keep what they have. The coming design restyles the component; pages only call it.
 
 Consequences: the Pipeline list is read every 10 s even when nothing runs.
+
+## D-048 The Tasks page keeps the centred page width (accepted, 2026-11-29)
+
+At about 1885 px, the header and the tab bar sat in the centred 1400 px column, but the Tasks page did not: a rule
+made its main column full width. The list with an open task started at the left edge of the screen, the panel and
+its Close button went to the right edge, and the five count chips wrapped onto two lines in the 380 px list.
+
+Decision: the Tasks page uses the same centred width as the header and every other page. The table fills that width
+and no more. With a task open on a screen 1200 px or wider, the list column is 520 px, so the count chips stay on one
+line; below that it stays 380 px. This replaces the earlier "Tasks uses the full width" rule.
+
+Consequences: on a wide screen the Tasks page has side margins like the other pages.
+
+## D-049 Run pool says what a pause does: Resume and run, or wait until the reset time (accepted, 2026-11-29)
+
+Ihor pressed "Run pool" while the pool had a person pause. The started pool saw the pause and stopped at once, and
+the page said nothing.
+
+Decision: the server does not start a run that would stop at once without saying so. With a person pause, a plain run
+is refused with the reason, and the button reads "Resume and run": it lifts the pause, then starts. With a timed
+pause (a usage limit, or a tool that failed) that has not passed yet, Run is disabled. The page shows "Paused until
+hh:mm: <reason>" next to it, and the server refuses a run until then, even with resume. A timed pause whose time has
+passed does not block a run; the pool lifts it itself.
+
+Consequences: a person pause is lifted by one deliberate click on "Resume and run" (or "Resume now").
+
+## D-050 The GoOps look: GoOps tokens, Overpass and one shared base for every page (accepted, 2026-11-29)
+
+The owner found the Autopilot UI much worse than GoOps Autopilot: warm paper colours, mixed button styles, filters on
+two lines, pages wider than the header. A Claude Design mockup was made and checked (#570 to #574).
+
+Decision: the UI takes GoOps Autopilot's colour tokens under GoOps names (`--page`, `--raised`, `--line`, `--blue`,
+`--link`, `--green`, `--amber-text`, `--red`, `--violet`, ...), with one change: light `--faint` is `#6f6d6b` because
+GoOps's `#8a8886` fails AA. The old token names are removed, not aliased. Fonts are Overpass and Overpass Mono, with a
+one-character `Sep` face first in every proportional stack because Overpass draws the middle dot with zero width.
+Buttons are four kinds (secondary by default, primary, outline pill, link-like); `ghost` is gone. Filter chips, the
+sortable header and status dots are shared helpers in `js/ui.js`; the live indicator stays in `dom.js` (D-047) and
+takes the GoOps style. The header, the tabs and every page share one centred 1440px column (16px side padding at
+phone width). Pages adopt the helpers in parts 2-5; `docs/knowledge/ui/goops-base.md` lists them.
+
+Consequences: Overpass is only used where it is installed until the font files are served by the app (the content
+policy forbids Google Fonts), so most machines show Segoe UI for now. Dark `--red` (GoOps's value) is 4.25:1 on
+`--surface`; red text stays bold or next to an icon.
+
+## D-051 "I merged it" / "I rejected it" only for single-task drafts (accepted, 2026-11-29)
+
+The panel offered "I merged it" and "I rejected it" on every task with a run. For a pool task they make no sense:
+the pool merges the task into the integration branch, and a person merges the final PR. Ihor accepted the
+recommendation to keep them for single-task drafts and hide them for pool tasks.
+
+Decision: a card says `byPool` when the pool run log names the task or the task is in the pool. For such a task the
+panel shows the run log link and the line "The pool merges this task into the integration branch; a person merges
+the final PR", without the buttons. A single-task draft keeps both buttons; they still record the person's decision
+that moves the draft past Merge and feeds "Person agrees with gate".
+
+Consequences: the Runs page's run view still has the buttons for every run.

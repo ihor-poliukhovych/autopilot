@@ -120,9 +120,9 @@ public sealed class SettingsLayoutTests
             ? Regex.Match(css, @"^:root\s*\{(.*?)\n\}", RegexOptions.Singleline | RegexOptions.Multiline).Groups[1].Value
             : Regex.Match(css, @":root\[data-theme=""dark""\]\s*\{(.*?)\}", RegexOptions.Singleline).Groups[1].Value;
         string T(string name) => Regex.Match(block, @"(?<![\w-])" + Regex.Escape(name) + @":\s*(#[0-9a-fA-F]{6})").Groups[1].Value;
-        Assert.True(Contrast(T("--text-2"), T("--surface-2")) >= 4.5, "band text on band");
+        Assert.True(Contrast(T("--muted"), T("--raised")) >= 4.5, "band text on band");
         Assert.True(Contrast(T("--muted"), T("--surface")) >= 4.5, "stat label on strip");
-        Assert.True(Contrast(T("--muted"), T("--surface-2")) >= 4.5, "row value on hover");
+        Assert.True(Contrast(T("--muted"), T("--raised")) >= 4.5, "row value on hover");
     }
 
     private static double Luminance(string hex)

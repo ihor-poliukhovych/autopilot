@@ -38,7 +38,7 @@ export async function render(ctx) {
     clear(right);
     if (!sel.id) return;
     right.append(h('div', { class: 'tt-close-row' },
-      h('button', { type: 'button', class: 'ghost sm tt-close', 'data-action': 'close-task', 'aria-label': 'Close the task and show the whole table', onclick: () => select(null) }, 'Close')));
+      h('button', { type: 'button', class: 'link tt-close', 'data-action': 'close-task', 'aria-label': 'Close the task and show the whole table', onclick: () => select(null) }, 'Close')));
     if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) { right.append(renderShell(sel.id, { actions: taskActions(ctx.key) })); return; }
     const group = findNode(sel.tree || [], sel.id);
     const box = h('div', { class: 'stack' });
@@ -233,7 +233,7 @@ async function renderList(ctx, sel, select) {
               toast(ids.length === 1 ? 'Added to the pool.' : `${ids.length} tasks added to the pool.`);
             } catch (e) { toast(e.message, true); }
           } }, 'Add to the pool'),
-          h('button', { type: 'button', class: 'ghost', onclick: () => { selected.clear(); paint(); } }, 'Close')));
+          h('button', { type: 'button', class: 'link', onclick: () => { selected.clear(); paint(); } }, 'Close')));
     }
     // A filtered list is flat and paged; the whole list is the group tree with its tasks indented under each group.
     const rowsNow = () => tree && tree.length
@@ -322,7 +322,7 @@ function toolbar(ctx, data, query, load, search, add) {
         data.localTasks ? h('button', { class: 'primary tb-btn', type: 'button', onclick: add }, '+ New task') : null)),
     h('div', { class: 'tb-filters', 'data-part': 'task-search' },
       search,
-      filtered ? h('button', { type: 'button', class: 'ghost tb-btn tb-clear', onclick: () => { query.state = ''; query.q = ''; search.value = ''; query.page = 1; go(); } }, 'Clear') : null,
+      filtered ? h('button', { type: 'button', class: 'link tb-btn tb-clear', onclick: () => { query.state = ''; query.q = ''; search.value = ''; query.page = 1; go(); } }, 'Clear') : null,
       hasTasks ? h('span', { class: 'muted tb-shown' }, filtered ? `${data.total} of ${data.counts.all}` : `${data.counts.all} tasks`) : null));
 }
 
@@ -436,7 +436,7 @@ function triageSection(key, task, detail, reload) {
   const failed = job && job.status === 'failed' && (!tr || new Date(job.createdAt) > new Date(tr.triagedAt));
   return h('section', { class: 'card stack' },
     h('div', { class: 'row between' }, h('h2', {}, 'Triage'),
-      task.closed ? null : h('button', { type: 'button', class: tr && !tr.stale ? 'ghost' : '', disabled: job?.isActive, onclick: ev => startTriage(ev.currentTarget, key, task.id, reload) }, tr ? 'Triage again' : 'Triage')),
+      task.closed ? null : h('button', { type: 'button', class: tr && !tr.stale ? 'link' : '', disabled: job?.isActive, onclick: ev => startTriage(ev.currentTarget, key, task.id, reload) }, tr ? 'Triage again' : 'Triage')),
     job?.isActive ? h('p', {}, badge('triage running', 'info'), ' Reload in a moment to see the result.') : null,
     failed ? h('div', { class: 'banner bad' }, `The last triage failed: ${job.message || 'see the job log'}`) : null,
     tr
