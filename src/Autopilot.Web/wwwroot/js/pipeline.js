@@ -75,6 +75,24 @@ const EMPTY_CARD = { dots: [], outsideAutopilot: false, release: null, actionDue
 const cardOf = (tasks, item) => (tasks.cards && tasks.cards[item.id]) || EMPTY_CARD;
 const labelsOf = (item, c) => item.labels || c.labels || [];
 
+/**
+ * The tasks that run now, by id: the pool's running slots (with their stage and since when) and active background jobs
+ * (D-043). "Running only" and the running rows use it, so a task the pool works on counts as running.
+ */
+export function runningOf(tasks, jobs = []) {
+  const out = new Map();
+  for (const [id, r] of Object.entries((tasks && tasks.poolRunning) || {})) {
+    out.set(String(id), { stage: (r && r.stage) || 'running', since: r && r.since, attempt: r && r.attempt, pool: true });
+  }
+  for (const e of jobs || []) {
+    const j = e && e.job;
+    if (j && j.isActive && !out.has(String(j.workItemId))) {
+      out.set(String(j.workItemId), { stage: j.step || j.status || 'running', since: j.stepStartedAt || j.startedAt || j.createdAt, job: j });
+    }
+  }
+  return out;
+}
+
 /** Filters only, no grouping: an item stays in the list when it matches every chosen value. */
 export function matches(item, c, f) {
   return (!f.running || (f.active instanceof Set && f.active.has(String(item.id))))
@@ -537,12 +555,15 @@ export async function render({ view, key, rest, go }) {
   async function load() {
     const [tasks, runs] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`), selected ? loadSteps(selected) : null]);
     jobs = runs.jobs;
-    filters.active = new Set(runs.jobs.filter(j => j.job.isActive).map(j => String(j.job.workItemId)));
+    const running = runningOf(tasks, runs.jobs);
+    filters.active = new Set(running.keys());
+    // Running rows come first and show their step: a pool task counts as running, with its slot's stage as the step.
     const activeJobs = new Map();
     for (const e of runs.jobs) {
       const j = e.job;
       if (j.isActive && (!activeJobs.has(String(j.workItemId)) || jobTime(j) > jobTime(activeJobs.get(String(j.workItemId))))) activeJobs.set(String(j.workItemId), j);
     }
+    for (const [id, r] of running) if (!activeJobs.has(id)) activeJobs.set(id, { isActive: true, step: r.stage, startedAt: r.since, stepStartedAt: r.since });
     const sortedIds = sortItems(tasks.items, sort.mode, activeJobs, tasks.cards).map(i => i.id);
     order = stableOrder(order, sortedIds);
     const resort = () => { order = null; load().catch(e => toast(e.message, true)); };

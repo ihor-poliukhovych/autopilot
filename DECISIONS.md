@@ -709,3 +709,14 @@ it shows a banner with "Reload now" and reloads by itself at the next page chang
 
 Consequences: a deploy reaches an open page within a minute and one page change; the page files keep `no-cache` and
 the ETag (a test checks both).
+
+## D-043 "Running only" counts the tasks the pool runs (accepted, 2026-11-29)
+
+"Running only" on the Pipeline page showed "Nothing to show" while the pool ran four tasks: it knew only background
+jobs, and the pool runs its tasks in its own process, not as jobs.
+
+Decision: the task list returns `poolRunning`, the pool's running slots with their stage, attempt and stage start.
+The page treats those tasks as running, like a job: they pass "Running only", sort first, and their row shows the
+stage and how long it has run.
+
+Consequences: one more read of the pool slots per list read (a small table).

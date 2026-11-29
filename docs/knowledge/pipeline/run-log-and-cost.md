@@ -55,3 +55,8 @@ the tabs **Task** (the task's text, triage, comments and history), **Pipeline** 
 through the pipeline: stepper, question card, Cost, Log) and **System diff** (when a diff page exists). From
 Tasks it opens on Task, from Pipeline on Pipeline. The Pipeline tab looks like the GoOps Autopilot Pipelines
 panel: stations on one track, a ring on the current one, step pills, "Cost ... at API prices" and "Log".
+
+## Running only
+
+"Running only" shows the tasks a background job runs and the tasks the pool runs now (`poolRunning` in the task
+list: stage, attempt, since). Their rows sort first and show the stage and its time (D-043).
