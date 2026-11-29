@@ -1,9 +1,10 @@
 import { get } from './api.js';
-import { h, clear, toast, emptyState } from './dom.js';
+import { h, clear, toast, emptyState, ask } from './dom.js';
 import { expandedStore } from './tree.js';
 import { flattenEntries, groupByKind, renderKbTree } from './knowledge-tree.js';
 import { renderProposals } from './knowledge-proposals.js';
 import { renderEntry } from './knowledge-reader.js';
+import { renderEditor, isEditable } from './knowledge-editor.js';
 
 export { diffLines } from './knowledge-proposals.js';
 
@@ -28,18 +29,20 @@ export async function render(ctx) {
   const right = h('div', { class: 'app-right', 'data-part': 'kb-right' });
   view.append(h('div', { class: 'app-layout kb-layout', 'data-page': 'knowledge' }, left, right));
 
-  const page = { key, selected: pathFromRest(ctx.rest), entries: [], groups: [] };
+  // mode: 'read' (reader or proposals), 'edit' (the selected entry) or 'new' (a new entry).
+  const page = { key, selected: pathFromRest(ctx.rest), entries: [], groups: [], mode: 'read', dirty: false };
   const expanded = expandedStore(`autopilot.kb.closed.${key}`);
   const treeBox = h('div', { 'data-part': 'kb-tree' });
   const count = h('span', { class: 'muted small', 'data-part': 'kb-count' });
   const proposalsBtn = h('button', { type: 'button', class: 'sm', 'data-part': 'kb-proposals-btn', onclick: () => select(null) }, 'Proposals');
+  const newBtn = h('button', { type: 'button', class: 'sm primary', 'data-part': 'kb-new', onclick: () => startNew() }, 'New entry');
   left.append(h('section', { class: 'card kb-tree-card' },
-    h('div', { class: 'kb-head' }, h('h2', {}, 'Knowledge'), count, h('span', { class: 'kb-head-actions' }, proposalsBtn)),
+    h('div', { class: 'kb-head' }, h('h2', {}, 'Knowledge'), count, h('span', { class: 'kb-head-actions' }, proposalsBtn, newBtn)),
     treeBox));
 
   function paintTree() {
     count.textContent = `${page.entries.length} ${page.entries.length === 1 ? 'entry' : 'entries'}`;
-    proposalsBtn.setAttribute('aria-pressed', String(page.selected === null));
+    proposalsBtn.setAttribute('aria-pressed', String(page.selected === null && page.mode !== 'new'));
     if (!page.entries.length) {
       clear(treeBox);
       treeBox.append(emptyState('Add Markdown files under docs/knowledge in the project and they show up here, grouped by kind.', null, 'No entries yet'));
@@ -64,6 +67,10 @@ export async function render(ctx) {
   let drawn = 0;
   async function paintRight() {
     const mine = ++drawn;
+    if (page.mode === 'new') {
+      clear(right).append(editor(null));
+      return;
+    }
     if (!page.selected) {
       clear(right);
       await renderProposals({ view: right, key, changed: loadTree });
@@ -78,19 +85,59 @@ export async function render(ctx) {
       return;
     }
     if (mine !== drawn) return;
+    if (page.mode === 'edit' && isEditable(entry.path)) { clear(right).append(editor(entry)); return; }
+    page.mode = 'read';
     const known = new Set(page.entries.map(x => x.path));
-    clear(right).append(renderEntry({ entry, key, known, onOpen: path => select(path) }));
+    const edit = isEditable(entry.path)
+      ? h('button', { type: 'button', class: 'sm', 'data-part': 'kb-edit', onclick: () => { page.mode = 'edit'; paintRight(); } }, 'Edit')
+      : h('button', { type: 'button', class: 'sm', 'data-part': 'kb-edit', disabled: true, title: 'Decision records outside docs/knowledge are read only here' }, 'Edit');
+    clear(right).append(renderEntry({ entry, key, known, onOpen: path => select(path), actions: [edit] }));
+  }
+
+  function editor(entry) {
+    return renderEditor({
+      entry, key,
+      onDirty: dirty => { page.dirty = dirty; },
+      onClose: () => { page.mode = 'read'; page.dirty = false; paintTree(); paintRight(); },
+      onSaved: async saved => {
+        toast(entry ? `Saved ${saved.path} (not committed).` : `Created ${saved.path} (not committed).`);
+        page.mode = 'read'; page.dirty = false;
+        await loadTree();
+        await select(saved.path, { force: true });
+      },
+    });
+  }
+
+  // Unsaved edits are only dropped when the person says so.
+  async function mayLeave() {
+    if (!page.dirty) return true;
+    const ok = await ask({ title: 'Discard the changes?', body: h('p', {}, 'The edits to this entry are not saved and will be lost.'), confirm: 'Discard', danger: true });
+    if (ok) page.dirty = false;
+    return ok;
+  }
+
+  async function startNew() {
+    if (!await mayLeave()) return;
+    page.mode = 'new';
+    paintTree();
+    await paintRight();
   }
 
   // Picking a row keeps the page (no new route), so the address only changes in place.
-  async function select(path) {
+  async function select(path, { force = false } = {}) {
+    if (!force && !await mayLeave()) return;
+    page.mode = 'read';
     page.selected = path;
     paintTree();
     try { history.replaceState(null, '', path ? entryHref(key, path) : `#/p/${encodeURIComponent(key)}/knowledge`); } catch { /* no history in tests */ }
     await paintRight();
   }
 
-  page.select = select;
+  // Leaving the app or reloading with unsaved edits asks the browser to confirm.
+  const beforeUnload = ev => { if (page.dirty) { ev.preventDefault(); ev.returnValue = ''; } };
+  globalThis.addEventListener?.('beforeunload', beforeUnload);
+
   await loadTree();
   await paintRight();
+  return () => globalThis.removeEventListener?.('beforeunload', beforeUnload);
 }

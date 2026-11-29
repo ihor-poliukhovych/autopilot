@@ -246,6 +246,88 @@ switch (scenario) {
     };
     break;
   }
+  case 'editor': {
+    const ed = await import(url('knowledge-editor.js'));
+    let current = {
+      path: 'docs/knowledge/coding-style.md', title: 'Coding style', kind: 'rule', tags: ['code', 'style'], status: 'active', updated: '2026-11-01',
+      reviewed: null, sources: ['12'], always: false, roles: [], hasFrontMatter: true, version: 'v1', markdown: 'Old text.', linksTo: [], linkedFrom: [],
+    };
+    const adr = { path: 'docs/adr/0001-storage.md', title: 'Store tasks as files', kind: 'adr', tags: [], sources: [], roles: [], version: 'a1', markdown: 'x', linksTo: [], linkedFrom: [] };
+    let conflict = false;
+    const created = [];
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/entry': p => {
+        const path = decodeURIComponent(p.split('path=')[1]);
+        if (path === current.path) return [200, current];
+        if (path === adr.path) return [200, adr];
+        const made = created.find(c => c.path === path);
+        return made ? [200, made] : [404, { error: 'There is no knowledge entry.' }];
+      },
+      'PUT /projects/demo/kb/entry': (_p, b) => {
+        if (conflict) return [409, { error: 'The entry changed since it was loaded. Reload it and try again.' }];
+        current = { ...current, ...b, version: 'v2' };
+        return [200, current];
+      },
+      'POST /projects/demo/kb/entry': (_p, b) => { const e = { ...b, version: 'n1', linksTo: [], linkedFrom: [], hasFrontMatter: true }; created.push(e); return [201, e]; },
+    };
+    const view = await page(['docs/knowledge/coding-style.md']);
+    const field = name => part(view, 'kb-editor').querySelector(`[data-field="${name}"]`);
+    const type = (name, value) => { const el = field(name); el.value = value; el.fire('input'); };
+    const dialogButtons = () => dialog.querySelectorAll('button');
+    part(view, 'kb-edit').click();
+    await tick();
+    const loaded = { title: field('title').value, kind: field('kind').value, tags: field('tags').value, markdown: field('markdown').value,
+      pathReadOnly: field('path').readOnly, state: part(view, 'kb-unsaved').textContent };
+    type('title', 'Coding style rules');
+    type('markdown', 'New text.');
+    const dirtyState = part(view, 'kb-unsaved').textContent;
+    // picking another row with unsaved edits asks first; Cancel keeps the editor
+    rowsOf(part(view, 'kb-tree')).find(r => r.dataset.path === 'docs/knowledge/area/build.md').click();
+    await tick();
+    const askedOnLeave = dialog.open === true && dialog.textContent.includes('Discard the changes?');
+    dialogButtons()[0].click();
+    await tick();
+    const keptEditor = part(view, 'kb-editor') !== null && field('title').value === 'Coding style rules';
+    // a conflict keeps the text and says so
+    conflict = true;
+    part(view, 'kb-editor').fire('submit');
+    await tick();
+    const conflictText = part(view, 'kb-edit-error').textContent;
+    const conflictKept = field('markdown').value === 'New text.' && part(view, 'kb-edit-error').hidden === false;
+    conflict = false;
+    part(view, 'kb-editor').fire('submit');
+    await tick();
+    const put = calls.filter(c => c.method === 'PUT').at(-1).body;
+    const afterSave = { reader: part(view, 'kb-reader') !== null, title: part(view, 'kb-reader')?.querySelector('h1').textContent, toast: toasts.textContent };
+    // new entry: the file name follows the title; Discard with changes asks first
+    part(view, 'kb-new').click();
+    await tick();
+    const newTitle = part(view, 'kb-editor').querySelector('h1').textContent;
+    const newState = part(view, 'kb-unsaved').textContent;
+    type('title', 'Release checklist');
+    const slug = field('path').value;
+    type('tags', 'release, ops');
+    part(view, 'kb-discard').click();
+    await tick();
+    const askedOnDiscard = dialog.open === true;
+    dialogButtons()[0].click();
+    await tick();
+    part(view, 'kb-editor').fire('submit');
+    await tick();
+    const post = calls.filter(c => c.method === 'POST').at(-1).body;
+    const afterCreate = { reader: part(view, 'kb-reader')?.querySelector('h1').textContent, address: addresses.at(-1) };
+    // decision records in docs/adr are read only
+    rowsOf(part(view, 'kb-tree')).find(r => r.dataset.path === 'docs/adr/0001-storage.md').click();
+    await tick();
+    const adrEditDisabled = part(view, 'kb-edit').disabled === true;
+    result = {
+      loaded, dirtyState, askedOnLeave, keptEditor, conflictText, conflictKept, put, afterSave,
+      newTitle, newState, slug, askedOnDiscard, post, afterCreate, adrEditDisabled,
+      slugs: [ed.slugPath('Héllo, World! 2'), ed.slugPath('   '), ed.isEditable('docs/knowledge/a.md'), ed.isEditable('docs/adr/a.md')].map(String),
+    };
+    break;
+  }
   case 'group': {
     const entries = kbTree.flattenEntries(sampleTree.roots);
     const groups = kbTree.groupByKind([...entries, { path: 'x.md', title: 'X', kind: 'zeta', tags: [] }]);

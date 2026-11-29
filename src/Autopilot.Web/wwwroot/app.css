@@ -919,3 +919,26 @@ input.pool-switch:checked::after { left: 19px; background: var(--accent-text); }
   .kb-links a { display: inline-flex; align-items: center; min-height: var(--h-touch); }
   .kb-path { margin-left: 0; }
 }
+/* Knowledge editor: title bar with the unsaved line and the buttons, a grid of front matter fields, the markdown text. */
+.kb-editor { display: grid; gap: var(--sp-12); padding: var(--sp-12) var(--sp-16); margin: 0; }
+.kb-editor-bar { display: flex; align-items: center; gap: var(--sp-10); flex-wrap: wrap; padding-bottom: var(--sp-8); border-bottom: 1px solid var(--border); }
+.kb-editor-bar h1 { margin: 0; font-size: var(--fs-lg); }
+.kb-editor-bar .kb-entry-actions { margin-left: auto; }
+.kb-unsaved { font-size: var(--fs-sm); color: var(--muted); }
+.kb-unsaved.dirty { color: var(--warn); font-weight: 600; }
+.kb-unsaved.dirty::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: var(--sp-6); border-radius: 50%; background: var(--warn); vertical-align: middle; }
+.kb-edit-error p { margin: 0; }
+.kb-edit-error[hidden] { display: none; }
+.kb-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--sp-8) var(--sp-12); }
+.kb-field { display: grid; gap: var(--sp-4); min-width: 0; }
+.kb-field .lbl { font-size: var(--fs-label); font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.kb-field .hint { font-size: var(--fs-label); color: var(--muted); }
+.kb-field input[readonly] { background: var(--surface-2); color: var(--text-2); }
+.kb-check { display: flex; align-items: center; gap: var(--sp-8); min-height: var(--h-control); font-size: var(--fs-sm); grid-column: 1 / -1; }
+.kb-markdown { min-height: 18rem; line-height: 1.5; font-size: var(--fs-sm); }
+@media (max-width: 640px) {
+  .kb-editor { padding: var(--sp-10) var(--sp-12); }
+  .kb-fields { grid-template-columns: minmax(0, 1fr); }
+  .kb-editor-bar .kb-entry-actions { margin-left: 0; width: 100%; }
+  .kb-editor-bar .kb-entry-actions button { flex: 1 1 0; }
+}

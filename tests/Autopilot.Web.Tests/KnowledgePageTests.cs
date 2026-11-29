@@ -118,6 +118,49 @@ public sealed class KnowledgePageTests
     }
 
     [Fact]
+    public void The_editor_fills_the_fields_marks_unsaved_changes_guards_them_and_saves_with_the_loaded_version()
+    {
+        if (Run("editor") is not { } r) return;
+        var loaded = r.GetProperty("loaded");
+        Assert.Equal("Coding style", loaded.GetProperty("title").GetString());
+        Assert.Equal("rule", loaded.GetProperty("kind").GetString());
+        Assert.Equal("code, style", loaded.GetProperty("tags").GetString());
+        Assert.Equal("Old text.", loaded.GetProperty("markdown").GetString());
+        Assert.True(loaded.GetProperty("pathReadOnly").GetBoolean());
+        Assert.Equal("No changes", loaded.GetProperty("state").GetString());
+        Assert.Equal("Unsaved changes", r.GetProperty("dirtyState").GetString());
+        Assert.True(r.GetProperty("askedOnLeave").GetBoolean(), "picking another entry with unsaved edits asks first");
+        Assert.True(r.GetProperty("keptEditor").GetBoolean(), "Cancel keeps the edits");
+        Assert.Contains("changed since it was loaded", r.GetProperty("conflictText").GetString());
+        Assert.True(r.GetProperty("conflictKept").GetBoolean());
+
+        var put = r.GetProperty("put");
+        Assert.Equal("v1", put.GetProperty("version").GetString());
+        Assert.Equal("Coding style rules", put.GetProperty("title").GetString());
+        Assert.Equal(["code", "style"], Strings(put.GetProperty("tags")));
+        Assert.Equal("New text.", put.GetProperty("markdown").GetString());
+        Assert.Equal("Coding style rules", r.GetProperty("afterSave").GetProperty("title").GetString());
+    }
+
+    [Fact]
+    public void A_new_entry_takes_its_file_name_from_the_title_and_is_created_in_the_knowledge_folder()
+    {
+        if (Run("editor") is not { } r) return;
+        Assert.Equal("New entry", r.GetProperty("newTitle").GetString());
+        Assert.Equal("Not saved yet", r.GetProperty("newState").GetString());
+        Assert.Equal("docs/knowledge/release-checklist.md", r.GetProperty("slug").GetString());
+        Assert.True(r.GetProperty("askedOnDiscard").GetBoolean());
+        var post = r.GetProperty("post");
+        Assert.Equal("docs/knowledge/release-checklist.md", post.GetProperty("path").GetString());
+        Assert.Equal(JsonValueKind.Null, post.GetProperty("version").ValueKind);
+        Assert.Equal(["release", "ops"], Strings(post.GetProperty("tags")));
+        Assert.Equal("Release checklist", r.GetProperty("afterCreate").GetProperty("reader").GetString());
+        Assert.Equal("#/p/demo/knowledge/docs%2Fknowledge%2Frelease-checklist.md", r.GetProperty("afterCreate").GetProperty("address").GetString());
+        Assert.True(r.GetProperty("adrEditDisabled").GetBoolean(), "decision records outside docs/knowledge are read only");
+        Assert.Equal(["docs/knowledge/hello-world-2.md", "docs/knowledge/new-entry.md", "true", "false"], Strings(r.GetProperty("slugs")));
+    }
+
+    [Fact]
     public void Groups_follow_the_kind_order_and_unknown_kinds_go_last()
     {
         if (Run("group") is not { } r) return;
