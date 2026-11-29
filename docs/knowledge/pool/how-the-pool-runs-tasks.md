@@ -1,0 +1,61 @@
+---
+title: How the pool runs tasks side by side
+kind: feature
+tags: [pool, gate, integration-branch, triage]
+status: current
+updated: 2026-11-29
+sources: [565, 566]
+roles: [triage, implementer, reviewer]
+---
+# How the pool runs tasks side by side
+
+Up to four agents work at once (`pool.concurrency`). Each task has its own worktree and branch, cut from
+the integration branch. This entry is the short picture; the settings are in `docs/POOL.md`, the reasons in
+`DECISIONS.md` (D-021, D-023, D-024, D-025).
+
+## One task, start to merge
+
+1. **Triage.** The pool triages queued tasks in the background, but never a task whose depends-on task is
+   still in the pool: its code does not exist yet, so triage could only ask to wait (D-024).
+2. **Implementer, reviewer.** On the task's own branch.
+3. **Catch up.** Before the gate the task merges the current head of the integration branch into its
+   branch. A conflict is resolved in place by one implementer run; if that fails the merge is undone (D-023).
+4. **Gate.** Builds and tests the base and the branch on clean checkouts. Results are cached by git tree,
+   and the branch's result is kept, so the next task's base usually comes from the cache.
+5. **Merge.** Into the integration branch, one merge at a time (a shared lock). When the merged tree is the
+   tree the gate checked, the post-merge build is skipped (`pool.integration.verify: changed`), so the lock
+   lasts seconds. The slot shows "waiting to merge" while it waits for the lock, then "merging".
+
+## When tasks wait for each other
+
+- **depends-on:** a task waits until its dependency is merged; if the dependency fails, it is parked.
+- **Files:** by default never (`pool.overlap: off`). `serial-list` with `serialPaths` is only for files that
+  clash without a text conflict, such as numbered migrations.
+- **Slots:** a free slot gets the lowest slot number.
+
+## Big tasks
+
+A task that is too big runs as a plan of vertical slices on one branch, not as new items (D-025, task 565).
+A slice goes through every layer it needs and builds and passes on its own; layers are not slices.
+
+## Failed tests get one more run
+
+When the merge gate's full test run fails on 10 tests or fewer, it runs just those tests once more, alone.
+If they pass, the branch is green and the gate log names them as flaky. Under the load of four agents,
+tests that depend on timing failed on good branches and parked them (D-029).
+
+## Tests do not count toward the size limits
+
+The gate's limits on files and lines count only files outside the test paths. A change can add any number of
+tests (D-034).
+
+## One base run for tasks with the same base
+
+When several tasks reach the merge gate with the same base at the same time, one builds and tests the base
+and the others wait for its result (D-035). Before, each ran the full suite on it next to the others.
+
+## Retries survive a restart
+
+A failed attempt that uses up a retry is counted in the workspace, so restarting the pool gives a task no
+fresh retries. When the gate rejects a change, its message lists each finding and what the reviewer asked
+for, and the pool master writes its notes for the next attempt from that (D-037).

@@ -73,7 +73,7 @@ public static class AzureDevOpsCommand
             return results.Any(r => r.Outcome == CheckOutcome.Fail) ? ExitCodes.Failure : ExitCodes.Ok;
         }, ct));
 
-        return new Command("ado", "Azure DevOps: preview the query, check the connection, import work items as local tasks.") { preview, check, AzureDevOpsImportCommand.Create(options, context), AzureDevOpsBranchCommand.Create(options, context) };
+        return new Command("ado", "Azure DevOps: preview the query, check the connection, import work items as local tasks.") { preview, check, AzureDevOpsImportCommand.Create(options, context), AzureDevOpsBranchCommand.Create(options, context), AzureDevOpsPullRequestCommand.Create(options, context) };
     }
 
     internal static async Task<int> RunAsync(

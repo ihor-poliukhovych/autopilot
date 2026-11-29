@@ -32,17 +32,26 @@ public sealed class FolderIndex
     /// <summary>Dot folders that hold something the analyzer cares about; every other one is skipped.</summary>
     private static readonly HashSet<string> KeptDotFolders = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".github", ".claude", ".azuredevops", ".pipelines", ".circleci", ".gitlab", ".devcontainer",
+        ".github", ".claude", ".azuredevops", ".pipelines", ".circleci", ".gitlab", ".devcontainer", ".husky",
+
+        // Rule folders of other coding assistants, listed as context documents.
+        ".cursor", ".windsurf", ".clinerules",
     };
 
-    private FolderIndex(string root, List<IndexEntry> entries, bool truncated)
+    private readonly string? _commit;
+
+    private FolderIndex(string root, List<IndexEntry> entries, bool truncated, string? commit = null)
     {
         Root = root;
         Entries = entries;
         Truncated = truncated;
+        _commit = commit;
     }
 
     public string Root { get; }
+
+    /// <summary>The commit whose files were listed, or null when the folder on disk was listed.</summary>
+    public string? Commit => _commit;
 
     public IReadOnlyList<IndexEntry> Entries { get; }
 
@@ -110,6 +119,50 @@ public sealed class FolderIndex
         return new FolderIndex(root, entries, truncated);
     }
 
+    /// <summary>
+    /// The files of one commit (<c>git ls-tree</c>), with the same folders left out as <see cref="Build"/>. Files are read
+    /// with <c>git show</c>, so what is checked out in the working tree does not matter.
+    /// </summary>
+    public static FolderIndex FromCommit(string root, string commit, string lsTreeOutput)
+    {
+        var entries = new List<IndexEntry>();
+        var truncated = false;
+        foreach (var record in lsTreeOutput.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            // "<mode> <type> <object> <size> TAB <path>"; trees have "-" as size.
+            var tab = record.IndexOf('\t', StringComparison.Ordinal);
+            if (tab < 0)
+            {
+                continue;
+            }
+
+            var meta = record[..tab].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var path = record[(tab + 1)..];
+            var segments = path.Split('/');
+            if (meta.Length < 4 || meta[1] is not ("blob" or "tree") || segments.Length > MaxDepth)
+            {
+                continue;
+            }
+
+            var isDirectory = meta[1] == "tree";
+            var folders = isDirectory ? segments : segments[..^1];
+            if (folders.Any(f => SkippedFolders.Contains(f) || f == ".git" || (f.StartsWith('.') && !KeptDotFolders.Contains(f))))
+            {
+                continue;
+            }
+
+            if (entries.Count >= MaxEntries)
+            {
+                truncated = true;
+                break;
+            }
+
+            entries.Add(new IndexEntry(path, isDirectory, isDirectory || !long.TryParse(meta[3], out var size) ? 0 : size));
+        }
+
+        return new FolderIndex(root, [.. entries.OrderBy(e => e.Path.Count(c => c == '/')).ThenBy(e => e.Path, StringComparer.Ordinal)], truncated, commit);
+    }
+
     public bool DirectoryExists(string path) => Entries.Any(e => e.IsDirectory && e.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
 
     public bool FileExists(string path) => Entries.Any(e => !e.IsDirectory && e.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
@@ -121,6 +174,11 @@ public sealed class FolderIndex
     /// <summary>The first <paramref name="maxChars"/> characters of a file; empty when it cannot be read.</summary>
     public string Read(string relativePath, int maxChars = 200_000)
     {
+        if (_commit is not null)
+        {
+            return ReadFromCommit(relativePath, maxChars);
+        }
+
         try
         {
             using var reader = new StreamReader(System.IO.Path.Combine(Root, relativePath));
@@ -129,6 +187,42 @@ public sealed class FolderIndex
             return new string(buffer, 0, count);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return string.Empty;
+        }
+    }
+
+    private string ReadFromCommit(string relativePath, int maxChars)
+    {
+        try
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("git")
+            {
+                WorkingDirectory = Root,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                StandardOutputEncoding = System.Text.Encoding.UTF8,
+            };
+            start.ArgumentList.Add("show");
+            start.ArgumentList.Add($"{_commit}:{relativePath}");
+            start.Environment["GIT_TERMINAL_PROMPT"] = "0";
+            using var process = System.Diagnostics.Process.Start(start);
+            if (process is null)
+            {
+                return string.Empty;
+            }
+
+            process.ErrorDataReceived += (_, _) => { };
+            process.BeginErrorReadLine();
+            var buffer = new char[maxChars];
+            var count = process.StandardOutput.ReadBlock(buffer, 0, maxChars);
+            process.StandardOutput.ReadToEnd();
+            process.WaitForExit(30_000);
+            return process.ExitCode == 0 ? new string(buffer, 0, count) : string.Empty;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             return string.Empty;
         }

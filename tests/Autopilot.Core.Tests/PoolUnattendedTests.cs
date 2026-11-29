@@ -147,7 +147,11 @@ internal sealed class FakeTasks : IPoolTasks
         return Task.FromResult("#bug" + Bugs.Count);
     }
 
-    public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct) => Task.FromResult(Integrate(result));
+    public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null)
+    {
+        merging?.Invoke();
+        return Task.FromResult(Integrate(result));
+    }
 }
 
 public sealed class PoolUnattendedTests : IDisposable
@@ -497,6 +501,39 @@ public sealed class PoolUnattendedTests : IDisposable
     }
 
     [Fact]
+    public async Task A_failure_counted_by_an_earlier_pool_run_uses_up_the_retry_so_a_restart_gives_no_fresh_ones()
+    {
+        Add("1");
+        _master.Classify = _ => new FailureVerdict(FailureKind.Task, "Try again.", "The gate said no.", null);
+        _state.SetFailures("1", 1, _clock.GetUtcNow()); // the pool was restarted after the first failure
+        var calls = 0;
+
+        var result = await RunAsync(id => { calls++; return Task.FromResult(Result(id, ImplementOutcome.Rejected, "gate said no")); });
+
+        Assert.Equal(1, calls);
+        Assert.Empty(result.Done);
+        Assert.Equal("1", Assert.Single(_state.Parked()).WorkItemId);
+        Assert.Empty(_tasks.Retried);
+    }
+
+    [Fact]
+    public async Task A_retry_is_counted_in_the_workspace_and_forgotten_when_the_task_is_merged_or_put_back()
+    {
+        Add("1");
+        _master.Classify = _ => new FailureVerdict(FailureKind.Task, "Try again.", "The tests failed.", null);
+        var calls = 0;
+
+        await RunAsync(id => Task.FromResult(++calls == 1 ? Result(id, ImplementOutcome.Failed, "tests failed") : Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal(2, calls);
+        Assert.Equal(0, _state.Failures("1"));
+        _state.SetFailures("2", 1, _clock.GetUtcNow());
+        _state.Park("2", null, "Gave up.", _clock.GetUtcNow());
+        Assert.True(_state.Unpark("2"));
+        Assert.Equal(0, _state.Failures("2"));
+    }
+
+    [Fact]
     public async Task A_suspected_defect_in_autopilot_creates_a_bug_task_and_parks_the_original()
     {
         Add("1", "2");
@@ -655,7 +692,7 @@ public sealed class PoolUnattendedTests : IDisposable
     public async Task With_two_agents_tasks_that_share_a_path_or_a_dependency_run_one_after_the_other()
     {
         Add("1", "2", "3");
-        _config = new PoolConfig { Concurrency = 2 };
+        _config = new PoolConfig { Concurrency = 2, Overlap = PoolOverlapModes.Strict };
         _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, ["src/shared/**"], []);
         _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/shared/Part/*.cs"], []);
         _tasks.Infos["3"] = new PoolTaskInfo("Three", string.Empty, ["docs/**"], ["2"]);

@@ -19,6 +19,8 @@ Mark it `needs-human` when any of these hold:
 - It is large, risky, or you are unsure.
 - It can only be done by changing a risk path or a protected path listed in the prompt. Name that path in the reason.
 
+If the prompt has a "Declared dependencies" section, those tasks are declared with `depends-on` labels and the pool already waits for them. When the only open problem is that a declared dependency has not merged yet, do not ask a question and do not answer `needs-human`: judge the item as if the dependency were merged, use that task's text as its contract, and answer `agent-ready` (or the usual verdict) with a note in the reason that it waits for the dependency. A dependency that is not declared stays a question as before.
+
 Search the knowledge base (`kb_search`, then `kb_read`) before you ask a question or guess a convention.
 
 If the prompt has a "Project rules and context" section, judge the item against those rules too.

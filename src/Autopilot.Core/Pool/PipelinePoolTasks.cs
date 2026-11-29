@@ -173,7 +173,7 @@ public sealed class PipelinePoolTasks(
         return Task.FromResult("#" + bug.Id);
     }
 
-    public async Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct)
+    public async Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null)
     {
         if (integration is null || !integration.Enabled || result.BranchName is null)
         {
@@ -183,6 +183,6 @@ public sealed class PipelinePoolTasks(
         // The pipeline keeps its runs under the same data folder as the triage store: <data>/out/triage.
         var dataFolder = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(triage.Folder)));
         return await integration.MergeAsync(result.WorkItemId, result.BranchName, ct,
-            Path.Combine(ProjectPaths.RunFolder(git.RepositoryPath, result.WorkItemId, dataFolder), "post-merge-check.log")).ConfigureAwait(false);
+            Path.Combine(ProjectPaths.RunFolder(git.RepositoryPath, result.WorkItemId, dataFolder), "post-merge-check.log"), merging).ConfigureAwait(false);
     }
 }

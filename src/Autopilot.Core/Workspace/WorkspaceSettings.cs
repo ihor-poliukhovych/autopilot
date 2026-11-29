@@ -12,6 +12,14 @@ public sealed class WorkspaceSettings(Workspace workspace)
     public const string UiRequireKey = "ui.requireKey";
     public const string UiKey = "ui.key";
 
+    /// <summary>Autopilot mode for every project: the pool master answers questions meant for a person.</summary>
+    public const string AutopilotMode = "pool.autopilotMode";
+
+    /// <summary>Autopilot mode as switched; null when it was never switched in this workspace.</summary>
+    public bool? AutopilotModeValue() => Get(AutopilotMode) is { } v ? GetBool(AutopilotMode) : null;
+
+    public void SetAutopilotMode(bool on) => Set(AutopilotMode, on ? "true" : "false");
+
     public string? Get(string name)
     {
         using var connection = workspace.Open();

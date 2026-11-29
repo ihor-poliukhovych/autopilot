@@ -50,7 +50,46 @@ public sealed class PoolUnattendedCliTests : IDisposable
     // ---------- integration branch on a real repository ----------
 
     private static AutopilotConfig Config(Func<AutopilotConfig, AutopilotConfig>? change = null) =>
-        (change ?? (c => c))(new AutopilotConfig { Commands = new CommandsConfig { Build = "echo build", Test = "echo test" } });
+        (change ?? (c => c))(new AutopilotConfig
+        {
+            Commands = new CommandsConfig { Build = "echo build", Test = "echo test" },
+            Pool = new PoolConfig { Integration = new IntegrationConfig { Verify = IntegrationVerifyModes.Always } },
+        });
+
+    private static AutopilotConfig SkippingConfig() =>
+        Config(c => c with { Pool = c.Pool with { Integration = new IntegrationConfig { Verify = IntegrationVerifyModes.Changed } } });
+
+    [Fact]
+    public async Task A_merge_that_is_exactly_the_tree_the_gate_checked_is_not_built_and_tested_again()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}\n" });
+        var calls = 0;
+        var service = Service(repo, SkippingConfig(), (_, _) => { calls++; return Task.FromResult((false, FailingOutput)); });
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default);
+        await TaskBranchAsync(repo, "autopilot/1", "src/one.cs", "class One {}\n");
+
+        var merged = await service.MergeAsync("1", "autopilot/1", default);
+
+        Assert.True(merged.Merged, merged.Message);
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task A_merge_that_differs_from_the_checked_tree_is_still_built_and_tested()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}\n" });
+        var calls = 0;
+        var service = Service(repo, SkippingConfig(), (_, _) => { calls++; return Task.FromResult((true, string.Empty)); });
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default);
+        await TaskBranchAsync(repo, "autopilot/1", "src/one.cs", "class One {}\n");
+        await TaskBranchAsync(repo, "autopilot/2", "src/two.cs", "class Two {}\n");
+        Assert.True((await service.MergeAsync("1", "autopilot/1", default)).Merged);
+        Assert.Equal(0, calls); // the first one was the checked tree
+
+        Assert.True((await service.MergeAsync("2", "autopilot/2", default)).Merged);
+
+        Assert.Equal(1, calls); // the second one brings task 1 along: nobody checked that tree
+    }
 
     private IntegrationService Service(TestRepo repo, AutopilotConfig config, Func<string, CancellationToken, Task<(bool Ok, string Message)>>? verify = null) =>
         new(new Ws(WorkspacePath), "demo", repo.Git, config, repo.WorktreeRoot, verify ?? ((_, _) => Task.FromResult((true, string.Empty))));

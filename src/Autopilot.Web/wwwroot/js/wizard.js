@@ -1,22 +1,24 @@
 import { post } from './api.js';
 import { h, clear, toast, busy, badge, field, ask } from './dom.js';
 import { connectAzureDevOps } from './connect.js';
+import { repoAssetsBlock } from './repoassets.js';
 import { STEPS, runChecks, analyzeFolder, renderChecks, evidenceBox, needsBox, identityFields } from './setupform.js';
 
 // The wizard has three views of one draft:
 //   folder   - the only thing a person has to do: choose the repository folder and press Analyze.
 //   review   - one page: every detected value (editable, with its evidence), what is still unknown, the live
-//              checks, and the Create button.
+//              checks, and the 'Add this project' button.
 //   advanced - the same settings one step at a time, each step with its own check.
 export async function render({ view, go, refreshState }) {
   let draft = null;
   let analysis = null;
+  let contextWarning = '';
   let mode = 'folder';
   let step = 1;
   let folderText = '';
   const passed = new Set();
   const last = new Map(); // the newest check result of each step, shown again when you come back
-  const holder = h('div');
+  const holder = h('div', { class: 'wizard' });
   view.append(holder);
 
   const draw = () => {
@@ -42,6 +44,9 @@ export async function render({ view, go, refreshState }) {
         const found = await analyzeFolder(folderText);
         draft = found.draft;
         analysis = found.analysis;
+        contextWarning = found.contextWarning;
+        // Local tasks stay the default; a detected Azure DevOps remote is offered as the labelled alternative, its values kept in the draft.
+        draft.taskSource = 'local';
         passed.clear();
         last.clear();
         mode = 'review';
@@ -68,7 +73,7 @@ export async function render({ view, go, refreshState }) {
   // ----- 2. one page to review and finish -----
   function drawReview() {
     const results = h('div', { 'aria-live': 'polite' });
-    const create = h('button', { class: 'primary', type: 'button', disabled: true }, 'Create the project');
+    const create = h('button', { class: 'primary', type: 'button', disabled: true }, 'Add this project');
     const recheck = h('button', { type: 'button' }, 'Run the checks again');
     const check = async () => {
       const result = await runChecks(6, draft, results);
@@ -91,9 +96,24 @@ export async function render({ view, go, refreshState }) {
     }));
 
     const section = (title, purpose, group, body) => h('section', { class: 'card stack' },
-      h('h2', {}, title), h('div', { class: 'purpose' }, purpose), evidenceBox(analysis, group), body);
+      h('h2', {}, title), h('div', { class: 'purpose' }, purpose), group ? evidenceBox(analysis, group) : null, body);
     const steps = Object.fromEntries(STEPS.map(s => [s.id, s]));
-    const build = id => steps[id].build(draft, { mode: 'review' });
+    const build = id => steps[id].build(draft, { mode: 'review', analysis, contextWarning });
+
+    // Changing the task source marks the full results out of date at once and checks the task source again.
+    const sourceResults = h('div', { 'aria-live': 'polite' });
+    let sourceRun = 0;
+    const onSourceChange = async () => {
+      const run = ++sourceRun;
+      if (results.firstChild && !results.querySelector('.stale')) {
+        results.prepend(h('p', { class: 'stale' }, badge('Out of date', 'warn'), ' The task source changed after these checks ran. Press "Run the checks again" to check everything.'));
+      }
+      const result = await runChecks(4, draft, sourceResults);
+      if (run !== sourceRun) return;
+      if (result && !result.passed) create.disabled = true;
+    };
+    const sourceBody = h('div', { class: 'stack' },
+      connectAzureDevOps(draft, { analysis, wizard: true, onSourceChange }), sourceResults);
 
     holder.append(
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Review the project'),
@@ -102,7 +122,9 @@ export async function render({ view, go, refreshState }) {
       section('Project', 'The repository, the branch the agent starts from, and the name of the project.', 'folder', identityFields(draft)),
       section('Build and test', 'The commands that must pass on the base branch. The checks below run them on a clean copy of that branch, like the merge gate, so this can take a few minutes.', 'commands', build(2)),
       section('Paths', 'Where the agent may write, which changes always need a close look, and the rule documents the agent reads on every run.', 'paths', build(3)),
-      section('Task source', 'Where the work comes from. Secrets are never typed here: only the names of environment variables that hold them.', 'source', connectAzureDevOps(draft, { analysis, wizard: true })),
+      section('Repository assets', 'The repository\'s own agent files that were found, and which of them the agent may see. Everything is off by default.', null, repoAssetsBlock(draft, { folder: draft.repositoryFolder })),
+      section('Task source', 'Where the work comes from. Secrets are never typed here: only the names of environment variables that hold them.', 'source', sourceBody),
+      section('Agent', 'Who the agent commits as, the commands each role may run (detected from the stack), and the limits the gate enforces.', 'agent', build(5)),
       h('section', { class: 'card stack' },
         h('h2', {}, 'Checks'),
         h('div', { class: 'purpose' }, 'Every required check runs on these values: the folder, the base branch, the build and the tests on a clean checkout, the paths, the task source and its connection. The project can be created only when none fails.'),
@@ -142,12 +164,12 @@ export async function render({ view, go, refreshState }) {
       const result = await run();
       if (result?.passed) { step += 1; draw(); }
     }));
-    const group = { 1: 'folder', 2: 'commands', 3: 'paths', 4: 'source' }[def.id];
+    const group = { 1: 'folder', 2: 'commands', 3: 'paths', 4: 'source', 5: 'agent' }[def.id];
     holder.append(h('section', { class: 'card stack' },
       h('h2', {}, `Step ${def.id}: ${def.title}`),
       h('div', { class: 'purpose' }, def.purpose),
       group ? evidenceBox(analysis, group) : null,
-      def.id === 1 ? identityFields(draft) : def.build(draft, { mode: 'new' }),
+      def.id === 1 ? identityFields(draft) : def.build(draft, { mode: 'new', analysis, contextWarning, onSourceChange: () => run() }),
       h('div', { class: 'row' },
         step > 1 ? h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back') : h('button', { type: 'button', onclick: () => { mode = 'review'; draw(); } }, 'Back to the review page'),
         checkOnly, next),
@@ -156,7 +178,7 @@ export async function render({ view, go, refreshState }) {
 
   async function drawSummary() {
     const results = h('div', { 'aria-live': 'polite' });
-    const create = h('button', { class: 'primary', type: 'button', disabled: true }, 'Create the project');
+    const create = h('button', { class: 'primary', type: 'button', disabled: true }, 'Add this project');
     holder.append(h('section', { class: 'card stack' },
       h('h2', {}, 'Summary'),
       h('div', { class: 'purpose' }, 'Every required check runs once more on the whole setup. The project can be created only when none of them fails.'),
@@ -184,11 +206,12 @@ export async function render({ view, go, refreshState }) {
       ['Build', draft.buildCommand], ['Test', draft.testCommand],
       ['Writable paths', draft.writablePaths.join(', ')],
       ['Task source', draft.taskSource === 'local' ? 'Local tasks' : `Azure DevOps (${draft.ado.organizationUrl}, ${draft.ado.project})`],
+      ['Repository assets', draft.repoAssets || 'none'],
       ['Agent identity', `${draft.identity.name} <${draft.identity.email}>`],
       ['Merging', 'Always by a person'],
     ];
-    return h('dl', { style: 'display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem;margin:0' },
-      rows.flatMap(([k, v]) => [h('dt', { class: 'muted' }, k), h('dd', { style: 'margin:0;word-break:break-word' }, v || '-')]));
+    return h('dl', { class: 'wizard-summary' },
+      rows.flatMap(([k, v]) => [h('dt', { class: 'muted' }, k), h('dd', {}, v || '-')]));
   }
 
   draw();

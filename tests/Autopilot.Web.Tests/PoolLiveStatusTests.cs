@@ -72,6 +72,7 @@ public sealed class PoolLiveStatusTests
     [InlineData("implementer")]
     [InlineData("reviewer round 3")]
     [InlineData("gate")]
+    [InlineData("waiting to merge")]
     [InlineData("merging")]
     public void Stage_line_shows_each_stage(string stage)
     {
