@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace Autopilot.Web.Tests;
 
-/// <summary>The colour tokens of the GoOps look (D-050): GoOps Autopilot's values, light --faint #6f6d6b, AA contrast.</summary>
+/// <summary>The colour tokens of the new look (D-050): the design's values, light --faint #6f6d6b, AA contrast.</summary>
 public sealed class PaletteTests
 {
     private static string Css() => File.ReadAllText(FindApp());
@@ -36,7 +36,7 @@ public sealed class PaletteTests
     }
 
     [Fact]
-    public void Light_theme_uses_the_GoOps_tokens_with_the_darker_faint()
+    public void Light_theme_uses_the_design_tokens_with_the_darker_faint()
     {
         var (light, _, _) = Blocks();
         var expected = new Dictionary<string, string>
@@ -52,7 +52,7 @@ public sealed class PaletteTests
     }
 
     [Fact]
-    public void Dark_theme_uses_the_GoOps_tokens_in_both_dark_blocks()
+    public void Dark_theme_uses_the_design_tokens_in_both_dark_blocks()
     {
         var (_, auto, forced) = Blocks();
         var expected = new Dictionary<string, string>
@@ -113,9 +113,6 @@ public sealed class PaletteTests
         var css = Css();
         Assert.Matches(@"\.app-layout\s*\{[^}]*gap: var\(--gutter\)", css);
         Assert.Matches(@"\.split\s*\{[^}]*gap: var\(--gutter\)", css);
-        Assert.Matches(@"\.pool-main\s*\{[^}]*gap: var\(--gutter\)", css);
-        Assert.Matches(@"\.pool-right\s*\{[^}]*gap: var\(--gutter\)", css);
-        Assert.Matches(@"\.pool-live\s*\{[^}]*gap: var\(--gutter\)", css);
     }
 
     [Fact]

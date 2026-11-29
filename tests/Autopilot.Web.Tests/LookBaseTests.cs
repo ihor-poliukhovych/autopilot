@@ -3,11 +3,11 @@ using System.Text.RegularExpressions;
 namespace Autopilot.Web.Tests;
 
 /// <summary>
-/// The GoOps look, part 1 (#570, D-050): the shared base every page builds on. GoOps colour tokens, the Sep middle-dot
+/// The new look, part 1 (#570, D-050): the shared base every page builds on. Design colour tokens, the Sep middle-dot
 /// face first in every proportional font stack, the four button kinds, filter chips with checkbox dropdowns, a sortable
 /// table header, status dots with pulse and flash, the site header and one centred 1440 px column.
 /// </summary>
-public sealed class GoOpsBaseTests
+public sealed class LookBaseTests
 {
     private static string Css() => WwwrootFiles.Read("app.css");
 
@@ -51,9 +51,23 @@ public sealed class GoOpsBaseTests
         foreach (Match m in Regex.Matches(css, @"font(-family)?:\s*([^;}]*)"))
         {
             var value = m.Groups[2].Value;
-            if (value.Contains("Overpass") && !value.Contains("Overpass Mono")) Assert.Contains("Sep, Overpass", value);
+            if (value.Contains(',') && value.Contains("Overpass") && !value.Contains("Overpass Mono")) Assert.Contains("Sep, Overpass", value);
             Assert.DoesNotContain("system-ui, -apple-system", value);
         }
+    }
+
+    [Fact]
+    public void Overpass_files_are_served_from_wwwroot_fonts_with_the_licence()
+    {
+        var css = Css();
+        var fonts = Path.Combine(Path.GetDirectoryName(WwwrootFiles.FullPath("app.css"))!, "fonts");
+        foreach (var (family, file, weights) in new[] { ("Overpass", "overpass-latin.woff2", "400 800"), ("Overpass Mono", "overpass-mono-latin.woff2", "400 600") })
+        {
+            Assert.Contains($"@font-face {{ font-family: \"{family}\"; src: local(\"{family}\"), url(\"fonts/{file}\") format(\"woff2\"); font-weight: {weights}; font-display: swap; }}", css);
+            var bytes = File.ReadAllBytes(Path.Combine(fonts, file));
+            Assert.Equal("wOF2", System.Text.Encoding.ASCII.GetString(bytes, 0, 4));
+        }
+        Assert.Contains("SIL Open Font License", File.ReadAllText(Path.Combine(fonts, "OFL.txt")));
     }
 
     [Fact]

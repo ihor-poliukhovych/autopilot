@@ -118,6 +118,9 @@ public static class InboxKinds
 /// </summary>
 public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question, PoolPause? Pause = null);
 
+/// <summary>One answer of the pool master today, for the Inbox's "Answered by the master" group (#573).</summary>
+public sealed record InboxAnsweredItem(long Id, string WorkItemId, string Title, string Kind, string Question, string Answer, string Reason, DateTimeOffset CreatedAt);
+
 /// <summary>What "Save and continue" did: the task with its answer, whether it is in the pool, and the triage job if one started.</summary>
 public sealed record AnswerContinueView(TaskDetailView Task, bool InPool, JobRecord? TriageJob, string? Note);
 
@@ -366,14 +369,38 @@ public sealed class TaskOperations(WebUiOptions options)
         var questionIds = questions.Select(q => q.Id).ToHashSet(StringComparer.Ordinal);
         // A parked task whose question was answered after it was parked waits for triage, not for a person.
         var answeredIds = items.Where(Answered).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+        // #523: a parked task that waits for another task or is held by the pool is not for a person.
         var parked = parkedEntries
             .Where(p => !questionIds.Contains(p.WorkItemId) && !answeredIds.Contains(p.WorkItemId))
+            .Where(p => PoolWaiting.Classify(p.WorkItemId, "parked", p, null, null, false).Group == PoolWaitGroup.You)
             .Select(p => new InboxItem(InboxKinds.Parked, p.WorkItemId, titles.GetValueOrDefault(p.WorkItemId, p.WorkItemId), p.ParkedAt, p.Reason, null));
         // A pause the pool set itself is one item for the whole pause; a pause a person set needs nobody.
         var pause = store.CurrentPause() is { } current && !PoolStateStore.IsPersonPause(current)
             ? new[] { new InboxItem(InboxKinds.Paused, InboxKinds.PausedId, "The pool is paused", current.CreatedAt, current.Reason, null, current) }
             : [];
         return [.. pause.Concat(questions.Concat(parked).OrderBy(i => i.CreatedAt))];
+    }
+
+    /// <summary>
+    /// What the pool master answered today (since local midnight), newest first, without the answers a person undid.
+    /// The Inbox shows them next to what waits for you, each with Undo.
+    /// </summary>
+    public async Task<IReadOnlyList<InboxAnsweredItem>> InboxAnsweredAsync(ProjectScope scope, CancellationToken ct)
+    {
+        var since = new DateTimeOffset(DateTime.Today);
+        var decisions = new PoolStateStore(scope.Workspace, scope.Project.Key).Decisions(200)
+            .Where(d => d.RevertedAt is null && d.CreatedAt >= since)
+            .ToList();
+        if (decisions.Count == 0)
+        {
+            return [];
+        }
+
+        var items = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        var titles = items.ToDictionary(i => i.Id, i => i.Title, StringComparer.Ordinal);
+        return [.. decisions
+            .OrderByDescending(d => d.CreatedAt).ThenByDescending(d => d.Id)
+            .Select(d => new InboxAnsweredItem(d.Id, d.WorkItemId, titles.GetValueOrDefault(d.WorkItemId, d.WorkItemId), d.Kind, d.Question, d.Answer, d.Reason, d.CreatedAt))];
     }
 
     private static NeedsHumanItem Needs(ProjectScope scope, WorkItemListEntry i)
@@ -574,6 +601,15 @@ public sealed record PoolStatusView(
 
     /// <summary>A warning about how the latest run was started (for example inside an app container); null when there is none.</summary>
     public string? Warning { get; init; }
+
+    /// <summary>Every task that waits (not running, not merged), with whom it waits for (#523), in queue order.</summary>
+    public IReadOnlyList<PoolWaitView> Waiting { get; init; } = [];
+
+    /// <summary>How many waiting tasks are in each group; only <c>You</c> needs a person.</summary>
+    public PoolWaitCounts WaitCounts { get; init; } = new(0, 0, 0, 0);
+
+    /// <summary>Percent done and the finish estimate (#525).</summary>
+    public PoolEstimate? Estimate { get; init; }
 }
 
 public sealed record PoolRunProgressView(int Done, int Total, int Parked);
@@ -582,6 +618,18 @@ public sealed record PoolTimelineEntryView(DateTimeOffset Time, string Event, st
 {
     /// <summary>The task the event is about, when it is about one.</summary>
     public string? TaskId { get; init; }
+}
+
+/// <summary>Whom one waiting task waits for. Group is "you", "otherTask", "slot" or "pool"; Code is a <see cref="PoolWaitCodes"/> value.</summary>
+public sealed record PoolWaitView(string Id, string Group, string Code, string? WaitsFor, string Text)
+{
+    public static PoolWaitView Of(PoolWaitReason r) => new(r.TaskId, r.Group switch
+    {
+        PoolWaitGroup.You => "you",
+        PoolWaitGroup.OtherTask => "otherTask",
+        PoolWaitGroup.Slot => "slot",
+        _ => "pool",
+    }, r.Code, r.WaitsFor, r.Text);
 }
 
 /// <summary>Readiness is one of: ready, needs an answer, not triaged, waits for &lt;id&gt;, parked.</summary>
@@ -862,6 +910,37 @@ public sealed class PoolOperations(WebUiOptions options)
         var slotList = state.Slots();
         var currentPause = state.CurrentPause();
         var personPause = PersonPauseStatus(currentPause, slotList);
+        var now = DateTimeOffset.UtcNow;
+
+        // #523: whom each task waits for. Merged and running tasks do not wait.
+        var merged = integration.Merges.Select(m => m.WorkItemId)
+            .Concat(integration.Branch is null ? events.MergedTaskIds() : [])
+            .Concat(runEvents.Where(e => e.Event == PoolRunEvent.TaskMerged && e.TaskId is not null).Select(e => e.TaskId!))
+            .ToHashSet(StringComparer.Ordinal);
+        var parkedById = parked.GroupBy(p => p.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
+        var slotById = slotList.GroupBy(s => s.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
+        var left = queue.Where(q => !merged.Contains(q.Id)).ToList();
+        var masterAnswers = pool.Unattended && pool.Master.Enabled;
+        var waiting = left
+            .Where(q => slotById.GetValueOrDefault(q.Id)?.State != "running" || parkedById.ContainsKey(q.Id))
+            .Select(q => PoolWaiting.Classify(q.Id, q.Readiness, parkedById.GetValueOrDefault(q.Id), slotById.GetValueOrDefault(q.Id), currentPause, masterAnswers))
+            .ToList();
+        var waitCounts = PoolWaiting.Count(waiting);
+
+        // #525: percent done (merged of planned, the bar's numbers) and the finish estimate from the merge rate of this run.
+        var start = runEvents.FirstOrDefault(e => e.Event == PoolRunEvent.Start)?.At;
+        var estimate = PoolEstimate.Compute(new PoolEstimateInput(
+            now,
+            start,
+            [.. runEvents.Where(e => e.Event == PoolRunEvent.TaskMerged).Select(e => e.At)],
+            merged.Count,
+            merged.Count + left.Count,
+            left.Count - waitCounts.You - waitCounts.Pool,
+            waitCounts.You,
+            waitCounts.Pool,
+            state.AgentRunsInLastDay(now),
+            pool.Budget.MaxAgentRuns,
+            state.AgentRunTimes(now.AddHours(-3))));
         return new PoolStatusView(
             SettingsView(scope, pool),
             [.. slotList.Select(s => new PoolSlotView(s.WorkItemId, titles.GetValueOrDefault(s.WorkItemId, s.WorkItemId), s.State, s.Detail, s.Since, s.Stage, s.Attempt, s.StageSince))],
@@ -882,6 +961,9 @@ public sealed class PoolOperations(WebUiOptions options)
             MergedTaskIds = integration.Branch is null ? events.MergedTaskIds() : [],
             Warning = RunWarning(runEvents),
             SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow),
+            Waiting = [.. waiting.Select(PoolWaitView.Of)],
+            WaitCounts = waitCounts,
+            Estimate = estimate,
         };
     }
 

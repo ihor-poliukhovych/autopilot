@@ -49,6 +49,15 @@ public sealed record DoctorOptions
 
     /// <summary>Tells whether the process runs under a redirected %LOCALAPPDATA% (an app container). Null checks the real process.</summary>
     public Func<bool>? AppContainerDetector { get; init; }
+
+    /// <summary>
+    /// Reads one git config value for a repository (repository root, key) and returns null when it is unset.
+    /// Null uses <see cref="DoctorCommand.ReadGitConfigAsync"/> (<c>git config --get</c>, read only).
+    /// </summary>
+    public Func<string, string, CancellationToken, Task<string?>>? GitConfigReader { get; init; }
+
+    /// <summary>Tells whether doctor runs on Windows. Null checks the real platform.</summary>
+    public Func<bool>? IsWindows { get; init; }
 }
 
 /// <summary><c>autopilot doctor [--skip-build] [--in-place]</c>: checks every part of the setup.</summary>
@@ -146,6 +155,9 @@ public static partial class DoctorCommand
         {
             await Report(new CheckResult(CheckStatus.Ok, "git repository", repoRoot)).ConfigureAwait(false);
         }
+
+        await Report(await LongPathsCheckAsync(isRepoRoot ? projectRoot : null, (options.IsWindows ?? OperatingSystem.IsWindows)(),
+            options.GitConfigReader ?? ReadGitConfigAsync, ct).ConfigureAwait(false)).ConfigureAwait(false);
 
         // Config.
         AutopilotConfig? config = null;
@@ -316,6 +328,53 @@ public static partial class DoctorCommand
     public static CheckResult AppContainerCheck(bool redirected) => redirected
         ? new CheckResult(CheckStatus.Warn, AppContainer.CheckName, AppContainer.WarningDetail, AppContainer.WarningFix)
         : new CheckResult(CheckStatus.Ok, AppContainer.CheckName, "not inside a packaged app; %LOCALAPPDATA% is not redirected");
+
+    /// <summary>Name of the doctor line about core.longpaths.</summary>
+    public const string LongPathsCheckName = "git longpaths";
+
+    /// <summary>The command that turns core.longpaths on for the project's repository.</summary>
+    public const string LongPathsFix = "git config --local core.longpaths true";
+
+    /// <summary>
+    /// On Windows, reports whether core.longpaths reads as true for the repository (WARN when it is false or unset).
+    /// On other platforms it is SKIP and the reader is never called. Only reads git config; never writes it.
+    /// </summary>
+    public static async Task<CheckResult> LongPathsCheckAsync(string? repoRoot, bool isWindows, Func<string, string, CancellationToken, Task<string?>> reader, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        if (!isWindows)
+        {
+            return new CheckResult(CheckStatus.Skip, LongPathsCheckName, "only needed on Windows");
+        }
+
+        if (repoRoot is null)
+        {
+            return new CheckResult(CheckStatus.Skip, LongPathsCheckName, "needs a git repository");
+        }
+
+        var value = (await reader(repoRoot, "core.longpaths", ct).ConfigureAwait(false))?.Trim();
+        if (IsGitTrue(value))
+        {
+            return new CheckResult(CheckStatus.Ok, LongPathsCheckName, "core.longpaths is true");
+        }
+
+        var state = string.IsNullOrEmpty(value) ? "is not set" : $"is \"{value}\"";
+        return new CheckResult(CheckStatus.Warn, LongPathsCheckName,
+            $"core.longpaths {state}; git commands in deep worktrees may fail with \"Filename too long\"", LongPathsFix);
+    }
+
+    /// <summary>Reads a git config value with <c>git config --get</c> in the repository; null when it is unset or git fails.</summary>
+    public static async Task<string?> ReadGitConfigAsync(string repoRoot, string key, CancellationToken ct)
+    {
+        var result = await GitClient.RunAsync(repoRoot, ["config", "--get", key], ct).ConfigureAwait(false);
+        return result.Succeeded ? result.StandardOutput.Trim() : null;
+    }
+
+    private static bool IsGitTrue(string? value) =>
+        value is not null && (value.Equals("true", StringComparison.OrdinalIgnoreCase)
+            || value.Equals("yes", StringComparison.OrdinalIgnoreCase)
+            || value.Equals("on", StringComparison.OrdinalIgnoreCase)
+            || value == "1");
 
     /// <summary>Shows the names a sample task would get from the configured or default templates.</summary>
     internal static CheckResult NamingCheck(AutopilotConfig config)

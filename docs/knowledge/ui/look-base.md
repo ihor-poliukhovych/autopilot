@@ -1,5 +1,5 @@
 ---
-title: The GoOps look, shared base (tokens, fonts, buttons, chips, header)
+title: The new look, shared base (tokens, fonts, buttons, chips, header)
 kind: feature
 tags: [ui, design, tokens, css, components, header]
 status: current
@@ -7,26 +7,27 @@ updated: 2026-11-29
 sources: [570, 344]
 roles: [implementer, reviewer]
 ---
-# The GoOps look: the shared base
+# The new look: the shared base
 
-Part 1 of the GoOps-look redesign (#570, D-050). Every page builds on this base; the page layouts are parts 2-5
+Part 1 of the UI redesign (#570, D-050). Every page builds on this base; the page layouts are parts 2-5
 (#571 Pipeline and its detail panel, #572 Tasks, #573 Inbox, #574 Pool). The design is the Claude Design canvas
 "Autopilot UI" (boards Pipeline, Detail, Tasks, Inbox, Pool and Components, each dark and light); the look copies
-GoOps Autopilot (http://localhost:5191). Use these classes and helpers; do not add a second copy on a page.
+the reference dashboard the owner likes. Use these classes and helpers; do not add a second copy on a page.
 
 ## Tokens and fonts (`app.css`, top)
 
-- Colours: GoOps Autopilot's tokens, `--page --surface --raised --log --line --line-soft --text --muted --faint
+- Colours: the design's tokens, `--page --surface --raised --log --line --line-soft --text --muted --faint
   --blue --blue-hover --link --green --amber --amber-text --red --violet --unlit --track --q-bg --sel`, light first,
   dark in the `prefers-color-scheme` block and `:root[data-theme="dark"]` (keep the two dark blocks equal). Values
-  and contrast: `docs/ui-tokens.md`. Light `--faint` is `#6f6d6b` (GoOps's `#8a8886` fails AA).
+  and contrast: `docs/ui-tokens.md`. Light `--faint` is `#6f6d6b` (the reference `#8a8886` fails AA).
 - Tints: `--blue-soft --green-soft --amber-soft --red-soft` are `color-mix` of the colour, so they follow the theme.
 - Blue text uses `--link`, a blue fill or border `--blue`. Text on a blue or violet fill is `var(--surface)`.
 - Fonts: `var(--sans)` = `Sep, Overpass, "Segoe UI", system-ui, sans-serif`, `var(--mono)` = `"Overpass Mono", ...`.
   `Sep` is a one-character face for U+00B7: Overpass draws the middle dot with zero width ("Implement ·Gate").
   Never write a proportional stack by hand; use `var(--sans)`. Body is 14px/1.5 with tabular numbers.
-- Overpass is used when installed; the files are not served by the app yet, so it falls back to Segoe UI.
-  The app's content policy (`default-src 'self'`) and `SecurityTests` forbid linking Google Fonts.
+- Overpass and Overpass Mono are served by the app from `wwwroot/fonts` (latin subset, one variable-weight woff2
+  per family, licence `fonts/OFL.txt`); an installed copy is used first. The content policy (`default-src 'self'`)
+  and `SecurityTests` forbid linking Google Fonts, so keep them local.
 - Old names are gone (`--bg --surface-2 --border --accent --ok --warn --bad --run --code-bg` and their `-soft`);
   a test fails if one comes back.
 
@@ -67,5 +68,5 @@ border on hover. Add `primary` (blue fill, `--blue-hover`), `outline` (pill for 
 
 ## Tests
 
-`GoOpsBaseTests` (components, header, fonts, buttons, column), `PaletteTests` (token values and contrast),
+`LookBaseTests` (components, header, fonts, buttons, column), `PaletteTests` (token values and contrast),
 `LiveIndicatorTests`, `NavigationLayoutTests` (column, phone header).
