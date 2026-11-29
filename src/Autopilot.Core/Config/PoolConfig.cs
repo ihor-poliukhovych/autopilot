@@ -53,6 +53,13 @@ public sealed record PoolConfig
     public PoolTriageConfig Triage { get; init; } = new();
 
     public const int MaxConcurrency = 4;
+
+    public const int DefaultSelfCheckMinutes = 20;
+
+    public const int MinSelfCheckMinutes = 5;
+
+    /// <summary>How often the pool checks itself while Autopilot mode is on, in minutes. Default 20, at least 5.</summary>
+    public int SelfCheckMinutes { get; init; } = DefaultSelfCheckMinutes;
 }
 
 /// <summary>The values of <c>pool.overlap</c>.</summary>
@@ -91,9 +98,11 @@ public sealed record PoolMasterConfig
     public int MaxDecisionsPerRun { get; init; } = 100;
 
     /// <summary>
-    /// Autopilot mode. When true the master may also answer questions in the always-ask categories, except the
-    /// ones in <see cref="StayHuman"/>. Every such answer is stored with the flag selfAnsweredForHuman. Off by default.
+    /// The old place of Autopilot mode. The mode is now one switch for the whole workspace
+    /// (<c>WorkspaceSettings.AutopilotMode</c>); this key counts only while that switch was never set, and the pool
+    /// moves it to the workspace and removes it from the file when it starts (D-038). Nothing writes it any more.
     /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool AnswerHumanQuestions { get; init; }
 
     /// <summary>Categories that stay with a person even when <see cref="AnswerHumanQuestions"/> is on.</summary>

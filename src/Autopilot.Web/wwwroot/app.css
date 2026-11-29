@@ -777,6 +777,28 @@ input.pool-switch:checked::after { left: 19px; background: var(--accent-text); }
 .pool-chips-plain { display: flex; gap: 6px; flex-wrap: wrap; }
 
 @media (prefers-reduced-motion: reduce) { input.pool-switch::after { transition: none; } }
+
+/* Autopilot mode: the switch in the site header, the state on the Pool page and the hold button of the confirmation. */
+.autopilot-banner[hidden] { display: none; }
+.autopilot-toggle { display: inline-flex; align-items: center; gap: .4rem; min-height: var(--h-control); padding: 0 .65rem; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--surface); color: var(--text-2); font-size: var(--fs-sm); }
+.autopilot-toggle .autopilot-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); }
+.autopilot-toggle[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.autopilot-toggle[aria-checked="true"] .autopilot-dot { background: var(--accent); }
+.autopilot-off { margin: 0; }
+.autopilot-banner { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; padding: .4rem .6rem; border: 1px solid var(--accent); border-radius: var(--radius-panel); background: var(--accent-soft); color: var(--text); }
+.autopilot-banner button { margin-left: auto; }
+.pool-selfcheck { margin: .15rem 0 .4rem; }
+.pool-selfcheck[data-verdict="warning"] { color: var(--warn); }
+.pool-selfcheck[data-verdict="problem"] { color: var(--bad); }
+.pool-selfcheck-problem { padding: .45rem .6rem; border: 1px solid var(--bad); border-radius: var(--radius-panel); background: var(--bad-soft); color: var(--text); }
+.pool-selfcheck-problem p { margin: 0; }
+.pool-selfcheck-problem p + p { margin-top: .2rem; }
+.autopilot-confirm ul { margin: .25rem 0 0; padding-left: 1.2rem; }
+.autopilot-hold { position: relative; overflow: hidden; isolation: isolate; }
+.autopilot-hold::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--accent-soft); transform: scaleX(0); transform-origin: left; }
+.autopilot-hold.holding { border-color: var(--accent); }
+.autopilot-hold.holding::before { transform: scaleX(1); transition: transform 2s linear; }
+@media (prefers-reduced-motion: reduce) { .autopilot-hold.holding::before { transition: none; opacity: .6; } }
 @media (max-width: 1180px) { .pool-main { grid-template-columns: minmax(0, 1fr); } }
 
 /* Integration branch block: compact merge rows, no inner scrollbar. */
