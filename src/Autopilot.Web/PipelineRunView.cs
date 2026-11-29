@@ -16,7 +16,7 @@ public sealed record PipelineCost(
 /// <summary>What the detail panel loads for the selected task: the log by stage, the cost and the live sub-steps.</summary>
 public sealed record PipelineRunSteps(IReadOnlyList<PipelineLogGroup> Log, PipelineCost Cost, IReadOnlyList<PipelineStage> Stages, bool Live);
 
-/// <summary>Builds the log by stage and the Cost block from the stored steps of a task's run (D-029, task 366).</summary>
+/// <summary>Builds the log by stage and the Cost block from the stored steps of a task's run (D-030, task 366).</summary>
 public static class PipelineRunView
 {
     public const string CostNote = "API-price equivalent from the agent CLI, not a bill (the project runs on a subscription).";

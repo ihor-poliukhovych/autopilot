@@ -4,7 +4,7 @@ using Autopilot.Core.Runs;
 namespace Autopilot.Web;
 
 /// <summary>
-/// The live sub-steps (chips) of the stepper, task 452 and D-031: built from the stored steps of the task (D-029) and
+/// The live sub-steps (chips) of the stepper, task 452 and D-032: built from the stored steps of the task (D-030) and
 /// the stage the running pool writes on the task's slot (<see cref="PoolStages"/>). The stages stay the task's
 /// lifecycle (Start to Done); only their chips depend on who ran the task.
 /// </summary>

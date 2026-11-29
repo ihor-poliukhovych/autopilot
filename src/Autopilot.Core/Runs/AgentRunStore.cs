@@ -55,7 +55,7 @@ public sealed record AgentRunTotals(int Runs, TokenUsage Usage, decimal CostUsd,
 /// <summary>
 /// Writes and reads the steps of task runs (table <c>agent_runs</c>, one row per step). The store creates the table
 /// itself instead of a numbered migration: the schema version stays the same, so an older binary that shares the
-/// workspace (a running pool) keeps opening it (D-029).
+/// workspace (a running pool) keeps opening it (D-030).
 /// </summary>
 public sealed class AgentRunStore(Workspace.Workspace workspace, string projectKey)
 {

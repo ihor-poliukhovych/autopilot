@@ -343,7 +343,7 @@ Consequences: no items are created in a tracker, a person is not asked to split,
 checked by the build and tests. Splitting into items stays for work that is really independent and can
 run in parallel slots.
 
-## D-029 Steps of a task's run are stored in a table its store creates, not in a numbered migration (accepted, 2026-11-29)
+## D-030 Steps of a task's run are stored in a table its store creates, not in a numbered migration (accepted, 2026-11-29)
 
 The Pipeline page needs the run log by stage and the cost of each agent run (tasks 451, 366, 452), and nothing
 stored them: `TokenUsage` lived only in memory and the cost the CLI reports (`total_cost_usd`) was not read. The
@@ -361,9 +361,9 @@ Consequences: a UI-only deploy stays safe while an older pool runs, and the olde
 later numbered migration may take over the same `CREATE TABLE IF NOT EXISTS` once every binary is updated. The
 amounts are API-price equivalents, not a bill.
 
-## D-030 The Pipeline panel loads the log and cost of the selected task only (accepted, 2026-11-29)
+## D-031 The Pipeline panel loads the log and cost of the selected task only (accepted, 2026-11-29)
 
-The run log by stage and the Cost block (task 366) come from the stored steps (D-029). The task list of the
+The run log by stage and the Cost block (task 366) come from the stored steps (D-030). The task list of the
 Pipeline page has one card per open task (more than a hundred), so building them into every card would read
 the steps of every task on each refresh.
 
@@ -377,14 +377,14 @@ keeps the short log of its last run.
 
 Consequences: the list stays as fast as before; the panel costs one small read per refresh.
 
-## D-031 Stepper sub-steps come from the stored steps and the pool slot, not from a pipeline definition (accepted, 2026-11-29)
+## D-032 Stepper sub-steps come from the stored steps and the pool slot, not from a pipeline definition (accepted, 2026-11-29)
 
 Every sub-step of the Pipeline stepper was a fixed name that never left pending. Task 452 waited for the
 pipeline definitions of task 458 to know which steps exist, so it stayed at the end of the queue.
 
 Decision: the stages stay the task's lifecycle (Start, Qualify, Implement, Merge, Verify dev, Verify prod,
 Done). Their chips are our own pipeline's steps: Qualify has Triage; Implement has Implementer N, Review N,
-Conflicts, Gate and Publish; Merge has Waiting to merge and Merge into pool branch. A stored step (D-029) gives
+Conflicts, Gate and Publish; Merge has Waiting to merge and Merge into pool branch. A stored step (D-030) gives
 a chip its state (done, problem, or current while it runs) and its time; a second attempt adds chips with
 "(attempt N)". When no stored step runs (an older pool stores none), the stage the pool writes on the task's
 slot (`PoolStages`) lights its chip and the steps before it count as done; "waiting to merge" always comes from
@@ -395,7 +395,7 @@ the slot. The chips not reached yet stay pending. For a task the pool ran, Verif
 Consequences: the stepper is live today, also with the running older pool. Chips for steps no executor of
 ours performs (attack, judge, wait for deployment) are gone.
 
-## D-032 A task's open question is answered in the Pipeline panel with the Inbox card (accepted, 2026-11-29)
+## D-033 A task's open question is answered in the Pipeline panel with the Inbox card (accepted, 2026-11-29)
 
 A person looking at a needs-human task on the Pipeline page had to go to the Inbox to answer it. Task 567.
 

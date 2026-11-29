@@ -9,7 +9,7 @@ roles: [implementer, reviewer]
 ---
 # Run log by stage and the cost of a task
 
-Every step of a task's run is stored in the workspace database, table `agent_runs` (D-029). The pipeline
+Every step of a task's run is stored in the workspace database, table `agent_runs` (D-030). The pipeline
 writes triage, implementer (round 1 and 2), conflicts (the run that resolves a merge with the moved base),
 reviewer (round 1 and 2), gate and publish. The pool adds the merge into the integration branch, the pool
 master adds its own runs (role `master`), and inside a pool run every row carries the pool run id and the
@@ -25,7 +25,7 @@ task's attempt.
 
 ## On the Pipeline page
 
-The detail panel loads `GET /api/projects/{key}/tasks/{id}/steps` for the selected task (D-030):
+The detail panel loads `GET /api/projects/{key}/tasks/{id}/steps` for the selected task (D-031):
 
 - **Log**: one collapsible block per stage (Qualify, Implement, Review, Gate, Merge) with its time range. A
   second attempt starts new blocks; the newest block is open, and so is a block with a failed line (marked red).
@@ -36,7 +36,7 @@ The detail panel loads `GET /api/projects/{key}/tasks/{id}/steps` for the select
 
 ## Live sub-steps in the stepper
 
-The steps read also returns `stages` and `live` (D-031). Chips per stage: Qualify: Triage; Implement:
+The steps read also returns `stages` and `live` (D-032). Chips per stage: Qualify: Triage; Implement:
 Implementer N, Review N, Conflicts, Gate, Publish; Merge: Waiting to merge, Merge into pool branch. A stored
 step sets done, problem or current (while it runs) and the time; "(attempt N)" marks a retry. Without stored
 steps the pool slot's stage (`PoolStages`) lights its chip and the earlier ones count as done. Verify dev and
@@ -45,5 +45,5 @@ refreshes every 4 seconds.
 
 ## Answering a question in the panel
 
-When the selected task waits for a person, the panel shows the Inbox question card above the stepper (D-032):
+When the selected task waits for a person, the panel shows the Inbox question card above the stepper (D-033):
 pick an option (it only selects), add a note, then Save. The card stays while the panel refreshes.
