@@ -43,7 +43,14 @@ public static class KnowledgeReader
             entry.Roles,
             entry.HasFrontMatter,
             markdown = entry.Body,
+            version = VersionOfEntry(scope, entry.Path),
         };
+    }
+
+    private static string? VersionOfEntry(ProjectScope scope, string path)
+    {
+        try { return KnowledgeWriter.VersionOf(Path.Combine(scope.Project.RepositoryFolder, path)); }
+        catch (IOException) { return null; }
     }
 
     private static object Node(KbNode n) => new

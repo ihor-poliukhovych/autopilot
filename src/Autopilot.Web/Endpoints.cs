@@ -115,6 +115,12 @@ internal static class Endpoints
         project.MapGet("/kb/tree", (string key, ProjectScopes p) => KnowledgeReader.Tree(p.Get(key)));
         project.MapGet("/kb/entry", (string key, string? path, ProjectScopes p) => KnowledgeReader.Entry(p.Get(key), path));
 
+        // ----- knowledge base: writes stay uncommitted in the working tree -----
+        project.MapPost("/kb/entry", (string key, KnowledgeBody b, ProjectScopes p) =>
+            Results.Created($"/api/projects/{key}/kb/entry?path={Uri.EscapeDataString(b.Path ?? string.Empty)}", KnowledgeWriter.Create(p.Get(key), b)));
+        project.MapPut("/kb/entry", (string key, KnowledgeBody b, ProjectScopes p) => KnowledgeWriter.Update(p.Get(key), b));
+        project.MapDelete("/kb/entry", (string key, string? path, string? version, ProjectScopes p) => KnowledgeWriter.Delete(p.Get(key), path, version));
+
         // ----- pool and the night run -----
         var pool = project.MapGroup("/pool");
         pool.MapGet("/", (string key, bool? fresh, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ListAsync(p.Get(key), ct, fresh ?? false));
