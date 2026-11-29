@@ -9,11 +9,19 @@ namespace Autopilot.Core.Evals;
 /// </summary>
 public static partial class UsageLimit
 {
-    private static readonly string[] Phrases = ["usage limit", "hit your limit", "limit will reset"];
+    /// <summary>The plain-English reason shown for a usage limit (pause, inbox, report).</summary>
+    public const string Reason = "The Claude subscription's usage limit is reached. Wait until it resets, then try again.";
 
-    /// <summary>True when <paramref name="message"/> says the subscription's usage limit is reached.</summary>
+    /// <summary>
+    /// True when <paramref name="message"/> says the subscription's usage limit is reached. Claude Code names the
+    /// limit in the middle ("You've hit your 5-hour limit", "hit your weekly limit"), so up to two words may stand
+    /// between "hit your" and "limit".
+    /// </summary>
     public static bool IsUsageLimit(string? message) =>
-        !string.IsNullOrWhiteSpace(message) && Phrases.Any(p => message.Contains(p, StringComparison.OrdinalIgnoreCase));
+        !string.IsNullOrWhiteSpace(message) && LimitPhrase().IsMatch(message);
+
+    [GeneratedRegex(@"usage limit|limit will reset|hit your\s+(?:[\w-]+\s+){0,2}limit", RegexOptions.IgnoreCase)]
+    private static partial Regex LimitPhrase();
 
     /// <summary>
     /// The reset time in the message as UTC, or null when there is none or it cannot be read. Local times
