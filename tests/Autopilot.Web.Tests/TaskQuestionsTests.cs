@@ -96,4 +96,37 @@ public sealed class TaskQuestionsTests
         if (r is not { } v) return;
         Assert.Equal(0, v.GetProperty("cards").GetInt32());
     }
+
+    [Fact]
+    public void When_the_last_question_is_answered_the_panel_shows_no_open_box_even_with_a_card_element()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const { questionsBlock } = await import('./pipeline.js');
+            const card = document.createElement('div');
+            const answered = questionsBlock([{ question: 'Which path?', answer: 'Option A' }], card);
+            const trackerOnly = questionsBlock([], card);
+            console.log(JSON.stringify({ answered: find(answered, e => has(e, 'pq')).map(e => [...e.set].join(' ')),
+              tracker: find(trackerOnly, e => has(e, 'pq')).map(e => [...e.set].join(' ')) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(["pq answered"], v.GetProperty("answered").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["pq open"], v.GetProperty("tracker").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
+    public void A_quiet_question_card_with_nothing_to_answer_draws_nothing()
+    {
+        var api = """
+            export const get = async () => [];
+            export const post = async () => ({}); export const put = async () => ({});
+            """;
+        var r = PipelineLiveStepsTests.RunNode("""
+            const needs = await import('./needs.js');
+            const view = document.createElement('div');
+            await needs.render({ view, key: 'k', only: '7', quiet: true, openOnly: true });
+            console.log(JSON.stringify({ text: text(view).trim() }));
+            """, api);
+        if (r is not { } v) return;
+        Assert.Equal("", v.GetProperty("text").GetString());
+    }
 }
