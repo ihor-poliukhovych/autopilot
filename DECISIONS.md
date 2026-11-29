@@ -811,22 +811,22 @@ passed does not block a run; the pool lifts it itself.
 
 Consequences: a person pause is lifted by one deliberate click on "Resume and run" (or "Resume now").
 
-## D-050 The GoOps look: GoOps tokens, Overpass and one shared base for every page (accepted, 2026-11-29)
+## D-050 The new look: design tokens, Overpass and one shared base for every page (accepted, 2026-11-29)
 
-The owner found the Autopilot UI much worse than GoOps Autopilot: warm paper colours, mixed button styles, filters on
+The owner found the Autopilot UI much worse than the reference design: warm paper colours, mixed button styles, filters on
 two lines, pages wider than the header. A Claude Design mockup was made and checked (#570 to #574).
 
-Decision: the UI takes GoOps Autopilot's colour tokens under GoOps names (`--page`, `--raised`, `--line`, `--blue`,
+Decision: the UI takes the design's colour tokens under short names (`--page`, `--raised`, `--line`, `--blue`,
 `--link`, `--green`, `--amber-text`, `--red`, `--violet`, ...), with one change: light `--faint` is `#6f6d6b` because
-GoOps's `#8a8886` fails AA. The old token names are removed, not aliased. Fonts are Overpass and Overpass Mono, with a
+the reference `#8a8886` fails AA. The old token names are removed, not aliased. Fonts are Overpass and Overpass Mono, with a
 one-character `Sep` face first in every proportional stack because Overpass draws the middle dot with zero width.
 Buttons are four kinds (secondary by default, primary, outline pill, link-like); `ghost` is gone. Filter chips, the
 sortable header and status dots are shared helpers in `js/ui.js`; the live indicator stays in `dom.js` (D-047) and
-takes the GoOps style. The header, the tabs and every page share one centred 1440px column (16px side padding at
-phone width). Pages adopt the helpers in parts 2-5; `docs/knowledge/ui/goops-base.md` lists them.
+takes the new style. The header, the tabs and every page share one centred 1440px column (16px side padding at
+phone width). Pages adopt the helpers in parts 2-5; `docs/knowledge/ui/look-base.md` lists them.
 
-Consequences: Overpass is only used where it is installed until the font files are served by the app (the content
-policy forbids Google Fonts), so most machines show Segoe UI for now. Dark `--red` (GoOps's value) is 4.25:1 on
+Consequences: the app serves Overpass and Overpass Mono itself (`wwwroot/fonts`, latin subset, variable weight, OFL),
+because the content policy forbids Google Fonts. Dark `--red` (the reference value) is 4.25:1 on
 `--surface`; red text stays bold or next to an icon.
 
 ## D-051 "I merged it" / "I rejected it" only for single-task drafts (accepted, 2026-11-29)
@@ -841,3 +841,22 @@ the final PR", without the buttons. A single-task draft keeps both buttons; they
 that moves the draft past Merge and feeds "Person agrees with gate".
 
 Consequences: the Runs page's run view still has the buttons for every run.
+
+## D-052 The Inbox: two groups, one open question, the master's answers of today (accepted, 2026-11-29)
+
+The Inbox was a list of cards with a detail pane, unlike the reference design (#573, part 4 of D-050). It is the first
+page a person opens.
+
+Decision: the Inbox has two panels. "Waits for you" lists, oldest first, a pause the pool set itself (with "Sign in
+again" when the account is the problem, and "Resume now"), parked tasks with their reason and "Retry" (unpark), and
+the questions. Only one question is open: the oldest, or the one a person opened with "Answer". It is drawn on
+`--q-bg` with numbered options and the Recommended chip; a click on an option only selects it, "Save answer" saves it
+with "answer-and-continue" (the answer goes to the task as a comment, the task goes in the pool, triage runs again).
+"Answered by the master" lists what the pool master answered today, newest first, each with Undo; it reads the new
+`GET /inbox/answered`. The page reads itself every 10 s with the shared live indicator. What leaves the Inbox does not
+change: an answered question, a question of a task that waits for an open task, and a parked task whose question was
+answered (`InboxApiTests`).
+
+Consequences: the Inbox draws its own question card (`inbox.js`); the Pipeline panel keeps `needs.js`. Both store the
+same answer text ("Option A: ..."), though the Inbox shows the options as 1, 2, 3.
+

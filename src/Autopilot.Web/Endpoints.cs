@@ -131,6 +131,7 @@ internal static class Endpoints
         project.MapGet("/needs-human", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.NeedsHumanAsync(p.Get(key), ct));
 
         project.MapGet("/inbox", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAsync(p.Get(key), ct));
+        project.MapGet("/inbox/answered", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAnsweredAsync(p.Get(key), ct));
 
         // ----- knowledge base proposals -----
         var kb = project.MapGroup("/kb/proposals");

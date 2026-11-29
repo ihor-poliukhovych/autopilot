@@ -1,106 +1,259 @@
 import { get, post } from './api.js';
-import { h, clear, toast, badge, emptyState, ago, keepStickyFit } from './dom.js';
-import * as needs from './needs.js';
+import { h, clear, put, toast, ask, emptyState, liveIndicator, clock } from './dom.js';
+import { answerText, readDraft, writeDraft, triageAndWait } from './needs.js';
 import { signInButton } from './claudeaccount.js';
+import { pipelineTaskHref } from './pipelinelink.js';
+
+// The Inbox (#573, GoOps look): "Waits for you" (a pool pause, parked tasks and questions, oldest first) next to
+// "Answered by the master" (today's answers of the pool master, each with Undo). The oldest question is open and
+// highlighted; "Answer" opens another one. Picking an option only selects it; Save answer saves it.
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
+const letter = index => String.fromCharCode(65 + index);
 
 /** Keeps the count badge on the Inbox tab equal to the list; no badge when nothing waits. */
 function setBadge(key, count) {
-  const link = document.querySelector(`#tabs a[href="#/p/${encodeURIComponent(key)}/inbox"]`);
+  const link = globalThis.document?.querySelector?.(`#tabs a[href="#/p/${encodeURIComponent(key)}/inbox"]`);
   if (!link) return;
   link.querySelector('.count')?.remove();
   if (count > 0) link.append(h('span', { class: 'count' }, String(count)));
 }
 
-// Everything that waits for a person, oldest first: needs-human questions and parked tasks.
+/** "4h 12m", "12m", "2d 3h": how long an item has waited. */
+export function waited(iso, now = Date.now()) {
+  if (!iso) return '';
+  const minutes = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ${minutes % 60}m`;
+  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
+}
+
+const firstLine = text => String(text || '').split(/\r?\n/).find(l => l.trim()) || '';
+
 export async function render({ view, key }) {
-  let items = await get(`${base(key)}/inbox`);
-  let selected = null;
-  let stopNeeds = null;
-  const list = h('div', { class: 'stack', 'data-part': 'inbox-list' });
-  const detail = h('div', { class: 'stack', 'data-part': 'inbox-detail' });
-  const same = (a, b) => a && b && a.kind === b.kind && a.id === b.id;
+  let items = [];
+  let answered = [];
+  let openId = null;          // the question that is expanded; the oldest one unless a person opened another
+  let stopped = false;
+  let showAllAnswered = false;
+  const chosen = new Map();   // question id -> picked option index
+  const noteShown = new Set();
+  const notes = new Map();    // question id -> its textarea, kept so typed text and focus survive a refresh
+  const working = new Set();
+  const rows = new Map();     // row key -> { sig, el, age }
 
-  async function reload() {
-    items = await get(`${base(key)}/inbox`);
-    if (selected && !items.some(i => same(i, selected))) selected = null;
-    if (!selected && items.length) selected = items[0];
-    paintList();
-    paintDetail();
+  const stats = h('div', { class: 'inbox-stats', role: 'group', 'aria-label': 'Counts' });
+  const waitsCount = h('span', { class: 'n' });
+  const waitsList = h('ul', { class: 'w-list' });
+  const waitsBody = h('div', {}, waitsList);
+  let listShown = true;
+  let shown = [];             // the rows the list shows now, in order
+  const answeredCount = h('span', { class: 'n' });
+  const answeredBody = h('div', { class: 'dec-list' });
+  const live = liveIndicator({ every: 10, onRefresh: async () => {
+    try { await load(); live.beat(true); } catch (e) { live.beat(false); throw e; }
+  } });
+
+  const questions = () => items.filter(i => i.kind === 'question');
+
+  async function load() {
+    const [nextItems, nextAnswered] = await Promise.all([get(`${base(key)}/inbox`), get(`${base(key)}/inbox/answered`).catch(() => answered)]);
+    if (stopped) return;
+    items = nextItems || [];
+    answered = nextAnswered || [];
+    if (!questions().some(q => q.id === openId)) openId = questions()[0]?.id ?? null;
+    paint();
   }
 
-  function paintList() {
+  function paintStats() {
+    const stat = (label, value, hot) => h('span', { class: hot ? 'hot' : null }, label, h('b', {}, String(value)));
+    clear(stats).append(
+      stat('Waits for you', items.length, items.length > 0),
+      stat('Parked', items.filter(i => i.kind === 'parked' || (i.kind === 'question' && i.parkReason)).length),
+      stat('Open questions', questions().length),
+      stat('Answered by the master today', answered.length));
+  }
+
+  function paint() {
     setBadge(key, items.length);
-    clear(list);
+    paintStats();
+    waitsCount.textContent = String(items.length);
+    paintWaits();
+    paintAnswered();
+  }
+
+  function paintWaits() {
     if (!items.length) {
-      list.append(emptyState('Questions for you and tasks the pool parked show up here.', null, 'Nothing waits for you'));
+      rows.clear(); shown = []; listShown = false;
+      clear(waitsBody).append(emptyState('Questions for you and tasks the pool parked show up here.', null, 'Nothing waits for you'));
       return;
     }
-    for (const item of items) {
-      list.append(h('button', {
-        type: 'button', class: 'card inbox-card' + (same(item, selected) ? ' selected' : ''), 'data-kind': item.kind, 'data-id': item.id,
-        'aria-current': same(item, selected) ? 'true' : null,
-        onclick: () => { selected = item; paintList(); paintDetail(); },
-      },
-      h('div', { class: 'inbox-head' },
-        item.kind === 'paused' ? null : h('span', { class: 'inbox-id' }, `#${item.id}`),
-        item.kind === 'paused' ? badge('paused', 'bad') : item.kind === 'parked' ? badge('parked', 'warn') : badge('question', 'info'),
-        item.kind === 'question' && item.parkReason ? badge('parked', 'warn') : null,
-        h('span', { class: 'inbox-age muted small' }, ago(item.createdAt))),
-      h('div', { class: 'inbox-title' }, item.title),
-      h('p', { class: 'inbox-summary muted small' }, item.kind === 'question' ? (item.question?.question || '') : (item.parkReason || '')),
-      item.kind === 'question' && item.parkReason ? h('p', { class: 'inbox-summary muted small' }, `Parked: ${item.parkReason}`) : null));
+    if (!listShown) { clear(waitsBody).append(waitsList); listShown = true; }
+    const now = Date.now();
+    const next = items.map(item => {
+      const rowKey = `${item.kind}:${item.id}`;
+      const open = item.kind === 'question' && item.id === openId;
+      const sig = JSON.stringify([item, open, chosen.get(item.id) ?? null, noteShown.has(item.id), working.has(item.id)]);
+      let row = rows.get(rowKey);
+      if (!row || row.sig !== sig) {
+        row = makeRow(item, open);
+        row.sig = sig;
+        rows.set(rowKey, row);
+      }
+      row.age.textContent = waited(item.createdAt, now);
+      return row.el;
+    });
+    for (const k of [...rows.keys()]) if (!items.some(i => `${i.kind}:${i.id}` === k)) rows.delete(k);
+    // Only re-order the list when it really changed: moving a row would take the focus out of its note.
+    if (shown.length !== next.length || next.some((el, i) => shown[i] !== el)) { waitsList.replaceChildren(...next); shown = next; }
+  }
+
+  function makeRow(item, open) {
+    const age = h('span', { class: 'age ' + (item.kind === 'question' ? 'amber' : 'red'), title: item.createdAt ? new Date(item.createdAt).toLocaleString() : null });
+    const ring = h('span', { class: 'ring' + (item.kind === 'question' ? ' q' : ''), 'aria-hidden': 'true' });
+    const idLink = item.kind === 'paused' ? null : h('a', { class: 'w-id', href: pipelineTaskHref(key, item.id) }, `#${item.id}`);
+    const title = h('span', { class: 'w-title', title: item.title }, item.title);
+    const li = h('li', { class: 'w-row' + (open ? ' open' : ''), 'data-kind': item.kind, 'data-id': item.id });
+
+    if (item.kind === 'paused') {
+      const pause = item.pause || {};
+      put(li, 
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Paused'), title,
+          h('span', { class: 'w-end' }, age, h('a', { class: 'lnk', href: `#/p/${encodeURIComponent(key)}/pool` }, 'Open pool'))),
+        h('div', { class: 'w-why' }, item.parkReason || ''),
+        pause.retryAt ? h('div', { class: 'w-why' }, `It starts again by itself after ${new Date(pause.retryAt).toLocaleString()}. The tasks stay in the queue.`) : null,
+        h('div', { class: 'w-acts' },
+          pause.accountProblem ? signInButton('primary sm', 'Sign in again') : null,
+          h('button', { type: 'button', class: 'outline sm', onclick: async () => {
+            try { await post(`${base(key)}/pool/resume`); toast('The pool goes on.'); await load(); } catch (e) { toast(e.message, true); }
+          } }, 'Resume now')));
+      return { el: li, age };
+    }
+
+    if (item.kind === 'parked') {
+      put(li, 
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Parked'), idLink, title,
+          h('span', { class: 'w-end' }, age,
+            h('a', { class: 'lnk', href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'),
+            h('button', { type: 'button', class: 'outline sm', title: 'Unpark: put the task back in the pool', onclick: async () => {
+              try { await post(`${base(key)}/pool/parked/${encodeURIComponent(item.id)}/unpark`); toast(`#${item.id} is back in the pool.`); await load(); } catch (e) { toast(e.message, true); }
+            } }, 'Retry'))),
+        h('div', { class: 'w-why', title: item.parkReason || '' }, item.parkReason || ''));
+      return { el: li, age };
+    }
+
+    // A question.
+    const q = item.question || {};
+    const parkedChip = item.parkReason ? h('span', { class: 'kind act', title: item.parkReason }, 'Parked') : null;
+    if (!open) {
+      put(li, 
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, idLink, title,
+          h('span', { class: 'w-end' }, age,
+            h('button', { type: 'button', class: 'outline sm', onclick: () => { openId = item.id; paint(); } }, 'Answer'))),
+        h('div', { class: 'w-why', title: q.question || '' }, firstLine(q.question) || item.parkReason || ''));
+      return { el: li, age };
+    }
+
+    put(li, 
+      h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, idLink, title,
+        h('span', { class: 'w-end' }, age, h('a', { class: 'lnk', href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
+      h('p', { class: 'qt' }, q.question || ''),
+      item.parkReason ? h('p', { class: 'w-why wrap' }, `Parked: ${item.parkReason}`) : null,
+      q.canAnswer === false
+        ? h('p', { class: 'qfoot' }, 'This task lives in the tracker. Answer in a comment there.')
+        : answerForm(item, q));
+    return { el: li, age };
+  }
+
+  function noteFor(id) {
+    let note = notes.get(id);
+    if (!note) {
+      note = h('textarea', { rows: 3, class: 'q-note', placeholder: 'Or write your own answer, or add a note to the option you pick', 'aria-label': 'Your answer or note', oninput: () => writeDraft(key, id, note.value) });
+      note.value = readDraft(key, id);
+      if (note.value) noteShown.add(id);
+      notes.set(id, note);
+    }
+    return note;
+  }
+
+  function answerForm(item, q) {
+    const id = item.id;
+    const busy = working.has(id);
+    const note = noteFor(id);
+    const options = q.options || [];
+    const picked = chosen.get(id) ?? null;
+    return [
+      options.length ? h('div', { class: 'opts', role: 'group', 'aria-label': 'Answers' }, options.map((text, index) =>
+        h('button', { type: 'button', class: 'opt', disabled: busy, 'aria-pressed': picked === index ? 'true' : 'false', 'data-option': letter(index),
+          onclick: () => { if (picked === index) chosen.delete(id); else chosen.set(id, index); paint(); } },
+          h('span', { class: 'qn', 'aria-hidden': 'true' }, String(index + 1)),
+          h('span', { class: 'opt-text' }, text),
+          index === q.recommended ? h('span', { class: 'rec' }, 'Recommended') : h('span', {})))) : null,
+      noteShown.has(id) ? note : null,
+      h('div', { class: 'qfoot' },
+        noteShown.has(id) ? null : h('button', { type: 'button', class: 'link', onclick: () => { noteShown.add(id); paint(); note.focus(); } }, options.length ? 'Add a note' : 'Write an answer'),
+        h('span', {}, 'The answer goes to the task as a comment, then triage runs again.'),
+        h('button', { type: 'button', class: 'primary sp', disabled: busy, onclick: () => save(item, q) }, busy ? 'Saving…' : 'Save answer')),
+    ];
+  }
+
+  async function save(item, q) {
+    const id = item.id;
+    if (working.has(id)) return;
+    const index = chosen.get(id) ?? null;
+    const note = noteFor(id);
+    const text = answerText(index, index === null ? '' : (q.options || [])[index], note.value);
+    if (!text) { toast('Pick an option or write an answer first.', true); return; }
+    working.add(id); paint();
+    try {
+      const result = await post(`${base(key)}/tasks/${encodeURIComponent(id)}/answer-and-continue`, { text });
+      writeDraft(key, id, ''); note.value = ''; chosen.delete(id); noteShown.delete(id); notes.delete(id);
+      toast(`Answer saved. #${id} is in the pool and triage runs again.`);
+      if (result && result.note) {
+        toast(result.note, true);
+        // Another triage was running: triage this one as soon as that ends.
+        triageAndWait(key, id, () => stopped, () => {}).then(() => load()).catch(e => toast(e.message, true));
+      }
+    } catch (e) { toast(e.message, true); }
+    working.delete(id);
+    await load().catch(() => paint());
+  }
+
+  function paintAnswered() {
+    answeredCount.textContent = String(answered.length);
+    if (!answered.length) {
+      clear(answeredBody).append(h('p', { class: 'dec-empty' }, 'Nothing answered by the master today.'));
+      return;
+    }
+    // Many answers on a busy day: the newest 20 first, the rest behind "Show all".
+    const visible = showAllAnswered ? answered : answered.slice(0, 20);
+    clear(answeredBody).append(...visible.map(d => h('div', { class: 'dec', 'data-id': String(d.id) },
+      h('span', { class: 't' }, clock(new Date(d.createdAt)).slice(0, 5)),
+      h('a', { class: 'w-id', href: pipelineTaskHref(key, d.workItemId), title: d.title }, `#${d.workItemId}`),
+      h('span', { class: 'w', title: d.question }, firstLine(d.question)),
+      h('span', { class: 'a', title: d.reason || '' }, d.answer),
+      h('button', { type: 'button', class: 'link undo', onclick: async () => {
+        const ok = await ask({ title: 'Undo this answer?', confirm: 'Undo', body: h('p', {}, `The master's answer leaves task #${d.workItemId}, which goes back in the pool. A question meant for you opens here again.`) });
+        if (!ok) return;
+        try { await post(`${base(key)}/pool/decisions/${d.id}/revert`); toast('Undone.'); await load(); } catch (e) { toast(e.message, true); }
+      } }, 'Undo'))));
+    if (visible.length < answered.length) {
+      answeredBody.append(h('div', { class: 'dec-more' }, h('button', { type: 'button', class: 'link', onclick: () => { showAllAnswered = true; paintAnswered(); } }, `Show all ${answered.length}`)));
     }
   }
 
-  async function paintDetail() {
-    requestAnimationFrame(() => keepStickyFit(detail));
-    if (stopNeeds) { stopNeeds(); stopNeeds = null; }
-    clear(detail);
-    if (!selected) return;
-    if (selected.kind === 'paused') {
-      // One item for the whole pause: the tasks stay queued and start again after it.
-      const pause = selected.pause || {};
-      detail.append(h('section', { class: 'card stack', 'data-part': 'inbox-paused' },
-        h('div', { class: 'row between' }, h('h2', {}, selected.title), badge('paused', 'bad')),
-        h('p', { class: 'prewrap' }, selected.parkReason),
-        pause.retryAt ? h('p', {}, `It starts again by itself after ${new Date(pause.retryAt).toLocaleString()}. The tasks stay in the queue.`) : null,
-        h('div', { class: 'row' },
-          h('button', { type: 'button', class: 'primary', onclick: async () => {
-            try { await post(`${base(key)}/pool/resume`); await reload(); } catch (e) { toast(e.message, true); }
-          } }, 'Resume now'),
-          pause.accountProblem ? signInButton() : null,
-          h('a', { class: 'btn', href: `#/p/${encodeURIComponent(key)}/pool` }, 'Open pool'))));
-      return;
-    }
-    if (selected.kind === 'parked') {
-      const item = selected;
-      detail.append(h('section', { class: 'card stack' },
-        h('div', { class: 'row between' }, h('h2', {}, `#${item.id} ${item.title}`), badge('parked', 'warn')),
-        h('p', { class: 'prewrap' }, item.parkReason),
-        h('div', { class: 'row' },
-          h('button', { type: 'button', class: 'primary', onclick: async () => {
-            try { await post(`${base(key)}/pool/parked/${encodeURIComponent(item.id)}/unpark`); await reload(); } catch (e) { toast(e.message, true); }
-          } }, 'Unpark'),
-          h('a', { class: 'btn', href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(item.id)}` }, 'Open task'))));
-      return;
-    }
-    // A question: the needs-a-person card with its option buttons, free-text field and Save and continue.
-    if (selected.parkReason) {
-      detail.append(h('section', { class: 'card stack', 'data-part': 'inbox-parked-note' },
-        h('div', { class: 'row between' }, h('strong', {}, 'This task is also parked'), badge('parked', 'warn')),
-        h('p', { class: 'prewrap' }, selected.parkReason)));
-    }
-    const holder = h('div');
-    detail.append(holder);
-    const id = selected.id;
-    stopNeeds = await needs.render({ view: holder, key, only: id, onChange: current => { if (!current.length) reload().catch(() => {}); } });
-  }
-
-  if (items.length) selected = items[0];
-  paintList();
-  view.append(h('div', { class: 'app-layout', 'data-page': 'inbox' }, h('div', { class: 'app-left' }, list), h('div', { class: 'app-right open' }, detail)));
-  paintDetail();
-  return () => { if (stopNeeds) stopNeeds(); };
+  await load();
+  live.beat(true);
+  live.start();
+  view.append(h('div', { class: 'inbox', 'data-page': 'inbox' },
+    h('div', { class: 'inbox-bar' }, stats, live),
+    h('div', { class: 'inbox-cols' },
+      h('section', { class: 'panel', 'data-part': 'waits', 'aria-label': 'Waits for you' },
+        h('div', { class: 'w-head' }, h('h3', {}, 'Waits for you'), waitsCount, h('span', { class: 'sub' }, 'oldest first')),
+        waitsBody),
+      h('section', { class: 'panel', 'data-part': 'answered', 'aria-label': 'Answered by the master' },
+        h('div', { class: 'w-head' }, h('h3', {}, 'Answered by the master'), answeredCount, h('span', { class: 'sub' }, 'today, newest first')),
+        answeredBody))));
+  return () => { stopped = true; live.stop(); };
 }

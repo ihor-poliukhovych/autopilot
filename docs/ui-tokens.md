@@ -4,8 +4,8 @@ Source of truth: the token blocks at the top of `src/Autopilot.Web/wwwroot/app.c
 (`:root` for light, `@media (prefers-color-scheme: dark)` and `:root[data-theme="dark"]` for dark).
 `tests/Autopilot.Web.Tests/PaletteTests.cs` checks the values, the contrast and that every `var(--x)` resolves.
 
-The look is the GoOps Autopilot look (D-050): its colour tokens, Overpass and Overpass Mono, tight spacing.
-The shared classes built on these tokens are listed in `docs/knowledge/ui/goops-base.md`.
+The look follows the redesign (D-050): its colour tokens, Overpass and Overpass Mono, tight spacing.
+The shared classes built on these tokens are listed in `docs/knowledge/ui/look-base.md`.
 
 ## Colour
 
@@ -31,7 +31,7 @@ The shared classes built on these tokens are listed in `docs/knowledge/ui/goops-
 | `--blue-soft`, `--green-soft`, `--amber-soft`, `--red-soft` | mixed | mixed | badge and banner tints (`color-mix` of the colour) |
 | `--shadow` / `--pop` | | | card hairline shadow / dropdown and dialog shadow |
 
-All values are GoOps Autopilot's, except light `--faint`: GoOps has `#8a8886` (3.5:1 on white, fails AA), we use
+All values are the design's reference values, except light `--faint`: the reference has `#8a8886` (3.5:1 on white, fails AA), we use
 `#6f6d6b`. `--blue-hover`, `--q-bg` and `--sel` are added by the design.
 
 Fonts: `--sans` is `Sep, Overpass, "Segoe UI", system-ui, sans-serif`; `--mono` is `"Overpass Mono", Consolas, ...`.
@@ -100,6 +100,6 @@ A test pins the exact query string.
 | `--red` | 4.57 / 4.25 / 3.82 | 5.14 / 5.40 / 4.83 |
 
 Fills: `--surface` on `--blue` 5.67 dark, 4.53 light; on `--violet` 6.71 / 4.62; on `--red` 4.25 / 5.40.
-Light `--blue` as text is 4.31:1 on `--page`, so blue text uses `--link`. Dark `--red` is GoOps's value and stays
+Light `--blue` as text is 4.31:1 on `--page`, so blue text uses `--link`. Dark `--red` is the reference value and stays
 under 4.5:1 on `--surface`; red text is used bold or next to an icon, and the Inbox count is 11px 800.
 `PaletteTests` checks the text rows above (except `--red`) and the two fills.
