@@ -1,5 +1,6 @@
 import { get, post, put } from './api.js';
 import { h, clear, toast, badge, ago, field, emptyState, busy, ask } from './dom.js';
+import { pipelineHref } from './pipelinelink.js';
 import { renderTree, expandedStore, findNode } from './tree.js';
 
 const TRACKER_NOTE = /live in its tracker/i;
@@ -330,7 +331,7 @@ function toolbar(ctx, data, query, load, search, add) {
   const go = () => load().catch(e => toast(e.message, true));
   const hasTasks = data.counts.all > 0;
   const run = data.status.busy
-    ? h('a', { class: 'chip run tb-run', href: `#/p/${encodeURIComponent(ctx.key)}/runs`, title: `A run is active (${data.status.owner}). Follow it on the Runs page.` },
+    ? h('a', { class: 'chip run tb-run', href: pipelineHref(ctx.key, true), title: `A run is active (${data.status.owner}). Follow it on the Pipeline page.` },
       h('span', { class: 'dot' }), 'Run active')
     : null;
   return h('div', { class: 'tasks-head', 'data-part': 'tasks-head' },

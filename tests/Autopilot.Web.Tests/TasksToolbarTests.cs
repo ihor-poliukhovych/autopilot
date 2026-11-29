@@ -71,11 +71,11 @@ public sealed class TasksToolbarTests
     }
 
     [Fact]
-    public void Run_chip_links_to_the_runs_page_only_when_a_run_is_active()
+    public void Run_chip_links_to_the_running_pipeline_only_when_a_run_is_active()
     {
         var js = Wwwroot("js/tasks.js");
         Assert.Contains("data.status.busy", js);
-        Assert.Matches(@"class: 'chip run tb-run', href: `#/p/\$\{encodeURIComponent\(ctx\.key\)\}/runs`", js);
+        Assert.Contains("class: 'chip run tb-run', href: pipelineHref(ctx.key, true)", js);
     }
 
     [Fact]
