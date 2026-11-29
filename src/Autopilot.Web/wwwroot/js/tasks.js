@@ -283,10 +283,19 @@ async function renderList(ctx, sel, select) {
     return data;
   }
 
+  // The 5 s poll runs only while a run or a triage job is active, and ends when none is.
+  let stopped = false;
+  const syncPoll = data => {
+    const active = !stopped && !!data && (data.status.busy || Object.values(data.triageJobs).some(j => j.isActive));
+    if (active && !timer) timer = setInterval(() => load().catch(() => {}), 5000);
+    else if (!active && timer) { clearInterval(timer); timer = null; }
+  };
+  const loadAndSync = load;
+  load = async () => { const data = await loadAndSync(); syncPoll(data); return data; };
+
   sel.reloadList = () => load().catch(() => {});
   const data = await load();
-  if (data.status.busy || Object.values(data.triageJobs).some(j => j.isActive)) timer = setInterval(() => load().catch(() => {}), 5000);
-  return () => { if (timer) clearInterval(timer); clearTimeout(debounce); };
+  return () => { stopped = true; if (timer) clearInterval(timer); timer = null; clearTimeout(debounce); };
 }
 
 async function start(button, { key }, item, reload) {
@@ -512,7 +521,10 @@ async function renderDetail(ctx, id, changed) {
         } }, 'Add comment'))),
       h('section', { class: 'card' }, h('h2', {}, 'History'),
         detail.history.length ? h('ul', { class: 'stack', style: 'padding-left:1.1rem;margin:0' }, detail.history.map(e => h('li', {}, `${e.summary} `, h('span', { class: 'muted small' }, ago(e.createdAt)), e.detail ? h('div', { class: 'muted small prewrap' }, e.detail) : null))) : h('p', { class: 'muted' }, 'Nothing yet.')));
-    if (changed) changed();
+    // Only a change made here (save, close, comment, triage) refreshes the list; the first paint must not.
+    if (changed && !first) changed();
   }
+  let first = true;
   await load();
+  first = false;
 }
