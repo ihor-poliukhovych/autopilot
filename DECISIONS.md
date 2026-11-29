@@ -860,3 +860,23 @@ answered (`InboxApiTests`).
 Consequences: the Inbox draws its own question card (`inbox.js`); the Pipeline panel keeps `needs.js`. Both store the
 same answer text ("Option A: ..."), though the Inbox shows the options as 1, 2, 3.
 
+
+## D-053 The Tasks page: shared filter chips over the loaded list, list 1 : panel 2 (accepted, 2026-11-29)
+
+The Tasks page had its own head (count buttons, Refresh, a search that asked the server for a paged flat list) and,
+with a task open, a fixed 520 px list beside the panel (D-048). The Task tab was a stack of cards with an always-open
+edit form. Part 3 of D-050 (#572) brings it to the reference design.
+
+Decision: the head spans the page above the list and the panel: the counts (still the triage filter, plus "In the
+pool"), the live indicator in place of Refresh (it reads every 5 s only while a run or a triage job is active), Group
+and "+ New task". Under it one row of the shared filter chips (State, Triage, Step, Label, Parent), "Flat list", Clear
+and the search. The page reads every open task and the tree once; the chips, the search and the sort (the shared
+header) work on that copy and send no request, and a filtered tree keeps the groups that hold a match. The page opens
+on State = Open; Clear goes back to that. With a task open the grid is `minmax(380px, 1fr) minmax(0, 2fr)` inside the
+centred width (this replaces the 520 px list of D-048; the counts no longer sit in the list), and the list is the
+compact one: id and updated, a two-line title, the step dots. The Task tab shows actions (Edit, Triage again, Close
+task, Start now, Add to pool), the facts (state and triage, labels, parent, depends on, created and updated), the
+triage reason, the description, the comments and the history. Edit opens the old form in place.
+
+Consequences: the paged `GET /tasks?pageSize=` stays in the API but the page no longer uses it. The run chip is only in
+the header. `editTaskForm` in `tasks.js` is the one hook the task-edit tasks (#371, #378-#382) replace.
