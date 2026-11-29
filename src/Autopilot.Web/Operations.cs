@@ -721,6 +721,20 @@ public sealed class PoolOperations(WebUiOptions options)
         return removed;
     }
 
+    /// <summary>Puts an interrupted task back: its slot goes away and the task is queued again. False, and nothing changes, when the slot is missing or not interrupted.</summary>
+    public bool PutBack(ProjectScope scope, string id)
+    {
+        var state = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        if (!state.Slots().Any(s => s.WorkItemId == id && s.State == "interrupted"))
+        {
+            return false;
+        }
+
+        state.ClearSlot(id);
+        scope.Pool.Add(id);
+        return true;
+    }
+
     /// <summary>Pauses the pool at a person's request. Idempotent; returns the same status as the other pool endpoints.</summary>
     public Task<PoolStatusView> PauseAsync(ProjectScope scope, CancellationToken ct)
     {
