@@ -32,7 +32,7 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | `unattended` | The pool never waits for a person. `pool run --unattended` turns it on for one run. |
 | `master` | The pool master: a read-only `claude -p` run that answers needs-human questions and classifies failures. Only used when the pool is unattended. |
 | `master.maxDecisionsPerRun` | After this many answers in one run the master parks the rest (default 100; it was 10, which parked ready tasks in long runs). |
-| `master.answerHumanQuestions` | Old place of Autopilot mode; do not set it. The mode is one switch for the whole workspace, in the site header of the web UI (`pool.autopilotMode` in the workspace database, D-036). This key counts only while that switch was never set, and the pool moves it there and removes it when it starts. |
+| `master.answerHumanQuestions` | Old place of Autopilot mode; do not set it. The mode is one switch for the whole workspace, in the site header of the web UI (`pool.autopilotMode` in the workspace database, D-037). This key counts only while that switch was never set, and the pool moves it there and removes it when it starts. |
 | `master.stayHuman` | Categories that always stay with a person in Autopilot mode. Default `["secrets", "paid"]`. |
 | `selfCheckMinutes` | How often the pool checks itself while Autopilot mode is on, in minutes. Default 20, at least 5. Each check writes one `SelfCheck` pool event ("Self-check: ok/warning/problem. ..."); a problem shows as a banner on the Pool page. The check only reads. |
 | `onFailure` | A task that failed for its own reasons is tried again `retries` times with the master's notes, then parked. `pauseMinutes` is how long an infrastructure failure pauses the pool. |

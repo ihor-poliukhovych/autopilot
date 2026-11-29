@@ -995,7 +995,7 @@ public sealed class RunOperations(WebUiOptions options)
         File.Exists(path) ? await File.ReadAllTextAsync(path, ct).ConfigureAwait(false) : null;
 }
 
-/// <summary>Autopilot mode: one switch for the whole workspace, shown in the site header (D-036).</summary>
+/// <summary>Autopilot mode: one switch for the whole workspace, shown in the site header (D-037).</summary>
 public sealed class AutopilotModeOperations(WebUiOptions options)
 {
     public AutopilotModeView Get()

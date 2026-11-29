@@ -572,6 +572,46 @@ main:has(.tasks-layout) { max-width: none; padding-left: var(--s3); padding-righ
 .pdetail-cost .cost-table { width: 100%; border-collapse: collapse; }
 .pdetail-cost .cost-table th { text-align: left; font-weight: 600; color: var(--muted); }
 .pdetail-cost .cost-table td.num, .pdetail-cost .cost-table th:nth-child(n+3) { text-align: right; }
+/* The detail panel looks like the GoOps Autopilot Pipelines panel (D-036): the task number large like a train number,
+   the stages as stations on one track (green where the task has passed, a ring around the one it is at), the steps as
+   small pills under each station, the cost and the log as labelled sections. This app's own colour tokens. */
+.pdetail.card { padding: 18px 22px 22px; }
+.pdetail .pdetail-head { flex-direction: column; align-items: flex-start; gap: 2px; padding-bottom: 10px; }
+.pdetail .pdetail-id { font-size: 30px; font-weight: 800; line-height: 1; letter-spacing: -.01em; color: var(--accent); }
+.pdetail .pdetail-title { font-size: 16px; font-weight: 600; line-height: 1.3; white-space: normal; overflow: visible; }
+.pdetail .pdetail-meta { font-family: var(--mono); font-size: 11.5px; margin: 0 0 4px; }
+.pdetail .ptabs { gap: 2px; margin: 10px 0 14px; border-bottom: 1px solid var(--border); background: none; padding: 0; }
+.pdetail .ptabs .ptab { font-weight: 600; font-size: 13px; color: var(--muted); border-bottom: 3px solid transparent; padding: 6px 12px 7px; margin-bottom: -1px; border-radius: 0; min-height: 0; }
+.pdetail .ptabs .ptab:hover { color: var(--text); }
+.pdetail .ptabs .ptab.active { color: var(--text); border-bottom-color: var(--accent); }
+.pdetail .pdetail-task > .stack > .page-head { margin-top: 0; }
+.pdetail .stepper { margin: 4px 0 10px; gap: 0; }
+.pdetail .stepper::before { display: none; }
+.pdetail .stepper .stage-name { order: -1; height: 16px; line-height: 16px; margin: 0 0 6px; font-size: 12px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.pdetail .stepper .stage.current .stage-name { font-weight: 800; color: var(--text); }
+.pdetail .stepper .stage:not(:last-child)::after { content: ""; position: absolute; top: 30px; left: 50%; width: 100%; height: 3px; border-radius: 2px; background: var(--border-strong); }
+.pdetail .stepper .stage.done:not(:last-child)::after { background: var(--ok); }
+.pdetail .stepper .node { width: 19px; height: 19px; border-width: 3px; border-color: var(--border-strong); }
+.pdetail .stepper .stage.current .node { background: var(--ok); border-color: var(--ok); box-shadow: 0 0 0 4px var(--surface), 0 0 0 6px var(--accent); }
+.pdetail .stepper .stage.problem .node { box-shadow: 0 0 0 3px var(--bad-soft); }
+.pdetail .substeps { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 2px 0 8px; }
+.pdetail .substeps .sub { padding: 1px 6px 1px 4px; border-radius: var(--radius-pill); background: var(--surface-2); font-size: 11px; line-height: 1.3; white-space: nowrap; color: var(--muted); }
+.pdetail .substeps .sub.done { color: var(--text); }
+.pdetail .substeps .sub.current { background: var(--ok-soft); color: var(--ok); font-weight: 600; }
+.pdetail .substeps .sub.current .sdot { background: var(--ok); border-color: var(--ok); }
+.pdetail .substeps .sub.problem { background: var(--bad-soft); color: var(--bad); font-weight: 600; }
+.pdetail .substeps .sub.off { background: none; border: 1px dashed var(--border-strong); }
+.pdetail .pdetail-sub { margin: 20px 0 8px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.pdetail .pdetail-sub b { color: var(--text); }
+.pdetail .pdetail-cost .cost-table td { padding: 3px 0; border-bottom: 1px solid var(--border); }
+.pdetail .pdetail-log { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--border); }
+.pdetail .pdetail-log details.log-group { border-top: 0; padding: 4px 0; }
+.pdetail .pdetail-log details.log-group > summary { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.pdetail .pdetail-log details.log-group > summary .muted { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.pdetail .pdetail-log details.log-group > .log-line { margin: 2px 0 2px 12px; padding: 3px 8px; background: var(--code-bg); border-radius: var(--radius-sm); font-family: var(--mono); font-size: 11.5px; }
+.pdetail .pdetail-log .log-line .la { font-weight: 700; }
+.pdetail .pdetail-log .log-line.problem { border-left: 3px solid var(--bad); }
+@media (max-width: 760px) { .pdetail .substeps .sub { white-space: normal; } .pdetail .stepper .stage-name { white-space: normal; height: auto; } }
 .pdetail-rows { gap: 2px 1rem; }
 
 .timing { padding: var(--s2) var(--s4); color: var(--muted, #888); font-size: .75rem; text-align: right; }
@@ -615,6 +655,7 @@ a.pool-chip { text-decoration: underline; }
 .pool-sub .pool-pill { color: var(--text); }
 .pool-branch { overflow-wrap: anywhere; }
 .pool-actions { display: flex; gap: var(--s2); align-items: center; flex: none; }
+.pool-actions .pool-run-hint { margin: 0; }
 .pool-pause { display: flex; gap: var(--s3); align-items: center; justify-content: space-between; flex-wrap: wrap; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: var(--s2) var(--s3); background: var(--surface-2); }
 .pool-pause p { margin: 0; }
 .pool-live { display: flex; flex-direction: column; gap: var(--s2); }

@@ -9,8 +9,16 @@ using Autopilot.Core.Workspace;
 
 namespace Autopilot.Web;
 
-/// <summary>What Analyze returns: the draft with every detected value filled in, and the evidence behind each value.</summary>
-public sealed record AnalyzeResult(ProjectDraft Draft, ProjectAnalysis Analysis);
+/// <summary>
+/// What Analyze returns: the draft with every detected value filled in, and the evidence behind each value.
+/// Detected context documents are not in the draft; the form shows them as checkboxes, off by default, next to
+/// <paramref name="ContextWarning"/>.
+/// </summary>
+public sealed record AnalyzeResult(ProjectDraft Draft, ProjectAnalysis Analysis, string ContextWarning = AnalyzeResult.RepositoryInstructionsWarning)
+{
+    /// <summary>Shown next to the context checkboxes: a ticked file reaches every agent run.</summary>
+    public const string RepositoryInstructionsWarning = "Every agent run will receive the text of the files you tick here. " + RepoAssets.PromptInjectionWarning;
+}
 
 /// <summary>What Core detected about a folder. Findings carry their examples as evidence; they are null when there is no history.</summary>
 public sealed record ProposalResult(

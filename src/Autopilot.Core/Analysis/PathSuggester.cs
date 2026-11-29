@@ -3,7 +3,7 @@ using Microsoft.Extensions.FileSystemGlobbing;
 namespace Autopilot.Core.Analysis;
 
 /// <summary>Suggests risk paths (changes that always need a person) and rule documents for the agent's context.</summary>
-internal static class PathSuggester
+public static class PathSuggester
 {
     /// <summary>The prompt budget for context documents, the same as the prompt builder's.</summary>
     public const long ContextBudgetBytes = 40 * 1024;
@@ -186,6 +186,13 @@ internal static class PathSuggester
         new(".claude/rules", true, "rule documents for Claude Code", Confidence.High),
         new(".claude/skills", true, "Claude Code skills of the project", Confidence.Medium),
         new(".github/copilot-instructions.md", false, "project instructions for coding assistants", Confidence.Medium),
+        new(".github/instructions", true, "path-specific instructions for GitHub Copilot", Confidence.Medium),
+        new(".cursorrules", false, "project rules for Cursor", Confidence.Medium),
+        new(".cursor/rules", true, "project rules for Cursor", Confidence.Medium),
+        new(".windsurfrules", false, "project rules for Windsurf", Confidence.Medium),
+        new(".windsurf/rules", true, "project rules for Windsurf", Confidence.Medium),
+        new(".clinerules", false, "project rules for Cline", Confidence.Medium),
+        new(".clinerules", true, "project rules for Cline", Confidence.Medium),
         new("docs/decisions", true, "decision records", Confidence.Medium),
         new("docs/adr", true, "architecture decision records", Confidence.Medium),
         new("docs/architecture", true, "architecture documents", Confidence.Medium),
@@ -197,33 +204,79 @@ internal static class PathSuggester
         new("CONTRIBUTING.md", false, "contribution rules", Confidence.Low),
     ];
 
-    public static IReadOnlyList<Detected> Context(FolderIndex index, List<string> warnings)
+    /// <summary>Most lines of a context document shown as its preview.</summary>
+    public const int PreviewLines = 5;
+
+    /// <summary>Most characters of a context document's preview.</summary>
+    public const int PreviewChars = 300;
+
+    /// <summary>
+    /// Rule and context documents of the repository, read from <paramref name="index"/> (the base commit when the index
+    /// was built from one). A rules document's imports (<c>@path/to/file.md</c>) are listed too, one level deep only.
+    /// Every entry has its size and a short preview; none is selected, that is for a person to do.
+    /// </summary>
+    public static IReadOnlyList<ContextDocument> Context(FolderIndex index, List<string> warnings)
     {
-        var found = new List<(string Path, string Reason, Confidence Confidence, long Size)>();
+        var found = new List<(string Path, bool Folder, string Reason, Confidence Confidence, long Size)>();
         foreach (var rule in ContextRules)
         {
             if (rule.Folder ? index.DirectoryExists(rule.Path) : index.FileExists(rule.Path))
             {
                 var size = rule.Folder
-                    ? index.Files.Where(f => f.Path.StartsWith(rule.Path + "/", StringComparison.OrdinalIgnoreCase)).Sum(f => f.Length)
-                    : index.Entries.First(e => e.Path.Equals(rule.Path, StringComparison.OrdinalIgnoreCase)).Length;
-                found.Add((rule.Path, rule.Reason, rule.Confidence, size));
+                    ? FilesUnder(index, rule.Path).Sum(f => f.Length)
+                    : index.Entries.First(e => !e.IsDirectory && e.Path.Equals(rule.Path, StringComparison.OrdinalIgnoreCase)).Length;
+                found.Add((rule.Path, rule.Folder, rule.Reason, rule.Confidence, size));
             }
         }
 
-        // CLAUDE.md files of sub-projects (a monorepo keeps one per package).
-        foreach (var nested in index.Files.Where(f => f.NameIs("CLAUDE.md") && f.Parent != "." && f.Path.Count(c => c == '/') <= 2 && !f.Path.StartsWith(".claude/", StringComparison.Ordinal)))
+        // CLAUDE.md and AGENTS.md files of sub-projects (a monorepo keeps one per package).
+        foreach (var nested in index.Files.Where(f => (f.NameIs("CLAUDE.md") || f.NameIs("AGENTS.md")) && f.Parent != "." && f.Path.Count(c => c == '/') <= 2
+            && !f.Path.StartsWith(".claude/", StringComparison.OrdinalIgnoreCase)))
         {
-            found.Add((nested.Path, "project instructions of a sub-project", Confidence.Medium, nested.Length));
+            found.Add((nested.Path, false, "project instructions of a sub-project", Confidence.Medium, nested.Length));
         }
 
-        var result = new List<Detected>();
+        var documents = new List<(string Path, bool Folder, string Reason, Confidence Confidence, long Size, string Preview, string? ImportedBy)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var imports = new List<(string Path, string ImportedBy, string Line)>();
+        foreach (var (path, folder, reason, confidence, size) in found)
+        {
+            if (!seen.Add(path))
+            {
+                continue;
+            }
+
+            if (folder)
+            {
+                documents.Add((path, true, reason, confidence, size, FolderPreview(index, path), null));
+                continue;
+            }
+
+            var text = index.Read(path);
+            documents.Add((path, false, reason, confidence, size, Preview(text), null));
+            imports.AddRange(Imports(index, path, text).Select(i => (i.Path, path, i.Line)));
+        }
+
+        // Imported files are listed after the documents that import them; their own imports are not followed.
+        foreach (var (path, importedBy, line) in imports)
+        {
+            if (!seen.Add(path))
+            {
+                continue;
+            }
+
+            var entry = index.Files.First(f => f.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
+            documents.Add((entry.Path, false, $"imported by {importedBy} ({line})", Confidence.Medium, entry.Length, Preview(index.Read(entry.Path)), importedBy));
+        }
+
+        var result = new List<ContextDocument>();
         long total = 0;
-        foreach (var (path, reason, confidence, size) in found.DistinctBy(f => f.Path, StringComparer.OrdinalIgnoreCase))
+        foreach (var (path, _, reason, confidence, size, preview, importedBy) in documents)
         {
             total += size;
             var over = total > ContextBudgetBytes;
-            result.Add(new Detected(path, FormattableString.Invariant($"{reason} ({size / 1024.0:0.#} KB)") + (over ? "; over the 40 KB prompt budget, so only the first documents are read" : string.Empty), over ? Confidence.Low : confidence));
+            var evidence = FormattableString.Invariant($"{reason} ({size / 1024.0:0.#} KB)") + (over ? "; over the 40 KB prompt budget, so only the first documents are read" : string.Empty);
+            result.Add(new ContextDocument(path, evidence, over ? Confidence.Low : confidence, size, preview, importedBy));
         }
 
         if (total > ContextBudgetBytes)
@@ -232,5 +285,100 @@ internal static class PathSuggester
         }
 
         return result;
+    }
+
+    private static IEnumerable<IndexEntry> FilesUnder(FolderIndex index, string folder) =>
+        index.Files.Where(f => f.Path.StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The first non-empty lines of a text, cut to <see cref="PreviewChars"/> characters.</summary>
+    public static string Preview(string text)
+    {
+        if (text.Contains('\0', StringComparison.Ordinal))
+        {
+            return "(binary file)";
+        }
+
+        var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n')
+            .Select(l => l.TrimEnd())
+            .Where(l => l.Length > 0)
+            .Take(PreviewLines);
+        var preview = string.Join('\n', lines);
+        return preview.Length > PreviewChars ? preview[..PreviewChars].TrimEnd() + "..." : preview;
+    }
+
+    private static string FolderPreview(FolderIndex index, string folder)
+    {
+        var files = FilesUnder(index, folder).Select(f => f.Path[(folder.Length + 1)..]).ToList();
+        var preview = $"{Files(files.Count)}: {string.Join(", ", files.Take(PreviewLines))}{(files.Count > PreviewLines ? ", ..." : string.Empty)}";
+        return preview.Length > PreviewChars ? preview[..PreviewChars] + "..." : preview;
+    }
+
+    /// <summary>
+    /// The files a rules document imports with <c>@path</c> (Claude Code's import syntax), relative to the document's
+    /// folder, that exist in the index. Lines inside code blocks and paths outside the repository are ignored.
+    /// </summary>
+    private static IEnumerable<(string Path, string Line)> Imports(FolderIndex index, string document, string text)
+    {
+        var folder = document.Contains('/', StringComparison.Ordinal) ? document[..document.LastIndexOf('/')] : string.Empty;
+        var inCode = false;
+        foreach (var raw in text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.StartsWith("```", StringComparison.Ordinal) || line.StartsWith("~~~", StringComparison.Ordinal))
+            {
+                inCode = !inCode;
+                continue;
+            }
+
+            if (inCode)
+            {
+                continue;
+            }
+
+            foreach (System.Text.RegularExpressions.Match match in ImportPattern.Matches(line))
+            {
+                var target = match.Groups["path"].Value.TrimEnd('.', ',', ';', ':', ')');
+                if (Resolve(folder, target) is { } path && index.FileExists(path) && !path.Equals(document, StringComparison.OrdinalIgnoreCase))
+                {
+                    yield return (path, line.Length > 80 ? line[..80] + "..." : line);
+                }
+            }
+        }
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex ImportPattern =
+        new(@"(?<![\w`@/])@(?<path>[A-Za-z0-9_.\-/]+\.[A-Za-z0-9]+)", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>A path relative to <paramref name="folder"/> made relative to the repository root, or null when it leaves it.</summary>
+    private static string? Resolve(string folder, string target)
+    {
+        if (target.StartsWith('/'))
+        {
+            return null; // an absolute path on the person's machine, not a file of the repository
+        }
+
+        var parts = new List<string>();
+        foreach (var segment in (folder + "/" + target).Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (segment == ".")
+            {
+                continue;
+            }
+
+            if (segment == "..")
+            {
+                if (parts.Count == 0)
+                {
+                    return null;
+                }
+
+                parts.RemoveAt(parts.Count - 1);
+                continue;
+            }
+
+            parts.Add(segment);
+        }
+
+        return parts.Count == 0 ? null : string.Join('/', parts);
     }
 }

@@ -16,7 +16,7 @@ main stays with a person.
 ## Where it is set
 
 - One switch for the whole workspace (every project at once): the setting `pool.autopilotMode` in the
-  workspace database (`WorkspaceSettings`). There is no per-project or pool-level value of the mode (D-036);
+  workspace database (`WorkspaceSettings`). There is no per-project or pool-level value of the mode (D-037);
   `pool.master.stayHuman` stays per project.
 - The switch is the "Autopilot mode" pill in the site header, on every page (`PUT /api/autopilot-mode`).
   Turning it on asks first: type `AUTOPILOT` or hold the button for 2 seconds. Turning it off is at once.
@@ -38,5 +38,5 @@ While the mode is on, the pool checks itself every `pool.selfCheckMinutes` (defa
 in the Pool settings, per project). `PoolSelfCheck` is plain code with no model: running or paused, idle
 slots and why, time since the last merge, tasks parked in a row since the last merge, tasks parked since the
 last check, and the budget. Each check writes one `SelfCheck` pool event. The Pool page shows the last one in
-the live block, and a banner only for a problem. The check never changes anything (D-037); automatic
+the live block, and a banner only for a problem. The check never changes anything (D-038); automatic
 re-queue and pause are not built yet.

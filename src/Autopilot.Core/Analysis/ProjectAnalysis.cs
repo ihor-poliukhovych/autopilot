@@ -58,8 +58,11 @@ public sealed record ProjectAnalysis
     /// <summary>The tools the project needs on the machine, with the version range the repository asks for.</summary>
     public IReadOnlyList<ToolRequirement> Tools { get; init; } = [];
 
-    /// <summary>Rule and context documents of the project, best first.</summary>
-    public IReadOnlyList<Detected> Context { get; init; } = [];
+    /// <summary>
+    /// Rule and context documents found on the base commit, best first, each with its size and a short preview.
+    /// They are suggestions only: a person selects which ones go into the project's context list.
+    /// </summary>
+    public IReadOnlyList<ContextDocument> Context { get; init; } = [];
 
     /// <summary><c>local</c> or <c>azure-devops</c>.</summary>
     public required Detected TaskSource { get; init; }

@@ -64,7 +64,7 @@ public sealed class PipelineQuestionTests
             const { detailPanel, needsAnswer, questionBlock } = await import('./pipeline.js');
             const api = await import('./api.js');
             const item = { id: 7, title: 'Seven', triage: { label: 'needs-human' } };
-            const card = { detail: { meta: [], result: '-', note: '-' }, stages: [], dots: [{ step: 'Qualify', state: 'problem' }] };
+            const card = { detail: { meta: [], result: '-', note: '-' }, stages: [], dots: [{ step: 'Qualify', state: 'problem' }], outsideAutopilot: false };
             let changed = 0;
             const q = await questionBlock('k', item, () => { changed++; });
             const panel = detailPanel('k', item, card, { tab: 'progress' }, () => {}, [], async () => {}, null, q.element);

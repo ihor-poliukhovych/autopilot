@@ -1,6 +1,7 @@
 // The setup steps, shared by the add-project wizard (one step at a time) and the settings page (all at once).
 import { get, post } from './api.js';
 import { h, clear, field, badge, toast, busy } from './dom.js';
+import { contextPicker } from './contextpicker.js';
 
 const getPath = (obj, path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), obj);
 function setPath(obj, path, value) {
@@ -96,12 +97,16 @@ export const STEPS = [
   },
   {
     id: 3, title: 'Paths', purpose: 'Where the agent may write, and which changes always need a close look. A change touching a risk path is never treated as low risk.',
-    build(draft) {
+    build(draft, ctx = {}) {
+      const contextLines = lines(draft, 'context', 3);
+      // When the folder was analyzed, the rule documents found on the base commit are offered as checkboxes, all off.
+      const picker = ctx.analysis ? contextPicker(draft, ctx.analysis.context, ctx.contextWarning || '', list => { contextLines.value = list.join('\n'); }) : null;
       return h('div', { class: 'form-grid' },
         field('Writable paths', lines(draft, 'writablePaths'), 'One pattern per line, for example src/** and tests/**. The agent cannot write anywhere else.'),
         field('Risk paths', lines(draft, 'riskPaths', 7), 'Patterns for security, configuration and project files. The agent cannot write them either.'),
         field('Test files', lines(draft, 'testPaths', 5), 'Patterns that mark a test file for the gate, for example **/*.test.ts or **/*Tests/**. With "a source change must come with a test change" on, a change must touch one of them.'),
-        field('Context documents', lines(draft, 'context', 3), 'Optional. Files or folders with project rules the agent reads on every run, for example docs/agent-rules.md. The agent cannot change them.'));
+        picker,
+        field('Context documents', contextLines, 'Optional. Files or folders with project rules the agent reads on every run, for example docs/agent-rules.md. The agent cannot change them.'));
     },
   },
   {
