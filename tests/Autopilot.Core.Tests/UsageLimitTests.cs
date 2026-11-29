@@ -38,11 +38,15 @@ public sealed class UsageLimitTests : IDisposable
     [InlineData("You have hit your limit")]
     [InlineData("Claude usage limit reached")]
     [InlineData("Your limit will reset at 5pm")]
+    [InlineData("Claude Code reported an error (success, api_error): You've hit your 5-hour limit · resets 7pm (Europe/Warsaw)")]
+    [InlineData("You've hit your weekly limit")]
+    [InlineData("You've hit your Opus weekly limit")]
     public void The_known_phrases_are_a_usage_limit(string message) => Assert.True(UsageLimit.IsUsageLimit(message));
 
     [Theory]
     [InlineData("rate limit exceeded")]
     [InlineData("not logged in")]
+    [InlineData("You hit your target, no limit here")]
     [InlineData("")]
     [InlineData(null)]
     public void Other_errors_are_not_a_usage_limit(string? message) => Assert.False(UsageLimit.IsUsageLimit(message));
@@ -66,6 +70,15 @@ public sealed class UsageLimitTests : IDisposable
     {
         var result = UsageLimit.ParseResetTime("You've hit your limit - resets 5pm (UTC)", _clock);
         Assert.Equal(new DateTimeOffset(2026, 11, 28, 17, 0, 0, TimeSpan.Zero), result);
+    }
+
+    [Fact]
+    public void The_message_of_29_november_resets_at_7pm_in_warsaw()
+    {
+        var result = UsageLimit.ParseResetTime("You've hit your 5-hour limit · resets 7pm (Europe/Warsaw)", _clock);
+        var warsaw = TimeZoneInfo.FindSystemTimeZoneById("Europe/Warsaw");
+        Assert.NotNull(result);
+        Assert.Equal(19, TimeZoneInfo.ConvertTime(result.Value, warsaw).Hour);
     }
 
     [Fact]

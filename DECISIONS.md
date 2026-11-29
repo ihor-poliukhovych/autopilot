@@ -657,3 +657,67 @@ re-queueing parked tasks and pausing on repeated failures stay a later task, wit
 Consequences: the running pool picks the check up only after it is restarted with this build. An old binary
 that reads a run holding a `SelfCheck` event would fail to parse it, so the pool and the UI must be updated
 together.
+
+## D-040 The Claude Code sign-in is shown and renewed from Settings, by the person in a console window (accepted, 2026-11-29)
+
+Context: every agent run uses the Claude Code sign-in of the computer (`claude` on PATH, its config folder in
+the user profile). On 29 Nov 2026 that account hit its 5-hour limit while the person had already signed in to
+another account in the desktop app; the pool kept the old one and nothing on the site showed which account it
+used.
+
+Decision: the Settings page has a "Claude Code account" group. `GET /api/claude/account` runs
+`claude auth status` with the same program the agent runs start and returns only `loggedIn`, `email`,
+`subscription`, `plan` and a problem text, never tokens or organisation ids. `POST /api/claude/login` opens
+`claude auth login` in a console window of its own (Windows only; elsewhere it returns the command to run).
+The person signs in there and in the browser; the UI never sees a password or a code. The page then reads
+the account every 3 seconds for up to 5 minutes until it changes. A sign-in form inside the page was rejected:
+it would have to pass the login link and code through the UI.
+
+Consequences: the sign-in is per computer, so the group is the same on every project. The running pool picks
+up a new sign-in on its next agent call, without a restart. Pausing the pool on a usage limit and offering the
+sign-in from that banner is task 569 (after 209).
+
+## D-041 A usage limit or a lost sign-in pauses the pool from any agent, as one Inbox item (accepted, 2026-11-29)
+
+Context: on 29 Nov 2026 the Claude Code account hit its 5-hour limit. The pause on a usage limit (task 209)
+did not start: Claude Code wrote "You've hit your 5-hour limit", and the classifier only knew the exact phrase
+"hit your limit". Triage and the pool master never checked their own errors at all. In six minutes the pool
+parked 95 tasks (failed retries, "could not be triaged", "the master did not decide", and every task that
+depended on them) and the Inbox got an item for each (task 569).
+
+Decision: `UsageLimit` matches "hit your ... limit" with up to two words in between (5-hour, weekly, Opus). The
+same pause is used whichever agent meets the error: the implementer, triage (a missing triage result whose
+error is an infrastructure error), the pool master answering a question (`MasterAnswer.Failure` carries the run
+error) and the pool master looking at a failure. The task stays in its place in the queue, no retry is used,
+and the pool waits until the reset time in the message. While the pool is paused by itself, the Inbox shows one
+"paused" item for the whole pause instead of one per task; a pause a person set is not shown there. When the
+pause is about the account (`PoolPause.AccountProblem`: usage limit or sign-in), the pause block on the Pool page
+and the Inbox item offer "Sign in with another account" (D-040).
+
+Consequences: the running pool keeps the old behaviour until it is restarted with this build. Tasks parked
+before this change stay parked; they are put back with `autopilot pool unpark`.
+
+## D-042 The Tasks page is one table, and the shared panel opens only for an opened task (accepted, 2026-11-29)
+
+Context: the Tasks page kept the task tree in a 420px column and always showed a task on the right, picking the
+first one when none was asked for. The redesign mock-up drawn for task 436 shows the Tasks page as a table across
+the page, capped at 1440px and centred, and the task panel beside a narrow list once a task is opened. The person
+had decided that the stats strip shows the existing counts in one row and replaces the "N open" text.
+
+Decision: the Tasks page is a table with the columns Task, Triage, Autopilot steps, Labels and Last
+(`tasks-table.js`). Groups are rows with a chevron, "group · N tasks" and a progress bar; their tasks sit indented
+under them, and a collapsed group hides them (the same remembered state as before). The steps column shows the
+task's seven dots from its pipeline card and one line with the current step and what waits there ("Merge · Review
+draft"); a closed task, which only the tree knows, shows "Done · closed". The page has no title: the stats strip
+(All, Needs a person, Agent-ready, Not triaged, Stale triage, with counts) is also the triage filter, the actions
+(Refresh, Group, + New task) sit on its right, and the search row is under it. Without a task in the address
+nothing is selected and the table takes the page. A click on a row (or Enter) opens the shared panel (D-036) on the
+Task tab, puts the task in the address and narrows the table to number, title, steps and age; Close goes back. Rows
+keep the checkboxes and the selection bar, and a row dropped on a group row moves there. The whole table asks for
+the list without a page size, so every open task has its triage and steps; a filter still pages the flat list. The
+colours are this app's tokens; the mock-up's own palette is not copied.
+
+Consequences: the Tasks page no longer draws the shared tree component (`tree.js` stays for Knowledge and keeps
+`expandedStore` and `canMoveTo` for the table). A task dropped on the table's header row leaves its group, as the
+tree's root did. Below 900px an open task hides the list, and Close brings it back. At 375px a row is a card with
+44px targets.

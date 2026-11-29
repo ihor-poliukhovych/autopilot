@@ -96,10 +96,19 @@ public static class InboxKinds
 {
     public const string Question = "question";
     public const string Parked = "parked";
+
+    /// <summary>The pool is paused by itself (usage limit, sign-in, infrastructure): one item for the whole pause, not one per task.</summary>
+    public const string Paused = "paused";
+
+    /// <summary>The id of the paused item: it belongs to the pool, not to a task.</summary>
+    public const string PausedId = "pool";
 }
 
-/// <summary>One entry of the Inbox. A question carries <see cref="Question"/>; a parked task carries <see cref="ParkReason"/>.</summary>
-public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question);
+/// <summary>
+/// One entry of the Inbox. A question carries <see cref="Question"/>; a parked task carries <see cref="ParkReason"/>;
+/// the paused pool carries <see cref="Pause"/>.
+/// </summary>
+public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question, PoolPause? Pause = null);
 
 /// <summary>What "Save and continue" did: the task with its answer, whether it is in the pool, and the triage job if one started.</summary>
 public sealed record AnswerContinueView(TaskDetailView Task, bool InPool, JobRecord? TriageJob, string? Note);
@@ -330,7 +339,11 @@ public sealed class TaskOperations(WebUiOptions options)
         var parked = parkedEntries
             .Where(p => !questionIds.Contains(p.WorkItemId) && !answeredIds.Contains(p.WorkItemId))
             .Select(p => new InboxItem(InboxKinds.Parked, p.WorkItemId, titles.GetValueOrDefault(p.WorkItemId, p.WorkItemId), p.ParkedAt, p.Reason, null));
-        return [.. questions.Concat(parked).OrderBy(i => i.CreatedAt)];
+        // A pause the pool set itself is one item for the whole pause; a pause a person set needs nobody.
+        var pause = store.CurrentPause() is { } current && !PoolStateStore.IsPersonPause(current)
+            ? new[] { new InboxItem(InboxKinds.Paused, InboxKinds.PausedId, "The pool is paused", current.CreatedAt, current.Reason, null, current) }
+            : [];
+        return [.. pause.Concat(questions.Concat(parked).OrderBy(i => i.CreatedAt))];
     }
 
     private static NeedsHumanItem Needs(ProjectScope scope, WorkItemListEntry i)

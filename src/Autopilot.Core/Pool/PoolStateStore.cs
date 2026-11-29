@@ -40,7 +40,11 @@ public static class PoolStages
 /// <summary>A task the running pool works on ("running") or holds back ("waiting", with the reason).</summary>
 public sealed record PoolSlot(string WorkItemId, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null);
 
-public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeOffset CreatedAt);
+public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeOffset CreatedAt)
+{
+    /// <summary>The pause is about the Claude Code account (usage limit, sign-in): the UI offers to sign in with another account.</summary>
+    public bool AccountProblem => Evals.InfrastructureErrors.IsAccountProblem(Reason);
+}
 
 /// <summary>
 /// What the unattended pool remembers in the workspace database: the master's decisions, parked tasks,
