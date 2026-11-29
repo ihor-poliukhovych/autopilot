@@ -28,6 +28,12 @@ class FakeElement extends FakeNode {
       node.remove(); node.parentNode = this; this.children.push(node);
     }
   }
+  prepend(...items) {
+    const nodes = items.map(item => (item instanceof FakeNode ? item : new FakeText(item)));
+    for (const node of nodes) { node.remove(); node.parentNode = this; }
+    this.children = [...nodes, ...this.children];
+  }
+  get firstChild() { return this.children[0] ?? null; }
   replaceChildren() { for (const c of this.children) c.parentNode = null; this.children = []; }
   get isConnected() { return true; }
   showModal() { this.open = true; }
@@ -91,6 +97,14 @@ const listeners = () => ['hashchange', 'beforeunload'].reduce((n, t) => n + (reg
 const realSetTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms) => realSetTimeout(fn, Math.min(ms, 1));
 const settle = () => new Promise(r => realSetTimeout(r, 20));
+// A clock the scenarios move by hand: Date.now and setInterval only advance on tick(ms).
+let clock = Date.UTC(2026, 10, 29, 12, 0, 0);
+Date.now = () => clock;
+const intervals = new Map();
+let nextInterval = 1;
+globalThis.setInterval = (fn, ms) => { const id = nextInterval++; intervals.set(id, { fn, ms }); return id; };
+globalThis.clearInterval = id => { intervals.delete(id); };
+const tick = ms => { clock += ms; for (const { fn } of [...intervals.values()]) fn(); };
 
 const [, , scenario, dir] = process.argv;
 const base = 'file:///' + dir.replace(/\\/g, '/') + '/';
@@ -100,6 +114,10 @@ const D = await import(new URL('wizard-draft.js', base).href);
 // The fake api: the analysis of the folder, the checks (always passing) and the create call.
 const calls = [];
 let checkRound = 0;
+let holdChecks = false;  // when set, each check call waits until release() answers it
+let holdProjects = false;  // when set, POST /projects waits until release() answers it
+const held = [];
+const release = async () => { while (held.length) held.shift()(); await settle(); };
 globalThis.__api = {
   get: async path => { calls.push('GET ' + path); throw new Error('unexpected ' + path); },
   post: async (path, body) => {
@@ -116,7 +134,9 @@ globalThis.__api = {
         contextWarning: '',
       };
     }
+    if (path === '/wizard/check' && holdChecks) await new Promise(r => held.push(r));
     if (path === '/wizard/check') { checkRound++; return { passed: true, checks: [{ name: `Round ${checkRound}`, status: 'ok' }] }; }
+    if (path === '/projects' && holdProjects) await new Promise(r => held.push(r));
     if (path === '/projects') return {};
     throw new Error('unexpected ' + path);
   },
@@ -235,6 +255,101 @@ switch (scenario) {
     if (offer) await click(button(view, 'Continue where you left off'));
     result = { review, stored: store.size, offer, displayName: fieldInput(view, 'Display name')?.value ?? null, analyze: count('POST /wizard/analyze') };
     stop();
+    break;
+  }
+  case 'review-outdated-and-running': {
+    // The first full run passes; a field edit then marks the shown results out of date and disables Create.
+    const view = await mount();
+    await analyze(view, 'C:\\code\\demo');
+    const create = () => button(view, 'Add this project');
+    const text = () => view.textContent;
+    const afterRun = { outdated: text().includes('Out of date'), createEnabled: !create().disabled, round: text().includes('Round 1') };
+    type(fieldInput(view, 'Display name'), 'Edited');
+    const afterEdit = { outdated: text().includes('Out of date'), editedText: text().includes('A value changed after these checks ran'), shownRound: text().includes('Round 1'), createEnabled: !create().disabled };
+    type(fieldInput(view, 'Display name'), 'Edited again');
+    const markers = all(view).filter(e => e.className === 'stale').length;
+
+    // Run the checks again, held open: Create is disabled and the progress line counts the elapsed time.
+    holdChecks = true;
+    const pending = fire(button(view, 'Run the checks again'), 'click');
+    await settle();
+    const during = { createDisabled: create().disabled, outdated: text().includes('Out of date'), start: text().includes('Checking… 0 s'), timers: intervals.size };
+    tick(5000);
+    during.after5 = text().includes('Checking… 5 s');
+    tick(75000);
+    during.after80 = text().includes('Checking… 1 min 20 s');
+    // Pressing Create during the run does nothing: no second check, no project.
+    const checksBefore = count('POST /wizard/check');
+    await Promise.all(fire(create(), 'click'));
+    during.createIgnored = count('POST /wizard/check') === checksBefore && count('POST /projects') === 0;
+    await release(); await Promise.all(pending); await settle();
+    const done = { createEnabled: !create().disabled, outdated: text().includes('Out of date'), round: text().includes('Round 2'), checking: text().includes('Checking…'), timers: intervals.size };
+    tick(5000);
+    done.stillNoChecking = !text().includes('Checking…');
+
+    // An edit while the checks run: the results that arrive are marked out of date and Create stays disabled.
+    const again = fire(button(view, 'Run the checks again'), 'click');
+    await settle();
+    type(fieldInput(view, 'Display name'), 'Changed while running');
+    const duringEditCreateDisabled = create().disabled;
+    await release(); await Promise.all(again); await settle();
+    const editedDuringRun = { duringEditCreateDisabled, createEnabled: !create().disabled, outdated: text().includes('Out of date'), round: text().includes('Round 3') };
+    stop();
+    result = { afterRun, afterEdit, markers, during, done, editedDuringRun };
+    break;
+  }
+  case 'summary-running': {
+    const view = await mount();
+    await analyze(view, 'C:\\code\\demo');
+    await click(button(view, 'Advanced: go through the settings step by step'));
+    for (let i = 0; i < 4; i++) await click(button(view, 'Check and continue'));
+    holdChecks = true;
+    const toSummary = fire(button(view, 'Check and go to the summary'), 'click');
+    await settle(); await release(); await settle();
+    const create = () => button(view, 'Add this project');
+    const o = { onSummary: !!create(), firstRunDisabled: create()?.disabled ?? null, firstRunElapsed: view.textContent.includes('Checking… 0 s') };
+    tick(12000);
+    o.firstRunElapsed12 = view.textContent.includes('Checking… 12 s');
+    await release(); await Promise.all(toSummary); await settle();
+    o.enabledAfterPass = !create().disabled;
+    o.timersAfter = intervals.size;
+    const pressing = fire(create(), 'click');
+    await settle();
+    o.disabledWhileCreateChecks = create().disabled;
+    o.projectsDuring = count('POST /projects');
+    await release(); await Promise.all(pressing); await settle();
+    o.projectsAfter = count('POST /projects');
+    result = o;
+    break;
+  }
+  case 'review-create-posting':
+  case 'summary-create-posting': {
+    // Create passes its checks and POST /projects is held: Create (and Run the checks again) stay disabled, a second press does nothing.
+    const view = await mount();
+    await analyze(view, 'C:\\code\\demo');
+    if (scenario === 'summary-create-posting') {
+      await click(button(view, 'Advanced: go through the settings step by step'));
+      for (let i = 0; i < 4; i++) await click(button(view, 'Check and continue'));
+      await click(button(view, 'Check and go to the summary'));
+    }
+    const create = () => button(view, 'Add this project');
+    const recheck = () => button(view, 'Run the checks again');
+    const o = { enabledBefore: !create().disabled };
+    holdProjects = true;
+    const first = fire(create(), 'click');
+    await settle();
+    o.projectsPosting = count('POST /projects');
+    o.createDisabledWhilePosting = create().disabled;
+    o.recheckDisabledWhilePosting = recheck() ? recheck().disabled : null;
+    const checks = count('POST /wizard/check');
+    const second = fire(create(), 'click');
+    await settle();
+    o.secondPressChecks = count('POST /wizard/check') - checks;
+    o.secondPressProjects = count('POST /projects');
+    await release(); await Promise.all(first); await Promise.all(second); await settle();
+    o.projectsAfter = count('POST /projects');
+    o.goes = goes;
+    result = o;
     break;
   }
   default: throw new Error('unknown scenario ' + scenario);
