@@ -1,6 +1,7 @@
 import { get, post } from './api.js';
 import { h, clear, toast, badge, emptyState, ago, keepStickyFit } from './dom.js';
 import * as needs from './needs.js';
+import { signInButton } from './claudeaccount.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 
@@ -43,12 +44,12 @@ export async function render({ view, key }) {
         onclick: () => { selected = item; paintList(); paintDetail(); },
       },
       h('div', { class: 'inbox-head' },
-        h('span', { class: 'inbox-id' }, `#${item.id}`),
-        item.kind === 'parked' ? badge('parked', 'warn') : badge('question', 'info'),
+        item.kind === 'paused' ? null : h('span', { class: 'inbox-id' }, `#${item.id}`),
+        item.kind === 'paused' ? badge('paused', 'bad') : item.kind === 'parked' ? badge('parked', 'warn') : badge('question', 'info'),
         item.kind === 'question' && item.parkReason ? badge('parked', 'warn') : null,
         h('span', { class: 'inbox-age muted small' }, ago(item.createdAt))),
       h('div', { class: 'inbox-title' }, item.title),
-      h('p', { class: 'inbox-summary muted small' }, item.kind === 'parked' ? (item.parkReason || '') : (item.question?.question || '')),
+      h('p', { class: 'inbox-summary muted small' }, item.kind === 'question' ? (item.question?.question || '') : (item.parkReason || '')),
       item.kind === 'question' && item.parkReason ? h('p', { class: 'inbox-summary muted small' }, `Parked: ${item.parkReason}`) : null));
     }
   }
@@ -58,6 +59,21 @@ export async function render({ view, key }) {
     if (stopNeeds) { stopNeeds(); stopNeeds = null; }
     clear(detail);
     if (!selected) return;
+    if (selected.kind === 'paused') {
+      // One item for the whole pause: the tasks stay queued and start again after it.
+      const pause = selected.pause || {};
+      detail.append(h('section', { class: 'card stack', 'data-part': 'inbox-paused' },
+        h('div', { class: 'row between' }, h('h2', {}, selected.title), badge('paused', 'bad')),
+        h('p', { class: 'prewrap' }, selected.parkReason),
+        pause.retryAt ? h('p', {}, `It starts again by itself after ${new Date(pause.retryAt).toLocaleString()}. The tasks stay in the queue.`) : null,
+        h('div', { class: 'row' },
+          h('button', { type: 'button', class: 'primary', onclick: async () => {
+            try { await post(`${base(key)}/pool/resume`); await reload(); } catch (e) { toast(e.message, true); }
+          } }, 'Resume now'),
+          pause.accountProblem ? signInButton() : null,
+          h('a', { class: 'btn', href: `#/p/${encodeURIComponent(key)}/pool` }, 'Open pool'))));
+      return;
+    }
     if (selected.kind === 'parked') {
       const item = selected;
       detail.append(h('section', { class: 'card stack' },
