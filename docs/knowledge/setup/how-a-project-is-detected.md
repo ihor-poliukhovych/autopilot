@@ -4,7 +4,7 @@ kind: feature
 tags: [setup, wizard, detection, node, monorepo]
 status: current
 updated: 2026-11-29
-sources: [328, 329, 327]
+sources: [328, 329, 327, 325]
 roles: [implementer, reviewer]
 ---
 # How the add-project flow detects a project's settings
@@ -12,6 +12,13 @@ roles: [implementer, reviewer]
 `ProjectAnalyzer` (in `src/Autopilot.Core/Analysis/`) reads the repository and proposes every setting with
 the file or rule behind it and a confidence. It runs no model and changes nothing. The wizard shows the
 evidence next to each field; the person can change every value.
+
+## Base branch
+
+The proposal is the branch a rules document names ("branch from develop", "pull requests into develop"),
+else a long-lived branch that gets clearly more merges than origin/HEAD, else origin/HEAD, main or master.
+The other long-lived and release branches are the other choices; with more than one long-lived branch the
+confidence is medium and the wizard asks (D-026, part 4).
 
 ## Which files are read
 

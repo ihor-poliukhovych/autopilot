@@ -330,8 +330,9 @@ public sealed class ProjectAnalyzerTests
         originHead.Repository("trunk").Git("update-ref", "refs/remotes/origin/develop", "HEAD").Git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop");
         var a = await originHead.AnalyzeAsync();
         Assert.Equal("develop", a.BaseBranch.Value);
-        Assert.Equal(Confidence.High, a.BaseBranch.Confidence);
+        Assert.Equal(Confidence.Medium, a.BaseBranch.Confidence); // trunk is long-lived too
         Assert.Contains("origin/HEAD", a.BaseBranch.Evidence, StringComparison.Ordinal);
+        Assert.Contains("trunk", a.BaseBranch.Alternatives ?? []);
 
         using var master = new AnalyzerFolder();
         master.Repository("master").Git("branch", "release/1.0");
@@ -351,6 +352,70 @@ public sealed class ProjectAnalyzerTests
         Assert.Equal("feature/x", f.BaseBranch.Value);
         Assert.Equal(Confidence.Low, f.BaseBranch.Confidence);
         Assert.Contains(f.NeedsInput, n => n.Field == "baseBranch");
+    }
+
+    /// <summary>A repository whose origin/HEAD is the release branch while the team integrates into develop.</summary>
+    private static AnalyzerFolder ReleaseAndDevelop(int developMerges, string? rules = null)
+    {
+        var folder = new AnalyzerFolder();
+        folder.File("package.json", "{}");
+        if (rules is not null)
+        {
+            folder.File("CONTRIBUTING.md", rules);
+        }
+
+        folder.Git("init", "-q", "-b", "release").Git("add", "-A").Git("commit", "-q", "-m", "start").Git("checkout", "-q", "-b", "develop");
+        for (var i = 0; i < developMerges; i++)
+        {
+            folder.Git("checkout", "-q", "-b", $"feature/{i}").Git("commit", "-q", "--allow-empty", "-m", $"work {i}")
+                .Git("checkout", "-q", "develop").Git("merge", "-q", "--no-ff", "-m", $"Merge feature/{i}", $"feature/{i}");
+        }
+
+        return folder.Git("update-ref", "refs/remotes/origin/release", "release").Git("update-ref", "refs/remotes/origin/develop", "develop")
+            .Git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/release").Git("checkout", "-q", "release");
+    }
+
+    [Fact]
+    public async Task A_rules_document_that_names_the_base_branch_is_the_proposal_and_is_cited()
+    {
+        using var folder = ReleaseAndDevelop(0, "# Contributing\n\nAlways branch from `develop` and open pull requests into develop.\n");
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal("develop", a.BaseBranch.Value);
+        Assert.Equal(Confidence.High, a.BaseBranch.Confidence);
+        Assert.Contains("CONTRIBUTING.md", a.BaseBranch.Evidence, StringComparison.Ordinal);
+        Assert.Contains("branch from", a.BaseBranch.Evidence, StringComparison.Ordinal);
+        Assert.Contains("release", a.BaseBranch.Alternatives ?? []);
+    }
+
+    [Fact]
+    public async Task A_busier_long_lived_branch_is_proposed_over_origin_head_with_medium_confidence()
+    {
+        using var folder = ReleaseAndDevelop(4);
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal("develop", a.BaseBranch.Value);
+        Assert.Equal(Confidence.Medium, a.BaseBranch.Confidence);
+        Assert.Contains("4 merges in 90 days", a.BaseBranch.Evidence, StringComparison.Ordinal);
+        Assert.Contains("release", a.BaseBranch.Alternatives ?? []);
+        Assert.Contains(a.NeedsInput, n => n.Field == "baseBranch");
+    }
+
+    [Fact]
+    public async Task Origin_head_with_another_quiet_long_lived_branch_is_proposed_with_medium_confidence_and_the_choice()
+    {
+        using var folder = new AnalyzerFolder();
+        folder.Repository("main").Git("branch", "develop").Git("update-ref", "refs/remotes/origin/main", "main")
+            .Git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal("main", a.BaseBranch.Value);
+        Assert.Equal(Confidence.Medium, a.BaseBranch.Confidence);
+        Assert.Contains("More than one long-lived branch", a.BaseBranch.Evidence, StringComparison.Ordinal);
+        Assert.Equal(["develop"], a.BaseBranch.Alternatives);
     }
 
     [Fact]

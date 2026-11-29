@@ -98,7 +98,10 @@ public static class ConventionDetector
         if (!string.IsNullOrWhiteSpace(input.DefaultBranch))
         {
             var name = input.DefaultBranch.Trim();
-            finding = new(name, 1, [$"remote HEAD -> {name}"]);
+            var others = BaseNames.Where(b => b != name && input.Branches.Contains(b, StringComparer.Ordinal)).ToList();
+            finding = others.Count == 0
+                ? new(name, 1, [$"remote HEAD -> {name}"])
+                : new(name, 0.6, [$"remote HEAD -> {name}", .. others.Select(o => $"remote branch {o} exists too")]);
             return name;
         }
 

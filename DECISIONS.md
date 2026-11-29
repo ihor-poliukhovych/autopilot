@@ -404,3 +404,21 @@ only, with a warning" choice of task 185 for the ancestor case; the other cases 
 
 Consequences: a new commit on origin reaches the runs after a `git fetch` without updating the local
 branch. The pool's integration branch is resolved by its own code and is not affected.
+
+### Part 4: the base branch proposal lists the long-lived branches and follows the rules document
+
+The add-project flow proposed only the remote default branch, with high confidence, for a repository whose
+origin/HEAD is the release branch while the team branches from and opens pull requests into a development
+branch, as its rules document says. Nothing hinted that a second long-lived branch exists, so agent
+branches and drafts would target the wrong branch.
+
+Decision: the candidates are origin/HEAD, the long-lived names (`main`, `master`, `develop`,
+`development`, `dev`, `trunk`), the release branches and the checked-out branch, shown as the other
+choices. A rules document on the default branch (`CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, the pull
+request template, `README.md`) that names an existing branch to branch from or open pull requests into is
+the proposal, cited with high confidence. Otherwise a long-lived branch with at least 3 merges in the last
+90 days and more than twice as many as the default branch is proposed at medium confidence; else
+origin/HEAD. With more than one long-lived branch the confidence is at most medium, the evidence lists
+them with their merge counts, and the wizard asks the person to confirm.
+
+Consequences: a repository with both `main` and a quiet `develop` now asks once which one is the base.
