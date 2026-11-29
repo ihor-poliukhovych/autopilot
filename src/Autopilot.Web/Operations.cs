@@ -301,11 +301,11 @@ public sealed class TaskOperations(WebUiOptions options)
         // yet, and the task is triaged again when that task is done.
         bool WaitsForOpenTask(WorkItemListEntry i) => PoolTaskHints.DependenciesFrom(i.Labels ?? []).Any(titles.ContainsKey);
 
-        // An answered question of a task in the pool waits for triage, not for a person: the answer made the verdict
-        // stale, and the pool triages the task again before it starts it.
-        bool AnsweredInPool(WorkItemListEntry i) => i.InPool && i.Triage is { Stale: true } && AnswerOf(scope, i.Id) is not null;
+        // An answered question waits for triage, not for a person: the answer made the verdict stale. It comes back only
+        // when a new triage asks again (then the verdict is no longer stale).
+        bool Answered(WorkItemListEntry i) => i.Triage is { Stale: true } && AnswerOf(scope, i.Id) is not null;
         var questions = items
-            .Where(i => i.Triage is { Label: "needs-human" } && !WaitsForOpenTask(i) && !AnsweredInPool(i))
+            .Where(i => i.Triage is { Label: "needs-human" } && !WaitsForOpenTask(i) && !Answered(i))
             .Select(i => new InboxItem(InboxKinds.Question, i.Id, i.Title, i.Triage!.TriagedAt, reasons.GetValueOrDefault(i.Id), Needs(scope, i)))
             .ToList();
         var questionIds = questions.Select(q => q.Id).ToHashSet(StringComparer.Ordinal);

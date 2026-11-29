@@ -22,7 +22,7 @@ public sealed class InboxApiTests
     }
 
     [Fact]
-    public async Task An_answered_question_of_a_task_in_the_pool_leaves_the_inbox_and_one_outside_the_pool_stays()
+    public async Task An_answered_question_leaves_the_inbox_in_or_outside_the_pool()
     {
         await using var ui = new UiFixture();
         await ui.CreateProjectAsync();
@@ -43,7 +43,7 @@ public sealed class InboxApiTests
 
         var (_, items) = await ui.GetAsync(Inbox);
 
-        Assert.Equal(["2", "3"], items.EnumerateArray().Select(e => e.GetProperty("id").GetString()).Order());
+        Assert.Equal(["3"], items.EnumerateArray().Select(e => e.GetProperty("id").GetString()));
     }
 
     [Fact]
