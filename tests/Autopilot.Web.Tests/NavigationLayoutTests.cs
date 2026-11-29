@@ -130,7 +130,7 @@ public sealed class NavigationLayoutTests
         Assert.DoesNotContain("class: 'app-layout'", js);
         Assert.DoesNotContain("class: 'app-left'", js);
         Assert.Contains("view: stage", js);
-        Assert.Contains("class: 'app-layout pool-layout'", Wwwroot("js/pool.js"));
+        Assert.Contains("class: 'pool-page'", Wwwroot("js/pool.js"));
         Assert.Contains("class: 'app-layout tasks-layout'", Wwwroot("js/tasks.js"));
     }
 
