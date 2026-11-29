@@ -1,0 +1,79 @@
+namespace Autopilot.Web.Tests;
+
+/// <summary>
+/// Opening a task in a long list keeps the page where it is (D-045): the list is not rebuilt, the panel opens next to
+/// the view instead of at the top of its column, and the browser does not move the page when the panel changes height.
+/// </summary>
+public sealed class ScrollKeepTests
+{
+    private const string Api = """
+        export const calls = [];
+        const items = [1, 2, 3, 4].map(id => ({ id, title: `Task ${id}`, state: 'open', lastRun: null, triage: null }));
+        const card = { dots: [], stages: [], detail: { meta: [], result: '-', note: '-' }, outsideAutopilot: false, labels: [] };
+        export const get = async url => {
+          calls.push(url);
+          if (url.endsWith('/tasks')) return { items, cards: Object.fromEntries(items.map(i => [i.id, card])), localTasks: true };
+          if (url.endsWith('/runs')) return { jobs: [], status: { busy: false } };
+          return { log: [], cost: { rows: [] }, stages: [], live: false };
+        };
+        export const post = async () => ({});
+        export const put = async () => ({});
+        """;
+
+    private const string Setup = """
+        globalThis.requestAnimationFrame = f => { f(); return 0; };
+        globalThis.location = { hash: '' };
+        globalThis.history = { replaceState: (a, b, hash) => { globalThis.location.hash = hash; } };
+        globalThis.scrollY = 5000;
+        const pm = await import('./pipeline.js');
+
+        """;
+
+    [Fact]
+    public void The_panel_opens_level_with_the_view_and_never_above_its_column()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            console.log(JSON.stringify([pm.panelOffset(1000, 5000), pm.panelOffset(1000, 0), pm.panelOffset(200, 300)]));
+            """, Api);
+        if (r is not { } v) return;
+        Assert.Equal([4016, 0, 116], v.EnumerateArray().Select(x => x.GetInt32()));
+    }
+
+    [Fact]
+    public void Selecting_a_task_keeps_the_rows_of_the_list_and_only_marks_the_new_one()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const view = document.createElement('div');
+            const stop = await pm.render({ view, key: 'k', rest: [], go: () => {} });
+            const list = find(view, e => e.attrs['data-part'] === 'pipeline-list')[0];
+            const rows = () => find(list, e => e.attrs['data-id'] !== undefined && has(e, 'pcard'));
+            const before = rows();
+            const clicked = before[2].attrs['data-id'];
+            before[2].listeners.click();
+            await new Promise(r => setTimeout(r, 10));
+            const after = rows();
+            const detail = find(view, e => e.attrs['data-part'] === 'pipeline-detail')[0];
+            stop();
+            console.log(JSON.stringify({
+              count: [before.length, after.length],
+              same: before.every((row, i) => row === after[i]),
+              clicked, selected: after.filter(e => has(e, 'selected')).map(e => e.attrs['data-id']),
+              panel: find(detail, e => has(e, 'pdetail')).length,
+            }));
+            """, Api);
+        if (r is not { } v) return;
+        Assert.Equal([4, 4], v.GetProperty("count").EnumerateArray().Select(x => x.GetInt32()));
+        Assert.True(v.GetProperty("same").GetBoolean());
+        Assert.Equal([v.GetProperty("clicked").GetString()], v.GetProperty("selected").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(1, v.GetProperty("panel").GetInt32());
+    }
+
+    [Fact]
+    public void The_browser_does_not_move_the_page_when_a_detail_column_changes_height()
+    {
+        var css = File.ReadAllText(WwwrootFiles.FullPath("app.css"));
+        Assert.Matches(@"\.app-right\s*\{[^}]*overflow-anchor:\s*none", css);
+        var tasks = File.ReadAllText(WwwrootFiles.FullPath("js/tasks.js"));
+        Assert.Contains("panelOffset(", tasks);
+    }
+}

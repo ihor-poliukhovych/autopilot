@@ -9,6 +9,28 @@ public static class EmbeddedSite
     private const string Prefix = "wwwroot/";
     private static readonly FileExtensionContentTypeProvider ContentTypes = new();
 
+    private static readonly Lazy<string> Build = new(() =>
+    {
+        var assembly = typeof(EmbeddedSite).Assembly;
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        foreach (var name in assembly.GetManifestResourceNames().Where(n => n.StartsWith(Prefix, StringComparison.Ordinal)).Order(StringComparer.Ordinal))
+        {
+            hash.AppendData(System.Text.Encoding.UTF8.GetBytes(name));
+            using var stream = assembly.GetManifestResourceStream(name)!;
+            using var buffer = new MemoryStream();
+            stream.CopyTo(buffer);
+            hash.AppendData(buffer.ToArray());
+        }
+
+        return Convert.ToHexString(hash.GetHashAndReset())[..16];
+    });
+
+    /// <summary>
+    /// One id for the page files of this build. An open page compares it with the id it started with and reloads after a
+    /// deploy: a single-page app never loads its modules again by itself, whatever the cache headers say.
+    /// </summary>
+    public static string BuildId => Build.Value;
+
     public static void Use(WebApplication app)
     {
         var assembly = typeof(EmbeddedSite).Assembly;

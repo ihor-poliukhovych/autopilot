@@ -13,6 +13,7 @@ import * as wizard from './wizard.js';
 import { pipelineHref, isOldRunsList } from './pipelinelink.js';
 import { headerSwitch, refreshMode } from './settingsautopilot.js';
 import { parseRoute, projectPage } from './routes.js';
+import { watchBuild } from './build.js';
 import './feedback.js';
 headerSwitch();
 
@@ -36,15 +37,21 @@ function storedTheme() { try { return localStorage.getItem('autopilot-theme'); }
 function applyTheme(theme) {
   if (theme) document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme;
 }
+// The three theme icons in the header: auto (the system's), light, dark; the chosen one is marked with aria-pressed.
+const themeButtons = [...document.querySelectorAll('[data-theme-choice]')];
+function markTheme(theme) {
+  for (const b of themeButtons) b.setAttribute('aria-pressed', String(b.dataset.themeChoice === (theme || 'auto')));
+}
 applyTheme(storedTheme());
-document.getElementById('theme-toggle').addEventListener('click', () => {
-  const dark = document.documentElement.dataset.theme
-    ? document.documentElement.dataset.theme === 'dark'
-    : matchMedia('(prefers-color-scheme: dark)').matches;
-  const next = dark ? 'light' : 'dark';
-  applyTheme(next);
-  try { localStorage.setItem('autopilot-theme', next); } catch { /* the choice just is not remembered */ }
-});
+markTheme(storedTheme());
+for (const b of themeButtons) {
+  b.addEventListener('click', () => {
+    const choice = b.dataset.themeChoice === 'auto' ? null : b.dataset.themeChoice;
+    applyTheme(choice);
+    markTheme(choice);
+    try { if (choice) localStorage.setItem('autopilot-theme', choice); else localStorage.removeItem('autopilot-theme'); } catch { /* the choice just is not remembered */ }
+  });
+}
 
 // ---- routing ----
 function parse() {
@@ -78,7 +85,16 @@ switcher.addEventListener('change', () => {
 let generation = 0;
 let shownPage = '';
 
+// A deploy while the page is open: say so, and load the new page files at the next page change (nothing typed is lost).
+let build = null;
+function newBuild() {
+  if (document.getElementById('new-build')) return;
+  document.body.prepend(h('div', { id: 'new-build', class: 'banner new-build', role: 'status' }, 'A new version of Autopilot is running. ',
+    h('button', { type: 'button', class: 'sm', onclick: () => location.reload() }, 'Reload now')));
+}
+
 async function route() {
+  if (build && build.changed()) { location.reload(); return; }
   const mine = ++generation;
   if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
   const r = parse();
@@ -183,4 +199,6 @@ try {
 } catch (e) {
   toast(e.message, true);
 }
+build = watchBuild(state.build, async () => (await get('/state')).build, newBuild);
+addEventListener('visibilitychange', () => { if (!document.hidden && build) build.check(); });
 route();

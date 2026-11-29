@@ -85,6 +85,18 @@ export function emptyState(text, action, title) {
   return h('div', { class: 'empty' }, h('div', { class: 'icon', 'aria-hidden': 'true' }, '+'), title ? h('h2', {}, title) : null, h('p', {}, text), button);
 }
 
+/** A small stroke icon (one SVG path, currentColor), hidden from screen readers. Without SVG support (tests): a plain span. */
+export function svgIcon(d, size = 16, box = 12) {
+  if (typeof document.createElementNS !== 'function') return h('span', { class: 'icon', 'aria-hidden': 'true' });
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  for (const [k, v] of Object.entries({ width: size, height: size, viewBox: `0 0 ${box} ${box}`, 'aria-hidden': 'true' })) svg.setAttribute(k, String(v));
+  const path = document.createElementNS(ns, 'path');
+  for (const [k, v] of Object.entries({ d, fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5' })) path.setAttribute(k, v);
+  svg.append(path);
+  return svg;
+}
+
 const pad2 = n => String(n).padStart(2, '0');
 export function clock(date = new Date()) { return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`; }
 
@@ -93,22 +105,65 @@ export function clock(date = new Date()) { return `${pad2(date.getHours())}:${pa
  * `counts` is a list of [label, value]; `onRefresh` may return new counts. Returns the element with
  * `update(counts)` to redraw the counts and `stop()` to end the 10 s timer.
  */
+/**
+ * The live indicator (D-047), one component for every page that reads its data again by itself: "Updated hh:mm:ss ·
+ * every N s", a dot that beats on each read (red when it failed), a bar that fills toward the next read and a refresh
+ * icon that spins while it loads. start() reads every N s while the tab is visible; stop() ends that. beat(ok) marks a
+ * read; a failed read says "Not updated since hh:mm:ss". Styled by the shared base (D-050); pages only use these calls.
+ */
+export function liveIndicator({ every = 10, onRefresh } = {}) {
+  const stamp = h('b', { class: 'live-time' }, 'never');
+  const button = h('button', { type: 'button', class: 'refresh', title: 'Read again now' },
+    svgIcon('M10 6a4 4 0 1 1-1.2-2.8M10 1.5V4H7.5', 12), h('span', { class: 'sr-only' }, 'Refresh'));
+  const label = h('span', { class: 'live-label' }, 'Updated ');
+  const everyText = h('span', { class: 'every' }, ` · every ${every} s `);
+  const el = h('span', { class: 'live', 'data-part': 'live', 'data-state': 'wait', role: 'status' },
+    h('span', { class: 'live-dot', 'aria-hidden': 'true' }), h('span', {}, label, stamp), everyText,
+    button, h('span', { class: 'tick', 'aria-hidden': 'true' }));
+  let busy = null;
+  let timer = null;
+  const run = () => {
+    if (busy) return busy;
+    button.disabled = true;
+    button.classList.toggle('loading', true);
+    busy = (async () => {
+      try { await (onRefresh ? onRefresh() : null); } finally { button.disabled = false; button.classList.toggle('loading', false); busy = null; }
+    })();
+    return busy;
+  };
+  button.addEventListener('click', () => run().catch(e => toast(e.message, true)));
+  el.beat = (ok, at = new Date()) => {
+    el.setAttribute('data-state', ok ? 'ok' : 'error');
+    if (ok) stamp.textContent = clock(at);
+    label.textContent = ok ? 'Updated ' : 'Not updated since ';
+    everyText.hidden = !ok;
+    el.classList.toggle('beat', false);
+    void el.offsetWidth; // restart the beat and the tick bar
+    el.classList.toggle('beat', true);
+  };
+  el.refresh = run;
+  el.start = () => {
+    if (timer) return;
+    timer = setInterval(() => (globalThis.document && document.hidden ? undefined : run().catch(() => {})), every * 1000);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+  };
+  el.stop = () => { if (timer) clearInterval(timer); timer = null; };
+  return el;
+}
+
 export function statsStrip({ counts = [], onRefresh, every = 10000 } = {}) {
   const left = h('div', { class: 'stats-counts' });
-  const stamp = h('span', { class: 'stats-updated' });
   const el = h('div', { class: 'stats-strip', role: 'group', 'aria-label': 'Counts' });
   const draw = list => { left.replaceChildren(); for (const [label, value] of list) left.append(h('span', { class: 'stat' }, h('b', {}, String(value)), ' ' + label)); };
-  const touch = () => { stamp.textContent = `updated ${clock()} every ${Math.round(every / 1000)} s`; };
-  const run = async () => {
-    try { const next = onRefresh ? await onRefresh() : null; if (Array.isArray(next)) draw(next); }
-    finally { touch(); }
-  };
-  const button = h('button', { type: 'button', class: 'sm', onclick: () => run().catch(e => toast(e.message, true)) }, 'Refresh');
-  draw(counts); touch();
-  el.append(left, h('div', { class: 'stats-right' }, stamp, button));
-  const timer = every > 0 ? setInterval(() => { if (!document.hidden && el.isConnected) run().catch(() => {}); }, every) : null;
+  const live = liveIndicator({ every: Math.round(every / 1000), onRefresh: async () => {
+    try { const next = onRefresh ? await onRefresh() : null; if (Array.isArray(next)) draw(next); live.beat(true); }
+    catch (e) { live.beat(false); throw e; }
+  } });
+  draw(counts); live.beat(true);
+  el.append(left, h('div', { class: 'stats-right' }, live));
+  if (every > 0) live.start();
   el.update = draw;
-  el.stop = () => { if (timer) clearInterval(timer); };
+  el.stop = () => live.stop();
   return el;
 }
 
