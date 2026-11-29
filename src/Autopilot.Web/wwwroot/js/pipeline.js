@@ -1,5 +1,5 @@
 import { get, post } from './api.js';
-import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit } from './dom.js';
+import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator } from './dom.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 const link = (key, path) => `#/p/${encodeURIComponent(key)}/${path}`;
@@ -567,7 +567,6 @@ export async function render({ view, key, rest, go }) {
   if (rest[0] === 'job' && rest[1]) return renderJob({ view, key, go }, rest[1]);
   const holder = h('div', {}, loading());
   view.append(holder);
-  let timer = null;
   // #/p/<key>/pipeline/running turns the filter on; with no hint the saved choice (default off) applies.
   const filters = { state: '', assignee: '', release: '', label: '', running: initialRunning(rest, key), active: new Set() };
   let selected = taskFromRest(rest);
@@ -576,7 +575,6 @@ export async function render({ view, key, rest, go }) {
   let shown = null; // what the detail panel shows now: task id and tab
   let jobs = [];
   const steps = new Map(); // task id -> the stored steps (log, cost, live chips), loaded for the selected task only
-  let liveCheck = () => {};
   let question = null; // { id, element, stop } of the selected task's open question
   let taskTab = null; // { id, element } of the selected task's Task tab, kept across refreshes
   const dropQuestion = () => { if (question) { question.stop(); question = null; } };
@@ -587,6 +585,7 @@ export async function render({ view, key, rest, go }) {
   const sort = { mode: readSort(key) };
   let order = null; // row order; null means "sort on the next load" (page load or the Sort button)
 
+  const live = liveIndicator({ every: 10, onRefresh: () => load().then(() => live.beat(true), e => { live.beat(false); throw e; }) });
   async function load() {
     const [tasks, runs] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`), selected ? loadSteps(selected) : null]);
     jobs = runs.jobs;
@@ -602,13 +601,9 @@ export async function render({ view, key, rest, go }) {
     const sortedIds = sortItems(tasks.items, sort.mode, activeJobs, tasks.cards).map(i => i.id);
     order = stableOrder(order, sortedIds);
     const resort = () => { order = null; load().catch(e => toast(e.message, true)); };
+    // The page reads itself every 10 s (D-046): the live indicator replaces the old links and the Refresh button.
     const head = h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Pipeline'),
-      h('p', {}, 'Every open task, from backlog to a draft a person merges.')),
-    h('div', { class: 'row' },
-      h('a', { href: link(key, 'inbox') }, 'Inbox'),
-      h('a', { href: link(key, 'runs') }, 'Runs'),
-      h('button', { type: 'button', onclick: () => load().catch(e => toast(e.message, true)) }, 'Refresh'),
-      null));
+      h('p', {}, 'Every open task, from backlog to a draft a person merges.')), live);
 
     if (!tasks.items.length) {
       ui = null; shown = null;
@@ -678,7 +673,7 @@ export async function render({ view, key, rest, go }) {
           // Only the new row is marked: the list is not rebuilt, so it stays where it is (D-044).
           selected = item.id; tabState.tab = null; markSelected(); paintDetail(true);
           requestAnimationFrame(() => { keepStickyFit(detail); placePanel(detail); });
-          loadSteps(item.id).then(ok => { if (ok && String(selected) === String(item.id)) { paintDetail(true); liveCheck(); } });
+          loadSteps(item.id).then(ok => { if (ok && String(selected) === String(item.id)) paintDetail(true); });
         }, activeJobs.get(String(item.id))));
       }
     };
@@ -699,12 +694,10 @@ export async function render({ view, key, rest, go }) {
     return runs;
   }
 
-  const first = await load();
-  const live = () => selected && steps.get(String(selected)) && steps.get(String(selected)).live;
-  if (first && (first.status.busy || first.jobs.some(j => j.job.isActive) || live())) timer = setInterval(() => load().catch(() => {}), 4000);
-  // A task picked later may run in the pool: start the refresh then, and stop it on leave.
-  liveCheck = () => { if (!timer && live()) timer = setInterval(() => load().catch(() => {}), 4000); };
-  return () => { if (timer) clearInterval(timer); dropQuestion(); };
+  // One read now, then every 10 s while the tab is visible; the selection, the open tab and the scroll stay.
+  await load().then(() => live.beat(true), e => { live.beat(false); throw e; });
+  live.start();
+  return () => { live.stop(); dropQuestion(); };
 }
 
 // ---- one job, live ----

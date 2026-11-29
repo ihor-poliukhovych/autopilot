@@ -746,3 +746,17 @@ Inbox answer card. A question answered but still waiting for triage shows as a l
 `needs.js`). The Inbox is unchanged.
 
 Consequences: a tracker task has no question history here (its questions live in the tracker).
+
+## D-046 Pages that read themselves show one live indicator; the Pipeline header loses its links (accepted, 2026-11-29)
+
+The Pipeline page header had Inbox and Runs links and a Refresh button that the owner did not want, and it read the
+list again only while a run was active. The Pool page had its own "updated ... every 10 s" text and button.
+
+Decision: one shared component, `liveIndicator` in `dom.js`: "Updated hh:mm:ss · every N s", a dot that beats on
+each read (red when a read failed), a bar that fills toward the next read, and a small refresh icon that spins while
+it loads. It reads every N seconds and skips a read while the tab is hidden. The Pipeline page reads every 10 s with
+it and keeps the selection, the open tab and the scroll across reads. The Pool page's stats strip uses it too. The
+Inbox and the Tasks page do not read themselves on a timer (Tasks only while a run or triage is active), so they
+keep what they have. The coming design restyles the component; pages only call it.
+
+Consequences: the Pipeline list is read every 10 s even when nothing runs.

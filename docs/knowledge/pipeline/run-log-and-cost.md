@@ -70,3 +70,9 @@ A click on a row only marks that row; the panel opens level with the view (`pane
 
 The steps read returns `questions` (question, asked at, answer, answered at) from the task's history. The panel
 shows answered questions on one line each and expands only the open one with its answer card (D-045).
+
+## The live indicator
+
+`liveIndicator({ every, onRefresh })` in `dom.js` (D-046) is the one component for pages that read themselves:
+`start()` reads every N s while the tab is visible, `stop()` ends it, and `beat(ok)` marks a read. The Pipeline
+page and the Pool stats strip use it. The Pipeline header has no Inbox or Runs links and no Refresh button.
