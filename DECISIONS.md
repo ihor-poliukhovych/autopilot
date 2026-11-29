@@ -589,6 +589,8 @@ has passed, a ring around the current one, small pills for the steps, and labell
 prices" and "Log". It uses this app's colour tokens, so light and dark both work.
 
 Consequences: a change to the panel shows on both pages. The Tasks page loads no extra list for the panel: the
+card comes from its list, and the steps from one small read. A task opened by address beyond the loaded page of
+the list reads its own card (`GET /tasks/{id}/card`).
 card comes from its list, and the steps from one small read.
 
 ## D-037 Failed attempts are counted in the workspace, and the master reads the gate's findings (accepted, 2026-11-29)
