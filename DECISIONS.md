@@ -720,3 +720,16 @@ The page treats those tasks as running, like a job: they pass "Running only", so
 stage and how long it has run.
 
 Consequences: one more read of the pool slots per list read (a small table).
+
+## D-044 Opening a task never moves the list (accepted, 2026-11-29)
+
+In a long Pipeline or Tasks list, a click on a task opened its panel at the top of the right column, far above the
+row. A panel taller than the screen does not stick, so nothing seemed to happen until the person scrolled up, and the
+Pipeline page rebuilt the whole list on every click.
+
+Decision: a click marks the new row and leaves the other rows alone. The panel opens level with the view (16 px under
+the top of the screen, never above its column), and the page does not scroll. The detail column has
+`overflow-anchor: none`, so the browser does not shift the page when the panel grows or shrinks. A refresh keeps
+the offset and the scroll.
+
+Consequences: after scrolling back up, an open panel stays where it was opened until the next task is picked.

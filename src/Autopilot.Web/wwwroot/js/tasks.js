@@ -3,7 +3,7 @@ import { h, clear, toast, badge, ago, field, emptyState, busy, ask } from './dom
 import { pipelineHref } from './pipelinelink.js';
 import { renderTree, expandedStore, findNode } from './tree.js';
 import { parseEditRoute, renderShell } from './taskedit.js';
-import { detailPanel, needsAnswer, questionBlock } from './pipeline.js';
+import { detailPanel, needsAnswer, questionBlock, placePanel } from './pipeline.js';
 
 const TRACKER_NOTE = /live in its tracker/i;
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -26,6 +26,8 @@ export async function render(ctx) {
     sel.auto = false;
     sel.paintList();
     await sel.loadDetail();
+    // The task opens level with the view; the list is not moved (D-044, panelOffset( in pipeline.js).
+    placePanel(right);
   };
   sel.loadDetail = async () => {
     clear(right);

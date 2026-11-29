@@ -60,3 +60,8 @@ panel: stations on one track, a ring on the current one, step pills, "Cost ... a
 
 "Running only" shows the tasks a background job runs and the tasks the pool runs now (`poolRunning` in the task
 list: stage, attempt, since). Their rows sort first and show the stage and its time (D-043).
+
+## Opening a task keeps the list where it is
+
+A click on a row only marks that row; the panel opens level with the view (`panelOffset`, `placePanel` in
+`pipeline.js`, used by the Tasks page too), and the detail column has `overflow-anchor: none` (D-044).

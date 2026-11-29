@@ -76,6 +76,25 @@ const cardOf = (tasks, item) => (tasks.cards && tasks.cards[item.id]) || EMPTY_C
 const labelsOf = (item, c) => item.labels || c.labels || [];
 
 /**
+ * How far down its column the detail panel starts so a task opened from a long list shows level with the view: 16 px
+ * under the top of the screen, never above the column (D-044). columnTop and scrollTop are page coordinates.
+ */
+export function panelOffset(columnTop, scrollTop, gap = 16) {
+  return Math.max(0, Math.round(scrollTop + gap - columnTop));
+}
+
+/**
+ * Places the panel of a task just opened level with the view, so the list stays where it is and the page never scrolls.
+ * It is measured from its column's top, so an earlier offset does not count.
+ */
+export function placePanel(panel) {
+  if (!panel || typeof panel.getBoundingClientRect !== 'function' || !panel.style) return;
+  panel.style.marginTop = '0px';
+  const y = globalThis.scrollY || 0;
+  panel.style.marginTop = `${panelOffset(panel.getBoundingClientRect().top + y, y)}px`;
+}
+
+/**
  * The tasks that run now, by id: the pool's running slots (with their stage and since when) and active background jobs
  * (D-043). "Running only" and the running rows use it, so a task the pool works on counts as running.
  */
@@ -625,6 +644,14 @@ export async function render({ view, key, rest, go }) {
         { from: 'pipeline', taskTab: taskTab && taskTab.id === String(sel.id) ? taskTab.element : null }));
       else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
     };
+    const markSelected = () => {
+      for (const row of list.children || list.kids || []) {
+        if (!row || !row.classList || row.getAttribute === undefined && !row.attrs) continue;
+        const on = String((row.dataset && row.dataset.id) || (row.attrs && row.attrs['data-id'])) === String(selected);
+        row.classList.toggle('selected', on);
+        row.setAttribute('aria-current', on ? 'true' : 'false');
+      }
+    };
     const paintList = () => {
       clear(list);
       const byId = new Map(tasks.items.map(i => [i.id, i]));
@@ -632,7 +659,9 @@ export async function render({ view, key, rest, go }) {
       if (!shown.length) list.append(emptyState('No work item matches these filters.', null, 'Nothing to show'));
       for (const item of shown) {
         list.append(pipelineCard(key, item, cardOf(tasks, item), selected === item.id, () => {
-          selected = item.id; tabState.tab = null; paintList(); paintDetail(true);
+          // Only the new row is marked: the list is not rebuilt, so it stays where it is (D-044).
+          selected = item.id; tabState.tab = null; markSelected(); paintDetail(true);
+          requestAnimationFrame(() => { keepStickyFit(detail); placePanel(detail); });
           loadSteps(item.id).then(ok => { if (ok && String(selected) === String(item.id)) { paintDetail(true); liveCheck(); } });
         }, activeJobs.get(String(item.id))));
       }

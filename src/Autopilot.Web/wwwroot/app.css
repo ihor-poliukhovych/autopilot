@@ -464,6 +464,8 @@ main:has(.tasks-layout) { max-width: none; padding-left: var(--s3); padding-righ
 /* One page scroll: the filters span both columns, the list and the detail panel grow with the document. */
 .pipeline-page > .pipeline-filters { width: 100%; }
 .app-right > .is-sticky { position: sticky; top: var(--s4); }
+/* A detail column that grows or shrinks never moves the page: the list stays where the person left it (D-044). */
+.app-right { overflow-anchor: none; }
 .pcard { display: block; cursor: pointer; text-align: left; border-left: 3px solid transparent; }
 .pcard.selected { border-left-color: var(--accent); background: var(--accent-soft); }
 .pcard-head { display: flex; align-items: center; gap: .5rem; }
