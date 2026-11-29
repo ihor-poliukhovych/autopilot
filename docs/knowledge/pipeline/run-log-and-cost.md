@@ -76,3 +76,8 @@ shows answered questions on one line each and expands only the open one with its
 `liveIndicator({ every, onRefresh })` in `dom.js` (D-047) is the one component for pages that read themselves:
 `start()` reads every N s while the tab is visible, `stop()` ends it, and `beat(ok)` marks a read. The Pipeline
 page and the Pool stats strip use it. The Pipeline header has no Inbox or Runs links and no Refresh button.
+
+## Decision buttons
+
+"I merged it" / "I rejected it" show only for a single-task draft. A card with `byPool` (the pool run log names
+the task, or it is in the pool) shows the run log link and a line about the final PR instead (D-051).

@@ -828,3 +828,16 @@ phone width). Pages adopt the helpers in parts 2-5; `docs/knowledge/ui/look-base
 Consequences: Overpass is only used where it is installed until the font files are served by the app (the content
 policy forbids Google Fonts), so most machines show Segoe UI for now. Dark `--red` (the reference value) is 4.25:1 on
 `--surface`; red text stays bold or next to an icon.
+
+## D-051 "I merged it" / "I rejected it" only for single-task drafts (accepted, 2026-11-29)
+
+The panel offered "I merged it" and "I rejected it" on every task with a run. For a pool task they make no sense:
+the pool merges the task into the integration branch, and a person merges the final PR. Ihor accepted the
+recommendation to keep them for single-task drafts and hide them for pool tasks.
+
+Decision: a card says `byPool` when the pool run log names the task or the task is in the pool. For such a task the
+panel shows the run log link and the line "The pool merges this task into the integration branch; a person merges
+the final PR", without the buttons. A single-task draft keeps both buttons; they still record the person's decision
+that moves the draft past Merge and feeds "Person agrees with gate".
+
+Consequences: the Runs page's run view still has the buttons for every run.
