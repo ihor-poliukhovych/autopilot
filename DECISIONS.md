@@ -797,3 +797,16 @@ and no more. With a task open on a screen 1200 px or wider, the list column is 5
 line; below that it stays 380 px. This replaces the earlier "Tasks uses the full width" rule.
 
 Consequences: on a wide screen the Tasks page has side margins like the other pages.
+
+## D-049 Run pool says what a pause does: Resume and run, or wait until the reset time (accepted, 2026-11-29)
+
+Ihor pressed "Run pool" while the pool had a person pause. The started pool saw the pause and stopped at once, and
+the page said nothing.
+
+Decision: the server does not start a run that would stop at once without saying so. With a person pause, a plain run
+is refused with the reason, and the button reads "Resume and run": it lifts the pause, then starts. With a timed
+pause (a usage limit, or a tool that failed) that has not passed yet, Run is disabled. The page shows "Paused until
+hh:mm: <reason>" next to it, and the server refuses a run until then, even with resume. A timed pause whose time has
+passed does not block a run; the pool lifts it itself.
+
+Consequences: a person pause is lifted by one deliberate click on "Resume and run" (or "Resume now").
