@@ -11,15 +11,18 @@ export function escapeHtml(text) {
 const SAFE_URL = /^(https?:\/\/|mailto:|\/(?!\/)|#)/i;
 
 function inline(s) {
-  const codes = [];
-  s = s.replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+  // Code spans and link tags are held back as placeholders (NUL is stripped from the source, so they cannot collide),
+  // so emphasis only ever touches visible text, never a URL or code.
+  const held = [];
+  const hold = html => `\u0000${held.push(html) - 1}\u0000`;
+  s = s.replace(/`([^`\n]+)`/g, (_, c) => hold(`<code>${c}</code>`));
   s = s.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (m, label, url) =>
-    SAFE_URL.test(url) ? `<a href="${url}" rel="noopener noreferrer" target="_blank">${label}</a>` : m);
+    SAFE_URL.test(url) ? `${hold(`<a href="${url}" rel="noopener noreferrer" target="_blank">`)}${label}</a>` : m);
   s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
     .replace(/__([^_\n]+)__/g, '<strong>$1</strong>')
     .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>')
     .replace(/(^|[^_\w])_([^_\n]+)_(?![_\w])/g, '$1<em>$2</em>');
-  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[Number(i)]}</code>`);
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => held[Number(i)]);
 }
 
 /**
@@ -28,7 +31,7 @@ function inline(s) {
  * code blocks, lists, links (http, https, mailto, relative) and paragraphs.
  */
 export function renderMarkdown(source) {
-  const lines = escapeHtml(String(source ?? '').replace(/\r\n?/g, '\n')).split('\n');
+  const lines = escapeHtml(String(source ?? '').replace(/\u0000/g, '').replace(/\r\n?/g, '\n')).split('\n');
   const out = [];
   let para = [];
   let list = null;
@@ -78,6 +81,12 @@ export function TextEditor({ store, readOnly = false, value } = {}) {
     area.style.height = 'auto';
     if (area.scrollHeight) area.style.height = `${area.scrollHeight + 2}px`;
   };
+  // The element is not in the page yet when this runs (scrollHeight is 0), so measure again after mount and on width changes.
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(grow);
+  if (typeof ResizeObserver === 'function') {
+    let width = -1;
+    new ResizeObserver(() => { if (area.clientWidth !== width) { width = area.clientWidth; grow(); } }).observe(area);
+  }
   const tab = (label, mode) => h('button', { type: 'button', class: 'te-mode', 'data-mode': mode, role: 'tab', onclick: () => show(mode) }, label);
   const write = tab('Write', 'write');
   const view = tab('Preview', 'preview');

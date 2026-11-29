@@ -126,6 +126,47 @@ public sealed class TaskEditEditorTests
     }
 
     [Fact]
+    public void Textarea_grows_again_after_it_is_mounted_so_saved_long_text_is_not_clipped()
+    {
+        var r = Run("""
+            const queue = [];
+            globalThis.requestAnimationFrame = f => queue.push(f);
+            const e = m.TextEditor({ store: st.createChangeStore({ text: { value: 'long saved text' } }) });
+            const before = e.textarea.style.height;
+            e.textarea.scrollHeight = 1200;
+            queue.forEach(f => f());
+            console.log(JSON.stringify([before, e.textarea.style.height, queue.length]));
+            """);
+        if (r is null) return;
+        Assert.Equal("""["auto","1202px",1]""", Json(r));
+    }
+
+    [Fact]
+    public void Emphasis_markers_inside_link_urls_do_not_change_the_href_but_the_label_still_works()
+    {
+        var r = Run("""
+            console.log(JSON.stringify([
+              m.renderMarkdown('[x](https://a.com/_foo_)'),
+              m.renderMarkdown('[x](https://a.com/**b**)'),
+              m.renderMarkdown('[**bold** label](https://a.com/a_b_c)')]));
+            """);
+        if (r is null) return;
+        Assert.Equal("""["<p><a href=\"https://a.com/_foo_\" rel=\"noopener noreferrer\" target=\"_blank\">x</a></p>","<p><a href=\"https://a.com/**b**\" rel=\"noopener noreferrer\" target=\"_blank\">x</a></p>","<p><a href=\"https://a.com/a_b_c\" rel=\"noopener noreferrer\" target=\"_blank\"><strong>bold</strong> label</a></p>"]""", Json(r));
+    }
+
+    [Fact]
+    public void NUL_characters_in_the_input_cannot_forge_placeholders()
+    {
+        var r = Run("""
+            console.log(JSON.stringify([
+              m.renderMarkdown('\u00005\u0000'),
+              m.renderMarkdown('`a` \u00000\u0000 `b`')]));
+            """);
+        if (r is null) return;
+        Assert.Equal("""["<p>5</p>","<p><code>a</code> 0 <code>b</code></p>"]""", Json(r));
+    }
+
+    [Fact]
     public void Write_Preview_switch_toggles_views_and_keeps_the_text()
     {
         var r = Run("""
