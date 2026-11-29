@@ -42,6 +42,16 @@ public sealed class PoolEstimateTests
     }
 
     [Fact]
+    public void The_finish_time_is_whole_minutes_so_two_reads_a_second_apart_match()
+    {
+        var input = Input(left: 20, merges: MergesEvery(30, 6));
+        var a = PoolEstimate.Compute(input with { Now = Now.AddSeconds(12) });
+        var b = PoolEstimate.Compute(input with { Now = Now.AddSeconds(13) });
+        Assert.Equal(a.FinishAt, b.FinishAt);
+        Assert.Equal(0, a.FinishAt!.Value.Second);
+    }
+
+    [Fact]
     public void The_range_comes_from_the_one_and_six_hour_rates()
     {
         // Last hour: 4 merges (every 15 min); 3 h: 4; 6 h: 4 plus 8 older ones = 12.

@@ -90,7 +90,8 @@ export function doneCounts(status) {
 
 /** Where the tasks that wait for the person are, in words. Empty when nothing waits. */
 export function waitingPlace(status) {
-  const parked = status?.parked?.length ?? 0;
+  // With the classification of #523 only the tasks that need a person count.
+  const parked = status?.waitCounts ? status.waitCounts.you : status?.parked?.length ?? 0;
   const run = effectiveStatus(status) === 'NeedsPerson';
   if (parked && run) return `${plural(parked, 'task')} parked in the queue below; the run also needs your decision`;
   if (parked) return `${plural(parked, 'task')} parked in the queue below`;

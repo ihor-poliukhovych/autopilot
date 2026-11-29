@@ -93,7 +93,9 @@ public sealed record PoolEstimate(
             }
         }
 
-        return new(percent, PoolEstimateStates.Estimate, Math.Round(perHour, 2), minutes, input.Now.AddMinutes(minutes), low, high,
+        // FinishAt is whole minutes, so the status reads the same between two reads a second apart (the page redraws only on change).
+        var minute = new DateTimeOffset(input.Now.Ticks - (input.Now.Ticks % TimeSpan.TicksPerMinute), input.Now.Offset);
+        return new(percent, PoolEstimateStates.Estimate, Math.Round(perHour, 2), minutes, minute.AddMinutes(minutes), low, high,
             input.Left, input.WaitingForYou, input.HeldByPool, budget);
     }
 

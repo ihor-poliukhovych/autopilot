@@ -39,6 +39,8 @@ const clockIcon = () => svg({ viewBox: '0 0 28 28', width: 28, height: 28, fill:
 const hhmm = iso => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const hhmmss = iso => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many ?? one + 's'}`;
+// "1h 16m", "50m": the short time of the board's slot rows.
+const short = minutes => (minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`);
 // Pill tones of poolstatus.js as states of the shared status dot.
 const DOT_OF = { run: 'now', ok: 'ok', need: 'human', warn: 'wait', bad: 'wait', idle: '' };
 const CHIP_OF = { run: 'chip run', ok: 'chip ok', need: 'chip warn', warn: 'chip warn', bad: 'chip bad', idle: 'chip' };
@@ -117,10 +119,10 @@ function stepperView(status) {
 /** The small stepper of one running task: Implement, Review, Gate, Merge, and the stage name. */
 function slotStepper(slot) {
   const s = slotSteps(slot.stage);
-  const label = s.label + (slot.attempt > 1 ? `, attempt ${slot.attempt}` : '');
-  return h('div', { class: 'pool-subs', role: 'img', 'aria-label': `Stage: ${label}` },
+  const full = s.label + (slot.attempt > 1 ? `, attempt ${slot.attempt}` : '');
+  return h('div', { class: 'pool-subs', role: 'img', 'aria-label': `Stage: ${full}`, title: full },
     s.dots.map((d, i) => [i > 0 ? h('b', { class: i <= s.at ? 'ok' : '' }) : null, statusDot(d)]),
-    h('span', { class: 'lab' }, label));
+    h('span', { class: 'lab' }, s.label, slot.attempt > 1 ? h('i', {}, ` ×${slot.attempt}`) : null));
 }
 
 export async function render({ view, key }) {
@@ -211,7 +213,7 @@ export async function render({ view, key }) {
     put(tiles,
       tile('Running', `${workingSlots(status).length} / ${s.concurrency ?? 1}`, 'slots busy'),
       tile('This run', counts ? `${counts.thisRunMerged} / ${counts.thisRunPlanned}` : `${doneCounts(status).inRun} / ${status?.progress?.total ?? 0}`, 'done'),
-      tile('Done', est?.percent ?? '–', est?.main ?? `${doneCounts(status).total} merged`, ' pct'),
+      tile('Done', est?.percent ?? '–', est ? est.main.split(', around')[0] : `${doneCounts(status).total} merged`, ' pct'),
       tile('Queue', String(w ? w.slot : readinessCounts(status?.queue).ready), 'waiting for a slot'),
       tile('Waiting for you', String(w ? w.you : status?.parked?.length ?? 0), youSub, (w ? w.you : status?.parked?.length) ? ' red' : ''),
       tile('Agent runs today', String(status?.agentRunsToday ?? 0), s.maxAgentRuns ? `of ${s.maxAgentRuns} allowed` : 'no daily limit'));
@@ -232,7 +234,8 @@ export async function render({ view, key }) {
       h('div', { class: 'pool-progress-body' },
         stepperView(status),
         h('div', { class: 'pool-chips' }, h('span', { class: 'pool-lead' }, lead),
-          chips.map(c => h('span', { class: (CHIP_OF[c.tone] ?? 'chip') + ' sm', title: c.title ?? null }, c.tone === 'run' ? h('span', { class: 'dot', 'aria-hidden': 'true' }) : null, c.text)),
+          // The waiting chips of #523 replace the run's own "waiting for a slot" count.
+          chips.filter(c => !(status?.waitCounts && c.text.endsWith('waiting for a slot'))).map(c => h('span', { class: (CHIP_OF[c.tone] ?? 'chip') + ' sm', title: c.title ?? null }, c.tone === 'run' ? h('span', { class: 'dot', 'aria-hidden': 'true' }) : null, c.text)),
           waitChips(status).map(c => h('span', { class: 'chip sm wait-' + c.group }, c.text))),
         h('div', { class: 'pool-bar', role: 'img', 'aria-label': `${seg.done} done, ${seg.running} running${line ? ', ' + line.replaceAll(' · ', ', ') : ''}` },
           empty ? h('span', { class: 'pool-seg-slot', style: 'flex:1' })
@@ -255,7 +258,7 @@ export async function render({ view, key }) {
       h('span', { class: 'k' }, `slot ${i + 1}`),
       h('div', { class: 't' }, h('a', { class: 'id', href: pipelineTaskHref(key, s.id) }, '#' + s.id), h('span', { class: 'ttl', title: s.title }, s.title)),
       slotStepper(s),
-      h('span', { class: 'num', title: 'Time on this task' }, s.since ? elapsedText(Math.max(0, Math.floor((now - new Date(s.since)) / 60000))) : ''))));
+      h('span', { class: 'num', title: s.since ? `On this task for ${elapsedText(Math.max(0, Math.floor((now - new Date(s.since)) / 60000)))}` : null }, s.since ? short(Math.max(0, Math.floor((now - new Date(s.since)) / 60000))) : ''))));
   }
 
   // ----- the queue: rows in the pool's order, each says what it waits for -----
@@ -330,7 +333,10 @@ export async function render({ view, key }) {
     }
     put(events, h('ol', { class: 'pool-ev-list' }, win.rows.map(e => {
       const v = eventView(e);
-      return h('li', { class: 'pool-ev ' + v.tone }, h('time', { datetime: e.time }, hhmmss(e.time)), h('b', {}, e.event), h('span', {}, v.text));
+      // A parked task that waits for another task or is held by the pool does not "need you" (#523).
+      const wait = e.event === 'TaskParked' && e.taskId ? waitOf(status, e.taskId) : null;
+      const text = wait && wait.group !== 'you' ? `#${e.taskId} parked: ${wait.text}` : v.text === e.event && e.detail ? e.detail : v.text;
+      return h('li', { class: 'pool-ev ' + (wait && wait.group !== 'you' ? 'idle' : v.tone) }, h('time', { datetime: e.time }, hhmmss(e.time)), h('b', {}, e.event), h('span', { title: text }, text));
     })));
   }
 

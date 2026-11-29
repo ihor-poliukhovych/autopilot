@@ -45,14 +45,16 @@ public sealed class NavigationLayoutTests
     }
 
     [Fact]
-    public void Stats_strip_helper_is_exported_and_shown_on_the_pool_view()
+    public void Stats_strip_helper_is_exported_and_the_pool_view_has_its_own_live_indicator()
     {
         var dom = Wwwroot("js/dom.js");
         Assert.Contains("export function statsStrip(", dom);
         Assert.Contains("'Refresh'", dom);
         Assert.Contains("export function liveIndicator(", dom);
         Assert.Contains("const live = liveIndicator({", dom);
-        Assert.Contains("statsStrip({", Wwwroot("js/app.js"));
+        // #574: the Pool page shows the live indicator in its own state bar; the shell adds no "N in pool" strip.
+        Assert.DoesNotContain("statsStrip({", Wwwroot("js/app.js"));
+        Assert.Contains("liveIndicator({ every: EVERY_S", Wwwroot("js/pool.js"));
     }
 
     [Fact]

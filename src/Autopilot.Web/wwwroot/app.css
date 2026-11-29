@@ -823,9 +823,11 @@ a.pool-chip { text-decoration: underline; }
 .pool-seg-other { background: var(--violet); }
 .pool-seg-slot { background: var(--track); }
 .pool-seg-pool { background: color-mix(in srgb, var(--muted) 55%, var(--surface)); }
-.chip.wait-otherTask { box-shadow: inset 3px 0 0 var(--violet); }
-.chip.wait-slot { box-shadow: inset 3px 0 0 var(--track); }
-.chip.wait-pool { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--muted) 55%, var(--surface)); }
+/* each waiting chip carries the colour of its bar segment */
+.chip[class*="wait-"]::before { content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.chip.wait-otherTask::before { background: var(--violet); }
+.chip.wait-slot::before { background: var(--track); }
+.chip.wait-pool::before { background: color-mix(in srgb, var(--muted) 55%, var(--surface)); }
 .pool-stat { display: flex; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
 .pool-stat b { color: var(--text); font-weight: 600; }
 .pool-budget { margin: 0; font-size: 12px; color: var(--faint); }
@@ -868,6 +870,7 @@ a.pool-chip { text-decoration: underline; }
 .pool-ev { display: grid; grid-template-columns: 64px 120px minmax(0, 1fr); gap: 10px; padding: 6px 16px; border-top: 1px solid var(--line-soft); font: 12px/1.6 var(--mono); color: var(--muted); }
 .pool-ev:first-child { border-top: 0; }
 .pool-ev b { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.pool-ev span { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .pool-ev.need span { color: var(--amber-text); }
 .pool-ev.bad span { color: var(--red); }
 .pool-empty { padding: 26px 22px 30px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; color: var(--muted); font-size: 12px; }
@@ -879,7 +882,8 @@ a.pool-chip { text-decoration: underline; }
 .pool-editor { border-top: 1px solid var(--line); background: var(--page); padding: 10px; display: grid; gap: 10px; }
 .pool-editor[hidden] { display: none; }
 .pool-editor .card { margin: 0; }
-.pool-extra, .pool-extra > div { display: grid; gap: 14px; }
+.pool-extra, .pool-extra > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+.pool-extra .card { min-width: 0; overflow-wrap: anywhere; }
 .pool-extra .card { margin: 0; }
 
 /* the ... menu */
