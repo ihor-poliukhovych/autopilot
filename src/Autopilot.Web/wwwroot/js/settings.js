@@ -1,4 +1,4 @@
-import { get, put } from './api.js';
+import { get, post, put } from './api.js';
 import { h, clear, toast, busy, badge, field } from './dom.js';
 import { connectAzureDevOps } from './connect.js';
 import { importPanel } from './importpanel.js';
@@ -17,6 +17,7 @@ export const SETTINGS_GROUPS = [
   { id: 'repository', title: 'Repository', steps: [1, 2] },
   { id: 'task-source', title: 'Task source', steps: [4] },
   { id: 'agent', title: 'Agent and paths', steps: [3, 5] },
+  { id: 'claude', title: 'Claude Code account', steps: [] },
   { id: 'repo-assets', title: 'Repository assets', steps: [] },
   { id: 'context', title: 'Context documents', steps: [] },
 ];
@@ -43,6 +44,7 @@ function groupValue(id, draft) {
     case 'task-source': return sourceLabel(draft);
     case 'agent': return `trust ${trustLabel(draft.trust).toLowerCase()}`;
     case 'repo-assets': return draft.repoAssets || 'none';
+    case 'claude': return 'this computer';
     default: return `${(draft.context || []).length} paths`;
   }
 }
@@ -74,6 +76,8 @@ export async function render({ view, key, refreshState }) {
       ? 'Local tasks: written and kept in this tool.'
       : `Azure DevOps: ${draft.ado.organizationUrl} / ${draft.ado.project}. Only names of environment variables are stored; the secrets are not.`),
     draft.taskSource === 'local' ? connectAzureDevOps(draft) : h('div', { class: 'stack' }, h('p', { class: 'muted small' }, 'Change it in the section "Task source" below.'), importPanel(key))));
+
+  bands.claude.body.append(claudeAccountBlock());
 
   bands['repo-assets'].body.append(h('section', { class: 'card stack' },
     h('div', { class: 'purpose' }, 'The repository\'s own agent files that were found, and which of them the agent may see. Nothing changes until you press Save.'),
@@ -121,6 +125,54 @@ export async function render({ view, key, refreshState }) {
   left.append(h('div', { class: 'card set-save stack' }, save, saveResult));
 
   await contextEditor(bands.context.body, key, draft);
+}
+
+const LOGIN_POLL_MS = 3000;
+const LOGIN_WAIT_MS = 5 * 60 * 1000;
+
+/**
+ * The Claude Code sign-in of this computer: every agent run of every project uses it. "Sign in again" opens
+ * "claude auth login" in a console window; the person signs in there and in the browser, then the block
+ * reads the account again until it changes.
+ */
+export function claudeAccountBlock() {
+  const status = h('div', { 'aria-live': 'polite' }, h('p', { class: 'muted' }, 'Reading the sign-in...'));
+  const show = account => {
+    clear(status);
+    status.append(account.loggedIn
+      ? h('p', {}, badge('signed in', 'ok'), ' ', h('b', {}, account.email || 'unknown email'), account.plan || account.subscription ? ` (${account.plan || account.subscription})` : '')
+      : h('p', {}, badge('not signed in', 'bad'), ' ', account.problem || 'Claude Code is not signed in on this computer.'));
+  };
+  const load = async () => {
+    try { const account = await get('/claude/account'); show(account); return account; }
+    catch (e) { clear(status); status.append(h('div', { class: 'banner bad' }, e.message)); return null; }
+  };
+
+  const check = h('button', { type: 'button' }, 'Check again');
+  check.addEventListener('click', () => busy(check, load));
+  const login = h('button', { type: 'button' }, 'Sign in again');
+  login.addEventListener('click', () => busy(login, async () => {
+    const before = await load();
+    let start;
+    try { start = await post('/claude/login'); }
+    catch (e) { toast(e.message, true); return; }
+    if (!start.started) {
+      status.append(h('div', { class: 'banner bad' }, start.problem || 'The sign-in window could not be opened.', ' Run ', h('code', {}, start.command), ' in a terminal.'));
+      return;
+    }
+    toast('A console window opened. Sign in there and in the browser it opens.');
+    const until = Date.now() + LOGIN_WAIT_MS;
+    while (Date.now() < until) {
+      await new Promise(resolve => setTimeout(resolve, LOGIN_POLL_MS));
+      const now = await load();
+      if (now && now.loggedIn && (!before || !before.loggedIn || now.email !== before.email)) { toast(`Signed in as ${now.email}.`); return; }
+    }
+  }));
+
+  load();
+  return h('section', { class: 'card stack' },
+    h('div', { class: 'purpose' }, 'The Claude Code account of this computer. Every agent run of every project uses it, so when it hits a usage limit the pool stops. Sign in with another account here; the password is entered only in the browser.'),
+    status, h('div', { class: 'row' }, login, check));
 }
 
 async function contextEditor(view, key, draft) {

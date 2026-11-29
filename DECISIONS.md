@@ -657,3 +657,22 @@ re-queueing parked tasks and pausing on repeated failures stay a later task, wit
 Consequences: the running pool picks the check up only after it is restarted with this build. An old binary
 that reads a run holding a `SelfCheck` event would fail to parse it, so the pool and the UI must be updated
 together.
+
+## D-040 The Claude Code sign-in is shown and renewed from Settings, by the person in a console window (accepted, 2026-11-29)
+
+Context: every agent run uses the Claude Code sign-in of the computer (`claude` on PATH, its config folder in
+the user profile). On 29 Nov 2026 that account hit its 5-hour limit while the person had already signed in to
+another account in the desktop app; the pool kept the old one and nothing on the site showed which account it
+used.
+
+Decision: the Settings page has a "Claude Code account" group. `GET /api/claude/account` runs
+`claude auth status` with the same program the agent runs start and returns only `loggedIn`, `email`,
+`subscription`, `plan` and a problem text, never tokens or organisation ids. `POST /api/claude/login` opens
+`claude auth login` in a console window of its own (Windows only; elsewhere it returns the command to run).
+The person signs in there and in the browser; the UI never sees a password or a code. The page then reads
+the account every 3 seconds for up to 5 minutes until it changes. A sign-in form inside the page was rejected:
+it would have to pass the login link and code through the UI.
+
+Consequences: the sign-in is per computer, so the group is the same on every project. The running pool picks
+up a new sign-in on its next agent call, without a restart. Pausing the pool on a usage limit and offering the
+sign-in from that banner is task 569 (after 209).
