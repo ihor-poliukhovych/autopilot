@@ -1,57 +1,78 @@
-import { get, post } from './api.js';
-import { h, clear, toast, badge, emptyState, ago } from './dom.js';
+import { get } from './api.js';
+import { h, clear, toast, emptyState } from './dom.js';
+import { expandedStore } from './tree.js';
+import { flattenEntries, groupByKind, renderKbTree } from './knowledge-tree.js';
+import { renderProposals } from './knowledge-proposals.js';
 
-const base = key => `/projects/${encodeURIComponent(key)}/kb/proposals`;
+export { diffLines } from './knowledge-proposals.js';
 
-/** One diff line with its colour class. A new entry has no diff, so its text is shown as added lines. */
-export function diffLines(proposal) {
-  const text = proposal.diff ?? proposal.content ?? '';
-  const added = proposal.kind === 'NewEntry';
-  return text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n').map(line => {
-    let kind = '';
-    if (added) kind = 'add';
-    else if (line.startsWith('@@')) kind = 'hunk';
-    else if (line.startsWith('+') && !line.startsWith('+++')) kind = 'add';
-    else if (line.startsWith('-') && !line.startsWith('---')) kind = 'del';
-    return h('span', { class: 'ln ' + kind }, (added ? '+' : '') + line);
-  });
+const api = key => `/projects/${encodeURIComponent(key)}/kb`;
+
+/** Address of an entry on the Knowledge page; the whole path is one encoded part. */
+export const entryHref = (key, path) => `#/p/${encodeURIComponent(key)}/knowledge/${encodeURIComponent(path)}`;
+
+/** The entry path in the route (#/p/key/knowledge/<path>), or null for the proposals view. */
+export function pathFromRest(rest) {
+  const path = (rest || []).join('/');
+  return !path || path === 'proposals' ? null : path;
 }
 
-// The knowledge base proposals waiting for a person: each one as a diff with Accept and Reject.
-export async function render({ view, key }) {
-  const list = h('div', { class: 'stack', 'data-part': 'kb-proposals' });
+/**
+ * The Knowledge page: a 340px left column with the entries grouped by kind, and the right pane.
+ * Without a selected entry the right pane shows the proposals waiting for a person.
+ */
+export async function render(ctx) {
+  const { view, key } = ctx;
+  const left = h('div', { class: 'app-left stack', 'data-part': 'kb-left' });
+  const right = h('div', { class: 'app-right', 'data-part': 'kb-right' });
+  view.append(h('div', { class: 'app-layout kb-layout', 'data-page': 'knowledge' }, left, right));
 
-  async function decide(proposal, action) {
-    try {
-      await post(`${base(key)}/${proposal.id}/${action}`);
-      toast(action === 'accept' ? `Applied ${proposal.targetPath} (not committed).` : 'Proposal rejected.');
-    } catch (e) { toast(e.message, true); }
-    await paint();
-  }
+  const page = { key, selected: pathFromRest(ctx.rest), entries: [], groups: [] };
+  const expanded = expandedStore(`autopilot.kb.closed.${key}`);
+  const treeBox = h('div', { 'data-part': 'kb-tree' });
+  const count = h('span', { class: 'muted small', 'data-part': 'kb-count' });
+  const proposalsBtn = h('button', { type: 'button', class: 'sm', 'data-part': 'kb-proposals-btn', onclick: () => select(null) }, 'Proposals');
+  left.append(h('section', { class: 'card kb-tree-card' },
+    h('div', { class: 'kb-head' }, h('h2', {}, 'Knowledge'), count, h('span', { class: 'kb-head-actions' }, proposalsBtn)),
+    treeBox));
 
-  async function paint() {
-    const items = await get(base(key));
-    clear(list);
-    if (!items.length) {
-      list.append(emptyState('Changes to the knowledge base that tasks suggest show up here.', null, 'No pending proposals'));
+  function paintTree() {
+    count.textContent = `${page.entries.length} ${page.entries.length === 1 ? 'entry' : 'entries'}`;
+    proposalsBtn.setAttribute('aria-pressed', String(page.selected === null));
+    if (!page.entries.length) {
+      clear(treeBox);
+      treeBox.append(emptyState('Add Markdown files under docs/knowledge in the project and they show up here, grouped by kind.', null, 'No entries yet'));
       return;
     }
-    for (const p of items) {
-      list.append(h('section', { class: 'card stack kb-proposal', 'data-id': p.id },
-        h('div', { class: 'row between' },
-          h('strong', {}, p.targetPath),
-          h('span', { class: 'row' }, badge(p.kind, 'info'), h('span', { class: 'muted small' }, ago(p.createdAt)))),
-        p.reason ? h('p', { class: 'muted small' }, p.reason) : null,
-        h('pre', { class: 'kb-diff' }, ...diffLines(p)),
-        h('div', { class: 'row between' },
-          h('span', { class: 'small' }, 'From ',
-            ...p.sourceTaskIds.flatMap((id, i) => [i ? ', ' : '', h('a', { href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(id)}` }, `#${id}`)])),
-          h('span', { class: 'row' },
-            h('button', { type: 'button', class: 'sm', onclick: () => decide(p, 'reject') }, 'Reject'),
-            h('button', { type: 'button', class: 'sm primary', onclick: () => decide(p, 'accept') }, 'Accept')))));
-    }
+    renderKbTree(treeBox, { groups: page.groups, selected: page.selected, expanded, onSelect: path => select(path) });
   }
 
-  view.append(h('div', { 'data-page': 'knowledge' }, h('h2', {}, 'Knowledge proposals'), list));
-  await paint();
+  async function loadTree() {
+    try {
+      const tree = await get(`${api(key)}/tree`);
+      page.entries = flattenEntries(tree.roots);
+      page.groups = groupByKind(page.entries);
+    } catch (e) {
+      page.entries = []; page.groups = [];
+      toast(e.message, true);
+    }
+    paintTree();
+  }
+
+  async function paintRight() {
+    clear(right);
+    await renderProposals({ view: right, key, changed: loadTree });
+  }
+
+  // Picking a row keeps the page (no new route), so the address only changes in place.
+  async function select(path) {
+    page.selected = path;
+    paintTree();
+    try { history.replaceState(null, '', path ? entryHref(key, path) : `#/p/${encodeURIComponent(key)}/knowledge`); } catch { /* no history in tests */ }
+    await paintRight();
+  }
+
+  page.select = select;
+  await loadTree();
+  await paintRight();
 }

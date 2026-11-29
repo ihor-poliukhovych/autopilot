@@ -868,3 +868,19 @@ input.pool-switch:checked::after { left: 19px; background: var(--accent-text); }
   .te-tab { flex: 1 1 0; }
   .te-hist-row { flex-direction: column; gap: var(--sp-2); }
 }
+
+/* Knowledge page: 340px tree of entries grouped by kind on the left, the right pane takes the rest; one column below 900px. */
+.kb-layout { --left-col: 340px; grid-template-columns: var(--left-col) minmax(0, 1fr); }
+.kb-layout .app-left, .kb-layout .app-right { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.kb-tree-card { padding: 0; overflow: hidden; }
+.kb-head { display: flex; align-items: center; gap: var(--sp-8); padding: var(--sp-8) var(--sp-10); border-bottom: 1px solid var(--border); }
+.kb-head h2 { margin: 0; font-size: var(--fs-lg); }
+.kb-head-actions { margin-left: auto; display: inline-flex; gap: var(--sp-6); }
+.kb-head button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.kb-tree .tree-entry .tree-tag { max-width: 7rem; overflow: hidden; text-overflow: ellipsis; }
+.kb-tree .tree-icon-kb { color: var(--muted); }
+.kb-tree .tree-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.kb-tree-card .empty { padding: var(--s5) var(--s4); }
+@media (max-width: 900px) {
+  .kb-layout { grid-template-columns: minmax(0, 1fr); overflow-x: hidden; }
+}

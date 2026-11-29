@@ -1,0 +1,208 @@
+// Runs the real Knowledge page modules (wwwroot/js/knowledge*.js) against a small fake DOM and a fake fetch.
+// Usage: node kb-harness.mjs <scenario> <js folder>. Prints one JSON object; KnowledgePageTests asserts on it.
+
+class FakeNode {
+  constructor() { this.parentNode = null; }
+  remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(c => c !== this); this.parentNode = null; }
+}
+class FakeText extends FakeNode {
+  constructor(text) { super(); this.text = String(text); }
+  get textContent() { return this.text; }
+}
+class FakeElement extends FakeNode {
+  constructor(tag) {
+    super();
+    this.tagName = String(tag).toUpperCase(); this.children = []; this.attrs = {}; this.listeners = {}; this.style = { cssText: '' };
+    this.className = ''; this.value = ''; this.dataset = {}; this.hidden = false; this.disabled = false; this.checked = false; this._html = '';
+    const self = this;
+    this.classList = {
+      add: c => { if (!self.hasClass(c)) self.className = (self.className + ' ' + c).trim(); },
+      remove: c => { self.className = self.className.split(/\s+/).filter(x => x && x !== c).join(' '); },
+      toggle: (c, on) => { if (on ?? !self.hasClass(c)) self.classList.add(c); else self.classList.remove(c); },
+      contains: c => self.hasClass(c),
+    };
+  }
+  hasClass(c) { return this.className.split(/\s+/).includes(c); }
+  get textContent() { return this._html ? this._html.replace(/<[^>]+>/g, '') : this.children.map(c => c.textContent).join(''); }
+  set textContent(v) { this.replaceChildren(); this._html = ''; this.append(String(v)); }
+  get innerHTML() { return this._html; }
+  set innerHTML(v) { this.replaceChildren(); this._html = String(v); }
+  setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'class') this.className = String(v); if (k.startsWith('data-')) this.dataset[k.slice(5).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = String(v); }
+  getAttribute(k) { return k === 'class' ? this.className : (this.attrs[k] ?? null); }
+  hasAttribute(k) { return k in this.attrs; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+  removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] ?? []).filter(f => f !== fn); }
+  focus() { globalThis.document.activeElement = this; }
+  append(...items) {
+    for (const item of items) {
+      if (item instanceof FakeFragment) { const moved = [...item.children]; item.children = []; for (const m of moved) this.append(m); continue; }
+      const node = item instanceof FakeNode ? item : new FakeText(item);
+      node.remove(); node.parentNode = this; this.children.push(node);
+    }
+  }
+  prepend(...items) { const old = this.children; this.children = []; this.append(...items); for (const o of old) { o.parentNode = this; this.children.push(o); } }
+  replaceChildren(...items) { for (const c of this.children) c.parentNode = null; this.children = []; this._html = ''; this.append(...items); }
+  replaceWith(node) { const p = this.parentNode; if (!p) return; const i = p.children.indexOf(this); node.remove(); p.children[i] = node; node.parentNode = p; this.parentNode = null; }
+  after(node) { const p = this.parentNode; p.children.splice(p.children.indexOf(this) + 1, 0, node); node.parentNode = p; }
+  get isConnected() { return true; }
+  get firstChild() { return this.children[0] ?? null; }
+  matches(sel) {
+    const re = /([a-zA-Z][\w-]*)|\.([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/g;
+    let m; let any = false;
+    while ((m = re.exec(sel))) {
+      any = true;
+      if (m[1] && this.tagName !== m[1].toUpperCase()) return false;
+      if (m[2] && !this.hasClass(m[2])) return false;
+      if (m[3]) { const v = this.getAttribute(m[3]); if (v === null || (m[4] !== undefined && v !== m[4])) return false; }
+    }
+    return any;
+  }
+  closest(sel) { for (let n = this; n; n = n.parentNode) if (n.matches?.(sel)) return n; return null; }
+  querySelectorAll(sel, out = []) { for (const c of this.children) if (c instanceof FakeElement) { if (c.matches(sel)) out.push(c); c.querySelectorAll(sel, out); } return out; }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
+  fire(type, extra = {}) {
+    const ev = { type, target: this, currentTarget: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...extra };
+    for (const fn of this.listeners[type] ?? []) fn(ev);
+    return ev;
+  }
+  click() { return this.fire('click'); }
+}
+class FakeFragment extends FakeElement { constructor() { super('#fragment'); } }
+
+const toasts = new FakeElement('div');
+const dialog = new FakeElement('dialog');
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; };
+globalThis.Node = FakeNode;
+globalThis.document = {
+  createElement: t => new FakeElement(t),
+  createElementNS: (_ns, t) => new FakeElement(t),
+  createDocumentFragment: () => new FakeFragment(),
+  createTextNode: t => new FakeText(t),
+  getElementById: id => (id === 'toasts' ? toasts : id === 'dialog' ? dialog : null),
+  activeElement: null,
+  hidden: false,
+};
+const store = new Map();
+globalThis.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) };
+const addresses = [];
+globalThis.history = { replaceState: (_s, _t, url) => addresses.push(url), pushState: (_s, _t, url) => addresses.push(url) };
+globalThis.location = { hash: '' };
+globalThis.addEventListener = () => {};
+globalThis.removeEventListener = () => {};
+globalThis.setTimeout = (fn) => { fn(); return 0; };
+globalThis.clearTimeout = () => {};
+
+// fake fetch: routes keyed by "METHOD path" (path without the /api prefix and without the query) -> handler(url, body)
+const calls = [];
+let routes = {};
+globalThis.fetch = async (url, options = {}) => {
+  const method = options.method || 'GET';
+  const path = url.replace(/^\/api/, '');
+  const body = options.body ? JSON.parse(options.body) : undefined;
+  calls.push({ method, path, body });
+  const handler = routes[`${method} ${path.split('?')[0]}`];
+  const [status, data] = handler ? await handler(path, body) : [404, { error: `no route ${method} ${path}` }];
+  return { ok: status >= 200 && status < 300, status, headers: { get: () => null }, text: async () => (data === undefined ? '' : JSON.stringify(data)) };
+};
+globalThis.performance ??= { now: () => 0 };
+const tick = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
+
+const [, , scenario, srcDir] = process.argv;
+const { pathToFileURL } = await import('node:url');
+const { resolve } = await import('node:path');
+const url = name => pathToFileURL(resolve(srcDir, name)).href;
+const kb = await import(url('knowledge.js'));
+const kbTree = await import(url('knowledge-tree.js'));
+
+const entry = (path, title, kind, tags = []) => ({ name: path.split('/').pop(), path, type: 'entry', kind, title, tags, children: [] });
+const folder = (path, children) => ({ name: path.split('/').pop(), path, type: 'folder', kind: null, title: null, tags: [], children });
+const sampleTree = {
+  roots: [
+    folder('docs/knowledge', [
+      entry('docs/knowledge/coding-style.md', 'Coding style', 'rule', ['code', 'style']),
+      entry('docs/knowledge/glossary.md', 'Words we use', 'glossary'),
+      folder('docs/knowledge/area', [entry('docs/knowledge/area/build.md', 'Build steps', 'rule', ['build'])]),
+      entry('docs/knowledge/scratch.md', 'Scratch', 'note'),
+    ]),
+    folder('docs/adr', [entry('docs/adr/0001-storage.md', 'Store tasks as files', 'adr')]),
+  ],
+};
+const baseRoutes = () => ({
+  'GET /projects/demo/kb/tree': () => [200, sampleTree],
+  'GET /projects/demo/kb/proposals': () => [200, []],
+});
+const rowsOf = box => box.querySelectorAll('.tree-row');
+const part = (el, name) => el.querySelector(`[data-part="${name}"]`);
+async function page(rest = []) {
+  const view = new FakeElement('main');
+  await kb.render({ view, key: 'demo', rest, project: { key: 'demo' } });
+  await tick();
+  return view;
+}
+
+let result;
+switch (scenario) {
+  case 'tree': {
+    routes = baseRoutes();
+    const view = await page();
+    const tree = part(view, 'kb-tree');
+    const rows = rowsOf(tree);
+    result = {
+      layout: view.querySelector('[data-page="knowledge"]').className,
+      count: part(view, 'kb-count').textContent,
+      rows: rows.map(r => (r.hasClass('tree-group') ? 'G:' : 'E:') + r.querySelector('.tree-title').textContent),
+      groupCounts: rows.filter(r => r.hasClass('tree-group')).map(r => r.querySelector('.tree-count').textContent),
+      tags: rows.filter(r => r.dataset.path === 'docs/knowledge/coding-style.md').map(r => r.querySelectorAll('.tree-tag').map(t => t.textContent))[0],
+      role: tree.getAttribute('role'),
+      proposalsShown: part(view, 'kb-proposals-view') !== null,
+      proposalsPressed: part(view, 'kb-proposals-btn').getAttribute('aria-pressed'),
+    };
+    break;
+  }
+  case 'select': {
+    routes = baseRoutes();
+    const view = await page();
+    const tree = part(view, 'kb-tree');
+    rowsOf(tree).find(r => r.dataset.path === 'docs/knowledge/area/build.md').click();
+    await tick();
+    const selected = rowsOf(tree).filter(r => r.hasClass('selected')).map(r => r.dataset.path);
+    const ariaSelected = rowsOf(tree).filter(r => r.getAttribute('aria-selected') === 'true').map(r => r.dataset.path);
+    // collapse the Notes group, then render a new page: the closed group is remembered
+    rowsOf(tree).find(r => r.dataset.kind === 'note').click();
+    const afterCollapse = rowsOf(tree).length;
+    const again = await page();
+    const remembered = rowsOf(part(again, 'kb-tree')).length;
+    // back to proposals
+    part(view, 'kb-proposals-btn').click();
+    await tick();
+    result = { selected, ariaSelected, address: addresses[0], afterCollapse, remembered, proposalsAddress: addresses.at(-1), noneSelected: rowsOf(tree).filter(r => r.hasClass('selected')).length };
+    break;
+  }
+  case 'route': {
+    routes = baseRoutes();
+    const view = await page([encodeURIComponent('docs/adr/0001-storage.md')].map(decodeURIComponent));
+    result = {
+      selected: rowsOf(part(view, 'kb-tree')).filter(r => r.hasClass('selected')).map(r => r.dataset.path),
+      href: kb.entryHref('demo', 'docs/adr/0001-storage.md'),
+      fromRest: [kb.pathFromRest([]), kb.pathFromRest(['proposals']), kb.pathFromRest(['docs', 'knowledge', 'a.md']), kb.pathFromRest(['docs/knowledge/a.md'])],
+    };
+    break;
+  }
+  case 'empty': {
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/tree': () => [200, { roots: [folder('docs/knowledge', [])] }] };
+    const view = await page();
+    result = { count: part(view, 'kb-count').textContent, empty: part(view, 'kb-tree').querySelector('.empty')?.textContent ?? '' };
+    break;
+  }
+  case 'group': {
+    const entries = kbTree.flattenEntries(sampleTree.roots);
+    const groups = kbTree.groupByKind([...entries, { path: 'x.md', title: 'X', kind: 'zeta', tags: [] }]);
+    result = { kinds: groups.map(g => g.kind), labels: groups.map(g => g.label), firstRule: groups[0].entries.map(e => e.title) };
+    break;
+  }
+  default:
+    throw new Error('unknown scenario ' + scenario);
+}
+console.log(JSON.stringify(result));

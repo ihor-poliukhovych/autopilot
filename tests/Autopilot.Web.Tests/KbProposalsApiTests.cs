@@ -129,7 +129,9 @@ public sealed class KbProposalsApiTests
     [Fact]
     public void The_Knowledge_page_shows_diffs_with_buttons_task_links_and_an_empty_state()
     {
-        var js = Wwwroot("js/knowledge.js");
+        // The page (js/knowledge.js) keeps the proposals view in its right pane; the view itself lives in js/knowledge-proposals.js.
+        Assert.Contains("renderProposals", Wwwroot("js/knowledge.js"));
+        var js = Wwwroot("js/knowledge-proposals.js");
         Assert.Contains("/kb/proposals", js);
         Assert.Contains("'Accept'", js);
         Assert.Contains("'Reject'", js);
