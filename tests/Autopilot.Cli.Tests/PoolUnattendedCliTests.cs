@@ -83,6 +83,7 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.True(merged.Merged, merged.Message);
         Assert.Contains("class One {}", await repo.GitAsync("show", $"{branch}:src/one.cs"), StringComparison.Ordinal);
         Assert.Equal(mainBefore, (await repo.GitAsync("rev-parse", "main")).Trim()); // the base branch is untouched
+        Assert.Equal("chore: merge task 1", (await repo.GitAsync("log", "-1", "--format=%s", branch!)).Trim());
         var info = service.Info();
         Assert.Equal(branch, info.Branch);
         Assert.Equal("1", Assert.Single(info.Merges).WorkItemId);
@@ -302,6 +303,30 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.Equal("https://example.test/pr/9", service.Info().FinalPrUrl);
         Assert.Equal(["git push --set-upstream origin integration/night", "gh pr create --draft --base"], calls);
         Assert.DoesNotContain(calls, c => c.Contains("merge", StringComparison.OrdinalIgnoreCase) || c.Contains("ready", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task The_final_pr_title_is_conventional_for_one_task_and_for_several_and_the_body_lists_every_branch()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var service = Service(repo, Config(c => c with { Pool = c.Pool with { Integration = new IntegrationConfig { Branch = "integration/night" } } }));
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default);
+        var pattern = new System.Text.RegularExpressions.Regex(@"^[a-z]+\([a-z-]+\): \S.*$");
+
+        await TaskBranchAsync(repo, "autopilot/7", "src/seven.cs", "class Seven {}\n");
+        await service.MergeAsync("7", "autopilot/7", default);
+        var one = service.FinalPrText();
+        Assert.Matches(pattern, one.Title);
+        Assert.StartsWith("feat(pool): ", one.Title, StringComparison.Ordinal);
+        Assert.Contains("task 7", one.Title, StringComparison.Ordinal);
+
+        await TaskBranchAsync(repo, "autopilot/8", "src/eight.cs", "class Eight {}\n");
+        await service.MergeAsync("8", "autopilot/8", default);
+        var many = service.FinalPrText();
+        Assert.Matches(pattern, many.Title);
+        Assert.Equal("feat(pool): merge 2 tasks from integration/night", many.Title);
+        Assert.Contains("`autopilot/7`", many.Body, StringComparison.Ordinal);
+        Assert.Contains("`autopilot/8`", many.Body, StringComparison.Ordinal);
     }
 
     // ---------- command line ----------
