@@ -102,7 +102,15 @@ public static class ProjectCommand
                 };
             }
 
-            config = ProjectProposal.ApplySets(config, sets);
+            try
+            {
+                config = ProjectProposal.ApplySets(config, sets);
+            }
+            catch (ProposalException ex)
+            {
+                throw new UsageException(ex.Message);
+            }
+
             if (detected is not null)
             {
                 await context.Out.WriteLineAsync(ProjectProposal.Describe(config, conventions)).ConfigureAwait(false);
