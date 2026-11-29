@@ -65,3 +65,8 @@ list: stage, attempt, since). Their rows sort first and show the stage and its t
 
 A click on a row only marks that row; the panel opens level with the view (`panelOffset`, `placePanel` in
 `pipeline.js`, used by the Tasks page too), and the detail column has `overflow-anchor: none` (D-044).
+
+## Questions in the panel
+
+The steps read returns `questions` (question, asked at, answer, answered at) from the task's history. The panel
+shows answered questions on one line each and expands only the open one with its answer card (D-045).

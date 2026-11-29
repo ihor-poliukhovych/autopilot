@@ -505,11 +505,27 @@ export function needsAnswer(item, c) {
  * The open question of a task as the Inbox draws it (needs.js): picking an option only selects it, Save saves it.
  * The element is kept across refreshes, so a picked option and typed text stay. `stop` ends its background work.
  */
+/**
+ * The task's questions, one line each: the question, then the answer it got (D-045). Only the open question is expanded,
+ * highlighted, with its answer card (`card`, from questionBlock). Null when there is neither a question nor a card.
+ */
+export function questionsBlock(questions, card) {
+  const list = questions || [];
+  const open = list.length && !list[list.length - 1].answer ? list[list.length - 1] : null;
+  if (!list.length && !card) return null;
+  const line = q => h('li', { class: 'pq answered' },
+    h('span', { class: 'pq-q', title: q.question }, q.question), ' ', h('span', { class: 'pq-a', title: q.answer }, `→ ${q.answer}`));
+  return h('section', { class: 'pdetail-questions', 'data-part': 'questions', 'aria-label': 'Questions' },
+    h('ol', { class: 'pq-list' },
+      list.filter(q => q.answer).map(line),
+      open || card ? h('li', { class: 'pq open' }, card || h('p', { class: 'pq-q' }, open.question)) : null));
+}
+
 export async function questionBlock(key, item, onAnswered) {
   const holder = h('div', { class: 'pdetail-question-card' });
   const element = h('section', { class: 'pdetail-question', 'data-part': 'question', 'aria-label': 'Question for you' }, holder);
   const needs = await import('./needs.js'); // loaded only when a task has a question
-  const stop = await needs.render({ view: holder, key, only: String(item.id), quiet: true,
+  const stop = await needs.render({ view: holder, key, only: String(item.id), quiet: true, openOnly: true,
     onChange: current => { if (!current.length) onAnswered(); } });
   return { element, stop: typeof stop === 'function' ? stop : () => {} };
 }
@@ -541,7 +557,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     h('div', { class: 'pdetail-head' }, h('span', { class: 'pdetail-id' }, `#${item.id}`), h('h2', { class: 'pdetail-title', title: item.title }, item.title)),
     joined.length ? h('div', { class: 'pdetail-meta mono small muted' }, joined) : null,
     h('div', { class: 'tabs ptabs', role: 'tablist' }, tabs.map(tab)),
-    body || h('div', { class: 'pdetail-pipeline' }, question || null, jobsSection(key, jobsForTask(jobs, item.id), reload), runSection(key, item, reload), stepper(stages),
+    body || h('div', { class: 'pdetail-pipeline' }, questionsBlock(steps && steps.questions, question), jobsSection(key, jobsForTask(jobs, item.id), reload), runSection(key, item, reload), stepper(stages),
         h('dl', { class: 'pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
         costBlock(steps && steps.cost),
         logBlock(panelLog(steps, d.log))));

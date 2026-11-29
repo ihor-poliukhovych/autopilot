@@ -466,6 +466,12 @@ main:has(.tasks-layout) { max-width: none; padding-left: var(--s3); padding-righ
 .app-right > .is-sticky { position: sticky; top: var(--s4); }
 /* A detail column that grows or shrinks never moves the page: the list stays where the person left it (D-044). */
 .app-right { overflow-anchor: none; }
+/* The questions of a task in the panel: answered ones on one line, the open one highlighted with its card (D-045). */
+.pq-list { list-style: none; margin: 0 0 var(--s3); padding: 0; display: grid; gap: 4px; font-size: var(--fs-sm); }
+.pq.answered { display: flex; gap: 6px; min-width: 0; color: var(--muted); }
+.pq.answered .pq-q { flex: 1 1 50%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.pq.answered .pq-a { flex: 1 1 50%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pq.open { padding: 8px; border: 1px solid var(--warn); border-radius: var(--radius-sm); background: var(--warn-soft); }
 .pcard { display: block; cursor: pointer; text-align: left; border-left: 3px solid transparent; }
 .pcard.selected { border-left-color: var(--accent); background: var(--accent-soft); }
 .pcard-head { display: flex; align-items: center; gap: .5rem; }

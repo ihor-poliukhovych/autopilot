@@ -733,3 +733,16 @@ the top of the screen, never above its column), and the page does not scroll. Th
 the offset and the scroll.
 
 Consequences: after scrolling back up, an open panel stays where it was opened until the next task is picked.
+
+## D-045 The panel lists a task's questions compactly; only the open one is expanded (accepted, 2026-11-29)
+
+The Pipeline panel showed the full answer card even for a question that was already answered and only waited for
+triage, and it showed nothing of the earlier questions of the task.
+
+Decision: the steps read returns the task's questions from its history: each needs-human triage is a question, and
+the first "Answer to the triage question" comment after it is its answer. The panel lists every answered question
+on one line (question, then the answer after an arrow). Only an open question is expanded and highlighted, with the
+Inbox answer card. A question answered but still waiting for triage shows as a line, not as a card (`openOnly` in
+`needs.js`). The Inbox is unchanged.
+
+Consequences: a tracker task has no question history here (its questions live in the tracker).
