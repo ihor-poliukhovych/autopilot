@@ -799,3 +799,30 @@ input.pool-switch:checked::after { left: 19px; background: var(--accent-text); }
   .tb-controls input.tb-search { flex: 1 1 100%; width: auto; min-height: var(--h-touch); }
   .tb-btn, .tb-chip, .tb-run { min-height: var(--h-touch); }
 }
+
+/* Task edit History / Comments tabs (taskedit-tabs.js). Tokens only. */
+.te-tabs-strip { display: flex; flex-direction: column; gap: var(--sp-8); min-width: 0; }
+.te-tabs { display: flex; gap: var(--sp-4); border-bottom: 1px solid var(--border); }
+.te-tab { min-height: var(--h-tab); padding: 0 var(--sp-12); font-size: var(--fs-body); border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--text-2); }
+.te-tab:hover { background: var(--surface-2); }
+.te-tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 650; }
+.te-tabs-strip [role="tabpanel"][hidden] { display: none; }
+.te-hist-list, .te-comment-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-6); }
+.te-hist-row { display: flex; align-items: baseline; gap: var(--sp-12); font-size: var(--fs-body); }
+.te-hist-time { flex: 0 0 auto; min-width: 6rem; font-family: var(--mono); font-size: var(--fs-sm); color: var(--muted); }
+.te-hist-body { min-width: 0; overflow-wrap: anywhere; }
+.te-hist-detail { color: var(--muted); font-size: var(--fs-sm); white-space: pre-wrap; }
+.te-comment { padding: var(--sp-8) var(--sp-10); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-control); }
+.te-comment-who { color: var(--muted); font-size: var(--fs-sm); }
+.te-comment-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.te-composer { display: flex; flex-direction: column; gap: var(--sp-6); margin-top: var(--sp-8); }
+.te-comment-input { width: 100%; box-sizing: border-box; resize: vertical; }
+.te-composer-row { display: flex; justify-content: flex-end; }
+.te-comment-error { margin: var(--sp-6) 0 0; color: var(--warn); font-size: var(--fs-sm); }
+.te-comment-post:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 900px) { .te-tabs-strip { width: 100%; } }
+@media (max-width: 640px) {
+  .te-tab, .te-comment-post { min-height: var(--h-touch); }
+  .te-tab { flex: 1 1 0; }
+  .te-hist-row { flex-direction: column; gap: var(--sp-2); }
+}
