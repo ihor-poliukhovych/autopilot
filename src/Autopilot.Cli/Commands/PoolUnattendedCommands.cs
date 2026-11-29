@@ -116,9 +116,10 @@ internal static class PoolUnattendedCommands
             return current.Pool;
         }
 
+        var agentRuns = new Autopilot.Core.Runs.AgentRunRecorder(new Autopilot.Core.Runs.AgentRunStore(workspace, project.Key), clock);
         var master = new ClaudePoolMaster(ProjectServices.CreateRunner(context, config), config.Pool.Master, repoRoot,
             Path.Combine(workspace.ProjectFolder(project.Key), "pool-master"), ReadRules(settings),
-            git, () => branch, worktreeRoot);
+            git, () => branch, worktreeRoot, agentRuns);
         var runner = new PoolRunner(new PoolService(workspace, project.Key), new Autopilot.Core.Runs.RunStore(workspace, project.Key),
             new ProjectRunLock(workspace, context.IsProcessAlive), project.Key, pipeline.ImplementAsync,
             new PoolRunOptions
@@ -136,9 +137,11 @@ internal static class PoolUnattendedCommands
                 History = new PoolRunHistoryStore(workspace),
                 IntegrationBranch = () => branch,
                 FinalPrUrl = () => integration.Info().FinalPrUrl,
+                AgentRuns = agentRuns,
             });
 
         pipeline.StageReporter = runner.ReportStage;
+        pipeline.AgentRunRecorder = agentRuns;
 
         if (branch is not null)
         {

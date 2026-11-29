@@ -1,0 +1,242 @@
+using Autopilot.Core.Workspace;
+using Microsoft.Data.Sqlite;
+
+namespace Autopilot.Core.Runs;
+
+/// <summary>
+/// The role of one step of a task's run. Triage, implementer, reviewer, conflicts and master are agent runs; gate,
+/// publish and merge are the harness's own steps, stored with zero tokens so the log shows when they ran.
+/// </summary>
+public static class AgentRunRoles
+{
+    public const string Triage = "triage";
+    public const string Implementer = "implementer";
+    public const string Reviewer = "reviewer";
+
+    /// <summary>The implementer run that resolves a merge conflict with the moved base branch.</summary>
+    public const string Conflicts = "conflicts";
+    public const string Gate = "gate";
+    public const string Publish = "publish";
+    public const string Merge = "merge";
+    public const string Master = "master";
+
+    /// <summary>True for a step that runs no agent and so has no tokens and no cost.</summary>
+    public static bool IsHarnessStep(string role) => role is Gate or Publish or Merge;
+}
+
+/// <summary>One stored step of a task's run. <see cref="EndedAt"/> is null while it runs.</summary>
+public sealed record AgentRunRecord(
+    long Id,
+    string TaskId,
+    string? PipelineRunId,
+    string Role,
+    int? Round,
+    int? Attempt,
+    DateTimeOffset StartedAt,
+    DateTimeOffset? EndedAt,
+    bool? Succeeded,
+    TokenUsage Usage,
+    decimal? CostUsd,
+    string? Model,
+    string? Error)
+{
+    public bool Running => EndedAt is null;
+
+    /// <summary>The role with its round, for example "reviewer round 2".</summary>
+    public string Name => Round is { } round ? $"{Role} round {round}" : Role;
+}
+
+/// <summary>Sums over a set of runs. <see cref="RunsWithoutCost"/> counts finished agent runs that reported no cost.</summary>
+public sealed record AgentRunTotals(int Runs, TokenUsage Usage, decimal CostUsd, int RunsWithoutCost)
+{
+    public static AgentRunTotals Zero { get; } = new(0, TokenUsage.Zero, 0m, 0);
+}
+
+/// <summary>
+/// Writes and reads the steps of task runs (table <c>agent_runs</c>, one row per step). The store creates the table
+/// itself instead of a numbered migration: the schema version stays the same, so an older binary that shares the
+/// workspace (a running pool) keeps opening it (D-029).
+/// </summary>
+public sealed class AgentRunStore(Workspace.Workspace workspace, string projectKey)
+{
+    private const string Columns =
+        "id, task_id, pipeline_run_id, role, round, attempt, started_at, ended_at, succeeded, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, model, error";
+
+    private const string CreateTable = """
+        CREATE TABLE IF NOT EXISTS agent_runs (
+            id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+            project_key           TEXT NOT NULL,
+            task_id               TEXT NOT NULL,
+            pipeline_run_id       TEXT NULL,
+            role                  TEXT NOT NULL,
+            round                 INTEGER NULL,
+            attempt               INTEGER NULL,
+            started_at            TEXT NOT NULL,
+            ended_at              TEXT NULL,
+            succeeded             INTEGER NULL,
+            input_tokens          INTEGER NOT NULL DEFAULT 0,
+            output_tokens         INTEGER NOT NULL DEFAULT 0,
+            cache_read_tokens     INTEGER NOT NULL DEFAULT 0,
+            cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+            cost_usd              REAL NULL,
+            model                 TEXT NULL,
+            error                 TEXT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ix_agent_runs_task ON agent_runs (project_key, task_id, started_at);
+        CREATE INDEX IF NOT EXISTS ix_agent_runs_pipeline ON agent_runs (pipeline_run_id, started_at);
+        """;
+
+    /// <summary>Stores the start of a step and returns its id.</summary>
+    public long Start(string taskId, string role, int? round, int? attempt, string? pipelineRunId, DateTimeOffset at)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(role);
+        using var connection = Open();
+        Db.Execute(connection,
+            "INSERT INTO agent_runs (project_key, task_id, pipeline_run_id, role, round, attempt, started_at) VALUES ($k, $t, $p, $r, $n, $a, $s)",
+            ("$k", projectKey), ("$t", taskId), ("$p", pipelineRunId), ("$r", role), ("$n", round), ("$a", attempt), ("$s", Db.Stamp(at)));
+        using var id = Db.Command(connection, "SELECT last_insert_rowid()");
+        return Convert.ToInt64(id.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Stores the end of a step: whether it succeeded, what it used and what it cost (null when not reported).</summary>
+    public void Finish(long id, DateTimeOffset at, bool succeeded, TokenUsage usage, decimal? costUsd, string? model, string? error)
+    {
+        ArgumentNullException.ThrowIfNull(usage);
+        using var connection = Open();
+        Db.Execute(connection,
+            "UPDATE agent_runs SET ended_at = $e, succeeded = $ok, input_tokens = $in, output_tokens = $out, cache_read_tokens = $cr, "
+            + "cache_creation_tokens = $cc, cost_usd = $c, model = $m, error = $err WHERE id = $id AND project_key = $k",
+            ("$e", Db.Stamp(at)), ("$ok", succeeded ? 1 : 0), ("$in", usage.InputTokens), ("$out", usage.OutputTokens),
+            ("$cr", usage.CacheReadInputTokens), ("$cc", usage.CacheCreationInputTokens), ("$c", costUsd is { } cost ? (double)cost : null),
+            ("$m", model), ("$err", error), ("$id", id), ("$k", projectKey));
+    }
+
+    /// <summary>The steps of a task, oldest first.</summary>
+    public IReadOnlyList<AgentRunRecord> ForTask(string taskId)
+    {
+        using var connection = Open();
+        return Db.Query(connection, Read,
+            $"SELECT {Columns} FROM agent_runs WHERE project_key = $k AND task_id = $t ORDER BY started_at, id", ("$k", projectKey), ("$t", taskId));
+    }
+
+    /// <summary>The steps of one pool run, oldest first.</summary>
+    public IReadOnlyList<AgentRunRecord> ForPipelineRun(string pipelineRunId)
+    {
+        using var connection = Open();
+        return Db.Query(connection, Read,
+            $"SELECT {Columns} FROM agent_runs WHERE project_key = $k AND pipeline_run_id = $p ORDER BY started_at, id", ("$k", projectKey), ("$p", pipelineRunId));
+    }
+
+    /// <summary>Totals over the given steps. A harness step (cost 0) and a running step do not count as "without cost".</summary>
+    public static AgentRunTotals Total(IEnumerable<AgentRunRecord> runs)
+    {
+        ArgumentNullException.ThrowIfNull(runs);
+        var totals = AgentRunTotals.Zero;
+        foreach (var run in runs)
+        {
+            totals = new AgentRunTotals(
+                totals.Runs + 1,
+                totals.Usage.Add(run.Usage),
+                totals.CostUsd + (run.CostUsd ?? 0m),
+                totals.RunsWithoutCost + (run is { CostUsd: null, Running: false } ? 1 : 0));
+        }
+
+        return totals;
+    }
+
+    private SqliteConnection Open()
+    {
+        var connection = workspace.Open();
+        try
+        {
+            Db.Execute(connection, CreateTable);
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
+    }
+
+    private static AgentRunRecord Read(SqliteDataReader r) => new(
+        r.GetInt64(0), r.GetString(1), Db.StringOrNull(r, 2), r.GetString(3),
+        r.IsDBNull(4) ? null : r.GetInt32(4), r.IsDBNull(5) ? null : r.GetInt32(5),
+        Db.ParseStamp(r.GetString(6)), Db.ParseStampOrNull(r, 7), r.IsDBNull(8) ? null : r.GetInt32(8) != 0,
+        new TokenUsage(r.GetInt64(9), r.GetInt64(10), r.GetInt64(11), r.GetInt64(12)),
+        r.IsDBNull(13) ? null : (decimal)r.GetDouble(13), Db.StringOrNull(r, 14), Db.StringOrNull(r, 15));
+}
+
+/// <summary>
+/// Records the steps of a task's run for the pipeline, the pool and the pool master. A failing write never stops a run.
+/// The pool sets <see cref="PipelineRunId"/> and <see cref="Attempt"/>; outside a pool both give null.
+/// </summary>
+public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = null)
+{
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
+    public Func<string?>? PipelineRunId { get; set; }
+
+    public Func<string, int?>? Attempt { get; set; }
+
+    /// <summary>Stores the start of a step; end it with <see cref="Scope.End(AgentRunResult)"/>.</summary>
+    public Scope Begin(string taskId, string role, int? round = null)
+    {
+        try
+        {
+            var id = store.Start(taskId, role, round, Attempt?.Invoke(taskId), PipelineRunId?.Invoke(), _clock.GetUtcNow());
+            return new Scope(this, id);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new Scope(this, null);
+        }
+    }
+
+    private void Finish(long id, bool succeeded, TokenUsage usage, decimal? cost, string? model, string? error)
+    {
+        if (id == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            store.Finish(id, _clock.GetUtcNow(), succeeded, usage, cost, model, error);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+        }
+    }
+
+    /// <summary>A started step. Ending it twice keeps the first end.</summary>
+    public sealed class Scope
+    {
+        private readonly AgentRunRecorder _recorder;
+
+        // 0 means no stored row (the start failed) or already ended; stored ids start at 1.
+        private long _id;
+
+        internal Scope(AgentRunRecorder recorder, long? id)
+        {
+            _recorder = recorder;
+            _id = id ?? 0;
+        }
+
+        /// <summary>Ends an agent run with what the agent reported.</summary>
+        public void End(AgentRunResult result)
+        {
+            ArgumentNullException.ThrowIfNull(result);
+            var id = Interlocked.Exchange(ref _id, 0);
+            _recorder.Finish(id, result.Succeeded, result.Usage, result.CostUsd, result.Model, result.Error);
+        }
+
+        /// <summary>Ends a harness step (gate, publish, merge): no tokens, cost 0.</summary>
+        public void End(bool succeeded, string? error)
+        {
+            var id = Interlocked.Exchange(ref _id, 0);
+            _recorder.Finish(id, succeeded, TokenUsage.Zero, 0m, null, error);
+        }
+    }
+}

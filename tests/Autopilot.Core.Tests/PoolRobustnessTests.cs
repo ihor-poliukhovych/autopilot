@@ -42,7 +42,7 @@ public sealed class PoolRobustnessTests : IDisposable
 
     private static ImplementResult Result(string id, ImplementOutcome outcome, string message = "ok") => new(id, outcome, message, "autopilot/" + id);
 
-    private PoolRunner Runner(Func<string, Task<ImplementResult>> implement, Func<int, bool>? alive = null, TimeSpan? heartbeat = null, Func<double?>? usage = null)
+    private PoolRunner Runner(Func<string, Task<ImplementResult>> implement, Func<int, bool>? alive = null, TimeSpan? heartbeat = null, Func<double?>? usage = null, AgentRunRecorder? agentRuns = null)
     {
         var isAlive = alive ?? (_ => false);
         return new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, isAlive, () => _pid, _clock), "demo", (id, _) => implement(id),
@@ -59,6 +59,7 @@ public sealed class PoolRobustnessTests : IDisposable
                 CurrentPid = () => _pid,
                 PollInterval = TimeSpan.FromMilliseconds(20),
                 HeartbeatInterval = heartbeat ?? TimeSpan.FromMilliseconds(20),
+                AgentRuns = agentRuns,
             });
     }
 
@@ -336,6 +337,32 @@ public sealed class PoolRobustnessTests : IDisposable
             [(PoolStages.Implementer, (int?)1), ("reviewer round 1", 1), (PoolStages.Gate, 1), (PoolStages.Merging, 1)],
             seen.ToArray());
         Assert.Empty(_state.Slots());
+    }
+
+    [Fact]
+    public async Task The_merge_is_stored_as_a_run_of_the_task_under_the_pool_run_with_the_attempt()
+    {
+        Add("1");
+        var store = new AgentRunStore(_workspace, "demo");
+        var recorder = new AgentRunRecorder(store, _clock);
+        PoolRunner? runner = null;
+        runner = Runner(id =>
+        {
+            // The pipeline's own records go under the pool run too.
+            recorder.Begin(id, AgentRunRoles.Implementer, 1).End(true, null);
+            return Task.FromResult(Result(id, ImplementOutcome.Published));
+        }, agentRuns: recorder);
+        _tasks.Integrate = _ => new IntegrationResult(true, "Merged.");
+
+        await runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        var runs = store.ForTask("1");
+        Assert.Equal([AgentRunRoles.Implementer, AgentRunRoles.Merge], runs.Select(r => r.Role));
+        Assert.All(runs, r => Assert.Equal(runner.CurrentRunId, r.PipelineRunId));
+        Assert.NotNull(runner.CurrentRunId);
+        Assert.All(runs, r => Assert.Equal(1, r.Attempt));
+        Assert.True(runs[1].Succeeded);
+        Assert.Equal(0m, runs[1].CostUsd);
     }
 
     [Fact]

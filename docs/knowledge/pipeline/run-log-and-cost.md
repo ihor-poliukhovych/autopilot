@@ -1,0 +1,24 @@
+---
+title: Run log by stage and the cost of a task
+kind: feature
+tags: [pipeline, pool, cost, tokens, run-log]
+status: current
+updated: 2026-11-29
+sources: [451, 366, 452, 567]
+roles: [implementer, reviewer]
+---
+# Run log by stage and the cost of a task
+
+Every step of a task's run is stored in the workspace database, table `agent_runs` (D-029). The pipeline
+writes triage, implementer (round 1 and 2), conflicts (the run that resolves a merge with the moved base),
+reviewer (round 1 and 2), gate and publish. The pool adds the merge into the integration branch, the pool
+master adds its own runs (role `master`), and inside a pool run every row carries the pool run id and the
+task's attempt.
+
+- A step is written when it starts and finished when it ends, so a step without an end is running.
+- Tokens are the four counts of `TokenUsage`: input, output, cache read, cache creation.
+- Cost is the CLI's own `total_cost_usd`: an API-price equivalent, not a bill. Null means the CLI reported
+  none and the UI shows "n/a". Gate, publish and merge run no agent: zero tokens, cost 0.
+- `AgentRunStore` (in `src/Autopilot.Core/Runs`) creates the table itself; there is no numbered migration,
+  so the schema version stays and an older running pool keeps working after a UI-only deploy.
+- Read: `ForTask(id)`, `ForPipelineRun(runId)`, `AgentRunStore.Total(runs)`.

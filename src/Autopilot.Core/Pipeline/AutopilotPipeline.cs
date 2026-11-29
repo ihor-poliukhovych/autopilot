@@ -63,6 +63,9 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// <summary>Told (work item id, stage word) when an implement run enters the reviewer or the gate. The pool runner sets it to write the slot's stage.</summary>
     public Action<string, string>? StageReporter { get; set; }
 
+    /// <summary>When set, every step of a run is stored (role, round, times, tokens, cost). Null stores nothing.</summary>
+    public Runs.AgentRunRecorder? AgentRunRecorder { get; set; }
+
     private void ReportStage(string id, string stage)
     {
         try { StageReporter?.Invoke(id, stage); }
@@ -418,7 +421,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         // Round 1: implement.
         Write($"{id}: implementer");
         var implement = await RunAgentAsync(id, AgentRole.Implementer, worktree,
-            PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, context: context, retry: retry), writable, ct).ConfigureAwait(false);
+            PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, context: context, retry: retry), writable, ct, round: 1).ConfigureAwait(false);
         if (!implement.Succeeded)
         {
             return await RejectAsync(item, branch, runFolder, ImplementOutcome.Failed, $"The implementer run failed: {implement.Error}").ConfigureAwait(false);
@@ -438,7 +441,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         {
             Write($"{id}: reviewer asked for changes, implementer round 2");
             var fix = await RunAgentAsync(id, AgentRole.Implementer, worktree,
-                PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, review.Findings, context), writable, ct).ConfigureAwait(false);
+                PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, review.Findings, context), writable, ct, round: 2).ConfigureAwait(false);
             if (fix.Succeeded)
             {
                 if (OutputParser.TryParseSelfReview(fix, out var secondSelfReview, out _))
@@ -458,11 +461,25 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         // The gate collects its own facts on clean checkouts.
         ReportStage(id, "gate");
         Write($"{id}: merge gate (build and tests on clean checkouts)");
+        var gateStep = AgentRunRecorder?.Begin(id, Runs.AgentRunRoles.Gate);
         var headCommit = await _git.GetCommitAsync(branch, ct).ConfigureAwait(false);
         var evidence = new Evidence(id, triage, selfReview, review);
-        var input = await options.Facts.CollectAsync(id, baseCommit, headCommit, evidence, ct).ConfigureAwait(false);
-        await File.WriteAllTextAsync(Path.Combine(runFolder, "gate-log.txt"), input.Tests.Log, ct).ConfigureAwait(false);
-        var decision = options.EvaluateGate(input, _config);
+        GateInput input;
+        GateDecision decision;
+        try
+        {
+            input = await options.Facts.CollectAsync(id, baseCommit, headCommit, evidence, ct).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(runFolder, "gate-log.txt"), input.Tests.Log, ct).ConfigureAwait(false);
+            decision = options.EvaluateGate(input, _config);
+        }
+        catch (Exception ex)
+        {
+            gateStep?.End(false, ex.Message);
+            throw;
+        }
+
+        gateStep?.End(decision.Outcome == GateOutcome.Passed,
+            decision.Outcome == GateOutcome.Passed ? null : string.Join("; ", decision.Findings.Select(f => f.Message)));
         var report = GateReport.Create(input, decision, _config);
         var diff = await _git.GetDiffAsync(baseCommit, headCommit, ct).ConfigureAwait(false);
 
@@ -476,7 +493,19 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         Write($"{id}: gate passed, publishing");
-        var published = await options.Publisher.PublishAsync(new PublishRequest(item, branch, diff, decision, evidence, report, CommitMessages.PullRequestTitle(_config.CommitStyle, item)), ct).ConfigureAwait(false);
+        var publishStep = AgentRunRecorder?.Begin(id, Runs.AgentRunRoles.Publish);
+        PublishResult published;
+        try
+        {
+            published = await options.Publisher.PublishAsync(new PublishRequest(item, branch, diff, decision, evidence, report, CommitMessages.PullRequestTitle(_config.CommitStyle, item)), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            publishStep?.End(false, ex.Message);
+            throw;
+        }
+
+        publishStep?.End(published.Succeeded, published.Error);
         if (!published.Succeeded)
         {
             return new ImplementResult(id, ImplementOutcome.Failed, $"The gate passed but publishing failed: {published.Error}", branch, runFolder, decision);
@@ -516,7 +545,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         var writable = _config.WritablePaths;
         var resolve = await RunAgentAsync(id, AgentRole.Implementer, worktree,
             PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, context: context,
-                conflicts: new PromptLibrary.MergeConflicts(_config.BaseBranch, conflicts)), writable, ct).ConfigureAwait(false);
+                conflicts: new PromptLibrary.MergeConflicts(_config.BaseBranch, conflicts)), writable, ct, Runs.AgentRunRoles.Conflicts).ConfigureAwait(false);
         if (resolve.Succeeded && conflicts.Count > 0 && !HasConflictMarkers(worktree, conflicts))
         {
             await _git.CommitAllAsync(worktree, message, ct).ConfigureAwait(false);
@@ -545,12 +574,13 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         ReportStage(item.Id, Pool.PoolStages.Reviewer(round));
         Write($"{item.Id}: reviewer");
         var diff = await _git.GetDiffAsync(baseCommit, branch, ct).ConfigureAwait(false);
-        var run = await RunAgentAsync(item.Id, AgentRole.Reviewer, worktree, PromptLibrary.ReviewerPrompt(item, triage, diff, context), [], ct).ConfigureAwait(false);
+        var run = await RunAgentAsync(item.Id, AgentRole.Reviewer, worktree, PromptLibrary.ReviewerPrompt(item, triage, diff, context), [], ct, round: round).ConfigureAwait(false);
         return OutputParser.TryParseReview(run, out var review, out _) ? review : null;
     }
 
     private async Task<AgentRunResult> RunAgentAsync(
-        string id, AgentRole role, string workingDirectory, string prompt, IReadOnlyList<string> writablePaths, CancellationToken ct)
+        string id, AgentRole role, string workingDirectory, string prompt, IReadOnlyList<string> writablePaths, CancellationToken ct,
+        string? recordAs = null, int? round = null)
     {
         var runFolder = ProjectPaths.RunFolder(_projectRoot, id, options.DataFolder);
         var number = NextRunNumber(runFolder);
@@ -591,6 +621,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             configuredCommands);
 
         AgentRunResult result;
+        var step = AgentRunRecorder?.Begin(id, recordAs ?? roleName, round);
         try
         {
             result = await options.Runner.RunAsync(request, ct).ConfigureAwait(false);
@@ -599,6 +630,13 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         {
             result = new AgentRunResult(false, string.Empty, null, 0, TokenUsage.Zero, TimeSpan.Zero, null, ex.Message);
         }
+        catch (OperationCanceledException)
+        {
+            step?.End(false, "Cancelled.");
+            throw;
+        }
+
+        step?.End(result);
 
         await AppendRunLogAsync(runFolder, number, role, result, ct).ConfigureAwait(false);
         return result;

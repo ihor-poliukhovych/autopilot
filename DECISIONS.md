@@ -342,3 +342,21 @@ into account. Task 565 builds it.
 Consequences: no items are created in a tracker, a person is not asked to split, and each slice is
 checked by the build and tests. Splitting into items stays for work that is really independent and can
 run in parallel slots.
+
+## D-029 Steps of a task's run are stored in a table its store creates, not in a numbered migration (accepted, 2026-11-29)
+
+The Pipeline page needs the run log by stage and the cost of each agent run (tasks 451, 366, 452), and nothing
+stored them: `TokenUsage` lived only in memory and the cost the CLI reports (`total_cost_usd`) was not read. The
+owner approved a new table. A numbered migration bumps the version of the shared workspace database, and an
+older binary refuses a newer database, so a UI-only deploy with a migration stops the running pool.
+
+Decision: one row per step of a task's run in `agent_runs`: role (triage, implementer, reviewer, conflicts, gate,
+publish, merge, master), round, attempt, pool run id, start and end time, success, the four token counts, the
+cost in US dollars as the CLI reports it (null when it reports none), model and error. A step is written when it
+starts and finished when it ends, so a running step has no end time. Gate, publish and merge are the harness's
+own steps: zero tokens and cost 0. `AgentRunStore` creates the table with `CREATE TABLE IF NOT EXISTS` and the
+schema version stays as it is. A failing write never stops a run.
+
+Consequences: a UI-only deploy stays safe while an older pool runs, and the older pool simply stores no steps. A
+later numbered migration may take over the same `CREATE TABLE IF NOT EXISTS` once every binary is updated. The
+amounts are API-price equivalents, not a bill.
