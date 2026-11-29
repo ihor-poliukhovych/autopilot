@@ -71,6 +71,10 @@ public sealed class GitClient
     public async Task<string> GetCommitAsync(string revision, CancellationToken ct = default) =>
         (await RunCheckedAsync(RepositoryPath, ["rev-parse", "--verify", "--quiet", revision + "^{commit}"], ct).ConfigureAwait(false)).Trim();
 
+    /// <summary>Hash of the tree (the files) of a revision. Two commits with the same files have the same tree.</summary>
+    public async Task<string> GetTreeAsync(string revision, CancellationToken ct = default) =>
+        (await RunCheckedAsync(RepositoryPath, ["rev-parse", "--verify", "--quiet", revision + "^{tree}"], ct).ConfigureAwait(false)).Trim();
+
     public async Task<string?> TryGetCommitAsync(string revision, CancellationToken ct = default)
     {
         var result = await RunGitAsync(RepositoryPath, ["rev-parse", "--verify", "--quiet", revision + "^{commit}"], ct).ConfigureAwait(false);
