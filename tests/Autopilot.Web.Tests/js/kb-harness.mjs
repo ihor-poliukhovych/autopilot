@@ -328,6 +328,65 @@ switch (scenario) {
     };
     break;
   }
+  case 'delete': {
+    const style = {
+      path: 'docs/knowledge/coding-style.md', title: 'Coding style', kind: 'rule', tags: [], sources: [], roles: [], version: 'v7', markdown: 'x', linksTo: [],
+      linkedFrom: [{ path: 'docs/knowledge/area/build.md', title: 'Build steps', kind: 'rule' }, { path: 'docs/knowledge/scratch.md', title: '', kind: 'note' }],
+    };
+    const lonely = { path: 'docs/knowledge/glossary.md', title: 'Words we use', kind: 'glossary', tags: [], sources: [], roles: [], version: 'g1', markdown: 'x', linksTo: [], linkedFrom: [] };
+    const adr = { path: 'docs/adr/0001-storage.md', title: 'Store tasks as files', kind: 'adr', tags: [], sources: [], roles: [], version: 'a1', markdown: 'x', linksTo: [], linkedFrom: [] };
+    const byPath = { [style.path]: style, [lonely.path]: lonely, [adr.path]: adr };
+    let failDelete = true;
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/entry': p => [200, byPath[decodeURIComponent(p.split('path=')[1])]],
+      'DELETE /projects/demo/kb/entry': () => (failDelete
+        ? [409, { error: 'The entry changed since it was loaded. Reload it and try again.' }]
+        : [200, { deleted: true, path: style.path }]),
+    };
+    const deletes = () => calls.filter(c => c.method === 'DELETE').map(c => c.path);
+    const treeCalls = () => calls.filter(c => c.method === 'GET' && c.path === '/projects/demo/kb/tree').length;
+    const dialogButtons = () => dialog.querySelectorAll('button');
+    // the fake setTimeout removes a toast at once, so keep a log of the ones shown
+    const shownToasts = [];
+    const appendToast = toasts.append.bind(toasts);
+    toasts.append = (...items) => { for (const t of items) shownToasts.push({ text: t.textContent, bad: t.hasClass?.('bad') === true }); appendToast(...items); };
+    const view = await page([adr.path]);
+    const adrHasDelete = part(view, 'kb-delete') !== null;
+    // an entry nothing links to says so
+    await page([lonely.path]).then(async v => { part(v, 'kb-delete').click(); await tick(); });
+    const lonelyText = dialog.textContent;
+    dialogButtons()[0].click();
+    await tick();
+    // an entry with links: the dialog names it and lists what links to it; Cancel sends nothing
+    const v2 = await page([style.path]);
+    const nextToEdit = part(v2, 'kb-delete').parentNode === part(v2, 'kb-edit').parentNode;
+    const deleteClass = part(v2, 'kb-delete').className;
+    part(v2, 'kb-delete').click();
+    await tick();
+    const asked = { open: dialog.open === true, text: dialog.textContent, links: dialog.querySelectorAll('li').map(l => l.textContent),
+      confirmClass: dialogButtons()[1].className };
+    dialogButtons()[0].click();
+    await tick();
+    const afterCancel = { deletes: deletes().length, open: part(v2, 'kb-reader')?.dataset.path };
+    // a failed DELETE shows the error and keeps the entry
+    part(v2, 'kb-delete').click();
+    await tick();
+    dialogButtons()[1].click();
+    await tick();
+    const afterFail = { deletes: deletes(), open: part(v2, 'kb-reader')?.dataset.path, toast: shownToasts.at(-1)?.text, bad: shownToasts.at(-1)?.bad };
+    // a confirmed DELETE removes it, reloads the tree and goes back to the proposals
+    failDelete = false;
+    const treesBefore = treeCalls();
+    part(v2, 'kb-delete').click();
+    await tick();
+    dialogButtons()[1].click();
+    await tick();
+    const afterDelete = { deletes: deletes(), toast: shownToasts.at(-1)?.text, treeReloaded: treeCalls() > treesBefore,
+      reader: part(v2, 'kb-reader') !== null, proposals: part(v2, 'kb-proposals-view') !== null, address: addresses.at(-1) };
+    result = { adrHasDelete, lonelyText, nextToEdit, deleteClass, asked, afterCancel, afterFail, afterDelete };
+    break;
+  }
   case 'search': {
     const s = await import(url('knowledge-search.js'));
     routes = {

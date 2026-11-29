@@ -1,4 +1,4 @@
-import { get } from './api.js';
+import { get, del } from './api.js';
 import { h, clear, toast, emptyState, ask } from './dom.js';
 import { expandedStore } from './tree.js';
 import { flattenEntries, groupByKind, renderKbTree } from './knowledge-tree.js';
@@ -94,7 +94,37 @@ export async function render(ctx) {
     const edit = isEditable(entry.path)
       ? h('button', { type: 'button', class: 'sm', 'data-part': 'kb-edit', onclick: () => { page.mode = 'edit'; paintRight(); } }, 'Edit')
       : h('button', { type: 'button', class: 'sm', 'data-part': 'kb-edit', disabled: true, title: 'Decision records outside docs/knowledge are read only here' }, 'Edit');
-    clear(right).append(renderEntry({ entry, key, known, onOpen: path => select(path), actions: [edit] }));
+    // Only entries under docs/knowledge can be deleted here; decision records elsewhere get no Delete button.
+    const remove = isEditable(entry.path)
+      ? h('button', { type: 'button', class: 'sm danger', 'data-part': 'kb-delete', onclick: ev => removeEntry(entry, ev.currentTarget) }, 'Delete')
+      : null;
+    clear(right).append(renderEntry({ entry, key, known, onOpen: path => select(path), actions: remove ? [edit, remove] : [edit] }));
+  }
+
+  // Asks first and names the entry and the entries that link to it; a failed DELETE leaves the entry open.
+  async function removeEntry(entry, button) {
+    const links = entry.linkedFrom || [];
+    const body = [
+      h('p', {}, 'Delete ', h('strong', {}, entry.title || entry.path), ' (', h('code', {}, entry.path), ')? The file is removed from the working copy; nothing is committed.'),
+      links.length
+        ? h('div', { class: 'kb-delete-links', 'data-part': 'kb-delete-links' },
+          h('p', {}, links.length === 1 ? 'One entry links to it and its link will break:' : `${links.length} entries link to it and their links will break:`),
+          h('ul', {}, links.map(l => h('li', {}, l.title || l.path, l.title ? h('span', { class: 'muted small' }, ` ${l.path}`) : null))))
+        : h('p', { class: 'muted small', 'data-part': 'kb-delete-links' }, 'No other entry links to it.'),
+    ];
+    const ok = await ask({ title: 'Delete this entry?', body, confirm: 'Delete', danger: true });
+    if (!ok) return;
+    if (button) button.disabled = true;
+    try {
+      await del(`${api(key)}/entry?path=${encodeURIComponent(entry.path)}&version=${encodeURIComponent(entry.version ?? '')}`);
+    } catch (e) {
+      if (button) button.disabled = false;
+      toast(e.message, true);
+      return;
+    }
+    toast(`Deleted ${entry.path} (not committed).`);
+    await loadTree();
+    await select(null, { force: true });
   }
 
   function editor(entry) {

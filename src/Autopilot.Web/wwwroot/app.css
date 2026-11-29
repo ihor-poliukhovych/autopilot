@@ -1143,6 +1143,8 @@ input.pool-switch:checked::after { left: 19px; background: var(--accent-text); }
 .kb-links ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
 .kb-links li { font-size: var(--fs-sm); }
 .kb-links p { margin: 0; }
+.kb-delete-links p { margin: 0 0 var(--sp-4); color: var(--warn); font-size: var(--fs-sm); }
+.kb-delete-links ul { margin: 0; padding: var(--sp-6) var(--sp-8) var(--sp-6) var(--sp-20); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-control); display: grid; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--text-2); }
 @media (max-width: 640px) {
   .kb-entry { padding: var(--sp-10) var(--sp-12); }
   .kb-entry-links { grid-template-columns: minmax(0, 1fr); }
