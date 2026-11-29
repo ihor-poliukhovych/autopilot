@@ -292,3 +292,53 @@ agent runs.
 A connector is built only when someone needs it. No connector is added on speculation. When a user asks
 for an integration with a new system, it is implemented as tools on this framework, not as a one-off
 script, a direct API call from the agent, or a manual step in the UI.
+
+## D-023 Pool tasks do not wait for each other's files; conflicts are resolved before the gate (accepted, 2026-11-29)
+
+Measured on 29.11: four slots, but on average 1.9 busy. Tasks waited for each other on hot files
+(`app.css` held about 14 tasks behind one), and every task was built and tested three times: the base and
+the branch in the gate, and again after the merge into the integration branch, inside the merge lock that
+all agents share.
+
+Decision: before its gate a task merges the current head of the integration branch into its own branch.
+A conflict is resolved in place by one implementer run; when that fails the merge is undone and the
+conflict shows at the merge into the integration branch, as before. The gate then checks the files that
+will be merged, so the post-merge check is skipped when the merged tree equals the gated tree
+(`pool.integration.verify: changed`). `pool.overlap` is `off` by default and the default hot file list is
+empty; `serial-list` stays for files that clash without a text conflict, such as numbered migrations.
+The gate cache is keyed by tree, not commit, and keeps the branch's result, so the next task's base is
+not built again.
+
+Consequences: one full build per task instead of three in the common case, and the merge lock lasts
+seconds. A conflict costs one implementer run instead of a whole new attempt. An unresolvable conflict
+still parks the task. Alternative rejected: more hot files, which serialized the pool.
+
+## D-024 A task is not triaged while its dependency is still open (accepted, 2026-11-29)
+
+About 50 of 77 Inbox questions on 29.11 asked whether to wait for a dependency that had not merged
+("there is no Pipeline/Full folder"). The pool triaged queued tasks ahead of time, also the ones behind a
+depends-on.
+
+Decision: background triage skips a task while one of its dependencies is in the pool, and the Inbox hides
+the question of a task whose dependency is still open. The task is triaged again when its dependency is
+done (the stored verdict goes stale when the integration branch moves).
+
+Consequences: fewer agent runs and an Inbox with only real questions. A question that is about something
+else than the dependency waits until the dependency is done.
+
+## D-025 A big task runs as vertical slices on one branch, not as new items (accepted, 2026-11-29)
+
+Triage asked to split tasks that were "too big for one agent task", and neither triage nor the pool
+master can create items, so the same question came back after every answer. Splitting into new items is
+also wrong in general: tasks can come from an outside tracker, where the tool must not add items on its
+own, and a chain of small items costs a full triage, review and gate each and runs one after another.
+
+Decision: a big task gets a plan of 2 to 6 vertical slices and runs as one task on one branch. A slice is
+a thin end-to-end change through every layer it needs (a tracer bullet first), with its own tests, that
+builds and passes before the next slice starts. Layers (all models, then all endpoints, then the UI) are
+not slices. One review, one gate and one merge for the whole task; the gate limits take the slice count
+into account. Task 565 builds it.
+
+Consequences: no items are created in a tracker, a person is not asked to split, and each slice is
+checked by the build and tests. Splitting into items stays for work that is really independent and can
+run in parallel slots.
