@@ -115,14 +115,17 @@ public sealed class PipelineRunPanelTests
     }
 
     [Fact]
-    public void Panel_shows_the_decision_buttons_for_a_gate_verdict_without_a_decision()
+    public void Panel_shows_the_decision_buttons_for_a_run_without_a_decision_with_or_without_a_gate_verdict()
     {
         if (RunNode() is not { } r) return;
         var v = r.GetProperty("pendingView");
         Assert.Equal(["I merged it"], Strings(v.GetProperty("merged")));
         Assert.Equal(["I rejected it"], Strings(v.GetProperty("rejected")));
         Assert.Empty(v.GetProperty("decision").EnumerateArray());
-        Assert.Empty(r.GetProperty("noVerdict").GetProperty("merged").EnumerateArray());
+        var nv = r.GetProperty("noVerdict");
+        Assert.Equal(["I merged it"], Strings(nv.GetProperty("merged")));
+        Assert.Equal(["I rejected it"], Strings(nv.GetProperty("rejected")));
+        Assert.Empty(nv.GetProperty("decision").EnumerateArray());
     }
 
     [Fact]
@@ -168,8 +171,8 @@ public sealed class PipelineRunPanelTests
         Assert.Contains("href: pipelineHref(p.key, false) }, 'Runs'", projects);
         Assert.DoesNotContain("}/runs` }", projects);
         var tasks = File.ReadAllText(Wwwroot("js/tasks.js"));
-        Assert.Contains("href: pipelineTaskHref(r.projectKey, item.id)", tasks);
-        Assert.DoesNotContain("/runs/${r.id}", tasks);
+        Assert.Contains("href: `#/p/${encodeURIComponent(r.projectKey)}/runs/${encodeURIComponent(r.id)}`", tasks);
+        Assert.DoesNotContain("pipelineTaskHref", tasks);
         Assert.Contains("`#/p/${encodeURIComponent(key)}/pipeline/${encodeURIComponent(id)}`", File.ReadAllText(Wwwroot("js/pipelinelink.js")));
     }
 }

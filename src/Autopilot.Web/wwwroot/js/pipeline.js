@@ -291,14 +291,13 @@ export function runSection(key, item, reload) {
   const r = item.lastRun;
   if (!r) return null;
   const decided = r.humanDecision;
-  const showDecision = decided || r.gateVerdict;
   return h('section', { class: 'pdetail-run', 'data-part': 'run', 'aria-label': 'Last run' },
     h('p', {}, h('a', { href: link(key, `runs/${r.id}`), 'data-action': 'run-log' }, 'Open the run log')),
-    showDecision ? h('div', { 'data-part': 'decision' },
+    h('div', { 'data-part': 'decision' },
       decided ? h('p', { 'data-row': 'decision' }, decided === 'merged' ? 'Decision: merged by a person' : 'Decision: rejected by a person') : null,
       h('div', { class: 'row' },
         h('button', { type: 'button', class: decided ? '' : 'primary', 'data-action': 'decide-merged', onclick: () => decide(key, r, 'merged', reload) }, 'I merged it'),
-        h('button', { type: 'button', 'data-action': 'decide-rejected', onclick: () => decide(key, r, 'rejected', reload) }, 'I rejected it'))) : null);
+        h('button', { type: 'button', 'data-action': 'decide-rejected', onclick: () => decide(key, r, 'rejected', reload) }, 'I rejected it'))));
 }
 
 /** The meta line, Result and Note come from the server (PipelineSteps.DetailOf), which leaves out fields with no data. */
