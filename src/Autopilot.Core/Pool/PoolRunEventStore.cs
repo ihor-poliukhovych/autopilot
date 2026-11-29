@@ -34,12 +34,16 @@ public sealed class PoolRunEventStore(Workspace.Workspace workspace)
             ("$r", runId));
     }
 
-    /// <summary>The ids of the tasks merged (event TaskMerged) in any run, each once, oldest first.</summary>
+    /// <summary>
+    /// The ids of the tasks merged (event TaskMerged) since the last final PR was approved (event PersonApproved,
+    /// in any run), each once, oldest first. Without an approval yet, every merge counts.
+    /// </summary>
     public IReadOnlyList<string> MergedTaskIds()
     {
         using var connection = workspace.Open();
         return Db.Query(connection, r => r.GetString(0),
-            "SELECT task_id FROM pool_run_events WHERE event = $e AND task_id IS NOT NULL GROUP BY task_id ORDER BY MIN(id)",
-            ("$e", nameof(PoolRunEvent.TaskMerged)));
+            "SELECT task_id FROM pool_run_events WHERE event = $e AND task_id IS NOT NULL "
+            + "AND id > COALESCE((SELECT MAX(id) FROM pool_run_events WHERE event = $a), 0) GROUP BY task_id ORDER BY MIN(id)",
+            ("$e", nameof(PoolRunEvent.TaskMerged)), ("$a", nameof(PoolRunEvent.PersonApproved)));
     }
 }

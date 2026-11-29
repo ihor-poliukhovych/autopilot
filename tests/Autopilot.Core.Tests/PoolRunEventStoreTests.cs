@@ -57,6 +57,30 @@ public sealed class PoolRunEventStoreTests : IDisposable
     }
 
     [Fact]
+    public void Merged_task_ids_count_only_merges_after_the_last_final_PR_and_each_once()
+    {
+        _store.Append("run-1", PoolRunEvent.TaskMerged, T0, "1");
+        _store.Append("run-1", PoolRunEvent.PersonApproved, T0);
+        _store.Append("run-2", PoolRunEvent.TaskMerged, T0, "2");
+        _store.Append("run-2", PoolRunEvent.TaskMerged, T0, "2");
+        _store.Append("run-3", PoolRunEvent.TaskMerged, T0, "3");
+
+        Assert.Equal(["2", "3"], _store.MergedTaskIds());
+
+        _store.Append("run-3", PoolRunEvent.PersonApproved, T0);
+        Assert.Empty(_store.MergedTaskIds());
+    }
+
+    [Fact]
+    public void Merged_task_ids_include_every_merge_when_no_final_PR_was_approved()
+    {
+        _store.Append("run-1", PoolRunEvent.TaskMerged, T0, "1");
+        _store.Append("run-2", PoolRunEvent.TaskMerged, T0, "2");
+
+        Assert.Equal(["1", "2"], _store.MergedTaskIds());
+    }
+
+    [Fact]
     public void A_run_without_events_reads_as_empty_and_other_runs_are_not_mixed_in()
     {
         _store.Append("run-1", PoolRunEvent.Start, T0);

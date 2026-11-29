@@ -66,6 +66,23 @@ public sealed class PoolRunStatusWebTests
     }
 
     [Fact]
+    public async Task Without_an_integration_branch_the_status_lists_tasks_merged_since_the_last_final_PR()
+    {
+        await using var ui = await WithProjectAsync();
+        var events = new PoolRunEventStore(ui.Workspace);
+        var t = DateTimeOffset.UtcNow.AddMinutes(-10);
+        events.Append("a", PoolRunEvent.TaskMerged, t, "1");
+        events.Append("a", PoolRunEvent.PersonApproved, t.AddSeconds(1));
+        events.Append("b", PoolRunEvent.TaskMerged, t.AddMinutes(1), "2");
+        events.Append("c", PoolRunEvent.Enqueue, t.AddMinutes(2));
+
+        var (_, body) = await ui.GetAsync(StatusUrl);
+
+        Assert.Equal(["2"], body.GetProperty("mergedTaskIds").EnumerateArray().Select(e => e.GetString()!));
+        Assert.Equal(0, body.GetProperty("progress").GetProperty("done").GetInt32());
+    }
+
+    [Fact]
     public async Task Each_queue_task_gets_one_readiness_word()
     {
         await using var ui = await WithProjectAsync();
