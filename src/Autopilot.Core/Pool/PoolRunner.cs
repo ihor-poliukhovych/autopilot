@@ -790,7 +790,7 @@ public sealed class PoolRunner(
                 lock (cleanedUp) { cleanedUp.Add($"{id}: {cleaned}"); }
             }
 
-            // Failures already counted for this task, also by an earlier pool run: a restart gives no fresh retries (D-036).
+            // Failures already counted for this task, also by an earlier pool run: a restart gives no fresh retries (D-037).
             var attempts = _options.State?.Failures(id) ?? 0;
             void CountFailure()
             {

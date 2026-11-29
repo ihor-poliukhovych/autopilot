@@ -164,7 +164,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
     // ---------- failures counted against the retries ----------
 
-    // The store creates this table itself, so an older binary sharing the workspace keeps opening it (D-030, D-036).
+    // The store creates this table itself, so an older binary sharing the workspace keeps opening it (D-030, D-037).
     private const string CreateFailures = """
         CREATE TABLE IF NOT EXISTS pool_task_failures (
             project_key  TEXT NOT NULL,
@@ -177,7 +177,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
     /// <summary>
     /// How many failed attempts of a task have used up a retry. Kept in the workspace, so a pool restart or the task
-    /// being picked again does not give it a fresh set of retries (D-036).
+    /// being picked again does not give it a fresh set of retries (D-037).
     /// </summary>
     public int Failures(string workItemId)
     {

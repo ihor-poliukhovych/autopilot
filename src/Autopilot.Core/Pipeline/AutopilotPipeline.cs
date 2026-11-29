@@ -562,7 +562,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     /// <summary>
     /// The gate's findings and, when the reviewer asked for changes, what it asked for: the pool master reads this
-    /// message to classify the failure and write the notes for the next attempt (D-036).
+    /// message to classify the failure and write the notes for the next attempt (D-037).
     /// </summary>
     public static string RejectedMessage(GateDecision decision, IReadOnlyList<string>? reviewFindings)
     {

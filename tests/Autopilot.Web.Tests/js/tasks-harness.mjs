@@ -80,7 +80,9 @@ globalThis.__api = {
     if (path.endsWith('/tasks/tree')) return [{ id: 1, title: 'Task 1', status: 'not started', children: [] }, { id: 2, title: 'Task 2', status: 'not started', children: [] }];
     if (path.includes('/tasks?')) {
       return { page: 1, pageSize: 200, total: 2, items: [item(1), item(2)], counts: { all: 2, needsHuman: 0, agentReady: 0, notTriaged: 2, stale: 0 },
-        status: { busy: state.busy, owner: 'x' }, triageJobs: state.triage, activeJobs: {}, localTasks: true, legacyTaskFiles: false };
+        status: { busy: state.busy, owner: 'x' }, triageJobs: state.triage, activeJobs: {}, localTasks: true, legacyTaskFiles: false,
+        // Task 1 went through the pipeline, task 2 did not.
+        cards: { 1: { dots: [], stages: [], detail: { meta: [], result: '-', note: '-' }, outsideAutopilot: false }, 2: { dots: [], stages: [], detail: { meta: [], result: '-', note: '-' }, outsideAutopilot: true } } };
     }
     const m = /\/tasks\/(\d+)$/.exec(path);
     if (m) return { task: { id: Number(m[1]), number: Number(m[1]), title: `Task ${m[1]}`, body: '', labels: [], state: 'open', closed: false, author: 'me', createdAt: null }, triage: null, triageJob: null, comments: [], history: [] };
@@ -146,6 +148,20 @@ switch (scenario) {
     const { stop } = await mount([]);
     result = { timers: intervals.length };
     stop();
+    break;
+  }
+  case 'panel': {
+    // The detail is the shared panel (D-036): opened from Tasks it shows the Task tab first.
+    const { view, stop } = await mount(['2']);
+    const tabsOf = () => view.querySelectorAll('.ptab').map(b => b.getAttribute('data-tab'));
+    const selected = view.querySelectorAll('.ptab').find(b => b.getAttribute('aria-selected') === 'true')?.getAttribute('data-tab');
+    const hasForm = view.querySelectorAll('.card').some(c => c.textContent.includes('Save changes'));
+    const panels = view.querySelectorAll('.pdetail').length;
+    const tabs = tabsOf();
+    view.querySelectorAll('.tree-row')[0].fire('click'); await settle();
+    const pipelineTabs = tabsOf().filter(t => t === 'progress');
+    stop();
+    result = { tabs, selected, hasForm, panels, pipelineTabs };
     break;
   }
   default: throw new Error('unknown scenario ' + scenario);
