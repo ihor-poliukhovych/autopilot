@@ -270,35 +270,53 @@ export function logBlock(log) {
   if (!groups.length) return null;
   return h('section', { class: 'pdetail-log', 'data-part': 'log', 'aria-label': 'Log' },
     groups.map((g, n) => {
-      const range = [g.from, g.to].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(' – ');
+      const range = [g.from, g.to].filter(Boolean).map(dayOf).filter((x, i, a) => a.indexOf(x) === i).join(' – ');
       const problem = g.lines.some(l => l.problem);
-      return h('details', { class: `log-group${problem ? ' has-problem' : ''}`, 'data-stage': g.stage, open: n === groups.length - 1 || problem },
-        h('summary', { class: 'log-heading' }, g.stage, range ? h('span', { class: 'muted small' }, ` ${range}`) : null),
-        g.lines.map(l => {
-          const parts = [[l.time, 'lt'], [l.actor, 'la'], [l.step, 'ls'], [l.state, 'lst'], [l.message, 'lm']].filter(([x]) => x).map(([x, c]) => h('span', { class: c }, x));
-          if (l.href) parts.push(h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link'));
-          return h('div', { class: `log-line mono small${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}` },
-            l.problem ? h('span', { class: 'sr-only' }, 'Problem: ') : null, parts.flatMap((p, i) => i ? [' ', p] : [p]));
-        }));
+      const last = n === groups.length - 1;
+      // The track of a stage is green when it passed, red when a line failed; the newest stage that still runs stays grey.
+      const track = problem ? 'wait' : !last || g.lines.every(l => l.state !== 'running') ? 'done' : 'now';
+      return h('details', { class: `slog log-group ${track}${problem ? ' has-problem' : ''}`, 'data-stage': g.stage, open: last || problem },
+        h('summary', { class: 'log-heading' }, g.stage, range ? h('span', {}, ` ${range}`) : null),
+        h('div', { class: 'log' }, g.lines.map(l => {
+          const state = l.problem ? 's-wait' : /^(done|passed|merged|answered|created|succeeded|ok)$/i.test(l.state || '') ? 's-ok' : '';
+          const cell = (x, c) => h('span', { class: c, title: x || null }, x || '');
+          return h('div', { class: `log-line${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}` },
+            l.problem ? h('span', { class: 'sr-only' }, 'Problem: ') : null,
+            h('span', { class: 'lt', title: l.time || null }, clockOf(l.time)), ' ', cell(l.actor, 'la'), ' ', cell(l.step, 'ls'), ' ', cell(l.state, `lst ${state}`.trim()), ' ',
+            h('span', { class: 'lm' }, l.message || '', l.href ? [' ', h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link')] : null));
+        })));
     }));
 }
 
 const fmt = n => (Number(n) || 0).toLocaleString('en-US');
+/** "29 Nov 11:50" for a time, or '' when there is none. */
+export function shortWhen(t) {
+  const d = t ? new Date(t) : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).replace(',', '') : '';
+}
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const STAMP = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d:\d\d)(:\d\d)?/;
+/** A server time ("2026-11-29 15:46:23 UTC") as the clock time for a log line ("15:46:23"); other text stays. */
+export const clockOf = t => { const m = STAMP.exec(t || ''); return m ? m[4] + (m[5] || '') : (t || ''); };
+/** A server time as a short date ("29 Nov 15:46") for the cost rows and the stage ranges; other text stays. */
+export const dayOf = t => { const m = STAMP.exec(t || ''); return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[4]}` : (t || ''); };
+/** A section heading of the detail panel (D-052): small uppercase text over a thin line, with an optional count. */
+export const secHead = (title, extra = null) => h('h4', { class: 'sec' }, title, extra ? [' ', extra] : null);
 
 /** The Cost block: the total, the token sums and one row per step. Null when nothing ran yet. */
 export function costBlock(cost) {
   if (!cost || !(cost.rows || []).length) return null;
   return h('section', { class: 'pdetail-cost', 'data-part': 'cost', 'aria-label': 'Cost' },
-    h('h3', { class: 'pdetail-sub' }, 'Cost ', h('b', { class: 'mono', 'data-row': 'cost-total' }, cost.total), ' at API prices'),
+    secHead('Cost', h('span', { class: 'c' }, h('b', { class: 'mono', 'data-row': 'cost-total' }, cost.total), ' at API prices')),
+    h('table', { class: 'costs' }, h('tbody', {},
+      cost.rows.map(r => h('tr', { 'data-row': 'cost-run' },
+        h('td', {}, r.name, ' ', h('span', { class: 'tok' },
+          `${fmt(r.inputTokens)} in · ${fmt(r.outputTokens)} out · ${fmt((r.cacheReadTokens || 0) + (r.cacheCreationTokens || 0))} cache`)),
+        h('td', { class: 'd', title: r.startedAt || null }, dayOf(r.startedAt), ' '), h('td', { class: 'n' }, r.amount))),
+      h('tr', { class: 'tot' }, h('td', {}, 'Total'), h('td', { class: 'd' }), h('td', { class: 'n' }, cost.total)))),
     h('p', { class: 'muted small' }, `${fmt(cost.inputTokens)} in · ${fmt(cost.outputTokens)} out · ${fmt(cost.cacheTokens)} cache tokens`,
-      cost.runsWithoutCost ? ` · ${cost.runsWithoutCost} run${cost.runsWithoutCost === 1 ? '' : 's'} without a cost (n/a)` : ''),
-    h('div', { class: 'table-scroll' }, h('table', { class: 'cost-table small' },
-      h('thead', {}, h('tr', {}, ['Step', 'Started', 'Amount', 'In', 'Out', 'Cache'].map(t => h('th', { scope: 'col' }, t)))),
-      h('tbody', {}, cost.rows.map(r => h('tr', { 'data-row': 'cost-run' },
-        h('td', {}, r.name, ' '), h('td', { class: 'mono' }, r.startedAt, ' '), h('td', { class: 'mono num' }, r.amount, ' '),
-        h('td', { class: 'mono num' }, fmt(r.inputTokens), ' '), h('td', { class: 'mono num' }, fmt(r.outputTokens), ' '),
-        h('td', { class: 'mono num' }, fmt((r.cacheReadTokens || 0) + (r.cacheCreationTokens || 0)))))))),
-    h('p', { class: 'muted small' }, cost.note || ''));
+      cost.runsWithoutCost ? ` · ${cost.runsWithoutCost} run${cost.runsWithoutCost === 1 ? '' : 's'} without a cost (n/a)` : '',
+      cost.note ? ` · ${cost.note}` : ''));
 }
 
 /** One background job: id, step or status, start time and latest output. Only an active job gets a Stop button. */
@@ -487,12 +505,16 @@ export function questionsBlock(questions, card) {
   // With a known history the card shows only for an open question; without one (a tracker task) the card decides.
   const showCard = list.length ? !!open : !!card;
   if (!list.length && !card) return null;
+  const answered = list.filter(q => q.answer);
   const line = q => h('li', { class: 'pq answered' },
-    h('span', { class: 'pq-q', title: q.question }, q.question), ' ', h('span', { class: 'pq-a', title: q.answer }, `→ ${q.answer}`));
+    h('span', { class: 'chk', 'aria-label': 'Answered', role: 'img' }, svgIcon('M2.5 6.5l2.5 2.5 4.5-5', 10, 12)),
+    h('span', { class: 'pq-q', title: q.question }, q.question), ' ', h('span', { class: 'pq-a', title: q.answer }, `→ ${q.answer}`),
+    h('span', { class: 'w' }, shortWhen(q.answeredAt || q.askedAt)));
+  const count = [answered.length + (showCard ? 1 : 0) ? String(answered.length + (showCard ? 1 : 0)) : null, showCard ? h('b', {}, '1 open') : null].filter(Boolean);
   return h('section', { class: 'pdetail-questions', 'data-part': 'questions', 'aria-label': 'Questions' },
-    h('ol', { class: 'pq-list' },
-      list.filter(q => q.answer).map(line),
-      showCard ? h('li', { class: 'pq open' }, card || h('p', { class: 'pq-q' }, open.question)) : null));
+    secHead('Questions', count.length ? h('span', { class: 'c' }, count.flatMap((x, i) => i ? [' · ', x] : [x])) : null),
+    answered.length ? h('ol', { class: 'pq-list qa' }, answered.map(line)) : null,
+    showCard ? h('div', { class: 'pq open qopen' }, card || h('p', { class: 'pq-q qt' }, open.question)) : null);
 }
 
 export async function questionBlock(key, item, onAnswered) {
@@ -516,25 +538,42 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   const hashOf = opts.hash === undefined ? (id, tab) => taskHash(key, id, tab) : opts.hash;
   c = c || { dots: [], stages: [] };
   const d = c.detail || { meta: [], result: '–', note: '–' };
-  const meta = d.meta.map(p => p.href ? h('a', { href: p.href, target: '_blank', rel: 'noopener' }, p.text) : p.text);
-  const joined = meta.flatMap((m, i) => i ? [' · ', m] : [m]);
+  const meta = d.meta.map(p => h('span', {}, p.href ? h('a', { href: p.href, target: '_blank', rel: 'noopener' }, p.text) : p.text));
   const { result, note } = d;
   const tabs = panelTabs(item, c, steps, jobs);
   const active = resolveTab(item, c, tabState.tab, from, steps, jobs);
-  const tab = id => h('button', { type: 'button', role: 'tab', class: `ptab${active === id ? ' active' : ''}`, 'aria-selected': String(active === id), 'data-tab': id,
-    onclick: () => { tabState.tab = id; if (hashOf) replaceHash(hashOf(item.id, id)); repaint(); } }, TAB_LABELS[id]);
+  const choose = id => { tabState.tab = id; if (hashOf) replaceHash(hashOf(item.id, id)); repaint(); };
+  const tab = id => h('button', { type: 'button', role: 'tab', class: `ptab${active === id ? ' active on' : ''}`, 'aria-selected': String(active === id), 'data-tab': id,
+    onclick: () => choose(id) }, TAB_LABELS[id]);
   const stages = liveStages(c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, state: d.state, subSteps: [] })), steps);
+  const triageAgain = h('button', { type: 'button', class: 'sm', 'data-action': 'triage-again',
+    onclick: ev => import('./tasks.js').then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }, 'Triage again');
   let body;
   if (active === 'diff') body = diffTab(key, item.lastRun);
   else if (active === 'task') body = h('div', { class: 'pdetail-task', 'data-part': 'task-tab' }, opts.taskTab || h('p', { class: 'muted' }, 'Loading the task…'));
-  return h('section', { class: 'card pdetail', 'aria-label': `Task ${item.id}`, 'data-from': from },
-    h('div', { class: 'pdetail-head' }, h('span', { class: 'pdetail-id' }, `#${item.id}`), h('h2', { class: 'pdetail-title', title: item.title }, item.title)),
-    joined.length ? h('div', { class: 'pdetail-meta mono small muted' }, joined) : null,
-    h('div', { class: 'tabs ptabs', role: 'tablist' }, tabs.map(tab)),
-    body || h('div', { class: 'pdetail-pipeline' }, questionsBlock(steps && steps.questions, question), jobsSection(key, jobsForTask(jobs, item.id), reload), runSection(key, item, reload, !!(c && c.byPool)), stepper(stages, steps && steps.models),
-        h('dl', { class: 'pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
-        costBlock(steps && steps.cost),
-        logBlock(panelLog(steps, d.log))));
+  // The tabs come first, then the head (D-052): the big task number, the title, and the actions on the right.
+  return h('section', { class: 'panel rp pdetail', 'aria-label': `Task ${item.id}`, 'data-from': from },
+    h('div', { class: 'tabs ptabs', role: 'tablist', 'aria-label': 'Task panel' }, tabs.map(tab),
+      h('div', { class: 'end' },
+        h('a', { href: hashOf ? hashOf(item.id, active) : taskHash(key, item.id, active), target: '_blank', rel: 'noopener', 'data-action': 'open-new-tab' }, 'Open in a new tab ↗'),
+        opts.onClose ? h('button', { type: 'button', class: 'xbtn', 'aria-label': 'Close the panel', 'data-action': 'close-panel', onclick: opts.onClose },
+          svgIcon('M3 3l6 6M9 3l-6 6', 14, 12)) : null)),
+    h('div', { class: 'rp-head pdetail-head' },
+      h('h2', {}, h('a', { class: 'train pdetail-id', href: taskHash(key, item.id, null) }, `#${item.id}`),
+        h('span', { class: 'title pdetail-title', title: item.title }, item.title)),
+      h('div', { class: 'acts' },
+        active !== 'task' ? h('button', { type: 'button', class: 'link', 'data-action': 'edit-task', onclick: () => choose('task') }, 'Edit task') : null,
+        triageAgain)),
+    meta.length ? h('div', { class: 'meta pdetail-meta' }, meta) : null,
+    body || h('div', { class: 'pdetail-pipeline' },
+      stepper(stages, steps && steps.models),
+      questionsBlock(steps && steps.questions, question),
+      jobsSection(key, jobsForTask(jobs, item.id), reload),
+      runSection(key, item, reload, !!(c && c.byPool)),
+      secHead('Result and notes'),
+      h('dl', { class: 'facts pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
+      costBlock(steps && steps.cost),
+      (() => { const log = logBlock(panelLog(steps, d.log)); return log ? [secHead('Log'), log] : null; })()));
 }
 
 export async function render({ view, key, rest, go }) {

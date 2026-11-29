@@ -57,7 +57,8 @@ export function miniSteps(dots, running = null, c = null) {
   const d = dots || [];
   const waits = c && c.actionDue;
   const stateOf = x => x.state === 'done' ? 'ok'
-    : x.state === 'problem' ? 'wait'
+    // A new run over a failed stage: the agent works there again, so the dot pulses instead of staying red.
+    : x.state === 'problem' ? (running ? 'now' : 'wait')
       : x.state === 'current' ? (running ? 'now' : waits ? 'wait' : '') : '';
   return h('span', { class: 'ap', role: 'img', 'aria-label': d.map(x => `${x.step}: ${x.state}`).join(', ') },
     d.flatMap((x, i) => [i ? h('b', { class: x.state !== 'pending' ? 'ok' : '' }) : null, statusDot(stateOf(x))]));

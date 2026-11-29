@@ -267,8 +267,8 @@ public sealed class PipelineStepsTests
               present: full !== null && full.attrs['data-part'] === 'log',
               groups: full.kids.length,
               heading: full.kids[0].kids[0].text(),
-              line: full.kids[0].kids[1].text(),
-              lineClass: full.kids[0].kids[1].className,
+              line: full.kids[0].kids[1].kids[0].text(),
+              lineClass: full.kids[0].kids[1].kids[0].className,
             };
             console.log(JSON.stringify(out));
             """;
@@ -294,7 +294,7 @@ public sealed class PipelineStepsTests
             Assert.Equal(1, r.GetProperty("groups").GetInt32());
             Assert.Equal("Implement A – B", r.GetProperty("heading").GetString());
             Assert.Equal("A agent Implement succeeded ok", r.GetProperty("line").GetString());
-            Assert.Contains("mono", r.GetProperty("lineClass").GetString());
+            Assert.Contains("log-line", r.GetProperty("lineClass").GetString()); // the .log box around the lines sets the mono font (D-052)
         }
         finally { File.Delete(file); }
     }

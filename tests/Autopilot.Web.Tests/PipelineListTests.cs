@@ -51,6 +51,7 @@ public sealed class PipelineListTests
             const lines = el => find(el, e => e.tag === 'b').map(e => cls(e));
             console.log(JSON.stringify({
               running: states(pl.miniSteps(cards[338].dots, running.get('338'), cards[338])),
+              rerun: states(pl.miniSteps(dots('done', 'problem'), running.get('338'), cards[338])),
               queued: states(pl.miniSteps(cards[338].dots, null, cards[338])),
               waits: states(pl.miniSteps(cards[527].dots, null, cards[527])),
               draft: states(pl.miniSteps(cards[330].dots, null, cards[330])),
@@ -59,6 +60,7 @@ public sealed class PipelineListTests
             """);
         if (r is not { } v) return;
         Assert.Equal(["ok", "ok", "now", "", "", "", ""], v.GetProperty("running").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["ok", "now", "", "", "", "", ""], v.GetProperty("rerun").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["ok", "ok", "", "", "", "", ""], v.GetProperty("queued").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["ok", "wait", "", "", "", "", ""], v.GetProperty("waits").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["ok", "ok", "ok", "wait", "", "", ""], v.GetProperty("draft").EnumerateArray().Select(x => x.GetString()));
