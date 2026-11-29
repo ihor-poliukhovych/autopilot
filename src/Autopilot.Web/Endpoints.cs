@@ -91,6 +91,7 @@ internal static class Endpoints
             t.Comment(p.Get(key), number, b.Text ?? string.Empty));
         tasks.MapPost("/{number:int}/close", (string key, int number, ProjectScopes p, TaskOperations t) => new { changed = t.SetClosed(p.Get(key), number, true) });
         tasks.MapPost("/{number:int}/reopen", (string key, int number, ProjectScopes p, TaskOperations t) => new { changed = t.SetClosed(p.Get(key), number, false) });
+        tasks.MapGet("/{id}/steps", (string key, string id, ProjectScopes p) => PipelineRunView.For(p.Get(key).AgentRuns, id));
         tasks.MapPost("/{id}/start", (string key, string id, ProjectScopes p, TaskOperations t) => t.Start(p.Get(key), id));
         tasks.MapPost("/{id}/triage", (string key, string id, ProjectScopes p, TaskOperations t) =>
             Results.Accepted(null, t.StartTriage(p.Get(key), id)));

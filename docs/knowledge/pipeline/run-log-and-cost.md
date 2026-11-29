@@ -22,3 +22,14 @@ task's attempt.
 - `AgentRunStore` (in `src/Autopilot.Core/Runs`) creates the table itself; there is no numbered migration,
   so the schema version stays and an older running pool keeps working after a UI-only deploy.
 - Read: `ForTask(id)`, `ForPipelineRun(runId)`, `AgentRunStore.Total(runs)`.
+
+## On the Pipeline page
+
+The detail panel loads `GET /api/projects/{key}/tasks/{id}/steps` for the selected task (D-030):
+
+- **Log**: one collapsible block per stage (Qualify, Implement, Review, Gate, Merge) with its time range. A
+  second attempt starts new blocks; the newest block is open, and so is a block with a failed line (marked red).
+  Long logs scroll inside the block.
+- **Cost**: the total at the top, the token sums (in, out, cache), one row per step (name, start, amount,
+  tokens). "n/a" when the CLI reported no cost.
+- A task with no stored steps (run before this change, or by an older pool) keeps the short log of its last run.

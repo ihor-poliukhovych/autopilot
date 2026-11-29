@@ -360,3 +360,19 @@ schema version stays as it is. A failing write never stops a run.
 Consequences: a UI-only deploy stays safe while an older pool runs, and the older pool simply stores no steps. A
 later numbered migration may take over the same `CREATE TABLE IF NOT EXISTS` once every binary is updated. The
 amounts are API-price equivalents, not a bill.
+
+## D-030 The Pipeline panel loads the log and cost of the selected task only (accepted, 2026-11-29)
+
+The run log by stage and the Cost block (task 366) come from the stored steps (D-029). The task list of the
+Pipeline page has one card per open task (more than a hundred), so building them into every card would read
+the steps of every task on each refresh.
+
+Decision: a separate read `GET /api/projects/{key}/tasks/{id}/steps` returns the log and the cost of one task,
+and the panel loads it for the selected task when it is picked and on each refresh. The log has one collapsible
+block per stage (Qualify, Implement, Review, Gate, Merge); consecutive steps of one stage share a block, so a
+second attempt starts new blocks and the newest stage is last and open. A failed step is marked and opens its
+block. The Cost block shows the total, the token sums and one row per step; a step whose CLI reported no cost
+reads "n/a", and the block says the amounts are API-price equivalents, not a bill. A task with no stored steps
+keeps the short log of its last run.
+
+Consequences: the list stays as fast as before; the panel costs one small read per refresh.

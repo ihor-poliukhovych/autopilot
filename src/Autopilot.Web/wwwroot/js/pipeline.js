@@ -238,20 +238,46 @@ function stepper(stages) {
           h('span', { class: 'sr-only' }, ` (${x.state || 'pending'})`)))) : null)));
 }
 
-/** The log by stage: a heading with the stage name and time range, then monospace lines. Null when there is no data. */
+/**
+ * The log by stage: one collapsible block per stage (name and time range in the summary, then monospace lines).
+ * The newest stage is last and open; a block with a failed line opens too. Null when there is no data.
+ */
 export function logBlock(log) {
   const groups = (log || []).filter(g => g.lines && g.lines.length);
   if (!groups.length) return null;
-  return h('section', { class: 'pdetail-log', 'data-part': 'log', 'aria-label': 'Log' }, groups.map(g => {
-    const range = [g.from, g.to].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(' – ');
-    return h('div', { class: 'log-group', 'data-stage': g.stage },
-      h('h3', { class: 'log-heading' }, g.stage, range ? h('span', { class: 'muted small' }, ` ${range}`) : null),
-      g.lines.map(l => {
-        const parts = [l.time, l.actor, l.step, l.state, l.message].filter(Boolean).map(x => h('span', {}, x));
-        if (l.href) parts.push(h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link'));
-        return h('div', { class: 'log-line mono small' }, parts.flatMap((p, i) => i ? [' ', p] : [p]));
-      }));
-  }));
+  return h('section', { class: 'pdetail-log', 'data-part': 'log', 'aria-label': 'Log' },
+    groups.map((g, n) => {
+      const range = [g.from, g.to].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(' – ');
+      const problem = g.lines.some(l => l.problem);
+      return h('details', { class: `log-group${problem ? ' has-problem' : ''}`, 'data-stage': g.stage, open: n === groups.length - 1 || problem },
+        h('summary', { class: 'log-heading' }, g.stage, range ? h('span', { class: 'muted small' }, ` ${range}`) : null),
+        g.lines.map(l => {
+          const parts = [l.time, l.actor, l.step, l.state, l.message].filter(Boolean).map(x => h('span', {}, x));
+          if (l.href) parts.push(h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link'));
+          return h('div', { class: `log-line mono small${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}` },
+            l.problem ? h('span', { class: 'sr-only' }, 'Problem: ') : null, parts.flatMap((p, i) => i ? [' ', p] : [p]));
+        }));
+    }));
+}
+
+const fmt = n => (Number(n) || 0).toLocaleString('en-US');
+
+/** The Cost block: the total, the token sums and one row per step. Null when nothing ran yet. */
+export function costBlock(cost) {
+  if (!cost || !(cost.rows || []).length) return null;
+  return h('section', { class: 'pdetail-cost', 'data-part': 'cost', 'aria-label': 'Cost' },
+    h('div', { class: 'row between' },
+      h('h3', { class: 'pdetail-sub' }, 'Cost'),
+      h('b', { class: 'mono', 'data-row': 'cost-total' }, cost.total)),
+    h('p', { class: 'muted small' }, `${fmt(cost.inputTokens)} in · ${fmt(cost.outputTokens)} out · ${fmt(cost.cacheTokens)} cache tokens`,
+      cost.runsWithoutCost ? ` · ${cost.runsWithoutCost} run${cost.runsWithoutCost === 1 ? '' : 's'} without a cost (n/a)` : ''),
+    h('div', { class: 'table-scroll' }, h('table', { class: 'cost-table small' },
+      h('thead', {}, h('tr', {}, ['Step', 'Started', 'Amount', 'In', 'Out', 'Cache'].map(t => h('th', { scope: 'col' }, t)))),
+      h('tbody', {}, cost.rows.map(r => h('tr', { 'data-row': 'cost-run' },
+        h('td', {}, r.name, ' '), h('td', { class: 'mono' }, r.startedAt, ' '), h('td', { class: 'mono num' }, r.amount, ' '),
+        h('td', { class: 'mono num' }, fmt(r.inputTokens), ' '), h('td', { class: 'mono num' }, fmt(r.outputTokens), ' '),
+        h('td', { class: 'mono num' }, fmt((r.cacheReadTokens || 0) + (r.cacheCreationTokens || 0)))))))),
+    h('p', { class: 'muted small' }, cost.note || ''));
 }
 
 /** One background job: id, step or status, start time and latest output. Only an active job gets a Stop button. */
@@ -377,8 +403,18 @@ export function diffTab(key, run) {
     diffFrame(src));
 }
 
+/**
+ * The log of the panel: the stored steps of the task when there are any (with the person's decision kept at the end),
+ * otherwise the short log the card has from the last run.
+ */
+export function panelLog(steps, cardLog) {
+  const stored = (steps && steps.log) || [];
+  if (!stored.length) return cardLog || [];
+  return [...stored, ...(cardLog || []).filter(g => g.stage === 'Merge' && (g.lines || []).some(l => l.actor === 'person'))];
+}
+
 /** The meta line, Result and Note come from the server (PipelineSteps.DetailOf), which leaves out fields with no data. */
-export function detailPanel(key, item, c, tabState, repaint, jobs, reload) {
+export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps) {
   const d = c.detail || { meta: [], result: '–', note: '–' };
   const meta = d.meta.map(p => p.href ? h('a', { href: p.href, target: '_blank', rel: 'noopener' }, p.text) : p.text);
   const joined = meta.flatMap((m, i) => i ? [' · ', m] : [m]);
@@ -395,7 +431,8 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload) {
       ? diffTab(key, item.lastRun)
       : h('div', {}, jobsSection(key, jobsForTask(jobs, item.id), reload), runSection(key, item, reload), stepper(stages),
         h('dl', { class: 'pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
-        logBlock(d.log)));
+        costBlock(steps && steps.cost),
+        logBlock(panelLog(steps, d.log))));
 }
 
 export async function render({ view, key, rest, go }) {
@@ -410,11 +447,16 @@ export async function render({ view, key, rest, go }) {
   let ui = null; // the page elements that survive a refresh, so an open diff frame is never recreated
   let shown = null; // what the detail panel shows now: task id and tab
   let jobs = [];
+  const steps = new Map(); // task id -> the stored steps (log, cost), loaded for the selected task only
+  const loadSteps = async id => {
+    try { steps.set(String(id), await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`)); return true; }
+    catch { return false; }
+  };
   const sort = { mode: readSort(key) };
   let order = null; // row order; null means "sort on the next load" (page load or the Sort button)
 
   async function load() {
-    const [tasks, runs] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`)]);
+    const [tasks, runs] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`), selected ? loadSteps(selected) : null]);
     jobs = runs.jobs;
     filters.active = new Set(runs.jobs.filter(j => j.job.isActive).map(j => String(j.job.workItemId)));
     const activeJobs = new Map();
@@ -459,7 +501,7 @@ export async function render({ view, key, rest, go }) {
       shown = sel ? { id: String(sel.id), tab, run: tab === 'diff' ? sel.lastRun.id : null } : null;
       clear(detail);
       requestAnimationFrame(() => keepStickyFit(detail));
-      if (sel) detail.append(detailPanel(key, sel, c, tabState, () => paintDetail(true), jobs, load));
+      if (sel) detail.append(detailPanel(key, sel, c, tabState, () => paintDetail(true), jobs, load, steps.get(String(sel.id))));
       else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
     };
     const paintList = () => {
@@ -468,7 +510,10 @@ export async function render({ view, key, rest, go }) {
       const shown = order.map(id => byId.get(id)).filter(i => i && matches(i, cardOf(tasks, i), filters));
       if (!shown.length) list.append(emptyState('No work item matches these filters.', null, 'Nothing to show'));
       for (const item of shown) {
-        list.append(pipelineCard(key, item, cardOf(tasks, item), selected === item.id, () => { selected = item.id; tabState.tab = null; paintList(); paintDetail(true); }, activeJobs.get(String(item.id))));
+        list.append(pipelineCard(key, item, cardOf(tasks, item), selected === item.id, () => {
+          selected = item.id; tabState.tab = null; paintList(); paintDetail(true);
+          loadSteps(item.id).then(ok => { if (ok && String(selected) === String(item.id)) paintDetail(true); });
+        }, activeJobs.get(String(item.id))));
       }
     };
     const filterBar = filtersBar(key, tasks, filters, paintList);
