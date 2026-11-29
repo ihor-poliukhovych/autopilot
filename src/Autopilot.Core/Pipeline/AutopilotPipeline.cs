@@ -357,10 +357,41 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         return new RunSummary(triage, implemented, skipped);
     }
 
+    // The depends-on labels of the item (the same reading the pool uses) and whether each task is already in the base commit:
+    // its task branch is an ancestor of it, or a merge commit for the task is in its history.
+    private async Task<IReadOnlyList<PromptLibrary.TriageDependency>> ReadDependenciesAsync(WorkItem item, string baseCommit, CancellationToken ct)
+    {
+        var found = new List<PromptLibrary.TriageDependency>();
+        foreach (var id in Pool.PoolTaskHints.DependenciesFrom(item.Labels).Distinct(StringComparer.Ordinal))
+        {
+            var merged = ProjectPaths.IsValidId(id)
+                && ((await _git.BranchExistsAsync(_config.BranchPrefix + id, ct).ConfigureAwait(false)
+                    && await _git.IsAncestorAsync(_config.BranchPrefix + id, baseCommit, ct).ConfigureAwait(false))
+                    || await _git.HasCommitMessageAsync(baseCommit, $"merge task {Regex.Escape(id)}([^0-9A-Za-z]|$)", ct).ConfigureAwait(false));
+            WorkItem? dependency = null;
+            if (!merged && ProjectPaths.IsValidId(id))
+            {
+                try
+                {
+                    dependency = await options.WorkItems.GetAsync(id, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // A task that cannot be read is listed without its text.
+                }
+            }
+
+            found.Add(new PromptLibrary.TriageDependency(id, merged, dependency?.Title, dependency?.Body));
+        }
+
+        return found;
+    }
+
     private async Task<TriageItemResult> TriageOneAsync(WorkItem item, string worktree, string baseCommit, ProjectContext context, CancellationToken ct)
     {
         Write($"{item.Id}: triage");
-        var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, MergeGate.ProtectedPaths.Concat(ContextPaths.ProtectedPatterns(_config.Context)).ToList(), context);
+        var dependencies = await ReadDependenciesAsync(item, baseCommit, ct).ConfigureAwait(false);
+        var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, MergeGate.ProtectedPaths.Concat(ContextPaths.ProtectedPatterns(_config.Context)).ToList(), context, dependencies);
         var run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt, [], ct).ConfigureAwait(false);
         if (!run.Succeeded)
         {

@@ -157,6 +157,8 @@ are working finish first. Rules:
 - the Pool page shows who works on what, and why a task waits ("all 2 slots are busy",
   "shares files with task 4 (both change src/Pool/**)", "waits for task 3 (depends-on)").
 
+Triage treats a declared `depends-on` label as authoritative. Its input lists each declared dependency and whether it is already merged into the base branch. When the only open problem is a dependency that has not merged yet, triage asks no question and does not answer `needs-human`: it judges the task as if the dependency were merged, uses that task's text as the contract, and notes in the reason that the task waits. A dependency that is not declared with a label still becomes a question.
+
 ## The integration branch (on by default)
 
 With `integration.enabled` (the default) the pool does not send each task to the base branch:

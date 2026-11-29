@@ -18,15 +18,54 @@ public static class PromptLibrary
         WorkItem item,
         IReadOnlyList<string>? riskPaths = null,
         IReadOnlyList<string>? protectedPaths = null,
-        ProjectContext? context = null)
+        ProjectContext? context = null,
+        IReadOnlyList<TriageDependency>? dependencies = null)
     {
         var text = new StringBuilder();
         text.AppendLine("Triage this work item.");
         text.AppendLine();
         AppendWorkItem(text, item, criteria: null);
+        AppendDependencies(text, dependencies ?? []);
         AppendPathRules(text, riskPaths ?? [], protectedPaths ?? []);
         text.Append(context?.Render());
         return text.ToString();
+    }
+
+    /// <summary>A task this work item declares with a <c>depends-on:N</c> label, and whether it is already in the base branch.</summary>
+    public sealed record TriageDependency(string Id, bool Merged, string? Title = null, string? Body = null);
+
+    /// <summary>The rule triage applies to a declared dependency that has not merged yet.</summary>
+    public const string DependencyRule =
+        "A declared dependency that has not merged is not a question: judge the item as if it were merged, and use the text of that task as its contract.";
+
+    private static void AppendDependencies(StringBuilder text, IReadOnlyList<TriageDependency> dependencies)
+    {
+        if (dependencies.Count == 0)
+        {
+            return;
+        }
+
+        text.AppendLine("## Declared dependencies (depends-on labels)");
+        text.AppendLine();
+        foreach (var dependency in dependencies)
+        {
+            text.AppendLine(dependency.Merged
+                ? $"- Task {dependency.Id}: already merged into the base branch."
+                : $"- Task {dependency.Id}: NOT merged yet. The pool waits for it, so do not ask about it.");
+        }
+
+        text.AppendLine();
+        text.AppendLine(DependencyRule);
+        text.AppendLine();
+        foreach (var dependency in dependencies.Where(d => !d.Merged && (d.Title is not null || d.Body is not null)))
+        {
+            text.AppendLine($"### Text of task {dependency.Id} (the contract of the unmerged dependency)");
+            text.AppendLine();
+            text.AppendLine(dependency.Title);
+            text.AppendLine();
+            text.AppendLine(dependency.Body);
+            text.AppendLine();
+        }
     }
 
     /// <summary>The rule triage applies to the paths no agent may change.</summary>

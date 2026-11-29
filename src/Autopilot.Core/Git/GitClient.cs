@@ -239,6 +239,13 @@ public sealed class GitClient
     public async Task<bool> IsAncestorAsync(string revision, string descendant, CancellationToken ct = default) =>
         (await RunGitAsync(RepositoryPath, ["merge-base", "--is-ancestor", revision, descendant], ct).ConfigureAwait(false)).Succeeded;
 
+    /// <summary>True when a commit reachable from <paramref name="revision"/> has a message line that matches <paramref name="pattern"/> (a case-insensitive regular expression).</summary>
+    public async Task<bool> HasCommitMessageAsync(string revision, string pattern, CancellationToken ct = default)
+    {
+        var result = await RunGitAsync(RepositoryPath, ["log", "-n", "1", "--format=%H", "-i", "-E", "--grep=" + pattern, revision], ct).ConfigureAwait(false);
+        return result.Succeeded && result.StandardOutput.Trim().Length > 0;
+    }
+
     /// <summary>The folders of the worktrees that have <paramref name="branch"/> checked out (normally none or one).</summary>
     public async Task<IReadOnlyList<string>> WorktreesOfBranchAsync(string branch, CancellationToken ct = default)
     {
