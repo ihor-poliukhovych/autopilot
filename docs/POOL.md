@@ -21,8 +21,8 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
   "budget": { "maxAgentRuns": null, "stopAtUsagePercent": 80 },
   "retry": { "continue": true },
   "concurrency": 1,
-  "overlap": "serial-list",
-  "serialPaths": ["src/Autopilot.Web/wwwroot/app.css", "src/Autopilot.Web/Endpoints.cs", "src/Autopilot.Cli/CliApp.cs", "**/*.csproj", "src/Autopilot.Core/Workspace/Migrations"],
+  "overlap": "off",
+  "serialPaths": [],
   "integration": { "enabled": true, "branch": null, "baseBranch": null, "finalPr": "draft", "verify": "changed" }
 }
 ```
@@ -40,8 +40,8 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | `alwaysAsk` | Topics the master never decides. A question about one of them parks the task. |
 | `budget` | `maxAgentRuns` is the most agent runs (implement attempts and master calls) in a rolling 24 hours. `stopAtUsagePercent` stops the pool when the subscription usage is known and at or above it. |
 | `concurrency` | 1 to 4 agents at once. |
-| `overlap` | When a task waits for a running one because of its `Paths`: `serial-list` (default), `off` or `strict`. See "Several agents at once". |
-| `serialPaths` | The hot files of `serial-list` mode (shown above are the defaults). |
+| `overlap` | When a task waits for a running one because of its `Paths`: `off` (default), `serial-list` or `strict`. See "Several agents at once". |
+| `serialPaths` | The hot files of `serial-list` mode, empty by default. Use it for files that clash without a text conflict, such as numbered migrations. |
 | `integration` | See below. |
 
 ## Pool-level override of the project defaults
@@ -134,13 +134,15 @@ are working finish first. Rules:
 
 - each agent has its own worktree and branch, and each task its own lock (a row in the workspace
   database; a lock whose process is gone is taken over);
-- `overlap` decides when tasks wait for each other because of their paths. `serial-list` (the
-  default): tasks never wait for each other by their `Paths`, except when both name the same hot file
-  of `serialPaths` (a concrete path, or the folder that holds the file at its own depth; a broad glob
-  such as `src/**` and any path under `tests/` never counts). A task whose paths are not known
-  neither waits nor is waited for. `off`: nothing waits. `strict`: the rule in the next item. Conflicts
-  that the paths did not prevent are found when the task is merged into the integration branch: the task
-  goes back to the queue once with the conflicting files named and runs again on the new head; a second
+- `overlap` decides when tasks wait for each other because of their paths. `off` (the default):
+  nothing waits. Before its gate each task merges the current head of the integration branch into its
+  own branch, and when that conflicts one implementer run resolves the conflicts in place, so the gate
+  checks the files that will be merged. `serial-list`: tasks wait only when both name the same hot
+  file of `serialPaths` (a concrete path, or the folder that holds the file at its own depth; a broad
+  glob such as `src/**` and any path under `tests/` never counts), for files that clash without a text
+  conflict, such as numbered migrations. `strict`: the rule in the next item. A conflict that is still
+  there at the merge into the integration branch (the implementer could not resolve it, or the branch
+  moved again) sends the task back to the queue once with the conflicting files named; a second
   conflict uses one of the `onFailure` retries, and after the last one the task is parked;
 - in `strict` mode, two tasks that may write the same files do not run together. A task's write paths are the globs in
   a `Paths:` line of its text (`Paths: src/Billing/**, tests/Billing.Tests/**`), else the expected

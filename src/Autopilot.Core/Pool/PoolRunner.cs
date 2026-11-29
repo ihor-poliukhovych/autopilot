@@ -300,7 +300,7 @@ public sealed class PoolRunner(
         var infos = new Dictionary<string, PoolTaskInfo>(StringComparer.Ordinal);
         var pending = new List<string>(queue);
         var handled = new HashSet<string>(StringComparer.Ordinal);
-        var running = new Dictionary<Task<Processed>, (string Id, DateTimeOffset Started)>();
+        var running = new Dictionary<Task<Processed>, (string Id, DateTimeOffset Started, int Slot)>();
         var finished = new HashSet<string>(StringComparer.Ordinal);
         var failedIds = new HashSet<string>(StringComparer.Ordinal);
         var tried = 0;
@@ -404,9 +404,12 @@ public sealed class PoolRunner(
                     tried++;
                     lastWait.Remove(id);
                     var started = clock.GetUtcNow();
-                    state?.SetSlot(id, "running", $"slot {running.Count + 1}", started);
-                    Record(PoolRunEvent.SlotGranted, id, $"slot {running.Count + 1}");
-                    running[Work(id, unattended, Reserve, decisions, bugs, cleanedUp, () => Interlocked.Increment(ref decisionsMade), Record, AheadWaitAsync, ct)] = (id, started);
+
+                    // The lowest slot number no running task holds, so the numbers shown are the real slots.
+                    var slot = Enumerable.Range(1, slots).First(n => running.Values.All(r => r.Slot != n));
+                    state?.SetSlot(id, "running", $"slot {slot}", started);
+                    Record(PoolRunEvent.SlotGranted, id, $"slot {slot}");
+                    running[Work(id, unattended, Reserve, decisions, bugs, cleanedUp, () => Interlocked.Increment(ref decisionsMade), Record, AheadWaitAsync, ct)] = (id, started, slot);
                 }
             }
 
@@ -445,7 +448,7 @@ public sealed class PoolRunner(
                 continue;
             }
 
-            var (doneId, doneStarted) = running[completed];
+            var (doneId, doneStarted, _) = running[completed];
             running.Remove(completed);
             state?.ClearSlot(doneId);
             var outcome = await completed.ConfigureAwait(false);
@@ -776,8 +779,9 @@ public sealed class PoolRunner(
                 {
                     case ImplementOutcome.Published:
                         _options.State?.ClearNotes(id);
-                        Stage(PoolStages.Merging, attempts + 1);
-                        var merged = _options.Tasks is { } integrator ? await integrator.IntegrateAsync(result, ct).ConfigureAwait(false) : null;
+                        // All merges share one lock: until it is free the slot shows that it waits, not that it merges.
+                        Stage(PoolStages.MergeWait, attempts + 1);
+                        var merged = _options.Tasks is { } integrator ? await integrator.IntegrateAsync(result, ct, () => Stage(PoolStages.Merging)).ConfigureAwait(false) : null;
                         if (merged is { Merged: false, ConflictFiles: { } conflictFiles } && _options.Tasks is { } requeue
                             && (conflictRequeues++ == 0 || attempts++ < config.OnFailure.Retries))
                         {

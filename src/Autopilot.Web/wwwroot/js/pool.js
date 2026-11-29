@@ -244,7 +244,9 @@ export async function render({ view, key }) {
   /** Reads the real queue and the live parts of the page again. The settings fields are left alone. */
   async function refresh(loud = false) {
     try {
-      const [next, nextStatus] = await Promise.all([get(`${base(key)}/pool${loud ? '?fresh=true' : ''}`), get(`${base(key)}/pool/status`), extra?.refreshLive()]);
+      // One status request feeds both this page and the unattended panel.
+      const [next, nextStatus] = await Promise.all([get(`${base(key)}/pool${loud ? '?fresh=true' : ''}`), get(`${base(key)}/pool/status`)]);
+      extra?.refreshLive(nextStatus);
       // Draw again only when something changed: a redraw drops the focus from the button a person tabbed to.
       const signature = JSON.stringify([next, nextStatus]);
       if (signature === drawn) { if (!stopped) liveView(); return; }

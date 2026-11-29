@@ -422,7 +422,7 @@ public sealed record PoolSettingsView(
     bool Unattended, int Concurrency, int MaxConcurrency, bool MasterEnabled, bool IntegrationEnabled,
     int? MaxAgentRuns, int StopAtUsagePercent, IReadOnlyList<string> AlwaysAsk, int Retries)
 {
-    public string Overlap { get; init; } = Autopilot.Core.Config.PoolOverlapModes.SerialList;
+    public string Overlap { get; init; } = Autopilot.Core.Config.PoolOverlapModes.Off;
 
     public IReadOnlyList<string> SerialPaths { get; init; } = [];
 

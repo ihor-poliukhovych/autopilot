@@ -34,13 +34,17 @@ public sealed record PoolConfig
     public int Concurrency { get; init; } = 1;
 
     /// <summary>
-    /// When a task waits for a running one: <see cref="PoolOverlapModes.Off"/> never, <see cref="PoolOverlapModes.SerialList"/>
-    /// (default) only when both name a hot file from <see cref="SerialPaths"/>, <see cref="PoolOverlapModes.Strict"/> whenever their Paths overlap.
+    /// When a task waits for a running one: <see cref="PoolOverlapModes.Off"/> (default) never, <see cref="PoolOverlapModes.SerialList"/>
+    /// only when both name a hot file from <see cref="SerialPaths"/>, <see cref="PoolOverlapModes.Strict"/> whenever their Paths overlap.
+    /// Tasks need not wait for text conflicts: each task takes in the integration head before its gate and resolves them there.
     /// </summary>
-    public string Overlap { get; init; } = PoolOverlapModes.SerialList;
+    public string Overlap { get; init; } = PoolOverlapModes.Off;
 
-    /// <summary>The hot files of the serial-list mode: tasks that both name one of them do not run together.</summary>
-    public IReadOnlyList<string> SerialPaths { get; init; } = [.. PoolOverlapModes.DefaultSerialPaths];
+    /// <summary>
+    /// The hot files of the serial-list mode: tasks that both name one of them do not run together. For files that
+    /// clash without a text conflict, such as numbered migrations. Empty by default.
+    /// </summary>
+    public IReadOnlyList<string> SerialPaths { get; init; } = [];
 
     public IntegrationConfig Integration { get; init; } = new();
 
@@ -59,16 +63,6 @@ public static class PoolOverlapModes
     public const string Strict = "strict";
 
     public static IReadOnlyList<string> All { get; } = [Off, SerialList, Strict];
-
-    /// <summary>Files that many tasks touch and that merge badly: the style sheet, the endpoint list, the command list, project files and the SQL migrations.</summary>
-    public static IReadOnlyList<string> DefaultSerialPaths { get; } =
-    [
-        "src/Autopilot.Web/wwwroot/app.css",
-        "src/Autopilot.Web/Endpoints.cs",
-        "src/Autopilot.Cli/CliApp.cs",
-        "**/*.csproj",
-        "src/Autopilot.Core/Workspace/Migrations",
-    ];
 }
 
 public sealed record PoolTriageConfig

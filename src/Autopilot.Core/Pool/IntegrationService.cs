@@ -99,7 +99,7 @@ public sealed class IntegrationService(
     /// Merges a task branch into the integration branch with a merge commit, then builds and tests the result.
     /// When the merge conflicts or the build or tests fail, the integration branch is put back as it was.
     /// </summary>
-    public async Task<IntegrationResult> MergeAsync(string workItemId, string taskBranch, CancellationToken ct, string? checkLogPath = null)
+    public async Task<IntegrationResult> MergeAsync(string workItemId, string taskBranch, CancellationToken ct, string? checkLogPath = null, Action? merging = null)
     {
         var branch = CurrentBranch() ?? throw new GitException("There is no integration branch yet.");
         Guard(branch);
@@ -112,6 +112,7 @@ public sealed class IntegrationService(
         await _mergeGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            merging?.Invoke();
             return await MergeLockedAsync(workItemId, taskBranch, branch, checkLogPath, ct).ConfigureAwait(false);
         }
         finally

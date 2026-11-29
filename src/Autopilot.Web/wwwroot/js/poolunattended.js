@@ -17,12 +17,9 @@ export async function render({ key, reload }) {
   const live = h('div', { class: 'stack pool-live' });
   const [status, schedule] = await Promise.all([get(`${base(key)}/status`), get(`${base(key)}/schedule`)]);
   paint(holder, live, key, status, schedule, reload);
-  // refreshLive redraws only the parts that change while a run is active; the settings the person may be typing in stay.
-  const refreshLive = async () => {
-    const next = await get(`${base(key)}/status`);
-    paintLive(live, key, next, reload);
-    return next;
-  };
+  // refreshLive redraws only the parts that change while a run is active, from the status the page just read;
+  // the settings the person may be typing in stay.
+  const refreshLive = next => paintLive(live, key, next, reload);
   // element: the left column (the settings panel). right: the wide right area (final PR, parked, decisions).
   return { element: holder, right: live, refreshLive };
 }
@@ -95,11 +92,11 @@ function settingsPanel(key, s, status, schedule, save, reload) {
 
   // Overlap: when a task waits for a running one. One line per mode; the hot-file list is a textarea that saves when it changes.
   const overlapModes = [
-    ['serial-list', 'Hot files only', 'Tasks run side by side. Only tasks that both change a hot file wait for each other.'],
-    ['off', 'Never wait', 'Nothing waits for another task. Conflicts show up when a task is merged.'],
+    ['off', 'Never wait', 'Tasks run side by side. Before its gate each task takes in what the others merged and resolves conflicts itself.'],
+    ['serial-list', 'Hot files only', 'Only tasks that both change a hot file wait for each other. For files that clash without a text conflict, such as numbered migrations.'],
     ['strict', 'Any shared path', 'A task waits when its Paths overlap with a running task. Few tasks run side by side.'],
   ];
-  const overlapNow = s.overlap ?? 'serial-list';
+  const overlapNow = s.overlap ?? 'off';
   const overlapSelect = h('select', { id: 'set-overlap', 'aria-describedby': 'set-overlap-hint', onchange: () => save({ overlap: overlapSelect.value }) },
     overlapModes.map(([value, text]) => h('option', { value, selected: value === overlapNow }, text)));
   const overlapHint = (overlapModes.find(([value]) => value === overlapNow) ?? overlapModes[0])[2];
