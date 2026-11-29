@@ -34,13 +34,17 @@ public sealed record PoolConfig
     public int Concurrency { get; init; } = 1;
 
     /// <summary>
-    /// When a task waits for a running one: <see cref="PoolOverlapModes.Off"/> never, <see cref="PoolOverlapModes.SerialList"/>
-    /// (default) only when both name a hot file from <see cref="SerialPaths"/>, <see cref="PoolOverlapModes.Strict"/> whenever their Paths overlap.
+    /// When a task waits for a running one: <see cref="PoolOverlapModes.Off"/> (default) never, <see cref="PoolOverlapModes.SerialList"/>
+    /// only when both name a hot file from <see cref="SerialPaths"/>, <see cref="PoolOverlapModes.Strict"/> whenever their Paths overlap.
+    /// Tasks need not wait for text conflicts: each task takes in the integration head before its gate and resolves them there.
     /// </summary>
-    public string Overlap { get; init; } = PoolOverlapModes.SerialList;
+    public string Overlap { get; init; } = PoolOverlapModes.Off;
 
-    /// <summary>The hot files of the serial-list mode: tasks that both name one of them do not run together.</summary>
-    public IReadOnlyList<string> SerialPaths { get; init; } = [.. PoolOverlapModes.DefaultSerialPaths];
+    /// <summary>
+    /// The hot files of the serial-list mode: tasks that both name one of them do not run together. For files that
+    /// clash without a text conflict, such as numbered migrations. Empty by default.
+    /// </summary>
+    public IReadOnlyList<string> SerialPaths { get; init; } = [];
 
     public IntegrationConfig Integration { get; init; } = new();
 
@@ -49,6 +53,13 @@ public sealed record PoolConfig
     public PoolTriageConfig Triage { get; init; } = new();
 
     public const int MaxConcurrency = 4;
+
+    public const int DefaultSelfCheckMinutes = 20;
+
+    public const int MinSelfCheckMinutes = 5;
+
+    /// <summary>How often the pool checks itself while Autopilot mode is on, in minutes. Default 20, at least 5.</summary>
+    public int SelfCheckMinutes { get; init; } = DefaultSelfCheckMinutes;
 }
 
 /// <summary>The values of <c>pool.overlap</c>.</summary>
@@ -59,16 +70,6 @@ public static class PoolOverlapModes
     public const string Strict = "strict";
 
     public static IReadOnlyList<string> All { get; } = [Off, SerialList, Strict];
-
-    /// <summary>Files that many tasks touch and that merge badly: the style sheet, the endpoint list, the command list, project files and the SQL migrations.</summary>
-    public static IReadOnlyList<string> DefaultSerialPaths { get; } =
-    [
-        "src/Autopilot.Web/wwwroot/app.css",
-        "src/Autopilot.Web/Endpoints.cs",
-        "src/Autopilot.Cli/CliApp.cs",
-        "**/*.csproj",
-        "src/Autopilot.Core/Workspace/Migrations",
-    ];
 }
 
 public sealed record PoolTriageConfig
@@ -94,12 +95,14 @@ public sealed record PoolMasterConfig
     public string? Model { get; init; }
 
     /// <summary>The master decides at most this many questions in one pool run; later ones are parked.</summary>
-    public int MaxDecisionsPerRun { get; init; } = 10;
+    public int MaxDecisionsPerRun { get; init; } = 100;
 
     /// <summary>
-    /// Autopilot mode. When true the master may also answer questions in the always-ask categories, except the
-    /// ones in <see cref="StayHuman"/>. Every such answer is stored with the flag selfAnsweredForHuman. Off by default.
+    /// The old place of Autopilot mode. The mode is now one switch for the whole workspace
+    /// (<c>WorkspaceSettings.AutopilotMode</c>); this key counts only while that switch was never set, and the pool
+    /// moves it to the workspace and removes it from the file when it starts (D-038). Nothing writes it any more.
     /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool AnswerHumanQuestions { get; init; }
 
     /// <summary>Categories that stay with a person even when <see cref="AnswerHumanQuestions"/> is on.</summary>
@@ -149,7 +152,22 @@ public sealed record IntegrationConfig
     /// <summary>How the final PR is opened. Only "draft" exists: a person marks it ready and merges it.</summary>
     public string FinalPr { get; init; } = "draft";
 
+    /// <summary>
+    /// What is checked after a task is merged. "changed" (default) skips build and tests when the merge result is
+    /// exactly the tree the task's own gate already checked in full (the integration branch had not moved).
+    /// "always" builds and tests after every merge.
+    /// </summary>
+    public string Verify { get; init; } = IntegrationVerifyModes.Changed;
+
     public const string BranchPrefix = "integration/";
+}
+
+public static class IntegrationVerifyModes
+{
+    public const string Always = "always";
+    public const string Changed = "changed";
+
+    public static IReadOnlyList<string> All { get; } = [Always, Changed];
 }
 
 public static class PoolCategories

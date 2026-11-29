@@ -31,6 +31,7 @@ public static class PoolStages
     public const string Triage = "triage";
     public const string Implementer = "implementer";
     public const string Gate = "gate";
+    public const string MergeWait = "waiting to merge";
     public const string Merging = "merging";
 
     public static string Reviewer(int round) => $"reviewer round {round}";
@@ -97,12 +98,15 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
     // ---------- pool-level overrides of the project's settings ----------
 
+    /// <summary>Autopilot mode of the whole workspace; null when it was never switched (see <see cref="PoolSettingsResolver.Resolve"/>).</summary>
+    public bool? AutopilotMode() => new WorkspaceSettings(workspace).AutopilotModeValue();
+
     /// <summary>The pool-level override of this project, or null when it has no row.</summary>
     public PoolOverride? Override()
     {
         using var connection = workspace.Open();
         return Db.Query(connection,
-            r => new PoolOverride(Bool(r, 0), Int(r, 1), Bool(r, 2), Int(r, 3), Bool(r, 4), Bool(r, 5),
+            r => new PoolOverride(Bool(r, 0), Int(r, 1), Bool(r, 2), Int(r, 3), Bool(r, 4),
                 r.IsDBNull(6) ? null : r.GetString(6).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)),
             "SELECT unattended, concurrency, master_enabled, budget_stop_percent, integration_enabled, answer_human_questions, stay_human FROM pool_overrides WHERE project_key = $k",
             ("$k", projectKey)).FirstOrDefault();
@@ -123,7 +127,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             "INSERT INTO pool_overrides (project_key, unattended, concurrency, master_enabled, budget_stop_percent, integration_enabled, answer_human_questions, stay_human) VALUES ($k, $u, $c, $m, $b, $i, $a, $s) "
             + "ON CONFLICT(project_key) DO UPDATE SET unattended = $u, concurrency = $c, master_enabled = $m, budget_stop_percent = $b, integration_enabled = $i, answer_human_questions = $a, stay_human = $s",
             ("$k", projectKey), ("$u", value.Unattended), ("$c", value.Concurrency), ("$m", value.MasterEnabled), ("$b", value.BudgetStopPercent), ("$i", value.IntegrationEnabled),
-            ("$a", value.AnswerHumanQuestions), ("$s", value.StayHuman is null ? null : string.Join(',', value.StayHuman)));
+            ("$a", null), ("$s", value.StayHuman is null ? null : string.Join(',', value.StayHuman)));
     }
 
     public void ClearOverride()
@@ -161,6 +165,50 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         Db.Execute(connection, "DELETE FROM pool_task_notes WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
     }
 
+    // ---------- failures counted against the retries ----------
+
+    // The store creates this table itself, so an older binary sharing the workspace keeps opening it (D-030, D-037).
+    private const string CreateFailures = """
+        CREATE TABLE IF NOT EXISTS pool_task_failures (
+            project_key  TEXT NOT NULL,
+            work_item_id TEXT NOT NULL,
+            failures     INTEGER NOT NULL,
+            updated_at   TEXT NOT NULL,
+            PRIMARY KEY (project_key, work_item_id)
+        );
+        """;
+
+    /// <summary>
+    /// How many failed attempts of a task have used up a retry. Kept in the workspace, so a pool restart or the task
+    /// being picked again does not give it a fresh set of retries (D-037).
+    /// </summary>
+    public int Failures(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateFailures);
+        return Db.Query(connection, r => r.GetInt32(0),
+            "SELECT failures FROM pool_task_failures WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId))
+            .FirstOrDefault();
+    }
+
+    public void SetFailures(string workItemId, int failures, DateTimeOffset at)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateFailures);
+        Db.Execute(connection,
+            "INSERT INTO pool_task_failures (project_key, work_item_id, failures, updated_at) VALUES ($k, $i, $f, $t) " +
+            "ON CONFLICT (project_key, work_item_id) DO UPDATE SET failures = excluded.failures, updated_at = excluded.updated_at",
+            ("$k", projectKey), ("$i", workItemId), ("$f", failures), ("$t", Db.Stamp(at)));
+    }
+
+    /// <summary>Forgets the failures of a task: it was merged, or a person put it back with fresh retries.</summary>
+    public void ClearFailures(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateFailures);
+        Db.Execute(connection, "DELETE FROM pool_task_failures WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
+    }
+
     // ---------- parked ----------
 
     public void Park(string workItemId, string? category, string reason, DateTimeOffset at)
@@ -171,8 +219,10 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             ("$k", projectKey), ("$i", workItemId), ("$c", category), ("$r", reason), ("$t", Db.Stamp(at)));
     }
 
+    /// <summary>A person puts the task back: it gets its retries again.</summary>
     public bool Unpark(string workItemId)
     {
+        ClearFailures(workItemId);
         using var connection = workspace.Open();
         return Db.Execute(connection, "DELETE FROM pool_parked WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId)) > 0;
     }

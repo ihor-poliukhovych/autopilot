@@ -215,7 +215,6 @@ public static class ConfigLoader
         {
             AddIfNotPositive(problems, "gate.maxFilesChanged", config.Gate.MaxFilesChanged);
             AddIfNotPositive(problems, "gate.maxSourceLinesChanged", config.Gate.MaxSourceLinesChanged);
-            AddIfNotPositive(problems, "gate.maxTestLinesChanged", config.Gate.MaxTestLinesChanged);
             if (!GateScopes.All.Contains(config.Gate.Scope ?? string.Empty, StringComparer.Ordinal))
             {
                 problems.Add($"gate.scope is \"{config.Gate.Scope}\". Use one of: {string.Join(", ", GateScopes.All)}.");
@@ -328,6 +327,11 @@ public static class ConfigLoader
             problems.Add($"pool.concurrency is {pool.Concurrency}. Use a number from 1 to {PoolConfig.MaxConcurrency}.");
         }
 
+        if (pool.SelfCheckMinutes < PoolConfig.MinSelfCheckMinutes)
+        {
+            problems.Add($"pool.selfCheckMinutes is {pool.SelfCheckMinutes}. Use a number of {PoolConfig.MinSelfCheckMinutes} or more.");
+        }
+
         if (!PoolOverlapModes.All.Contains(pool.Overlap ?? string.Empty, StringComparer.OrdinalIgnoreCase))
         {
             problems.Add($"pool.overlap is \"{pool.Overlap}\". Use one of: {string.Join(", ", PoolOverlapModes.All)}.");
@@ -420,6 +424,11 @@ public static class ConfigLoader
         {
             problems.Add("pool.integration is missing. Remove it to use the defaults.");
             return;
+        }
+
+        if (!IntegrationVerifyModes.All.Contains(integration.Verify ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+        {
+            problems.Add($"pool.integration.verify is \"{integration.Verify}\". Use one of: {string.Join(", ", IntegrationVerifyModes.All)}.");
         }
 
         if (!string.Equals(integration.FinalPr, "draft", StringComparison.Ordinal))

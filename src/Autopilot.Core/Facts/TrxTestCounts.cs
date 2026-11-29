@@ -72,6 +72,70 @@ public static class TrxTestCounts
         return new TrxCounts(files, total, skipped, failed);
     }
 
+    /// <summary>
+    /// The full names of the tests that failed (outcome Failed or Error) in the TRX files under
+    /// <paramref name="resultsDirectory"/> written at or after <paramref name="notBeforeUtc"/>, without the
+    /// arguments of a theory case, each name once.
+    /// </summary>
+    public static IReadOnlyList<string> FailedTests(string resultsDirectory, DateTime notBeforeUtc)
+    {
+        if (!Directory.Exists(resultsDirectory))
+        {
+            return [];
+        }
+
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var file in Directory.EnumerateFiles(resultsDirectory, "*.trx", SearchOption.AllDirectories))
+        {
+            if (File.GetLastWriteTimeUtc(file) < notBeforeUtc)
+            {
+                continue;
+            }
+
+            XDocument document;
+            try
+            {
+                using var stream = File.OpenRead(file);
+                document = XDocument.Load(stream, LoadOptions.None);
+            }
+            catch (XmlException)
+            {
+                continue;
+            }
+
+            foreach (var result in document.Descendants().Where(e => e.Name.LocalName == "UnitTestResult"))
+            {
+                var outcome = result.Attribute("outcome")?.Value;
+                var name = result.Attribute("testName")?.Value;
+                if (name is null || outcome is null
+                    || !(outcome.Equals("Failed", StringComparison.OrdinalIgnoreCase) || outcome.Equals("Error", StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                var paren = name.IndexOf('(', StringComparison.Ordinal);
+                names.Add((paren > 0 ? name[..paren] : name).Trim());
+            }
+        }
+
+        return [.. names];
+    }
+
+    /// <summary>
+    /// The test command that runs only the named tests again, or null when a name has a character a
+    /// filter cannot carry safely.
+    /// </summary>
+    public static string? RetryCommand(string testCommand, IReadOnlyList<string> tests)
+    {
+        ArgumentNullException.ThrowIfNull(testCommand);
+        if (tests.Count == 0 || tests.Any(t => t.Length == 0 || !t.All(c => char.IsLetterOrDigit(c) || c is '.' or '_' or '+' or '`')))
+        {
+            return null;
+        }
+
+        return $"{testCommand.Trim()} --filter \"{string.Join('|', tests.Select(t => "FullyQualifiedName~" + t))}\"";
+    }
+
     public static TrxCounts ReadFile(string path)
     {
         XDocument document;

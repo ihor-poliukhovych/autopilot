@@ -175,18 +175,22 @@ public sealed class PipelineDiffPanelTests
     private static string[] Strings(JsonElement e) => e.EnumerateArray().Select(x => x.GetString()!).ToArray();
 
     [Fact]
-    public void The_tab_pair_is_drawn_only_when_a_diff_page_exists()
+    public void The_System_diff_tab_is_drawn_only_when_a_diff_page_exists()
     {
         if (RunNode() is not { } r) return;
-        foreach (var none in new[] { "noDiff", "diffWithoutPage", "noRun" })
+        // The shared panel (D-036): Task always, Pipeline when the task has a run, System diff when a page exists.
+        foreach (var none in new[] { "noDiff", "diffWithoutPage" })
         {
             var v = r.GetProperty(none);
-            Assert.Empty(v.GetProperty("tabs").EnumerateArray());
+            Assert.Equal(["task", "progress"], Strings(v.GetProperty("tabs")));
             Assert.Empty(v.GetProperty("frames").EnumerateArray());
             Assert.Equal(1, v.GetProperty("progress").GetInt32());
         }
 
-        Assert.Equal(["progress", "diff"], Strings(r.GetProperty("withDiffIdle").GetProperty("tabs")));
+        var noRun = r.GetProperty("noRun");
+        Assert.Equal(["task"], Strings(noRun.GetProperty("tabs")));
+        Assert.Empty(noRun.GetProperty("frames").EnumerateArray());
+        Assert.Equal(["task", "progress", "diff"], Strings(r.GetProperty("withDiffIdle").GetProperty("tabs")));
     }
 
     [Fact]

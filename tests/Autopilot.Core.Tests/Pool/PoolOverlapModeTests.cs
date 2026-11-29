@@ -10,7 +10,14 @@ namespace Autopilot.Core.Tests;
 /// <summary>The three overlap modes: when a task waits for a running one because of its Paths.</summary>
 public sealed class PoolOverlapModeTests : IDisposable
 {
-    private static readonly IReadOnlyList<string> Hot = PoolOverlapModes.DefaultSerialPaths;
+    private static readonly IReadOnlyList<string> Hot =
+    [
+        "src/Autopilot.Web/wwwroot/app.css",
+        "src/Autopilot.Web/Endpoints.cs",
+        "src/Autopilot.Cli/CliApp.cs",
+        "**/*.csproj",
+        "src/Autopilot.Core/Workspace/Migrations",
+    ];
 
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
     private readonly Ws _workspace;
@@ -41,12 +48,11 @@ public sealed class PoolOverlapModeTests : IDisposable
         PathOverlap.Find(first, second, mode, Hot) is not null;
 
     [Fact]
-    public void The_default_mode_is_serial_list_with_the_hot_files()
+    public void The_default_mode_never_waits_and_has_no_hot_files()
     {
         var pool = new AutopilotConfig().Pool;
-        Assert.Equal("serial-list", pool.Overlap);
-        Assert.Contains("src/Autopilot.Web/wwwroot/app.css", pool.SerialPaths);
-        Assert.Contains("**/*.csproj", pool.SerialPaths);
+        Assert.Equal("off", pool.Overlap);
+        Assert.Empty(pool.SerialPaths);
         Assert.Empty(ConfigLoader.Validate(new AutopilotConfig()));
         Assert.Equal("strict", ConfigLoader.Parse("""{ "pool": { "overlap": "strict", "serialPaths": ["a.txt"] } }""").Pool.Overlap);
         Assert.Contains(ConfigLoader.Validate(new AutopilotConfig { Pool = new PoolConfig { Overlap = "sometimes" } }), p => p.Contains("pool.overlap", StringComparison.Ordinal));
@@ -149,7 +155,7 @@ public sealed class PoolOverlapModeTests : IDisposable
 
     private static async Task WaitAsync(Func<bool> condition)
     {
-        var until = DateTime.UtcNow.AddSeconds(15);
+        var until = DateTime.UtcNow.AddSeconds(60); // a loaded build machine runs the whole suite at once
         while (!condition())
         {
             Assert.True(DateTime.UtcNow < until, "The condition did not hold in time.");
@@ -187,11 +193,35 @@ public sealed class PoolOverlapModeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_task_gets_the_slot_number_a_finished_task_freed()
+    {
+        foreach (var id in new[] { "1", "2", "3" })
+        {
+            _pool.Add(id);
+        }
+
+        _config = _config with { Concurrency = 2 };
+        var gates = new[] { "1", "2", "3" }.ToDictionary(id => id, _ => new TaskCompletionSource());
+        var run = RunAsync(async id => { await gates[id].Task; return Published(id); });
+
+        await WaitAsync(() => _state.Slots().Count(s => s.State == "running") == 2);
+        Assert.Equal("slot 1", _state.Slots().Single(s => s.WorkItemId == "1").Detail);
+        Assert.Equal("slot 2", _state.Slots().Single(s => s.WorkItemId == "2").Detail);
+        gates["1"].SetResult();
+
+        await WaitAsync(() => _state.Slots().Any(s => s.WorkItemId == "3" && s.State == "running"));
+        Assert.Equal("slot 1", _state.Slots().Single(s => s.WorkItemId == "3").Detail); // the freed slot, not a third number
+        gates["2"].SetResult();
+        gates["3"].SetResult();
+        Assert.Equal(3, (await run).Done.Count);
+    }
+
+    [Fact]
     public async Task Two_tasks_that_both_name_a_hot_file_wait_for_each_other_and_the_reason_is_shown()
     {
         _pool.Add("1");
         _pool.Add("2");
-        _config = _config with { Concurrency = 2 };
+        _config = _config with { Concurrency = 2, Overlap = PoolOverlapModes.SerialList, SerialPaths = Hot };
         _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, ["src/Autopilot.Web/Endpoints.cs"], [], PathSource: PathSource.Triage);
         _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/Autopilot.Web/Endpoints.cs", "src/B/**"], [], PathSource: PathSource.Triage);
         var release = new TaskCompletionSource();

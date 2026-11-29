@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.Text;
 using System.Text.RegularExpressions;
 using Autopilot.AzureDevOps;
+using Autopilot.Core.Analysis;
 using Autopilot.Core.Config;
 using Autopilot.Core.Facts;
 using Autopilot.Core.Git;
@@ -45,6 +46,9 @@ public sealed record DoctorOptions
 
     /// <summary>Folder for the clean checkout. Null means the per-user default outside the project.</summary>
     public string? WorktreeRoot { get; init; }
+
+    /// <summary>Tells whether the process runs under a redirected %LOCALAPPDATA% (an app container). Null checks the real process.</summary>
+    public Func<bool>? AppContainerDetector { get; init; }
 }
 
 /// <summary><c>autopilot doctor [--skip-build] [--in-place]</c>: checks every part of the setup.</summary>
@@ -78,6 +82,7 @@ public static partial class DoctorCommand
                 CheckTools = context.DoctorChecksTools,
                 WorktreeRoot = context.WorktreeRoot,
                 DataFolder = target.DataFolder,
+                AppContainerDetector = context.AppContainerDetector,
             };
             var results = await RunChecksAsync(project, options, context.Out, ct).ConfigureAwait(false);
             var failed = results.Count(r => r.Status == CheckStatus.Fail);
@@ -105,17 +110,26 @@ public static partial class DoctorCommand
             await output.WriteLineAsync(Format(result)).ConfigureAwait(false);
         }
 
+        // The stack decides which tools are needed: dotnet for .NET, node and the package manager for a front end.
+        var facts = Directory.Exists(projectRoot) ? StackProfile.Read(projectRoot) : null;
+        var tools = facts?.Tools ?? [new ToolRequirement("dotnet", "dotnet --version", null, "default", "Install the .NET 10 SDK from https://dot.net.")];
         if (options.CheckTools)
         {
-            await Report(await ToolCheckAsync("dotnet", "dotnet --version", "Install the .NET 10 SDK from https://dot.net.", projectRoot, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            foreach (var tool in tools)
+            {
+                await Report(await ToolCheckAsync(tool, projectRoot, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            }
+
             await Report(await ToolCheckAsync("git", "git --version", "Install git from https://git-scm.com and make sure it is on PATH.", projectRoot, ct).ConfigureAwait(false)).ConfigureAwait(false);
             await Report(await ToolCheckAsync("claude", "claude --version",
                 "Install Claude Code (https://docs.claude.com/en/docs/claude-code) and sign in once by running 'claude'.", projectRoot, ct).ConfigureAwait(false)).ConfigureAwait(false);
         }
         else
         {
-            await Report(new CheckResult(CheckStatus.Skip, "tools", "dotnet, git and claude were not checked")).ConfigureAwait(false);
+            await Report(new CheckResult(CheckStatus.Skip, "tools", $"{string.Join(", ", tools.Select(t => t.Name))}, git and claude were not checked")).ConfigureAwait(false);
         }
+
+        await Report(AppContainerCheck((options.AppContainerDetector ?? AppContainer.Detect)())).ConfigureAwait(false);
 
         // Git repository.
         var repoRoot = await GitClient.FindRepositoryRootAsync(projectRoot, ct).ConfigureAwait(false);
@@ -154,8 +168,9 @@ public static partial class DoctorCommand
             await Report(new CheckResult(CheckStatus.Fail, "config", ex.Message, "Run 'autopilot init', or fix the JSON in .autopilot/autopilot.json.")).ConfigureAwait(false);
         }
 
-        // Base branch: a local branch, or a remote-tracking one (accepted with a note).
+        // Base branch: a local branch, origin/<base> when the local one is only behind it, or a remote-tracking one (accepted with a note).
         ResolvedBranch? baseBranch = null;
+        BaseResolution? resolution = null;
         GitClient? git = isRepoRoot ? new GitClient(projectRoot) : null;
         if (config is null || git is null)
         {
@@ -163,24 +178,31 @@ public static partial class DoctorCommand
         }
         else
         {
-            baseBranch = await git.ResolveBranchAsync(config.BaseBranch, ct).ConfigureAwait(false);
+            resolution = await git.ResolveBaseAsync(config.BaseBranch, ct).ConfigureAwait(false);
+            baseBranch = resolution?.Branch;
             if (baseBranch is null)
             {
                 await Report(new CheckResult(CheckStatus.Fail, "base branch", $"branch \"{config.BaseBranch}\" does not exist, locally or as a remote-tracking branch",
                     $"Create it and commit to it, run 'git fetch' if it is on the server, or set baseBranch in .autopilot/autopilot.json.")).ConfigureAwait(false);
             }
-            else if (baseBranch.RemoteNote is { } note)
+            else if (baseBranch.RemoteNote is { } note && !resolution!.UsesOrigin)
             {
                 await Report(new CheckResult(CheckStatus.Warn, "base branch", note, $"git branch {baseBranch.Name} {baseBranch.ShortRef}")).ConfigureAwait(false);
             }
             else
             {
-                await Report(new CheckResult(CheckStatus.Ok, "base branch", $"{config.BaseBranch} ({Short(baseBranch.Commit)})")).ConfigureAwait(false);
-                if (await git.GetCommitsBehindOriginAsync(config.BaseBranch, ct).ConfigureAwait(false) is > 0 and var behind)
+                await Report(new CheckResult(CheckStatus.Ok, "base branch", $"{config.BaseBranch} ({Short(baseBranch.Commit)}{(resolution!.UsesOrigin ? $", from origin/{config.BaseBranch}" : string.Empty)})")).ConfigureAwait(false);
+                if (resolution.UsesOrigin)
                 {
                     await Report(new CheckResult(CheckStatus.Warn, "base freshness",
-                        $"{config.BaseBranch} is {behind} commits behind origin/{config.BaseBranch}; runs use the local {config.BaseBranch} ({Short(baseBranch.Commit)})",
-                        $"git fetch, then update the local branch (for example 'git branch -f {config.BaseBranch} origin/{config.BaseBranch}' when it is not checked out).")).ConfigureAwait(false);
+                        $"{config.BaseBranch} is {resolution.Behind} commits behind origin/{config.BaseBranch}; the checks and runs use origin/{config.BaseBranch} ({Short(baseBranch.Commit)}) because the local branch has no commit of its own",
+                        "Nothing is needed: runs use origin until the local branch catches up. Run 'git fetch' now and then to see newer commits.")).ConfigureAwait(false);
+                }
+                else if (resolution.StaleLocal)
+                {
+                    await Report(new CheckResult(CheckStatus.Warn, "base freshness",
+                        $"{config.BaseBranch} is {resolution.Behind} commits behind origin/{config.BaseBranch} and has {resolution.Ahead} commit(s) of its own; runs use the local {config.BaseBranch} ({Short(baseBranch.Commit)})",
+                        $"Push the local commits or merge origin/{config.BaseBranch} into {config.BaseBranch}, so the base contains the newer code.")).ConfigureAwait(false);
                 }
             }
         }
@@ -193,12 +215,22 @@ public static partial class DoctorCommand
                 ? new CheckResult(CheckStatus.Ok, "writable paths", string.Join(", ", config.WritablePaths))
                 : new CheckResult(CheckStatus.Fail, "writable paths", $"nothing exists for: {string.Join(", ", missing)}", "Fix writablePaths in .autopilot/autopilot.json.")).ConfigureAwait(false);
 
+            if (facts is not null && TestFilesCheck(config, facts) is { } testFiles)
+            {
+                await Report(testFiles).ConfigureAwait(false);
+            }
+
             await Report(await ContextCheckAsync(projectRoot, config, git, baseBranch, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            if (facts is not null && AgentCommandsCheck(config, facts) is { } agentCommands)
+            {
+                await Report(agentCommands).ConfigureAwait(false);
+            }
+
             await Report(NamingCheck(config)).ConfigureAwait(false);
         }
 
         // Build and tests.
-        foreach (var check in await BuildAndTestChecksAsync(projectRoot, config, git, baseBranch, options, ct).ConfigureAwait(false))
+        foreach (var check in await BuildAndTestChecksAsync(projectRoot, config, git, baseBranch, resolution, options, ct).ConfigureAwait(false))
         {
             await Report(check).ConfigureAwait(false);
         }
@@ -280,6 +312,11 @@ public static partial class DoctorCommand
     [GeneratedRegex(@"\b0\s+error|\bfailed:\s*0\b|warnaserror", RegexOptions.IgnoreCase)]
     private static partial Regex NotAnError();
 
+    /// <summary>A warning when the process runs inside an app container (a redirected %LOCALAPPDATA%), OK otherwise.</summary>
+    public static CheckResult AppContainerCheck(bool redirected) => redirected
+        ? new CheckResult(CheckStatus.Warn, AppContainer.CheckName, AppContainer.WarningDetail, AppContainer.WarningFix)
+        : new CheckResult(CheckStatus.Ok, AppContainer.CheckName, "not inside a packaged app; %LOCALAPPDATA% is not redirected");
+
     /// <summary>Shows the names a sample task would get from the configured or default templates.</summary>
     internal static CheckResult NamingCheck(AutopilotConfig config)
     {
@@ -320,7 +357,7 @@ public static partial class DoctorCommand
     }
 
     private static async Task<IReadOnlyList<CheckResult>> BuildAndTestChecksAsync(
-        string projectRoot, AutopilotConfig? config, GitClient? git, ResolvedBranch? baseBranch, DoctorOptions options, CancellationToken ct)
+        string projectRoot, AutopilotConfig? config, GitClient? git, ResolvedBranch? baseBranch, BaseResolution? resolution, DoctorOptions options, CancellationToken ct)
     {
         if (options.SkipBuild)
         {
@@ -360,7 +397,7 @@ public static partial class DoctorCommand
                 return [new(CheckStatus.Skip, "build command", Reason), new(CheckStatus.Skip, "test command", Reason)];
             }
 
-            where = $"on a clean checkout of {config.BaseBranch} ({Short(baseBranch.Commit)}), like the gate";
+            where = $"on a clean checkout of {(resolution?.UsesOrigin == true ? "origin/" : string.Empty)}{config.BaseBranch} ({Short(baseBranch.Commit)}), like the gate";
             var worktreeRoot = options.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(projectRoot);
             var collector = new GateFactsCollector(git, config, worktreeRoot) { CommandTimeout = BuildTimeout };
             var run = await collector.BuildAndTestCommitAsync(CheckoutName, "check", baseBranch.Commit, new StringBuilder(), ct).ConfigureAwait(false);
@@ -369,12 +406,17 @@ public static partial class DoctorCommand
             counts = run.Counts;
         }
 
+        // On a local base that is behind origin, the old code is the first suspect of a failure.
+        var stale = !options.InPlace && resolution is { StaleLocal: true } ? resolution : null;
+        string Cause(string detail) => stale is null ? detail : $"Likely cause: {stale.Note}; the check ran on that old code.{Environment.NewLine}        {detail}";
+        string StaleFix(string fix) => stale is null ? fix : $"Push the local commits or merge origin/{config.BaseBranch} into {config.BaseBranch} first, then run the checks again. Otherwise: {fix}";
+
         var checks = new List<CheckResult>();
         await File.WriteAllTextAsync(buildLog, build.Output, ct).ConfigureAwait(false);
         checks.Add(build.Succeeded
             ? new CheckResult(CheckStatus.Ok, "build command", $"{config.Commands.Build} ({build.Duration.TotalSeconds:0}s, {where})")
-            : new CheckResult(CheckStatus.Fail, "build command", FailureDetail(config.Commands.Build, build, where, buildLog),
-                "Make the build pass on the base branch, or fix commands.build."));
+            : new CheckResult(CheckStatus.Fail, "build command", Cause(FailureDetail(config.Commands.Build, build, where, buildLog)),
+                StaleFix("Make the build pass on the base branch, or fix commands.build.")));
 
         if (test is null)
         {
@@ -384,20 +426,28 @@ public static partial class DoctorCommand
 
         await File.WriteAllTextAsync(testLog, test.Output, ct).ConfigureAwait(false);
         string countText;
+        int? total;
         if (counts.Found)
         {
             countText = $", {counts.Total} tests, {counts.Skipped} skipped (from TRX)";
+            total = counts.Total;
         }
         else
         {
             var summary = TestSummaryParser.Parse(test.Output);
             countText = summary.Found ? $", {summary.Total} tests, {summary.Skipped} skipped" : ", no test summary found";
+            total = summary.Found ? summary.Total : null;
         }
 
-        checks.Add(test.Succeeded
-            ? new CheckResult(CheckStatus.Ok, "test command", $"{config.Commands.Test} ({test.Duration.TotalSeconds:0}s{countText}, {where})")
-            : new CheckResult(CheckStatus.Fail, "test command", FailureDetail(config.Commands.Test, test, where, testLog),
-                "Make the tests pass on the base branch, or fix commands.test."));
+        // A test command that runs no test passes just like a green one, so it is a warning, not a pass.
+        var passedDetail = $"{config.Commands.Test} ({test.Duration.TotalSeconds:0}s{countText}, {where})";
+        checks.Add(!test.Succeeded
+            ? new CheckResult(CheckStatus.Fail, "test command", Cause(FailureDetail(config.Commands.Test, test, where, testLog)),
+                StaleFix("Make the tests pass on the base branch, or fix commands.test."))
+            : total is null or 0
+                ? new CheckResult(CheckStatus.Warn, "test command", passedDetail + (total is 0 ? "; it ran no test" : "; nothing in the output says how many tests ran"),
+                    $"Check that the test command finds the tests (full log: {testLog}). A command that runs no test passes like a green one.")
+                : new CheckResult(CheckStatus.Ok, "test command", passedDetail));
         return checks;
     }
 
@@ -411,6 +461,78 @@ public static partial class DoctorCommand
 
         text.Append(Environment.NewLine).Append("        Full log: ").Append(logFile);
         return text.ToString();
+    }
+
+    /// <summary>A tool of the stack: installed, and inside the version range the repository asks for.</summary>
+    private static async Task<CheckResult> ToolCheckAsync(ToolRequirement tool, string workingDirectory, CancellationToken ct)
+    {
+        var installed = await ToolCheckAsync(tool.Name, tool.VersionCommand, tool.Fix, workingDirectory, ct).ConfigureAwait(false);
+        return installed.Status == CheckStatus.Ok ? WithRange(installed, tool) : installed;
+    }
+
+    /// <summary>An installed tool's line, compared with the version range the repository asks for. A mismatch is a warning.</summary>
+    public static CheckResult WithRange(CheckResult installed, ToolRequirement tool)
+    {
+        ArgumentNullException.ThrowIfNull(installed);
+        ArgumentNullException.ThrowIfNull(tool);
+        if (tool.Range is null)
+        {
+            return installed;
+        }
+
+        return StackProfile.Satisfies(installed.Detail, tool.Range) switch
+        {
+            true => installed with { Detail = $"{installed.Detail} (required {tool.Range}, {tool.Evidence})" },
+            false => new CheckResult(CheckStatus.Warn, tool.Name, $"{installed.Detail} is installed, but the repository requires {tool.Range} ({tool.Evidence}); the install and the build may fail with an unrelated error", tool.Fix),
+            null => installed with { Detail = $"{installed.Detail} (the required range '{tool.Range}' could not be read, {tool.Evidence})" },
+        };
+    }
+
+    /// <summary>
+    /// Warns when the gate asks for a test change but no file in the repository matches the test file patterns:
+    /// then every source change would be rejected.
+    /// </summary>
+    public static CheckResult? TestFilesCheck(AutopilotConfig config, StackFacts facts)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(facts);
+        if (!config.Gate.RequireTestChange || facts.Stacks.Count == 0)
+        {
+            return null;
+        }
+
+        var count = facts.CountMatching(config.Gate.TestPaths);
+        return count > 0
+            ? new CheckResult(CheckStatus.Ok, "test files", $"{count} file(s) match the test file patterns ({string.Join(", ", config.Gate.TestPaths)})")
+            : new CheckResult(CheckStatus.Warn, "test files", $"no file matches the test file patterns ({string.Join(", ", config.Gate.TestPaths)}), so a source change can never come with a test change",
+                "Set gate.testPaths in .autopilot/autopilot.json to the patterns of your test files (for example **/*.test.ts), or turn off gate.requireTestChange.");
+    }
+
+    /// <summary>
+    /// Warns when the implementer may run none of the commands the stack needs (for example only dotnet commands in a
+    /// Node repository). The configured build and test command lines are always allowed on top of the list.
+    /// </summary>
+    public static CheckResult? AgentCommandsCheck(AutopilotConfig config, StackFacts facts)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(facts);
+        var allowed = config.Roles.Implementer.AllowedCommands;
+        var needed = facts.AgentCommands.Select(c => c.Value).Where(c => !StackProfile.GitCommands.Contains(c)).ToList();
+        if (facts.Stacks.Count == 0 || needed.Count == 0)
+        {
+            return null;
+        }
+
+        var missing = needed.Where(n => !allowed.Contains(n, StringComparer.Ordinal)).ToList();
+        if (missing.Count < needed.Count)
+        {
+            return new CheckResult(CheckStatus.Ok, "agent commands", string.Join(", ", allowed));
+        }
+
+        var kinds = string.Join(" and ", facts.Stacks.Select(s => s.Kind).Distinct());
+        return new CheckResult(CheckStatus.Warn, "agent commands",
+            $"the implementer may run none of the commands this {kinds} project needs (allowed: {(allowed.Count == 0 ? "none" : string.Join(", ", allowed))}); only the exact build and test command lines would run",
+            $"Add them to roles.implementer.allowedCommands in .autopilot/autopilot.json, for example: {string.Join(", ", missing.Take(6))}.");
     }
 
     private static async Task<CheckResult> ToolCheckAsync(string name, string command, string fix, string workingDirectory, CancellationToken ct)

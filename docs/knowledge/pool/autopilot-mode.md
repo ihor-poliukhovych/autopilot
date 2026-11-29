@@ -1,0 +1,42 @@
+---
+title: Autopilot mode, the agent answers questions for a person
+kind: feature
+tags: [pool, pool-master, autopilot-mode, ui]
+status: current
+updated: 2026-11-29
+sources: [359, 360, 361, 431]
+roles: [triage, implementer, reviewer]
+---
+# Autopilot mode
+
+When it is on, the pool master answers the questions that normally wait for a person, so tasks keep moving.
+The categories in `pool.master.stayHuman` (default: secrets, paid) still wait for a person, and merging into
+main stays with a person.
+
+## Where it is set
+
+- One switch for the whole workspace (every project at once): the setting `pool.autopilotMode` in the
+  workspace database (`WorkspaceSettings`). There is no per-project or pool-level value of the mode (D-038);
+  `pool.master.stayHuman` stays per project.
+- The switch is the "Autopilot mode" pill in the site header, on every page (`PUT /api/autopilot-mode`).
+  Turning it on asks first: type `AUTOPILOT` or hold the button for 2 seconds. Turning it off is at once.
+- The Pool page shows the state: the badge with "Back to normal", or a line that it is off.
+- After the switch-on, `wwwroot/js/warp.js` plays a 2-second warp of light streaks over the page; a key or a
+  click skips it, reduced motion gets a short fade.
+- The old key `pool.master.answerHumanQuestions` in `autopilot.json` counts only while the switch was never
+  set. The pool moves it to the switch and deletes it when it starts; "Back to normal" deletes it too.
+
+## What the pool does with it
+
+- Each answer is a master decision with `selfAnsweredForHuman`, its category and reason.
+- The Pool page lists them under "Answered in Autopilot mode", each with Undo (it reopens the question and
+  parks the task again, `SelfAnsweredAudit`). `POOL-REPORT.md` has the same section.
+
+## The self-check
+
+While the mode is on, the pool checks itself every `pool.selfCheckMinutes` (default 20, at least 5; editable
+in the Pool settings, per project). `PoolSelfCheck` is plain code with no model: running or paused, idle
+slots and why, time since the last merge, tasks parked in a row since the last merge, tasks parked since the
+last check, and the budget. Each check writes one `SelfCheck` pool event. The Pool page shows the last one in
+the live block, and a banner only for a problem. The check never changes anything (D-039); automatic
+re-queue and pause are not built yet.

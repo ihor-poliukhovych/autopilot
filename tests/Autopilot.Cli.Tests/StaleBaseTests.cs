@@ -3,7 +3,7 @@ using Autopilot.Core.Config;
 
 namespace Autopilot.Cli.Tests;
 
-/// <summary>A local base branch that is behind origin/&lt;base&gt; is reported, never silently used and never changed.</summary>
+/// <summary>A local base branch that is behind origin/&lt;base&gt; is reported and never changed; origin is used when the local branch has no commit of its own.</summary>
 public sealed class StaleBaseTests
 {
     /// <summary>A repo whose origin/main is <paramref name="ahead"/> commits ahead of the local main.</summary>
@@ -57,20 +57,62 @@ public sealed class StaleBaseTests
     }
 
     [Fact]
-    public async Task Doctor_warns_with_the_count_and_commit_when_the_base_is_behind()
+    public async Task Doctor_uses_origin_and_says_so_when_the_local_base_is_only_behind()
     {
         using var repo = await RepoAsync(2);
         var localCommit = await repo.Git.GetCommitAsync("main");
+        var originCommit = await repo.Git.GetCommitAsync("origin/main");
 
         var results = await DoctorAsync(repo);
 
         var warn = results.Single(r => r.Name == "base freshness");
         Assert.Equal(CheckStatus.Warn, warn.Status);
         Assert.Contains("main is 2 commits behind origin/main", warn.Detail);
-        Assert.Contains(localCommit[..12], warn.Detail);
+        Assert.Contains("use origin/main (" + originCommit[..12], warn.Detail);
+        Assert.DoesNotContain("git branch -f", warn.Fix);
+        Assert.Contains(originCommit[..12], results.Single(r => r.Name == "base branch").Detail);
         Assert.Equal(CheckStatus.Ok, results.Single(r => r.Name == "base branch").Status);
         Assert.DoesNotContain(results, r => r.Status == CheckStatus.Fail);
         Assert.Equal(localCommit, await repo.Git.GetCommitAsync("main")); // nothing was changed
+    }
+
+    [Fact]
+    public async Task The_base_is_origin_only_when_the_local_branch_has_no_commit_of_its_own()
+    {
+        using var repo = await RepoAsync(2);
+        var origin = await repo.Git.GetCommitAsync("origin/main");
+
+        var behind = await repo.Git.ResolveBaseAsync("main");
+        Assert.True(behind!.UsesOrigin);
+        Assert.Equal(origin, behind.Branch.Commit);
+        Assert.Equal("origin/main", behind.Branch.ShortRef);
+
+        File.WriteAllText(Path.Combine(repo.Root, "src", "Local.cs"), "class Local { }");
+        await repo.GitAsync("add", "--all");
+        await repo.GitAsync("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "local work");
+        var diverged = await repo.Git.ResolveBaseAsync("main");
+        Assert.False(diverged!.UsesOrigin);
+        Assert.True(diverged.StaleLocal);
+        Assert.Equal(await repo.Git.GetCommitAsync("main"), diverged.Branch.Commit);
+        Assert.Contains("1 commit(s) of its own", diverged.Note, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_failing_build_on_a_stale_local_base_names_the_stale_base_first()
+    {
+        using var repo = await RepoAsync(1);
+        File.WriteAllText(Path.Combine(repo.Root, "src", "Local.cs"), "class Local { }");
+        await repo.GitAsync("add", "--all");
+        await repo.GitAsync("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "local work");
+        ConfigLoader.Save(new AutopilotConfig { WritablePaths = ["src/**"], Commands = new CommandsConfig { Build = "exit 1", Test = "echo tested" } }, repo.Root);
+
+        var results = await DoctorCommand.RunChecksAsync(repo.Root, new DoctorOptions { CheckTools = false, WorktreeRoot = repo.WorktreeRoot }, TextWriter.Null, CancellationToken.None);
+
+        var build = results.Single(r => r.Name == "build command");
+        Assert.Equal(CheckStatus.Fail, build.Status);
+        Assert.StartsWith("Likely cause: the local main", build.Detail, StringComparison.Ordinal);
+        Assert.Contains("1 commits behind origin/main", build.Detail, StringComparison.Ordinal);
+        Assert.StartsWith("Push the local commits or merge origin/main", build.Fix, StringComparison.Ordinal);
     }
 
     [Fact]

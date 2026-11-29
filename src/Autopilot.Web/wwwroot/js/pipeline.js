@@ -228,30 +228,77 @@ function pipelineCard(key, item, c, isSelected, onSelect, job) {
 }
 
 
+/** Minutes or seconds since an ISO time, for a chip that runs now. */
+export function elapsed(since, now = Date.now()) {
+  const ms = now - new Date(since).getTime();
+  if (!Number.isFinite(ms)) return '';
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s >= 60 ? `${Math.round(s / 60)} min` : `${s} s`;
+}
+
+/** The card's stages with the live chips of the selected task laid over them (a live state wins over the dot). */
+export function liveStages(stages, steps) {
+  const live = new Map(((steps && steps.stages) || []).map(s => [s.step, s]));
+  return stages.map(s => {
+    const l = live.get(s.step);
+    return l ? { ...s, state: l.state || s.state, subSteps: l.subSteps || [] } : s;
+  });
+}
+
+const CHIP_LABEL = { off: 'not run', current: 'running', problem: 'problem', done: 'done', pending: 'pending' };
+
 function stepper(stages) {
   return h('ol', { class: 'stepper', 'aria-label': 'Pipeline stages' }, stages.map(s =>
     h('li', { class: `stage ${s.state}`, 'data-stage': s.step },
       h('span', { class: 'node', title: `${s.step}: ${s.state}` }, h('span', { class: 'sr-only' }, `${s.step}: ${s.state}`)),
       h('div', { class: 'stage-name' }, s.step),
-      (s.subSteps || []).length ? h('ul', { class: 'substeps' }, s.subSteps.map(x =>
-        h('li', { class: `sub ${x.state || 'pending'}` }, h('span', { class: 'sdot', 'aria-hidden': 'true' }), h('span', {}, x.name),
-          h('span', { class: 'sr-only' }, ` (${x.state || 'pending'})`)))) : null)));
+      (s.subSteps || []).length ? h('ul', { class: 'substeps' }, s.subSteps.map(x => {
+        const state = x.state || 'pending';
+        const time = x.time || (state === 'current' && x.since ? elapsed(x.since) : '');
+        return h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}` }, h('span', { class: 'sdot', 'aria-hidden': 'true' }), h('span', {}, x.name),
+          time ? h('span', { class: 'stime muted' }, ` ${time}`) : null,
+          h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[state] || state})`));
+      })) : null)));
 }
 
-/** The log by stage: a heading with the stage name and time range, then monospace lines. Null when there is no data. */
+/**
+ * The log by stage: one collapsible block per stage (name and time range in the summary, then monospace lines).
+ * The newest stage is last and open; a block with a failed line opens too. Null when there is no data.
+ */
 export function logBlock(log) {
   const groups = (log || []).filter(g => g.lines && g.lines.length);
   if (!groups.length) return null;
-  return h('section', { class: 'pdetail-log', 'data-part': 'log', 'aria-label': 'Log' }, groups.map(g => {
-    const range = [g.from, g.to].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(' – ');
-    return h('div', { class: 'log-group', 'data-stage': g.stage },
-      h('h3', { class: 'log-heading' }, g.stage, range ? h('span', { class: 'muted small' }, ` ${range}`) : null),
-      g.lines.map(l => {
-        const parts = [l.time, l.actor, l.step, l.state, l.message].filter(Boolean).map(x => h('span', {}, x));
-        if (l.href) parts.push(h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link'));
-        return h('div', { class: 'log-line mono small' }, parts.flatMap((p, i) => i ? [' ', p] : [p]));
-      }));
-  }));
+  return h('section', { class: 'pdetail-log', 'data-part': 'log', 'aria-label': 'Log' },
+    groups.map((g, n) => {
+      const range = [g.from, g.to].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(' – ');
+      const problem = g.lines.some(l => l.problem);
+      return h('details', { class: `log-group${problem ? ' has-problem' : ''}`, 'data-stage': g.stage, open: n === groups.length - 1 || problem },
+        h('summary', { class: 'log-heading' }, g.stage, range ? h('span', { class: 'muted small' }, ` ${range}`) : null),
+        g.lines.map(l => {
+          const parts = [[l.time, 'lt'], [l.actor, 'la'], [l.step, 'ls'], [l.state, 'lst'], [l.message, 'lm']].filter(([x]) => x).map(([x, c]) => h('span', { class: c }, x));
+          if (l.href) parts.push(h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link'));
+          return h('div', { class: `log-line mono small${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}` },
+            l.problem ? h('span', { class: 'sr-only' }, 'Problem: ') : null, parts.flatMap((p, i) => i ? [' ', p] : [p]));
+        }));
+    }));
+}
+
+const fmt = n => (Number(n) || 0).toLocaleString('en-US');
+
+/** The Cost block: the total, the token sums and one row per step. Null when nothing ran yet. */
+export function costBlock(cost) {
+  if (!cost || !(cost.rows || []).length) return null;
+  return h('section', { class: 'pdetail-cost', 'data-part': 'cost', 'aria-label': 'Cost' },
+    h('h3', { class: 'pdetail-sub' }, 'Cost ', h('b', { class: 'mono', 'data-row': 'cost-total' }, cost.total), ' at API prices'),
+    h('p', { class: 'muted small' }, `${fmt(cost.inputTokens)} in · ${fmt(cost.outputTokens)} out · ${fmt(cost.cacheTokens)} cache tokens`,
+      cost.runsWithoutCost ? ` · ${cost.runsWithoutCost} run${cost.runsWithoutCost === 1 ? '' : 's'} without a cost (n/a)` : ''),
+    h('div', { class: 'table-scroll' }, h('table', { class: 'cost-table small' },
+      h('thead', {}, h('tr', {}, ['Step', 'Started', 'Amount', 'In', 'Out', 'Cache'].map(t => h('th', { scope: 'col' }, t)))),
+      h('tbody', {}, cost.rows.map(r => h('tr', { 'data-row': 'cost-run' },
+        h('td', {}, r.name, ' '), h('td', { class: 'mono' }, r.startedAt, ' '), h('td', { class: 'mono num' }, r.amount, ' '),
+        h('td', { class: 'mono num' }, fmt(r.inputTokens), ' '), h('td', { class: 'mono num' }, fmt(r.outputTokens), ' '),
+        h('td', { class: 'mono num' }, fmt((r.cacheReadTokens || 0) + (r.cacheCreationTokens || 0)))))))),
+    h('p', { class: 'muted small' }, cost.note || ''));
 }
 
 /** One background job: id, step or status, start time and latest output. Only an active job gets a Stop button. */
@@ -306,20 +353,44 @@ export function runSection(key, item, reload) {
 export const hasDiff = (item, c) => !!(c && c.hasSystemDiff && item && item.lastRun);
 
 /** The tab a Pipeline address asks for (#/p/<key>/pipeline/<id>/diff): 'diff', or null when it asks for nothing. */
-export const tabFromRest = rest => (Array.isArray(rest) && rest[1] === 'diff' ? 'diff' : null);
+export const tabFromRest = rest => (Array.isArray(rest) && (rest[1] === 'diff' || rest[1] === 'task') ? rest[1] : null);
 
 /** The task waits for a person at the Merge step. */
 export const waitsAtMerge = c => !!(c && (c.dots || []).some(d => d.step === 'Merge' && d.state === 'current'));
 
 /** The tab that shows: no page means Progress; an explicit choice wins; otherwise System diff while waiting at Merge. */
-export function resolveTab(item, c, requested) {
-  if (!hasDiff(item, c)) return 'progress';
-  if (requested === 'diff' || requested === 'progress') return requested;
-  return waitsAtMerge(c) ? 'diff' : 'progress';
+/** The panel's tab names: the ids stay as in the address (progress is the Pipeline tab). */
+export const TAB_LABELS = { task: 'Task', progress: 'Pipeline', diff: 'System diff' };
+
+/**
+ * True when the task went through the pipeline: it has a run, its card says it is not outside the tool (a triage, a
+ * pool entry or a job), or stored steps exist or run now. Only then does the panel offer the Pipeline tab (D-036).
+ */
+export function hasPipeline(item, c, steps, jobs = []) {
+  if (item && item.lastRun) return true;
+  if (item && jobsForTask(jobs, item.id).length) return true;
+  if (c && c.outsideAutopilot === false) return true;
+  return !!(steps && (steps.live || ((steps.cost && steps.cost.rows) || []).length));
+}
+
+/** The tabs of the shared panel, in order: Task always, Pipeline for a pipeline task, System diff when a page exists. */
+export function panelTabs(item, c, steps, jobs = []) {
+  return ['task', ...(hasPipeline(item, c, steps, jobs) ? ['progress'] : []), ...(hasDiff(item, c) ? ['diff'] : [])];
+}
+
+/**
+ * The tab that shows. An explicit choice wins when the tab exists. From the Tasks page the panel opens on Task. From the
+ * Pipeline page it opens on Pipeline (System diff while the draft waits at Merge), or on Task for a task with no run.
+ */
+export function resolveTab(item, c, requested, from = 'pipeline', steps = null, jobs = []) {
+  const tabs = panelTabs(item, c, steps, jobs);
+  if (requested && tabs.includes(requested)) return requested;
+  if (from === 'tasks' || !tabs.includes('progress')) return 'task';
+  return tabs.includes('diff') && waitsAtMerge(c) ? 'diff' : 'progress';
 }
 
 /** The address of a task in the panel, with the tab kept in it: #/p/<key>/pipeline/<id>[/diff]. */
-export const taskHash = (key, id, tab) => link(key, `pipeline/${encodeURIComponent(id)}${tab === 'diff' ? '/diff' : ''}`);
+export const taskHash = (key, id, tab) => link(key, `pipeline/${encodeURIComponent(id)}${tab === 'diff' ? '/diff' : tab === 'task' ? '/task' : ''}`);
 
 /** The diff page of a run, served by the system-diff endpoint. */
 export const diffUrl = (key, runId) => `/api${base(key)}/runs/${encodeURIComponent(runId)}/system-diff`;
@@ -377,25 +448,66 @@ export function diffTab(key, run) {
     diffFrame(src));
 }
 
-/** The meta line, Result and Note come from the server (PipelineSteps.DetailOf), which leaves out fields with no data. */
-export function detailPanel(key, item, c, tabState, repaint, jobs, reload) {
+/**
+ * The log of the panel: the stored steps of the task when there are any (with the person's decision kept at the end),
+ * otherwise the short log the card has from the last run.
+ */
+export function panelLog(steps, cardLog) {
+  const stored = (steps && steps.log) || [];
+  if (!stored.length) return cardLog || [];
+  return [...stored, ...(cardLog || []).filter(g => g.stage === 'Merge' && (g.lines || []).some(l => l.actor === 'person'))];
+}
+
+/** True when the task waits for a person's answer: triage marked it needs-human, or its Qualify dot is a problem. */
+export function needsAnswer(item, c) {
+  if (item && item.triage && item.triage.label === 'needs-human') return true;
+  return !!(c && (c.dots || []).some(d => d.step === 'Qualify' && d.state === 'problem'));
+}
+
+/**
+ * The open question of a task as the Inbox draws it (needs.js): picking an option only selects it, Save saves it.
+ * The element is kept across refreshes, so a picked option and typed text stay. `stop` ends its background work.
+ */
+export async function questionBlock(key, item, onAnswered) {
+  const holder = h('div', { class: 'pdetail-question-card' });
+  const element = h('section', { class: 'pdetail-question', 'data-part': 'question', 'aria-label': 'Question for you' }, holder);
+  const needs = await import('./needs.js'); // loaded only when a task has a question
+  const stop = await needs.render({ view: holder, key, only: String(item.id), quiet: true,
+    onChange: current => { if (!current.length) onAnswered(); } });
+  return { element, stop: typeof stop === 'function' ? stop : () => {} };
+}
+
+/**
+ * The one detail panel of the Tasks and the Pipeline page (D-036): the task number and title, the meta line, then the
+ * tabs Task, Pipeline and System diff. `opts.from` ('pipeline' or 'tasks') picks the first tab; `opts.taskTab` is the
+ * Task tab's content, made by the page and kept across refreshes; `opts.hash` writes the tab into the address (the
+ * Pipeline page's own by default, null for none). The meta line, Result and Note come from the server
+ * (PipelineSteps.DetailOf), which leaves out fields with no data.
+ */
+export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps, question, opts = {}) {
+  const from = opts.from || 'pipeline';
+  const hashOf = opts.hash === undefined ? (id, tab) => taskHash(key, id, tab) : opts.hash;
+  c = c || { dots: [], stages: [] };
   const d = c.detail || { meta: [], result: '–', note: '–' };
   const meta = d.meta.map(p => p.href ? h('a', { href: p.href, target: '_blank', rel: 'noopener' }, p.text) : p.text);
   const joined = meta.flatMap((m, i) => i ? [' · ', m] : [m]);
   const { result, note } = d;
-  const active = resolveTab(item, c, tabState.tab);
-  const tab = (id, label) => h('button', { type: 'button', role: 'tab', class: active === id ? 'active' : '', 'aria-selected': String(active === id), 'data-tab': id,
-    onclick: () => { tabState.tab = id; replaceHash(taskHash(key, item.id, id)); repaint(); } }, label);
-  const stages = c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, state: d.state, subSteps: [] }));
-  return h('section', { class: 'card pdetail', 'aria-label': `Task ${item.id}` },
+  const tabs = panelTabs(item, c, steps, jobs);
+  const active = resolveTab(item, c, tabState.tab, from, steps, jobs);
+  const tab = id => h('button', { type: 'button', role: 'tab', class: `ptab${active === id ? ' active' : ''}`, 'aria-selected': String(active === id), 'data-tab': id,
+    onclick: () => { tabState.tab = id; if (hashOf) replaceHash(hashOf(item.id, id)); repaint(); } }, TAB_LABELS[id]);
+  const stages = liveStages(c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, state: d.state, subSteps: [] })), steps);
+  let body;
+  if (active === 'diff') body = diffTab(key, item.lastRun);
+  else if (active === 'task') body = h('div', { class: 'pdetail-task', 'data-part': 'task-tab' }, opts.taskTab || h('p', { class: 'muted' }, 'Loading the task…'));
+  return h('section', { class: 'card pdetail', 'aria-label': `Task ${item.id}`, 'data-from': from },
     h('div', { class: 'pdetail-head' }, h('span', { class: 'pdetail-id' }, `#${item.id}`), h('h2', { class: 'pdetail-title', title: item.title }, item.title)),
     joined.length ? h('div', { class: 'pdetail-meta mono small muted' }, joined) : null,
-    hasDiff(item, c) ? h('div', { class: 'tabs', role: 'tablist' }, tab('progress', 'Progress'), tab('diff', 'System diff')) : null,
-    active === 'diff'
-      ? diffTab(key, item.lastRun)
-      : h('div', {}, jobsSection(key, jobsForTask(jobs, item.id), reload), runSection(key, item, reload), stepper(stages),
+    h('div', { class: 'tabs ptabs', role: 'tablist' }, tabs.map(tab)),
+    body || h('div', { class: 'pdetail-pipeline' }, question || null, jobsSection(key, jobsForTask(jobs, item.id), reload), runSection(key, item, reload), stepper(stages),
         h('dl', { class: 'pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
-        logBlock(d.log)));
+        costBlock(steps && steps.cost),
+        logBlock(panelLog(steps, d.log))));
 }
 
 export async function render({ view, key, rest, go }) {
@@ -410,11 +522,20 @@ export async function render({ view, key, rest, go }) {
   let ui = null; // the page elements that survive a refresh, so an open diff frame is never recreated
   let shown = null; // what the detail panel shows now: task id and tab
   let jobs = [];
+  const steps = new Map(); // task id -> the stored steps (log, cost, live chips), loaded for the selected task only
+  let liveCheck = () => {};
+  let question = null; // { id, element, stop } of the selected task's open question
+  let taskTab = null; // { id, element } of the selected task's Task tab, kept across refreshes
+  const dropQuestion = () => { if (question) { question.stop(); question = null; } };
+  const loadSteps = async id => {
+    try { steps.set(String(id), await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`)); return true; }
+    catch { return false; }
+  };
   const sort = { mode: readSort(key) };
   let order = null; // row order; null means "sort on the next load" (page load or the Sort button)
 
   async function load() {
-    const [tasks, runs] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`)]);
+    const [tasks, runs] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`), selected ? loadSteps(selected) : null]);
     jobs = runs.jobs;
     filters.active = new Set(runs.jobs.filter(j => j.job.isActive).map(j => String(j.job.workItemId)));
     const activeJobs = new Map();
@@ -453,13 +574,34 @@ export async function render({ view, key, rest, go }) {
     const paintDetail = (force = false) => {
       const sel = selected && tasks.items.find(i => String(i.id) === String(selected));
       const c = sel ? cardOf(tasks, sel) : null;
-      const tab = sel ? resolveTab(sel, c, tabState.tab) : null;
+      const tab = sel ? resolveTab(sel, c, tabState.tab, 'pipeline', steps.get(String(sel.id)), jobs) : null;
       if (sel) replaceHash(taskHash(key, sel.id, tab));
       if (!force && tab === 'diff' && shown && shown.id === String(sel.id) && shown.tab === 'diff' && shown.run === sel.lastRun.id) return;
+      // The Task tab holds a form: a refresh leaves it alone, so typing and focus stay.
+      if (!force && tab === 'task' && shown && shown.id === String(sel.id) && shown.tab === 'task') return;
       shown = sel ? { id: String(sel.id), tab, run: tab === 'diff' ? sel.lastRun.id : null } : null;
       clear(detail);
       requestAnimationFrame(() => keepStickyFit(detail));
-      if (sel) detail.append(detailPanel(key, sel, c, tabState, () => paintDetail(true), jobs, load));
+      if (sel && !needsAnswer(sel, c)) dropQuestion();
+      if (sel && needsAnswer(sel, c) && (!question || question.id !== String(sel.id))) {
+        dropQuestion();
+        const id = String(sel.id);
+        question = { id, element: null, stop: () => {} };
+        questionBlock(key, sel, () => load().catch(e => toast(e.message, true))).then(q => {
+          if (question && question.id === id) { question = { id, ...q }; paintDetail(true); } else q.stop();
+        }).catch(e => toast(e.message, true));
+      }
+      if (sel && tab === 'task' && (!taskTab || taskTab.id !== String(sel.id))) {
+        const id = String(sel.id);
+        const holder = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Loading the task…'));
+        taskTab = { id, element: holder };
+        // The Task tab is the Tasks page's own detail (one panel for both pages, D-036).
+        import('./tasks.js').then(m => m.renderDetail({ view: clear(holder), key }, id, () => load().catch(() => {}), { inPanel: true }))
+          .catch(e => { clear(holder).append(h('div', { class: 'banner bad' }, e.message)); });
+      }
+      if (sel) detail.append(detailPanel(key, sel, c, tabState, () => paintDetail(true), jobs, load, steps.get(String(sel.id)),
+        question && question.id === String(sel.id) ? question.element : null,
+        { from: 'pipeline', taskTab: taskTab && taskTab.id === String(sel.id) ? taskTab.element : null }));
       else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
     };
     const paintList = () => {
@@ -468,7 +610,10 @@ export async function render({ view, key, rest, go }) {
       const shown = order.map(id => byId.get(id)).filter(i => i && matches(i, cardOf(tasks, i), filters));
       if (!shown.length) list.append(emptyState('No work item matches these filters.', null, 'Nothing to show'));
       for (const item of shown) {
-        list.append(pipelineCard(key, item, cardOf(tasks, item), selected === item.id, () => { selected = item.id; tabState.tab = null; paintList(); paintDetail(true); }, activeJobs.get(String(item.id))));
+        list.append(pipelineCard(key, item, cardOf(tasks, item), selected === item.id, () => {
+          selected = item.id; tabState.tab = null; paintList(); paintDetail(true);
+          loadSteps(item.id).then(ok => { if (ok && String(selected) === String(item.id)) { paintDetail(true); liveCheck(); } });
+        }, activeJobs.get(String(item.id))));
       }
     };
     const filterBar = filtersBar(key, tasks, filters, paintList);
@@ -489,8 +634,11 @@ export async function render({ view, key, rest, go }) {
   }
 
   const first = await load();
-  if (first && (first.status.busy || first.jobs.some(j => j.job.isActive))) timer = setInterval(() => load().catch(() => {}), 4000);
-  return () => { if (timer) clearInterval(timer); };
+  const live = () => selected && steps.get(String(selected)) && steps.get(String(selected)).live;
+  if (first && (first.status.busy || first.jobs.some(j => j.job.isActive) || live())) timer = setInterval(() => load().catch(() => {}), 4000);
+  // A task picked later may run in the pool: start the refresh then, and stop it on leave.
+  liveCheck = () => { if (!timer && live()) timer = setInterval(() => load().catch(() => {}), 4000); };
+  return () => { if (timer) clearInterval(timer); dropQuestion(); };
 }
 
 // ---- one job, live ----

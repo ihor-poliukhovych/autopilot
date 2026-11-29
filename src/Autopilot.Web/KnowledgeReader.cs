@@ -21,13 +21,19 @@ public static class KnowledgeReader
     {
         var wanted = (path ?? string.Empty).Replace('\\', '/').Trim().Trim('/');
         // Only entries the scanner found are served, so a traversal or any other file is never read.
-        var entry = wanted.Length == 0 || wanted.Split('/').Contains("..")
-            ? null
-            : KnowledgeScanner.Scan(scope.Project.RepositoryFolder).Find(wanted);
-        if (entry is null)
+        var tree = wanted.Length == 0 || wanted.Split('/').Contains("..") ? null : KnowledgeScanner.Scan(scope.Project.RepositoryFolder);
+        var entry = tree?.Find(wanted);
+        if (tree is null || entry is null)
         {
             throw new NotFoundException($"There is no knowledge entry '{wanted}'.");
         }
+
+        // Links between entries, both ways: only links to entries that exist are listed.
+        var byPath = tree.Entries.GroupBy(e => e.Path, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        object Link(string p) => new { path = byPath[p].Path, title = byPath[p].Title, kind = byPath[p].Kind };
+        var linksTo = KnowledgeLinks.Targets(entry).Where(p => byPath.ContainsKey(p) && !string.Equals(p, entry.Path, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Select(Link).ToList();
+        var linkedFrom = new KnowledgeLinks(tree.Entries).LinkedFrom(entry.Path).Where(byPath.ContainsKey).Select(Link).ToList();
 
         return new
         {
@@ -44,6 +50,8 @@ public static class KnowledgeReader
             entry.HasFrontMatter,
             markdown = entry.Body,
             version = VersionOfEntry(scope, entry.Path),
+            linksTo,
+            linkedFrom,
         };
     }
 
