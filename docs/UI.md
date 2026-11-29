@@ -95,11 +95,16 @@ A running card opens the live job (steps, latest output, *Stop*); a finished car
 
 **Projects.** The projects of the workspace, and *Add a project* (the wizard below).
 
-**Tasks.** Open work items with their triage (agent-ready or needs-human, the risk, and a
-*stale* mark when the text changed after triage), the last run and the pool position. For
-local tasks you can add and edit a task, comment, close and reopen. *Start* runs one task in the
-background; *Add to pool* queues it; *Triage* asks the agent to triage it again. A task that
-belongs to a tracker is read-only here.
+**Tasks.** One table, at most 1440px wide: Task (number, title, pool place, what it depends on),
+Triage (agent-ready, needs a person or not triaged, with a *stale* mark when the text changed after
+triage), Autopilot steps (the seven pipeline dots and the current step, for example "Merge · Review
+draft"), Labels and Last. Groups are rows with a task count and a progress bar, their tasks indented
+under them. The stats strip above the table (All, Needs a person, Agent-ready, Not triaged, Stale
+triage) is also the filter. A click on a row opens the task in the shared panel beside a narrow list;
+*Close* brings the table back. For local tasks you can add and edit a task, comment, close and reopen.
+*Start* runs one task in the background; *Add to pool* queues it; *Triage* asks the agent to triage it
+again. A task that belongs to a tracker is read-only here. See
+[knowledge/ui/tasks-page.md](knowledge/ui/tasks-page.md).
 
 **Pool.** The right side starts with the pool card: its state, the integration branch, one main button (*Run pool*; while a run is active it becomes *Follow the run*) and a *...* menu. Under it a five-step strip (Planned, Running, Waiting for you, Final PR, Done) with small chips for what the current step is doing, and a progress strip (done, running, waiting for you, queued) with one line: tasks done, agent runs of the day and a rough time left, or an estimate before the first run. The queue shows five rows, then *Show N more*; each row has the task number, a one-line title, one status and a menu (*Move to top*, *Move up*, *Move down*, *Open task*, *Remove from pool*). Events list what the run did, newest first. *Run pool* asks first: the counts by readiness, the agent runs against the daily limit, the integration branch and the settings in use; *Confirm and run* starts the run (optionally with a limit on tasks). The left column keeps one line per setting: agents at once, the unattended switch, the pool master, the daily limit of agent runs, the usage stop, the integration branch and the schedule (date, repeat, stop time; it is installed only after you confirm the plan; see [POOL.md](POOL.md)). Below the queue: the final PR, parked tasks and the pool master's decisions (with undo). The page refreshes by itself every few seconds. On a phone the order is status, events, queue, then the settings in a closed section.
 

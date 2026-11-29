@@ -81,6 +81,8 @@ public sealed class PoolStatusMappingTests
     [InlineData("Done", "None", "done,done,done,done,done")]
     [InlineData("Failed", "None", "done,todo,todo,todo,todo")]
     [InlineData("Cancelled", "None", "done,todo,todo,todo,todo")]
+    [InlineData("Paused", "finishing current tasks", "done,current,todo,todo,todo")]
+    [InlineData("Paused", "None", "done,current,todo,todo,todo")]
     public void Each_backend_state_lands_on_one_of_the_five_steps(string status, string sub, string expected)
     {
         var steps = Eval($"m.stepper({{ status: '{status}', subStatus: '{sub}', parked: [], queue: [], slots: [] }})");
@@ -213,6 +215,26 @@ public sealed class PoolStatusMappingTests
         Assert.Equal("the run needs your decision", run.Value.GetString());
         Assert.Equal("", none.Value.GetString());
         Assert.Contains("3 waiting for you: 3 tasks parked in the queue below", line.Value.GetString());
+    }
+
+    [Fact]
+    public void A_person_pause_is_paused_in_the_pill_and_the_chips_not_cancelled()
+    {
+        var status = "{ status: 'Paused', subStatus: 'finishing current tasks', pause: { reason: 'Paused by a person' }, parked: [], queue: [], slots: [{ id: '7', state: 'running' }] }";
+        var pill = Eval($"m.statePill({status}, true).text");
+        var chips = Eval($"m.subChips({status})");
+        if (pill is null || chips is null) return;
+        Assert.Equal("Paused", pill.Value.GetString());
+        Assert.Equal("Running", chips.Value.GetProperty("lead").GetString());
+        Assert.Equal(["finishing current tasks"], chips.Value.GetProperty("chips").EnumerateArray().Select(c => c.GetProperty("text").GetString()!));
+    }
+
+    [Fact]
+    public void A_working_run_offers_Pause_next_to_Follow_the_run()
+    {
+        var js = WwwrootFiles.Read("js/pool.js");
+        Assert.Contains("post(`${base(key)}/pool/pause`)", js);
+        Assert.Contains("[status?.pause ? null : pause, h('a', { class: 'btn', href: pipelineHref(key, true) }, 'Follow the run')]", js);
     }
 
     [Fact]
