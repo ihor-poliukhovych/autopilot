@@ -61,6 +61,9 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
     /// <summary>What <c>project add --detect</c> uses to look at a folder. Null means the real analyzer and the git history reader.</summary>
     public Func<string, CancellationToken, Task<Core.Analysis.ProjectDetection>>? Detector { get; init; }
 
+    /// <summary>Tells whether questions may be asked on <see cref="In"/>. Null means yes, unless it is a redirected console input.</summary>
+    public Func<bool>? IsInputInteractive { get; init; }
+
     /// <summary>Test seams for the Azure DevOps commands (fake HTTP handler, token). Null means the real ones.</summary>
     public Autopilot.AzureDevOps.AzureDevOpsModuleOptions? AzureDevOps { get; init; }
 

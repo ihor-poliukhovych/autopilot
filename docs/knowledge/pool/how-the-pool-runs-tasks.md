@@ -48,3 +48,8 @@ tests that depend on timing failed on good branches and parked them (D-029).
 
 The gate's limits on files and lines count only files outside the test paths. A change can add any number of
 tests (D-034).
+
+## One base run for tasks with the same base
+
+When several tasks reach the merge gate with the same base at the same time, one builds and tests the base
+and the others wait for its result (D-035). Before, each ran the full suite on it next to the others.

@@ -96,6 +96,12 @@ public sealed class PoolRunOptions
     /// yes, the run's first event is a warning. Null does not check.
     /// </summary>
     public Func<bool>? AppContainerDetector { get; init; }
+
+    /// <summary>
+    /// Stores the steps of each task's run. The runner points it at the pool run and the task's attempt and
+    /// stores the merge into the integration branch; the pipeline and the master store their own steps. Null stores nothing.
+    /// </summary>
+    public AgentRunRecorder? AgentRuns { get; init; }
 }
 
 /// <summary>
@@ -143,6 +149,9 @@ public sealed class PoolRunner(
         }
     }
 
+    /// <summary>The id of the pool run in progress (or the last one). Steps of task runs are stored under it.</summary>
+    public string? CurrentRunId { get; private set; }
+
     private sealed record Processed(string Bucket, ImplementResult? Result, string? StopBecause, bool Keep, string? Message = null);
 
     private const string BucketDone = "done";
@@ -166,6 +175,13 @@ public sealed class PoolRunner(
         var unattended = _options.Unattended ?? _options.Config().Unattended;
         using var held = runLock.Acquire(projectKey, "pool run");
         var runId = Guid.NewGuid().ToString("N");
+        CurrentRunId = runId;
+        if (_options.AgentRuns is { } recorder)
+        {
+            recorder.PipelineRunId = () => CurrentRunId;
+            recorder.Attempt = task => _attempts.TryGetValue(task, out var number) ? number : null;
+        }
+
         var eventLock = new object();
         void Record(PoolRunEvent runEvent, string? taskId = null, string? detail = null)
         {
@@ -828,7 +844,25 @@ public sealed class PoolRunner(
                         _options.State?.ClearNotes(id);
                         // All merges share one lock: until it is free the slot shows that it waits, not that it merges.
                         Stage(PoolStages.MergeWait, attempts + 1);
-                        var merged = _options.Tasks is { } integrator ? await integrator.IntegrateAsync(result, ct, () => Stage(PoolStages.Merging)).ConfigureAwait(false) : null;
+                        AgentRunRecorder.Scope? mergeStep = null;
+                        IntegrationResult? merged;
+                        try
+                        {
+                            merged = _options.Tasks is { } integrator
+                                ? await integrator.IntegrateAsync(result, ct, () =>
+                                {
+                                    Stage(PoolStages.Merging);
+                                    mergeStep = _options.AgentRuns?.Begin(id, AgentRunRoles.Merge);
+                                }).ConfigureAwait(false)
+                                : null;
+                        }
+                        catch (Exception ex)
+                        {
+                            mergeStep?.End(false, ex.Message);
+                            throw;
+                        }
+
+                        mergeStep?.End(merged is not { Merged: false }, merged is { Merged: false } ? merged.Message : null);
                         if (merged is { Merged: false, ConflictFiles: { } conflictFiles } && _options.Tasks is { } requeue
                             && (conflictRequeues++ == 0 || attempts++ < config.OnFailure.Retries))
                         {

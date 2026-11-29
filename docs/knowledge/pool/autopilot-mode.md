@@ -19,7 +19,7 @@ main stays with a person.
   of the same name wins when it is stored (`PoolSettingsResolver`).
 - The switch "Autopilot mode: let the agent answer questions for you" on the Pool page and in Settings calls
   `PUT /api/projects/{key}/pool/autopilot-mode`. It writes the project setting and, if the override holds the
-  mode, the override too (D-035).
+  mode, the override too (D-036).
 - Turning it on asks first: type `AUTOPILOT` or hold the button for 2 seconds. "Back to normal" turns it off
   at once. While it is on, an "Autopilot mode" badge shows in the top bar and on the Pool page.
 - After the switch-on, `wwwroot/js/warp.js` plays a 2-second warp of light streaks over the page; a key or a
@@ -37,5 +37,5 @@ While the mode is on, the pool checks itself every `pool.selfCheckMinutes` (defa
 next to the switch on the Pool page). `PoolSelfCheck` is plain code with no model: running or paused, idle
 slots and why, time since the last merge, tasks parked in a row since the last merge, tasks parked since the
 last check, and the budget. Each check writes one `SelfCheck` pool event. The Pool page shows the last one in
-the live block, and a banner only for a problem. The check never changes anything (D-036); automatic
+the live block, and a banner only for a problem. The check never changes anything (D-037); automatic
 re-queue and pause are not built yet.

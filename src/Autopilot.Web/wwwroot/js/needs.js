@@ -50,8 +50,11 @@ async function triageAndWait(key, id, stopped, onState) {
   return job;
 }
 
-/** `only` shows just that one question without the page header (the Inbox uses this); `onChange` runs after a card was redrawn. */
-export async function render({ view, key, only = null, onChange = null }) {
+/**
+ * `only` shows just that one question without the page header (the Inbox and the Pipeline panel use this); `onChange`
+ * runs after a card was redrawn. `quiet` draws nothing when there is no question, instead of the empty-state card.
+ */
+export async function render({ view, key, only = null, onChange = null, quiet = false }) {
   const holder = h('div');
   const list = h('div', { class: 'stack' });
   const top = h('div');
@@ -131,6 +134,7 @@ export async function render({ view, key, only = null, onChange = null }) {
 
   function empty(items) {
     if (items.length) return;
+    if (quiet) { clear(list); cards.clear(); return; }
     clear(list).append(h('div', { class: 'card' }, emptyState('When triage cannot decide a task alone, its question shows up here.', { label: 'Back to the pipeline', href: `#/p/${encodeURIComponent(key)}/pipeline` }, 'Nothing waits for you')));
     cards.clear();
   }
