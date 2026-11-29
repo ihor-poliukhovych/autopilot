@@ -148,6 +148,10 @@ public static class PipelineRunView
     public static IReadOnlyList<PipelineStage> StagesOf(IReadOnlyList<AgentRunRecord> runs, Autopilot.Core.Pool.PoolSlot? slot) =>
         PipelineLiveSteps.StagesOf(runs, slot);
 
+    /// <summary>A task's total in the list: whole dollars from $10, cents below, as the GoOps Autopilot list reads.</summary>
+    public static string Money(decimal cost) =>
+        "$" + (cost >= 10m ? Math.Round(cost, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture) : cost.ToString("0.00", CultureInfo.InvariantCulture));
+
     public static string Amount(decimal? cost) => cost is { } c ? "$" + c.ToString("0.0000", CultureInfo.InvariantCulture) : "n/a";
 
     private static PipelineLogLine Line(AgentRunRecord run)

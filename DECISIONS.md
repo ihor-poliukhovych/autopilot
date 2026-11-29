@@ -906,3 +906,28 @@ panel in place. It reads again every 10 s. The shell no longer draws its own "N 
 Consequences: Run pool, "Resume and run" and the timed pause (D-049), Pause, moving and removing tasks, Put back and
 the integration branch block stay as they were. Task links go to the Pipeline panel, not the Runs pages. A new park
 reason in `PoolRunner` must get a case in `PoolWaiting` or it counts as waiting for you.
+
+## D-055 The Pipeline page: one table, a compact list beside the panel, the panel with tabs on top (accepted, 2026-11-29)
+
+The Pipeline page was a column of cards in a 340 px list, with its own filter selects, a sort menu and a detail panel
+whose tabs sat under the title. Part 2 of D-050 (#571) brings the page and the shared detail panel to the reference
+design.
+
+Decision: with no task open the page is one full-width table: Work item (id, title, then owner, labels, branch and the
+System diff link), Next (the slot while it runs, else the action button), Autopilot steps (seven 12 px dots joined by
+lines, the current one pulses while it runs and is red while it waits, a label under it names the stage and what
+happens there), Cost (the sum of the task's agent runs) and Last (time since it moved). The column headers sort (the
+shared `sortHeader`, remembered per project); with no column chosen the activity order stays. Above it one bar with
+the counts (Needs you is the Inbox count) and the live indicator, then one row of the shared filter chips (State,
+Step, Next, Label, Owner), Running only, Clear and the search, with "N of M". Opening a task turns the table into the
+compact list (id and last, two-line title, the dots and the label) beside the panel, and the clicked task stays where
+it was on the screen. The panel has the tabs Task, Pipeline and System diff at the very top with "Open in a new tab"
+and a close button, then the big number, the title, Edit task and Triage again (not on the Task tab, which has its
+own), the mono meta line, and on the Pipeline tab: the steps, the questions (one line each, the open one expanded on
+the amber background), the run and the decision, Result and notes, the cost (step, start, amount, a total row) and
+the log (one track per stage, green where it passed, red where a line failed). The shared base gains `.bar`,
+`.stats`, `.filters .search`, `.shown`, `.panel` and the pill dot of `.toggle-pill`.
+
+Consequences: the sort menu, the filter selects and the card list are gone, with their CSS. A rerun over a failed
+stage pulses green instead of staying red. The server adds `cost` to each card and the slot to the running pool
+entry; nothing in the database changes.

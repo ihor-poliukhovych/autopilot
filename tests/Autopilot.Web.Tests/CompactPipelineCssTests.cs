@@ -14,20 +14,19 @@ public sealed class CompactPipelineCssTests
         throw new FileNotFoundException("app.css");
     }
 
+    // The GoOps look of the Pipeline table and the detail panel (#571, D-055).
     [Theory]
-    [InlineData(".pipeline-filters .pf { height: 28px;")]
-    [InlineData("border-top: 1px solid var(--line)")]
-    [InlineData("padding: 6px 10px; box-sizing: border-box; min-height: 77px")]
-    [InlineData(".pcard-title { margin: 2px 0 4px; font-size: 13px")]
-    [InlineData(".pcard .dot { width: 9px; height: 9px; }")]
-    [InlineData(".pcard-strip .btn.sm { min-height: 24px; height: 24px")]
-    [InlineData(".pdetail.card { padding: 12px 14px; }")]
-    [InlineData(".pdetail-id { font-size: 18px;")]
-    [InlineData(".pdetail-title { margin: 0; font-size: 14.5px;")]
-    [InlineData(".pdetail-meta { margin: 2px 0 8px; font-size: 11px; }")]
-    [InlineData(".stepper .node { width: 14px; height: 14px;")]
-    [InlineData(".pdetail table tr { height: 22px; }")]
-    [InlineData(".pdetail-log .log-line { font-size: 11px;")]
+    [InlineData(".plist .sort-head, .plist .prow.g { grid-template-columns: minmax(0, 1fr) 120px 236px 72px 80px; }")]
+    [InlineData(".plist .prow.cur, .plist .it.cur { background: var(--sel); box-shadow: inset 4px 0 var(--blue); }")]
+    [InlineData(".ap b { width: 20px; height: 2px;")]
+    [InlineData(".pipeline-page > .app-layout.pipe-wide > .app-right { display: none; }")]
+    [InlineData(".rp-head .train { font-weight: 800; font-size: 30px;")]
+    [InlineData(".rp .ptabs { display: flex;")]
+    [InlineData(".stepper { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));")]
+    [InlineData(".qa li { display: grid; grid-template-columns: 16px minmax(0, 1.1fr) minmax(0, 1fr) 92px;")]
+    [InlineData(".qopen { margin-top: 10px; padding: 14px 16px 16px; border: 1px solid var(--amber);")]
+    [InlineData(".costs td.d { width: 150px; text-align: right;")]
+    [InlineData(".slog .log-line { display: grid; grid-template-columns: 64px 52px 64px 96px minmax(0, 1fr);")]
     public void Compact_pipeline_rules_are_present(string rule) =>
         Assert.Contains(Normalize(rule), Normalize(Css()));
 
