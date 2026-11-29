@@ -1,4 +1,6 @@
 import { h } from './dom.js';
+import { createChangeStore } from './taskedit-store.js';
+import { editHeader } from './taskedit-header.js';
 
 /**
  * Parses the rest of a tasks route (the parts after #/p/<project>/tasks/).
@@ -11,10 +13,13 @@ export function parseEditRoute(rest) {
   return { id, edit: id !== null && parts[1] === 'edit' };
 }
 
-/** Empty shell of the task edit page: placeholder regions that later steps fill. No behaviour, no network. */
-export function renderShell(id) {
+/** Shell of the task edit page: the header is filled, other regions are placeholders for later steps. No network. */
+export function renderShell(id, { store, state = 'open', readOnly = false, onSave } = {}) {
+  const changes = store || createChangeStore({ title: { label: 'Title', value: '' }, text: { label: 'Text', value: '' } });
+  const header = h('header', { class: 'te-header', 'data-part': 'te-header' },
+    editHeader({ store: changes, number: id, state, readOnly, onSave }));
   return h('div', { class: 'te-page', 'data-part': 'task-edit', 'data-task': String(id) },
-    h('header', { class: 'te-header', 'data-part': 'te-header' }),
+    header,
     h('div', { class: 'te-columns' },
       h('div', { class: 'te-text', 'data-part': 'te-text' }),
       h('aside', { class: 'te-side', 'data-part': 'te-side' })),
