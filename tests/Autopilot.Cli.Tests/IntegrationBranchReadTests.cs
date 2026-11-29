@@ -163,6 +163,29 @@ public sealed class IntegrationBranchReadTests
         Assert.Equal(PoolTriageState.AgentReady, (await tasks.TriageStateAsync("001", CancellationToken.None)).State);
     }
 
+    // Trade-off, on purpose: a needs-human result is re-done after ANY integration move, not only when the new code
+    // matters. A result stored before the base commit was kept (no .base file) is left alone, as it was before.
+    [Fact]
+    public async Task A_stored_needs_human_triage_without_a_base_commit_file_is_kept_after_the_integration_branch_moved()
+    {
+        using var repo = await CreateRepoAsync();
+        var runner = new FakeAgentRunner((_, _) =>
+            FakeAgentRunner.Answer(new { label = "needs-human", reason = "Needs a decision.", acceptanceCriteria = Array.Empty<string>(), risk = "low" }));
+        var store = new TriageStore(repo.Root);
+        var tasks = new PipelinePoolTasks(Pipeline(repo, runner, Branch), new LocalWorkItemSource(repo.Root), store, null, repo.Git,
+            new AutopilotConfig { BaseBranch = Branch }, null);
+        Assert.Equal(PoolTriageState.NeedsHuman, (await tasks.RetriageAsync("001", CancellationToken.None)).State);
+        File.Delete(store.BasePath("001"));
+
+        await repo.GitAsync("checkout", "--quiet", Branch);
+        repo.Write("src/Merged.cs", "class Merged { }\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("commit", "--quiet", "-m", "merge task 414");
+        await repo.GitAsync("checkout", "--quiet", "main");
+
+        Assert.Equal(PoolTriageState.NeedsHuman, (await tasks.TriageStateAsync("001", CancellationToken.None)).State);
+    }
+
     [Fact]
     public async Task A_dirty_leftover_triage_worktree_does_not_block_the_next_triage()
     {
