@@ -26,7 +26,8 @@ public sealed class AzureDevOpsPullRequestCommandTests : IDisposable
         var context = new CliContext(TextReader.Null, output, error)
         {
             DoctorChecksTools = false,
-            AzureDevOps = new AzureDevOpsModuleOptions { Client = _client, Tokens = new FixedToken() },
+            AzureDevOps = new AzureDevOpsModuleOptions { Tokens = new FixedToken() },
+            AzureDevOpsClient = _client,
         };
         var exit = await CliApp.RunAsync([.. args, "--project", "shop", "--workspace", WorkspacePath], context);
         return (exit, output.ToString(), error.ToString());
@@ -202,16 +203,31 @@ public sealed class AzureDevOpsPullRequestCommandTests : IDisposable
     }
 
     [Theory]
-    [InlineData("show")]
-    [InlineData("abandon")]
-    public async Task A_missing_pull_request_is_a_failure_with_a_message(string command)
+    [InlineData("show", false)]
+    [InlineData("abandon", true)]
+    public async Task A_missing_pull_request_is_a_failure_with_a_message(string command, bool needsYes)
     {
         using var repo = await SetUpAsync();
+        string[] args = needsYes ? ["ado", "pr", command, "999", "--yes"] : ["ado", "pr", command, "999"];
 
-        var result = await RunAsync("ado", "pr", command, "999", "--yes");
+        var result = await RunAsync(args);
 
         Assert.Equal(1, result.Exit);
-        Assert.Contains("999", result.Err);
+        Assert.Contains("Pull request 999 was not found", result.Err);
+        Assert.Empty(result.Out);
+    }
+
+    [Fact]
+    public async Task A_non_ado_failure_such_as_http_is_also_a_failure_with_a_message()
+    {
+        using var repo = await SetUpAsync();
+        _client.FailWrites = true;
+        _client.WriteFailure = new HttpRequestException("connection reset");
+
+        var result = await RunAsync("ado", "pr", "abandon", "6", "--yes");
+
+        Assert.Equal(1, result.Exit);
+        Assert.Contains("connection reset", result.Err);
         Assert.Empty(result.Out);
     }
 
@@ -252,6 +268,8 @@ public sealed class AzureDevOpsPullRequestCommandTests : IDisposable
         public PullRequestQuery? LastQuery { get; private set; }
 
         public bool FailWrites { get; set; }
+
+        public Exception? WriteFailure { get; set; }
 
         public Task<AdoPullRequest> GetPullRequestAsync(string repositoryId, int pullRequestId, CancellationToken ct) =>
             Record(nameof(GetPullRequestAsync), () => Find(pullRequestId));
@@ -327,12 +345,12 @@ public sealed class AzureDevOpsPullRequestCommandTests : IDisposable
             {
                 if (FailWrites && method is not (nameof(GetRepositoryAsync) or nameof(GetPullRequestAsync) or nameof(ListPullRequestsAsync)))
                 {
-                    throw new AzureDevOpsException("Rejected by a branch policy.", null);
+                    throw WriteFailure ?? new AzureDevOpsException("Rejected by a branch policy.", null);
                 }
 
                 return Task.FromResult(result());
             }
-            catch (AzureDevOpsException ex)
+            catch (Exception ex)
             {
                 return Task.FromException<T>(ex);
             }

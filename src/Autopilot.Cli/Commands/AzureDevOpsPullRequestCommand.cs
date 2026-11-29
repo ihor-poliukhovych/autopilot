@@ -207,12 +207,17 @@ public static class AzureDevOpsPullRequestCommand
         {
             try
             {
-                IAzureDevOpsClient client = context.AzureDevOps?.Client ?? module.Client;
+                IAzureDevOpsClient client = context.AzureDevOpsClient ?? module.Client;
                 return await action(client, module.Settings.Repository!).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is AzureDevOpsException or AzureDevOpsAuthException or ArgumentException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                await context.Error.WriteLineAsync(ex.Message).ConfigureAwait(false);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // Any other failure (HTTP, timeout, bad input) is still a failed command with a message.
+                await context.Error.WriteLineAsync(string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message).ConfigureAwait(false);
                 return ExitCodes.Failure;
             }
         }, ct);
