@@ -121,17 +121,9 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         var testKey = TestKey(affected ? plan : null);
         var tree = await git.GetTreeAsync(baseCommit, ct).ConfigureAwait(false);
         var file = CacheFile(tree, testKey);
-        var cached = ReadCache(file);
-        if (cached is not null
-            && cached.Tree == tree
-            && cached.Build == config.Commands.Build.Trim()
-            && cached.Test == testKey.Trim()
-            && cached.ToolVersion == ToolVersion)
+        if (FromCache(file, tree, testKey, baseCommit, log) is { } hit)
         {
-            var counts = new TrxCounts(cached.TrxFiles, cached.Total, cached.Skipped, cached.Failed);
-            log.AppendLine($"== gate-base ({Short(baseCommit)}): reused the cached result in {file} (made {cached.CreatedAt:u}); build and tests were not run again");
-            log.AppendLine($"-> cached: build {(cached.BuildSucceeded ? "ok" : "failed")}, tests {(cached.TestsSucceeded ? "passed" : "failed")}, {counts.Total} tests, {counts.Skipped} skipped, {counts.Failed} failed");
-            return new CheckoutRun(cached.BuildSucceeded, cached.TestsSucceeded, counts, null, null, config.Commands.Test, FromCache: true);
+            return hit;
         }
 
         // Several tasks often reach the gate with the same base at the same time: one builds and tests it, the
@@ -160,6 +152,13 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 
         try
         {
+            // A run that finished between the cache read above and this point has stored its result already.
+            if (FromCache(file, tree, testKey, baseCommit, log) is { } late)
+            {
+                mine.SetResult(late);
+                return late;
+            }
+
             var run = await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct, fixedPlan: affected ? plan : null).ConfigureAwait(false);
             Store(tree, testKey, run, "base", log);
             mine.SetResult(run);
@@ -174,6 +173,24 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         {
             BaseRuns.TryRemove(new KeyValuePair<string, Task<CheckoutRun>>(file, mine.Task));
         }
+    }
+
+    private CheckoutRun? FromCache(string file, string tree, string testKey, string baseCommit, StringBuilder log)
+    {
+        var cached = ReadCache(file);
+        if (cached is null
+            || cached.Tree != tree
+            || cached.Build != config.Commands.Build.Trim()
+            || cached.Test != testKey.Trim()
+            || cached.ToolVersion != ToolVersion)
+        {
+            return null;
+        }
+
+        var counts = new TrxCounts(cached.TrxFiles, cached.Total, cached.Skipped, cached.Failed);
+        log.AppendLine($"== gate-base ({Short(baseCommit)}): reused the cached result in {file} (made {cached.CreatedAt:u}); build and tests were not run again");
+        log.AppendLine($"-> cached: build {(cached.BuildSucceeded ? "ok" : "failed")}, tests {(cached.TestsSucceeded ? "passed" : "failed")}, {counts.Total} tests, {counts.Skipped} skipped, {counts.Failed} failed");
+        return new CheckoutRun(cached.BuildSucceeded, cached.TestsSucceeded, counts, null, null, config.Commands.Test, FromCache: true);
     }
 
     /// <summary>Base runs in progress in this process, by cache file, so tasks with the same base share one.</summary>
