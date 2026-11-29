@@ -1,4 +1,5 @@
-import { get, post, put } from './api.js';
+import { get, put } from './api.js';
+import { claudeAccountBlock } from './claudeaccount.js';
 import { h, clear, toast, busy, badge, field } from './dom.js';
 import { connectAzureDevOps } from './connect.js';
 import { importPanel } from './importpanel.js';
@@ -125,54 +126,6 @@ export async function render({ view, key, refreshState }) {
   left.append(h('div', { class: 'card set-save stack' }, save, saveResult));
 
   await contextEditor(bands.context.body, key, draft);
-}
-
-const LOGIN_POLL_MS = 3000;
-const LOGIN_WAIT_MS = 5 * 60 * 1000;
-
-/**
- * The Claude Code sign-in of this computer: every agent run of every project uses it. "Sign in again" opens
- * "claude auth login" in a console window; the person signs in there and in the browser, then the block
- * reads the account again until it changes.
- */
-export function claudeAccountBlock() {
-  const status = h('div', { 'aria-live': 'polite' }, h('p', { class: 'muted' }, 'Reading the sign-in...'));
-  const show = account => {
-    clear(status);
-    status.append(account.loggedIn
-      ? h('p', {}, badge('signed in', 'ok'), ' ', h('b', {}, account.email || 'unknown email'), account.plan || account.subscription ? ` (${account.plan || account.subscription})` : '')
-      : h('p', {}, badge('not signed in', 'bad'), ' ', account.problem || 'Claude Code is not signed in on this computer.'));
-  };
-  const load = async () => {
-    try { const account = await get('/claude/account'); show(account); return account; }
-    catch (e) { clear(status); status.append(h('div', { class: 'banner bad' }, e.message)); return null; }
-  };
-
-  const check = h('button', { type: 'button' }, 'Check again');
-  check.addEventListener('click', () => busy(check, load));
-  const login = h('button', { type: 'button' }, 'Sign in again');
-  login.addEventListener('click', () => busy(login, async () => {
-    const before = await load();
-    let start;
-    try { start = await post('/claude/login'); }
-    catch (e) { toast(e.message, true); return; }
-    if (!start.started) {
-      status.append(h('div', { class: 'banner bad' }, start.problem || 'The sign-in window could not be opened.', ' Run ', h('code', {}, start.command), ' in a terminal.'));
-      return;
-    }
-    toast('A console window opened. Sign in there and in the browser it opens.');
-    const until = Date.now() + LOGIN_WAIT_MS;
-    while (Date.now() < until) {
-      await new Promise(resolve => setTimeout(resolve, LOGIN_POLL_MS));
-      const now = await load();
-      if (now && now.loggedIn && (!before || !before.loggedIn || now.email !== before.email)) { toast(`Signed in as ${now.email}.`); return; }
-    }
-  }));
-
-  load();
-  return h('section', { class: 'card stack' },
-    h('div', { class: 'purpose' }, 'The Claude Code account of this computer. Every agent run of every project uses it, so when it hits a usage limit the pool stops. Sign in with another account here; the password is entered only in the browser.'),
-    status, h('div', { class: 'row' }, login, check));
 }
 
 async function contextEditor(view, key, draft) {

@@ -18,5 +18,8 @@ from `claude auth status`; no tokens). "Sign in again" (`POST /api/claude/login`
 in a console window; the person signs in there and in the browser. The block reads the account again until
 it changes. The pool uses the new account from its next agent call.
 
-When runs fail with "You've hit your 5-hour limit", check this group first: the account named there is the
-one that is out of usage. See D-040; the automatic pause on a usage limit is task 569 (with 209).
+When the account hits its usage limit ("You've hit your 5-hour limit", "weekly limit") or loses its sign-in,
+the pool pauses at the first agent that meets the error, whether it is triage, the implementer or the pool
+master. The task keeps its place in the queue and no retry is used; the pool waits until the reset time in the
+message. The Inbox shows one "paused" item for the whole pause, and both that item and the pause block on the
+Pool page offer "Sign in with another account". See D-040 and D-041.
