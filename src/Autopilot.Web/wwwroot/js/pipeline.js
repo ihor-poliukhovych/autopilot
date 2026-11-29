@@ -34,45 +34,6 @@ export function duration(ms) {
   return hrs < 48 ? `${hrs} h ${m % 60} min` : `${Math.floor(hrs / 24)} d ${hrs % 24} h`;
 }
 
-function median(values) {
-  if (!values.length) return null;
-  const v = [...values].sort((a, b) => a - b);
-  return v[Math.floor(v.length / 2)];
-}
-
-function funnel(stats, runs) {
-  const tiles = [];
-  const merged = runs.filter(r => r.humanDecision === 'merged' && r.humanDecidedAt)
-    .map(r => new Date(r.humanDecidedAt) - new Date(r.startedAt)).filter(x => x >= 0);
-  const mid = median(merged);
-  if (mid !== null) tiles.push(['Time to merge', duration(mid), `median of ${merged.length} merged`]);
-  if (stats.totalRuns > 0) tiles.push(['First-pass rate', `${Math.round(100 * stats.gatePassed / stats.totalRuns)}%`, `${stats.gatePassed} of ${stats.totalRuns} runs passed the gate`]);
-  if (stats.decided > 0) tiles.push(['Person agrees with gate', `${Math.round(100 * stats.agreementRate)}%`, `${stats.agreed} of ${stats.decided} decisions`]);
-  if (!tiles.length) return null;
-  return h('section', { class: 'funnel', 'aria-label': 'Funnel' }, tiles.map(([label, value, sub]) =>
-    h('div', { class: 'tile' }, h('div', { class: 'label' }, label), h('div', { class: 'stat' }, value), h('div', { class: 'sub' }, sub))));
-}
-
-function card(key, item, job, stage) {
-  const r = item.lastRun;
-  const href = item.url || link(key, `tasks/${encodeURIComponent(item.id)}`);
-  const target = job ? link(key, `pipeline/job/${encodeURIComponent(job.id)}`) : (r && stage !== 'backlog' && stage !== 'triaged' && stage !== 'pool' ? link(key, `runs/${r.id}`) : href);
-  const chips = [];
-  if (item.triage) {
-    chips.push(badge(item.triage.label, item.triage.label === 'agent-ready' ? 'ok' : 'warn'));
-    chips.push(badge(`${item.triage.risk} risk`, item.triage.risk === 'high' ? 'bad' : ''));
-  }
-  if (item.inPool) chips.push(badge(`pool #${item.poolPosition}`, 'info'));
-  let step = '';
-  if (job) step = `${job.step || job.status} · ${duration(Date.now() - new Date(job.startedAt || job.createdAt))}`;
-  else if (r) step = `${r.outcome} · ${ago(r.finishedAt)}`;
-  return h('a', { class: 'tcard' + (job ? ' is-run' : ''), href: target },
-    h('div', { class: 'id' }, `#${item.id}`),
-    h('div', { class: 'title' }, item.title),
-    h('div', { class: 'meta' }, chips),
-    step ? h('div', { class: 'foot' }, h('span', {}, step), job ? h('span', { class: 'spinner', 'aria-hidden': 'true' }) : null) : null);
-}
-
 const EMPTY_CARD = { dots: [], outsideAutopilot: false, release: null, actionDue: false, actionLabel: null, labels: [] };
 const cardOf = (tasks, item) => (tasks.cards && tasks.cards[item.id]) || EMPTY_CARD;
 const labelsOf = (item, c) => item.labels || c.labels || [];
@@ -361,7 +322,8 @@ export function runSection(key, item, reload, byPool = false) {
   const r = item.lastRun;
   if (!r) return null;
   const decided = r.humanDecision;
-  const log = h('p', {}, h('a', { href: link(key, `runs/${r.id}`), 'data-action': 'run-log' }, 'Open the run log'));
+  // The gate report of the run, read when the person opens it; it replaces the Runs page (D-056).
+  const log = gateSection(key, r);
   if (byPool || item.inPool) {
     return h('section', { class: 'pdetail-run', 'data-part': 'run', 'aria-label': 'Last run' }, log,
       h('p', { class: 'muted small', 'data-row': 'pool-merge' }, 'The pool merges this task into the integration branch; a person merges the final PR.'));
@@ -373,6 +335,60 @@ export function runSection(key, item, reload, byPool = false) {
       h('div', { class: 'row' },
         h('button', { type: 'button', class: decided ? '' : 'primary', 'data-action': 'decide-merged', onclick: () => decide(key, r, 'merged', reload) }, 'I merged it'),
         h('button', { type: 'button', 'data-action': 'decide-rejected', onclick: () => decide(key, r, 'rejected', reload) }, 'I rejected it'))));
+}
+
+/** "main <full commit>" as "main (0123456789ab)". */
+function baseText(text) {
+  const [branch, commit] = String(text).split(/\s+/);
+  return commit ? `${branch} (${commit.slice(0, 12)})` : text;
+}
+
+/**
+ * The gate report of one run (D-056, from the Runs page that is gone): the verdict, build and tests, the size of the
+ * change, the findings, then folded: the draft text or why it was rejected, the files, the end of the build and test log.
+ * `detail` is the GET /runs/<id> response.
+ */
+export function gateReport(detail) {
+  const r = (detail && detail.run) || {};
+  const g = detail && detail.gate;
+  const fold = (title, body) => h('details', { class: 'gate-fold' }, h('summary', {}, title), body);
+  if (!g) {
+    return h('div', { class: 'gate-report', 'data-part': 'gate' },
+      h('p', { class: 'muted small' }, r.gateVerdict ? `The gate said ${r.gateVerdict}; the detailed report is not stored for this run.` : 'This run did not reach the gate.'),
+      detail && detail.report ? fold('Draft description', h('pre', {}, detail.report)) : null);
+  }
+  const yes = ok => h('b', { class: ok ? 's-ok' : 's-wait' }, ok ? 'passed' : 'failed');
+  const passed = String(g.outcome).toLowerCase().includes('pass');
+  return h('div', { class: 'gate-report', 'data-part': 'gate' },
+    h('dl', { class: 'facts' },
+      h('dt', {}, 'Verdict'), h('dd', {}, h('b', { class: passed ? 's-ok' : 's-wait' }, g.outcome), g.highRisk ? ' · high risk: needs a person' : ''),
+      h('dt', {}, 'Build and tests'), h('dd', {}, 'build ', yes(g.buildSucceeded), ', tests ', yes(g.testsSucceeded),
+        g.testCountsKnown ? ` · tests ${g.testCountBefore} before, ${g.testCountAfter} after` : '', g.skipsAdded ? ` · ${g.skipsAdded} skips added` : ''),
+      h('dt', {}, 'Change'), h('dd', {}, `${g.filesChanged} files, ${g.sourceLinesChanged} source lines, ${g.testLinesChanged} test lines`),
+      detail.base ? [h('dt', {}, 'Base'), h('dd', { class: 'mono' }, baseText(detail.base))] : null),
+    (g.findings || []).length
+      ? h('ul', { class: 'gate-findings' }, g.findings.map(f => h('li', { class: 'finding' }, h('code', {}, f.ruleId || f.rule || 'rule'), ' ', f.message || '')))
+      : h('p', { class: 'muted small' }, 'No findings.'),
+    detail.report ? fold(r.gateVerdict === 'rejected' ? 'Why it was rejected' : 'Draft description', h('pre', {}, detail.report)) : null,
+    (g.files || []).length ? fold(`Files (${g.files.length})`, h('ul', { class: 'gate-files mono' },
+      g.files.map(f => h('li', {}, `${f.path} (+${f.added} -${f.removed}${f.test ? ', test' : ''})`)))) : null,
+    detail.gateLog ? fold('Build and test log (end)', h('pre', {}, detail.gateLog)) : null);
+}
+
+/** The gate report of the last run, folded; it is read from the server the first time the person opens it. */
+export function gateSection(key, run) {
+  const body = h('div', {}, h('p', { class: 'muted small' }, 'Loading the gate report…'));
+  let loaded = false;
+  const box = h('details', { class: 'gate-box', 'data-action': 'gate-report' },
+    h('summary', {}, `Gate report of run #${run.id}`, run.gateVerdict ? ` · ${run.gateVerdict}` : ''), body);
+  box.addEventListener('toggle', () => {
+    if (!box.open || loaded) return;
+    loaded = true;
+    get(`${base(key)}/runs/${encodeURIComponent(run.id)}`)
+      .then(detail => body.replaceChildren(gateReport(detail)))
+      .catch(e => { loaded = false; body.replaceChildren(h('p', { class: 'banner bad' }, e.message)); });
+  });
+  return box;
 }
 
 // ---- system diff tab ----
@@ -647,8 +663,8 @@ export async function render({ view, key, rest, go }) {
       for (const name of Object.keys(ui.chips)) ui.chips[name].update(options[name]);
     }
     const { list, detail } = ui;
-    ui.stats.replaceChildren(...statsOf(tasks.items, tasks.cards, running, Array.isArray(inbox) ? inbox.length : null)
-      .map(s => h('span', { class: s.hot && s.n ? 'hot' : null }, s.label, h('b', {}, String(s.n)))));
+    ui.stats.replaceChildren(...statsOf(tasks.items, tasks.cards, running, Array.isArray(inbox) ? inbox.length : null, runs.stats)
+      .map(s => h('span', { class: s.hot && s.n ? 'hot' : null, title: s.title || null }, s.label, h('b', {}, String(s.n)))));
     const close = () => { selected = null; tabState.tab = null; replaceHash(link(key, 'pipeline')); paintList(); paintDetail(true); };
     // force: a person's action. A refresh (not forced) leaves an open diff frame alone, so it keeps its scroll.
     const paintDetail = (force = false) => {
