@@ -1,0 +1,77 @@
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Autopilot.Core.Knowledge;
+
+public enum KbProposalKind
+{
+    /// <summary>A new entry; <see cref="KbProposal.Content"/> is its text.</summary>
+    NewEntry,
+
+    /// <summary>A change of an entry; <see cref="KbProposal.Content"/> is a unified diff.</summary>
+    ChangeEntry,
+
+    /// <summary>The entry is possibly stale; <see cref="KbProposal.Content"/> is optional evidence.</summary>
+    MarkStale,
+}
+
+public enum KbProposalStatus
+{
+    Pending,
+    Accepted,
+    Rejected,
+}
+
+/// <summary>A suggested change to the knowledge base. It is data only and never touches a file.</summary>
+public sealed record KbProposal
+{
+    public KbProposal(KbProposalKind kind, string targetPath, string content, IEnumerable<string> sourceTaskIds, string reason = "")
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetPath);
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentNullException.ThrowIfNull(sourceTaskIds);
+        var ids = sourceTaskIds.Where(i => !string.IsNullOrWhiteSpace(i)).Select(i => i.Trim()).Distinct(StringComparer.Ordinal).ToList();
+        if (ids.Count == 0)
+        {
+            throw new ArgumentException("A proposal needs at least one source task id.", nameof(sourceTaskIds));
+        }
+
+        if (kind != KbProposalKind.MarkStale && string.IsNullOrWhiteSpace(content))
+        {
+            throw new ArgumentException("A new entry or a change needs content.", nameof(content));
+        }
+
+        Kind = kind;
+        TargetPath = targetPath.Trim();
+        Content = content;
+        SourceTaskIds = ids;
+        Reason = reason ?? "";
+    }
+
+    public long Id { get; init; }
+
+    public KbProposalKind Kind { get; }
+
+    public string TargetPath { get; }
+
+    /// <summary>Entry text (NewEntry), unified diff (ChangeEntry) or evidence (MarkStale).</summary>
+    public string Content { get; }
+
+    public IReadOnlyList<string> SourceTaskIds { get; }
+
+    public string Reason { get; }
+
+    public KbProposalStatus Status { get; init; } = KbProposalStatus.Pending;
+
+    public DateTimeOffset CreatedAt { get; init; }
+
+    public DateTimeOffset? DecidedAt { get; init; }
+
+    public string ContentHash => Hash(Content);
+
+    /// <summary>Identifies a proposal by kind, target and content hash; source tasks and reason do not count.</summary>
+    public string Fingerprint => $"{Kind}|{TargetPath.Replace('\\', '/').ToLowerInvariant()}|{ContentHash}";
+
+    internal static string Hash(string text) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.Replace("\r\n", "\n", StringComparison.Ordinal).Trim()))).ToLowerInvariant();
+}
