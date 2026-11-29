@@ -2,6 +2,7 @@ import { get, post, del } from './api.js';
 import { h, clear, put, toast, emptyState, ask } from './dom.js';
 import { pipelineHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
+import { runPoolButton } from './poolrun.js';
 import {
   STEPS, stepper, statePill, subChips, progressSegments, statLine, rowPill, queueWindow, eventView, eventWindow,
   readinessCounts, waitingPlace, estimateAgentRuns, startedAt, EVENT_CAP, stageLine, summarySentence, workingSlots,
@@ -142,9 +143,11 @@ export async function render({ view, key }) {
     const i = status?.integration;
     const branch = i?.enabled ? (i.branch ?? `new branch from ${i.baseBranch}`) : `no integration branch, PRs go to ${i?.baseBranch ?? 'the base branch'}`;
     const { lead, chips } = subChips(status);
+    const run = runPoolButton(items.length);
     const action = status?.busy
       ? h('a', { class: 'btn', href: pipelineHref(key, true) }, 'Follow the run')
-      : h('button', { type: 'button', class: 'primary', disabled: !items.length, title: items.length ? null : 'Add tasks to the pool first.', onclick: () => runPool() }, 'Run pool');
+      : [run.hint ? h('span', { class: 'hint pool-run-hint', id: run.hint.id }, run.hint.text) : null,
+        h('button', { ...run.attrs, onclick: () => runPool() }, run.label)];
     put(heroCard,
       h('div', { class: 'pool-title' },
         h('div', { class: 'pool-title-text' }, h('h1', {}, 'Pool'),
