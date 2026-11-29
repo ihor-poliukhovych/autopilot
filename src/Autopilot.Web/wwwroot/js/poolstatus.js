@@ -64,6 +64,60 @@ export function slotCounts(status) {
   return { working: slots.filter(s => s.state === 'running').length, waiting: slots.filter(s => s.state !== 'running').length };
 }
 
+/** Whole minutes between two instants, never negative; null when either is missing or not a date. */
+function minutesBetween(from, now) {
+  const start = from ? new Date(from).getTime() : NaN;
+  const end = new Date(now).getTime();
+  if (Number.isNaN(start) || Number.isNaN(end)) return null;
+  return Math.max(0, Math.floor((end - start) / 60000));
+}
+
+/** Elapsed minutes as words: "less than 1 min", "4 min", "1 h 05 min". */
+export function elapsedText(minutes) {
+  return minutes < 1 ? 'less than 1 min' : duration(minutes);
+}
+
+/** The slots the agent works on right now (state running). Waiting slots are not work. */
+export function workingSlots(status) {
+  return (status?.slots ?? []).filter(s => s.state === 'running');
+}
+
+/**
+ * One line for a running task: "#12 Title: reviewer round 2, attempt 1, 4 min in this stage, 17 min total".
+ * A missing stage reads "working"; a missing attempt or stage start leaves that part out.
+ */
+export function stageLine(slot, now = new Date()) {
+  const stage = slot?.stage?.trim() || 'working';
+  const parts = [stage];
+  if (slot?.attempt != null) parts.push(`attempt ${slot.attempt}`);
+  const inStage = minutesBetween(slot?.stageSince, now);
+  if (inStage !== null) parts.push(`${elapsedText(inStage)} in this stage`);
+  const total = minutesBetween(slot?.since, now);
+  if (total !== null) parts.push(`${elapsedText(total)} total`);
+  return `#${slot?.id} ${slot?.title ?? ''}: ${parts.join(', ')}`.replace(/\s+:/, ':');
+}
+
+/**
+ * The one sentence at the top of the Pool page, in plain words. Examples:
+ * "Running: 2 tasks; 5 merged; nothing needs you right now", "Paused; 1 merged; 2 tasks need you",
+ * "Idle: no task is running; none merged yet; nothing needs you right now", "Finished: 5 merged; nothing needs you right now".
+ */
+export function summarySentence(status) {
+  const name = status?.status ?? 'Planned';
+  const working = workingSlots(status).length;
+  const merged = status?.progress?.done ?? 0;
+  const needs = waitingCount(status);
+  const mergedText = merged ? `${merged} merged` : 'none merged yet';
+  const needsText = needs ? (needs === 1 ? '1 task needs you' : `${needs} tasks need you`) : 'nothing needs you right now';
+  let lead;
+  if (status?.pause || name === 'Paused') lead = 'Paused';
+  else if (working > 0) lead = `Running: ${plural(working, 'task')}`;
+  else if (name === 'Done' || name === 'ReadyForPerson') lead = 'Finished';
+  else lead = 'Idle: no task is running';
+  const middle = lead === 'Finished' && !merged ? [] : [mergedText];
+  return [lead, ...middle, needsText].join('; ');
+}
+
 /**
  * The stepper: five steps, each done, current or to do. "Waiting for you" is amber and carries a count
  * only when something waits for the person. Failed and Cancelled mark no current step.

@@ -411,7 +411,11 @@ public sealed record PoolSettingsView(
 /// <summary>The pool-level override to store. A null field clears that field's override.</summary>
 public sealed record PoolOverrideBody(bool? Unattended, int? Concurrency, bool? MasterEnabled, int? BudgetStopPercent, bool? IntegrationEnabled);
 
-public sealed record PoolSlotView(string Id, string Title, string State, string? Detail, DateTimeOffset Since);
+/// <param name="Since">When the task started (its total start).</param>
+/// <param name="Stage">What the task does now (triage, implementer, reviewer round N, gate, merging); null when unknown.</param>
+/// <param name="Attempt">The attempt number; null when unknown.</param>
+/// <param name="StageSince">When the stage began; null when unknown.</param>
+public sealed record PoolSlotView(string Id, string Title, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null);
 
 public sealed record PoolStatusView(
     PoolSettingsView Settings,
@@ -600,7 +604,7 @@ public sealed class PoolOperations(WebUiOptions options)
         var personPause = PersonPauseStatus(currentPause, slotList);
         return new PoolStatusView(
             SettingsView(scope, pool),
-            [.. slotList.Select(s => new PoolSlotView(s.WorkItemId, titles.GetValueOrDefault(s.WorkItemId, s.WorkItemId), s.State, s.Detail, s.Since))],
+            [.. slotList.Select(s => new PoolSlotView(s.WorkItemId, titles.GetValueOrDefault(s.WorkItemId, s.WorkItemId), s.State, s.Detail, s.Since, s.Stage, s.Attempt, s.StageSince))],
             currentPause,
             parked,
             state.Decisions(50),
