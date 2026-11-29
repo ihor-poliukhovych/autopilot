@@ -110,6 +110,10 @@ internal static class Endpoints
         kb.MapPost("/{id:long}/accept", (string key, long id, ProjectScopes p, KbOperations k) => k.Accept(p.Get(key), id));
         kb.MapPost("/{id:long}/reject", (string key, long id, ProjectScopes p, KbOperations k) => k.Reject(p.Get(key), id));
 
+        // ----- knowledge base: read only -----
+        project.MapGet("/kb/tree", (string key, ProjectScopes p) => KnowledgeReader.Tree(p.Get(key)));
+        project.MapGet("/kb/entry", (string key, string? path, ProjectScopes p) => KnowledgeReader.Entry(p.Get(key), path));
+
         // ----- pool and the night run -----
         var pool = project.MapGroup("/pool");
         pool.MapGet("/", (string key, bool? fresh, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ListAsync(p.Get(key), ct, fresh ?? false));

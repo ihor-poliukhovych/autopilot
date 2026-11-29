@@ -1,0 +1,59 @@
+using Autopilot.Core.Knowledge;
+
+namespace Autopilot.Web;
+
+/// <summary>Read-only view of the knowledge base for the Knowledge page: the tree and one entry.</summary>
+public static class KnowledgeReader
+{
+    public static object Tree(ProjectScope scope)
+    {
+        var tree = KnowledgeScanner.Scan(scope.Project.RepositoryFolder);
+        var roots = new List<object> { Node(tree.Root) };
+        if (tree.AdrRoot is not null)
+        {
+            roots.Add(Node(tree.AdrRoot));
+        }
+
+        return new { roots };
+    }
+
+    public static object Entry(ProjectScope scope, string? path)
+    {
+        var wanted = (path ?? string.Empty).Replace('\\', '/').Trim().Trim('/');
+        // Only entries the scanner found are served, so a traversal or any other file is never read.
+        var entry = wanted.Length == 0 || wanted.Split('/').Contains("..")
+            ? null
+            : KnowledgeScanner.Scan(scope.Project.RepositoryFolder).Find(wanted);
+        if (entry is null)
+        {
+            throw new NotFoundException($"There is no knowledge entry '{wanted}'.");
+        }
+
+        return new
+        {
+            entry.Path,
+            entry.Title,
+            entry.Kind,
+            entry.Tags,
+            entry.Status,
+            updated = entry.Updated?.ToString("yyyy-MM-dd"),
+            reviewed = entry.Reviewed?.ToString("yyyy-MM-dd"),
+            entry.Sources,
+            entry.Always,
+            entry.Roles,
+            entry.HasFrontMatter,
+            markdown = entry.Body,
+        };
+    }
+
+    private static object Node(KbNode n) => new
+    {
+        name = n.Name,
+        path = n.Path,
+        type = n.IsFolder ? "folder" : "entry",
+        kind = n.Entry?.Kind,
+        title = n.Entry?.Title,
+        tags = n.Entry?.Tags ?? [],
+        children = n.Children.Select(Node).ToList(),
+    };
+}
