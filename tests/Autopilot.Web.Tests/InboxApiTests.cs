@@ -22,6 +22,31 @@ public sealed class InboxApiTests
     }
 
     [Fact]
+    public async Task An_answered_question_of_a_task_in_the_pool_leaves_the_inbox_and_one_outside_the_pool_stays()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        tasks.Add("in the pool");      // 1
+        tasks.Add("not in the pool");  // 2
+        tasks.Add("not answered");     // 3
+        var triage = new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"));
+        foreach (var n in new[] { 1, 2, 3 })
+        {
+            await triage.SaveAsync(LocalTaskWorkItemSource.ToItem(tasks.Get(n)!),
+                new TriageResult(TriageLabel.NeedsHuman, "Which order? (A) by name, (B) by date.", [], RiskLevel.Low, ["by name", "by date"], 0), CancellationToken.None);
+        }
+
+        new PoolService(ui.Workspace, "demo").Add("1");
+        await ui.PostAsync("/api/projects/demo/tasks/1/answer", new { text = "Option A: by name" });
+        await ui.PostAsync("/api/projects/demo/tasks/2/answer", new { text = "Option B: by date" });
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        Assert.Equal(["2", "3"], items.EnumerateArray().Select(e => e.GetProperty("id").GetString()).Order());
+    }
+
+    [Fact]
     public async Task A_question_of_a_task_that_waits_for_an_open_task_is_not_shown()
     {
         await using var ui = new UiFixture();

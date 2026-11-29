@@ -300,8 +300,12 @@ public sealed class TaskOperations(WebUiOptions options)
         // A question of a task whose depends-on task is still open is not shown: the code it asks about does not exist
         // yet, and the task is triaged again when that task is done.
         bool WaitsForOpenTask(WorkItemListEntry i) => PoolTaskHints.DependenciesFrom(i.Labels ?? []).Any(titles.ContainsKey);
+
+        // An answered question of a task in the pool waits for triage, not for a person: the answer made the verdict
+        // stale, and the pool triages the task again before it starts it.
+        bool AnsweredInPool(WorkItemListEntry i) => i.InPool && i.Triage is { Stale: true } && AnswerOf(scope, i.Id) is not null;
         var questions = items
-            .Where(i => i.Triage is { Label: "needs-human" } && !WaitsForOpenTask(i))
+            .Where(i => i.Triage is { Label: "needs-human" } && !WaitsForOpenTask(i) && !AnsweredInPool(i))
             .Select(i => new InboxItem(InboxKinds.Question, i.Id, i.Title, i.Triage!.TriagedAt, reasons.GetValueOrDefault(i.Id), Needs(scope, i)))
             .ToList();
         var questionIds = questions.Select(q => q.Id).ToHashSet(StringComparer.Ordinal);

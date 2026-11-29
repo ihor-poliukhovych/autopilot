@@ -148,6 +148,8 @@ export async function render({ view, key, only = null, onChange = null }) {
     note.value = readDraft(key, item.id);
     const statusLine = h('p', { class: 'muted small', role: 'status' });
     let working = false;
+    // A click on an option only selects it; Save stores the selected option with the note.
+    let chosen = null;
 
     const status = text => { statusLine.textContent = text || ''; };
 
@@ -160,7 +162,7 @@ export async function render({ view, key, only = null, onChange = null }) {
         const path = `${base(key)}/tasks/${encodeURIComponent(item.id)}/`;
         if (continueBox.checked) {
           const result = await post(path + 'answer-and-continue', { text });
-          writeDraft(key, item.id, ''); note.value = '';
+          writeDraft(key, item.id, ''); note.value = ''; chosen = null;
           toast('Answer saved. The task is in the pool.');
           if (result.note) toast(result.note, true);
           await refreshCard(item.id);
@@ -170,7 +172,7 @@ export async function render({ view, key, only = null, onChange = null }) {
           return;
         }
         await post(path + 'answer', { text });
-        writeDraft(key, item.id, ''); note.value = '';
+        writeDraft(key, item.id, ''); note.value = ''; chosen = null;
         toast('Answer saved. Triage the task again to check it.');
         await refreshCard(item.id);
       } catch (e) { toast(e.message, true); }
@@ -208,7 +210,9 @@ export async function render({ view, key, only = null, onChange = null }) {
         order.sort((a, b) => (b.index === item.recommended) - (a.index === item.recommended));
         buttonsHost.append(h('div', { class: 'options', role: 'group', 'aria-label': 'Answers' }, order.map(o => {
           const rec = o.index === item.recommended;
-          return h('button', { type: 'button', class: 'option' + (rec ? ' recommended' : ''), disabled: working, 'data-option': letter(o.index), onclick: () => save(o.index) },
+          const picked = o.index === chosen;
+          return h('button', { type: 'button', class: 'option' + (rec ? ' recommended' : '') + (picked ? ' picked' : ''), disabled: working, 'aria-pressed': picked ? 'true' : 'false', 'data-option': letter(o.index),
+            onclick: () => { chosen = picked ? null : o.index; paintButtons(); } },
             h('span', { class: 'key', 'aria-hidden': 'true' }, letter(o.index)),
             h('span', { class: 'text' }, o.text),
             rec ? h('span', { class: 'badge info' }, 'Recommended') : null);
@@ -216,7 +220,7 @@ export async function render({ view, key, only = null, onChange = null }) {
       }
       put(buttonsHost, note,
         h('div', { class: 'row' },
-          h('button', { type: 'button', class: options.length ? '' : 'primary', disabled: working, onclick: () => save(null) }, continueBox.checked ? 'Save and continue' : 'Save answer'),
+          h('button', { type: 'button', class: 'primary', disabled: working, onclick: () => save(chosen) }, continueBox.checked ? 'Save and continue' : 'Save answer'),
           item.stale && !continueBox.checked ? h('button', { type: 'button', disabled: working, onclick: async () => { working = true; paintButtons(); await triageLater(); working = false; paintButtons(); } }, 'Triage again') : null,
           h('a', { class: 'btn', href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(item.id)}` }, 'Open task')));
     }
