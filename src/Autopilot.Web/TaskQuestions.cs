@@ -6,7 +6,7 @@ namespace Autopilot.Web;
 public sealed record TaskQuestion(string Question, DateTimeOffset AskedAt, string? Answer, DateTimeOffset? AnsweredAt);
 
 /// <summary>
-/// The questions of a local task from its history (D-045): each needs-human triage is a question, and the first
+/// The questions of a local task from its history (D-046): each needs-human triage is a question, and the first
 /// "Answer to the triage question" comment after it, before the next question, is its answer.
 /// </summary>
 public static class TaskQuestions

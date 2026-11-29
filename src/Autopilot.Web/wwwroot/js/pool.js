@@ -149,8 +149,10 @@ export async function render({ view, key }) {
     const { lead, chips } = subChips(status);
     const problem = selfCheckBanner(status);
     const run = runPoolButton(items.length);
+    // While a run works and nobody paused it, Pause stops new tasks; the started ones finish. Resume is in the pause block.
+    const pause = h('button', { type: 'button', onclick: async () => { try { await post(`${base(key)}/pool/pause`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Pause');
     const action = status?.busy
-      ? h('a', { class: 'btn', href: pipelineHref(key, true) }, 'Follow the run')
+      ? [status?.pause ? null : pause, h('a', { class: 'btn', href: pipelineHref(key, true) }, 'Follow the run')]
       : [run.hint ? h('span', { class: 'hint pool-run-hint', id: run.hint.id }, run.hint.text) : null,
         h('button', { ...run.attrs, onclick: () => runPool() }, run.label)];
     put(heroCard,

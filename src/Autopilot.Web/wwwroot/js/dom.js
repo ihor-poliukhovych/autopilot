@@ -94,7 +94,7 @@ export function clock(date = new Date()) { return `${pad2(date.getHours())}:${pa
  * `update(counts)` to redraw the counts and `stop()` to end the 10 s timer.
  */
 /**
- * The live indicator (D-046), one component for every page that reads its data again by itself: "Updated hh:mm:ss ·
+ * The live indicator (D-047), one component for every page that reads its data again by itself: "Updated hh:mm:ss ·
  * every N s", a dot that beats on each read (red when it failed), a bar that fills toward the next read and a refresh
  * icon that spins while it loads. start() reads every N s while the tab is visible; stop() ends that. beat(ok) marks a
  * read. The coming design restyles it; pages only use these calls.

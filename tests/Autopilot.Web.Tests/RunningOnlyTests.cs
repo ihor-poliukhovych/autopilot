@@ -2,7 +2,7 @@ using Autopilot.Core.Pool;
 
 namespace Autopilot.Web.Tests;
 
-/// <summary>"Running only" on the Pipeline page shows the tasks the pool runs, not only background jobs (D-043).</summary>
+/// <summary>"Running only" on the Pipeline page shows the tasks the pool runs, not only background jobs (D-044).</summary>
 public sealed class RunningOnlyTests
 {
     private static readonly DateTimeOffset T0 = new(2026, 11, 29, 10, 0, 0, TimeSpan.Zero);

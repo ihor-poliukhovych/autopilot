@@ -1,7 +1,7 @@
 namespace Autopilot.Web.Tests;
 
 /// <summary>
-/// Opening a task in a long list keeps the page where it is (D-044): the list is not rebuilt, the panel opens next to
+/// Opening a task in a long list keeps the page where it is (D-045): the list is not rebuilt, the panel opens next to
 /// the view instead of at the top of its column, and the browser does not move the page when the panel changes height.
 /// </summary>
 public sealed class ScrollKeepTests

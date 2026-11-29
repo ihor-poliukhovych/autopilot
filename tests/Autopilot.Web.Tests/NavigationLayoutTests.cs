@@ -143,10 +143,12 @@ public sealed class NavigationLayoutTests
         Assert.Contains("class: 'app-left stack', 'data-part': 'task-list'", js);
         Assert.Contains("class: 'app-right open', 'data-part': 'task-detail'", js);
         Assert.Contains("renderList({ ...ctx, view: left }", js);
-        // The right side is the shared detail panel (D-036), opened on the Task tab.
-        Assert.Contains("renderTaskPanel({ ...ctx, view: right }", js);
-        Assert.Contains("onclick: () => select(item.id)", js);
-        Assert.Contains("sel.id = String(data.items[0].id)", js);
+        // The right side is the shared detail panel (D-036), opened on the Task tab once a task is opened (task 436):
+        // without one the table takes the page and no task is picked for the person.
+        Assert.Contains("renderTaskPanel({ ...ctx, view: box }", js);
+        Assert.Contains("layout.classList.toggle('has-detail', !!sel.id)", js);
+        Assert.DoesNotContain("sel.id = String(data.items[0].id)", js);
+        Assert.DoesNotContain("sel.id = String(tree[0].id)", js);
         Assert.DoesNotContain("All tasks", js);
         Assert.Matches(@"\.tasks-layout\s*\{[^}]*var\(--left-col\)\s+minmax\(0,\s*1fr\)", css);
     }
@@ -175,7 +177,7 @@ public sealed class NavigationLayoutTests
         Assert.Contains("'Select a task'", js);
         Assert.DoesNotContain("Waiting for a person", js);
         Assert.DoesNotContain("waitingPanel", js);
-        // The owner removed the Inbox and Runs links and the Refresh button: the page reads itself (D-046).
+        // The owner removed the Inbox and Runs links and the Refresh button: the page reads itself (D-047).
         Assert.DoesNotContain("link(key, 'inbox') }, 'Inbox'", js);
         Assert.DoesNotContain("link(key, 'runs') }, 'Runs'", js);
         Assert.Contains("liveIndicator({ every: 10", js);

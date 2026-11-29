@@ -1,4 +1,4 @@
-// The page notices a deploy (D-042): the server names the build of its page files in /api/state. A single-page app never
+// The page notices a deploy (D-043): the server names the build of its page files in /api/state. A single-page app never
 // loads its modules again on its own, so an open page compares the build it started with and reloads on the next page change.
 
 /** True when both builds are known and differ. */

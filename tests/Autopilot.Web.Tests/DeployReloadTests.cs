@@ -1,6 +1,6 @@
 namespace Autopilot.Web.Tests;
 
-/// <summary>An open page sees a deploy (D-042): the server names its build, the page compares and reloads at the next page change.</summary>
+/// <summary>An open page sees a deploy (D-043): the server names its build, the page compares and reloads at the next page change.</summary>
 public sealed class DeployReloadTests
 {
     [Fact]

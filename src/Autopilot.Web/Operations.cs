@@ -154,7 +154,7 @@ public sealed class TaskOperations(WebUiOptions options)
             PoolRunning(scope));
     }
 
-    /// <summary>The tasks the pool runs now (its running slots), for "Running only" on the Pipeline page (D-043).</summary>
+    /// <summary>The tasks the pool runs now (its running slots), for "Running only" on the Pipeline page (D-044).</summary>
     public static IReadOnlyDictionary<string, PoolRunningView> PoolRunning(ProjectScope scope) =>
         new PoolStateStore(scope.Workspace, scope.Project.Key).Slots()
             .Where(s => s.State == "running")

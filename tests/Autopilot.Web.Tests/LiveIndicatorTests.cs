@@ -1,7 +1,7 @@
 namespace Autopilot.Web.Tests;
 
 /// <summary>
-/// The shared live indicator (D-046): "Updated hh:mm:ss · every 10 s", a dot that beats on each read, a tick bar toward the
+/// The shared live indicator (D-047): "Updated hh:mm:ss · every 10 s", a dot that beats on each read, a tick bar toward the
 /// next one and a refresh icon that spins while it loads. It reads again by itself, not while the tab is hidden.
 /// </summary>
 public sealed class LiveIndicatorTests

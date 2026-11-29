@@ -77,7 +77,7 @@ const labelsOf = (item, c) => item.labels || c.labels || [];
 
 /**
  * How far down its column the detail panel starts so a task opened from a long list shows level with the view: 16 px
- * under the top of the screen, never above the column (D-044). columnTop and scrollTop are page coordinates.
+ * under the top of the screen, never above the column (D-045). columnTop and scrollTop are page coordinates.
  */
 export function panelOffset(columnTop, scrollTop, gap = 16) {
   return Math.max(0, Math.round(scrollTop + gap - columnTop));
@@ -96,7 +96,7 @@ export function placePanel(panel) {
 
 /**
  * The tasks that run now, by id: the pool's running slots (with their stage and since when) and active background jobs
- * (D-043). "Running only" and the running rows use it, so a task the pool works on counts as running.
+ * (D-044). "Running only" and the running rows use it, so a task the pool works on counts as running.
  */
 export function runningOf(tasks, jobs = []) {
   const out = new Map();
@@ -506,7 +506,7 @@ export function needsAnswer(item, c) {
  * The element is kept across refreshes, so a picked option and typed text stay. `stop` ends its background work.
  */
 /**
- * The task's questions, one line each: the question, then the answer it got (D-045). Only the open question is expanded,
+ * The task's questions, one line each: the question, then the answer it got (D-046). Only the open question is expanded,
  * highlighted, with its answer card (`card`, from questionBlock). Null when there is neither a question nor a card.
  */
 export function questionsBlock(questions, card) {
@@ -601,7 +601,7 @@ export async function render({ view, key, rest, go }) {
     const sortedIds = sortItems(tasks.items, sort.mode, activeJobs, tasks.cards).map(i => i.id);
     order = stableOrder(order, sortedIds);
     const resort = () => { order = null; load().catch(e => toast(e.message, true)); };
-    // The page reads itself every 10 s (D-046): the live indicator replaces the old links and the Refresh button.
+    // The page reads itself every 10 s (D-047): the live indicator replaces the old links and the Refresh button.
     const head = h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Pipeline'),
       h('p', {}, 'Every open task, from backlog to a draft a person merges.')), live);
 
@@ -670,7 +670,7 @@ export async function render({ view, key, rest, go }) {
       if (!shown.length) list.append(emptyState('No work item matches these filters.', null, 'Nothing to show'));
       for (const item of shown) {
         list.append(pipelineCard(key, item, cardOf(tasks, item), selected === item.id, () => {
-          // Only the new row is marked: the list is not rebuilt, so it stays where it is (D-044).
+          // Only the new row is marked: the list is not rebuilt, so it stays where it is (D-045).
           selected = item.id; tabState.tab = null; markSelected(); paintDetail(true);
           requestAnimationFrame(() => { keepStickyFit(detail); placePanel(detail); });
           loadSteps(item.id).then(ok => { if (ok && String(selected) === String(item.id)) paintDetail(true); });
