@@ -143,8 +143,9 @@ public sealed class ProjectAnalyzerTests
         var a = await folder.AnalyzeAsync();
 
         Assert.Equal("npm ci && npm run build", a.Build?.Value);
-        Assert.Equal("npm ci && npm test", a.Test?.Value);
+        Assert.Equal("npm test", a.Test?.Value);
         Assert.Contains("package.json", a.Build?.Evidence, StringComparison.Ordinal);
+        Assert.Contains("installs the dependencies first", a.Test?.Evidence, StringComparison.Ordinal);
         Assert.Contains("src/**", a.WritablePaths.Select(p => p.Value));
         Assert.Contains("test/**", a.WritablePaths.Select(p => p.Value));
         Assert.Contains("**/package-lock.json", a.RiskPaths.Select(p => p.Value));
@@ -161,6 +162,57 @@ public sealed class ProjectAnalyzerTests
         Assert.Equal("pnpm install --frozen-lockfile && pnpm run build", a.Build?.Value);
         Assert.Null(a.Test);
         Assert.Contains(a.NeedsInput, n => n.Field == "testCommand");
+    }
+
+    [Fact]
+    public async Task An_nx_monorepo_runs_every_project_installs_once_and_adds_lint_and_type_check()
+    {
+        using var folder = new AnalyzerFolder("shop-web");
+        folder.File("package.json", """{ "scripts": { "prebuild": "node tools/gen.js", "build": "nx build", "test": "nx test", "lint": "nx lint", "typecheck": "tsc -b" }, "workspaces": ["apps/*", "libs/*"] }""")
+            .File("package-lock.json", "{}").File("nx.json", "{}").File("eslint.config.mjs").File("apps/shop/src/main.ts").File("libs/ui/src/button.ts").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal("npm ci && npm run prebuild && npx nx run-many -t build && npx nx run-many -t lint && npm run typecheck", a.Build?.Value);
+        Assert.Equal(Confidence.Medium, a.Build?.Confidence);
+        Assert.Contains("without a project name", a.Build?.Evidence, StringComparison.Ordinal);
+        Assert.Contains("prebuild", a.Build?.Evidence, StringComparison.Ordinal);
+        Assert.Contains("npm ci && npm run prebuild && npx nx affected -t build", a.Build?.Alternatives ?? []);
+        Assert.Equal("npx nx run-many -t test", a.Test?.Value);
+        Assert.DoesNotContain("npm ci", a.Test?.Value, StringComparison.Ordinal);
+        Assert.Contains("npx nx affected -t test", a.Test?.Alternatives ?? []);
+        Assert.Equal(["npx nx run-many -t lint", "npm run typecheck"], a.Checks.Select(c => c.Value).ToArray());
+        Assert.Contains(a.NeedsInput, n => n.Field == "buildCommand" && n.Question.Contains("check", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData("pnpm-lock.yaml", null, "pnpm install --frozen-lockfile && pnpm exec turbo run build", "pnpm exec turbo run test")]
+    [InlineData("yarn.lock", null, "yarn install --frozen-lockfile && yarn turbo run build", "yarn turbo run test")]
+    [InlineData("package-lock.json", "pnpm@9.1.0", "pnpm install --frozen-lockfile && pnpm exec turbo run build", "pnpm exec turbo run test")]
+    public async Task A_turbo_workspace_without_root_scripts_uses_the_package_manager_of_the_manifest_or_lock_file(string lockFile, string? packageManager, string build, string test)
+    {
+        using var folder = new AnalyzerFolder();
+        var manager = packageManager is null ? string.Empty : $", \"packageManager\": \"{packageManager}\"";
+        folder.File("package.json", "{ \"workspaces\": [\"packages/*\"]" + manager + " }").File(lockFile).File("turbo.json", "{}").File("packages/core/src/a.ts").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal(build, a.Build?.Value);
+        Assert.Equal(test, a.Test?.Value);
+    }
+
+    [Fact]
+    public async Task A_plain_node_project_keeps_its_scripts_with_high_confidence_and_a_format_check()
+    {
+        using var folder = new AnalyzerFolder();
+        folder.File("package.json", """{ "scripts": { "build": "vite build", "test": "vitest run", "format:check": "prettier --check ." } }""").File("package-lock.json", "{}").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal("npm ci && npm run build && npm run format:check", a.Build?.Value);
+        Assert.Equal(Confidence.High, a.Build?.Confidence);
+        Assert.Equal("npm test", a.Test?.Value);
+        Assert.Contains("format check", Assert.Single(a.Checks).Evidence, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -278,8 +330,9 @@ public sealed class ProjectAnalyzerTests
         originHead.Repository("trunk").Git("update-ref", "refs/remotes/origin/develop", "HEAD").Git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop");
         var a = await originHead.AnalyzeAsync();
         Assert.Equal("develop", a.BaseBranch.Value);
-        Assert.Equal(Confidence.High, a.BaseBranch.Confidence);
+        Assert.Equal(Confidence.Medium, a.BaseBranch.Confidence); // trunk is long-lived too
         Assert.Contains("origin/HEAD", a.BaseBranch.Evidence, StringComparison.Ordinal);
+        Assert.Contains("trunk", a.BaseBranch.Alternatives ?? []);
 
         using var master = new AnalyzerFolder();
         master.Repository("master").Git("branch", "release/1.0");
@@ -299,6 +352,70 @@ public sealed class ProjectAnalyzerTests
         Assert.Equal("feature/x", f.BaseBranch.Value);
         Assert.Equal(Confidence.Low, f.BaseBranch.Confidence);
         Assert.Contains(f.NeedsInput, n => n.Field == "baseBranch");
+    }
+
+    /// <summary>A repository whose origin/HEAD is the release branch while the team integrates into develop.</summary>
+    private static AnalyzerFolder ReleaseAndDevelop(int developMerges, string? rules = null)
+    {
+        var folder = new AnalyzerFolder();
+        folder.File("package.json", "{}");
+        if (rules is not null)
+        {
+            folder.File("CONTRIBUTING.md", rules);
+        }
+
+        folder.Git("init", "-q", "-b", "release").Git("add", "-A").Git("commit", "-q", "-m", "start").Git("checkout", "-q", "-b", "develop");
+        for (var i = 0; i < developMerges; i++)
+        {
+            folder.Git("checkout", "-q", "-b", $"feature/{i}").Git("commit", "-q", "--allow-empty", "-m", $"work {i}")
+                .Git("checkout", "-q", "develop").Git("merge", "-q", "--no-ff", "-m", $"Merge feature/{i}", $"feature/{i}");
+        }
+
+        return folder.Git("update-ref", "refs/remotes/origin/release", "release").Git("update-ref", "refs/remotes/origin/develop", "develop")
+            .Git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/release").Git("checkout", "-q", "release");
+    }
+
+    [Fact]
+    public async Task A_rules_document_that_names_the_base_branch_is_the_proposal_and_is_cited()
+    {
+        using var folder = ReleaseAndDevelop(0, "# Contributing\n\nAlways branch from `develop` and open pull requests into develop.\n");
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal("develop", a.BaseBranch.Value);
+        Assert.Equal(Confidence.High, a.BaseBranch.Confidence);
+        Assert.Contains("CONTRIBUTING.md", a.BaseBranch.Evidence, StringComparison.Ordinal);
+        Assert.Contains("branch from", a.BaseBranch.Evidence, StringComparison.Ordinal);
+        Assert.Contains("release", a.BaseBranch.Alternatives ?? []);
+    }
+
+    [Fact]
+    public async Task A_busier_long_lived_branch_is_proposed_over_origin_head_with_medium_confidence()
+    {
+        using var folder = ReleaseAndDevelop(4);
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal("develop", a.BaseBranch.Value);
+        Assert.Equal(Confidence.Medium, a.BaseBranch.Confidence);
+        Assert.Contains("4 merges in 90 days", a.BaseBranch.Evidence, StringComparison.Ordinal);
+        Assert.Contains("release", a.BaseBranch.Alternatives ?? []);
+        Assert.Contains(a.NeedsInput, n => n.Field == "baseBranch");
+    }
+
+    [Fact]
+    public async Task Origin_head_with_another_quiet_long_lived_branch_is_proposed_with_medium_confidence_and_the_choice()
+    {
+        using var folder = new AnalyzerFolder();
+        folder.Repository("main").Git("branch", "develop").Git("update-ref", "refs/remotes/origin/main", "main")
+            .Git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal("main", a.BaseBranch.Value);
+        Assert.Equal(Confidence.Medium, a.BaseBranch.Confidence);
+        Assert.Contains("More than one long-lived branch", a.BaseBranch.Evidence, StringComparison.Ordinal);
+        Assert.Equal(["develop"], a.BaseBranch.Alternatives);
     }
 
     [Fact]
@@ -343,7 +460,7 @@ public sealed class ProjectAnalyzerTests
         using var folder = new AnalyzerFolder();
         folder.File("CLAUDE.md", "rules").File("AGENTS.md", "rules").File("docs/decisions/0001-use-x.md", "decision").File(".claude/skills/review/SKILL.md", "skill")
             .File(".claude/rules/style.md", "style").File(".github/workflows/ci.yml").File("azure-pipelines.yml").File("src/Data/Migrations/001.cs")
-            .File("infra/main.tf").File("Dockerfile").File("pnpm-lock.yaml").File("package.json", "{}").File("src/Auth/Login.cs").Repository();
+            .File("infra/main.tf").File("Dockerfile").File("pnpm-lock.yaml").File("package.json", "{}").File("src/Auth/Login.cs").File("src/App.csproj").Repository();
 
         var a = await folder.AnalyzeAsync();
 
@@ -363,6 +480,86 @@ public sealed class ProjectAnalyzerTests
         Assert.Contains("**/pnpm-lock.yaml", risk);
         Assert.Contains("**/*Auth*/**", risk);
         Assert.All(a.RiskPaths, r => Assert.False(string.IsNullOrWhiteSpace(r.Evidence)));
+    }
+
+    [Fact]
+    public async Task A_front_end_monorepo_gets_every_workspace_folder_and_front_end_risk_paths()
+    {
+        using var folder = new AnalyzerFolder("shop-web");
+        folder.File("package.json", """{ "scripts": { "build": "nx run-many -t build" }, "workspaces": ["apps/*", "libs/**", "!libs/legacy"] }""").File("package-lock.json", "{}")
+            .File("nx.json", "{}").File("tsconfig.base.json", "{}").File(".npmrc").File(".env.local").File("eslint.config.mjs").File(".prettierrc").File(".husky/pre-commit")
+            .File("apps/shop/project.json", "{}").File("apps/shop/src/main.ts").File("apps/shop/src/web.config")
+            .File("libs/ui/src/AuthButton.tsx").File("libs/ui/src/auth/session.ts").File("libs/i18n/en.json").File("tools/gen.js").File("docs/readme.md").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        var writable = a.WritablePaths.Select(p => p.Value).ToList();
+        Assert.Contains("apps/**", writable);
+        Assert.Contains("libs/**", writable);
+        Assert.Contains(a.WritablePaths, p => p.Value == "libs/**" && p.Evidence.Contains("workspaces", StringComparison.Ordinal));
+        Assert.Contains(a.Warnings, w => w.Contains("tools/", StringComparison.Ordinal) && w.Contains("docs/", StringComparison.Ordinal) && w.Contains("not proposed as writable", StringComparison.Ordinal));
+
+        var risk = a.RiskPaths.Select(r => r.Value).ToList();
+        Assert.DoesNotContain("**/web.config", risk);
+        Assert.DoesNotContain("**/*Auth*.*", risk);
+        Assert.DoesNotContain("**/*Security*/**", risk);
+        Assert.Contains("**/auth/**", risk);
+        foreach (var expected in new[] { "**/.env*", "**/.npmrc", "nx.json", "tsconfig.base.json", "**/eslint.config.*", "**/.prettierrc*", ".husky/**", "**/project.json", "**/package-lock.json", "**/package.json" })
+        {
+            Assert.Contains(expected, risk);
+        }
+
+        Assert.Contains("1 file match", a.RiskPaths.Single(r => r.Value == "**/auth/**").Evidence, StringComparison.Ordinal);
+        Assert.Contains("1 file", a.RiskPaths.Single(r => r.Value == ".husky/**").Evidence, StringComparison.Ordinal);
+        Assert.False(Autopilot.Core.Paths.GlobMatcher.IsMatch("libs/ui/src/AuthButton.tsx", risk));
+    }
+
+    [Fact]
+    public async Task A_dotnet_repository_keeps_its_risk_conventions()
+    {
+        using var folder = new AnalyzerFolder();
+        folder.File("App.sln").File("src/App/App.csproj").File("src/App/web.config").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        var risk = a.RiskPaths.Select(r => r.Value).ToList();
+        Assert.Contains("**/web.config", risk);
+        Assert.Contains("**/*Auth*.*", risk);
+        Assert.Contains("**/*Security*/**", risk);
+    }
+
+    [Fact]
+    public async Task Detection_reads_the_base_branch_not_the_checked_out_branch_or_the_working_tree()
+    {
+        using var folder = new AnalyzerFolder();
+        folder.File("package.json", """{ "scripts": { "build": "vite build", "test": "vitest run" } }""").File("package-lock.json", "{}").File("src/a.ts")
+            .Git("init", "-q", "-b", "main").Git("add", "-A").Git("commit", "-q", "-m", "start")
+            .Git("checkout", "-q", "-b", "feature/x");
+        folder.File("package.json", """{ "scripts": { "build": "webpack", "test": "jest" } }""").Git("commit", "-q", "-am", "feature").File("CLAUDE.md", "not committed");
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal("main", a.BaseBranch.Value);
+        Assert.Equal("main", a.ReadFrom?.Value);
+        Assert.Contains("feature/x is checked out", a.ReadFrom?.Evidence, StringComparison.Ordinal);
+        Assert.Equal("npm ci && npm run build", a.Build?.Value);
+        Assert.DoesNotContain(a.Context, c => c.Value == "CLAUDE.md");
+    }
+
+    [Fact]
+    public async Task Detection_reads_origin_when_the_local_base_is_only_behind_it()
+    {
+        using var folder = new AnalyzerFolder();
+        folder.File("package.json", """{ "scripts": { "build": "vite build" } }""").Git("init", "-q", "-b", "main").Git("add", "-A").Git("commit", "-q", "-m", "start");
+        folder.File("package-lock.json", "{}").File("CLAUDE.md", "rules").Git("add", "-A").Git("commit", "-q", "-m", "lock file and rules")
+            .Git("update-ref", "refs/remotes/origin/main", "HEAD").Git("reset", "-q", "--hard", "HEAD~1");
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal("origin/main", a.ReadFrom?.Value);
+        Assert.Contains("1 commits behind origin/main", a.ReadFrom?.Evidence, StringComparison.Ordinal);
+        Assert.Equal("npm ci && npm run build", a.Build?.Value);
+        Assert.Contains(a.Context, c => c.Value == "CLAUDE.md");
     }
 
     [Fact]

@@ -1,4 +1,6 @@
+import { get } from './api.js';
 import { h, badge, emptyState } from './dom.js';
+import { pipelineHref } from './pipelinelink.js';
 
 export function render({ view, state, go }) {
   view.append(
@@ -10,8 +12,12 @@ export function render({ view, state, go }) {
     view.append(h('div', { class: 'card' }, emptyState('Point Autopilot at a git repository. The wizard checks each step before you go on, so nothing is saved half-configured.', { label: 'Add your first project', onclick: () => go('new') }, 'No projects yet')));
     return;
   }
-  view.append(h('div', { class: 'grid' }, state.projects.map(p => h('article', { class: 'card' },
-    h('h2', {}, h('a', { href: `#/p/${encodeURIComponent(p.key)}/pipeline` }, p.displayName)),
+  view.append(h('div', { class: 'grid' }, state.projects.map(p => {
+    // The pill shows only while a run is active; it opens Pipeline filtered to running.
+    const pill = h('a', { class: 'chip run', href: pipelineHref(p.key, true), 'data-part': 'run-active', hidden: true }, h('span', { class: 'dot' }), 'Run active');
+    get(`/projects/${encodeURIComponent(p.key)}/runs`).then(d => { if (d.status.busy) pill.hidden = false; }).catch(() => { /* the pill is optional */ });
+    return h('article', { class: 'card' },
+    h('h2', {}, h('a', { href: `#/p/${encodeURIComponent(p.key)}/pipeline` }, p.displayName), ' ', pill),
     h('p', { class: 'muted small' }, p.repositoryFolder),
     h('div', { class: 'row' },
       badge(p.taskSource === 'local' ? 'Local tasks' : 'Azure DevOps', 'info'),
@@ -20,6 +26,7 @@ export function render({ view, state, go }) {
     h('div', { class: 'row', style: 'margin-top:.75rem' },
       h('a', { class: 'btn primary', href: `#/p/${encodeURIComponent(p.key)}/pipeline` }, 'Pipeline'),
       h('a', { class: 'btn', href: `#/p/${encodeURIComponent(p.key)}/tasks` }, 'Tasks'),
-      h('a', { class: 'btn', href: `#/p/${encodeURIComponent(p.key)}/runs` }, 'Runs'),
-      h('a', { class: 'btn', href: `#/p/${encodeURIComponent(p.key)}/settings` }, 'Settings'))))));
+      h('a', { class: 'btn', href: pipelineHref(p.key, false) }, 'Runs'),
+      h('a', { class: 'btn', href: `#/p/${encodeURIComponent(p.key)}/settings` }, 'Settings')));
+  })));
 }

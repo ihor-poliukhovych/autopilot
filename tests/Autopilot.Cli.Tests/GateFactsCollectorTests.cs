@@ -24,6 +24,7 @@ public sealed class GateFactsCollectorTests
         goto loop
         :done
         echo Passed!  - Failed: 0, Passed: 999, Skipped: 0, Total: 999
+        if exist "%CD%\two.template" copy /y "%CD%\two.template" "%CD%\out.xml" >nul
         if "%RD%"=="" exit /b 7
         copy /y "%CD%\result.trx" "%RD%\r.trx" >nul
         """;
@@ -104,7 +105,7 @@ public sealed class GateFactsCollectorTests
     }
 
     [Fact]
-    public async Task Base_result_is_cached_per_commit_commands_and_tool_version()
+    public async Task Base_result_is_cached_per_tree_commands_and_tool_version()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -120,7 +121,7 @@ public sealed class GateFactsCollectorTests
             new(repo.Git, c, repo.WorktreeRoot) { BaseCacheFolder = cache.Path, ToolVersion = version };
 
         var first = await Collector(config).CollectAsync("001", baseCommit, baseCommit, NoEvidence, CancellationToken.None);
-        var key = GateFactsCollector.BaseCacheKey(baseCommit, "echo built", "dotnet test", "1.0.0");
+        var key = GateFactsCollector.BaseCacheKey(await repo.Git.GetTreeAsync(baseCommit), "echo built", "dotnet test", "1.0.0");
         var cacheFile = Path.Combine(cache.Path, key + ".json");
         var second = await Collector(config).CollectAsync("001", baseCommit, baseCommit, NoEvidence, CancellationToken.None);
         var otherVersion = await Collector(config, "1.0.1").CollectAsync("001", baseCommit, baseCommit, NoEvidence, CancellationToken.None);
@@ -137,6 +138,39 @@ public sealed class GateFactsCollectorTests
         Assert.DoesNotContain("reused the cached result", otherVersion.Tests.Log, StringComparison.Ordinal);
         Assert.DoesNotContain("reused the cached result", otherTest.Tests.Log, StringComparison.Ordinal);
         Assert.Equal(3, Directory.GetFiles(cache.Path, "*.json").Length);
+    }
+
+    [Fact]
+    public async Task A_merge_commit_with_the_files_of_a_checked_branch_is_not_built_again_as_the_next_base()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        using var cache = new TempFolder();
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        await repo.GitAsync("checkout", "-q", "-b", "task");
+        repo.Write("src/one.cs", "class One {}\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "task");
+        var head = await repo.Git.GetCommitAsync("task");
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test" } };
+        var collector = new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cache.Path };
+        var gate = await collector.CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        // The integration branch merges the task with a merge commit: a new commit, the same files.
+        await repo.GitAsync("checkout", "-q", "main");
+        await repo.GitAsync("-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "--no-ff", "-m", "merge task", "task");
+        var merged = await repo.Git.GetCommitAsync("main");
+        var next = await collector.CollectAsync("002", merged, merged, NoEvidence, CancellationToken.None);
+
+        Assert.NotEqual(head, merged);
+        Assert.Contains("branch result cached in", gate.Tests.Log, StringComparison.Ordinal);
+        Assert.Contains("reused the cached result", next.Tests.Log, StringComparison.Ordinal);
+        Assert.Single(next.Tests.Log.Split('\n'), l => l.StartsWith("== gate-", StringComparison.Ordinal) && l.Contains("echo built", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -184,7 +218,92 @@ public sealed class GateFactsCollectorTests
         Assert.False(input.Tests.TestCountsKnown);
         Assert.Equal(0, input.Tests.TestCountBefore);
         Assert.Contains("could not be counted", input.Tests.Log);
-        Assert.Contains("tests.count", MergeGate.Evaluate(input, config).Findings.Select(f => f.RuleId));
+        var decision = MergeGate.Evaluate(input, config);
+        Assert.DoesNotContain("tests.count", decision.Findings.Select(f => f.RuleId));
+        Assert.Contains("tests.count", decision.Warnings.Select(f => f.RuleId));
+    }
+
+    [Fact]
+    public async Task Junit_report_written_by_a_non_dotnet_test_command_is_counted()
+    {
+        // The committed junit.xml is stale (1 test); the test command writes the real one (3 tests).
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
+        {
+            ["junit.xml"] = "<testsuites><testsuite tests=\"1\"><testcase name=\"old\"/></testsuite></testsuites>",
+            ["fresh.template"] = JunitThree,
+        });
+        var commit = await repo.Git.GetCommitAsync("main");
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo ok", Test = Shell.PrintFile("fresh.template") + " > junit.xml" } };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", commit, commit, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.TestCountsKnown, input.Tests.Log);
+        Assert.Equal(3, input.Tests.TestCountAfter);
+        Assert.Equal(3, input.Tests.TestCountBefore);
+    }
+
+    private const string JunitThree = "<testsuites><testsuite tests=\"3\"><testcase name=\"a\"/><testcase name=\"b\"><skipped/></testcase><testcase name=\"c\"/></testsuite></testsuites>";
+
+    [Fact]
+    public async Task Committed_report_that_the_test_command_does_not_rewrite_is_ignored()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["junit.xml"] = JunitThree });
+        var commit = await repo.Git.GetCommitAsync("main");
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo ok", Test = "echo ok" } };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", commit, commit, NoEvidence, CancellationToken.None);
+
+        Assert.False(input.Tests.TestCountsKnown, input.Tests.Log);
+    }
+
+    [Fact]
+    public async Task Jest_json_report_found_through_the_collector_is_counted()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
+        {
+            ["jest.template"] = "{\"numTotalTests\":7,\"numFailedTests\":1,\"numPendingTests\":2,\"numTodoTests\":1}",
+        });
+        var commit = await repo.Git.GetCommitAsync("main");
+        var config = new AutopilotConfig
+        {
+            Commands = new CommandsConfig { Build = "echo ok", Test = Shell.PrintFile("jest.template") + " > jest-out.json" },
+            Gate = new GateConfig { TestReport = new TestReportConfig { Kind = TestReportKinds.JestJson, Path = "jest-out.json" } },
+        };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", commit, commit, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.TestCountsKnown, input.Tests.Log);
+        Assert.Equal(7, input.Tests.TestCountAfter);
+        Assert.Equal(7, input.Tests.TestCountBefore);
+        Assert.Contains("test report (jest-json)", input.Tests.Log);
+    }
+
+    [Fact]
+    public async Task Dotnet_test_with_a_report_path_reads_that_report_instead_of_the_harness_trx()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
+        {
+            ["result.trx"] = Trx(3, 0),
+            ["two.template"] = "<testsuite tests=\"2\"><testcase name=\"a\"/><testcase name=\"b\"/></testsuite>",
+        });
+        var commit = await repo.Git.GetCommitAsync("main");
+        var config = new AutopilotConfig
+        {
+            Commands = new CommandsConfig { Build = "echo ok", Test = "dotnet test" },
+            Gate = new GateConfig { TestReport = new TestReportConfig { Kind = TestReportKinds.Junit, Path = "out.xml" } },
+        };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", commit, commit, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.TestsSucceeded, input.Tests.Log);
+        Assert.True(input.Tests.TestCountsKnown, input.Tests.Log);
+        Assert.Equal(2, input.Tests.TestCountAfter);
     }
 
     [Fact]
@@ -291,6 +410,31 @@ public sealed class GateFactsCollectorTests
 
         Assert.True(input.Tests.TestCountsKnown, input.Tests.Log);
         Assert.Contains("gate scope: full by fallback (Directory.Build.props is a shared file", input.Tests.Log);
+        Assert.DoesNotContain("--no-build", input.Tests.Log);
+    }
+
+    [Fact]
+    public async Task Affected_scope_with_a_custom_test_report_runs_the_full_suite_and_says_why()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(TwoProjectFiles());
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("src/Lib/a.cs", "class A { int x; }\n");
+        var head = await repo.Git.CommitAllAsync(repo.Root, "change lib");
+        var config = new AutopilotConfig
+        {
+            Gate = new GateConfig { Scope = "affected", TestReport = new TestReportConfig { Kind = TestReportKinds.Junit, Path = "reports/*.xml" } },
+            Commands = new CommandsConfig { Build = "echo ok", Test = "dotnet test" },
+        };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None);
+
+        Assert.Contains("gate scope: full by fallback (gate.testReport is set", input.Tests.Log);
         Assert.DoesNotContain("--no-build", input.Tests.Log);
     }
 

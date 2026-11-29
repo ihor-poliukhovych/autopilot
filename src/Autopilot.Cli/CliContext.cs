@@ -55,8 +55,17 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
     /// <summary>False skips the dotnet, git and claude version checks in doctor (tests never start claude).</summary>
     public bool DoctorChecksTools { get; init; } = true;
 
+    /// <summary>Tells whether this process runs inside an app container (a redirected %LOCALAPPDATA%). Null checks the real process.</summary>
+    public Func<bool>? AppContainerDetector { get; init; }
+
     /// <summary>What <c>project add --detect</c> uses to look at a folder. Null means the real analyzer and the git history reader.</summary>
-    public Func<string, CancellationToken, Task<Commands.ProjectDetection>>? Detector { get; init; }
+    public Func<string, CancellationToken, Task<Core.Analysis.ProjectDetection>>? Detector { get; init; }
+
+    /// <summary>Test seams for the Azure DevOps commands (fake HTTP handler, token). Null means the real ones.</summary>
+    public Autopilot.AzureDevOps.AzureDevOpsModuleOptions? AzureDevOps { get; init; }
+
+    /// <summary>A client for the <c>ado pr</c> commands (tests pass a fake). Null means the real client of the module.</summary>
+    public Autopilot.AzureDevOps.IAzureDevOpsClient? AzureDevOpsClient { get; init; }
 
     public static CliContext FromConsole() => new(Console.In, Console.Out, Console.Error);
 }

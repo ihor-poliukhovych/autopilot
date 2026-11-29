@@ -81,6 +81,21 @@ public sealed class PoolRunOptions
 
     /// <summary>Where the run's events are appended (one run id per <c>RunAsync</c> call). Null records nothing.</summary>
     public PoolRunEventStore? Events { get; init; }
+
+    /// <summary>Where the record of the finished run is written. Null keeps no history.</summary>
+    public PoolRunHistoryStore? History { get; init; }
+
+    /// <summary>The integration branch of the run, read when it finishes. Null or a null result means none.</summary>
+    public Func<string?>? IntegrationBranch { get; init; }
+
+    /// <summary>The link of the final pull request, read when the run finishes. Null or a null result means none.</summary>
+    public Func<string?>? FinalPrUrl { get; init; }
+
+    /// <summary>
+    /// Tells whether the pool runs inside an app container (see <see cref="Process.AppContainer"/>). When it says
+    /// yes, the run's first event is a warning. Null does not check.
+    /// </summary>
+    public Func<bool>? AppContainerDetector { get; init; }
 }
 
 /// <summary>
@@ -108,6 +123,25 @@ public sealed class PoolRunner(
     private const string PersonPauseStop = "The pool is paused by a person. No new task starts; tasks already started finish.";
 
     private readonly PoolRunOptions _options = options ?? new PoolRunOptions();
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _attempts = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Writes the stage of a running task's slot (see <see cref="PoolStages"/>) with the task's current attempt.
+    /// The implement step calls it for the reviewer rounds and the gate; the runner itself writes triage,
+    /// implementer and merging. A failing state write never stops the task.
+    /// </summary>
+    public void ReportStage(string workItemId, string stage)
+    {
+        try
+        {
+            int? attempt = _attempts.TryGetValue(workItemId, out var number) ? number : null;
+            _options.State?.SetStage(workItemId, stage, attempt, _options.Clock.GetUtcNow());
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+        }
+    }
 
     private sealed record Processed(string Bucket, ImplementResult? Result, string? StopBecause, bool Keep, string? Message = null);
 
@@ -144,6 +178,11 @@ public sealed class PoolRunner(
             }
         }
 
+        if (_options.AppContainerDetector?.Invoke() == true)
+        {
+            Record(PoolRunEvent.AppContainerWarning, null, Process.AppContainer.RunLogWarning);
+        }
+
         Record(PoolRunEvent.Enqueue);
         Record(PoolRunEvent.Start);
         var queue = pool.List().Select(e => e.WorkItemId).ToList();
@@ -157,6 +196,9 @@ public sealed class PoolRunner(
         var agentRuns = 0;
         var decisionsMade = 0;
         string? stopped = null;
+        var crashed = false;
+        var stoppedByPause = false;
+        var runStartedAt = clock.GetUtcNow();
         var budgetLock = new object();
         var cleanedUp = new List<string>();
         var pid = (_options.CurrentPid ?? (() => Environment.ProcessId))();
@@ -174,6 +216,7 @@ public sealed class PoolRunner(
             if (PoolStateStore.IsPersonPause(pause))
             {
                 stopped = PersonPauseStop;
+                stoppedByPause = true;
             }
             else if (pause.Reason.StartsWith(BudgetPausePrefix, StringComparison.Ordinal))
             {
@@ -184,6 +227,7 @@ public sealed class PoolRunner(
             else if (pause.RetryAt is { } retry && retry > clock.GetUtcNow())
             {
                 stopped = $"The pool is paused until {retry.ToLocalTime():yyyy-MM-dd HH:mm}: {pause.Reason}";
+                stoppedByPause = true;
             }
             else
             {
@@ -267,11 +311,19 @@ public sealed class PoolRunner(
         var infos = new Dictionary<string, PoolTaskInfo>(StringComparer.Ordinal);
         var pending = new List<string>(queue);
         var handled = new HashSet<string>(StringComparer.Ordinal);
-        var running = new Dictionary<Task<Processed>, (string Id, DateTimeOffset Started)>();
+        var running = new Dictionary<Task<Processed>, (string Id, DateTimeOffset Started, int Slot)>();
         var finished = new HashSet<string>(StringComparer.Ordinal);
         var failedIds = new HashSet<string>(StringComparer.Ordinal);
         var tried = 0;
         var lastWait = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        // Queued tasks are triaged ahead of time in the background, so their expected paths are known early.
+        var queuedNow = Array.Empty<string>();
+        var aheadInflight = new System.Collections.Concurrent.ConcurrentDictionary<string, Task>(StringComparer.Ordinal);
+        var startedIds = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
+        Task AheadWaitAsync(string id) => aheadInflight.TryGetValue(id, out var ahead) ? ahead : Task.CompletedTask;
+        using var aheadCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var aheadTask = _options.Tasks is null ? Task.CompletedTask : Task.Run(() => TriageAheadAsync(aheadCts.Token), CancellationToken.None);
 
         try
         {
@@ -313,6 +365,7 @@ public sealed class PoolRunner(
                     if (state?.CurrentPause() is { } personPause && PoolStateStore.IsPersonPause(personPause))
                     {
                         stopped = PersonPauseStop;
+                        stoppedByPause = true;
                         break;
                     }
 
@@ -358,14 +411,21 @@ public sealed class PoolRunner(
 
                     pending.RemoveAt(i);
                     handled.Add(id);
+                    startedIds[id] = true;
                     tried++;
                     lastWait.Remove(id);
                     var started = clock.GetUtcNow();
-                    state?.SetSlot(id, "running", $"slot {running.Count + 1}", started);
-                    Record(PoolRunEvent.SlotGranted, id, $"slot {running.Count + 1}");
-                    running[Work(id, unattended, Reserve, decisions, bugs, cleanedUp, () => Interlocked.Increment(ref decisionsMade), Record, ct)] = (id, started);
+
+                    // The lowest slot number no running task holds, so the numbers shown are the real slots.
+                    var slot = Enumerable.Range(1, slots).First(n => running.Values.All(r => r.Slot != n));
+                    state?.SetSlot(id, "running", $"slot {slot}", started);
+                    Record(PoolRunEvent.SlotGranted, id, $"slot {slot}");
+                    running[Work(id, unattended, Reserve, decisions, bugs, cleanedUp, () => Interlocked.Increment(ref decisionsMade), Record, AheadWaitAsync, ct)] = (id, started, slot);
                 }
             }
+
+            // The tasks that still wait (the others have their slot) are the ones worth triaging ahead of time.
+            Volatile.Write(ref queuedNow, [.. pending]);
 
             if (running.Count == 0)
             {
@@ -399,7 +459,7 @@ public sealed class PoolRunner(
                 continue;
             }
 
-            var (doneId, doneStarted) = running[completed];
+            var (doneId, doneStarted, _) = running[completed];
             running.Remove(completed);
             state?.ClearSlot(doneId);
             var outcome = await completed.ConfigureAwait(false);
@@ -446,8 +506,11 @@ public sealed class PoolRunner(
         {
             // Whatever went wrong, the report is still written and the exit code follows the result.
             stopped ??= $"The pool stopped on an unexpected error: {ex.GetType().Name}: {ex.Message}";
+            crashed = true;
         }
 
+        await aheadCts.CancelAsync().ConfigureAwait(false);
+        await aheadTask.ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         state?.ClearSlots();
         Record(PoolRunEvent.WorkFinished);
@@ -470,8 +533,143 @@ public sealed class PoolRunner(
             CleanedUp = cleanedUp,
         };
         Directory.CreateDirectory(reportFolder);
-        await File.WriteAllTextAsync(result.ReportPath!, Report(result, clock.GetUtcNow()), ct).ConfigureAwait(false);
+        var finishedAt = clock.GetUtcNow();
+        var report = Report(result, finishedAt);
+        await File.WriteAllTextAsync(result.ReportPath!, report, ct).ConfigureAwait(false);
+        if (_options.History is { } history)
+        {
+            var end = crashed ? PoolRunEnd.Failed
+                : stopped is null ? PoolRunEnd.Done
+                : stoppedByPause ? PoolRunEnd.Paused
+                : PoolRunEnd.Stopped;
+            history.Add(new PoolRunHistoryRecord(
+                runId, projectKey, runStartedAt, finishedAt, end,
+                _options.IntegrationBranch?.Invoke(), _options.FinalPrUrl?.Invoke(),
+                done.Count, rejected.Count, parked.Count, needsHuman.Count, agentRuns,
+                _options.UsagePercent?.Invoke(), report));
+        }
+
         return result;
+
+        // Triages the queued tasks that have no valid stored triage, in queue order, up to pool.triage.concurrency
+        // at a time. Each triage counts against the budget. Ends when the run ends, is cancelled or stops.
+        async Task TriageAheadAsync(CancellationToken token)
+        {
+            var tasks = _options.Tasks!;
+            var attempted = new HashSet<string>(StringComparer.Ordinal);
+            var dependencies = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+            var active = new List<Task>();
+
+            // A task whose depends-on task is still in the pool is not triaged ahead: the code it builds on is not there
+            // yet, so triage could only ask a person to wait. It is triaged once its dependencies have left the pool.
+            async Task<bool> WaitsForDependencyAsync(string id)
+            {
+                if (!dependencies.TryGetValue(id, out var ids))
+                {
+                    try
+                    {
+                        ids = (await tasks.DescribeAsync(id, token).ConfigureAwait(false))?.DependsOn ?? [];
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        ids = [];
+                    }
+
+                    dependencies[id] = ids;
+                }
+
+                if (ids.Count == 0)
+                {
+                    return false;
+                }
+
+                var queued = pool.List().Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
+                return ids.Any(queued.Contains);
+            }
+
+            try
+            {
+                while (!token.IsCancellationRequested && stopped is null)
+                {
+                    active.RemoveAll(t => t.IsCompleted);
+                    var width = Math.Max(1, _options.Config().Triage.Concurrency);
+                    var started = false;
+                    if (active.Count < width)
+                    {
+                        foreach (var id in Volatile.Read(ref queuedNow))
+                        {
+                            if (attempted.Contains(id) || await WaitsForDependencyAsync(id).ConfigureAwait(false))
+                            {
+                                continue;
+                            }
+
+                            attempted.Add(id);
+
+                            if ((await tasks.TriageStateAsync(id, token).ConfigureAwait(false)).State != PoolTriageState.Missing
+                                || _options.TaskLock?.TriageHolder(projectKey, id) is not null)
+                            {
+                                continue;
+                            }
+
+                            // Announce first, then look whether the task's own run has begun: either that run sees
+                            // this triage and waits for it, or this step sees the run and leaves the task alone.
+                            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                            aheadInflight[id] = done.Task;
+                            if (startedIds.ContainsKey(id) || Reserve(id, "triage") is not null)
+                            {
+                                var budgetOut = !startedIds.ContainsKey(id);
+                                aheadInflight.TryRemove(id, out _);
+                                done.SetResult();
+                                if (budgetOut)
+                                {
+                                    return;
+                                }
+
+                                continue;
+                            }
+
+                            var triage = TriageOneAsync(id, done, token);
+                            active.Add(triage);
+                            started = true;
+                            break;
+                        }
+                    }
+
+                    if (!started)
+                    {
+                        await Task.Delay(Min(_options.PollInterval, TimeSpan.FromMilliseconds(200)), token).ConfigureAwait(false);
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception)
+            {
+                // A failing look-ahead never stops the pool: a task is triaged by its own run when it is not yet.
+            }
+            finally
+            {
+                try { await Task.WhenAll(active).ConfigureAwait(false); } catch (Exception) { }
+            }
+        }
+
+        async Task TriageOneAsync(string id, TaskCompletionSource done, CancellationToken token)
+        {
+            try
+            {
+                await _options.Tasks!.RetriageAsync(id, token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // The task's own run triages it again and reports what is wrong.
+            }
+            finally
+            {
+                aheadInflight.TryRemove(id, out _);
+                done.TrySetResult();
+            }
+        }
 
         async Task<PoolTaskInfo> InfoAsync(string id)
         {
@@ -509,9 +707,14 @@ public sealed class PoolRunner(
                 }
             }
 
+            var pool = _options.Config();
+            var strict = string.Equals(pool.Overlap, PoolOverlapModes.Strict, StringComparison.OrdinalIgnoreCase);
             foreach (var other in running.Values.Select(r => r.Id))
             {
-                if (infos.TryGetValue(other, out var otherInfo) && PathOverlap.Find(info.Paths, otherInfo.Paths) is { } overlap)
+                // Outside strict mode a task whose paths are not known never waits and is never waited for.
+                if (infos.TryGetValue(other, out var otherInfo)
+                    && (strict || (info.PathSource != PathSource.Project && otherInfo.PathSource != PathSource.Project))
+                    && PathOverlap.Find(info.Paths, otherInfo.Paths, pool.Overlap, pool.SerialPaths) is { } overlap)
                 {
                     var why = PathOverlap.Describe(overlap);
                     var unknown = info.PathSource == PathSource.Project ? id : otherInfo.PathSource == PathSource.Project ? other : null;
@@ -541,10 +744,10 @@ public sealed class PoolRunner(
         }
     }
 
-    private Task<Processed> Work(string id, bool unattended, Func<string?, string, string?> reserve, List<PoolDecision> decisions, List<string> bugs, List<string> cleanedUp, Func<int> nextDecision, Action<PoolRunEvent, string?, string?> record, CancellationToken ct) =>
-        Task.Run(() => WorkAsync(id, unattended, reserve, decisions, bugs, cleanedUp, nextDecision, record, ct), CancellationToken.None);
+    private Task<Processed> Work(string id, bool unattended, Func<string?, string, string?> reserve, List<PoolDecision> decisions, List<string> bugs, List<string> cleanedUp, Func<int> nextDecision, Action<PoolRunEvent, string?, string?> record, Func<string, Task> aheadWait, CancellationToken ct) =>
+        Task.Run(() => WorkAsync(id, unattended, reserve, decisions, bugs, cleanedUp, nextDecision, record, aheadWait, ct), CancellationToken.None);
 
-    private async Task<Processed> WorkAsync(string id, bool unattended, Func<string?, string, string?> reserve, List<PoolDecision> decisions, List<string> bugs, List<string> cleanedUp, Func<int> nextDecision, Action<PoolRunEvent, string?, string?> record, CancellationToken ct)
+    private async Task<Processed> WorkAsync(string id, bool unattended, Func<string?, string, string?> reserve, List<PoolDecision> decisions, List<string> bugs, List<string> cleanedUp, Func<int> nextDecision, Action<PoolRunEvent, string?, string?> record, Func<string, Task> aheadWait, CancellationToken ct)
     {
         IDisposable? taskLock = null;
         try
@@ -573,12 +776,17 @@ public sealed class PoolRunner(
 
             var attempts = 0;
             var retriages = 0;
+            var conflictRequeues = 0;
             var firstAttempt = true;
 
             // Triage comes first: implementing a task that has no triage only wastes an agent run.
-            if (master is not null && _options.Tasks is { } preparing && await PrepareAsync(master, config, preparing).ConfigureAwait(false) is { } unready)
+            if (master is not null && _options.Tasks is { } preparing)
             {
-                return unready;
+                Stage(PoolStages.Triage);
+                if (await PrepareAsync(master, config, preparing).ConfigureAwait(false) is { } unready)
+                {
+                    return unready;
+                }
             }
 
             while (true)
@@ -590,6 +798,7 @@ public sealed class PoolRunner(
 
                 firstAttempt = false;
                 ImplementResult result;
+                Stage(PoolStages.Implementer, attempts + 1);
                 try
                 {
                     result = await implement(id, ct).ConfigureAwait(false);
@@ -612,7 +821,21 @@ public sealed class PoolRunner(
                 {
                     case ImplementOutcome.Published:
                         _options.State?.ClearNotes(id);
-                        return await IntegrateAsync(result, ct).ConfigureAwait(false);
+                        // All merges share one lock: until it is free the slot shows that it waits, not that it merges.
+                        Stage(PoolStages.MergeWait, attempts + 1);
+                        var merged = _options.Tasks is { } integrator ? await integrator.IntegrateAsync(result, ct, () => Stage(PoolStages.Merging)).ConfigureAwait(false) : null;
+                        if (merged is { Merged: false, ConflictFiles: { } conflictFiles } && _options.Tasks is { } requeue
+                            && (conflictRequeues++ == 0 || attempts++ < config.OnFailure.Retries))
+                        {
+                            // The merge conflicts with what other tasks put in the integration branch: the task goes back to the
+                            // queue with the files named and runs again on the new head. The first conflict is free; a second one uses a retry.
+                            var files = conflictFiles.Count > 0 ? string.Join(", ", conflictFiles) : "unknown files";
+                            await requeue.PrepareRetryAsync(id, ct).ConfigureAwait(false);
+                            await requeue.AnswerAsync(id, $"The earlier attempt conflicted with the integration branch in: {files}. Start again on the current head of the integration branch and keep what other tasks changed there.", ct).ConfigureAwait(false);
+                            continue;
+                        }
+
+                        return Integrated(result, merged);
 
                     case ImplementOutcome.NotReady when master is not null && _options.Tasks is { } tasks:
                     {
@@ -696,6 +919,17 @@ public sealed class PoolRunner(
             taskLock?.Dispose();
         }
 
+        // Writes the stage of this task's slot. A failing state write never stops the task.
+        void Stage(string stage, int? attempt = null)
+        {
+            if (attempt is { } number)
+            {
+                _attempts[id] = number;
+            }
+
+            ReportStage(id, stage);
+        }
+
         Processed Parked(ImplementResult result, string? category, string reason)
         {
             _options.State?.Park(id, category, reason, _options.Clock.GetUtcNow());
@@ -706,6 +940,8 @@ public sealed class PoolRunner(
         // master answer a needs-human question and triages again. Null when the task is agent-ready.
         async Task<Processed?> PrepareAsync(IPoolMaster master, PoolConfig config, IPoolTasks tasks)
         {
+            // A background triage of this task may be running: wait for it, so the task is not triaged twice.
+            await aheadWait(id).ConfigureAwait(false);
             var triage = await tasks.TriageStateAsync(id, ct).ConfigureAwait(false);
             if (triage.State == PoolTriageState.Missing)
             {
@@ -795,14 +1031,8 @@ public sealed class PoolRunner(
         }
     }
 
-    private async Task<Processed> IntegrateAsync(ImplementResult result, CancellationToken ct)
+    private Processed Integrated(ImplementResult result, IntegrationResult? merged)
     {
-        if (_options.Tasks is not { } tasks)
-        {
-            return new Processed(BucketDone, result, null, false);
-        }
-
-        var merged = await tasks.IntegrateAsync(result, ct).ConfigureAwait(false);
         if (merged is null || merged.Merged)
         {
             return new Processed(BucketDone, result, null, false);
@@ -819,18 +1049,39 @@ public sealed class PoolRunner(
         string id, PoolTaskInfo? info, string question, IPoolMaster master, PoolConfig config,
         Func<string?, string, string?> reserve, List<PoolDecision> decisions, Func<int> nextDecision, IPoolTasks tasks, CancellationToken ct)
     {
+        // Autopilot mode (off by default): the categories in stayHuman stay parked, the other always-ask ones may be answered.
+        var settings = PoolSettingsResolver.Resolve(config, _options.State?.Override());
+        var selfAnswer = settings.AnswerHumanQuestions?.Value == true;
+        IReadOnlyList<string> alwaysAsk = selfAnswer
+            ? [.. config.AlwaysAsk.Where(c => (settings.StayHuman?.Value ?? config.Master.StayHuman).Contains(c, StringComparer.OrdinalIgnoreCase))]
+            : config.AlwaysAsk;
+        string? selfCategory = null;
+
         // What the question is about comes from triage (and, below, from the master) as a structured field.
-        if (info?.Topic is { } topic && config.AlwaysAsk.Contains(topic, StringComparer.OrdinalIgnoreCase))
+        if (info?.Topic is { } topic)
         {
-            return new AnswerVerdict($"Triage says the question is about {topic}, which is always left to a person.", topic);
+            if (alwaysAsk.Contains(topic, StringComparer.OrdinalIgnoreCase))
+            {
+                return new AnswerVerdict($"Triage says the question is about {topic}, which is always left to a person.", topic);
+            }
+
+            if (selfAnswer && config.AlwaysAsk.Contains(topic, StringComparer.OrdinalIgnoreCase))
+            {
+                selfCategory = topic;
+            }
         }
 
         // Only a real signal stops the task without asking: a secret value in the text, or a sensitive file to change.
         var text = $"{info?.Title}\n{info?.Body}\n{question}";
         var writePaths = info is { PathSource: not PathSource.Project } ? info.Paths : [];
-        if (MasterGuard.SafetyNet(text, writePaths, config.AlwaysAsk) is { } hit)
+        if (MasterGuard.SafetyNet(text, writePaths, alwaysAsk) is { } hit)
         {
             return new AnswerVerdict(hit.Reason, hit.Category);
+        }
+
+        if (selfAnswer && selfCategory is null && MasterGuard.SafetyNet(text, writePaths, config.AlwaysAsk) is { } skipped)
+        {
+            selfCategory = skipped.Category;
         }
 
         if (nextDecision() > config.Master.MaxDecisionsPerRun)
@@ -844,15 +1095,25 @@ public sealed class PoolRunner(
         }
 
         var answer = await master.DecideAsync(new MasterQuestion(id, info?.Title ?? id, info?.Body ?? string.Empty, question), ct).ConfigureAwait(false);
-        if (MasterGuard.ParkReason(answer, config.AlwaysAsk) is { } park)
+        if (MasterGuard.ParkReason(answer, alwaysAsk) is { } park)
         {
             return new AnswerVerdict(park, answer.Category);
         }
 
+        if (selfAnswer && selfCategory is null && config.AlwaysAsk.Contains(answer.Category, StringComparer.OrdinalIgnoreCase))
+        {
+            selfCategory = answer.Category;
+        }
+
         var line = MasterGuard.AnswerLine(answer, answer.Reason);
         await tasks.AnswerAsync(id, line, ct).ConfigureAwait(false);
-        lock (decisions) { decisions.Add(Store(id, DecisionKinds.Answer, question, string.IsNullOrWhiteSpace(answer.Answer) ? $"option {answer.Option}" : answer.Answer, answer.Reason, answer.Category)); }
-        return new AnswerVerdict(null, answer.Category);
+        lock (decisions)
+        {
+            decisions.Add(Store(id, DecisionKinds.Answer, question, string.IsNullOrWhiteSpace(answer.Answer) ? $"option {answer.Option}" : answer.Answer, answer.Reason,
+                selfCategory ?? answer.Category, selfCategory is not null));
+        }
+
+        return new AnswerVerdict(null, selfCategory ?? answer.Category);
     }
 
     private async Task<FailureVerdict> ClassifyAsync(string id, ImplementResult result, IPoolMaster master, Func<string?, string, string?> reserve, CancellationToken ct)
@@ -866,9 +1127,9 @@ public sealed class PoolRunner(
         return await master.ClassifyFailureAsync(new FailureInfo(id, info?.Title ?? id, result.Outcome.ToString(), result.Message, Excerpt(result.Message)), ct).ConfigureAwait(false);
     }
 
-    private PoolDecision Store(string id, string kind, string question, string answer, string reason, string? category) =>
-        _options.State?.AddDecision(id, kind, question, answer, reason, category, _options.Clock.GetUtcNow())
-        ?? new PoolDecision(0, id, kind, question, answer, reason, category, _options.Clock.GetUtcNow(), null);
+    private PoolDecision Store(string id, string kind, string question, string answer, string reason, string? category, bool selfAnsweredForHuman = false) =>
+        _options.State?.AddDecision(id, kind, question, answer, reason, category, _options.Clock.GetUtcNow(), selfAnsweredForHuman)
+        ?? new PoolDecision(0, id, kind, question, answer, reason, category, _options.Clock.GetUtcNow(), null, selfAnsweredForHuman);
 
     private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
 
@@ -911,7 +1172,8 @@ public sealed class PoolRunner(
         Section(text, "Rejected", result.Rejected.Select(r => $"{r.WorkItemId}: {r.Message}{Where(r)}"));
         Section(text, "Needs a person", result.NeedsHuman.Select(r => $"{r.WorkItemId}: {r.Message}"));
         Section(text, "Parked for a person", result.Parked.Select(p => $"{p.WorkItemId}: {p.Reason}" + (p.Category is not null ? $" [{p.Category}]" : string.Empty)));
-        Section(text, "Decisions of the pool master", result.Decisions.Select(d => $"{d.WorkItemId} ({d.Kind}): {d.Answer}. Why: {d.Reason}"));
+        Section(text, "Decisions of the pool master", result.Decisions.Where(d => !d.SelfAnsweredForHuman).Select(d => $"{d.WorkItemId} ({d.Kind}): {d.Answer}. Why: {d.Reason}"));
+        Section(text, "Answered in Autopilot mode", result.Decisions.Where(d => d.SelfAnsweredForHuman).Select(d => $"{d.WorkItemId} [{d.Category ?? "other"}]: {d.Answer}. Why: {d.Reason}"));
         Section(text, "Bugs found in Autopilot", result.Bugs);
         Section(text, "Interrupted earlier (the run died, the task was tried again)", result.Recovered.Select(id => $"{id}: no sign of life from the earlier run."));
         Section(text, "Cleaned up after a run that died", result.CleanedUp);

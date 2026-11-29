@@ -7,13 +7,15 @@ import * as tasks from './tasks.js';
 import * as pool from './pool.js';
 import * as runs from './runs.js';
 import * as needs from './needs.js';
+import * as knowledge from './knowledge.js';
 import * as settings from './settings.js';
 import * as wizard from './wizard.js';
+import { pipelineHref, isOldRunsList } from './pipelinelink.js';
 import './feedback.js';
 
 const TABS = [
   ['inbox', 'Inbox', inbox], ['tasks', 'Tasks', tasks], ['pipeline', 'Pipeline', pipeline], ['pool', 'Pool', pool],
-  ['settings', 'Settings', settings],
+  ['knowledge', 'Knowledge', knowledge], ['settings', 'Settings', settings],
 ];
 // Old addresses keep working; they sit under the Inbox tab.
 const LEGACY = { runs: runs, run: runs, needs: needs };
@@ -73,6 +75,7 @@ async function route() {
   const mine = ++generation;
   if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
   const r = parse();
+  if (r.name === 'project' && isOldRunsList(r.tab, r.rest)) { location.replace(`#/p/${encodeURIComponent(r.key)}/pipeline`); return; }
   // Each route draws into its own stage; only the newest route may put its stage on the page.
   const stage = h('div');
   const tabBar = h('div', { class: 'tabs-inner', style: 'display:contents' });
@@ -147,7 +150,7 @@ function renderTabs(bar, r, current) {
         statusChip.hidden = false;
         statusChip.className = 'chip ' + (d.status.busy ? 'run' : '');
         statusChip.replaceChildren(h('span', { class: 'dot' }), d.status.busy ? 'Run active' : 'Idle');
-        statusChip.href = `#/p/${encodeURIComponent(r.key)}/${d.status.busy ? 'runs' : 'pipeline'}`;
+        statusChip.href = pipelineHref(r.key, d.status.busy);
       }).catch(() => { statusChip.hidden = true; });
     }
     if (id === 'inbox') {

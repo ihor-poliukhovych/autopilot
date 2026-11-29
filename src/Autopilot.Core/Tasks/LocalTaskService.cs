@@ -185,6 +185,25 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         return GetCore(connection, number)!;
     }
 
+    /// <summary>Deletes a task that has no children, with its comments and history. Used to remove a group made by automatic grouping.</summary>
+    public bool DeleteChildless(int number)
+    {
+        using var connection = workspace.Open();
+        using var transaction = connection.BeginTransaction();
+        if (GetCore(connection, number) is null || ChildrenCore(connection, number).Count > 0)
+        {
+            return false;
+        }
+
+        foreach (var table in new[] { "task_comments WHERE project_key = $k AND task_number", "task_history WHERE project_key = $k AND task_number", "tasks WHERE project_key = $k AND number" })
+        {
+            Db.Execute(connection, $"DELETE FROM {table} = $n", ("$k", projectKey), ("$n", number));
+        }
+
+        transaction.Commit();
+        return true;
+    }
+
     /// <summary>All tasks of the project as a tree: tasks without a parent are roots, children are ordered by number.</summary>
     public IReadOnlyList<TaskNode> Tree()
     {

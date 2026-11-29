@@ -26,7 +26,8 @@ public sealed class WorkItemCache(TimeSpan ttl, Func<DateTimeOffset>? clock = nu
         Task<IReadOnlyList<WorkItem>> served;
         lock (_gate)
         {
-            if (!_entries.TryGetValue(key, out var entry))
+            // A failed fetch is never served again, even before its continuation has removed it.
+            if (!_entries.TryGetValue(key, out var entry) || entry.Task.IsFaulted || entry.Task.IsCanceled)
             {
                 entry = new Entry { Task = Start(key, fetch), At = _clock() };
                 _entries[key] = entry;

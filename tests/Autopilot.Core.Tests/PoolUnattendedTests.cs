@@ -103,8 +103,16 @@ internal sealed class FakeTasks : IPoolTasks
         return Task.CompletedTask;
     }
 
-    public Task<PoolTriage> RetriageAsync(string id, CancellationToken ct)
+    /// <summary>Runs while a triage is in progress (before its result is stored): a test makes triages slow with it.</summary>
+    public Func<string, Task>? RetriageHook { get; set; }
+
+    public async Task<PoolTriage> RetriageAsync(string id, CancellationToken ct)
     {
+        if (RetriageHook is { } hook)
+        {
+            await hook(id);
+        }
+
         var triage = Retriage(id);
         lock (Triaged)
         {
@@ -124,7 +132,7 @@ internal sealed class FakeTasks : IPoolTasks
             }
         }
 
-        return Task.FromResult(triage);
+        return triage;
     }
 
     public Task PrepareRetryAsync(string id, CancellationToken ct)
@@ -139,7 +147,11 @@ internal sealed class FakeTasks : IPoolTasks
         return Task.FromResult("#bug" + Bugs.Count);
     }
 
-    public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct) => Task.FromResult(Integrate(result));
+    public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null)
+    {
+        merging?.Invoke();
+        return Task.FromResult(Integrate(result));
+    }
 }
 
 public sealed class PoolUnattendedTests : IDisposable
@@ -647,7 +659,7 @@ public sealed class PoolUnattendedTests : IDisposable
     public async Task With_two_agents_tasks_that_share_a_path_or_a_dependency_run_one_after_the_other()
     {
         Add("1", "2", "3");
-        _config = new PoolConfig { Concurrency = 2 };
+        _config = new PoolConfig { Concurrency = 2, Overlap = PoolOverlapModes.Strict };
         _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, ["src/shared/**"], []);
         _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/shared/Part/*.cs"], []);
         _tasks.Infos["3"] = new PoolTaskInfo("Three", string.Empty, ["docs/**"], ["2"]);
@@ -711,7 +723,7 @@ public sealed class PoolUnattendedTests : IDisposable
     public async Task The_status_names_the_task_that_holds_a_waiting_task_back()
     {
         Add("1", "2");
-        _config = new PoolConfig { Concurrency = 2 };
+        _config = new PoolConfig { Concurrency = 2, Overlap = PoolOverlapModes.Strict };
         _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, ["src/x/**"], []);
         _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/x/y.cs"], []);
         var release = new TaskCompletionSource();

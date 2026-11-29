@@ -60,6 +60,15 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     private readonly TriageStore _triageStore = new(options.ProjectRoot, options.DataFolder);
     private readonly string _projectRoot = Path.GetFullPath(options.ProjectRoot);
 
+    /// <summary>Told (work item id, stage word) when an implement run enters the reviewer or the gate. The pool runner sets it to write the slot's stage.</summary>
+    public Action<string, string>? StageReporter { get; set; }
+
+    private void ReportStage(string id, string stage)
+    {
+        try { StageReporter?.Invoke(id, stage); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { }
+    }
+
     /// <summary>Worktree for triage. '@' cannot appear in an id, so no agent worktree can have this name.</summary>
     public const string TriageWorktreeName = "@triage";
 
@@ -162,7 +171,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         {
             foreach (var item in items)
             {
-                results.Add(await TriageOneAsync(item, worktree, context, ct).ConfigureAwait(false));
+                results.Add(await TriageOneAsync(item, worktree, baseCommit, context, ct).ConfigureAwait(false));
             }
         }
         finally
@@ -348,10 +357,41 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         return new RunSummary(triage, implemented, skipped);
     }
 
-    private async Task<TriageItemResult> TriageOneAsync(WorkItem item, string worktree, ProjectContext context, CancellationToken ct)
+    // The depends-on labels of the item (the same reading the pool uses) and whether each task is already in the base commit:
+    // its task branch is an ancestor of it, or a merge commit for the task is in its history.
+    private async Task<IReadOnlyList<PromptLibrary.TriageDependency>> ReadDependenciesAsync(WorkItem item, string baseCommit, CancellationToken ct)
+    {
+        var found = new List<PromptLibrary.TriageDependency>();
+        foreach (var id in Pool.PoolTaskHints.DependenciesFrom(item.Labels).Distinct(StringComparer.Ordinal))
+        {
+            var merged = ProjectPaths.IsValidId(id)
+                && ((await _git.BranchExistsAsync(_config.BranchPrefix + id, ct).ConfigureAwait(false)
+                    && await _git.IsAncestorAsync(_config.BranchPrefix + id, baseCommit, ct).ConfigureAwait(false))
+                    || await _git.HasCommitMessageAsync(baseCommit, $"merge task {Regex.Escape(id)}([^0-9A-Za-z]|$)", ct).ConfigureAwait(false));
+            WorkItem? dependency = null;
+            if (!merged && ProjectPaths.IsValidId(id))
+            {
+                try
+                {
+                    dependency = await options.WorkItems.GetAsync(id, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // A task that cannot be read is listed without its text.
+                }
+            }
+
+            found.Add(new PromptLibrary.TriageDependency(id, merged, dependency?.Title, dependency?.Body));
+        }
+
+        return found;
+    }
+
+    private async Task<TriageItemResult> TriageOneAsync(WorkItem item, string worktree, string baseCommit, ProjectContext context, CancellationToken ct)
     {
         Write($"{item.Id}: triage");
-        var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, MergeGate.ProtectedPaths.Concat(ContextPaths.ProtectedPatterns(_config.Context)).ToList(), context);
+        var dependencies = await ReadDependenciesAsync(item, baseCommit, ct).ConfigureAwait(false);
+        var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, MergeGate.ProtectedPaths.Concat(ContextPaths.ProtectedPatterns(_config.Context)).ToList(), context, dependencies);
         var run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt, [], ct).ConfigureAwait(false);
         if (!run.Succeeded)
         {
@@ -365,6 +405,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         await _triageStore.SaveAsync(item, triage, ct).ConfigureAwait(false);
         await options.WorkItems.RecordTriageAsync(item.Id, triage, ct).ConfigureAwait(false);
+        await _triageStore.SaveBaseCommitAsync(item.Id, baseCommit, ct).ConfigureAwait(false);
         return new TriageItemResult(item.Id, item.Title, triage, null);
     }
 
@@ -390,7 +431,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             return await RejectAsync(item, branch, runFolder, ImplementOutcome.Rejected, "The implementer made no changes.").ConfigureAwait(false);
         }
 
-        var review = await ReviewAsync(item, triage, baseCommit, branch, worktree, context, ct).ConfigureAwait(false);
+        var review = await ReviewAsync(item, triage, baseCommit, branch, worktree, context, 1, ct).ConfigureAwait(false);
 
         // Round 2: one more implementer round when the reviewer asked for changes.
         if (review is { Verdict: ReviewVerdict.RequestChanges })
@@ -406,11 +447,16 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 }
 
                 await _git.CommitAllAsync(worktree, CommitMessages.Build(_config.CommitStyle, item, 2), ct).ConfigureAwait(false);
-                review = await ReviewAsync(item, triage, baseCommit, branch, worktree, context, ct).ConfigureAwait(false);
+                review = await ReviewAsync(item, triage, baseCommit, branch, worktree, context, 2, ct).ConfigureAwait(false);
             }
         }
 
+        // The base branch (in a pool, the integration branch) may have moved while the agents worked. Its new head is
+        // merged in now, so the gate checks the very files that will be merged and nothing is left to build after it.
+        baseCommit = await CatchUpAsync(item, triage, branch, baseCommit, worktree, context, ct).ConfigureAwait(false);
+
         // The gate collects its own facts on clean checkouts.
+        ReportStage(id, "gate");
         Write($"{id}: merge gate (build and tests on clean checkouts)");
         var headCommit = await _git.GetCommitAsync(branch, ct).ConfigureAwait(false);
         var evidence = new Evidence(id, triage, selfReview, review);
@@ -439,8 +485,64 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         return new ImplementResult(id, ImplementOutcome.Published, "The gate passed. A draft is waiting for a person.", published.BranchName ?? branch, published.Location, decision);
     }
 
-    private async Task<ReviewResult?> ReviewAsync(WorkItem item, TriageResult triage, string baseCommit, string branch, string worktree, ProjectContext context, CancellationToken ct)
+    /// <summary>
+    /// Merges the current head of the base branch into the task branch when it moved since the task started. When the
+    /// merge conflicts, one implementer run resolves the conflicts in place. Returns the base the gate compares with:
+    /// the new head when the branch now contains it, otherwise the old base (the merge was undone).
+    /// </summary>
+    private async Task<string> CatchUpAsync(WorkItem item, TriageResult triage, string branch, string baseCommit, string worktree, ProjectContext context, CancellationToken ct)
     {
+        var id = item.Id;
+        var current = (await _git.ResolveBaseAsync(_config.BaseBranch, ct).ConfigureAwait(false))?.Branch.Commit;
+        if (current is null || current == baseCommit)
+        {
+            return baseCommit;
+        }
+
+        if (await _git.IsAncestorAsync(current, branch, ct).ConfigureAwait(false))
+        {
+            return current;
+        }
+
+        var message = $"Merge {_config.BaseBranch} into {branch}";
+        Write($"{id}: {_config.BaseBranch} moved since the task started, merging its head before the gate");
+        var (head, conflicts) = await _git.StartMergeAsync(worktree, current, message, ct).ConfigureAwait(false);
+        if (head is not null)
+        {
+            return current;
+        }
+
+        Write($"{id}: the merge conflicts in {(conflicts.Count > 0 ? string.Join(", ", conflicts) : "unknown files")}; the implementer resolves them");
+        var writable = _config.WritablePaths;
+        var resolve = await RunAgentAsync(id, AgentRole.Implementer, worktree,
+            PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, context: context,
+                conflicts: new PromptLibrary.MergeConflicts(_config.BaseBranch, conflicts)), writable, ct).ConfigureAwait(false);
+        if (resolve.Succeeded && conflicts.Count > 0 && !HasConflictMarkers(worktree, conflicts))
+        {
+            await _git.CommitAllAsync(worktree, message, ct).ConfigureAwait(false);
+            if (await _git.IsAncestorAsync(current, branch, ct).ConfigureAwait(false))
+            {
+                return current;
+            }
+        }
+
+        // Not resolved: the branch stays on the old base, and the merge into the base branch shows the conflict later.
+        await _git.AbortMergeAsync(worktree, ct).ConfigureAwait(false);
+        Write($"{id}: the conflicts were not resolved, the merge was undone");
+        return baseCommit;
+    }
+
+    private static bool HasConflictMarkers(string worktree, IReadOnlyList<string> files) =>
+        files.Any(file =>
+        {
+            var path = Path.Combine(worktree, file);
+            return File.Exists(path) && File.ReadLines(path).Any(line =>
+                line.StartsWith("<<<<<<< ", StringComparison.Ordinal) || line.StartsWith(">>>>>>> ", StringComparison.Ordinal) || line == "=======");
+        });
+
+    private async Task<ReviewResult?> ReviewAsync(WorkItem item, TriageResult triage, string baseCommit, string branch, string worktree, ProjectContext context, int round, CancellationToken ct)
+    {
+        ReportStage(item.Id, Pool.PoolStages.Reviewer(round));
         Write($"{item.Id}: reviewer");
         var diff = await _git.GetDiffAsync(baseCommit, branch, ct).ConfigureAwait(false);
         var run = await RunAgentAsync(item.Id, AgentRole.Reviewer, worktree, PromptLibrary.ReviewerPrompt(item, triage, diff, context), [], ct).ConfigureAwait(false);
@@ -523,11 +625,15 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     private ProjectContext? _context;
 
-    /// <summary>The base commit: the local branch, else a remote-tracking branch (with a note in the log).</summary>
+    /// <summary>
+    /// The base commit: the local branch, or origin/&lt;base&gt; when the local branch is behind it and has no commit of
+    /// its own, else a remote-tracking branch (each with a note in the log).
+    /// </summary>
     private async Task<string?> ResolveBaseAsync(CancellationToken ct)
     {
-        var resolved = await _git.ResolveBranchAsync(_config.BaseBranch, ct).ConfigureAwait(false);
-        if (resolved?.RemoteNote is { } note && !_baseNoteWritten)
+        var resolution = await _git.ResolveBaseAsync(_config.BaseBranch, ct).ConfigureAwait(false);
+        var resolved = resolution?.Branch;
+        if (resolved?.RemoteNote is { } note && !resolution!.UsesOrigin && !_baseNoteWritten)
         {
             _baseNoteWritten = true;
             Write("Note: base " + note);
@@ -536,9 +642,13 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         if (resolved is not null)
         {
             Write($"Base: {_config.BaseBranch} ({resolved.Commit[..Math.Min(12, resolved.Commit.Length)]})");
-            if (await _git.GetCommitsBehindOriginAsync(_config.BaseBranch, ct).ConfigureAwait(false) is > 0 and var behind)
+            if (resolution!.UsesOrigin)
             {
-                Write($"Warning: {_config.BaseBranch} is {behind} commits behind origin/{_config.BaseBranch}; this run uses the local {_config.BaseBranch}. Run 'git fetch' and update it to build on the newer code.");
+                Write("Note: " + resolution.Note + ".");
+            }
+            else if (resolution.StaleLocal)
+            {
+                Write($"Warning: {resolution.Note}. Push or merge the local commits so the branch contains origin/{_config.BaseBranch}, to build on the newer code.");
             }
         }
 

@@ -177,6 +177,11 @@ public static class ConfigLoader
             problems.Add($"trust is \"{config.Trust}\". Use one of: {string.Join(", ", TrustLevels.All)}.");
         }
 
+        if (!Config.RepoAssets.All.Contains(config.RepoAssets ?? string.Empty, StringComparer.Ordinal))
+        {
+            problems.Add($"repoAssets is \"{config.RepoAssets}\". Use one of: {string.Join(", ", Config.RepoAssets.All)}.");
+        }
+
         if (!CommitStyles.All.Contains(config.CommitStyle ?? string.Empty, StringComparer.Ordinal))
         {
             problems.Add($"commitStyle is \"{config.CommitStyle}\". Use one of: {string.Join(", ", CommitStyles.All)}.");
@@ -194,6 +199,8 @@ public static class ConfigLoader
         }
 
         ValidatePool(config, problems);
+        ValidateModelSettings("", config.Model, config.Effort, problems);
+        ValidateModelSettings("pool.", config.Pool?.Model, config.Pool?.Effort, problems);
 
         if (config.Gate is null)
         {
@@ -207,6 +214,15 @@ public static class ConfigLoader
             if (!GateScopes.All.Contains(config.Gate.Scope ?? string.Empty, StringComparer.Ordinal))
             {
                 problems.Add($"gate.scope is \"{config.Gate.Scope}\". Use one of: {string.Join(", ", GateScopes.All)}.");
+            }
+
+            if (config.Gate.TestReport is null)
+            {
+                problems.Add("gate.testReport is missing. Remove the key to auto-detect the report format.");
+            }
+            else if (!TestReportKinds.All.Contains(config.Gate.TestReport.Kind ?? string.Empty, StringComparer.Ordinal))
+            {
+                problems.Add($"gate.testReport.kind is \"{config.Gate.TestReport.Kind}\". Use one of: {string.Join(", ", TestReportKinds.All)}.");
             }
         }
 
@@ -280,6 +296,20 @@ public static class ConfigLoader
             || normalized.StartsWith(".*", StringComparison.Ordinal);
     }
 
+    private static void ValidateModelSettings(string prefix, string? model, string? effort, List<string> problems)
+    {
+        var known = Autopilot.Core.Models.KnownModels.Default;
+        if (model is not null && !known.IsKnown(model))
+        {
+            problems.Add($"{prefix}model is \"{model}\". Use one of: {string.Join(", ", known.Ids)}, or remove it.");
+        }
+
+        if (effort is not null && !Autopilot.Core.Models.EffortLevels.IsValid(effort))
+        {
+            problems.Add($"{prefix}effort is \"{effort}\". Use one of: {string.Join(", ", Autopilot.Core.Models.EffortLevels.All)}, or remove it.");
+        }
+    }
+
     private static void ValidatePool(AutopilotConfig config, List<string> problems)
     {
         if (config.Pool is not { } pool)
@@ -293,6 +323,25 @@ public static class ConfigLoader
             problems.Add($"pool.concurrency is {pool.Concurrency}. Use a number from 1 to {PoolConfig.MaxConcurrency}.");
         }
 
+        if (!PoolOverlapModes.All.Contains(pool.Overlap ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+        {
+            problems.Add($"pool.overlap is \"{pool.Overlap}\". Use one of: {string.Join(", ", PoolOverlapModes.All)}.");
+        }
+
+        if (pool.SerialPaths is null)
+        {
+            problems.Add("pool.serialPaths is missing. Remove it to use the defaults.");
+        }
+
+        if (pool.Triage is null)
+        {
+            problems.Add("pool.triage is missing. Remove it to use the defaults.");
+        }
+        else if (pool.Triage.Concurrency < 1)
+        {
+            problems.Add($"pool.triage.concurrency is {pool.Triage.Concurrency}. Use a number of 1 or more.");
+        }
+
         if (pool.Master is null)
         {
             problems.Add("pool.master is missing. Remove it to use the defaults.");
@@ -300,6 +349,14 @@ public static class ConfigLoader
         else if (pool.Master.MaxDecisionsPerRun < 0)
         {
             problems.Add("pool.master.maxDecisionsPerRun cannot be negative.");
+        }
+
+        foreach (var category in pool.Master?.StayHuman ?? [])
+        {
+            if (!PoolCategories.All.Contains(category, StringComparer.Ordinal))
+            {
+                problems.Add($"pool.master.stayHuman entry \"{category}\" is unknown. Use any of: {string.Join(", ", PoolCategories.All)}.");
+            }
         }
 
         if (pool.OnFailure is null)
@@ -358,6 +415,11 @@ public static class ConfigLoader
         {
             problems.Add("pool.integration is missing. Remove it to use the defaults.");
             return;
+        }
+
+        if (!IntegrationVerifyModes.All.Contains(integration.Verify ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+        {
+            problems.Add($"pool.integration.verify is \"{integration.Verify}\". Use one of: {string.Join(", ", IntegrationVerifyModes.All)}.");
         }
 
         if (!string.Equals(integration.FinalPr, "draft", StringComparison.Ordinal))

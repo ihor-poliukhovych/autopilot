@@ -71,6 +71,10 @@ public sealed class GitClient
     public async Task<string> GetCommitAsync(string revision, CancellationToken ct = default) =>
         (await RunCheckedAsync(RepositoryPath, ["rev-parse", "--verify", "--quiet", revision + "^{commit}"], ct).ConfigureAwait(false)).Trim();
 
+    /// <summary>Hash of the tree (the files) of a revision. Two commits with the same files have the same tree.</summary>
+    public async Task<string> GetTreeAsync(string revision, CancellationToken ct = default) =>
+        (await RunCheckedAsync(RepositoryPath, ["rev-parse", "--verify", "--quiet", revision + "^{tree}"], ct).ConfigureAwait(false)).Trim();
+
     public async Task<string?> TryGetCommitAsync(string revision, CancellationToken ct = default)
     {
         var result = await RunGitAsync(RepositoryPath, ["rev-parse", "--verify", "--quiet", revision + "^{commit}"], ct).ConfigureAwait(false);
@@ -134,6 +138,44 @@ public sealed class GitClient
         var symbolic = await RunGitAsync(RepositoryPath, ["rev-parse", "--verify", "--quiet", "--symbolic-full-name", name], ct).ConfigureAwait(false);
         var fullName = symbolic.Succeeded ? symbolic.StandardOutput.Trim() : string.Empty;
         return new ResolvedBranch(name, fullName.Length > 0 ? fullName : name, other);
+    }
+
+    /// <summary>
+    /// The base branch that work starts from, as fresh as the refs already fetched allow (nothing is fetched):
+    /// <c>origin/&lt;branch&gt;</c> when the local branch is behind it and has no commit of its own, else what
+    /// <see cref="ResolveBranchAsync"/> finds. A local branch with commits of its own is kept, and the result says it is behind.
+    /// </summary>
+    public async Task<BaseResolution?> ResolveBaseAsync(string branch, CancellationToken ct = default)
+    {
+        var resolved = await ResolveBranchAsync(branch, ct).ConfigureAwait(false);
+        if (resolved is null || resolved.RemoteOnly || !resolved.Ref.StartsWith(HeadsPrefix, StringComparison.Ordinal))
+        {
+            return resolved is null ? null : new BaseResolution(resolved, 0, 0);
+        }
+
+        var originRef = $"{RemotesPrefix}origin/{resolved.Name}";
+        var origin = await TryGetCommitAsync(originRef, ct).ConfigureAwait(false);
+        if (origin is null || origin == resolved.Commit)
+        {
+            return new BaseResolution(resolved, 0, 0);
+        }
+
+        var behind = await CountAsync($"{resolved.Commit}..{origin}", ct).ConfigureAwait(false);
+        if (behind == 0)
+        {
+            return new BaseResolution(resolved, 0, 0);
+        }
+
+        var ahead = await CountAsync($"{origin}..{resolved.Commit}", ct).ConfigureAwait(false);
+        return ahead == 0
+            ? new BaseResolution(new ResolvedBranch(resolved.Name, originRef, origin), behind, 0, resolved.Commit)
+            : new BaseResolution(resolved, behind, ahead);
+    }
+
+    private async Task<int> CountAsync(string range, CancellationToken ct)
+    {
+        var result = await RunGitAsync(RepositoryPath, ["rev-list", "--count", range], ct).ConfigureAwait(false);
+        return result.Succeeded && int.TryParse(result.StandardOutput.Trim(), out var count) ? count : 0;
     }
 
     /// <summary>
@@ -239,6 +281,13 @@ public sealed class GitClient
     public async Task<bool> IsAncestorAsync(string revision, string descendant, CancellationToken ct = default) =>
         (await RunGitAsync(RepositoryPath, ["merge-base", "--is-ancestor", revision, descendant], ct).ConfigureAwait(false)).Succeeded;
 
+    /// <summary>True when a commit reachable from <paramref name="revision"/> has a message line that matches <paramref name="pattern"/> (a case-insensitive regular expression).</summary>
+    public async Task<bool> HasCommitMessageAsync(string revision, string pattern, CancellationToken ct = default)
+    {
+        var result = await RunGitAsync(RepositoryPath, ["log", "-n", "1", "--format=%H", "-i", "-E", "--grep=" + pattern, revision], ct).ConfigureAwait(false);
+        return result.Succeeded && result.StandardOutput.Trim().Length > 0;
+    }
+
     /// <summary>The folders of the worktrees that have <paramref name="branch"/> checked out (normally none or one).</summary>
     public async Task<IReadOnlyList<string>> WorktreesOfBranchAsync(string branch, CancellationToken ct = default)
     {
@@ -279,18 +328,49 @@ public sealed class GitClient
     /// Merges <paramref name="branch"/> into the branch checked out in <paramref name="worktreePath"/> with a merge commit.
     /// Returns the new head, or null (after aborting) when the merge conflicts.
     /// </summary>
-    public async Task<string?> MergeNoFastForwardAsync(string worktreePath, string branch, string message, CancellationToken ct = default)
+    public async Task<string?> MergeNoFastForwardAsync(string worktreePath, string branch, string message, CancellationToken ct = default) =>
+        (await MergeNoFastForwardWithConflictsAsync(worktreePath, branch, message, ct).ConfigureAwait(false)).Head;
+
+    /// <summary>Like <see cref="MergeNoFastForwardAsync"/>, and when the merge conflicts also names the files that conflict (read before the merge is aborted).</summary>
+    public async Task<(string? Head, IReadOnlyList<string> Conflicts)> MergeNoFastForwardWithConflictsAsync(string worktreePath, string branch, string message, CancellationToken ct = default)
+    {
+        var (head, conflicts) = await StartMergeAsync(worktreePath, branch, message, ct).ConfigureAwait(false);
+        if (head is null)
+        {
+            await AbortMergeAsync(worktreePath, ct).ConfigureAwait(false);
+        }
+
+        return (head, conflicts);
+    }
+
+    /// <summary>
+    /// Like <see cref="MergeNoFastForwardWithConflictsAsync"/>, but a conflicting merge stays in progress with the
+    /// conflict markers in the files, so they can be resolved in place. Finish it with <see cref="CommitAllAsync"/>
+    /// or undo it with <see cref="AbortMergeAsync"/>.
+    /// </summary>
+    public async Task<(string? Head, IReadOnlyList<string> Conflicts)> StartMergeAsync(string worktreePath, string branch, string message, CancellationToken ct = default)
     {
         var result = await RunGitAsync(worktreePath,
             ["-c", "user.name=" + Identity.Name, "-c", "user.email=" + Identity.Email, "-c", "commit.gpgsign=false", "merge", "--no-ff", "--no-edit", "-m", message, branch], ct).ConfigureAwait(false);
         if (!result.Succeeded)
         {
-            await RunGitAsync(worktreePath, ["merge", "--abort"], ct).ConfigureAwait(false);
-            return null;
+            return (null, await UnmergedFilesAsync(worktreePath, ct).ConfigureAwait(false));
         }
 
-        return (await RunCheckedAsync(worktreePath, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
+        return ((await RunCheckedAsync(worktreePath, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim(), []);
     }
+
+    /// <summary>The files a merge in progress still has conflicts in.</summary>
+    public async Task<IReadOnlyList<string>> UnmergedFilesAsync(string worktreePath, CancellationToken ct = default)
+    {
+        var unmerged = await RunGitAsync(worktreePath, ["diff", "--name-only", "--diff-filter=U"], ct).ConfigureAwait(false);
+        return unmerged.Succeeded
+            ? unmerged.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            : [];
+    }
+
+    public async Task AbortMergeAsync(string worktreePath, CancellationToken ct = default) =>
+        await RunGitAsync(worktreePath, ["merge", "--abort"], ct).ConfigureAwait(false);
 
     /// <summary>Moves the checked-out branch of a worktree back to a commit, dropping what came after.</summary>
     public Task ResetHardAsync(string worktreePath, string commit, CancellationToken ct = default) =>
@@ -541,6 +621,28 @@ public sealed record ResolvedBranch(string Name, string Ref, string Commit)
     public string? RemoteNote => RemoteOnly
         ? $"branch \"{Name}\" exists only as {ShortRef}; using {ShortRef} ({Commit[..Math.Min(12, Commit.Length)]}). To track it locally: git branch {Name} {ShortRef}"
         : null;
+}
+
+/// <summary>
+/// The base commit work starts from (<see cref="GitClient.ResolveBaseAsync"/>). <see cref="Behind"/> is how many commits
+/// origin has that the local branch lacks; <see cref="LocalCommit"/> is set when origin was used instead of the stale local branch.
+/// </summary>
+public sealed record BaseResolution(ResolvedBranch Branch, int Behind, int Ahead, string? LocalCommit = null)
+{
+    /// <summary>True when the local branch was behind and had no commit of its own, so origin/&lt;branch&gt; is used.</summary>
+    public bool UsesOrigin => LocalCommit is not null;
+
+    /// <summary>True when the local branch is used although origin has newer commits, because it has commits of its own.</summary>
+    public bool StaleLocal => Behind > 0 && LocalCommit is null;
+
+    /// <summary>What a person should know about the choice, or null when the local branch is up to date.</summary>
+    public string? Note => UsesOrigin
+        ? $"the local {Branch.Name} is {Behind} commits behind origin/{Branch.Name} and has no commit of its own, so origin/{Branch.Name} ({Short(Branch.Commit)}) is used"
+        : StaleLocal
+            ? $"the local {Branch.Name} ({Short(Branch.Commit)}) is {Behind} commits behind origin/{Branch.Name} and has {Ahead} commit(s) of its own, so the local branch is used"
+            : null;
+
+    private static string Short(string commit) => commit[..Math.Min(12, commit.Length)];
 }
 
 /// <summary>A git command failed. The message includes git's own error text.</summary>

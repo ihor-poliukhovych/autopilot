@@ -76,8 +76,33 @@ public sealed class GateReportTests
 
         var table = GateReport.Create(input, new GateDecision(GateOutcome.Rejected, []), new AutopilotConfig()).FactsTable();
 
-        Assert.Contains("| Test count (base -> branch) | could not be counted |", table);
+        Assert.Contains("| Test count (base -> branch) | test count unknown (could not be counted) |", table);
         Assert.Contains("| Tests on a clean checkout | failed |", table);
+    }
+
+    [Fact]
+    public void Warnings_reach_gate_json_and_the_facts_table()
+    {
+        var input = Input() with { Tests = new TestFacts(true, true, 0, 0, 0, "log", TestCountsKnown: false) };
+        var decision = new GateDecision(GateOutcome.Passed, []) { Warnings = [new GateFinding("tests.count", "test count unknown")] };
+
+        var report = GateReport.Create(input, decision, new AutopilotConfig());
+        using var json = JsonDocument.Parse(report.ToJson());
+
+        Assert.Equal("tests.count", json.RootElement.GetProperty("warnings")[0].GetProperty("ruleId").GetString());
+        Assert.Contains("test count unknown", report.FactsTable());
+    }
+
+    [Fact]
+    public async Task Cli_prints_gate_warnings_for_a_passed_item()
+    {
+        var decision = new GateDecision(GateOutcome.Passed, []) { Warnings = [new GateFinding("tests.count", "test count unknown")] };
+        var writer = new StringWriter();
+
+        await Autopilot.Cli.Commands.PipelineCommands.PrintImplementAsync(
+            writer, new Autopilot.Core.Pipeline.ImplementResult("001", Autopilot.Core.Pipeline.ImplementOutcome.Published, "ok", Decision: decision));
+
+        Assert.Contains("warning [tests.count] test count unknown", writer.ToString());
     }
 
     [Fact]

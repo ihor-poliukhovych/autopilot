@@ -24,7 +24,7 @@ public sealed class PipelinePoolTasks(
     PoolStateStore? state = null,
     TimeProvider? clock = null) : IPoolTasks
 {
-    private readonly SemaphoreSlim _triageGate = new(1, 1);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _triageGates = new(StringComparer.Ordinal);
 
     public async Task<PoolTaskInfo?> DescribeAsync(string workItemId, CancellationToken ct)
     {
@@ -78,6 +78,16 @@ public sealed class PipelinePoolTasks(
             return new PoolTriage(PoolTriageState.Missing, "The text of the task changed since it was triaged.");
         }
 
+        // A needs-human answer often says "this code does not exist yet". When the integration branch has moved
+        // since that triage, the code may be there now, so the answer is not current: triage again.
+        if (record.Result.Label == TriageLabel.NeedsHuman && git is not null
+            && await triage.LoadBaseCommitAsync(workItemId, ct).ConfigureAwait(false) is { Length: > 0 } triagedAt
+            && await git.ResolveBranchAsync(integration?.CurrentBranch() ?? config.BaseBranch, ct).ConfigureAwait(false) is { } head
+            && !string.Equals(head.Commit, triagedAt, StringComparison.OrdinalIgnoreCase))
+        {
+            return new PoolTriage(PoolTriageState.Missing, "The integration branch moved since the task was triaged.");
+        }
+
         return new PoolTriage(record.Result.Label == TriageLabel.AgentReady ? PoolTriageState.AgentReady : PoolTriageState.NeedsHuman, record.Result.Reason);
     }
 
@@ -102,10 +112,22 @@ public sealed class PipelinePoolTasks(
 
     public async Task<PoolTriage> RetriageAsync(string workItemId, CancellationToken ct)
     {
-        // The pipeline triages in one shared worktree; two triages at once would remove each other's.
-        await _triageGate.WaitAsync(ct).ConfigureAwait(false);
+        // Triages of different tasks may run at the same time; two triages of one task never do (a per-task gate).
+        var gate = _triageGates.GetOrAdd(workItemId, _ => new SemaphoreSlim(1, 1));
+        var waited = !gate.Wait(0);
+        if (waited)
+        {
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+        }
+
         try
         {
+            // Another triage of this task finished while we waited: use its stored result instead of triaging again.
+            if (waited && await TriageStateAsync(workItemId, ct).ConfigureAwait(false) is { State: not PoolTriageState.Missing } stored)
+            {
+                return stored;
+            }
+
             var results = await pipeline.TriageAsync(workItemId, ct).ConfigureAwait(false);
             if (results.Count == 0 || results[0].Triage is null)
             {
@@ -114,7 +136,7 @@ public sealed class PipelinePoolTasks(
         }
         finally
         {
-            _triageGate.Release();
+            gate.Release();
         }
 
         // Read the stored result back: that is what implement will see.
@@ -151,7 +173,7 @@ public sealed class PipelinePoolTasks(
         return Task.FromResult("#" + bug.Id);
     }
 
-    public async Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct)
+    public async Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null)
     {
         if (integration is null || !integration.Enabled || result.BranchName is null)
         {
@@ -161,6 +183,6 @@ public sealed class PipelinePoolTasks(
         // The pipeline keeps its runs under the same data folder as the triage store: <data>/out/triage.
         var dataFolder = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(triage.Folder)));
         return await integration.MergeAsync(result.WorkItemId, result.BranchName, ct,
-            Path.Combine(ProjectPaths.RunFolder(git.RepositoryPath, result.WorkItemId, dataFolder), "post-merge-check.log")).ConfigureAwait(false);
+            Path.Combine(ProjectPaths.RunFolder(git.RepositoryPath, result.WorkItemId, dataFolder), "post-merge-check.log"), merging).ConfigureAwait(false);
     }
 }

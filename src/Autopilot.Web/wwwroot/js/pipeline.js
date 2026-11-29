@@ -77,13 +77,121 @@ const labelsOf = (item, c) => item.labels || c.labels || [];
 
 /** Filters only, no grouping: an item stays in the list when it matches every chosen value. */
 export function matches(item, c, f) {
-  return (!f.state || item.state === f.state)
+  return (!f.running || (f.active instanceof Set && f.active.has(String(item.id))))
+    && (!f.state || item.state === f.state)
     && (!f.assignee || item.assignedTo === f.assignee)
     && (!f.release || c.release === f.release)
     && (!f.label || labelsOf(item, c).includes(f.label));
 }
 
-function filtersBar(tasks, filters, repaint) {
+const runningKey = key => `autopilot.pipeline.running.${key}`;
+const store = () => { try { return globalThis.localStorage || null; } catch { return null; } };
+
+/** The saved 'Running now' choice for a project: true only for the saved value '1'; anything else, or no storage, is off. */
+export function readRunning(key, storage = store()) {
+  try { return !!storage && storage.getItem(runningKey(key)) === '1'; } catch { return false; }
+}
+
+export function saveRunning(key, on, storage = store()) {
+  try { if (storage) storage.setItem(runningKey(key), on ? '1' : '0'); } catch { /* storage unavailable: the filter just is not remembered */ }
+}
+
+/** Initial filter state: the URL hint 'running' turns it on, otherwise the saved choice (default off). */
+export function initialRunning(rest, key, storage = store()) {
+  return (Array.isArray(rest) && rest[0] === 'running') || readRunning(key, storage);
+}
+
+/** The 'Running now' toggle; its state shows in aria-pressed and the on class. */
+export function runningToggle(key, filters, repaint) {
+  const btn = h('button', { type: 'button', class: 'pf-running', 'data-filter': 'running' }, 'Running only');
+  const sync = () => { btn.setAttribute('aria-pressed', String(!!filters.running)); btn.classList.toggle('on', !!filters.running); };
+  btn.addEventListener('click', () => { filters.running = !filters.running; saveRunning(key, filters.running); sync(); repaint(); });
+  sync();
+  return btn;
+}
+
+// ---- sorting ----
+export const SORTS = [['activity', 'Activity'], ['newest', 'Newest'], ['number', 'Task number']];
+const sortKey = key => `autopilot.pipeline.sort.${key}`;
+
+/** The saved sort mode for a project; a missing, corrupt or unknown value gives 'activity'. */
+export function readSort(key, storage = store()) {
+  try {
+    const v = storage && storage.getItem(sortKey(key));
+    return SORTS.some(([id]) => id === v) ? v : 'activity';
+  } catch { return 'activity'; }
+}
+
+export function saveSort(key, mode, storage = store()) {
+  try { if (storage) storage.setItem(sortKey(key), mode); } catch { /* storage unavailable: the sort is just not remembered */ }
+}
+
+const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const time = v => { const t = v ? new Date(v).getTime() : 0; return Number.isFinite(t) ? t : 0; };
+const jobTime = job => time(job.startedAt || job.createdAt);
+const finishedAt = item => time(item.lastRun && (item.lastRun.finishedAt || item.lastRun.startedAt));
+
+/** 0 running, 1 waiting for a person, 2 queued, 3 not started, 4 finished, 5 failed or parked. */
+export function activityRank(item, card, job) {
+  if (job) return 0;
+  const r = item.lastRun;
+  if (card && card.actionDue) return 1;
+  if (r && r.humanDecision !== 'merged' && /fail|error|cancel/i.test(String(r.outcome || ''))) return 5;
+  if (/park/i.test(String(item.state || ''))) return 5;
+  const stage = stageOf(item, null);
+  if (stage === 'person') return 1;
+  if (stage === 'pool' || item.inPool) return 2;
+  if (stage === 'done') return 4;
+  return 3;
+}
+
+/**
+ * Pure sort. items: work items; jobs: Map of task id (string) to its active job; cards: the tasks.cards object.
+ * Modes: 'activity' (default), 'newest' (highest id first), 'number' (lowest id first). Returns a new array.
+ */
+export function sortItems(items, mode, jobs = new Map(), cards = {}) {
+  const job = i => (jobs instanceof Map ? jobs.get(String(i.id)) : null) || null;
+  const card = i => (cards && cards[i.id]) || EMPTY_CARD;
+  const byId = (a, b) => num(b.id) - num(a.id);
+  const list = [...items];
+  if (mode === 'number') return list.sort((a, b) => num(a.id) - num(b.id));
+  if (mode === 'newest') return list.sort(byId);
+  const rank = new Map(list.map(i => [i, activityRank(i, card(i), job(i))]));
+  return list.sort((a, b) => {
+    const d = rank.get(a) - rank.get(b);
+    if (d) return d;
+    if (rank.get(a) === 0) return jobTime(job(b)) - jobTime(job(a)) || byId(a, b);
+    if (rank.get(a) >= 4) return finishedAt(b) - finishedAt(a) || byId(a, b);
+    return byId(a, b);
+  });
+}
+
+/** Keeps the current row order across a refresh: known ids keep their place, vanished ids drop, new ids go last (in sorted order). */
+export function stableOrder(previous, sortedIds) {
+  const present = new Set(sortedIds);
+  const kept = (previous || []).filter(id => present.has(id));
+  const known = new Set(kept);
+  return [...kept, ...sortedIds.filter(id => !known.has(id))];
+}
+
+/** The line on a running row: the current step and how long the job has been in it. */
+export function runningLine(job, now = Date.now()) {
+  const since = job.stepStartedAt || job.startedAt || job.createdAt;
+  return `${job.step || job.status} · ${duration(now - new Date(since))}`;
+}
+
+/** The sort select and the Sort button. Changing the select saves the choice and re-sorts; Sort re-sorts now. */
+export function sortControl(key, sort, resort) {
+  const select = h('select', { 'data-sort': 'mode', 'aria-label': 'Sort by', onchange: ev => { sort.mode = readableMode(ev.target.value); saveSort(key, sort.mode); resort(); } },
+    SORTS.map(([id, label]) => h('option', { value: id }, label)));
+  select.value = sort.mode;
+  return h('div', { class: 'pipeline-sort', role: 'group', 'aria-label': 'Sort' },
+    h('span', { class: 'muted small' }, 'Sort by'), select,
+    h('button', { type: 'button', class: 'pipeline-sort-btn', 'data-action': 'sort', onclick: () => resort() }, 'Sort'));
+}
+const readableMode = v => (SORTS.some(([id]) => id === v) ? v : 'activity');
+
+function filtersBar(key, tasks, filters, repaint) {
   const uniq = values => [...new Set(values.filter(Boolean))].sort();
   const cards = tasks.items.map(i => [i, cardOf(tasks, i)]);
   const select = (name, label, values) => {
@@ -93,6 +201,7 @@ function filtersBar(tasks, filters, repaint) {
     return h('label', { class: 'pf' }, h('span', { class: 'muted small' }, label), el);
   };
   return h('div', { class: 'pipeline-filters', role: 'group', 'aria-label': 'Filters' },
+    runningToggle(key, filters, repaint),
     select('state', 'State', uniq(tasks.items.map(i => i.state))),
     select('assignee', 'Assignee', uniq(tasks.items.map(i => i.assignedTo))),
     select('release', 'Release', uniq(cards.map(([, c]) => c.release))),
@@ -100,16 +209,18 @@ function filtersBar(tasks, filters, repaint) {
 }
 
 /** One card: id, outside-autopilot badge and age, the wrapped title, then the dot strip and a button only when a person is due. */
-function pipelineCard(key, item, c, isSelected, onSelect) {
+function pipelineCard(key, item, c, isSelected, onSelect, job) {
   const r = item.lastRun;
   const when = (r && r.finishedAt) || (item.triage && item.triage.triagedAt);
   const target = r && c.actionDue ? link(key, `runs/${r.id}`) : (item.url || link(key, `tasks/${encodeURIComponent(item.id)}`));
-  return h('div', { class: 'card pcard' + (isSelected ? ' selected' : ''), 'data-id': item.id, 'aria-current': isSelected ? 'true' : null, onclick: onSelect },
+  return h('div', { class: 'card pcard' + (isSelected ? ' selected' : '') + (job ? ' is-running' : ''), 'data-id': item.id, 'aria-current': isSelected ? 'true' : null, onclick: onSelect },
     h('div', { class: 'pcard-head' },
       h('span', { class: 'pcard-id' }, `#${item.id}`),
       c.outsideAutopilot ? h('span', { class: 'badge-dashed' }, 'outside autopilot') : null,
       h('span', { class: 'pcard-age muted small' }, when ? ago(when) : '')),
-    h('div', { class: 'pcard-title' }, item.title),
+    h('div', { class: 'pcard-title', title: item.title }, item.title),
+    hasDiff(item, c) ? h('a', { class: 'pcard-diff small', 'data-action': 'card-diff', href: taskHash(key, item.id, 'diff'), onclick: ev => ev.stopPropagation() }, 'System diff') : null,
+    job ? h('div', { class: 'pcard-running small', 'data-row': 'running-step' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), ' ', runningLine(job)) : null,
     h('div', { class: 'pcard-strip' },
       h('ol', { class: 'dots', 'aria-label': 'Pipeline steps' }, c.dots.map(d =>
         h('li', { class: `dot ${d.state}`, title: `${d.step}: ${d.state}` }, h('span', { class: 'sr-only' }, `${d.step}: ${d.state}`)))),
@@ -143,23 +254,146 @@ export function logBlock(log) {
   }));
 }
 
+/** One background job: id, step or status, start time and latest output. Only an active job gets a Stop button. */
+export function jobSection(key, entry, reload) {
+  const job = entry && entry.job;
+  if (!job) return null;
+  return h('section', { class: 'pdetail-job', 'data-part': 'job', 'aria-label': 'Background job' },
+    h('div', { class: 'row between' },
+      h('h3', {}, 'Background job ', h('span', { class: 'mono small', 'data-row': 'job-id' }, String(job.id))),
+      job.isActive ? h('button', { type: 'button', class: 'danger', 'data-action': 'stop-job', onclick: ev => stop(ev.currentTarget, key, job, reload) }, 'Stop') : null),
+    h('p', {}, job.isActive ? h('span', { class: 'spinner', 'aria-hidden': 'true' }) : null, job.isActive ? ' Current step: ' : ' Status: ',
+      h('b', { 'data-row': 'job-step' }, (job.isActive && job.step) || job.status), ' ',
+      h('span', { class: 'muted small', 'data-row': 'job-started' }, `started ${ago(job.startedAt || job.createdAt)}`)),
+    entry.logTail ? h('pre', { class: 'logtail', 'data-row': 'job-log' }, entry.logTail) : h('p', { class: 'muted small' }, 'No output yet.'));
+}
+
+/** The entries of the /runs response that belong to the selected task (matched by workItemId). */
+export function jobsForTask(jobs, id) {
+  return (jobs || []).filter(e => e && e.job && String(e.job.workItemId) === String(id));
+}
+
+/** Every job of the selected task, one section each. Null when the task has no jobs. */
+export function jobsSection(key, entries, reload) {
+  return entries.length ? h('div', { class: 'pdetail-jobs', 'data-part': 'jobs' }, entries.map(e => jobSection(key, e, reload))) : null;
+}
+
+/** The task id a Pipeline address selects (#/p/<key>/pipeline/<id>), or null for the running hint, a job address or none. */
+export const taskFromRest = rest => (Array.isArray(rest) && rest[0] && rest[0] !== 'running' && rest[0] !== 'job' ? String(rest[0]) : null);
+
+/** Records the person's decision on a run (the call the Runs page makes), toasts, then reloads the panel. */
+export async function decide(key, run, decision, reload) {
+  try { await post(`${base(key)}/runs/${run.id}/decision`, { decision }); toast('Recorded.'); await reload(); }
+  catch (e) { toast(e.message, true); }
+}
+
+/** The run log link and the decision action for the task's last run. Null when the task has no run. */
+export function runSection(key, item, reload) {
+  const r = item.lastRun;
+  if (!r) return null;
+  const decided = r.humanDecision;
+  return h('section', { class: 'pdetail-run', 'data-part': 'run', 'aria-label': 'Last run' },
+    h('p', {}, h('a', { href: link(key, `runs/${r.id}`), 'data-action': 'run-log' }, 'Open the run log')),
+    h('div', { 'data-part': 'decision' },
+      decided ? h('p', { 'data-row': 'decision' }, decided === 'merged' ? 'Decision: merged by a person' : 'Decision: rejected by a person') : null,
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: decided ? '' : 'primary', 'data-action': 'decide-merged', onclick: () => decide(key, r, 'merged', reload) }, 'I merged it'),
+        h('button', { type: 'button', 'data-action': 'decide-rejected', onclick: () => decide(key, r, 'rejected', reload) }, 'I rejected it'))));
+}
+
+// ---- system diff tab ----
+/** True when a generated diff page exists for the task's last run (the server says so on the card). */
+export const hasDiff = (item, c) => !!(c && c.hasSystemDiff && item && item.lastRun);
+
+/** The tab a Pipeline address asks for (#/p/<key>/pipeline/<id>/diff): 'diff', or null when it asks for nothing. */
+export const tabFromRest = rest => (Array.isArray(rest) && rest[1] === 'diff' ? 'diff' : null);
+
+/** The task waits for a person at the Merge step. */
+export const waitsAtMerge = c => !!(c && (c.dots || []).some(d => d.step === 'Merge' && d.state === 'current'));
+
+/** The tab that shows: no page means Progress; an explicit choice wins; otherwise System diff while waiting at Merge. */
+export function resolveTab(item, c, requested) {
+  if (!hasDiff(item, c)) return 'progress';
+  if (requested === 'diff' || requested === 'progress') return requested;
+  return waitsAtMerge(c) ? 'diff' : 'progress';
+}
+
+/** The address of a task in the panel, with the tab kept in it: #/p/<key>/pipeline/<id>[/diff]. */
+export const taskHash = (key, id, tab) => link(key, `pipeline/${encodeURIComponent(id)}${tab === 'diff' ? '/diff' : ''}`);
+
+/** The diff page of a run, served by the system-diff endpoint. */
+export const diffUrl = (key, runId) => `/api${base(key)}/runs/${encodeURIComponent(runId)}/system-diff`;
+
+/** Changes the address bar to the given hash without a route change (so nothing is redrawn). */
+export function replaceHash(hash) {
+  try { if (globalThis.history && globalThis.location && globalThis.location.hash !== hash) globalThis.history.replaceState(null, '', hash); } catch { /* the address just is not updated */ }
+}
+
+export const THEME_MESSAGE = 'autopilot-diff-theme';
+export const HEIGHT_MESSAGE = 'autopilot-diff-height';
+export const themeMessage = theme => ({ type: THEME_MESSAGE, theme: theme === 'dark' || theme === 'light' ? theme : null });
+
+/** The pixel height a page reported, or null when the message is something else. */
+export function heightOf(data) {
+  if (!data || data.type !== HEIGHT_MESSAGE || !Number.isFinite(data.height) || data.height < 0) return null;
+  return Math.min(Math.ceil(data.height), 200000);
+}
+
+const currentTheme = () => (globalThis.document && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.theme) || null;
+const frames = new Set();
+let wired = false;
+
+function postTheme(frame) {
+  const w = frame.contentWindow;
+  if (w) w.postMessage(themeMessage(currentTheme()), '*'); // the sandboxed page has an opaque origin, so '*' is the only target
+}
+
+function wireFrames() {
+  if (wired || typeof globalThis.addEventListener !== 'function') return;
+  wired = true;
+  globalThis.addEventListener('message', ev => {
+    const px = heightOf(ev.data);
+    if (px === null) return;
+    for (const f of frames) { if (f.contentWindow && f.contentWindow === ev.source) f.style.height = `${px}px`; }
+  });
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(() => { for (const f of [...frames]) { if (f.isConnected === false) frames.delete(f); else postTheme(f); } })
+      .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  }
+}
+
+/** The sandboxed frame: scripts only, no same-origin access. Theme goes in on load and on every switch; height comes back. */
+export function diffFrame(src) {
+  const frame = h('iframe', { class: 'diff-frame', 'data-part': 'diff-frame', src, sandbox: 'allow-scripts', title: 'System diff', onload: () => postTheme(frame) });
+  frames.add(frame);
+  wireFrames();
+  return frame;
+}
+
+export function diffTab(key, run) {
+  const src = diffUrl(key, run.id);
+  return h('div', { class: 'pdetail-diff', 'data-part': 'diff' },
+    h('p', { class: 'small' }, h('a', { href: src, target: '_blank', rel: 'noopener', 'data-action': 'diff-new-tab' }, 'Open in a new tab')),
+    diffFrame(src));
+}
+
 /** The meta line, Result and Note come from the server (PipelineSteps.DetailOf), which leaves out fields with no data. */
-function detailPanel(key, item, c, tabState, repaint) {
+export function detailPanel(key, item, c, tabState, repaint, jobs, reload) {
   const d = c.detail || { meta: [], result: '–', note: '–' };
   const meta = d.meta.map(p => p.href ? h('a', { href: p.href, target: '_blank', rel: 'noopener' }, p.text) : p.text);
   const joined = meta.flatMap((m, i) => i ? [' · ', m] : [m]);
   const { result, note } = d;
-  const tab = (id, label) => h('button', { type: 'button', role: 'tab', class: tabState.tab === id ? 'active' : '', 'aria-selected': String(tabState.tab === id), 'data-tab': id,
-    onclick: () => { tabState.tab = id; repaint(); } }, label);
+  const active = resolveTab(item, c, tabState.tab);
+  const tab = (id, label) => h('button', { type: 'button', role: 'tab', class: active === id ? 'active' : '', 'aria-selected': String(active === id), 'data-tab': id,
+    onclick: () => { tabState.tab = id; replaceHash(taskHash(key, item.id, id)); repaint(); } }, label);
   const stages = c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, state: d.state, subSteps: [] }));
   return h('section', { class: 'card pdetail', 'aria-label': `Task ${item.id}` },
-    h('div', { class: 'pdetail-id' }, `#${item.id}`),
-    h('h2', { class: 'pdetail-title' }, item.title),
+    h('div', { class: 'pdetail-head' }, h('span', { class: 'pdetail-id' }, `#${item.id}`), h('h2', { class: 'pdetail-title', title: item.title }, item.title)),
     joined.length ? h('div', { class: 'pdetail-meta mono small muted' }, joined) : null,
-    h('div', { class: 'tabs', role: 'tablist' }, tab('progress', 'Progress'), tab('diff', 'System diff')),
-    tabState.tab === 'diff'
-      ? h('p', { class: 'muted', 'data-part': 'diff-placeholder' }, 'System diff comes later.')
-      : h('div', {}, stepper(stages),
+    hasDiff(item, c) ? h('div', { class: 'tabs', role: 'tablist' }, tab('progress', 'Progress'), tab('diff', 'System diff')) : null,
+    active === 'diff'
+      ? diffTab(key, item.lastRun)
+      : h('div', {}, jobsSection(key, jobsForTask(jobs, item.id), reload), runSection(key, item, reload), stepper(stages),
         h('dl', { class: 'pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
         logBlock(d.log)));
 }
@@ -169,52 +403,87 @@ export async function render({ view, key, rest, go }) {
   const holder = h('div', {}, loading());
   view.append(holder);
   let timer = null;
-  const filters = { state: '', assignee: '', release: '', label: '' };
-  let selected = null;
-  const tabState = { tab: 'progress' };
+  // #/p/<key>/pipeline/running turns the filter on; with no hint the saved choice (default off) applies.
+  const filters = { state: '', assignee: '', release: '', label: '', running: initialRunning(rest, key), active: new Set() };
+  let selected = taskFromRest(rest);
+  const tabState = { tab: tabFromRest(rest) }; // null means "the default for the task"
+  let ui = null; // the page elements that survive a refresh, so an open diff frame is never recreated
+  let shown = null; // what the detail panel shows now: task id and tab
+  let jobs = [];
+  const sort = { mode: readSort(key) };
+  let order = null; // row order; null means "sort on the next load" (page load or the Sort button)
 
   async function load() {
     const [tasks, runs] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`)]);
-    clear(holder);
-    holder.append(h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Pipeline'),
+    jobs = runs.jobs;
+    filters.active = new Set(runs.jobs.filter(j => j.job.isActive).map(j => String(j.job.workItemId)));
+    const activeJobs = new Map();
+    for (const e of runs.jobs) {
+      const j = e.job;
+      if (j.isActive && (!activeJobs.has(String(j.workItemId)) || jobTime(j) > jobTime(activeJobs.get(String(j.workItemId))))) activeJobs.set(String(j.workItemId), j);
+    }
+    const sortedIds = sortItems(tasks.items, sort.mode, activeJobs, tasks.cards).map(i => i.id);
+    order = stableOrder(order, sortedIds);
+    const resort = () => { order = null; load().catch(e => toast(e.message, true)); };
+    const head = h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Pipeline'),
       h('p', {}, 'Every open task, from backlog to a draft a person merges.')),
     h('div', { class: 'row' },
       h('a', { href: link(key, 'inbox') }, 'Inbox'),
       h('a', { href: link(key, 'runs') }, 'Runs'),
       h('button', { type: 'button', onclick: () => load().catch(e => toast(e.message, true)) }, 'Refresh'),
-      null)));
+      null));
 
     if (!tasks.items.length) {
-      holder.append(h('div', { class: 'card' }, emptyState(
+      ui = null; shown = null;
+      clear(holder);
+      holder.append(head, h('div', { class: 'card' }, emptyState(
         tasks.localTasks ? 'Add a task and it appears here. Triage it, put it in the pool, and the agent turns it into a draft pull request.' : 'No open work items were found in the tracker.',
         tasks.localTasks ? { label: 'Add your first task', href: link(key, 'tasks') } : { label: 'Check the task source', href: link(key, 'settings') },
         'Nothing in the pipeline yet')));
       return;
     }
 
-    const list = h('div', { class: 'stack', 'data-part': 'pipeline-list' });
-    const detail = h('div', { class: 'stack', 'data-part': 'pipeline-detail' });
-    const paintDetail = () => {
+    const first = !ui;
+    if (first) {
+      ui = { list: h('div', { class: 'plist', 'data-part': 'pipeline-list' }), detail: h('div', { class: 'stack', 'data-part': 'pipeline-detail' }),
+        sortBar: sortControl(key, sort, resort), filterBar: null };
+    }
+    const { list, detail } = ui;
+    // force: a person's action. A refresh (not forced) leaves an open diff frame alone, so it keeps its scroll.
+    const paintDetail = (force = false) => {
+      const sel = selected && tasks.items.find(i => String(i.id) === String(selected));
+      const c = sel ? cardOf(tasks, sel) : null;
+      const tab = sel ? resolveTab(sel, c, tabState.tab) : null;
+      if (sel) replaceHash(taskHash(key, sel.id, tab));
+      if (!force && tab === 'diff' && shown && shown.id === String(sel.id) && shown.tab === 'diff' && shown.run === sel.lastRun.id) return;
+      shown = sel ? { id: String(sel.id), tab, run: tab === 'diff' ? sel.lastRun.id : null } : null;
       clear(detail);
       requestAnimationFrame(() => keepStickyFit(detail));
-      const sel = selected && tasks.items.find(i => i.id === selected);
-      if (sel) detail.append(detailPanel(key, sel, cardOf(tasks, sel), tabState, paintDetail));
+      if (sel) detail.append(detailPanel(key, sel, c, tabState, () => paintDetail(true), jobs, load));
       else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
     };
     const paintList = () => {
       clear(list);
-      const shown = tasks.items.filter(i => matches(i, cardOf(tasks, i), filters));
+      const byId = new Map(tasks.items.map(i => [i.id, i]));
+      const shown = order.map(id => byId.get(id)).filter(i => i && matches(i, cardOf(tasks, i), filters));
       if (!shown.length) list.append(emptyState('No work item matches these filters.', null, 'Nothing to show'));
       for (const item of shown) {
-        list.append(pipelineCard(key, item, cardOf(tasks, item), selected === item.id, () => { selected = item.id; paintList(); paintDetail(); }));
+        list.append(pipelineCard(key, item, cardOf(tasks, item), selected === item.id, () => { selected = item.id; tabState.tab = null; paintList(); paintDetail(true); }, activeJobs.get(String(item.id))));
       }
     };
-    const filterBar = filtersBar(tasks, filters, paintList);
+    const filterBar = filtersBar(key, tasks, filters, paintList);
     paintList();
     paintDetail();
-    holder.append(h('div', { class: 'pipeline-page' }, filterBar,
-      h('div', { class: 'app-layout', 'data-page': 'pipeline' },
-        h('div', { class: 'app-left' }, list), h('div', { class: 'app-right open' }, detail))));
+    if (first) {
+      ui.head = head; ui.filterBar = filterBar;
+      clear(holder);
+      holder.append(head, h('div', { class: 'pipeline-page' }, filterBar, ui.sortBar,
+        h('div', { class: 'app-layout', 'data-page': 'pipeline' },
+          h('div', { class: 'app-left' }, list), h('div', { class: 'app-right open' }, detail))));
+    } else {
+      ui.head.replaceWith(head); ui.head = head;
+      ui.filterBar.replaceWith(filterBar); ui.filterBar = filterBar;
+    }
     keepStickyFit(detail);
     return runs;
   }
@@ -256,7 +525,7 @@ async function renderJob({ view, key }, id) {
   return () => { if (timer) clearInterval(timer); };
 }
 
-async function stop(button, key, job, reload) {
+export async function stop(button, key, job, reload) {
   const ok = await ask({ title: `Stop job ${job.id}?`, danger: true, confirm: 'Stop this job',
     body: [h('p', {}, `This stops only the run for task #${job.workItemId}. Other jobs and the pool are not touched.`)] });
   if (!ok) return;

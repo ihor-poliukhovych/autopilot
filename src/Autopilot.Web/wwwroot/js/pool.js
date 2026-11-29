@@ -1,9 +1,11 @@
 import { get, post, del } from './api.js';
 import { h, clear, put, toast, emptyState, ask } from './dom.js';
+import { pipelineHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
 import {
   STEPS, stepper, statePill, subChips, progressSegments, statLine, rowPill, queueWindow, eventView, eventWindow,
-  readinessCounts, estimateAgentRuns, startedAt, EVENT_CAP,
+  readinessCounts, waitingPlace, estimateAgentRuns, startedAt, EVENT_CAP, stageLine, summarySentence, workingSlots,
+  interruptedText, putBack,
 } from './poolstatus.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -82,7 +84,7 @@ function kebab(label, entries, { upward = false, id = null } = {}) {
 
 function stepperView(status) {
   return h('ol', { class: 'pool-steps', 'aria-label': 'Pool status' }, stepper(status).map(step => h('li', {
-    class: 'pool-step ' + step.state, 'aria-current': step.state === 'current' ? 'step' : null,
+    class: 'pool-step ' + step.state, title: step.count ? `Waiting for you: ${waitingPlace(status)}` : null, 'aria-current': step.state === 'current' ? 'step' : null,
   }, h('span', { class: 'pool-node', 'aria-hidden': 'true' }),
   h('span', { class: 'pool-step-name' }, step.name, step.count ? h('i', {}, step.count) : null),
   step.state === 'done' ? h('span', { class: 'sr-only' }, ' (done)') : null)));
@@ -97,7 +99,7 @@ function stripView(status) {
   return h('div', { class: 'pool-strip' },
     h('div', { class: 'pool-bar', role: 'img', 'aria-label': `${seg.done} done, ${seg.running} running, ${seg.waiting} waiting for you, ${seg.queued} queued` },
       empty ? h('span', { class: 'pool-seg-queued', style: 'flex:1' }) : [bar(seg.done, 'done'), bar(seg.running, 'running'), bar(seg.waiting, 'waiting'), bar(seg.queued, 'queued')]),
-    h('div', { class: 'pool-stat' }, h('span', {}, text(line.tasks)), h('span', {}, text(line.right))));
+    h('div', { class: 'pool-stat' }, h('span', { title: line.titles.tasks }, text(line.tasks)), h('span', { title: line.titles.right }, text(line.right))));
 }
 
 export async function render({ view, key }) {
@@ -105,6 +107,7 @@ export async function render({ view, key }) {
   const heroCard = h('section', { class: 'card pool-hero', 'data-part': 'pool-status' });
   const queue = h('section', { class: 'card pool-queue', 'data-part': 'pool-queue' });
   const events = h('section', { class: 'card pool-events', 'data-part': 'pool-events' });
+  const live = h('section', { class: 'card pool-live', 'data-part': 'pool-live' });
   view.append(holder);
   let extra = null;
   let timer = null;
@@ -116,7 +119,20 @@ export async function render({ view, key }) {
   let focusAfter = null;
   let drawn = null;
 
-  const redraw = () => { heroView(); queueView(); eventsView(); };
+  const redraw = () => { liveView(); heroView(); queueView(); eventsView(); };
+
+  // ----- live status: one sentence, then one line per running task. Redrawn on every poll (elapsed times move). -----
+  function liveView() {
+    clear(live);
+    const running = workingSlots(status);
+    const now = new Date();
+    put(live,
+      h('p', { class: 'pool-summary', role: 'status' }, summarySentence(status)),
+      h('h2', {}, 'Working now'),
+      running.length
+        ? h('ul', { class: 'pool-working' }, running.map(s => h('li', { 'data-id': s.id }, dot('run'), h('span', {}, stageLine(s, now)))))
+        : h('p', { class: 'hint pool-working-empty' }, 'No task is running right now.'));
+  }
 
   // ----- hero: title, state, one primary action, the five steps, chips and the progress strip -----
   function heroView() {
@@ -127,7 +143,7 @@ export async function render({ view, key }) {
     const branch = i?.enabled ? (i.branch ?? `new branch from ${i.baseBranch}`) : `no integration branch, PRs go to ${i?.baseBranch ?? 'the base branch'}`;
     const { lead, chips } = subChips(status);
     const action = status?.busy
-      ? h('a', { class: 'btn', href: `#/p/${encodeURIComponent(key)}/runs` }, 'Follow the run')
+      ? h('a', { class: 'btn', href: pipelineHref(key, true) }, 'Follow the run')
       : h('button', { type: 'button', class: 'primary', disabled: !items.length, title: items.length ? null : 'Add tasks to the pool first.', onclick: () => runPool() }, 'Run pool');
     put(heroCard,
       h('div', { class: 'pool-title' },
@@ -136,14 +152,14 @@ export async function render({ view, key }) {
         h('div', { class: 'pool-actions' }, action,
           kebab('More pool actions', [
             { label: 'Refresh', run: () => refresh(true) },
-            { label: 'Open runs', run: () => { location.hash = `#/p/${encodeURIComponent(key)}/runs`; } },
+            { label: 'Open runs', run: () => { location.hash = pipelineHref(key, false); } },
             { label: 'Add tasks', run: () => { location.hash = `#/p/${encodeURIComponent(key)}/tasks`; } },
           ]))),
       status?.pause ? h('div', { class: 'pool-pause', role: 'status' },
         h('p', {}, h('b', {}, 'Paused. '), status.pause.reason, status.pause.retryAt ? ` It can start again after ${new Date(status.pause.retryAt).toLocaleString()}.` : ''),
         h('button', { type: 'button', class: 'sm', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now')) : null,
       stepperView(status),
-      h('div', { class: 'pool-chips' }, h('span', { class: 'pool-lead' }, lead), chips.map(c => h('span', { class: 'pool-chip ' + c.tone }, c.tone === 'run' ? dot('run') : null, c.text))),
+      h('div', { class: 'pool-chips' }, h('span', { class: 'pool-lead' }, lead), chips.map(c => h(c.link ? 'a' : 'span', { class: 'pool-chip ' + c.tone + (c.link ? ' need' : ''), title: c.title ?? null, href: c.link ? `#/p/${encodeURIComponent(key)}/${c.link}` : null }, c.tone === 'run' ? dot('run') : null, c.text))),
       stripView(status));
   }
 
@@ -189,10 +205,13 @@ export async function render({ view, key }) {
     const win = queueWindow(rows, showAllRows);
     put(queue, h('ul', { class: 'pool-q-list' }, win.visible.map((row, rank) => {
       const slot = slotOf(row.id);
-      return h('li', { class: 'pool-q', 'data-id': row.id },
+      const interrupted = slot?.state === 'interrupted';
+      return h('li', { class: 'pool-q' + (interrupted ? ' interrupted' : ''), 'data-id': row.id },
         h('span', { class: 'pool-q-id' }, '#' + row.id),
-        h('span', { class: 'pool-q-title', title: slot?.detail ? `${row.title}\n${slot.detail}` : row.title }, row.title),
+        h('span', { class: 'pool-q-title', title: slot?.detail ? `${row.title}\n${slot.detail}` : row.title }, row.title,
+          interrupted ? h('span', { class: 'pool-q-note' }, interruptedText(slot)) : null),
         pill(rowPill(row, slot)),
+        interrupted ? h('button', { type: 'button', class: 'sm pool-putback', onclick: () => putBack(key, row.id, { post, toast, reload: () => refresh(true) }) }, 'Put back') : null,
         rowMenu(row, rank, win.visible.length));
     })));
     if (win.hidden) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'ghost sm', onclick: () => { showAllRows = true; queueView(); } }, `Show ${win.hidden} more`)));
@@ -225,10 +244,12 @@ export async function render({ view, key }) {
   /** Reads the real queue and the live parts of the page again. The settings fields are left alone. */
   async function refresh(loud = false) {
     try {
-      const [next, nextStatus] = await Promise.all([get(`${base(key)}/pool${loud ? '?fresh=true' : ''}`), get(`${base(key)}/pool/status`), extra?.refreshLive()]);
+      // One status request feeds both this page and the unattended panel.
+      const [next, nextStatus] = await Promise.all([get(`${base(key)}/pool${loud ? '?fresh=true' : ''}`), get(`${base(key)}/pool/status`)]);
+      extra?.refreshLive(nextStatus);
       // Draw again only when something changed: a redraw drops the focus from the button a person tabbed to.
       const signature = JSON.stringify([next, nextStatus]);
-      if (signature === drawn) return;
+      if (signature === drawn) { if (!stopped) liveView(); return; }
       drawn = signature;
       items = next;
       status = nextStatus;
@@ -291,7 +312,7 @@ export async function render({ view, key }) {
     holder.append(
       h('div', { class: 'app-layout pool-layout' },
         h('div', { class: 'app-left pool-settings stack' }, extra.element),
-        h('div', { class: 'app-right open stack pool-right' }, heroCard, h('div', { class: 'pool-main' }, queue, events), extra.right)));
+        h('div', { class: 'app-right open stack pool-right' }, live, heroCard, h('div', { class: 'pool-main' }, queue, events), extra.right)));
   }
 
   await load();

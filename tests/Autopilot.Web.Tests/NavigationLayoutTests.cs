@@ -17,12 +17,27 @@ public sealed class NavigationLayoutTests
     }
 
     [Fact]
-    public void Main_is_full_width_with_the_gutter_and_the_stats_strip_is_34px()
+    public void Page_column_token_exists_and_header_tabs_and_main_use_it_without_fixed_widths()
+    {
+        var css = Wwwroot("app.css");
+        Assert.Matches(@":root\s*\{[^}]*--page-max:\s*1400px", css);
+        Assert.Matches(@"--left-col:\s*340px", css);
+        foreach (var sel in new[] { @"\.topbar", @"\.tabs", "main" })
+        {
+            var rule = Regex.Match(css, @"^" + sel + @" \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value;
+            Assert.Contains("max-width: var(--page-max)", rule);
+            Assert.Contains("margin-inline: auto", rule);
+            // No fixed width, so the column shrinks below 1400px and never scrolls sideways at 1280, 1440 or 1920.
+            Assert.DoesNotMatch(@"(^|[\s;])(min-)?width:", rule);
+        }
+        Assert.DoesNotMatch(@"(^|[\s;])(min-)?width:\s*\d{4,}px", css);
+    }
+
+    [Fact]
+    public void Main_keeps_the_gutter_and_the_stats_strip_is_34px()
     {
         var css = Wwwroot("app.css");
         var main = Regex.Match(css, @"^main \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value;
-        Assert.DoesNotContain("max-width", main);
-        Assert.DoesNotContain("auto", main);
         Assert.Contains("var(--gutter)", main);
         var strip = Regex.Match(css, @"^\.stats-strip \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value;
         Assert.Contains("height: 34px", strip);
@@ -40,12 +55,12 @@ public sealed class NavigationLayoutTests
     }
 
     [Fact]
-    public void Tab_bar_is_exactly_Inbox_Tasks_Pipeline_Pool_Settings_in_order()
+    public void Tab_bar_is_exactly_Inbox_Tasks_Pipeline_Pool_Knowledge_Settings_in_order()
     {
         var js = Wwwroot("js/app.js");
         var block = Regex.Match(js, @"const TABS = \[(.*?)\];", RegexOptions.Singleline).Groups[1].Value;
         var labels = Regex.Matches(block, @"\['(\w+)', '([^']+)'").Select(m => m.Groups[2].Value).ToArray();
-        Assert.Equal(new[] { "Inbox", "Tasks", "Pipeline", "Pool", "Settings" }, labels);
+        Assert.Equal(new[] { "Inbox", "Tasks", "Pipeline", "Pool", "Knowledge", "Settings" }, labels);
     }
 
     [Fact]

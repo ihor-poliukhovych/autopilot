@@ -1,6 +1,6 @@
 import { get, post } from './api.js';
-import { timeline, duration } from './pipeline.js';
-import { h, clear, toast, badge, ago, emptyState, busy, ask, put } from './dom.js';
+import { timeline, duration, stop } from './pipeline.js';
+import { h, clear, toast, badge, ago, emptyState, put } from './dom.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 
@@ -65,17 +65,7 @@ function jobCard(key, j, reload) {
   return h('section', { class: 'card stack' },
     h('div', { class: 'row between' },
       h('h2', {}, `Running: task #${job.workItemId}`),
-      h('button', { type: 'button', class: 'danger', onclick: async ev => {
-        const button = ev.currentTarget; // currentTarget is gone after the first await
-        const ok = await ask({
-          title: `Stop job ${job.id}?`, danger: true, confirm: 'Stop this job',
-          body: [h('p', {}, `This stops only the run for task #${job.workItemId}. Other jobs and the pool are not touched.`)],
-        });
-        if (!ok) return;
-        await busy(button, async () => {
-          try { await post(`${base(key)}/jobs/${encodeURIComponent(job.id)}/stop`); toast('Stopped.'); await reload(); } catch (e) { toast(e.message, true); }
-        });
-      } }, 'Stop')),
+      h('button', { type: 'button', class: 'danger', onclick: ev => stop(ev.currentTarget, key, job, reload) }, 'Stop')),
     h('p', {}, h('span', { class: 'spinner', 'aria-hidden': 'true' }), ' Current step: ', h('b', {}, job.step || job.status), ' ', h('span', { class: 'muted small' }, `started ${ago(job.startedAt || job.createdAt)}`)),
     j.logTail ? h('details', { open: true }, h('summary', {}, 'Latest output'), h('pre', {}, j.logTail)) : null);
 }

@@ -44,7 +44,10 @@ public sealed class IntegrationService(
     }
 
     /// <summary>The stored branch of this project, or null before the first pool run.</summary>
-    public string? CurrentBranch()
+    public string? CurrentBranch() => StoredBranch(workspace, projectKey);
+
+    /// <summary>The stored integration branch of a project, or null before the first pool run. Needs no git or config.</summary>
+    public static string? StoredBranch(Workspace.Workspace workspace, string projectKey)
     {
         using var connection = workspace.Open();
         return Db.Query(connection, r => r.GetString(0), "SELECT branch FROM pool_integration WHERE project_key = $k", ("$k", projectKey)).FirstOrDefault();
@@ -96,7 +99,7 @@ public sealed class IntegrationService(
     /// Merges a task branch into the integration branch with a merge commit, then builds and tests the result.
     /// When the merge conflicts or the build or tests fail, the integration branch is put back as it was.
     /// </summary>
-    public async Task<IntegrationResult> MergeAsync(string workItemId, string taskBranch, CancellationToken ct, string? checkLogPath = null)
+    public async Task<IntegrationResult> MergeAsync(string workItemId, string taskBranch, CancellationToken ct, string? checkLogPath = null, Action? merging = null)
     {
         var branch = CurrentBranch() ?? throw new GitException("There is no integration branch yet.");
         Guard(branch);
@@ -109,6 +112,7 @@ public sealed class IntegrationService(
         await _mergeGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            merging?.Invoke();
             return await MergeLockedAsync(workItemId, taskBranch, branch, checkLogPath, ct).ConfigureAwait(false);
         }
         finally
@@ -125,13 +129,16 @@ public sealed class IntegrationService(
         try
         {
             var before = (await GitClient.RunAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).StandardOutput.Trim();
-            var head = await git.MergeNoFastForwardAsync(worktree, taskBranch, $"Merge task {workItemId} ({taskBranch})", ct).ConfigureAwait(false);
+            var (head, conflicts) = await git.MergeNoFastForwardWithConflictsAsync(worktree, taskBranch, $"chore: merge task {workItemId}", ct).ConfigureAwait(false);
             if (head is null)
             {
-                return new IntegrationResult(false, $"Task {workItemId} conflicts with what is already in {branch}. A person has to resolve it.");
+                var named = conflicts.Count > 0 ? $" Conflicting files: {string.Join(", ", conflicts)}." : string.Empty;
+                return new IntegrationResult(false, $"Task {workItemId} conflicts with what is already in {branch}.{named} A person has to resolve it.") { ConflictFiles = conflicts };
             }
 
-            var (ok, message) = await _verify(worktree, ct).ConfigureAwait(false);
+            var (ok, message) = await ShouldSkipVerifyAsync(worktree, head, taskBranch, ct).ConfigureAwait(false)
+                ? (true, string.Empty)
+                : await _verify(worktree, ct).ConfigureAwait(false);
             if (!ok)
             {
                 // A transient environment error must not undo good work: check once more on a fresh checkout of the merged result.
@@ -168,6 +175,30 @@ public sealed class IntegrationService(
         finally
         {
             await RemoveAsync(worktree).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// True when the merge result has exactly the tree of the task branch: the integration branch had not moved since
+    /// the task started, so the task's own gate (a full build and test, see <c>gate.scope</c>) already checked it.
+    /// </summary>
+    private async Task<bool> ShouldSkipVerifyAsync(string worktree, string head, string taskBranch, CancellationToken ct)
+    {
+        if (!string.Equals(config.Pool.Integration.Verify, IntegrationVerifyModes.Changed, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(config.Gate.Scope, GateScopes.Full, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        try
+        {
+            var merged = (await GitClient.RunAsync(worktree, ["rev-parse", $"{head}^{{tree}}"], ct).ConfigureAwait(false)).StandardOutput.Trim();
+            var task = (await GitClient.RunAsync(worktree, ["rev-parse", $"refs/heads/{taskBranch}^{{tree}}"], ct).ConfigureAwait(false)).StandardOutput.Trim();
+            return merged.Length > 0 && merged == task;
+        }
+        catch (GitException)
+        {
+            return false;
         }
     }
 
@@ -247,7 +278,9 @@ public sealed class IntegrationService(
     public (string Title, string Body) FinalPrText()
     {
         var info = Info();
-        var title = $"Pool work: {info.Merges.Count} task(s) from {info.Branch}";
+        var title = info.Merges.Count == 1
+            ? $"feat(pool): merge task {info.Merges[0].WorkItemId} from {info.Branch}"
+            : $"feat(pool): merge {info.Merges.Count} tasks from {info.Branch}";
         var body = new StringBuilder()
             .AppendLine("## What and why")
             .AppendLine()

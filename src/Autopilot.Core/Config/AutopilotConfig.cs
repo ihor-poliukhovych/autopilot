@@ -49,6 +49,14 @@ public sealed record AutopilotConfig
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? TargetBranchField { get; init; }
 
+    /// <summary>Project-wide model for every role (a known model id). Unset: the built-in default of the role.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Model { get; init; }
+
+    /// <summary>Project-wide effort: low, medium or high. Unset: the built-in default of the role.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Effort { get; init; }
+
     public CommandsConfig Commands { get; init; } = new();
 
     /// <summary>Glob patterns (relative to the project root) the implementer may write to.</summary>
@@ -77,6 +85,12 @@ public sealed record AutopilotConfig
     /// added to the triage, implementer and reviewer prompts. The agent can never write these paths.
     /// </summary>
     public IReadOnlyList<string> Context { get; init; } = [];
+
+    /// <summary>
+    /// Which of the repository's own agent assets a run may see: "none" (default), "rules" or "rules+skills".
+    /// MCP config and settings files are never applied, whatever the value. See docs/REPO-ASSETS.md.
+    /// </summary>
+    public string RepoAssets { get; init; } = Config.RepoAssets.None;
 
     /// <summary>Who merges. Only "human" exists: the agent never merges.</summary>
     public MergeConfig Merge { get; init; } = new();
@@ -166,6 +180,33 @@ public sealed record GateConfig
     /// reference a changed project. The pool's final PR check and the post-merge check are always full.
     /// </summary>
     public string Scope { get; init; } = GateScopes.Full;
+
+    /// <summary>Where the gate reads test counts from. Default: detect the format from the files found.</summary>
+    public TestReportConfig TestReport { get; init; } = new();
+}
+
+public sealed record TestReportConfig
+{
+    /// <summary>One of <see cref="TestReportKinds.All"/>.</summary>
+    public string Kind { get; init; } = TestReportKinds.Auto;
+
+    /// <summary>
+    /// Glob pattern, relative to the checkout, of the report files the test command writes
+    /// (for example <c>reports/junit.xml</c>). Empty means the usual locations for the kind.
+    /// </summary>
+    public string Path { get; init; } = string.Empty;
+}
+
+public static class TestReportKinds
+{
+    public const string Auto = "auto";
+    public const string Trx = "trx";
+    public const string Junit = "junit";
+    public const string JestJson = "jest-json";
+
+    public const string VitestJson = "vitest-json";
+
+    public static IReadOnlyList<string> All { get; } = [Auto, Trx, Junit, JestJson, VitestJson];
 }
 
 public static class GateScopes

@@ -6,7 +6,7 @@ import { STEPS, runChecks, analyzeFolder, renderChecks, evidenceBox, needsBox, i
 // The wizard has three views of one draft:
 //   folder   - the only thing a person has to do: choose the repository folder and press Analyze.
 //   review   - one page: every detected value (editable, with its evidence), what is still unknown, the live
-//              checks, and the Create button.
+//              checks, and the 'Add this project' button.
 //   advanced - the same settings one step at a time, each step with its own check.
 export async function render({ view, go, refreshState }) {
   let draft = null;
@@ -16,7 +16,7 @@ export async function render({ view, go, refreshState }) {
   let folderText = '';
   const passed = new Set();
   const last = new Map(); // the newest check result of each step, shown again when you come back
-  const holder = h('div');
+  const holder = h('div', { class: 'wizard' });
   view.append(holder);
 
   const draw = () => {
@@ -68,7 +68,7 @@ export async function render({ view, go, refreshState }) {
   // ----- 2. one page to review and finish -----
   function drawReview() {
     const results = h('div', { 'aria-live': 'polite' });
-    const create = h('button', { class: 'primary', type: 'button', disabled: true }, 'Create the project');
+    const create = h('button', { class: 'primary', type: 'button', disabled: true }, 'Add this project');
     const recheck = h('button', { type: 'button' }, 'Run the checks again');
     const check = async () => {
       const result = await runChecks(6, draft, results);
@@ -103,6 +103,7 @@ export async function render({ view, go, refreshState }) {
       section('Build and test', 'The commands that must pass on the base branch. The checks below run them on a clean copy of that branch, like the merge gate, so this can take a few minutes.', 'commands', build(2)),
       section('Paths', 'Where the agent may write, which changes always need a close look, and the rule documents the agent reads on every run.', 'paths', build(3)),
       section('Task source', 'Where the work comes from. Secrets are never typed here: only the names of environment variables that hold them.', 'source', connectAzureDevOps(draft, { analysis, wizard: true })),
+      section('Agent', 'Who the agent commits as, the commands each role may run (detected from the stack), and the limits the gate enforces.', 'agent', build(5)),
       h('section', { class: 'card stack' },
         h('h2', {}, 'Checks'),
         h('div', { class: 'purpose' }, 'Every required check runs on these values: the folder, the base branch, the build and the tests on a clean checkout, the paths, the task source and its connection. The project can be created only when none fails.'),
@@ -142,7 +143,7 @@ export async function render({ view, go, refreshState }) {
       const result = await run();
       if (result?.passed) { step += 1; draw(); }
     }));
-    const group = { 1: 'folder', 2: 'commands', 3: 'paths', 4: 'source' }[def.id];
+    const group = { 1: 'folder', 2: 'commands', 3: 'paths', 4: 'source', 5: 'agent' }[def.id];
     holder.append(h('section', { class: 'card stack' },
       h('h2', {}, `Step ${def.id}: ${def.title}`),
       h('div', { class: 'purpose' }, def.purpose),
@@ -156,7 +157,7 @@ export async function render({ view, go, refreshState }) {
 
   async function drawSummary() {
     const results = h('div', { 'aria-live': 'polite' });
-    const create = h('button', { class: 'primary', type: 'button', disabled: true }, 'Create the project');
+    const create = h('button', { class: 'primary', type: 'button', disabled: true }, 'Add this project');
     holder.append(h('section', { class: 'card stack' },
       h('h2', {}, 'Summary'),
       h('div', { class: 'purpose' }, 'Every required check runs once more on the whole setup. The project can be created only when none of them fails.'),
@@ -187,8 +188,8 @@ export async function render({ view, go, refreshState }) {
       ['Agent identity', `${draft.identity.name} <${draft.identity.email}>`],
       ['Merging', 'Always by a person'],
     ];
-    return h('dl', { style: 'display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem;margin:0' },
-      rows.flatMap(([k, v]) => [h('dt', { class: 'muted' }, k), h('dd', { style: 'margin:0;word-break:break-word' }, v || '-')]));
+    return h('dl', { class: 'wizard-summary' },
+      rows.flatMap(([k, v]) => [h('dt', { class: 'muted' }, k), h('dd', {}, v || '-')]));
   }
 
   draw();

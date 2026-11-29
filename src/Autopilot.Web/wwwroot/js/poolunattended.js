@@ -17,19 +17,16 @@ export async function render({ key, reload }) {
   const live = h('div', { class: 'stack pool-live' });
   const [status, schedule] = await Promise.all([get(`${base(key)}/status`), get(`${base(key)}/schedule`)]);
   paint(holder, live, key, status, schedule, reload);
-  // refreshLive redraws only the parts that change while a run is active; the settings the person may be typing in stay.
-  const refreshLive = async () => {
-    const next = await get(`${base(key)}/status`);
-    paintLive(live, key, next, reload);
-    return next;
-  };
+  // refreshLive redraws only the parts that change while a run is active, from the status the page just read;
+  // the settings the person may be typing in stay.
+  const refreshLive = next => paintLive(live, key, next, reload);
   // element: the left column (the settings panel). right: the wide right area (final PR, parked, decisions).
   return { element: holder, right: live, refreshLive };
 }
 
 function paintLive(live, key, status, reload) {
   clear(live);
-  place(live, finalPrCard(key, status, reload), parkedCard(key, status, reload), decisionsCard(key, status, reload));
+  place(live, finalPrCard(key, status, reload), parkedCard(key, status, reload), selfAnsweredCard(key, status, reload), decisionsCard(key, status, reload));
 }
 
 function paint(holder, live, key, status, schedule, reload) {
@@ -93,6 +90,20 @@ function settingsPanel(key, s, status, schedule, save, reload) {
   const maxRuns = number('set-max-runs', s.maxAgentRuns, 1, 100000, 'none', true, n => ({ maxAgentRuns: n }));
   const stopAt = number('set-stop-at', s.stopAtUsagePercent, 1, 100, '80', false, n => ({ stopAtUsagePercent: n }), '%');
 
+  // Overlap: when a task waits for a running one. One line per mode; the hot-file list is a textarea that saves when it changes.
+  const overlapModes = [
+    ['off', 'Never wait', 'Tasks run side by side. Before its gate each task takes in what the others merged and resolves conflicts itself.'],
+    ['serial-list', 'Hot files only', 'Only tasks that both change a hot file wait for each other. For files that clash without a text conflict, such as numbered migrations.'],
+    ['strict', 'Any shared path', 'A task waits when its Paths overlap with a running task. Few tasks run side by side.'],
+  ];
+  const overlapNow = s.overlap ?? 'off';
+  const overlapSelect = h('select', { id: 'set-overlap', 'aria-describedby': 'set-overlap-hint', onchange: () => save({ overlap: overlapSelect.value }) },
+    overlapModes.map(([value, text]) => h('option', { value, selected: value === overlapNow }, text)));
+  const overlapHint = (overlapModes.find(([value]) => value === overlapNow) ?? overlapModes[0])[2];
+  const serialText = h('textarea', { id: 'set-serial-paths', rows: 5, class: 'pool-paths', 'aria-describedby': 'set-serial-paths-hint', spellcheck: 'false' });
+  serialText.value = (s.serialPaths ?? []).join('\n');
+  serialText.addEventListener('change', () => save({ serialPaths: serialText.value.split(/[\r\n,]+/).map(p => p.trim()).filter(Boolean) }));
+
   const i = status.integration;
   const integrationHint = !i.enabled
     ? `Off: each task PR goes straight to ${i.baseBranch}.`
@@ -109,6 +120,8 @@ function settingsPanel(key, s, status, schedule, save, reload) {
       h('span', { class: 'pool-chev', 'aria-hidden': 'true' })),
     h('div', { class: 'pool-sets' },
       setting('set-concurrency', 'Agents at once', defaultHint('concurrency') ?? `Up to ${s.maxConcurrency}`, seg, isChanged('concurrency')),
+      setting('set-overlap', 'Tasks that share files', overlapHint, overlapSelect),
+      overlapNow === 'serial-list' ? setting('set-serial-paths', 'Hot files', 'One path per line. Tasks that both name one of these (a file, or its folder) wait for each other. Broad globs such as src/** and paths under tests/ never count.', serialText) : null,
       setting('set-unattended', 'Run without a person', defaultHint('unattended') ?? `Questions about ${s.alwaysAsk.join(', ')} always wait for you.`, toggle('set-unattended', s.unattended, v => ({ unattended: v })), isChanged('unattended')),
       setting('set-master', 'Pool master', 'Answers questions when running without a person.', toggle('set-master', s.masterEnabled, v => ({ masterEnabled: v }))),
       setting('set-max-runs', 'Most agent runs per day', defaultHint('maxAgentRuns') ?? 'Empty means no limit.', maxRuns, isChanged('maxAgentRuns')),
@@ -117,6 +130,24 @@ function settingsPanel(key, s, status, schedule, save, reload) {
       setting('set-integration', 'Integration branch', integrationHint, toggle('set-integration', s.integrationEnabled, v => ({ integrationEnabled: v }))),
       sched.row),
     sched.form);
+}
+
+function selfAnsweredCard(key, status, reload) {
+  const list = status.selfAnswered || [];
+  return h('section', { class: 'card stack', 'data-part': 'self-answered' },
+    h('h2', {}, 'Answered in Autopilot mode'),
+    h('p', { class: 'muted' }, 'Questions meant for a person that the master answered. Undo reopens the question and parks the task for you.'),
+    !list.length ? h('p', { class: 'muted' }, 'Nothing was answered for you.') : h('div', { class: 'table-wrap' }, h('table', { class: 'stack-sm' },
+      h('thead', {}, h('tr', {}, ['Task', 'Category', 'Answer', 'Why', 'When', ''].map(t => h('th', {}, t)))),
+      h('tbody', {}, list.map(d => h('tr', {},
+        h('td', { 'data-label': 'Task' }, `#${d.workItemId}`),
+        h('td', { 'data-label': 'Category' }, d.category ? badge(d.category, 'warn') : ''),
+        h('td', { 'data-label': 'Answer' }, d.answer),
+        h('td', { 'data-label': 'Why' }, d.reason),
+        h('td', { 'data-label': 'When' }, ago(d.createdAt)),
+        h('td', { class: 'actions' }, h('button', { type: 'button', onclick: async () => {
+          try { await post(`${base(key)}/decisions/${d.id}/revert`); toast('Undone. The question is open for you.'); await reload(); } catch (e) { toast(e.message, true); }
+        } }, 'Undo'))))))));
 }
 
 function decisionsCard(key, status, reload) {

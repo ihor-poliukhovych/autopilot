@@ -66,6 +66,23 @@ public sealed class PoolRunStatusWebTests
     }
 
     [Fact]
+    public async Task Without_an_integration_branch_the_status_lists_tasks_merged_since_the_last_final_PR()
+    {
+        await using var ui = await WithProjectAsync();
+        var events = new PoolRunEventStore(ui.Workspace);
+        var t = DateTimeOffset.UtcNow.AddMinutes(-10);
+        events.Append("a", PoolRunEvent.TaskMerged, t, "1");
+        events.Append("a", PoolRunEvent.PersonApproved, t.AddSeconds(1));
+        events.Append("b", PoolRunEvent.TaskMerged, t.AddMinutes(1), "2");
+        events.Append("c", PoolRunEvent.Enqueue, t.AddMinutes(2));
+
+        var (_, body) = await ui.GetAsync(StatusUrl);
+
+        Assert.Equal(["2"], body.GetProperty("mergedTaskIds").EnumerateArray().Select(e => e.GetString()!));
+        Assert.Equal(0, body.GetProperty("progress").GetProperty("done").GetInt32());
+    }
+
+    [Fact]
     public async Task Each_queue_task_gets_one_readiness_word()
     {
         await using var ui = await WithProjectAsync();
@@ -174,5 +191,36 @@ public sealed class PoolRunStatusWebTests
         Assert.Equal(System.Text.Json.JsonValueKind.Null, timeline[0].GetProperty("taskId").ValueKind);
         Assert.Equal("7", timeline[1].GetProperty("taskId").GetString());
         Assert.Equal(1, body.GetProperty("agentRunsToday").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_run_started_inside_an_app_container_shows_the_warning_in_the_status()
+    {
+        await using var ui = await WithProjectAsync();
+        var pool = new PoolService(ui.Workspace, "demo");
+        pool.Add("1");
+        var runner = new PoolRunner(pool, new Autopilot.Core.Runs.RunStore(ui.Workspace, "demo"), new ProjectRunLock(ui.Workspace, _ => false), "demo",
+            (id, _) => Task.FromResult(new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id)),
+            new PoolRunOptions { Config = () => new Autopilot.Core.Config.PoolConfig(), Events = new PoolRunEventStore(ui.Workspace), AppContainerDetector = () => true });
+        await runner.RunAsync(null, Path.Combine(ui.Workspace.ProjectFolder("demo"), "report"), CancellationToken.None);
+
+        var (_, body) = await ui.GetAsync(StatusUrl);
+
+        Assert.Equal("started inside an app container: builds may fail", body.GetProperty("warning").GetString());
+        Assert.Equal("AppContainerWarning", body.GetProperty("timeline").EnumerateArray().First().GetProperty("event").GetString());
+    }
+
+    [Fact]
+    public async Task A_normal_run_has_no_warning_in_the_status()
+    {
+        await using var ui = await WithProjectAsync();
+        var events = new PoolRunEventStore(ui.Workspace);
+        events.Append("normal", PoolRunEvent.Enqueue, DateTimeOffset.UtcNow);
+        events.Append("normal", PoolRunEvent.Start, DateTimeOffset.UtcNow);
+
+        var (_, body) = await ui.GetAsync(StatusUrl);
+
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, body.GetProperty("warning").ValueKind);
+        Assert.Null(PoolOperations.RunWarning([]));
     }
 }

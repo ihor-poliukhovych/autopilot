@@ -15,13 +15,15 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 ```json
 "pool": {
   "unattended": false,
-  "master": { "enabled": true, "model": null, "maxDecisionsPerRun": 10 },
+  "master": { "enabled": true, "model": null, "maxDecisionsPerRun": 100 },
   "onFailure": { "retries": 1, "then": "park", "pauseMinutes": 30 },
   "alwaysAsk": ["secrets", "stored-data", "contracts", "paid", "settings", "rules"],
   "budget": { "maxAgentRuns": null, "stopAtUsagePercent": 80 },
   "retry": { "continue": true },
   "concurrency": 1,
-  "integration": { "enabled": true, "branch": null, "baseBranch": null, "finalPr": "draft" }
+  "overlap": "off",
+  "serialPaths": [],
+  "integration": { "enabled": true, "branch": null, "baseBranch": null, "finalPr": "draft", "verify": "changed" }
 }
 ```
 
@@ -29,12 +31,17 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | --- | --- |
 | `unattended` | The pool never waits for a person. `pool run --unattended` turns it on for one run. |
 | `master` | The pool master: a read-only `claude -p` run that answers needs-human questions and classifies failures. Only used when the pool is unattended. |
-| `master.maxDecisionsPerRun` | After this many answers in one run the master parks the rest. |
+| `master.maxDecisionsPerRun` | After this many answers in one run the master parks the rest (default 100; it was 10, which parked ready tasks in long runs). |
+| `master.answerHumanQuestions` | Autopilot mode, off by default. When true the master may also answer questions in the `alwaysAsk` categories, except those in `master.stayHuman`. Each such answer is stored as a decision with `selfAnsweredForHuman`, its category and reason. A pool-level override wins over this value. |
+| `master.stayHuman` | Categories that always stay with a person in Autopilot mode. Default `["secrets", "paid"]`. |
 | `onFailure` | A task that failed for its own reasons is tried again `retries` times with the master's notes, then parked. `pauseMinutes` is how long an infrastructure failure pauses the pool. |
 | `retry.continue` | `true` (default): a retry starts from the previous attempt's kept branch (`<prefix><id>-attempt-N`, the latest), merged with the current base, and its prompt lists the earlier reviewer and gate findings. If the merge conflicts the retry starts clean and the log says so. `false`: every attempt starts clean. |
+| `triage.concurrency` | Default 3, at least 1. While a pool run works, queued tasks without a valid stored triage are triaged in the background, in queue order, this many at a time. Each triage counts against the budget. Two triages of one task never run at once. A task still untriaged keeps the whole-project path and waits as before. |
 | `alwaysAsk` | Topics the master never decides. A question about one of them parks the task. |
 | `budget` | `maxAgentRuns` is the most agent runs (implement attempts and master calls) in a rolling 24 hours. `stopAtUsagePercent` stops the pool when the subscription usage is known and at or above it. |
 | `concurrency` | 1 to 4 agents at once. |
+| `overlap` | When a task waits for a running one because of its `Paths`: `off` (default), `serial-list` or `strict`. See "Several agents at once". |
+| `serialPaths` | The hot files of `serial-list` mode, empty by default. Use it for files that clash without a text conflict, such as numbered migrations. |
 | `integration` | See below. |
 
 ## Pool-level override of the project defaults
@@ -127,7 +134,17 @@ are working finish first. Rules:
 
 - each agent has its own worktree and branch, and each task its own lock (a row in the workspace
   database; a lock whose process is gone is taken over);
-- two tasks that may write the same files do not run together. A task's write paths are the globs in
+- `overlap` decides when tasks wait for each other because of their paths. `off` (the default):
+  nothing waits. Before its gate each task merges the current head of the integration branch into its
+  own branch, and when that conflicts one implementer run resolves the conflicts in place, so the gate
+  checks the files that will be merged. `serial-list`: tasks wait only when both name the same hot
+  file of `serialPaths` (a concrete path, or the folder that holds the file at its own depth; a broad
+  glob such as `src/**` and any path under `tests/` never counts), for files that clash without a text
+  conflict, such as numbered migrations. `strict`: the rule in the next item. A conflict that is still
+  there at the merge into the integration branch (the implementer could not resolve it, or the branch
+  moved again) sends the task back to the queue once with the conflicting files named; a second
+  conflict uses one of the `onFailure` retries, and after the last one the task is parked;
+- in `strict` mode, two tasks that may write the same files do not run together. A task's write paths are the globs in
   a `Paths:` line of its text (`Paths: src/Billing/**, tests/Billing.Tests/**`), else the expected
   write paths triage stored for it (`writePaths`, a structured field), else the project's
   `writablePaths`, which overlaps almost everything and so serializes the task. A task that is not
@@ -142,6 +159,8 @@ are working finish first. Rules:
 - the Pool page shows who works on what, and why a task waits ("all 2 slots are busy",
   "shares files with task 4 (both change src/Pool/**)", "waits for task 3 (depends-on)").
 
+Triage treats a declared `depends-on` label as authoritative. Its input lists each declared dependency and whether it is already merged into the base branch. When the only open problem is a dependency that has not merged yet, triage asks no question and does not answer `needs-human`: it judges the task as if the dependency were merged, uses that task's text as the contract, and notes in the reason that the task waits. A dependency that is not declared with a label still becomes a question.
+
 ## The integration branch (on by default)
 
 With `integration.enabled` (the default) the pool does not send each task to the base branch:
@@ -152,7 +171,11 @@ With `integration.enabled` (the default) the pool does not send each task to the
 3. After a task passes the gate and the review, the pool merges it into the integration branch with
    a merge commit in a temporary worktree, then runs the project's build and test commands. If the
    merge conflicts or build or tests fail, the merge is undone, the task is parked and the reason is
-   shown.
+   shown. `integration.verify` sets how often that check runs: `changed` (default) skips it when the
+   merge result is exactly the tree the task's own gate already built and tested in full (the
+   integration branch had not moved since the task started, and `gate.scope` is `full`); `always`
+   checks after every merge. The check runs inside the merge lock, one merge at a time, so skipping it
+   frees the other agents sooner.
 4. When you are ready, `autopilot pool integration pr` (or the button on the Pool page) pushes the
    integration branch and opens one **draft** PR into the base branch with the `gh` program. You
    mark it ready and merge it.
@@ -184,6 +207,30 @@ need more rights for sign-in triggers) you get a note, and you can run `schedule
 
 The Pool page has the same: date, time, repeat, stop time, limit, a confirmation that describes
 what will happen, the next run, and a button to cancel.
+
+## Running the pool from an app container
+
+On Windows, a process started from a packaged (MSIX) app, such as the Claude desktop app, runs in an
+app container: it sees `%LOCALAPPDATA%` redirected to `...\Packages\<name>\LocalCache\Local`. The pool
+puts its worktrees under `%LOCALAPPDATA%`, but its child processes (build, tests, git) can run outside
+the redirection and look in the real folder. The build then fails with "Could not find a part of the
+path", and the check after a merge into the integration branch undoes the merge.
+
+Autopilot detects this: `%LOCALAPPDATA%` contains both `\Packages\` and `\LocalCache\Local`, or the
+process has a package identity. Then:
+
+- `autopilot doctor` prints a WARN line named `app container` with a fix (a warning does not fail doctor);
+- `autopilot pool run` prints the same warning, and it is the first entry of the run's timeline;
+- the Pool page status shows "started inside an app container: builds may fail".
+
+The fix is to start the pool outside the app:
+
+- from a normal terminal (Windows Terminal, PowerShell or cmd opened from the Start menu):
+  `autopilot pool run`;
+- or as a scheduled task: `autopilot schedule set --at HH:mm --yes` (see "Scheduled runs"), which Task
+  Scheduler starts as the current user, outside any app container.
+
+The worktree root does not change in this version.
 
 ## Command line
 
