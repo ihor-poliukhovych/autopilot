@@ -23,6 +23,7 @@ class FakeElement extends FakeNode {
   }
   hasClass(c) { return this.className.split(/\s+/).includes(c); }
   get textContent() { return this.children.map(c => c.textContent).join(''); }
+  set textContent(v) { this.replaceChildren(); if (v !== '') this.append(String(v)); }
   setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'class') this.className = String(v); if (k.startsWith('data-')) this.dataset[k.slice(5)] = String(v); }
   getAttribute(k) { return this.attrs[k] ?? null; }
   removeAttribute(k) { delete this.attrs[k]; }
@@ -35,7 +36,7 @@ class FakeElement extends FakeNode {
       node.remove(); node.parentNode = this; this.children.push(node);
     }
   }
-  replaceChildren() { for (const c of this.children) c.parentNode = null; this.children = []; }
+  replaceChildren(...items) { for (const c of this.children) c.parentNode = null; this.children = []; if (items.length) this.append(...items); }
   after(node) { const p = this.parentNode; p.children.splice(p.children.indexOf(this) + 1, 0, node); node.parentNode = p; }
   get isConnected() { return true; }
   matches(sel) { return sel.split('.').filter(Boolean).every(c => this.hasClass(c)); }

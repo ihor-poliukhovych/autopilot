@@ -2,31 +2,23 @@ using System.Text.RegularExpressions;
 
 namespace Autopilot.Web.Tests;
 
+/// <summary>The head of the Tasks page (task 436, GoOps look in #572): stats, live indicator, Group, New task, chips and search.</summary>
 public sealed class TasksToolbarTests
 {
-    private static string Wwwroot(string relative)
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            var path = Path.Combine(dir.FullName, "src", "Autopilot.Web", "wwwroot", relative);
-            if (File.Exists(path)) return File.ReadAllText(path);
-            dir = dir.Parent;
-        }
-        throw new FileNotFoundException(relative);
-    }
+    private static string Wwwroot(string relative) => WwwrootFiles.Read(relative);
 
     [Fact]
-    public void Toolbar_has_the_stats_strip_left_and_refresh_group_new_task_right_and_no_search_button_or_banner()
+    public void Toolbar_has_the_stats_strip_left_and_live_indicator_group_new_task_right_and_no_search_button_or_banner()
     {
         var js = Wwwroot("js/tasks.js");
         Assert.Contains("data-part': 'tasks-toolbar'", js);
         Assert.Contains("class: 'tb-stats'", js);
         Assert.Contains("class: 'tb-controls'", js);
-        Assert.Contains("'Refresh'", js);
+        Assert.Contains("liveIndicator({ every: 5", js);
+        Assert.Contains("groupMenu(ctx, go)", js);
         Assert.Contains("'+ New task'", js);
+        Assert.DoesNotContain("'Refresh')", js);
         Assert.DoesNotContain("'Search')", js);
-        Assert.DoesNotContain("A run is active (${data.status.owner}). `", js);
         Assert.DoesNotContain("banner info", js);
     }
 
@@ -34,47 +26,32 @@ public sealed class TasksToolbarTests
     public void Live_search_is_debounced_and_enter_still_works()
     {
         var js = Wwwroot("js/tasks.js");
-        Assert.Contains("search.addEventListener('input'", js);
-        Assert.Contains("setTimeout(runSearch, 300)", js);
-        Assert.Contains("ev.key === 'Enter'", js);
-        Assert.Contains("query.q = search.value.trim()", js);
-        Assert.Contains("if (keepFocus) search.focus()", js);
-
-        // The input handler must debounce into runSearch, which rebuilds the query and reloads the list.
         Assert.Matches(@"search\.addEventListener\('input', \(\) => \{ clearTimeout\(debounce\); debounce = setTimeout\(runSearch, 300\); \}\);", js);
-        Assert.Matches(@"const runSearch = \(\) => \{ query\.q = search\.value\.trim\(\); query\.page = 1; load\(\)", js);
-        // The list request carries the query to the server, whose filtering is covered by TaskTriageAndListTests.
-        Assert.Contains("if (query.q) params.set('q', query.q)", js);
+        Assert.Contains("ev.key === 'Enter'", js);
+        // The search filters the loaded list in the page (#572); the rules match TaskQuery on the server.
+        Assert.Contains("const runSearch = () => { filter.q = search.value.trim(); paint(); };", js);
+        Assert.Contains("title.toLowerCase().includes(q.toLowerCase()) || entry.id === q.replace(/^#/, '')", Wwwroot("js/tasks-filter.js"));
     }
 
     [Fact]
-    public void Search_input_is_always_in_the_search_row_and_clear_the_filter_empties_it()
+    public void Search_input_sits_in_the_filter_row_and_Clear_empties_it_and_every_chip()
     {
         var js = Wwwroot("js/tasks.js");
-        Assert.DoesNotContain("hasTasks || query.q ? search : null", js);
-        Assert.Matches(@"h\('div', \{ class: 'tb-filters', 'data-part': 'task-search' \},\s*search,", js);
-        Assert.Contains("query.q = ''; search.value = '';", js);
+        Assert.Matches(@"h\('div', \{ class: 'filters tb-filters', 'data-part': 'task-search' \},\s*CHIPS\.map", js);
+        Assert.Contains("h('label', { class: 'tb-searchbox' }, svgIcon(LOUPE, 13, 13), search)", js);
+        Assert.Contains("search.value = '';\n    for (const [k] of CHIPS) chips[k].choose([]);", js.Replace("\r\n", "\n"));
     }
 
     [Fact]
     public void Stats_strip_shows_counts_filters_and_marks_the_active_one()
     {
         var js = Wwwroot("js/tasks.js");
-        foreach (var label in new[] { "'All'", "'Needs a person'", "'Agent-ready'", "'Not triaged'", "'Stale triage'" })
+        foreach (var label in new[] { "'All'", "'Needs a person'", "'Agent-ready'", "'Not triaged'", "'Stale triage'", "'In the pool'" })
             Assert.Contains(label, js);
         Assert.Contains("data-part': 'task-filters'", js);
-        Assert.Contains("tb-stat${query.state === value ? ' active' : ''}", js);
-        Assert.Contains("'aria-pressed': String(query.state === value)", js);
+        Assert.Contains("tb-stat${on ? ' active' : ''}", js);
         Assert.Contains("class: 'tb-stat-count'", js);
         Assert.Contains("String(data.counts[count])", js);
-    }
-
-    [Fact]
-    public void Run_chip_links_to_the_running_pipeline_only_when_a_run_is_active()
-    {
-        var js = Wwwroot("js/tasks.js");
-        Assert.Contains("data.status.busy", js);
-        Assert.Contains("class: 'chip run tb-run', href: pipelineHref(ctx.key, true)", js);
     }
 
     [Fact]
@@ -82,13 +59,9 @@ public sealed class TasksToolbarTests
     {
         var css = Wwwroot("app.css");
         Assert.Contains("gap: var(--gutter)", Regex.Match(css, @"^\.tasks-toolbar \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value);
-        Assert.Contains("font-size: var(--fs-body)", Regex.Match(css, @"^\.tasks-toolbar \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value);
         Assert.Contains("min-height: var(--h-control)", Regex.Match(css, @"^\.tb-btn \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value);
-        Assert.Contains("min-height: var(--h-control)", Regex.Match(css, @"^\.tb-stat \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value);
         Assert.Matches(@"--h-control:\s*32px", css);
         Assert.Matches(@"--h-touch:\s*44px", css);
-        Assert.Matches(@"--fs-body:\s*13px", css);
-        Assert.Matches(@"--gutter:\s*10px", css);
-        Assert.Matches(@"@media \(max-width: 640px\) \{\s*\.tasks-toolbar \{[^}]*\}[^@]*\.tb-btn, \.tb-stat, \.tb-run \{ min-height: var\(--h-touch\)", css);
+        Assert.Matches(@"@media \(max-width: 640px\) \{\s*\.tasks-toolbar \{[^}]*\}[^@]*\.tb-btn, \.tb-stat \{ min-height: var\(--h-touch\)", css);
     }
 }

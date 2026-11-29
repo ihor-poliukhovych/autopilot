@@ -103,10 +103,11 @@ public sealed class RunsRedirectTests
     }
 
     [Fact]
-    public void Project_card_and_tasks_toolbar_pills_use_the_same_pipeline_running_link()
+    public void Project_card_links_to_the_running_pipeline_and_the_Tasks_page_leaves_the_run_chip_to_the_header()
     {
         Assert.Contains("href: pipelineHref(p.key, true)", File.ReadAllText(Wwwroot("js/projects.js")));
-        Assert.Contains("href: pipelineHref(ctx.key, true)", File.ReadAllText(Wwwroot("js/tasks.js")));
+        // #572: the header's run chip is on every page, so the Tasks head no longer repeats it.
+        Assert.DoesNotContain("tb-run", File.ReadAllText(Wwwroot("js/tasks.js")));
     }
 
     [Fact]

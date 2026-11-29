@@ -59,7 +59,7 @@ public sealed class CompactTasksPageTests
         Assert.Equal("Needs a person", v.GetProperty("human").GetProperty("text").GetString());
         Assert.Equal("R", v.GetProperty("run").GetString());
         Assert.Equal("T", v.GetProperty("tri").GetString());
-        Assert.Equal(["Task", "Triage", "Autopilot steps", "Labels", "Last"], v.GetProperty("columns").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Task", "Triage", "Autopilot steps", "Labels", "Updated"], v.GetProperty("columns").EnumerateArray().Select(x => x.GetString()));
     }
 
     [Fact]
@@ -98,7 +98,7 @@ public sealed class CompactTasksPageTests
         if (r is not { } v) return;
         Assert.Equal(["10", "11", "12", "13"], v.GetProperty("ids").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal([false, true, true, false], v.GetProperty("kids").EnumerateArray().Select(x => x.GetBoolean()));
-        Assert.Equal(["Task", "Triage", "Autopilot steps", "Labels", "Last"], v.GetProperty("head").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Task", "Triage", "Autopilot steps", "Labels", "Updated"], v.GetProperty("head").EnumerateArray().Select(x => x.GetString()).Where(x => x != ""));
         Assert.StartsWith("group · 2 tasks", v.GetProperty("groupMeta").GetString());
         Assert.Contains("1 of 2 done", v.GetProperty("groupMeta").GetString());
         Assert.Equal(["1/2"], v.GetProperty("progress").EnumerateArray().Select(x => x.GetString()));
@@ -132,7 +132,7 @@ public sealed class CompactTasksPageTests
     {
         var js = WwwrootFiles.Read("js/tasks.js");
         Assert.Contains("class: 'tb-stats', 'data-part': 'task-filters'", js);
-        Assert.Contains("'aria-pressed': String(query.state === value)", js);
+        Assert.Contains("'aria-pressed': String(on), onclick: () => pickTriage(value)", js);
         Assert.Contains("h('b', { class: 'tb-stat-count' }, String(data.counts[count]))", js);
         foreach (var label in new[] { "'All'", "'Needs a person'", "'Agent-ready'", "'Not triaged'", "'Stale triage'" }) Assert.Contains(label, js);
         Assert.DoesNotContain("h('h1', {}, 'Tasks')", js);
@@ -161,7 +161,7 @@ public sealed class CompactTasksPageTests
         Assert.Contains("min-height: var(--h-control)", Rule(".tb-stat"));
         Assert.Contains("min-height: var(--h-control)", Rule(".tb-btn"));
         var phone = Regex.Match(css, @"@media \(max-width: 640px\) \{\s*\.tasks-toolbar \{.*?\n\}", RegexOptions.Singleline).Value;
-        Assert.Contains(".tb-btn, .tb-stat, .tb-run { min-height: var(--h-touch); }", phone);
+        Assert.Contains(".tb-btn, .tb-stat { min-height: var(--h-touch); }", phone);
         Assert.Contains("min-height: var(--h-touch); row-gap: 0;", phone);
         Assert.Contains(".tt-hit { min-width: var(--h-touch); min-height: var(--h-touch); }", phone);
         Assert.Contains(".tt-twist { width: var(--h-touch); height: var(--h-touch); }", phone);
