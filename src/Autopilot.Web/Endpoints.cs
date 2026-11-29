@@ -82,6 +82,22 @@ internal static class Endpoints
         project.MapPost("/setup/check",(string key, StepBody b, ProjectScopes p, SetupService s, CancellationToken ct) =>
             s.CheckAsync(b.Step, b.Draft with { Key = key, RepositoryFolder = p.Get(key).Project.RepositoryFolder }, ct));
 
+        // ----- onboarding analysis: estimate, start (only with an explicit confirm; runs in the background) and state -----
+        api.MapGet("/onboarding/estimate", () => OnboardingOperations.Estimate());
+        project.MapGet("/onboarding/estimate", (string key, ProjectScopes p) =>
+        {
+            p.Get(key);
+            return OnboardingOperations.Estimate();
+        });
+        project.MapGet("/onboarding/state", (string key, ProjectScopes p, OnboardingOperations o) => o.State(p.Get(key)));
+        project.MapPost("/onboarding/start", (string key, OnboardingStartBody? b, ProjectScopes p, OnboardingOperations o) =>
+        {
+            var state = o.Start(p.Get(key), b);
+            return state.State == OnboardingOperations.Running
+                ? Results.Accepted($"/api/projects/{key}/onboarding/state", state)
+                : Results.Ok(state);
+        });
+
         project.MapPost("/azure-devops/import", (string key, ImportBody b, ProjectScopes p, SetupService s, CancellationToken ct) =>
             s.ImportAsync(p.Get(key), b.DryRun, b.Limit, ct));
 

@@ -113,13 +113,18 @@ const D = await import(new URL('wizard-draft.js', base).href);
 
 // The fake api: the analysis of the folder, the checks (always passing) and the create call.
 const calls = [];
+const starts = [];  // the bodies of POST /projects/demo/onboarding/start
 let checkRound = 0;
 let holdChecks = false;  // when set, each check call waits until release() answers it
 let holdProjects = false;  // when set, POST /projects waits until release() answers it
 const held = [];
 const release = async () => { while (held.length) held.shift()(); await settle(); };
 globalThis.__api = {
-  get: async path => { calls.push('GET ' + path); throw new Error('unexpected ' + path); },
+  get: async path => {
+    calls.push('GET ' + path);
+    if (path === '/onboarding/estimate') return { agentRuns: 1, maxSteps: 30, maxTokens: 200000 };
+    throw new Error('unexpected ' + path);
+  },
   post: async (path, body) => {
     calls.push('POST ' + path);
     if (path === '/wizard/analyze') {
@@ -138,6 +143,7 @@ globalThis.__api = {
     if (path === '/wizard/check') { checkRound++; return { passed: true, checks: [{ name: `Round ${checkRound}`, status: 'ok' }] }; }
     if (path === '/projects' && holdProjects) await new Promise(r => held.push(r));
     if (path === '/projects') return {};
+    if (path === '/projects/demo/onboarding/start') { starts.push(body); return { state: 'running' }; }
     throw new Error('unexpected ' + path);
   },
   put: async path => { calls.push('PUT ' + path); return {}; },
@@ -348,6 +354,31 @@ switch (scenario) {
     o.secondPressProjects = count('POST /projects');
     await release(); await Promise.all(first); await Promise.all(second); await settle();
     o.projectsAfter = count('POST /projects');
+    o.goes = goes;
+    result = o;
+    break;
+  }
+  case 'analysis-skip':
+  case 'analysis-confirm':
+  case 'summary-analysis-confirm': {
+    // The estimate is shown above Create; only a ticked confirm box starts the analysis, after the project exists.
+    const view = await mount();
+    await analyze(view, 'C:\\code\\demo');
+    if (scenario === 'summary-analysis-confirm') {
+      await click(button(view, 'Advanced: go through the settings step by step'));
+      for (let i = 0; i < 4; i++) await click(button(view, 'Check and continue'));
+      await click(button(view, 'Check and go to the summary'));
+    }
+    const box = all(view).find(e => e.attrs['data-part'] === 'analysis-confirm');
+    const estimate = all(view).find(e => e.attrs['data-part'] === 'analysis-estimate')?.textContent ?? null;
+    const o = { estimate, boxChecked: box?.checked ?? null, boxEnabled: box ? !box.disabled : null, estimateCalls: count('GET /onboarding/estimate') };
+    if (scenario !== 'analysis-skip') { box.checked = true; fire(box, 'change'); await settle(); }
+    o.createEnabledAfterTick = !button(view, 'Add this project').disabled;
+    o.outdatedAfterTick = view.textContent.includes('Out of date');
+    await click(button(view, 'Add this project'));
+    o.projects = count('POST /projects');
+    o.starts = starts;
+    o.order = calls.filter(c => c.startsWith('POST /projects'));
     o.goes = goes;
     result = o;
     break;
