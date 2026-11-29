@@ -33,6 +33,9 @@ public sealed class FolderIndex
     private static readonly HashSet<string> KeptDotFolders = new(StringComparer.OrdinalIgnoreCase)
     {
         ".github", ".claude", ".azuredevops", ".pipelines", ".circleci", ".gitlab", ".devcontainer", ".husky",
+
+        // Rule folders of other coding assistants, listed as context documents.
+        ".cursor", ".windsurf", ".clinerules",
     };
 
     private readonly string? _commit;

@@ -1,5 +1,5 @@
 ---
-title: Run log by stage and the cost of a task
+title: Run log, cost and the shared task panel
 kind: feature
 tags: [pipeline, pool, cost, tokens, run-log]
 status: current
@@ -47,3 +47,11 @@ refreshes every 4 seconds.
 
 When the selected task waits for a person, the panel shows the Inbox question card above the stepper (D-033):
 pick an option (it only selects), add a note, then Save. The card stays while the panel refreshes.
+
+## One panel on the Tasks and the Pipeline page
+
+The detail on the right is the same component on both pages (D-036): task number, title and meta line, then
+the tabs **Task** (the task's text, triage, comments and history), **Pipeline** (only for a task that went
+through the pipeline: stepper, question card, Cost, Log) and **System diff** (when a diff page exists). From
+Tasks it opens on Task, from Pipeline on Pipeline. The Pipeline tab looks like the GoOps Autopilot Pipelines
+panel: stations on one track, a ring on the current one, step pills, "Cost ... at API prices" and "Log".

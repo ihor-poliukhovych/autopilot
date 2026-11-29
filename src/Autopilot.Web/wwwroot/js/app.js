@@ -11,6 +11,7 @@ import * as knowledge from './knowledge.js';
 import * as settings from './settings.js';
 import * as wizard from './wizard.js';
 import { pipelineHref, isOldRunsList } from './pipelinelink.js';
+import { parseRoute, projectPage } from './routes.js';
 import './feedback.js';
 
 const TABS = [
@@ -45,10 +46,14 @@ document.getElementById('theme-toggle').addEventListener('click', () => {
 
 // ---- routing ----
 function parse() {
-  const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
-  if (parts[0] === 'p' && parts[1]) return { name: 'project', key: parts[1], tab: parts[2] || 'inbox', rest: parts.slice(3) };
-  if (parts[0] === 'new') return { name: 'new' };
-  return { name: 'projects' };
+  return parseRoute(location.hash);
+}
+
+function notFound(address, href, label) {
+  return h('div', { class: 'card not-found' },
+    h('h1', {}, 'Page not found'),
+    h('p', {}, 'There is no page at ', h('code', {}, address), '.'),
+    h('p', {}, h('a', { href }, label)));
 }
 
 export function go(path) { location.hash = '#/' + path; }
@@ -89,9 +94,13 @@ async function route() {
       const project = state.projects.find(p => p.key === r.key);
       if (!project) {
         stage.append(h('div', { class: 'banner bad' }, `There is no project "${r.key}".`));
+      } else if (projectPage(r.tab) === 'not-found') {
+        renderTabs(tabBar, r, null);
+        clear(tabs).append(tabBar);
+        document.title = `Not found · ${project.displayName} · Autopilot`;
+        stage.append(notFound(location.hash, `#/p/${encodeURIComponent(r.key)}/inbox`, `Go to the ${project.displayName} Inbox`));
       } else {
-        const legacy = r.tab === 'run' ? 'runs' : r.tab;
-        const page = TABS.some(t => t[0] === r.tab) ? r.tab : (Object.hasOwn(LEGACY, r.tab) ? legacy : 'inbox');
+        const page = projectPage(r.tab);
         lastTab = page;
         const isLegacy = Object.hasOwn(LEGACY, page);
         const screen = isLegacy ? LEGACY[page] : (TABS.find(t => t[0] === page) || TABS[0])[2];
@@ -117,6 +126,9 @@ async function route() {
       }
     } else if (r.name === 'new') {
       stop = await wizard.render({ view: stage, mode: 'new', state, go, refreshState }) || null;
+    } else if (r.name === 'not-found') {
+      document.title = 'Not found · Autopilot';
+      stage.append(notFound(r.path, '#/projects', 'Go to Projects'));
     } else {
       await refreshState();
       stop = await projects.render({ view: stage, state, go }) || null;

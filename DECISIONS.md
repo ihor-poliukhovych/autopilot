@@ -569,3 +569,24 @@ runs the base itself.
 
 Consequences: tasks with the same base start their branch run later, but the machine runs one base suite
 instead of several. Runs in different processes (two pools, or a CLI gate next to the pool) do not share.
+
+## D-036 One detail panel for the Tasks and the Pipeline page, in the look of the GoOps Autopilot Pipelines panel (accepted, 2026-11-29)
+
+The Tasks page and the Pipeline page are two lists with their own filters, but each drew its own detail on the
+right, so a task looked different depending on where it was opened. Ihor asked for one panel, and for the
+Pipeline part to keep the look of the GoOps Autopilot Pipelines panel, which he likes.
+
+Decision: the detail on the right is one component (`detailPanel` in `pipeline.js`) on both pages. It has the
+task number large, the title and the meta line, then the tabs Task, Pipeline and System diff. Task is the
+Tasks page's own detail (triage, text, comments, history). Pipeline is the stepper with live sub-steps, Result
+and Note, the question card, Cost and Log. It shows only when the task went through the pipeline: a run, a job,
+a triage or pool entry (the card is not "outside autopilot"), or stored steps. System diff shows when a diff
+page exists. Opened from Tasks the panel shows Task first; opened from Pipeline it shows Pipeline first (System
+diff while a draft waits at Merge, Task for a task with no run). Nothing else differs. On the Pipeline page the
+tab is kept in the address (`/task`, `/diff`), and a refresh leaves an open Task tab alone, so its form keeps
+what is typed. The Pipeline tab follows the GoOps panel's layout: stations on one track, green where the task
+has passed, a ring around the current one, small pills for the steps, and labelled sections "Cost ... at API
+prices" and "Log". It uses this app's colour tokens, so light and dark both work.
+
+Consequences: a change to the panel shows on both pages. The Tasks page loads no extra list for the panel: the
+card comes from its list, and the steps from one small read.
