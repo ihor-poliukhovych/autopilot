@@ -366,3 +366,16 @@ old defaults.
 Consequences: a front-end project can install, test, lint and type check from its first run, and its specs
 count as tests. The configured build and test command lines stay allowed on top of the list, as before.
 An install smoke test and a workspace tool version check are not part of this change.
+
+## D-028 GitHub CI builds every PR but runs the tests only by hand, for a few days (accepted, 2026-11-29)
+
+Context: the full suite takes over ten minutes per run on the GitHub runners, and it fails now and then on
+timing alone, so each PR into main waited a long time. Human asked to pause the tests there.
+
+Decision: the `windows-latest` and `ubuntu-latest` jobs still run on every PR and push to main, and they still
+build, so the required checks of main stay as they are. The test step runs only when the workflow is started
+by hand (Run workflow). Before a PR goes into main, the affected test projects run locally and must be green.
+
+Consequences: a PR into main is checked in about three minutes. A test that fails only on Linux or on a slow
+machine is not caught until someone runs the workflow by hand. Undo this by removing the `if:` on the Test
+step in `.github/workflows/build.yml`.
