@@ -42,6 +42,10 @@ public sealed record ProjectDraft
     public RoleDraft Triage { get; init; } = new(null, 20);
     public RoleDraft Implementer { get; init; } = new(null, 60);
     public RoleDraft Reviewer { get; init; } = new(null, 30);
+
+    /// <summary>pool.master.model. Null or empty means the claude CLI's default.</summary>
+    public string? MasterModel { get; init; }
+
     // Doubles, so a non-whole number reaches the save check and is named, instead of failing to parse.
     public double MaxFilesChanged { get; init; } = 6;
     public double MaxSourceLinesChanged { get; init; } = 150;
@@ -90,6 +94,7 @@ public sealed record ProjectDraft
             Triage = new RoleDraft(config.Roles.Triage.Model, config.Roles.Triage.MaxToolCalls, config.Roles.Triage.AllowedCommands),
             Implementer = new RoleDraft(config.Roles.Implementer.Model, config.Roles.Implementer.MaxToolCalls, config.Roles.Implementer.AllowedCommands),
             Reviewer = new RoleDraft(config.Roles.Reviewer.Model, config.Roles.Reviewer.MaxToolCalls, config.Roles.Reviewer.AllowedCommands),
+            MasterModel = config.Pool?.Master?.Model,
             MaxFilesChanged = config.Gate.MaxFilesChanged,
             MaxSourceLinesChanged = config.Gate.MaxSourceLinesChanged,
             RequireTestChange = config.Gate.RequireTestChange,
@@ -168,6 +173,10 @@ public sealed record ProjectDraft
                 Reviewer = current.Roles.Reviewer with { Model = Model(Reviewer.Model), MaxToolCalls = Reviewer.MaxToolCalls, AllowedCommands = Reviewer.AllowedCommands is null ? current.Roles.Reviewer.AllowedCommands : Clean(Reviewer.AllowedCommands) },
             },
             Modules = current.Modules with { WorkItems = workItems, Publisher = publisher },
+            Pool = (current.Pool ?? new PoolConfig()) with
+            {
+                Master = ((current.Pool ?? new PoolConfig()).Master ?? new PoolMasterConfig()) with { Model = Model(MasterModel) },
+            },
         };
     }
 }
