@@ -171,7 +171,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         {
             foreach (var item in items)
             {
-                results.Add(await TriageOneAsync(item, worktree, context, ct).ConfigureAwait(false));
+                results.Add(await TriageOneAsync(item, worktree, baseCommit, context, ct).ConfigureAwait(false));
             }
         }
         finally
@@ -357,7 +357,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         return new RunSummary(triage, implemented, skipped);
     }
 
-    private async Task<TriageItemResult> TriageOneAsync(WorkItem item, string worktree, ProjectContext context, CancellationToken ct)
+    private async Task<TriageItemResult> TriageOneAsync(WorkItem item, string worktree, string baseCommit, ProjectContext context, CancellationToken ct)
     {
         Write($"{item.Id}: triage");
         var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, MergeGate.ProtectedPaths.Concat(ContextPaths.ProtectedPatterns(_config.Context)).ToList(), context);
@@ -374,6 +374,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         await _triageStore.SaveAsync(item, triage, ct).ConfigureAwait(false);
         await options.WorkItems.RecordTriageAsync(item.Id, triage, ct).ConfigureAwait(false);
+        await _triageStore.SaveBaseCommitAsync(item.Id, baseCommit, ct).ConfigureAwait(false);
         return new TriageItemResult(item.Id, item.Title, triage, null);
     }
 

@@ -44,7 +44,10 @@ public sealed class IntegrationService(
     }
 
     /// <summary>The stored branch of this project, or null before the first pool run.</summary>
-    public string? CurrentBranch()
+    public string? CurrentBranch() => StoredBranch(workspace, projectKey);
+
+    /// <summary>The stored integration branch of a project, or null before the first pool run. Needs no git or config.</summary>
+    public static string? StoredBranch(Workspace.Workspace workspace, string projectKey)
     {
         using var connection = workspace.Open();
         return Db.Query(connection, r => r.GetString(0), "SELECT branch FROM pool_integration WHERE project_key = $k", ("$k", projectKey)).FirstOrDefault();
