@@ -19,9 +19,9 @@ public sealed record PipelineCost(
 /// </summary>
 public sealed record PipelineStageModel(string Stage, string Role, string Model);
 
-/// <summary>What the detail panel loads for the selected task: the log by stage, the cost, the live sub-steps and the models the runs used.</summary>
+/// <summary>What the detail panel loads for the selected task: the log by stage, the cost, the live sub-steps, the models the runs used and the questions.</summary>
 public sealed record PipelineRunSteps(IReadOnlyList<PipelineLogGroup> Log, PipelineCost Cost, IReadOnlyList<PipelineStage> Stages, bool Live,
-    IReadOnlyList<PipelineStageModel>? Models = null);
+    IReadOnlyList<PipelineStageModel>? Models = null, IReadOnlyList<TaskQuestion>? Questions = null);
 
 /// <summary>Builds the log by stage and the Cost block from the stored steps of a task's run (D-030, task 366).</summary>
 public static class PipelineRunView
