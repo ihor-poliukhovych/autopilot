@@ -4,6 +4,7 @@ import { pipelineHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
 import { selfCheckLine, selfCheckBanner } from './poolselfcheck.js';
 import { runPoolButton } from './poolrun.js';
+import { signInButton } from './claudeaccount.js';
 import {
   STEPS, stepper, statePill, subChips, progressSegments, statLine, rowPill, queueWindow, eventView, eventWindow,
   readinessCounts, waitingPlace, estimateAgentRuns, startedAt, EVENT_CAP, stageLine, summarySentence, workingSlots,
@@ -147,11 +148,13 @@ export async function render({ view, key }) {
     const branch = i?.enabled ? (i.branch ?? `new branch from ${i.baseBranch}`) : `no integration branch, PRs go to ${i?.baseBranch ?? 'the base branch'}`;
     const { lead, chips } = subChips(status);
     const problem = selfCheckBanner(status);
-    const run = runPoolButton(items.length);
+    const run = runPoolButton(items.length, status?.pause);
+    // While a run works and nobody paused it, Pause stops new tasks; the started ones finish. Resume is in the pause block.
+    const pause = h('button', { type: 'button', onclick: async () => { try { await post(`${base(key)}/pool/pause`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Pause');
     const action = status?.busy
-      ? h('a', { class: 'btn', href: pipelineHref(key, true) }, 'Follow the run')
+      ? [status?.pause ? null : pause, h('a', { class: 'btn', href: pipelineHref(key, true) }, 'Follow the run')]
       : [run.hint ? h('span', { class: 'hint pool-run-hint', id: run.hint.id }, run.hint.text) : null,
-        h('button', { ...run.attrs, onclick: () => runPool() }, run.label)];
+        h('button', { ...run.attrs, onclick: () => runPool(run.resume) }, run.label)];
     put(heroCard,
       h('div', { class: 'pool-title' },
         h('div', { class: 'pool-title-text' }, h('h1', {}, 'Pool'),
@@ -164,7 +167,8 @@ export async function render({ view, key }) {
           ]))),
       status?.pause ? h('div', { class: 'pool-pause', role: 'status' },
         h('p', {}, h('b', {}, 'Paused. '), status.pause.reason, status.pause.retryAt ? ` It can start again after ${new Date(status.pause.retryAt).toLocaleString()}.` : ''),
-        h('button', { type: 'button', class: 'sm', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now')) : null,
+        h('button', { type: 'button', class: 'sm', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now'),
+        status.pause.accountProblem ? signInButton('sm') : null) : null,
       problem ? h('div', { class: 'pool-selfcheck-problem', role: 'alert', 'data-part': 'pool-selfcheck-problem' },
         h('p', {}, h('b', {}, 'Self-check found a problem. '), problem.reason),
         problem.action ? h('p', { class: 'small' }, h('b', {}, 'Suggested: '), problem.action) : null) : null,
@@ -224,8 +228,8 @@ export async function render({ view, key }) {
         interrupted ? h('button', { type: 'button', class: 'sm pool-putback', onclick: () => putBack(key, row.id, { post, toast, reload: () => refresh(true) }) }, 'Put back') : null,
         rowMenu(row, rank, win.visible.length));
     })));
-    if (win.hidden) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'ghost sm', onclick: () => { showAllRows = true; queueView(); } }, `Show ${win.hidden} more`)));
-    else if (win.canCollapse) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'ghost sm', onclick: () => { showAllRows = false; queueView(); } }, 'Show fewer')));
+    if (win.hidden) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'link', onclick: () => { showAllRows = true; queueView(); } }, `Show ${win.hidden} more`)));
+    else if (win.canCollapse) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'link', onclick: () => { showAllRows = false; queueView(); } }, 'Show fewer')));
     if (focusAfter) { queue.querySelector(`.pool-kebab[data-id="${CSS.escape(focusAfter)}"]`)?.focus(); }
     focusAfter = null;
   }
@@ -237,7 +241,7 @@ export async function render({ view, key }) {
     const hasAny = win.rows.length > 0;
     put(events, h('div', { class: 'pool-head' }, h('h2', {}, 'Events'),
       (status?.timeline?.length ?? 0) > EVENT_CAP
-        ? h('button', { type: 'button', class: 'ghost sm', onclick: () => { showAllEvents = !showAllEvents; eventsView(); } }, showAllEvents ? 'Fewer events' : `All events (${status.timeline.length})`) : null));
+        ? h('button', { type: 'button', class: 'link', onclick: () => { showAllEvents = !showAllEvents; eventsView(); } }, showAllEvents ? 'Fewer events' : `All events (${status.timeline.length})`) : null));
     if (!hasAny) {
       put(events, h('div', { class: 'pool-empty' }, clockIcon(), h('b', {}, 'Nothing has run yet'),
         h('span', {}, 'Starts, merges and questions for you will show up here as the pool works.')));
@@ -269,7 +273,7 @@ export async function render({ view, key }) {
   }
 
   // ----- the run confirmation -----
-  async function runPool() {
+  async function runPool(resume = false) {
     await refresh(true);
     if (!items.length) { toast('The pool is empty. Add tasks to it first.', true); return; }
     const s = status.settings;
@@ -302,8 +306,8 @@ export async function render({ view, key }) {
     });
     if (!ok) return;
     try {
-      await post(`${base(key)}/pool/run`, { limit: limit.value ? Number(limit.value) : null });
-      toast('Pool run started. Follow it on the Runs page.');
+      await post(`${base(key)}/pool/run`, { limit: limit.value ? Number(limit.value) : null, resume });
+      toast(resume ? 'Pause lifted and pool run started. Follow it on the Runs page.' : 'Pool run started. Follow it on the Runs page.');
       await load();
     } catch (e) { toast(e.message, true); }
   }

@@ -16,7 +16,7 @@ public sealed class CompactPipelineCssTests
 
     [Theory]
     [InlineData(".pipeline-filters .pf { height: 28px;")]
-    [InlineData("border-top: 1px solid var(--border)")]
+    [InlineData("border-top: 1px solid var(--line)")]
     [InlineData("padding: 6px 10px; box-sizing: border-box; min-height: 77px")]
     [InlineData(".pcard-title { margin: 2px 0 4px; font-size: 13px")]
     [InlineData(".pcard .dot { width: 9px; height: 9px; }")]

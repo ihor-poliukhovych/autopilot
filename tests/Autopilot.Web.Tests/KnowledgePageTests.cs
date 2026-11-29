@@ -88,6 +88,48 @@ public sealed class KnowledgePageTests
         if (Run("empty") is not { } r) return;
         Assert.Equal("0 entries", r.GetProperty("count").GetString());
         Assert.Contains("docs/knowledge", r.GetProperty("empty").GetString());
+        Assert.Contains("No entries yet", r.GetProperty("empty").GetString());
+    }
+
+    [Fact]
+    public void Delete_sits_next_to_Edit_only_for_editable_entries_and_asks_with_the_title_path_and_what_links_to_it()
+    {
+        if (Run("delete") is not { } r) return;
+        Assert.False(r.GetProperty("adrHasDelete").GetBoolean(), "a decision record outside docs/knowledge cannot be deleted");
+        Assert.True(r.GetProperty("nextToEdit").GetBoolean());
+        Assert.Contains("danger", r.GetProperty("deleteClass").GetString());
+        Assert.Contains("No other entry links to it.", r.GetProperty("lonelyText").GetString());
+
+        var asked = r.GetProperty("asked");
+        Assert.True(asked.GetProperty("open").GetBoolean());
+        Assert.Contains("Coding style", asked.GetProperty("text").GetString());
+        Assert.Contains("docs/knowledge/coding-style.md", asked.GetProperty("text").GetString());
+        Assert.Contains("2 entries link to it", asked.GetProperty("text").GetString());
+        Assert.Equal(["Build steps docs/knowledge/area/build.md", "docs/knowledge/scratch.md"], Strings(asked.GetProperty("links")));
+        Assert.Equal("danger", asked.GetProperty("confirmClass").GetString());
+    }
+
+    [Fact]
+    public void Cancel_sends_nothing_a_failed_delete_keeps_the_entry_and_a_confirmed_one_goes_back_to_the_proposals()
+    {
+        if (Run("delete") is not { } r) return;
+        var cancel = r.GetProperty("afterCancel");
+        Assert.Equal(0, cancel.GetProperty("deletes").GetInt32());
+        Assert.Equal("docs/knowledge/coding-style.md", cancel.GetProperty("open").GetString());
+
+        var fail = r.GetProperty("afterFail");
+        Assert.Equal(["/projects/demo/kb/entry?path=docs%2Fknowledge%2Fcoding-style.md&version=v7"], Strings(fail.GetProperty("deletes")));
+        Assert.Equal("docs/knowledge/coding-style.md", fail.GetProperty("open").GetString());
+        Assert.Contains("changed since it was loaded", fail.GetProperty("toast").GetString());
+        Assert.True(fail.GetProperty("bad").GetBoolean());
+
+        var done = r.GetProperty("afterDelete");
+        Assert.Equal(2, done.GetProperty("deletes").GetArrayLength());
+        Assert.Equal("Deleted docs/knowledge/coding-style.md (not committed).", done.GetProperty("toast").GetString());
+        Assert.True(done.GetProperty("treeReloaded").GetBoolean());
+        Assert.False(done.GetProperty("reader").GetBoolean());
+        Assert.True(done.GetProperty("proposals").GetBoolean());
+        Assert.Equal("#/p/demo/knowledge", done.GetProperty("address").GetString());
     }
 
     [Fact]
