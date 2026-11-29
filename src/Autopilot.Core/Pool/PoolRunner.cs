@@ -848,13 +848,9 @@ public sealed class PoolRunner(
                     result = new ImplementResult(id, ImplementOutcome.Failed, ex.Message);
                 }
 
-                var infrastructure = result.Outcome == ImplementOutcome.Failed ? InfrastructureErrors.Classify(result.Message) : null;
-                if (infrastructure is not null)
+                if (result.Outcome == ImplementOutcome.Failed && InfrastructurePause(result.Message, config) is { } paused)
                 {
-                    // A usage limit is not the task's fault: the task stays, no retry is used, and the pause
-                    // lasts until the reset time in the message (or the configured minutes).
-                    var resetAt = UsageLimit.IsUsageLimit(result.Message) ? UsageLimit.ParseResetTime(result.Message, clock) : null;
-                    return Pause(id, infrastructure, config, resetAt);
+                    return paused;
                 }
 
                 switch (result.Outcome)
@@ -937,7 +933,7 @@ public sealed class PoolRunner(
                         switch (verdict.Kind)
                         {
                             case FailureKind.Infrastructure:
-                                return Pause(id, verdict.Reason, config);
+                                return InfrastructurePause(verdict.Reason, config) ?? Pause(id, verdict.Reason, config);
                             case FailureKind.AutopilotDefect:
                                 var title = string.IsNullOrWhiteSpace(verdict.BugTitle) ? $"Autopilot defect while working on task {id}" : verdict.BugTitle!;
                                 var bugId = await tasks.CreateBugAsync(title, $"Found by the pool master while task {id} failed.\n\n{verdict.Reason}\n\nLog excerpt:\n{Excerpt(result.Message)}", ct).ConfigureAwait(false);
@@ -1021,7 +1017,8 @@ public sealed class PoolRunner(
                 triage = await tasks.RetriageAsync(id, ct).ConfigureAwait(false);
                 if (triage.State == PoolTriageState.Missing)
                 {
-                    return NotReadyPark(null, $"The task could not be triaged: {Excerpt(triage.Detail)}");
+                    return InfrastructurePause(triage.Detail, config)
+                        ?? NotReadyPark(null, $"The task could not be triaged: {Excerpt(triage.Detail)}");
                 }
             }
 
@@ -1044,6 +1041,11 @@ public sealed class PoolRunner(
             if (verdict.Stop is { } stop)
             {
                 return new Processed(BucketStopped, null, stop, true);
+            }
+
+            if (verdict.Down is { } down && InfrastructurePause(down, config) is { } masterDown)
+            {
+                return masterDown;
             }
 
             if (verdict.Park is { } park)
@@ -1079,6 +1081,14 @@ public sealed class PoolRunner(
         Processed NotReadyPark(string? category, string reason) =>
             Parked(new ImplementResult(id, ImplementOutcome.NotReady, reason), category, reason);
 
+        // A usage limit or a lost sign-in is not the task's fault, whichever agent (triage, implementer, master) met
+        // it: the task stays queued, no retry is used, and the pool pauses until the reset time in the message (or
+        // the configured minutes). Null when the message is not an infrastructure error.
+        Processed? InfrastructurePause(string? message, PoolConfig config) =>
+            InfrastructureErrors.Classify(message) is { } reason
+                ? Pause(id, reason, config, UsageLimit.IsUsageLimit(message) ? UsageLimit.ParseResetTime(message, _options.Clock) : null)
+                : null;
+
         Processed Pause(string taskId, string reason, PoolConfig config, DateTimeOffset? resetAt = null)
         {
             var now = _options.Clock.GetUtcNow();
@@ -1106,7 +1116,7 @@ public sealed class PoolRunner(
     }
 
     /// <summary><c>Park</c>: leave the task for a person. <c>Stop</c>: the budget is used up, the task stays queued and the pool stops.</summary>
-    private sealed record AnswerVerdict(string? Park, string? Category, string? Stop = null);
+    private sealed record AnswerVerdict(string? Park, string? Category, string? Stop = null, string? Down = null);
 
     private async Task<AnswerVerdict> AnswerAsync(
         string id, PoolTaskInfo? info, string question, IPoolMaster master, PoolConfig config,
@@ -1158,6 +1168,12 @@ public sealed class PoolRunner(
         }
 
         var answer = await master.DecideAsync(new MasterQuestion(id, info?.Title ?? id, info?.Body ?? string.Empty, question), ct).ConfigureAwait(false);
+        if (answer.Failure is { } failure && InfrastructureErrors.Classify(failure) is not null)
+        {
+            // The master could not run (usage limit, sign-in): the question was not answered, so nothing is parked.
+            return new AnswerVerdict(null, null, Down: failure);
+        }
+
         if (MasterGuard.ParkReason(answer, alwaysAsk) is { } park)
         {
             return new AnswerVerdict(park, answer.Category);

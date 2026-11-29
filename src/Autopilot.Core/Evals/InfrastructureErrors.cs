@@ -7,16 +7,16 @@ namespace Autopilot.Core.Evals;
 /// </summary>
 public static class InfrastructureErrors
 {
+    private const string NotSignedIn = "Claude Code is not signed in. Run 'claude' once and sign in, then try again.";
+    private const string CouldNotAuthenticate = "Claude Code could not authenticate. Run 'claude' once and sign in, then try again.";
+
     private static readonly (string Needle, string Reason)[] Patterns =
     [
-        ("not logged in", "Claude Code is not signed in. Run 'claude' once and sign in, then try again."),
-        ("/login", "Claude Code is not signed in. Run 'claude' once and sign in, then try again."),
-        ("invalid api key", "Claude Code is not signed in. Run 'claude' once and sign in, then try again."),
-        ("authentication_error", "Claude Code could not authenticate. Run 'claude' once and sign in, then try again."),
-        ("oauth token", "Claude Code could not authenticate. Run 'claude' once and sign in, then try again."),
-        ("usage limit", "The Claude subscription's usage limit is reached. Wait until it resets, then try again."),
-        ("hit your limit", "The Claude subscription's usage limit is reached. Wait until it resets, then try again."),
-        ("limit will reset", "The Claude subscription's usage limit is reached. Wait until it resets, then try again."),
+        ("not logged in", NotSignedIn),
+        ("/login", NotSignedIn),
+        ("invalid api key", NotSignedIn),
+        ("authentication_error", CouldNotAuthenticate),
+        ("oauth token", CouldNotAuthenticate),
         ("rate limit", "Claude Code was rate limited. Wait a while, then try again."),
         ("rate_limit", "Claude Code was rate limited. Wait a while, then try again."),
         ("overloaded", "The Claude service is overloaded. Try again later."),
@@ -32,6 +32,11 @@ public static class InfrastructureErrors
             return null;
         }
 
+        if (UsageLimit.IsUsageLimit(message))
+        {
+            return UsageLimit.Reason;
+        }
+
         foreach (var (needle, reason) in Patterns)
         {
             if (message.Contains(needle, StringComparison.OrdinalIgnoreCase))
@@ -42,4 +47,10 @@ public static class InfrastructureErrors
 
         return null;
     }
+
+    /// <summary>
+    /// True when <paramref name="reason"/> (a reason this class gave) is about the Claude Code account: a usage limit
+    /// or a lost sign-in. Signing in with another account can end such a pause.
+    /// </summary>
+    public static bool IsAccountProblem(string? reason) => reason is UsageLimit.Reason or NotSignedIn or CouldNotAuthenticate;
 }

@@ -50,6 +50,12 @@ internal static class Endpoints
         api.MapGet("/autopilot-mode", (AutopilotModeOperations o) => o.Get());
         api.MapPut("/autopilot-mode", (AutopilotModeBody b, AutopilotModeOperations o) => o.Set(b));
 
+        // ----- Claude Code sign-in of this computer: the account every agent run uses -----
+        api.MapGet("/claude/account", (WebUiOptions o, CancellationToken ct) =>
+            o.ClaudeAccount?.StatusAsync(ct) ?? Task.FromResult(ClaudeAccountView.NotAvailable));
+        api.MapPost("/claude/login", (WebUiOptions o) =>
+            o.ClaudeAccount?.StartLogin() ?? new ClaudeLoginStart(false, "claude auth login", ClaudeAccountView.NotAvailable.Problem));
+
         // ----- feedback: builds the prefilled GitHub new-issue address; nothing is sent from here -----
         api.MapPost("/feedback", (FeedbackBody b) => Feedback.Build(b, WebUi.Version, Feedback.OperatingSystem, Feedback.LocalNames()));
 

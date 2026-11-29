@@ -657,3 +657,42 @@ re-queueing parked tasks and pausing on repeated failures stay a later task, wit
 Consequences: the running pool picks the check up only after it is restarted with this build. An old binary
 that reads a run holding a `SelfCheck` event would fail to parse it, so the pool and the UI must be updated
 together.
+
+## D-040 The Claude Code sign-in is shown and renewed from Settings, by the person in a console window (accepted, 2026-11-29)
+
+Context: every agent run uses the Claude Code sign-in of the computer (`claude` on PATH, its config folder in
+the user profile). On 29 Nov 2026 that account hit its 5-hour limit while the person had already signed in to
+another account in the desktop app; the pool kept the old one and nothing on the site showed which account it
+used.
+
+Decision: the Settings page has a "Claude Code account" group. `GET /api/claude/account` runs
+`claude auth status` with the same program the agent runs start and returns only `loggedIn`, `email`,
+`subscription`, `plan` and a problem text, never tokens or organisation ids. `POST /api/claude/login` opens
+`claude auth login` in a console window of its own (Windows only; elsewhere it returns the command to run).
+The person signs in there and in the browser; the UI never sees a password or a code. The page then reads
+the account every 3 seconds for up to 5 minutes until it changes. A sign-in form inside the page was rejected:
+it would have to pass the login link and code through the UI.
+
+Consequences: the sign-in is per computer, so the group is the same on every project. The running pool picks
+up a new sign-in on its next agent call, without a restart. Pausing the pool on a usage limit and offering the
+sign-in from that banner is task 569 (after 209).
+
+## D-041 A usage limit or a lost sign-in pauses the pool from any agent, as one Inbox item (accepted, 2026-11-29)
+
+Context: on 29 Nov 2026 the Claude Code account hit its 5-hour limit. The pause on a usage limit (task 209)
+did not start: Claude Code wrote "You've hit your 5-hour limit", and the classifier only knew the exact phrase
+"hit your limit". Triage and the pool master never checked their own errors at all. In six minutes the pool
+parked 95 tasks (failed retries, "could not be triaged", "the master did not decide", and every task that
+depended on them) and the Inbox got an item for each (task 569).
+
+Decision: `UsageLimit` matches "hit your ... limit" with up to two words in between (5-hour, weekly, Opus). The
+same pause is used whichever agent meets the error: the implementer, triage (a missing triage result whose
+error is an infrastructure error), the pool master answering a question (`MasterAnswer.Failure` carries the run
+error) and the pool master looking at a failure. The task stays in its place in the queue, no retry is used,
+and the pool waits until the reset time in the message. While the pool is paused by itself, the Inbox shows one
+"paused" item for the whole pause instead of one per task; a pause a person set is not shown there. When the
+pause is about the account (`PoolPause.AccountProblem`: usage limit or sign-in), the pause block on the Pool page
+and the Inbox item offer "Sign in with another account" (D-040).
+
+Consequences: the running pool keeps the old behaviour until it is restarted with this build. Tasks parked
+before this change stay parked; they are put back with `autopilot pool unpark`.
