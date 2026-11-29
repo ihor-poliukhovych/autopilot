@@ -59,3 +59,9 @@ and the others wait for its result (D-035). Before, each ran the full suite on i
 A failed attempt that uses up a retry is counted in the workspace, so restarting the pool gives a task no
 fresh retries. When the gate rejects a change, its message lists each finding and what the reviewer asked
 for, and the pool master writes its notes for the next attempt from that (D-037).
+
+## Run pool and pauses
+
+With a person pause the Run button reads "Resume and run" and sends `resume: true`; the server lifts the pause and
+starts. With a usage-limit pause, Run is disabled until the reset time, with "Paused until hh:mm: reason" next to it.
+`runPoolButton(count, pause, now)` in `poolrun.js`; `RunNow(scope, limit, resume)` (D-049).

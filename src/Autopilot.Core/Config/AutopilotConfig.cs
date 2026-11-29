@@ -57,6 +57,9 @@ public sealed record AutopilotConfig
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Effort { get; init; }
 
+    /// <summary>The pipeline strategy this project uses (a built-in id such as "simple" or "full"). Read and reported only; the runner does not use it yet.</summary>
+    public string Pipeline { get; init; } = Autopilot.Core.Pipeline.PipelineRegistry.DefaultId;
+
     public CommandsConfig Commands { get; init; } = new();
 
     /// <summary>Glob patterns (relative to the project root) the implementer may write to.</summary>

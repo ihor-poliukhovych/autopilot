@@ -3,19 +3,10 @@ using System.Text.RegularExpressions;
 
 namespace Autopilot.Web.Tests;
 
+/// <summary>The colour tokens of the new look (D-050): the design's values, light --faint #6f6d6b, AA contrast.</summary>
 public sealed class PaletteTests
 {
-    private static string Css()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            var path = Path.Combine(dir.FullName, "src", "Autopilot.Web", "wwwroot", "app.css");
-            if (File.Exists(path)) return File.ReadAllText(path);
-            dir = dir.Parent;
-        }
-        throw new FileNotFoundException("wwwroot/app.css not found above " + AppContext.BaseDirectory);
-    }
+    private static string Css() => File.ReadAllText(FindApp());
 
     // The three token blocks: light :root, the prefers-color-scheme dark block, and :root[data-theme="dark"].
     private static (string Light, string AutoDark, string ForcedDark) Blocks()
@@ -45,33 +36,38 @@ public sealed class PaletteTests
     }
 
     [Fact]
-    public void Dark_theme_uses_the_compact_warm_tokens_in_both_dark_blocks()
-    {
-        var (_, auto, forced) = Blocks();
-        var expected = new Dictionary<string, string>
-        {
-            ["--bg"] = "#161412", ["--surface"] = "#1d1b18", ["--surface-2"] = "#25221f", ["--surface-3"] = "#2f2b26",
-            ["--border"] = "#38342e", ["--border-strong"] = "#4a453d", ["--text"] = "#ebe6de", ["--text-2"] = "#cbc4b9",
-            ["--muted"] = "#a29a8e", ["--accent"] = "#6ba4de", ["--link"] = "#86b6e8", ["--ok"] = "#62b57f",
-            ["--warn"] = "#e2ac58", ["--bad"] = "#e2685d",
-        };
-        foreach (var block in new[] { auto, forced })
-            foreach (var (name, value) in expected)
-                Assert.Equal(value, Token(block, name));
-    }
-
-    [Fact]
-    public void Light_theme_uses_the_compact_warm_tokens()
+    public void Light_theme_uses_the_design_tokens_with_the_darker_faint()
     {
         var (light, _, _) = Blocks();
         var expected = new Dictionary<string, string>
         {
-            ["--bg"] = "#f3f0ea", ["--surface"] = "#fbfaf7", ["--surface-2"] = "#eeeae3", ["--surface-3"] = "#e4dfd6",
-            ["--border"] = "#d9d3c8", ["--text"] = "#24201b", ["--muted"] = "#665d51", ["--accent"] = "#2b6cb0",
-            ["--ok"] = "#22703c", ["--warn"] = "#85550a", ["--bad"] = "#ad2f27",
+            ["--page"] = "#faf9f8", ["--surface"] = "#ffffff", ["--raised"] = "#f3f2f1", ["--log"] = "#f3f2f1", ["--line"] = "#e1dfdd",
+            ["--line-soft"] = "#edebe9", ["--text"] = "#201f1e", ["--muted"] = "#605e5c", ["--faint"] = "#6f6d6b", ["--blue"] = "#0078d4",
+            ["--blue-hover"] = "#106ebe", ["--link"] = "#0062ad", ["--green"] = "#107c10", ["--amber"] = "#c87d0a", ["--amber-text"] = "#8a5300",
+            ["--red"] = "#c4314b", ["--violet"] = "#8764b8", ["--unlit"] = "#c8c6c4", ["--track"] = "#c8c6c4", ["--q-bg"] = "#fdf3e1",
         };
         foreach (var (name, value) in expected)
             Assert.Equal(value, Token(light, name));
+        Assert.Equal("rgba(0, 120, 212, .08)", Raw(light, "--sel"));
+    }
+
+    [Fact]
+    public void Dark_theme_uses_the_design_tokens_in_both_dark_blocks()
+    {
+        var (_, auto, forced) = Blocks();
+        var expected = new Dictionary<string, string>
+        {
+            ["--page"] = "#1e1e1e", ["--surface"] = "#252423", ["--raised"] = "#2d2c2b", ["--log"] = "#1b1a19", ["--line"] = "#3b3a39",
+            ["--line-soft"] = "#323130", ["--text"] = "#f3f2f1", ["--muted"] = "#c8c6c4", ["--faint"] = "#a19f9d", ["--blue"] = "#4fa3e3",
+            ["--blue-hover"] = "#72b6ea", ["--link"] = "#4fa3e3", ["--green"] = "#54b054", ["--amber"] = "#f1a940", ["--amber-text"] = "#f1a940",
+            ["--red"] = "#e05a52", ["--violet"] = "#b4a0e5", ["--unlit"] = "#605e5c", ["--track"] = "#605e5c", ["--q-bg"] = "#3a3226",
+        };
+        foreach (var block in new[] { auto, forced })
+        {
+            foreach (var (name, value) in expected)
+                Assert.Equal(value, Token(block, name));
+            Assert.Equal("rgba(79, 163, 227, .10)", Raw(block, "--sel"));
+        }
     }
 
     [Fact]
@@ -83,7 +79,7 @@ public sealed class PaletteTests
             ["--sp-2"] = "2px", ["--sp-4"] = "4px", ["--sp-6"] = "6px", ["--sp-8"] = "8px", ["--sp-10"] = "10px",
             ["--sp-12"] = "12px", ["--sp-16"] = "16px", ["--sp-20"] = "20px",
             ["--gutter"] = "10px", ["--left-col"] = "340px", ["--radius-panel"] = "8px", ["--radius-control"] = "6px",
-            ["--fs-body"] = "13px", ["--fs-label"] = "10.5px",
+            ["--fs-body"] = "13px", ["--fs-label"] = "10.5px", ["--page-max"] = "1440px", ["--page-pad"] = "24px",
             ["--h-control"] = "32px", ["--h-row-control"] = "24px", ["--h-hit"] = "32px", ["--h-chip"] = "28px",
             ["--h-topbar"] = "40px", ["--h-tab"] = "34px",
         };
@@ -92,7 +88,6 @@ public sealed class PaletteTests
         var css = Css();
         Assert.Matches(@"\.topbar\s*\{[^}]*min-height: var\(--h-topbar\)", css);
         Assert.Matches(@"\.tabs a\s*\{[^}]*min-height: var\(--h-tab\)", css);
-        Assert.Matches(@"\.chip\s*\{[^}]*min-height: var\(--h-chip\)", css);
         Assert.Matches(@"button, \.btn\s*\{[^}]*min-height: var\(--h-control\)", css);
         Assert.Matches(@"input, select, textarea\s*\{[^}]*min-height: var\(--h-control\)", css);
         Assert.Matches(@"button\.sm, \.btn\.sm\s*\{[^}]*min-height: var\(--h-row-control\)", css);
@@ -118,9 +113,6 @@ public sealed class PaletteTests
         var css = Css();
         Assert.Matches(@"\.app-layout\s*\{[^}]*gap: var\(--gutter\)", css);
         Assert.Matches(@"\.split\s*\{[^}]*gap: var\(--gutter\)", css);
-        Assert.Matches(@"\.pool-main\s*\{[^}]*gap: var\(--gutter\)", css);
-        Assert.Matches(@"\.pool-right\s*\{[^}]*gap: var\(--gutter\)", css);
-        Assert.Matches(@"\.pool-live\s*\{[^}]*gap: var\(--gutter\)", css);
     }
 
     [Fact]
@@ -141,18 +133,17 @@ public sealed class PaletteTests
     }
 
     [Fact]
-    public void Docs_record_the_computed_accent_on_accent_soft_ratio_for_both_themes()
+    public void Docs_record_the_computed_faint_contrast_for_both_themes()
     {
         var (light, auto, _) = Blocks();
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "docs", "ui-tokens.md"))) dir = dir.Parent;
         Assert.NotNull(dir);
         var doc = File.ReadAllText(Path.Combine(dir!.FullName, "docs", "ui-tokens.md"));
-        var row = doc.Split('\n').Single(l => l.StartsWith("| `--accent` on `--accent-soft`"));
-        var dark = Contrast(Token(auto, "--accent"), Token(auto, "--accent-soft")).ToString("F2", CultureInfo.InvariantCulture);
-        var lt = Contrast(Token(light, "--accent"), Token(light, "--accent-soft")).ToString("F2", CultureInfo.InvariantCulture);
-        Assert.Contains(dark, row);
-        Assert.Contains(lt, row);
+        var row = doc.Split('\n').Single(l => l.StartsWith("| `--faint` |", StringComparison.Ordinal) && l.Contains(" / ", StringComparison.Ordinal));
+        foreach (var block in new[] { auto, light })
+            foreach (var bg in new[] { "--page", "--surface", "--raised" })
+                Assert.Contains(Contrast(Token(block, "--faint"), Token(block, bg)).ToString("F2", CultureInfo.InvariantCulture), row);
     }
 
     [Fact]
@@ -167,7 +158,7 @@ public sealed class PaletteTests
         var missing = used.Where(u => !defined.Contains(u)).ToArray();
         Assert.True(missing.Length == 0, "undefined tokens: " + string.Join(", ", missing));
         foreach (var name in new[] { "--s1", "--s2", "--s3", "--s4", "--s5", "--s6", "--radius", "--radius-sm", "--fs-xs", "--fs-sm", "--fs-md", "--fs-lg", "--fs-xl", "--fs-stat",
-                     "--accent-text", "--accent-soft", "--ok-soft", "--warn-soft", "--bad-soft", "--run", "--run-soft", "--code-bg", "--shadow" })
+                     "--blue-soft", "--green-soft", "--amber-soft", "--red-soft", "--sel", "--shadow", "--pop", "--sans", "--mono" })
             Assert.Contains(name, defined);
     }
 
@@ -187,23 +178,19 @@ public sealed class PaletteTests
     [InlineData("light")]
     [InlineData("auto-dark")]
     [InlineData("forced-dark")]
-    public void Text_muted_and_status_colours_meet_AA_on_bg_and_surface(string theme)
+    public void Text_colours_meet_AA_on_page_surface_and_raised(string theme)
     {
         var (light, auto, forced) = Blocks();
         var block = theme switch { "light" => light, "auto-dark" => auto, _ => forced };
-        foreach (var bgName in new[] { "--bg", "--surface" })
-            foreach (var fg in new[] { "--text", "--muted", "--accent", "--link", "--ok", "--warn", "--bad" })
+        foreach (var bgName in new[] { "--page", "--surface", "--raised" })
+            foreach (var fg in new[] { "--text", "--muted", "--faint", "--link", "--green", "--amber-text" })
             {
                 var ratio = Contrast(Token(block, fg), Token(block, bgName));
                 Assert.True(ratio >= 4.5, $"{theme}: {fg} on {bgName} is {ratio:F2}:1");
             }
-        foreach (var (fg, soft) in new[] { ("--ok", "--ok-soft"), ("--warn", "--warn-soft"), ("--bad", "--bad-soft"), ("--accent", "--accent-soft") })
-        {
-            var ratio = Contrast(Token(block, fg), Token(block, soft));
-            Assert.True(ratio >= 4.5, $"{theme}: {fg} on {soft} is {ratio:F2}:1");
-        }
-        var onAccent = Contrast(Token(block, "--accent-text"), Token(block, "--accent"));
-        Assert.True(onAccent >= 4.5, $"{theme}: accent-text on accent is {onAccent:F2}:1");
+        // Text on a filled button (--surface on --blue) and on the Autopilot badge (--surface on --violet).
+        Assert.True(Contrast(Token(block, "--surface"), Token(block, "--blue")) >= 4.5, $"{theme}: text on --blue");
+        Assert.True(Contrast(Token(block, "--surface"), Token(block, "--violet")) >= 4.5, $"{theme}: text on --violet");
     }
 
     private static (int R, int G, int B) Rgb(string hex) =>
