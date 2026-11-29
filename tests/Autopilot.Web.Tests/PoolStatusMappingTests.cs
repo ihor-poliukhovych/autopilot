@@ -94,7 +94,7 @@ public sealed class PoolStatusMappingTests
     [Fact]
     public void Progress_segments_add_up_and_the_stat_line_has_the_agent_runs()
     {
-        var status = "{ status: 'Running', progress: { done: 3, total: 4, parked: 1 }, agentRunsToday: 14, settings: { maxAgentRuns: 40 }, "
+        var status = "{ status: 'Running', progress: { done: 3, total: 4, parked: 1 }, agentRunsToday: 14, settings: { maxAgentRuns: 40 }, parked: [{}], "
             + "slots: [{ state: 'running' }, { state: 'running' }], "
             + "queue: [{ readiness: 'ready' }, { readiness: 'ready' }, { readiness: 'ready' }, { readiness: 'parked' }, { readiness: 'not triaged' }] }";
         var seg = Eval($"m.progressSegments({status})");
@@ -105,7 +105,81 @@ public sealed class PoolStatusMappingTests
         Assert.Equal(1, seg.Value.GetProperty("waiting").GetInt32());
         Assert.Equal(2, seg.Value.GetProperty("queued").GetInt32());
         Assert.Equal(8, seg.Value.GetProperty("total").GetInt32());
-        Assert.Equal("14 of 40", line.Value.GetProperty("right")[0].GetString());
+        Assert.Equal("agent runs used: 14 of 40 (run budget)", line.Value.GetProperty("right")[0].GetString());
+        Assert.Equal("3 done", line.Value.GetProperty("tasks")[0].GetString());
+        Assert.Equal(" (3 in this run)", line.Value.GetProperty("tasks")[1].GetString());
+        Assert.Contains("1 waiting for you", line.Value.GetProperty("tasks")[2].GetString());
+        Assert.False(string.IsNullOrWhiteSpace(line.Value.GetProperty("titles").GetProperty("tasks").GetString()));
+        Assert.False(string.IsNullOrWhiteSpace(line.Value.GetProperty("titles").GetProperty("right").GetString()));
+    }
+
+    [Fact]
+    public void Finished_work_counts_even_with_no_active_run()
+    {
+        var status = "{ status: 'Planned', progress: { done: 0, total: 0, parked: 0 }, agentRunsToday: 268, settings: { maxAgentRuns: 500 }, queue: [], "
+            + "integration: { merges: [{ workItemId: '1' }, { workItemId: '2' }, { workItemId: '3' }] } }";
+        var line = Eval($"m.statLine({status})");
+        var seg = Eval($"m.progressSegments({status})");
+        if (line is null || seg is null) return;
+        Assert.Equal("3 done", line.Value.GetProperty("tasks")[0].GetString());
+        Assert.Equal(" (0 in this run)", line.Value.GetProperty("tasks")[1].GetString());
+        Assert.Equal("agent runs used: 268 of 500 (run budget)", line.Value.GetProperty("right")[0].GetString());
+        Assert.Equal(3, seg.Value.GetProperty("done").GetInt32());
+    }
+
+    [Fact]
+    public void A_task_merged_in_this_run_is_counted_once()
+    {
+        var status = "{ status: 'Running', progress: { done: 2, total: 5, parked: 0 }, queue: [], "
+            + "timeline: [{ event: 'TaskMerged', taskId: '3' }, { event: 'TaskMerged', taskId: '4' }], "
+            + "integration: { merges: [{ workItemId: '1' }, { workItemId: '2' }, { workItemId: '3' }, { workItemId: '4' }] } }";
+        var line = Eval($"m.statLine({status})");
+        if (line is null) return;
+        Assert.Equal("4 done", line.Value.GetProperty("tasks")[0].GetString());
+        Assert.Equal(" (2 in this run)", line.Value.GetProperty("tasks")[1].GetString());
+    }
+
+    [Fact]
+    public void Readiness_labels_are_plain_words_with_a_tooltip_and_needs_your_answer_links_to_the_inbox()
+    {
+        var chips = Eval("m.readinessChips(m.readinessCounts([{ readiness: 'ready' }, { readiness: 'ready' }, { readiness: 'waits for 4' }, { readiness: 'not triaged' }, { readiness: 'needs an answer' }]))");
+        var none = Eval("m.readinessChips(m.readinessCounts([]))");
+        if (chips is null || none is null) return;
+        var list = chips.Value.EnumerateArray().ToList();
+        Assert.Equal(["2 ready to start", "1 waiting for a dependency", "1 waiting for triage", "1 needs your answer"], list.Select(c => c.GetProperty("text").GetString()!));
+        Assert.All(list, c => Assert.False(string.IsNullOrWhiteSpace(c.GetProperty("title").GetString())));
+        Assert.Equal("inbox", list[3].GetProperty("link").GetString());
+        Assert.False(list[0].TryGetProperty("link", out _));
+        Assert.Empty(none.Value.EnumerateArray());
+    }
+
+    [Fact]
+    public void Waiting_for_you_names_where_the_tasks_are()
+    {
+        var parked = Eval("m.waitingPlace({ status: 'Running', parked: [{}, {}, {}] })");
+        var run = Eval("m.waitingPlace({ status: 'NeedsPerson', parked: [] })");
+        var none = Eval("m.waitingPlace({ status: 'Running', parked: [] })");
+        var line = Eval("m.statLine({ status: 'Running', parked: [{}, {}, {}], queue: [] }).tasks.join('')");
+        if (parked is null || run is null || none is null || line is null) return;
+        Assert.Equal("3 tasks parked in the queue below", parked.Value.GetString());
+        Assert.Equal("the run needs your decision", run.Value.GetString());
+        Assert.Equal("", none.Value.GetString());
+        Assert.Contains("3 waiting for you: 3 tasks parked in the queue below", line.Value.GetString());
+    }
+
+    [Fact]
+    public void A_run_started_from_the_CLI_shows_one_state_in_the_pill_and_the_counts()
+    {
+        // The CLI run holds the project lock and works a task, but wrote no events: the status is still Planned.
+        var status = "{ status: 'Planned', progress: { done: 0, total: 0, parked: 0 }, parked: [], timeline: [], "
+            + "slots: [{ id: '7', state: 'running' }], queue: [{ readiness: 'ready' }], integration: { merges: [{ workItemId: '1' }] } }";
+        var pill = Eval($"m.statePill({status}, true)");
+        var summary = Eval($"m.summarySentence({status})");
+        var line = Eval($"m.statLine({status}).tasks[0]");
+        if (pill is null || summary is null || line is null) return;
+        Assert.Equal("Running", pill.Value.GetProperty("text").GetString());
+        Assert.StartsWith("Running: 1 task; 1 merged", summary.Value.GetString());
+        Assert.Equal("1 done", line.Value.GetString());
     }
 
     [Fact]
