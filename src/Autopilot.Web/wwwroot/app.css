@@ -558,6 +558,8 @@ main:has(.tasks-layout) { max-width: none; padding-left: var(--s3); padding-righ
 .pdetail-log .log-heading { margin: 6px 0 2px; font-size: 12px; }
 .pdetail-log .log-line { font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
 .pdetail-sub { margin: 10px 0 4px; font-size: 12px; }
+.pdetail-question { margin: 0 0 8px; }
+.pdetail-question .card.need { box-shadow: none; border: 1px solid var(--warn); background: var(--warn-soft); }
 .pdetail-log details.log-group { border-top: 1px solid var(--border); padding: 2px 0; }
 .pdetail-log details.log-group > summary { cursor: pointer; list-style-position: inside; }
 .pdetail-log details.log-group.has-problem > summary { color: var(--bad); }

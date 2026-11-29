@@ -42,3 +42,8 @@ step sets done, problem or current (while it runs) and the time; "(attempt N)" m
 steps the pool slot's stage (`PoolStages`) lights its chip and the earlier ones count as done. Verify dev and
 prod read "Not run by the pool" for pool tasks. The current chip pulses; while one is current the panel
 refreshes every 4 seconds.
+
+## Answering a question in the panel
+
+When the selected task waits for a person, the panel shows the Inbox question card above the stepper (D-032):
+pick an option (it only selects), add a note, then Save. The card stays while the panel refreshes.

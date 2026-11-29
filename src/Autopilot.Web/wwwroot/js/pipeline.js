@@ -436,8 +436,27 @@ export function panelLog(steps, cardLog) {
   return [...stored, ...(cardLog || []).filter(g => g.stage === 'Merge' && (g.lines || []).some(l => l.actor === 'person'))];
 }
 
+/** True when the task waits for a person's answer: triage marked it needs-human, or its Qualify dot is a problem. */
+export function needsAnswer(item, c) {
+  if (item && item.triage && item.triage.label === 'needs-human') return true;
+  return !!(c && (c.dots || []).some(d => d.step === 'Qualify' && d.state === 'problem'));
+}
+
+/**
+ * The open question of a task as the Inbox draws it (needs.js): picking an option only selects it, Save saves it.
+ * The element is kept across refreshes, so a picked option and typed text stay. `stop` ends its background work.
+ */
+export async function questionBlock(key, item, onAnswered) {
+  const holder = h('div', { class: 'pdetail-question-card' });
+  const element = h('section', { class: 'pdetail-question', 'data-part': 'question', 'aria-label': 'Question for you' }, holder);
+  const needs = await import('./needs.js'); // loaded only when a task has a question
+  const stop = await needs.render({ view: holder, key, only: String(item.id), quiet: true,
+    onChange: current => { if (!current.length) onAnswered(); } });
+  return { element, stop: typeof stop === 'function' ? stop : () => {} };
+}
+
 /** The meta line, Result and Note come from the server (PipelineSteps.DetailOf), which leaves out fields with no data. */
-export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps) {
+export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps, question) {
   const d = c.detail || { meta: [], result: '–', note: '–' };
   const meta = d.meta.map(p => p.href ? h('a', { href: p.href, target: '_blank', rel: 'noopener' }, p.text) : p.text);
   const joined = meta.flatMap((m, i) => i ? [' · ', m] : [m]);
@@ -452,7 +471,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     hasDiff(item, c) ? h('div', { class: 'tabs', role: 'tablist' }, tab('progress', 'Progress'), tab('diff', 'System diff')) : null,
     active === 'diff'
       ? diffTab(key, item.lastRun)
-      : h('div', {}, jobsSection(key, jobsForTask(jobs, item.id), reload), runSection(key, item, reload), stepper(stages),
+      : h('div', {}, question || null, jobsSection(key, jobsForTask(jobs, item.id), reload), runSection(key, item, reload), stepper(stages),
         h('dl', { class: 'pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
         costBlock(steps && steps.cost),
         logBlock(panelLog(steps, d.log))));
@@ -472,6 +491,8 @@ export async function render({ view, key, rest, go }) {
   let jobs = [];
   const steps = new Map(); // task id -> the stored steps (log, cost, live chips), loaded for the selected task only
   let liveCheck = () => {};
+  let question = null; // { id, element, stop } of the selected task's open question
+  const dropQuestion = () => { if (question) { question.stop(); question = null; } };
   const loadSteps = async id => {
     try { steps.set(String(id), await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`)); return true; }
     catch { return false; }
@@ -525,7 +546,17 @@ export async function render({ view, key, rest, go }) {
       shown = sel ? { id: String(sel.id), tab, run: tab === 'diff' ? sel.lastRun.id : null } : null;
       clear(detail);
       requestAnimationFrame(() => keepStickyFit(detail));
-      if (sel) detail.append(detailPanel(key, sel, c, tabState, () => paintDetail(true), jobs, load, steps.get(String(sel.id))));
+      if (sel && !needsAnswer(sel, c)) dropQuestion();
+      if (sel && needsAnswer(sel, c) && (!question || question.id !== String(sel.id))) {
+        dropQuestion();
+        const id = String(sel.id);
+        question = { id, element: null, stop: () => {} };
+        questionBlock(key, sel, () => load().catch(e => toast(e.message, true))).then(q => {
+          if (question && question.id === id) { question = { id, ...q }; paintDetail(true); } else q.stop();
+        }).catch(e => toast(e.message, true));
+      }
+      if (sel) detail.append(detailPanel(key, sel, c, tabState, () => paintDetail(true), jobs, load, steps.get(String(sel.id)),
+        question && question.id === String(sel.id) ? question.element : null));
       else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
     };
     const paintList = () => {
@@ -562,7 +593,7 @@ export async function render({ view, key, rest, go }) {
   if (first && (first.status.busy || first.jobs.some(j => j.job.isActive) || live())) timer = setInterval(() => load().catch(() => {}), 4000);
   // A task picked later may run in the pool: start the refresh then, and stop it on leave.
   liveCheck = () => { if (!timer && live()) timer = setInterval(() => load().catch(() => {}), 4000); };
-  return () => { if (timer) clearInterval(timer); };
+  return () => { if (timer) clearInterval(timer); dropQuestion(); };
 }
 
 // ---- one job, live ----

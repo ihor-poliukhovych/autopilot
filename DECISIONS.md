@@ -394,3 +394,16 @@ the slot. The chips not reached yet stay pending. For a task the pool ran, Verif
 
 Consequences: the stepper is live today, also with the running older pool. Chips for steps no executor of
 ours performs (attack, judge, wait for deployment) are gone.
+
+## D-032 A task's open question is answered in the Pipeline panel with the Inbox card (accepted, 2026-11-29)
+
+A person looking at a needs-human task on the Pipeline page had to go to the Inbox to answer it. Task 567.
+
+Decision: when the selected task waits for a person (its triage is needs-human, or its Qualify dot is a
+problem), the detail panel shows the Inbox question card (`needs.js`, `only` the task) above the stepper. It
+behaves as in the Inbox: picking an option only selects it, Save stores the answer (and, with the box ticked,
+triages the task again and puts it in the pool). The card is kept across the panel's refreshes, so a picked
+option and typed text stay. A task whose question is hidden (D-024) or gone shows no card; `needs.js` got a
+`quiet` option for that. `pipeline.js` loads `needs.js` only when a task has a question.
+
+Consequences: one question card, two places; a change to the Inbox card shows on the Pipeline page too.
