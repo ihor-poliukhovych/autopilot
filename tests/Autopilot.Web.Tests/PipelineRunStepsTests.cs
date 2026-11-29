@@ -219,4 +219,56 @@ public sealed class PipelineRunStepsTests
         Assert.True(v.GetProperty("note").GetBoolean());
         Assert.Equal(JsonValueKind.Null, v.GetProperty("none").ValueKind);
     }
+
+    // #528
+    [Fact]
+    public void The_task_page_shows_the_model_from_runs_jsonl_and_default_when_it_is_missing()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"runs-{Guid.NewGuid():N}.jsonl");
+        try
+        {
+            File.WriteAllLines(file, [
+                """{"role":"triage","model":"claude-haiku-5-5"}""",
+                """{"role":"implementer"}""",
+                "not json",
+                """{"role":"reviewer","model":null}""",
+                """{"role":"implementer","model":"claude-opus-5-5"}""",
+            ]);
+
+            var models = PipelineRunView.ModelsOf(file);
+
+            Assert.Equal(["triage", "implementer", "reviewer"], models.Select(m => m.Role));
+            Assert.Equal(new PipelineStageModel("Qualify", "triage", "claude-haiku-5-5"), models[0]);
+            Assert.Equal("claude-opus-5-5", models[1].Model);
+            Assert.Equal(PipelineRunView.DefaultModel, models[2].Model);
+            Assert.Equal("default", models[2].Model);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public void A_missing_runs_jsonl_gives_no_models() =>
+        Assert.Empty(PipelineRunView.ModelsOf(Path.Combine(Path.GetTempPath(), $"missing-{Guid.NewGuid():N}.jsonl")));
+
+    [Fact]
+    public void A_role_without_a_model_field_reads_default()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"runs-{Guid.NewGuid():N}.jsonl");
+        try
+        {
+            File.WriteAllLines(file, ["""{"role":"implementer","ok":true}"""]);
+
+            var model = Assert.Single(PipelineRunView.ModelsOf(file));
+
+            Assert.Equal("default", model.Model);
+            Assert.Equal("Implement", model.Stage);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
 }

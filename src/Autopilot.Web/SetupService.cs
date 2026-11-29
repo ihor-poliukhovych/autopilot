@@ -235,6 +235,7 @@ public sealed partial class SetupService(WebUiOptions options)
         var registry = new ProjectRegistry(options.Workspace);
         var problems = new List<string>(SecretProblems(draft));
         var config = draft.ApplyTo(new AutopilotConfig());
+        problems.AddRange(ModelProblems(config));
         problems.AddRange(ConfigLoader.Validate(config));
         problems.AddRange(registry.Validate(new NewProject(draft.Key, folder, NameOf(draft), draft.BaseBranch.Trim(), draft.TaskSource)));
         if (problems.Count > 0)
@@ -261,6 +262,7 @@ public sealed partial class SetupService(WebUiOptions options)
         var current = ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder);
         problems.AddRange(GateLimitProblems(draft, current.Gate));
         var config = draft.ApplyTo(current);
+        problems.AddRange(ModelProblems(config));
         problems.AddRange(ConfigLoader.Validate(config));
         if (draft.TaskSource is not (ProjectRegistry.LocalSource or ProjectRegistry.AzureDevOpsSource))
         {
@@ -286,6 +288,17 @@ public sealed partial class SetupService(WebUiOptions options)
 
         options.ListCache.Invalidate(scope.Project.Key);
         return Load(new ProjectScope(options, new ProjectRegistry(options.Workspace).Get(scope.Project.Key)!));
+    }
+
+    /// <summary>
+    /// Problems of the model ids the settings page writes (roles.triage/implementer/reviewer.model, pool.master.model),
+    /// each naming its key and the allowed form. Null means the claude CLI's default and is always fine.
+    /// </summary>
+    public static IReadOnlyList<string> ModelProblems(AutopilotConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var values = new[] { config.Roles?.Triage?.Model, config.Roles?.Implementer?.Model, config.Roles?.Reviewer?.Model, config.Pool?.Master?.Model };
+        return [.. ModelIds.Keys.Zip(values).Select(p => ModelIds.Problem(p.First, p.Second)).OfType<string>()];
     }
 
     /// <summary>Allowed range of each gate limit when it is saved: files 1 to 200, lines 10 to 5000, whole numbers.</summary>
