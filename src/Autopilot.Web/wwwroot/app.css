@@ -735,7 +735,7 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .timing [data-slow="true"] { color: var(--red); font-weight: 600; }
 
 
-/* ===== Pool page (#574, D-052): the GoOps look of the Pool board ===== */
+/* ===== Pool page (#574, D-054): the GoOps look of the Pool board ===== */
 .pool-page { display: flex; flex-direction: column; gap: 12px; }
 .pool-page > * { margin: 0; }
 .pool-page .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--shadow); overflow: hidden; }
