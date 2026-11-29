@@ -51,7 +51,7 @@ public sealed class RunsRedirectTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "pipelinelink.js", "pipeline.js", "dom.js" })
+            foreach (var name in new[] { "pipelinelink.js", "pipeline.js", "dom.js", "ui.js", "pipeline-list.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
@@ -103,10 +103,11 @@ public sealed class RunsRedirectTests
     }
 
     [Fact]
-    public void Project_card_and_tasks_toolbar_pills_use_the_same_pipeline_running_link()
+    public void Project_card_links_to_the_running_pipeline_and_the_Tasks_page_leaves_the_run_chip_to_the_header()
     {
         Assert.Contains("href: pipelineHref(p.key, true)", File.ReadAllText(Wwwroot("js/projects.js")));
-        Assert.Contains("href: pipelineHref(ctx.key, true)", File.ReadAllText(Wwwroot("js/tasks.js")));
+        // #572: the header's run chip is on every page, so the Tasks head no longer repeats it.
+        Assert.DoesNotContain("tb-run", File.ReadAllText(Wwwroot("js/tasks.js")));
     }
 
     [Fact]

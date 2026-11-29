@@ -6,12 +6,28 @@ export const RUN_POOL_LABEL = 'Run pool';
 export const EMPTY_POOL_HINT = 'Add tasks to the pool first.';
 export const EMPTY_POOL_HINT_ID = 'pool-run-hint';
 
-/** Attributes for the button and the hint text (null when the pool has tasks). */
-export function runPoolButton(count) {
+export const RESUME_AND_RUN_LABEL = 'Resume and run';
+export const PERSON_PAUSE_REASON = 'Paused by a person';
+
+const hhmm = d => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+
+/**
+ * Attributes for the button, its label, whether it lifts a person pause first (resume), and the hint text (null when
+ * nothing needs saying). D-049: a person pause turns the button into "Resume and run"; a timed pause (a usage limit)
+ * disables it until its time and says why; an empty pool disables it as before.
+ */
+export function runPoolButton(count, pause = null, now = new Date()) {
   const empty = !count;
+  const person = !!pause && !pause.retryAt && pause.reason === PERSON_PAUSE_REASON;
+  const until = pause && pause.retryAt ? new Date(pause.retryAt) : null;
+  const waiting = !!until && until > now;
+  const hint = empty ? { id: EMPTY_POOL_HINT_ID, text: EMPTY_POOL_HINT }
+    : waiting ? { id: EMPTY_POOL_HINT_ID, text: `Paused until ${hhmm(until)}: ${pause.reason}` }
+      : null;
   return {
-    attrs: { type: 'button', class: 'primary', disabled: empty, 'aria-describedby': empty ? EMPTY_POOL_HINT_ID : null },
-    label: RUN_POOL_LABEL,
-    hint: empty ? { id: EMPTY_POOL_HINT_ID, text: EMPTY_POOL_HINT } : null,
+    attrs: { type: 'button', class: 'primary', disabled: empty || waiting, 'aria-describedby': hint ? EMPTY_POOL_HINT_ID : null },
+    label: person && !empty ? RESUME_AND_RUN_LABEL : RUN_POOL_LABEL,
+    resume: person && !empty,
+    hint,
   };
 }

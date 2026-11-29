@@ -40,7 +40,11 @@ public static class PoolStages
 /// <summary>A task the running pool works on ("running") or holds back ("waiting", with the reason).</summary>
 public sealed record PoolSlot(string WorkItemId, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null);
 
-public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeOffset CreatedAt);
+public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeOffset CreatedAt)
+{
+    /// <summary>The pause is about the Claude Code account (usage limit, sign-in): the UI offers to sign in with another account.</summary>
+    public bool AccountProblem => Evals.InfrastructureErrors.IsAccountProblem(Reason);
+}
 
 /// <summary>
 /// What the unattended pool remembers in the workspace database: the master's decisions, parked tasks,
@@ -450,6 +454,14 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     }
 
     /// <summary>Agent runs started in the 24 hours before <paramref name="now"/>.</summary>
+    /// <summary>When the agent runs since <paramref name="since"/> started, oldest first (the budget estimate reads the rate).</summary>
+    public IReadOnlyList<DateTimeOffset> AgentRunTimes(DateTimeOffset since)
+    {
+        using var connection = workspace.Open();
+        var rows = Db.Query(connection, r => r.GetString(0), "SELECT started_at FROM pool_agent_runs WHERE project_key = $k", ("$k", projectKey));
+        return [.. rows.Select(Db.ParseStamp).Where(t => t > since).Order()];
+    }
+
     public int AgentRunsInLastDay(DateTimeOffset now)
     {
         using var connection = workspace.Open();

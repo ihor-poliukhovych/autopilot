@@ -12,7 +12,8 @@ public sealed record MasterQuestion(string WorkItemId, string Title, string Task
 /// What the master said about a question. The pool checks it in code (see <see cref="MasterGuard"/>):
 /// the master only suggests, it never has the last word on a category in <c>alwaysAsk</c>.
 /// </summary>
-public sealed record MasterAnswer(bool Decide, int? Option, string Answer, string Reason, string Category, bool Reversible);
+/// <param name="Failure">The error of the master run when it could not run at all (for example a usage limit); null otherwise.</param>
+public sealed record MasterAnswer(bool Decide, int? Option, string Answer, string Reason, string Category, bool Reversible, string? Failure = null);
 
 public enum FailureKind
 {
@@ -251,10 +252,10 @@ public sealed class ClaudePoolMaster(
             .AppendLine()
             .AppendLine("Project rules:").AppendLine(string.IsNullOrWhiteSpace(rules) ? "(none given)" : rules)
             .ToString();
-        var result = await RunAsync(AnswerPrompt, prompt, AnswerSchema, "answer-" + question.WorkItemId, question.WorkItemId, ct).ConfigureAwait(false);
+        var (result, error) = await RunAsync(AnswerPrompt, prompt, AnswerSchema, "answer-" + question.WorkItemId, question.WorkItemId, ct).ConfigureAwait(false);
         if (result is not { } json)
         {
-            return new MasterAnswer(false, null, string.Empty, "The master run failed or gave no structured answer.", PoolCategories.Other, false);
+            return new MasterAnswer(false, null, string.Empty, "The master run failed or gave no structured answer.", PoolCategories.Other, false, error);
         }
 
         return new MasterAnswer(
@@ -275,7 +276,13 @@ public sealed class ClaudePoolMaster(
             .AppendLine()
             .AppendLine("Log excerpt:").AppendLine(failure.LogExcerpt ?? "(none)")
             .ToString();
-        var result = await RunAsync(FailurePrompt, prompt, FailureSchema, "failure-" + failure.WorkItemId, failure.WorkItemId, ct).ConfigureAwait(false);
+        var (result, error) = await RunAsync(FailurePrompt, prompt, FailureSchema, "failure-" + failure.WorkItemId, failure.WorkItemId, ct).ConfigureAwait(false);
+        if (Evals.InfrastructureErrors.Classify(error) is not null)
+        {
+            // The master itself hit the usage limit or lost its sign-in: the pool pauses on that error, the task is not blamed.
+            return new FailureVerdict(FailureKind.Infrastructure, string.Empty, error!, null);
+        }
+
         if (result is not { } json)
         {
             return new FailureVerdict(FailureKind.Task, string.Empty, "The master run failed, so the failure is treated as the task's own.", null);
@@ -290,7 +297,7 @@ public sealed class ClaudePoolMaster(
         return new FailureVerdict(kind, Text(json, "notes"), Text(json, "reason"), json.TryGetProperty("bugTitle", out var title) && title.ValueKind == JsonValueKind.String ? title.GetString() : null);
     }
 
-    private async Task<JsonElement?> RunAsync(string system, string prompt, string schema, string name, string taskId, CancellationToken ct)
+    private async Task<(JsonElement? Output, string? Error)> RunAsync(string system, string prompt, string schema, string name, string taskId, CancellationToken ct)
     {
         var folder = Path.Combine(runFolder, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}-{name}");
         Directory.CreateDirectory(folder);
@@ -322,7 +329,7 @@ public sealed class ClaudePoolMaster(
             }
 
             step?.End(run);
-            return run.Succeeded ? run.StructuredOutput : null;
+            return run.Succeeded ? (run.StructuredOutput, null) : (null, run.Error);
         }
         finally
         {
