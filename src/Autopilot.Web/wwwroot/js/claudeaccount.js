@@ -15,8 +15,8 @@ export async function startSignIn() {
 }
 
 /** A button that starts the sign-in with another account (the pause banner and the Inbox use it). */
-export function signInButton(className = '') {
-  const button = h('button', { type: 'button', class: className }, 'Sign in with another account');
+export function signInButton(className = '', label = 'Sign in with another account') {
+  const button = h('button', { type: 'button', class: className }, label);
   button.addEventListener('click', () => busy(button, async () => { try { await startSignIn(); } catch (e) { toast(e.message, true); } }));
   return button;
 }

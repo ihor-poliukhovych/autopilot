@@ -171,7 +171,7 @@ public sealed class PipelineRunPanelTests
         Assert.Contains("href: pipelineHref(p.key, false) }, 'Runs'", projects);
         Assert.DoesNotContain("}/runs` }", projects);
         var tasks = File.ReadAllText(Wwwroot("js/tasks.js"));
-        Assert.Contains("href: `#/p/${encodeURIComponent(r.projectKey)}/runs/${encodeURIComponent(r.id)}`", tasks);
+        Assert.DoesNotContain("/runs/", tasks); // #572: the old Runs pages are going away; the Task tab does not link to them
         Assert.DoesNotContain("pipelineTaskHref", tasks);
         Assert.Contains("`#/p/${encodeURIComponent(key)}/pipeline/${encodeURIComponent(id)}`", File.ReadAllText(Wwwroot("js/pipelinelink.js")));
     }

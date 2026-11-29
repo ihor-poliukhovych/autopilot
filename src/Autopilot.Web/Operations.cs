@@ -114,6 +114,9 @@ public static class InboxKinds
 /// </summary>
 public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question, PoolPause? Pause = null);
 
+/// <summary>One answer of the pool master today, for the Inbox's "Answered by the master" group (#573).</summary>
+public sealed record InboxAnsweredItem(long Id, string WorkItemId, string Title, string Kind, string Question, string Answer, string Reason, DateTimeOffset CreatedAt);
+
 /// <summary>What "Save and continue" did: the task with its answer, whether it is in the pool, and the triage job if one started.</summary>
 public sealed record AnswerContinueView(TaskDetailView Task, bool InPool, JobRecord? TriageJob, string? Note);
 
@@ -360,6 +363,28 @@ public sealed class TaskOperations(WebUiOptions options)
             ? new[] { new InboxItem(InboxKinds.Paused, InboxKinds.PausedId, "The pool is paused", current.CreatedAt, current.Reason, null, current) }
             : [];
         return [.. pause.Concat(questions.Concat(parked).OrderBy(i => i.CreatedAt))];
+    }
+
+    /// <summary>
+    /// What the pool master answered today (since local midnight), newest first, without the answers a person undid.
+    /// The Inbox shows them next to what waits for you, each with Undo.
+    /// </summary>
+    public async Task<IReadOnlyList<InboxAnsweredItem>> InboxAnsweredAsync(ProjectScope scope, CancellationToken ct)
+    {
+        var since = new DateTimeOffset(DateTime.Today);
+        var decisions = new PoolStateStore(scope.Workspace, scope.Project.Key).Decisions(200)
+            .Where(d => d.RevertedAt is null && d.CreatedAt >= since)
+            .ToList();
+        if (decisions.Count == 0)
+        {
+            return [];
+        }
+
+        var items = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        var titles = items.ToDictionary(i => i.Id, i => i.Title, StringComparer.Ordinal);
+        return [.. decisions
+            .OrderByDescending(d => d.CreatedAt).ThenByDescending(d => d.Id)
+            .Select(d => new InboxAnsweredItem(d.Id, d.WorkItemId, titles.GetValueOrDefault(d.WorkItemId, d.WorkItemId), d.Kind, d.Question, d.Answer, d.Reason, d.CreatedAt))];
     }
 
     private static NeedsHumanItem Needs(ProjectScope scope, WorkItemListEntry i)

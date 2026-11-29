@@ -1,0 +1,139 @@
+namespace Autopilot.Web.Tests;
+
+/// <summary>
+/// #573, the Inbox in the GoOps look: "Waits for you" (pause, parked tasks, questions, oldest first) and "Answered by
+/// the master". The oldest question is open and highlighted; picking an option only selects it and Save saves it.
+/// </summary>
+public sealed class InboxPageTests
+{
+    private const string Api = """
+        export const calls = [];
+        const q = (id, title, text, options, recommended, createdAt) => ({ kind: 'question', id, title, createdAt, parkReason: null,
+          question: { id, title, question: text, stale: false, canAnswer: true, options, recommended, inPool: false } });
+        let items = [
+          { kind: 'paused', id: 'pool', title: 'The pool is paused', createdAt: '2026-11-29T08:00:00Z', parkReason: 'The Claude account hit its usage limit.', question: null, pause: { accountProblem: true, retryAt: null } },
+          { kind: 'parked', id: '454', title: 'Harness checks', createdAt: '2026-11-29T09:00:00Z', parkReason: 'It failed 2 times and the retries are used up.', question: null },
+          q('297', 'Decisions page', 'Should this ship as one item or be split?', ['Split into three', 'Keep it as one'], 0, '2026-11-29T10:00:00Z'),
+          q('321', 'Add-project flow', 'Should this be split?', ['Yes', 'No'], 1, '2026-11-29T11:00:00Z'),
+        ];
+        const answered = [{ id: 9, workItemId: '524', title: 'Gate rule', kind: 'failure', question: 'The merge gate rejected the change (1 finding).', answer: 'Task problem, not Autopilot', reason: 'r', createdAt: '2026-11-29T15:28:00Z' }];
+        export const get = async url => {
+          calls.push({ method: 'GET', url });
+          if (url.endsWith('/inbox/answered')) return answered;
+          if (url.endsWith('/inbox')) return items;
+          return {};
+        };
+        export const post = async (url, body) => {
+          calls.push({ method: 'POST', url, body });
+          if (url.endsWith('/answer-and-continue')) items = items.filter(i => !url.includes('/tasks/' + i.id + '/'));
+          return { triageJob: null, note: null };
+        };
+        export const put = async () => ({});
+        """;
+
+    private const string Setup = """
+        const intervals = [];
+        globalThis.setInterval = (fn, ms) => { const t = { fn, ms, live: true }; intervals.push(t); return t; };
+        globalThis.clearInterval = t => { if (t) t.live = false; };
+        globalThis.requestAnimationFrame = f => { f(); return 0; };
+        globalThis.document.hidden = false;
+        const api = await import('./api.js');
+        const inbox = await import('./inbox.js');
+        const view = document.createElement('div');
+        const stop = await inbox.render({ view, key: 'k' });
+        const rows = () => find(view, e => e.tag === 'li' && e.attrs['data-kind']);
+        const flush = () => new Promise(r => setTimeout(r, 0));
+
+        """;
+
+    [Fact]
+    public void Shows_both_groups_the_pause_parked_and_questions_with_the_oldest_question_open()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const open = rows().filter(e => has(e, 'open'));
+            const paused = rows().find(e => e.attrs['data-kind'] === 'paused');
+            const parked = rows().find(e => e.attrs['data-kind'] === 'parked');
+            const result = {
+              groups: find(view, e => e.tag === 'section' && e.attrs['data-part']).map(e => e.attrs['data-part']),
+              heads: find(view, e => e.tag === 'h3').map(text),
+              kinds: rows().map(e => e.attrs['data-kind']),
+              open: open.map(e => e.attrs['data-id']),
+              openText: text(open[0]),
+              options: find(open[0], e => e.attrs['data-option']).length,
+              answerButtons: find(view, e => e.tag === 'button' && text(e) === 'Answer').length,
+              signIn: find(paused, e => e.tag === 'button' && text(e) === 'Sign in again').length,
+              parkedText: text(parked),
+              live: find(view, e => e.attrs['data-part'] === 'live').length,
+              answered: find(view, e => has(e, 'dec')).map(text),
+              stats: find(view, e => has(e, 'inbox-stats')).map(text),
+            };
+            stop();
+            console.log(JSON.stringify(result));
+            """, Api);
+        if (r is not { } v) return;
+        Assert.Equal(["waits", "answered"], v.GetProperty("groups").EnumerateArray().Select(x => x.GetString()));
+        Assert.StartsWith("Waits for you", v.GetProperty("heads")[0].GetString());
+        Assert.StartsWith("Answered by the master", v.GetProperty("heads")[1].GetString());
+        Assert.Equal(["paused", "parked", "question", "question"], v.GetProperty("kinds").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["297"], v.GetProperty("open").EnumerateArray().Select(x => x.GetString()));
+        Assert.Contains("Should this ship as one item or be split?", v.GetProperty("openText").GetString(), StringComparison.Ordinal);
+        Assert.Contains("Recommended", v.GetProperty("openText").GetString(), StringComparison.Ordinal);
+        Assert.Equal(2, v.GetProperty("options").GetInt32());
+        Assert.Equal(1, v.GetProperty("answerButtons").GetInt32());
+        Assert.Equal(1, v.GetProperty("signIn").GetInt32());
+        Assert.Contains("It failed 2 times and the retries are used up.", v.GetProperty("parkedText").GetString(), StringComparison.Ordinal);
+        Assert.Equal(1, v.GetProperty("live").GetInt32());
+        var dec = Assert.Single(v.GetProperty("answered").EnumerateArray()).GetString()!;
+        Assert.Contains("#524", dec, StringComparison.Ordinal);
+        Assert.Contains("Task problem, not Autopilot", dec, StringComparison.Ordinal);
+        Assert.Contains("Undo", dec, StringComparison.Ordinal);
+        Assert.Contains("Waitsforyou4", Assert.Single(v.GetProperty("stats").EnumerateArray()).GetString()!.Replace(" ", "", StringComparison.Ordinal), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Picking_an_option_only_selects_it_Save_saves_it_and_the_answered_question_leaves()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const open = () => rows().find(e => has(e, 'open'));
+            find(open(), e => e.attrs['data-option'] === 'B')[0].listeners.click();
+            const postsAfterPick = api.calls.filter(c => c.method === 'POST').length;
+            const pressed = find(open(), e => e.attrs['data-option']).map(e => e.attrs['aria-pressed']);
+            await find(open(), e => e.tag === 'button' && text(e) === 'Save answer')[0].listeners.click();
+            await flush();
+            const posts = api.calls.filter(c => c.method === 'POST');
+            const after = { ids: rows().map(e => e.attrs['data-id']), open: rows().filter(e => has(e, 'open')).map(e => e.attrs['data-id']) };
+            stop();
+            console.log(JSON.stringify({ postsAfterPick, pressed, posts, after }));
+            """, Api);
+        if (r is not { } v) return;
+        Assert.Equal(0, v.GetProperty("postsAfterPick").GetInt32());
+        Assert.Equal(["false", "true"], v.GetProperty("pressed").EnumerateArray().Select(x => x.GetString()));
+        var post = Assert.Single(v.GetProperty("posts").EnumerateArray());
+        Assert.Equal("/projects/k/tasks/297/answer-and-continue", post.GetProperty("url").GetString());
+        Assert.Equal("Option B: Keep it as one", post.GetProperty("body").GetProperty("text").GetString());
+        Assert.Equal(["pool", "454", "321"], v.GetProperty("after").GetProperty("ids").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["321"], v.GetProperty("after").GetProperty("open").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
+    public void Answer_opens_another_question_and_the_page_reads_itself_every_10_s()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            await find(view, e => e.tag === 'button' && text(e) === 'Answer')[0].listeners.click();
+            const open = rows().filter(e => has(e, 'open')).map(e => e.attrs['data-id']);
+            const reads = api.calls.filter(c => c.url.endsWith('/inbox')).length;
+            const timer = intervals.find(t => t.live && t.ms === 10000);
+            await timer.fn(); await flush();
+            const after = api.calls.filter(c => c.url.endsWith('/inbox')).length;
+            const keptOpen = rows().filter(e => has(e, 'open')).map(e => e.attrs['data-id']);
+            stop();
+            console.log(JSON.stringify({ open, timer: !!timer, more: after - reads, keptOpen, stopped: !timer.live }));
+            """, Api);
+        if (r is not { } v) return;
+        Assert.Equal(["321"], v.GetProperty("open").EnumerateArray().Select(x => x.GetString()));
+        Assert.True(v.GetProperty("timer").GetBoolean());
+        Assert.Equal(1, v.GetProperty("more").GetInt32());
+        Assert.Equal(["321"], v.GetProperty("keptOpen").EnumerateArray().Select(x => x.GetString()));
+        Assert.True(v.GetProperty("stopped").GetBoolean());
+    }
+}
