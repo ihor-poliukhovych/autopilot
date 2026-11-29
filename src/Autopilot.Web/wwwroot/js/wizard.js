@@ -265,10 +265,18 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       summaryList(),
       h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back'), create),
       results));
-    const result = await runChecks(6, draft, results);
-    if (result) { last.set(6, result); earlier.delete(6); persist(); }
-    create.disabled = !result?.passed;
-    create.addEventListener('click', () => busy(create, () => createProject(results)));
+    const check = async () => {
+      const result = await runChecks(6, draft, results);
+      if (result) { last.set(6, result); earlier.delete(6); persist(); }
+      create.disabled = !result?.passed;
+      return result;
+    };
+    await check();
+    // Create runs the checks once more, so a draft that changed (or results from earlier) are never trusted.
+    create.addEventListener('click', () => busy(create, async () => {
+      const result = await check();
+      if (result?.passed) await createProject(results);
+    }));
   }
 
   function summaryList() {
