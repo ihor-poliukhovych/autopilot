@@ -83,8 +83,9 @@ public sealed class NotFoundRouteTests
     {
         if (RunNode() is not { } r) return;
         var pages = r.GetProperty("pages");
-        Assert.Equal("runs", pages.GetProperty("runs").GetString());
-        Assert.Equal("runs", pages.GetProperty("run").GetString());
+        // D-056: the Runs pages are gone; app.js redirects run addresses before it asks for the page.
+        Assert.Equal("not-found", pages.GetProperty("runs").GetString());
+        Assert.Equal("not-found", pages.GetProperty("run").GetString());
         Assert.Equal("needs", pages.GetProperty("needs").GetString());
         var runs = r.GetProperty("routes").GetProperty("#/p/k/runs");
         Assert.Equal("project", runs.GetProperty("name").GetString());
@@ -92,8 +93,8 @@ public sealed class NotFoundRouteTests
         var detail = r.GetProperty("routes").GetProperty("#/p/k/run/7");
         Assert.Equal("run", detail.GetProperty("tab").GetString());
         Assert.Equal(["7"], detail.GetProperty("rest").EnumerateArray().Select(x => x.GetString()));
-        // The old runs-list redirect to Pipeline still runs before the page decision.
-        Assert.Contains("isOldRunsList(r.tab, r.rest)", File.ReadAllText(Wwwroot("js/app.js")));
+        // The run redirect to Pipeline runs before the page decision.
+        Assert.Contains("isOldRuns(r.tab)", File.ReadAllText(Wwwroot("js/app.js")));
     }
 
     [Fact]

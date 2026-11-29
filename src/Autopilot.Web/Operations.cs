@@ -87,7 +87,11 @@ public sealed record TaskDetailView(
     IReadOnlyList<TaskComment> Comments,
     IReadOnlyList<TaskHistoryEntry> History,
     TriageSummary? Triage,
-    JobRecord? TriageJob);
+    JobRecord? TriageJob)
+{
+    /// <summary>The number of history entries of the task; the editor sends it back when it saves.</summary>
+    public int Version => History.Count;
+}
 
 public sealed record RunStatus(bool Busy, int? Pid, string? Owner);
 
@@ -219,6 +223,18 @@ public sealed class TaskOperations(WebUiOptions options)
             var wanted = labels.SelectMany(l => l.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).ToList();
             tasks.ChangeLabels(number, wanted, current.Where(c => !wanted.Contains(c, StringComparer.OrdinalIgnoreCase)));
         }
+    }
+
+    /// <summary>
+    /// Saves title, text, labels, paths, parent and state in one request. Parent 0 clears the parent; null leaves it.
+    /// A version that differs from the stored one throws <see cref="TaskVersionConflictException"/>.
+    /// </summary>
+    public void Save(ProjectScope scope, int number, TaskBody b)
+    {
+        var tasks = Local(scope);
+        _ = tasks.Get(number) ?? throw new NotFoundException($"There is no task {number}.");
+        tasks.Save(number, new TaskSave(
+            b.Title, b.Body, b.Labels, b.Paths, b.Parent is not null, b.Parent is > 0 ? b.Parent : null, b.State, b.Version), Author());
     }
 
     public TaskComment Comment(ProjectScope scope, int number, string text) => Local(scope).Comment(number, text, Author());
