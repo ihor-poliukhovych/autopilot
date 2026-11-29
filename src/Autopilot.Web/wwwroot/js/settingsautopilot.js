@@ -1,5 +1,5 @@
 import { get, put } from './api.js';
-import { h, clear, toast, badge } from './dom.js';
+import { h, clear, toast } from './dom.js';
 import { CONFIRM_WORD, HOLD_MS, SWITCH_LABEL, BADGE_TEXT, typedConfirms, createHold, visibleParts, switchedOn, onSwitchedOn } from './settingsautopilotrule.js';
 import { warp } from './warp.js';
 
@@ -104,11 +104,11 @@ export function headerSwitch() {
 
 /** The state on the Pool page: the badge with Back to normal while on, one quiet line while off. */
 export function poolBanner() {
-  const on = h('div', { class: 'autopilot-banner', 'data-part': 'autopilot-pool-badge', role: 'status' },
-    badge(BADGE_TEXT, 'info'),
-    h('span', { class: 'small' }, 'The agent answers questions for you, in every project.'),
+  const on = h('div', { class: 'apm-banner', 'data-part': 'autopilot-pool-badge', role: 'status' },
+    h('span', { class: 'apm-badge' }, BADGE_TEXT),
+    h('span', {}, 'The agent answers questions for you, in every project.'),
     h('button', { type: 'button', class: 'sm', onclick: () => backToNormal() }, 'Back to normal'));
-  const off = h('p', { class: 'hint autopilot-off', 'data-part': 'autopilot-pool-off' }, 'Autopilot mode is off. Questions wait for you; switch it on in the header.');
+  const off = h('p', { class: 'autopilot-off', 'data-part': 'autopilot-pool-off' }, 'Autopilot mode is off. Questions wait for you; switch it on in the header.');
   const box = h('div', {}, on, off);
   follow(box, isOn => { const v = visibleParts(isOn); on.hidden = !v.poolBadge; off.hidden = v.poolBadge; });
   return box;

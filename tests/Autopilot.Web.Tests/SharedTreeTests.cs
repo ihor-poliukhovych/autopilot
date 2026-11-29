@@ -55,10 +55,10 @@ public sealed class SharedTreeTests
         Assert.Contains("tag-parked", js);
         Assert.Contains("tag-depends", js);
         var css = Wwwroot("app.css");
-        Assert.Contains("var(--ok)", Rule(css, ".tree-dot.dot-done"));
-        Assert.Contains("var(--accent)", Rule(css, ".tree-dot.dot-working"));
-        Assert.Contains("var(--warn)", Rule(css, ".tree-dot.dot-needs"));
-        Assert.Contains("var(--border-strong)", Rule(css, ".tree-dot.dot-idle"));
+        Assert.Contains("var(--green)", Rule(css, ".tree-dot.dot-done"));
+        Assert.Contains("var(--blue)", Rule(css, ".tree-dot.dot-working"));
+        Assert.Contains("var(--amber-text)", Rule(css, ".tree-dot.dot-needs"));
+        Assert.Contains("var(--track)", Rule(css, ".tree-dot.dot-idle"));
     }
 
     [Fact]
@@ -106,14 +106,14 @@ public sealed class SharedTreeTests
         Assert.Contains("font-size: var(--fs-body)", Rule(css, ".tree"));
         Assert.Contains("height: var(--h-control)", Rule(css, ".tree-row"));
         Assert.Contains("var(--depth, 0) * var(--tree-indent)", Rule(css, ".tree-row"));
-        Assert.Contains("var(--border)", Rule(css, ".tree-row::before"));
+        Assert.Contains("var(--line)", Rule(css, ".tree-row::before"));
         Assert.Matches(@"--h-control:\s*32px", css);
         Assert.Matches(@"--h-touch:\s*44px", css);
         Assert.Matches(@"--fs-body:\s*13px", css);
         Assert.Matches(@"@media \(hover: none\), \(pointer: coarse\) \{\s*\.tree-row \{[^}]*height: var\(--h-touch\)", css);
         var selected = Rule(css, ".tree-row.selected");
-        Assert.Contains("border-left-color: var(--accent)", selected);
-        Assert.Contains("background: var(--accent-soft)", selected);
+        Assert.Contains("border-left-color: var(--blue)", selected);
+        Assert.Contains("background: var(--sel)", selected);
     }
 
     [Fact]
