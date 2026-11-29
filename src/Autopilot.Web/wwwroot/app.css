@@ -357,7 +357,22 @@ main:has(.tasks-layout) { max-width: none; padding-left: var(--s3); padding-righ
 .split { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: var(--gutter); align-items: start; }
 .tasks-layout.split { --left-col: 340px; grid-template-columns: 340px minmax(0, 1fr); }
 .te-page { display: grid; gap: var(--s3); min-width: 0; }
-.te-header { position: sticky; top: 0; min-height: 44px; }
+.te-header { position: sticky; top: 0; z-index: 5; min-height: 44px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); padding: var(--s2) var(--s3); }
+.te-head-row { display: flex; align-items: center; gap: var(--s2); min-width: 0; font-size: var(--fs-body); }
+.te-number { color: var(--muted); font-family: var(--mono); white-space: nowrap; }
+.te-title { flex: 1 1 auto; min-width: 0; height: var(--h-control); font-size: var(--fs-lg); font-weight: 600; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-control); padding: 0 var(--s2); }
+.te-title[readonly] { background: transparent; border-color: transparent; }
+.te-pill { border-radius: var(--radius-pill); padding: 0 var(--s2); font-size: var(--fs-label); font-weight: 650; line-height: 20px; background: var(--ok-soft); color: var(--ok); white-space: nowrap; }
+.te-pill-closed { background: var(--surface-3); color: var(--muted); }
+.te-pill-draft { background: var(--warn-soft); color: var(--warn); }
+.te-unsaved { font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.te-unsaved.is-dirty { color: var(--warn); }
+.te-actions { display: flex; gap: var(--s2); flex: none; }
+.te-actions button { height: var(--h-control); }
+@media (max-width: 600px) {
+  .te-head-row { flex-wrap: wrap; }
+  .te-actions button { min-height: var(--h-touch); min-width: var(--h-touch); }
+}
 .te-columns { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: var(--s3); align-items: start; }
 .te-text, .te-side, .te-strip { min-width: 0; }
 @media (max-width: 900px) {
