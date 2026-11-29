@@ -74,12 +74,12 @@ public sealed class NavigationLayoutTests
     }
 
     [Fact]
-    public void Old_runs_run_and_needs_addresses_still_route_to_their_pages()
+    public void The_old_needs_address_still_routes_to_its_page_and_run_addresses_redirect()
     {
         var js = Wwwroot("js/app.js");
-        Assert.Contains("const LEGACY = { runs: runs, run: runs, needs: needs }", js);
+        Assert.Contains("const LEGACY = { needs: needs }", js);
         Assert.Contains("const page = projectPage(r.tab);", js);
-        Assert.Contains("if (tab === 'run') return 'runs';", Wwwroot("js/routes.js"));
+        Assert.Contains("isOldRuns(r.tab)", js); // D-056: the Runs pages are gone
     }
 
     [Fact]

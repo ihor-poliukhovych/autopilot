@@ -13,7 +13,7 @@ public sealed class RunsRedirectTests
     private const string FakeApi = "export const get = () => {}; export const post = () => {}; export const put = () => {};\n";
 
     private const string Script = """
-        import { pipelineHref, isOldRunsList } from './pipelinelink.js';
+        import { pipelineHref, isOldRuns } from './pipelinelink.js';
         import { matches } from './pipeline.js';
         const items = [{ id: 1 }, { id: 2 }, { id: 3 }];
         const active = new Set(['2']);
@@ -21,8 +21,7 @@ public sealed class RunsRedirectTests
         console.log(JSON.stringify({
           busy: pipelineHref('my key', true),
           idle: pipelineHref('my key', false),
-          runs: isOldRunsList('runs', []), run: isOldRunsList('run', []),
-          detail: isOldRunsList('runs', ['7']), pipeline: isOldRunsList('pipeline', []),
+          runs: isOldRuns('runs'), run: isOldRuns('run'), pipeline: isOldRuns('pipeline'),
           running: items.filter(i => matches(i, c, { running: true, active })).map(i => i.id),
           all: items.filter(i => matches(i, c, { running: false, active })).map(i => i.id),
           noHint: items.filter(i => matches(i, c, {})).map(i => i.id),
@@ -74,23 +73,21 @@ public sealed class RunsRedirectTests
     }
 
     [Fact]
-    public void Old_runs_and_run_links_redirect_but_run_detail_links_do_not()
+    public void Old_runs_and_run_addresses_redirect()
     {
         if (RunNode() is not { } r) return;
         Assert.True(r.GetProperty("runs").GetBoolean());
         Assert.True(r.GetProperty("run").GetBoolean());
-        Assert.False(r.GetProperty("detail").GetBoolean());
         Assert.False(r.GetProperty("pipeline").GetBoolean());
     }
 
     [Fact]
-    public void Router_redirects_old_runs_links_to_pipeline_and_keeps_runs_js_and_the_detail_route()
+    public void Router_sends_every_run_address_to_the_Pipeline_and_the_Runs_page_is_gone()
     {
         var app = File.ReadAllText(Wwwroot("js/app.js"));
-        Assert.Contains("isOldRunsList(r.tab, r.rest)", app);
-        Assert.Contains("location.replace(`#/p/${encodeURIComponent(r.key)}/pipeline`)", app);
-        Assert.Contains("const LEGACY = { runs: runs, run: runs", app);
-        Assert.True(File.Exists(Wwwroot("js/runs.js")));
+        Assert.Contains("isOldRuns(r.tab)", app);
+        Assert.Contains("location.replace(to)", app);
+        Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(Wwwroot("js/app.js"))!, "runs.js"))); // D-056
     }
 
     [Fact]

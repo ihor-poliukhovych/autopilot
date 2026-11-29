@@ -40,7 +40,7 @@ public sealed class PipelineRunPanelTests
         let reloads = 0;
         const panel = lastRun => detailPanel('my key', { id: 5, title: 't', lastRun }, card, { tab: 'progress' }, () => {}, [], async () => { reloads++; });
         const view = p => ({
-          link: find(p, e => e.attrs['data-action'] === 'run-log').map(e => e.attrs.href),
+          link: find(p, e => e.attrs['data-action'] === 'gate-report').map(e => text(find(e, x => x.tag === 'summary')[0])),
           merged: find(p, e => e.attrs['data-action'] === 'decide-merged').map(text),
           rejected: find(p, e => e.attrs['data-action'] === 'decide-rejected').map(text),
           decision: find(p, e => e.attrs['data-row'] === 'decision').map(text),
@@ -108,7 +108,10 @@ public sealed class PipelineRunPanelTests
     public void Panel_links_to_the_run_log_of_the_last_run_and_shows_nothing_without_a_run()
     {
         if (RunNode() is not { } r) return;
-        Assert.Equal(["#/p/my%20key/runs/r1"], Strings(r.GetProperty("pendingView").GetProperty("link")));
+        // D-056: the panel folds the run's gate report in place of the link to the Runs page.
+        var gate = Assert.Single(Strings(r.GetProperty("pendingView").GetProperty("link")));
+        Assert.StartsWith("Gate report of run #r1", gate);
+        Assert.EndsWith("passed", gate);
         Assert.Empty(r.GetProperty("none").GetProperty("link").EnumerateArray());
         Assert.Empty(r.GetProperty("none").GetProperty("merged").EnumerateArray());
         Assert.Empty(r.GetProperty("none").GetProperty("rejected").EnumerateArray());

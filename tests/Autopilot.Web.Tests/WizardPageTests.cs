@@ -190,7 +190,7 @@ public sealed class WizardPageTests
         var css = Asset("app.css");
         var start = css.IndexOf("/* add-project wizard", StringComparison.Ordinal);
         Assert.True(start >= 0);
-        var end = css.IndexOf("/* diff, meter, stat */", start, StringComparison.Ordinal);
+        var end = css.IndexOf("/* stat */", start, StringComparison.Ordinal);
         var block = css[start..end];
         Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", block);
     }

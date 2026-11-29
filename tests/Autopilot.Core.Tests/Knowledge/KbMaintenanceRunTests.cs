@@ -85,6 +85,33 @@ public sealed class KbMaintenanceRunTests : IDisposable
     }
 
     [Fact]
+    public async Task Pending_duplicate_is_dropped()
+    {
+        var store = NewStore();
+        var source = new FakeSource(Task1("1", 1));
+        var first = await new KbMaintenanceRun(source, new FakeKnowledgeKeeper(), store, new InMemoryKbLastRunMarker(), new CountingAgentRunBudget(1)).RunAsync();
+        Assert.Equal(1, first.Added);
+
+        var second = await new KbMaintenanceRun(source, new FakeKnowledgeKeeper(), store, new InMemoryKbLastRunMarker(), new CountingAgentRunBudget(1)).RunAsync();
+
+        Assert.Equal(0, second.Added);
+        Assert.Equal(1, second.Dropped);
+        Assert.Single(store.List(KbProposalStatus.Pending));
+    }
+
+    [Fact]
+    public async Task Keeper_receives_the_current_kb_entries()
+    {
+        var keeper = new FakeKnowledgeKeeper();
+        var entry = new KbEntry { Path = "docs/knowledge/a.md", Title = "A", Kind = "rule" };
+        var run = new KbMaintenanceRun(new FakeSource(Task1("1", 1)), keeper, NewStore(), new InMemoryKbLastRunMarker(), new CountingAgentRunBudget(1), () => [entry]);
+
+        await run.RunAsync();
+
+        Assert.Equal("docs/knowledge/a.md", Assert.Single(Assert.Single(keeper.Calls).Entries).Path);
+    }
+
+    [Fact]
     public async Task Budget_exhausted_skips_without_keeper_call_or_marker_move()
     {
         var keeper = new FakeKnowledgeKeeper();
