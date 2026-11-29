@@ -46,7 +46,10 @@ public sealed class ScrollKeepTests
             const view = document.createElement('div');
             const stop = await pm.render({ view, key: 'k', rest: [], go: () => {} });
             const list = find(view, e => e.attrs['data-part'] === 'pipeline-list')[0];
-            const rows = () => find(list, e => e.attrs['data-id'] !== undefined && has(e, 'pcard'));
+            const rows = () => find(list, e => e.attrs['data-id'] !== undefined && has(e, 'it'));
+            // The first click turns the wide table into the compact list beside the panel (D-052); later clicks keep it.
+            find(list, e => e.attrs['data-id'] !== undefined && has(e, 'prow'))[0].listeners.click();
+            await new Promise(r => setTimeout(r, 10));
             const before = rows();
             const clicked = before[2].attrs['data-id'];
             before[2].listeners.click();
@@ -57,7 +60,7 @@ public sealed class ScrollKeepTests
             console.log(JSON.stringify({
               count: [before.length, after.length],
               same: before.every((row, i) => row === after[i]),
-              clicked, selected: after.filter(e => has(e, 'selected')).map(e => e.attrs['data-id']),
+              clicked, selected: after.filter(e => has(e, 'cur')).map(e => e.attrs['data-id']),
               panel: find(detail, e => has(e, 'pdetail')).length,
             }));
             """, Api);

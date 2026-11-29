@@ -4,7 +4,7 @@ import { h } from './dom.js';
 
 let openChip = null;
 const closeOpen = () => { if (openChip) openChip.close(); };
-if (typeof document.addEventListener === 'function') {
+if (typeof globalThis.document?.addEventListener === 'function') {
   document.addEventListener('click', ev => { if (openChip && !openChip.contains(ev.target)) closeOpen(); });
   document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && openChip) { const btn = openChip.button; closeOpen(); btn.focus(); } });
 }
@@ -105,9 +105,8 @@ export const DOT_STATES = ['ok', 'now', 'wait', 'human', 'skip'];
 
 /** A 12px status dot with an accessible label. */
 export function statusDot(state = '', label = '') {
-  const el = h('span', { class: 'dot', role: label ? 'img' : null, 'aria-label': label || null, 'aria-hidden': label ? null : 'true' });
-  if (state) el.classList.add(state);
-  el.dataset.state = state;
+  const el = h('span', { class: state ? `dot ${state}` : 'dot', 'data-state': state, role: label ? 'img' : null, 'aria-label': label || null, 'aria-hidden': label ? null : 'true' });
+  if (el.dataset) el.dataset.state = state;
   return el;
 }
 

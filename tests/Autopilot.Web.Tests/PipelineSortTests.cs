@@ -95,7 +95,7 @@ public sealed class PipelineSortTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "pipeline.js", "dom.js" })
+            foreach (var name in new[] { "pipeline.js", "dom.js", "ui.js", "pipeline-list.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work, StandardOutputEncoding = System.Text.Encoding.UTF8 };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
@@ -173,9 +173,10 @@ public sealed class PipelineSortTests
         var js = File.ReadAllText(Wwwroot("js/pipeline.js"));
         Assert.Contains("order = stableOrder(order, sortedIds)", js);
         Assert.Contains("const resort = () => { order = null;", js);
-        Assert.Contains("sortControl(key, sort, resort)", js);
+        // The column headers sort the table (D-052); the old sort menu is gone.
+        Assert.Contains("sortHeader({ columns: TABLE_COLUMNS", js);
+        Assert.DoesNotContain("sortControl(", js);
         var css = File.ReadAllText(Wwwroot("app.css"));
-        Assert.Contains(".pipeline-sort", css);
-        Assert.Contains(".pcard-running", css);
+        Assert.Contains(".plist .sort-head, .plist .prow.g { grid-template-columns: minmax(0, 1fr) 120px 236px 72px 80px; }", css);
     }
 }
