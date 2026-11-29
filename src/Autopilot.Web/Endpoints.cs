@@ -43,12 +43,18 @@ internal static class Endpoints
         api.MapGet("/state", (WebUiOptions o) =>
         {
             var projects = new ProjectRegistry(o.Workspace).List();
-            return new { version = WebUi.Version, workspace = o.Workspace.Root, azureDevOps = o.AzureDevOps is not null, projects = projects.Select(Summary) };
+            return new { version = WebUi.Version, build = EmbeddedSite.BuildId, workspace = o.Workspace.Root, azureDevOps = o.AzureDevOps is not null, projects = projects.Select(Summary) };
         });
 
         // ----- Autopilot mode: one switch for the whole workspace (the site header) -----
         api.MapGet("/autopilot-mode", (AutopilotModeOperations o) => o.Get());
         api.MapPut("/autopilot-mode", (AutopilotModeBody b, AutopilotModeOperations o) => o.Set(b));
+
+        // ----- Claude Code sign-in of this computer: the account every agent run uses -----
+        api.MapGet("/claude/account", (WebUiOptions o, CancellationToken ct) =>
+            o.ClaudeAccount?.StatusAsync(ct) ?? Task.FromResult(ClaudeAccountView.NotAvailable));
+        api.MapPost("/claude/login", (WebUiOptions o) =>
+            o.ClaudeAccount?.StartLogin() ?? new ClaudeLoginStart(false, "claude auth login", ClaudeAccountView.NotAvailable.Problem));
 
         // ----- feedback: builds the prefilled GitHub new-issue address; nothing is sent from here -----
         api.MapPost("/feedback", (FeedbackBody b) => Feedback.Build(b, WebUi.Version, Feedback.OperatingSystem, Feedback.LocalNames()));
@@ -60,6 +66,8 @@ internal static class Endpoints
         api.MapPost("/wizard/proposal", (FolderBody b, SetupService s, CancellationToken ct) => s.ProposalAsync(b.Folder ?? string.Empty, ct));
         api.MapPost("/wizard/repo-assets", (FolderBody b) => SetupService.RepoAssetsOf(b.Folder ?? string.Empty));
         api.MapPost("/wizard/check",(StepBody b, SetupService s, CancellationToken ct) => s.CheckAsync(b.Step, b.Draft, ct));
+        api.MapPost("/wizard/models", (ProjectDraft draft, SetupService s) => s.EffectiveModels(draft));
+        api.MapGet("/models/known", () => Autopilot.Core.Models.KnownModels.Default.Ids);
         api.MapPost("/wizard/azure-devops/preview", (PreviewBody b, SetupService s, CancellationToken ct) => s.PreviewAsync(b.Draft, b.Skip ?? 0, ct));
         api.MapPost("/projects", async (ProjectDraft draft, SetupService s, CancellationToken ct) =>
             Results.Created($"/api/projects/{draft.Key}", await s.CreateAsync(draft, ct).ConfigureAwait(false)));
@@ -68,6 +76,8 @@ internal static class Endpoints
         project.MapGet("/", (string key, ProjectScopes p) => Summary(p.Get(key).Project));
         project.MapGet("/setup", (string key, ProjectScopes p, SetupService s) => s.Load(p.Get(key)));
         project.MapPut("/setup", (string key, ProjectDraft draft, ProjectScopes p, SetupService s) => s.Save(p.Get(key), draft with { Key = key }));
+        project.MapPost("/setup/models", (string key, ProjectDraft draft, ProjectScopes p, SetupService s) =>
+            s.EffectiveModels(draft with { Key = p.Get(key).Project.Key }));
         project.MapGet("/repo-assets", (string key, ProjectScopes p) => SetupService.RepoAssetsOf(p.Get(key).Project.RepositoryFolder));
         project.MapPost("/setup/check",(string key, StepBody b, ProjectScopes p, SetupService s, CancellationToken ct) =>
             s.CheckAsync(b.Step, b.Draft with { Key = key, RepositoryFolder = p.Get(key).Project.RepositoryFolder }, ct));
@@ -103,7 +113,10 @@ internal static class Endpoints
             var scope = p.Get(key);
             var slot = new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).Slots()
                 .FirstOrDefault(s => s.WorkItemId == id && s.State == "running");
-            return PipelineRunView.For(scope.AgentRuns, id, slot);
+            var runsLog = Autopilot.Core.Local.ProjectPaths.IsValidId(id)
+                ? Path.Combine(Autopilot.Core.Local.ProjectPaths.RunFolder(scope.Project.RepositoryFolder, id, scope.DataFolder), "runs.jsonl")
+                : null;
+            return PipelineRunView.For(scope.AgentRuns, id, slot, runsLog) with { Questions = TaskQuestions.For(scope, id) };
         });
         tasks.MapPost("/{id}/start", (string key, string id, ProjectScopes p, TaskOperations t) => t.Start(p.Get(key), id));
         tasks.MapPost("/{id}/triage", (string key, string id, ProjectScopes p, TaskOperations t) =>
@@ -152,6 +165,7 @@ internal static class Endpoints
             return await o.ShowAsync(p.Get(key), ct, note).ConfigureAwait(false);
         });
         pool.MapGet("/status", (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.StatusAsync(p.Get(key), ct));
+        pool.MapGet("/tasks", (string key, string? scope, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.TasksAsync(p.Get(key), scope, ct));
         pool.MapPut("/settings", (string key, PoolSettingsBody b, ProjectScopes p, PoolOperations o) => o.SaveSettings(p.Get(key), b));
         pool.MapPut("/settings/override", (string key, PoolOverrideBody b, ProjectScopes p, PoolOperations o) => o.SaveOverride(p.Get(key), b));
         pool.MapDelete("/settings/override", (string key, ProjectScopes p, PoolOperations o) => o.ClearOverride(p.Get(key)));

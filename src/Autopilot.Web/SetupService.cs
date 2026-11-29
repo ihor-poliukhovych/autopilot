@@ -2,6 +2,9 @@ using System.Text.RegularExpressions;
 using Autopilot.Core;
 using Autopilot.Core.Analysis;
 using Autopilot.Core.Config;
+using Autopilot.Core.Gate;
+using Autopilot.Core.Git;
+using Autopilot.Core.Models;
 using Autopilot.Core.Onboarding;
 using Autopilot.Core.Runs;
 using Autopilot.Core.Tasks;
@@ -46,6 +49,9 @@ public sealed record RepoAssetsView(string Warning, IReadOnlyList<string> Values
 {
     public bool IsEmpty => Groups.All(g => g.Files.Count == 0);
 }
+
+/// <summary>The model one agent role uses and where it comes from: task, pool, project or default.</summary>
+public sealed record EffectiveModel(string Role, string Model, string Source, IReadOnlyList<string> Problems);
 
 /// <summary>The result of the checks of one wizard step.</summary>
 public sealed record StepCheckResult(int Step, bool Passed, IReadOnlyList<CheckLine> Checks);
@@ -136,8 +142,23 @@ public sealed partial class SetupService(WebUiOptions options)
         ]);
     }
 
+    /// <summary>
+    /// The model each agent role will use with the draft's settings, and where it comes from (task, pool, project or
+    /// default), as <see cref="ModelResolver"/> picks it. Problems name a model that is unknown and was skipped.
+    /// </summary>
+    public IReadOnlyList<EffectiveModel> EffectiveModels(ProjectDraft draft)
+    {
+        ArgumentNullException.ThrowIfNull(draft);
+        var config = draft.ApplyTo(TryLoadExisting(draft.Key) ?? new AutopilotConfig());
+        return [.. new[] { ModelRole.Triage, ModelRole.Implementer, ModelRole.Reviewer }
+            .Select(role => ModelResolver.Resolve(config, role))
+            .Select(r => new EffectiveModel(r.Role.ToString().ToLowerInvariant(), r.Model, ModelResolver.SourceName(r.ModelSource), r.Problems))];
+    }
+
     /// <summary>Runs the checks of one step (1 to 5) or all of them (6).</summary>
-    public async Task<StepCheckResult> CheckAsync(int step, ProjectDraft draft, CancellationToken ct)
+    public Task<StepCheckResult> CheckAsync(int step, ProjectDraft draft, CancellationToken ct) => CheckAsync(step, draft, withHistory: true, ct);
+
+    private async Task<StepCheckResult> CheckAsync(int step, ProjectDraft draft, bool withHistory, CancellationToken ct)
     {
         if (step is < 1 or > LastStep)
         {
@@ -155,6 +176,10 @@ public sealed partial class SetupService(WebUiOptions options)
             var all = await RunDoctorAsync(checkDraft, folder, skipBuild: step is not (2 or LastStep), ct).ConfigureAwait(false);
             // In the steps that run the build, a broken config is shown too: the build and test checks are skipped while it is broken.
             lines.AddRange(step == LastStep ? all : all.Where(l => Belongs(step, l.Name) || (step == 2 && l.Name == "config" && l.Status == CheckLine.Fail)));
+            if (withHistory && step is 5 or LastStep)
+            {
+                lines.AddRange(await GateHistoryLinesAsync(draft, folder, ct).ConfigureAwait(false));
+            }
         }
 
         // A check that was skipped did not prove anything, so it does not count as passed.
@@ -210,6 +235,7 @@ public sealed partial class SetupService(WebUiOptions options)
         var registry = new ProjectRegistry(options.Workspace);
         var problems = new List<string>(SecretProblems(draft));
         var config = draft.ApplyTo(new AutopilotConfig());
+        problems.AddRange(ModelProblems(config));
         problems.AddRange(ConfigLoader.Validate(config));
         problems.AddRange(registry.Validate(new NewProject(draft.Key, folder, NameOf(draft), draft.BaseBranch.Trim(), draft.TaskSource)));
         if (problems.Count > 0)
@@ -218,7 +244,7 @@ public sealed partial class SetupService(WebUiOptions options)
         }
 
         // Cheap checks again on the server: a client cannot skip them. The build and tests were checked in step 2.
-        var result = await CheckAsync(5, draft with { RepositoryFolder = folder }, ct).ConfigureAwait(false);
+        var result = await CheckAsync(5, draft with { RepositoryFolder = folder }, withHistory: false, ct).ConfigureAwait(false);
         if (!result.Passed)
         {
             throw new SetupRefusedException([.. result.Checks.Where(c => c.Status == CheckLine.Fail).Select(c => $"{c.Name}: {c.Detail}")]);
@@ -236,6 +262,7 @@ public sealed partial class SetupService(WebUiOptions options)
         var current = ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder);
         problems.AddRange(GateLimitProblems(draft, current.Gate));
         var config = draft.ApplyTo(current);
+        problems.AddRange(ModelProblems(config));
         problems.AddRange(ConfigLoader.Validate(config));
         if (draft.TaskSource is not (ProjectRegistry.LocalSource or ProjectRegistry.AzureDevOpsSource))
         {
@@ -261,6 +288,17 @@ public sealed partial class SetupService(WebUiOptions options)
 
         options.ListCache.Invalidate(scope.Project.Key);
         return Load(new ProjectScope(options, new ProjectRegistry(options.Workspace).Get(scope.Project.Key)!));
+    }
+
+    /// <summary>
+    /// Problems of the model ids the settings page writes (roles.triage/implementer/reviewer.model, pool.master.model),
+    /// each naming its key and the allowed form. Null means the claude CLI's default and is always fine.
+    /// </summary>
+    public static IReadOnlyList<string> ModelProblems(AutopilotConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var values = new[] { config.Roles?.Triage?.Model, config.Roles?.Implementer?.Model, config.Roles?.Reviewer?.Model, config.Pool?.Master?.Model };
+        return [.. ModelIds.Keys.Zip(values).Select(p => ModelIds.Problem(p.First, p.Second)).OfType<string>()];
     }
 
     /// <summary>Allowed range of each gate limit when it is saved: files 1 to 200, lines 10 to 5000, whole numbers.</summary>
@@ -451,6 +489,54 @@ public sealed partial class SetupService(WebUiOptions options)
             }
         }
     }
+
+    /// <summary>
+    /// Compares the gate limits with the last merged changes on the base branch. A limit the history does not fit
+    /// is a warning, never a failure; a short history or a branch that cannot be read only says so.
+    /// </summary>
+    private async Task<IReadOnlyList<CheckLine>> GateHistoryLinesAsync(ProjectDraft draft, string folder, CancellationToken ct)
+    {
+        var gate = draft.ApplyTo(TryLoadExisting(draft.Key) ?? new AutopilotConfig()).Gate;
+        var branch = draft.BaseBranch.Trim();
+        ResolvedBranch? resolved;
+        try
+        {
+            resolved = await new GitClient(folder).ResolveBranchAsync(branch, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            resolved = null;
+        }
+
+        var changes = resolved is null ? [] : await GateHistory.ReadAsync(folder, resolved.Commit, gate.TestPaths, GateHistory.DefaultCount, ct).ConfigureAwait(false);
+        return GateHistoryLines(changes, gate, branch);
+    }
+
+    /// <summary>The "gate limits" lines for the given history: one warning per limit the history does not fit.</summary>
+    public static IReadOnlyList<CheckLine> GateHistoryLines(IReadOnlyList<ChangeSize> changes, GateConfig gate, string branch)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+        ArgumentNullException.ThrowIfNull(gate);
+        if (changes.Count < GateHistory.MinimumChanges)
+        {
+            return [new CheckLine(CheckLine.Skip, GateLimitsCheck,
+                $"Only {changes.Count} merged change{(changes.Count == 1 ? "" : "s")} on {branch}; at least {GateHistory.MinimumChanges} are needed to compare the limits with the history.")];
+        }
+
+        var hints = GateHistory.Hints(changes, gate);
+        if (hints.Count == 0)
+        {
+            return [new CheckLine(CheckLine.Ok, GateLimitsCheck,
+                $"The last {changes.Count} merged changes on {branch} fit the limits: 9 in 10 touch at most {GateHistory.Percentile90(changes.Select(c => c.SourceFiles))} files and {GateHistory.Percentile90(changes.Select(c => c.SourceLines))} source lines (tests not counted).")];
+        }
+
+        return [.. hints.Select(h => new CheckLine(CheckLine.Warn, GateLimitsCheck,
+            $"9 in 10 of the last {h.Changes} merged changes on {branch} have up to {h.Percentile90} {h.What} (90th percentile), but {h.Field} is {h.Limit}. " +
+            "A change over the limit goes to a person (needs-human), so many tasks of this size would stop there.",
+            $"History suggests {h.Field} = {h.Suggested}. Raise it in the gate limits above if changes of that size are normal here."))];
+    }
+
+    private const string GateLimitsCheck = "gate limits";
 
     private AutopilotConfig? TryLoadExisting(string key)
     {
