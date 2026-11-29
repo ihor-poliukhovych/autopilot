@@ -275,9 +275,20 @@ export function renderChecks(result) {
 }
 
 /** Runs the checks of a step and shows them in `target`. Resolves to the result (or null on a transport error). */
+/** The time a check has been running, for the progress line: "0 s", "45 s", "1 min 20 s". */
+export function elapsedText(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const min = Math.floor(total / 60);
+  return min ? `${min} min ${total % 60} s` : `${total} s`;
+}
+
 export async function runChecks(step, draft, target, { projectKey } = {}) {
   clear(target);
-  target.append(h('p', {}, h('span', { class: 'spinner' }), ' Checking… ', step === 2 || step === 6 ? h('span', { class: 'muted' }, 'The build and the tests run, this can take a few minutes.') : null));
+  // The progress line shows how long the checks have been running; the timer stops when they end or fail.
+  const started = Date.now();
+  const elapsed = h('span', { 'data-part': 'check-elapsed' }, elapsedText(0));
+  const timer = setInterval(() => { elapsed.textContent = elapsedText(Date.now() - started); }, 1000);
+  target.append(h('p', {}, h('span', { class: 'spinner' }), ' Checking… ', elapsed, ' ', step === 2 || step === 6 ? h('span', { class: 'muted' }, 'The build and the tests run, this can take a few minutes.') : null));
   try {
     const result = projectKey
       ? await post(`/projects/${encodeURIComponent(projectKey)}/setup/check`, { step, draft })
@@ -290,6 +301,8 @@ export async function runChecks(step, draft, target, { projectKey } = {}) {
     target.append(h('div', { class: 'banner bad' }, e.message));
     toast(e.message, true);
     return null;
+  } finally {
+    clearInterval(timer);
   }
 }
 

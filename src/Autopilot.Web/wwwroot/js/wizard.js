@@ -33,6 +33,9 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
   };
   // Every edit of a field saves the draft again (the field handlers update the draft first, the event then bubbles here).
   for (const type of ['input', 'change', 'click']) holder.addEventListener(type, persist);
+  // On the review page an edited field marks the shown check results out of date (set by drawReview).
+  let reviewEdit = null;
+  for (const type of ['input', 'change']) holder.addEventListener(type, () => reviewEdit?.());
 
   const off = leaveGuard({ isDirty: () => !!draft && !created && mode !== 'folder' }, {
     win,
@@ -41,6 +44,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
 
   const draw = () => {
     clear(holder);
+    reviewEdit = null;
     if (mode === 'folder') drawFolder();
     else if (mode === 'review') drawReview();
     else drawAdvanced();
@@ -148,18 +152,43 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     const results = h('div', { 'aria-live': 'polite' });
     const create = h('button', { class: 'primary', type: 'button', disabled: true }, 'Add this project');
     const recheck = h('button', { type: 'button' }, 'Run the checks again');
+    // Every field edit counts up; Create is enabled only when the newest run passed on the values as they are now.
+    let edits = 0;
+    let running = false;
+    let staleNote = null;
+    const markStale = text => {
+      if (results.firstChild && staleNote?.parentNode !== results) {
+        staleNote = h('p', { class: 'stale' }, badge('Out of date', 'warn'), ' ', text);
+        results.prepend(staleNote);
+      }
+    };
+    const editedText = 'A value changed after these checks ran. Press "Run the checks again" to check everything.';
+    reviewEdit = () => {
+      edits += 1;
+      if (running) return; // the results of the running checks are marked when they arrive
+      create.disabled = true;
+      markStale(editedText);
+    };
     const check = async () => {
-      const result = await runChecks(6, draft, results);
+      const at = edits;
+      running = true;
+      create.disabled = true;
+      let result;
+      try { result = await runChecks(6, draft, results); } finally { running = false; }
       if (result) { last.set(6, result); earlier.delete(6); persist(); }
-      create.disabled = !result?.passed;
+      create.disabled = !result?.passed || edits !== at;
+      if (result && edits !== at) markStale(editedText);
       return result;
     };
     recheck.addEventListener('click', () => busy(recheck, check));
-    create.addEventListener('click', () => busy(create, async () => {
-      const result = await check();
-      if (!result?.passed) return;
-      await createProject(results);
-    }));
+    create.addEventListener('click', async () => {
+      if (create.disabled) return;
+      recheck.disabled = true;
+      try {
+        const result = await check();
+        if (result?.passed && !create.disabled) await createProject(results);
+      } finally { recheck.disabled = false; }
+    });
 
     const section = (title, purpose, group, body) => h('section', { class: 'card stack' },
       h('h2', {}, title), h('div', { class: 'purpose' }, purpose), group ? evidenceBox(analysis, group) : null, body);
@@ -171,9 +200,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     let sourceRun = 0;
     const onSourceChange = async () => {
       const run = ++sourceRun;
-      if (results.firstChild && !results.querySelector('.stale')) {
-        results.prepend(h('p', { class: 'stale' }, badge('Out of date', 'warn'), ' The task source changed after these checks ran. Press "Run the checks again" to check everything.'));
-      }
+      if (!running) markStale('The task source changed after these checks ran. Press "Run the checks again" to check everything.');
       const result = await runChecks(4, draft, sourceResults);
       if (run !== sourceRun) return;
       if (result && !result.passed) create.disabled = true;
@@ -265,18 +292,21 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       summaryList(),
       h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back'), create),
       results));
+    // Create stays disabled while the checks run and is enabled only when they passed.
     const check = async () => {
+      create.disabled = true;
       const result = await runChecks(6, draft, results);
       if (result) { last.set(6, result); earlier.delete(6); persist(); }
       create.disabled = !result?.passed;
       return result;
     };
-    await check();
     // Create runs the checks once more, so a draft that changed (or results from earlier) are never trusted.
-    create.addEventListener('click', () => busy(create, async () => {
+    create.addEventListener('click', async () => {
+      if (create.disabled) return;
       const result = await check();
       if (result?.passed) await createProject(results);
-    }));
+    });
+    await check();
   }
 
   function summaryList() {
