@@ -4,7 +4,7 @@ kind: feature
 tags: [setup, wizard, detection, node, monorepo]
 status: current
 updated: 2026-11-29
-sources: [328, 329]
+sources: [328, 329, 327]
 roles: [implementer, reviewer]
 ---
 # How the add-project flow detects a project's settings
@@ -12,6 +12,13 @@ roles: [implementer, reviewer]
 `ProjectAnalyzer` (in `src/Autopilot.Core/Analysis/`) reads the repository and proposes every setting with
 the file or rule behind it and a confidence. It runs no model and changes nothing. The wizard shows the
 evidence next to each field; the person can change every value.
+
+## Which files are read
+
+Detection reads the files of the base commit, not the working tree, so what is detected is what the checks
+and runs build. The base commit is `origin/<base>` when the local branch is behind it and has no commit of
+its own, else the local branch (D-026, part 3). The wizard shows it as "Files read from". Before the first commit
+with files, the folder itself is read, with a warning.
 
 ## Build and test commands
 

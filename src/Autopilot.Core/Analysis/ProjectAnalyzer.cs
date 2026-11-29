@@ -33,7 +33,7 @@ public static partial class ProjectAnalyzer
         var remotes = isGit ? await ReadRemotesAsync(root, ct).ConfigureAwait(false) : [];
         var (baseBranch, candidates) = isGit ? await ChooseBaseBranchAsync(root, ct).ConfigureAwait(false) : (new Detected("main", "This folder is not a git repository, so there is no branch yet; main is the usual name", Confidence.Low), []);
 
-        var index = FolderIndex.Build(root);
+        var (index, readFrom) = isGit ? await IndexAsync(root, baseBranch.Value, warnings, ct).ConfigureAwait(false) : (FolderIndex.Build(root), null);
         if (index.Truncated)
         {
             warnings.Add($"The folder is very large; only the first {FolderIndex.MaxEntries} entries were looked at.");
@@ -103,6 +103,7 @@ public static partial class ProjectAnalyzer
             Remotes = remotes,
             BaseBranch = baseBranch,
             BaseBranchCandidates = candidates,
+            ReadFrom = readFrom,
             Stacks = stacks,
             Build = build,
             Test = test,
@@ -135,6 +136,39 @@ public static partial class ProjectAnalyzer
 
         warnings.Add($"{folder} is inside the git repository at {root}. The whole repository is analyzed, because a project is always a whole repository.");
         return (root, new Detected(root, $"git rev-parse --show-toplevel from {folder}", Confidence.High));
+    }
+
+    /// <summary>
+    /// The files of the base commit: origin/&lt;base&gt; when the local branch is only behind it, else the local branch.
+    /// The checks and the runs use the same commit, so what is detected is what they build. The working tree is read only
+    /// when the base has no commit with files yet.
+    /// </summary>
+    private static async Task<(FolderIndex Index, Detected ReadFrom)> IndexAsync(string root, string branch, List<string> warnings, CancellationToken ct)
+    {
+        var git = new GitClient(root);
+        var resolution = await git.ResolveBaseAsync(branch, ct).ConfigureAwait(false);
+        if (resolution is not null)
+        {
+            var commit = resolution.Branch.Commit;
+            var list = await RunGitAsync(root, ["ls-tree", "-r", "-t", "-l", "-z", commit], ct).ConfigureAwait(false);
+            var index = list.Succeeded ? FolderIndex.FromCommit(root, commit, list.StandardOutput) : null;
+            if (index is not null && index.Files.Any())
+            {
+                var current = await git.GetCurrentBranchAsync(ct).ConfigureAwait(false);
+                var evidence = $"The files of {resolution.Branch.ShortRef} ({commit[..Math.Min(12, commit.Length)]}), the base the checks and runs use, not the working tree"
+                    + (resolution.Note is { } note ? $"; {note}" : string.Empty)
+                    + (current is not null && current != branch ? $"; {current} is checked out and was not read" : string.Empty);
+                if (resolution.StaleLocal)
+                {
+                    warnings.Add($"The {resolution.Note}. Detection and checks use that old code: push the local commits or merge origin/{branch} into it.");
+                }
+
+                return (index, new Detected(resolution.Branch.ShortRef, evidence, Confidence.High));
+            }
+        }
+
+        warnings.Add($"The base branch {branch} has no commit with files yet, so the files in the folder were read. The checks and runs use only committed files.");
+        return (FolderIndex.Build(root), new Detected("working tree", $"{branch} has no commit with files yet", Confidence.Low));
     }
 
     private static async Task<IReadOnlyList<RemoteInfo>> ReadRemotesAsync(string root, CancellationToken ct)

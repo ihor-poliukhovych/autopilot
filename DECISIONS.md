@@ -383,3 +383,24 @@ proposed risk pattern says how many files it matches now. .NET repositories keep
 
 Consequences: an auth component outside an `auth` folder is no longer guarded by the convention in a
 front-end repository; the person adds a pattern when the team keeps such code elsewhere.
+
+### Part 3: detection, checks and runs use one base commit, origin when the local base is only behind
+
+The add-project flow detected from the working tree of whatever branch was checked out, while the checks
+ran on a local base branch hundreds of commits behind origin. The lock file and the rules documents were on
+origin only, so the build check failed with an npm usage text and nothing named the stale branch; the fix
+offered was a `git branch -f` command to run by hand. A base that existed only on the remote was used
+without a word, so the two cases behaved differently. Task 185 had chosen to warn and keep the local
+branch, to stay safe offline, for local-only branches and for unpushed local commits.
+
+Decision: the base commit is `origin/<base>` when the local branch is behind it and has no commit of its
+own (its commits are all in origin), else the local branch, else the remote-tracking branch. Nothing is
+fetched and the local branch is never changed. The analyzer lists and reads the files of that commit
+(`git ls-tree`, `git show`), says which ref it read, and reads the working tree only before the first
+commit with files. The doctor and the pipeline use the same commit and say when it came from origin. A
+local branch with its own commits is kept; the doctor then warns, and a failing build or test check names
+the stale base as the likely cause first and suggests pushing or merging. This supersedes the "local branch
+only, with a warning" choice of task 185 for the ancestor case; the other cases keep it.
+
+Consequences: a new commit on origin reaches the runs after a `git fetch` without updating the local
+branch. The pool's integration branch is resolved by its own code and is not affected.

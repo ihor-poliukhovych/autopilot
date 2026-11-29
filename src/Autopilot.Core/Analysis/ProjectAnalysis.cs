@@ -30,6 +30,9 @@ public sealed record ProjectAnalysis
     /// <summary>Every branch that could be the base branch, best first.</summary>
     public IReadOnlyList<string> BaseBranchCandidates { get; init; } = [];
 
+    /// <summary>Where the files were read: the base branch ref (for example origin/develop), or "working tree" before the first commit.</summary>
+    public Detected? ReadFrom { get; init; }
+
     public IReadOnlyList<DetectedStack> Stacks { get; init; } = [];
 
     public Detected? Build { get; init; }

@@ -464,6 +464,40 @@ public sealed class ProjectAnalyzerTests
     }
 
     [Fact]
+    public async Task Detection_reads_the_base_branch_not_the_checked_out_branch_or_the_working_tree()
+    {
+        using var folder = new AnalyzerFolder();
+        folder.File("package.json", """{ "scripts": { "build": "vite build", "test": "vitest run" } }""").File("package-lock.json", "{}").File("src/a.ts")
+            .Git("init", "-q", "-b", "main").Git("add", "-A").Git("commit", "-q", "-m", "start")
+            .Git("checkout", "-q", "-b", "feature/x");
+        folder.File("package.json", """{ "scripts": { "build": "webpack", "test": "jest" } }""").Git("commit", "-q", "-am", "feature").File("CLAUDE.md", "not committed");
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal("main", a.BaseBranch.Value);
+        Assert.Equal("main", a.ReadFrom?.Value);
+        Assert.Contains("feature/x is checked out", a.ReadFrom?.Evidence, StringComparison.Ordinal);
+        Assert.Equal("npm ci && npm run build", a.Build?.Value);
+        Assert.DoesNotContain(a.Context, c => c.Value == "CLAUDE.md");
+    }
+
+    [Fact]
+    public async Task Detection_reads_origin_when_the_local_base_is_only_behind_it()
+    {
+        using var folder = new AnalyzerFolder();
+        folder.File("package.json", """{ "scripts": { "build": "vite build" } }""").Git("init", "-q", "-b", "main").Git("add", "-A").Git("commit", "-q", "-m", "start");
+        folder.File("package-lock.json", "{}").File("CLAUDE.md", "rules").Git("add", "-A").Git("commit", "-q", "-m", "lock file and rules")
+            .Git("update-ref", "refs/remotes/origin/main", "HEAD").Git("reset", "-q", "--hard", "HEAD~1");
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal("origin/main", a.ReadFrom?.Value);
+        Assert.Contains("1 commits behind origin/main", a.ReadFrom?.Evidence, StringComparison.Ordinal);
+        Assert.Equal("npm ci && npm run build", a.Build?.Value);
+        Assert.Contains(a.Context, c => c.Value == "CLAUDE.md");
+    }
+
+    [Fact]
     public async Task Analysis_changes_nothing_in_the_folder()
     {
         using var folder = new AnalyzerFolder();
