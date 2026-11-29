@@ -126,7 +126,8 @@ export function renderEditor({ entry, key, onSaved, onClose, onDirty }) {
   }
 
   const field = (label, control, extra) => h('label', { class: 'kb-field' }, h('span', { class: 'lbl' }, label), control, extra || null);
-  const el = h('form', { class: 'card kb-editor', 'data-part': 'kb-editor', novalidate: true, onsubmit: submit },
+  const el = h('form', { class: 'card kb-editor', 'data-part': 'kb-editor', novalidate: true, onsubmit: submit,
+    'aria-label': isNew ? 'New entry' : `Edit entry: ${entry.title || entry.path}` },
     h('div', { class: 'kb-editor-bar' },
       h('h1', {}, isNew ? 'New entry' : 'Edit entry'),
       state,

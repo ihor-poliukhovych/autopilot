@@ -1114,6 +1114,18 @@ input.pool-switch:checked::after { left: 19px; background: var(--accent-text); }
 @media (max-width: 900px) {
   .kb-layout { grid-template-columns: minmax(0, 1fr); overflow-x: hidden; }
 }
+/* Back to the list: only on the phone screens below. */
+.kb-back { display: none; }
+/* Phone: two screens. The list (header, search, tree) first; a picked entry shows the entry screen with Back.
+   Every target on the page is at least the 44px touch height. */
+@media (max-width: 640px) {
+  .kb-layout[data-screen="list"] > .app-right { display: none; }
+  .kb-layout[data-screen="entry"] > .app-left { display: none; }
+  .kb-layout .kb-back { display: inline-flex; align-items: center; gap: var(--sp-6); min-height: var(--h-touch); margin-bottom: var(--sp-8); padding: 0 var(--sp-12); }
+  .kb-layout .tree-row, .kb-layout button, .kb-layout .kb-search-input, .kb-layout .kb-hit { min-height: var(--h-touch); }
+  .kb-layout .tree-row { height: auto; }
+  .kb-head { flex-wrap: wrap; }
+}
 /* Knowledge reader: title row, kind and tags, facts, the rendered markdown and the links both ways. */
 .kb-entry { padding: var(--sp-12) var(--sp-16); margin: 0; }
 .kb-entry-head { display: grid; gap: var(--sp-6); padding-bottom: var(--sp-8); border-bottom: 1px solid var(--border); }

@@ -238,6 +238,120 @@ public sealed class KnowledgePageTests
     }
 
     [Fact]
+    public void On_a_phone_the_list_comes_first_an_entry_opens_its_own_screen_and_Back_returns_to_the_list()
+    {
+        if (Run("phone") is not { } r) return;
+        Assert.Equal("list", r.GetProperty("first").GetString());
+        Assert.True(r.GetProperty("backInRight").GetBoolean());
+        Assert.Equal("Back to the list", r.GetProperty("backLabel").GetString());
+
+        var opened = r.GetProperty("opened");
+        Assert.Equal("entry", opened.GetProperty("screen").GetString());
+        Assert.True(opened.GetProperty("reader").GetBoolean());
+        Assert.True(opened.GetProperty("focus").GetBoolean(), "on a phone focus moves to Back when the entry screen opens");
+        Assert.Equal("Opened Build steps", opened.GetProperty("announce").GetString());
+
+        var back = r.GetProperty("afterBack");
+        Assert.Equal("list", back.GetProperty("screen").GetString());
+        Assert.Equal("docs/knowledge/area/build.md", back.GetProperty("focusPath").GetString());
+        Assert.True(back.GetProperty("readerKept").GetBoolean(), "Back keeps the open entry");
+
+        Assert.Equal("entry", r.GetProperty("proposals").GetString());
+        Assert.Equal("entry", r.GetProperty("newEntry").GetString());
+        Assert.Equal("entry", r.GetProperty("routed").GetString());
+    }
+
+    [Fact]
+    public void The_regions_have_roles_and_labels_the_tree_marks_expanded_and_selected_rows_and_the_open_entry_is_announced()
+    {
+        if (Run("aria") is not { } r) return;
+        var regions = r.GetProperty("regions");
+        Assert.Equal(["region", "Knowledge entries"], Strings(regions.GetProperty("left")));
+        Assert.Equal(["region", "Entry"], Strings(regions.GetProperty("right")));
+        Assert.Equal(["search", "Knowledge search"], Strings(regions.GetProperty("search")));
+        Assert.Equal(["region", "Knowledge search results"], Strings(regions.GetProperty("results")));
+        Assert.Equal(["tree", "Knowledge entries by kind"], Strings(regions.GetProperty("tree")));
+        Assert.Equal(["Entry: Coding style"], Strings(regions.GetProperty("reader")));
+        Assert.Equal(["region", "Knowledge proposals"], Strings(regions.GetProperty("proposals")));
+        Assert.Equal("Edit entry: Coding style", r.GetProperty("editorLabel").GetString());
+
+        var tree = r.GetProperty("treeAttrs");
+        Assert.True(tree.GetProperty("groupsExpanded").GetBoolean());
+        Assert.True(tree.GetProperty("groupLevel").GetBoolean());
+        Assert.True(tree.GetProperty("entriesSelected").GetBoolean());
+        Assert.True(tree.GetProperty("entryLevel").GetBoolean());
+        Assert.False(tree.GetProperty("groupHasSelected").GetBoolean(), "group rows expand, they are not selected");
+        Assert.Equal(["docs/knowledge/coding-style.md"], Strings(tree.GetProperty("current")));
+
+        var announced = r.GetProperty("announced");
+        Assert.Equal("status", announced.GetProperty("role").GetString());
+        Assert.Equal("polite", announced.GetProperty("live").GetString());
+        Assert.Equal("Opened Coding style", announced.GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public void The_tab_order_follows_the_visual_order_header_search_tree_entry_editor_actions()
+    {
+        if (Run("aria") is not { } r) return;
+        var read = Strings(r.GetProperty("readOrder")).ToList();
+        int At(List<string> order, string name) { var i = order.IndexOf(name); Assert.True(i >= 0, $"{name} is not focusable: {string.Join(", ", order)}"); return i; }
+        Assert.True(At(read, "kb-proposals-btn") < At(read, "kb-new"));
+        Assert.True(At(read, "kb-new") < At(read, "kb-search"));
+        Assert.True(At(read, "kb-search") < At(read, "tree-row"));
+        Assert.True(read.LastIndexOf("tree-row") < At(read, "kb-back"));
+        Assert.True(At(read, "kb-back") < At(read, "kb-edit"));
+        Assert.True(At(read, "kb-edit") < At(read, "kb-delete"));
+
+        var edit = Strings(r.GetProperty("editOrder")).ToList();
+        Assert.True(edit.LastIndexOf("tree-row") < At(edit, "kb-back"));
+        Assert.True(At(edit, "kb-back") < At(edit, "kb-discard"));
+        Assert.True(At(edit, "kb-discard") < At(edit, "kb-save"));
+        Assert.True(At(edit, "kb-save") < At(edit, "title"));
+        Assert.True(At(edit, "title") < At(edit, "markdown"));
+    }
+
+    static string PhoneBlock(string css)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(css, @"@media \(max-width: 640px\) \{\s*\.kb-layout\[data-screen=""list""\][^@]*?\n\}");
+        Assert.True(m.Success, "the Knowledge phone block is missing");
+        return m.Value;
+    }
+
+    [Fact]
+    public void The_phone_media_query_shows_one_screen_at_a_time_and_Back_only_there()
+    {
+        var css = WwwrootFiles.Read("app.css");
+        var phone = PhoneBlock(css);
+        Assert.Contains(@".kb-layout[data-screen=""list""] > .app-right { display: none; }", phone);
+        Assert.Contains(@".kb-layout[data-screen=""entry""] > .app-left { display: none; }", phone);
+        Assert.Matches(@"\.kb-layout \.kb-back \{ display: inline-flex;[^}]*min-height: var\(--h-touch\)", phone);
+        Assert.Contains(".kb-back { display: none; }", css);
+    }
+
+    [Fact]
+    public void Knowledge_targets_are_at_least_44px_tall_at_phone_width()
+    {
+        var css = WwwrootFiles.Read("app.css");
+        var phone = PhoneBlock(css);
+        Assert.Matches(@"\.kb-layout \.tree-row, \.kb-layout button, \.kb-layout \.kb-search-input, \.kb-layout \.kb-hit \{ min-height: var\(--h-touch\); \}", phone);
+        Assert.Matches(@":root \{ --fs-body: 14px; --h-control: 44px;", css);
+        Assert.Matches(@"--h-touch: 44px", css);
+    }
+
+    [Fact]
+    public void Knowledge_styles_use_only_tokens_and_no_hard_coded_colours()
+    {
+        var css = WwwrootFiles.Read("app.css");
+        var start = css.IndexOf("/* Knowledge page:", StringComparison.Ordinal);
+        var end = css.IndexOf("/* Settings page", start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        var kb = css[start..end] + string.Join("\n", css.Split('\n').Where(l => l.StartsWith(".kb-diff", StringComparison.Ordinal) || l.StartsWith(".kb-proposal", StringComparison.Ordinal)));
+        Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}\b", kb);
+        Assert.DoesNotMatch(@"\b(rgb|rgba|hsl|hsla|oklch)\(", kb);
+        Assert.DoesNotMatch(@"(color|background|border-color|outline)\s*:\s*(white|black|red|blue|green|gray|grey)\b", kb);
+    }
+
+    [Fact]
     public void The_knowledge_layout_uses_the_340px_left_column_and_stacks_on_narrow_screens()
     {
         var css = WwwrootFiles.Read("app.css");

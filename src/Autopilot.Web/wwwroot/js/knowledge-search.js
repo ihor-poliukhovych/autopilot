@@ -34,9 +34,9 @@ export function createSearch({ key, onOpen, onActive, delay = 250 }) {
     'aria-label': 'Search the knowledge base', autocomplete: 'off', spellcheck: 'false' });
   const status = h('p', { class: 'kb-search-status muted small', role: 'status', 'data-part': 'kb-search-status' });
   const list = h('ul', { class: 'kb-hits', 'data-part': 'kb-hits', 'aria-label': 'Search results' });
-  const results = h('div', { class: 'kb-search-results', 'data-part': 'kb-search-results' }, status, list);
+  const results = h('div', { class: 'kb-search-results', 'data-part': 'kb-search-results', role: 'region', 'aria-label': 'Knowledge search results' }, status, list);
   results.hidden = true;
-  const box = h('div', { class: 'kb-search', role: 'search' }, input);
+  const box = h('div', { class: 'kb-search', role: 'search', 'aria-label': 'Knowledge search' }, input);
 
   let timer = null;
   let asked = 0;

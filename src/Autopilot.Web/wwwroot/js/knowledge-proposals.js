@@ -56,6 +56,6 @@ export async function renderProposals({ view, key, changed }) {
     }
   }
 
-  view.append(h('div', { 'data-part': 'kb-proposals-view' }, h('h2', {}, 'Knowledge proposals'), list));
+  view.append(h('div', { 'data-part': 'kb-proposals-view', role: 'region', 'aria-label': 'Knowledge proposals' }, h('h2', {}, 'Knowledge proposals'), list));
   await paint();
 }

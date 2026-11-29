@@ -26,16 +26,36 @@ export function pathFromRest(rest) {
  */
 export async function render(ctx) {
   const { view, key } = ctx;
-  const left = h('div', { class: 'app-left stack', 'data-part': 'kb-left' });
-  const right = h('div', { class: 'app-right', 'data-part': 'kb-right' });
-  view.append(h('div', { class: 'app-layout kb-layout', 'data-page': 'knowledge' }, left, right));
+  const left = h('div', { class: 'app-left stack', 'data-part': 'kb-left', role: 'region', 'aria-label': 'Knowledge entries' });
+  // On a phone (max-width 640px) the page is two screens: the list first, the entry after a pick.
+  // Back is only shown there; it returns to the list and keeps the open entry and any unsaved edits.
+  const back = h('button', { type: 'button', class: 'kb-back', 'data-part': 'kb-back', 'aria-label': 'Back to the list', onclick: () => showList() }, '‹ Back');
+  const pane = h('div', { 'data-part': 'kb-pane' });
+  const right = h('div', { class: 'app-right', 'data-part': 'kb-right', role: 'region', 'aria-label': 'Entry' }, back, pane);
+  // Says which entry is open, for screen readers.
+  const announce = h('p', { class: 'sr-only', role: 'status', 'aria-live': 'polite', 'data-part': 'kb-announce' });
+  const layout = h('div', { class: 'app-layout kb-layout', 'data-page': 'knowledge', 'data-screen': 'list' }, left, right, announce);
+  view.append(layout);
+  const setScreen = screen => layout.setAttribute('data-screen', screen);
+  const phone = () => globalThis.matchMedia?.('(max-width: 640px)').matches === true;
 
   // mode: 'read' (reader or proposals), 'edit' (the selected entry) or 'new' (a new entry).
   const page = { key, selected: pathFromRest(ctx.rest), entries: [], groups: [], mode: 'read', dirty: false };
+  if (page.selected) setScreen('entry');
+
+  function showList() {
+    setScreen('list');
+    const row = page.selected && [...treeBox.querySelectorAll('.tree-row')].find(r => r.dataset.path === page.selected);
+    (row || search.input).focus?.();
+  }
+  function showEntry() {
+    setScreen('entry');
+    if (phone()) back.focus?.();
+  }
   const expanded = expandedStore(`autopilot.kb.closed.${key}`);
   const treeBox = h('div', { 'data-part': 'kb-tree' });
   const count = h('span', { class: 'muted small', 'data-part': 'kb-count' });
-  const proposalsBtn = h('button', { type: 'button', class: 'sm', 'data-part': 'kb-proposals-btn', onclick: () => select(null) }, 'Proposals');
+  const proposalsBtn = h('button', { type: 'button', class: 'sm', 'data-part': 'kb-proposals-btn', onclick: () => select(null, { open: true }) }, 'Proposals');
   // While the search box holds text its results take the place of the tree; a picked result opens in the reader.
   const search = createSearch({ key, onOpen: path => select(path), onActive: on => { treeBox.hidden = on; } });
   const newBtn = h('button', { type: 'button', class: 'sm primary', 'data-part': 'kb-new', onclick: () => startNew() }, 'New entry');
@@ -71,12 +91,14 @@ export async function render(ctx) {
   async function paintRight() {
     const mine = ++drawn;
     if (page.mode === 'new') {
-      clear(right).append(editor(null));
+      clear(pane).append(editor(null));
+      announce.textContent = 'New entry';
       return;
     }
     if (!page.selected) {
-      clear(right);
-      await renderProposals({ view: right, key, changed: loadTree });
+      clear(pane);
+      announce.textContent = 'Knowledge proposals';
+      await renderProposals({ view: pane, key, changed: loadTree });
       return;
     }
     let entry;
@@ -84,11 +106,16 @@ export async function render(ctx) {
       entry = await get(`${api(key)}/entry?path=${encodeURIComponent(page.selected)}`);
     } catch (e) {
       if (mine !== drawn) return;
-      clear(right).append(h('div', { class: 'card' }, emptyState(e.message, { label: 'Show proposals', onclick: () => select(null) }, 'Cannot open this entry')));
+      clear(pane).append(h('div', { class: 'card' }, emptyState(e.message, { label: 'Show proposals', onclick: () => select(null, { open: true }) }, 'Cannot open this entry')));
+      announce.textContent = 'Cannot open this entry';
       return;
     }
     if (mine !== drawn) return;
-    if (page.mode === 'edit' && isEditable(entry.path)) { clear(right).append(editor(entry)); return; }
+    if (page.mode === 'edit' && isEditable(entry.path)) {
+      clear(pane).append(editor(entry));
+      announce.textContent = `Editing ${entry.title || entry.path}`;
+      return;
+    }
     page.mode = 'read';
     const known = new Set(page.entries.map(x => x.path));
     const edit = isEditable(entry.path)
@@ -98,7 +125,8 @@ export async function render(ctx) {
     const remove = isEditable(entry.path)
       ? h('button', { type: 'button', class: 'sm danger', 'data-part': 'kb-delete', onclick: ev => removeEntry(entry, ev.currentTarget) }, 'Delete')
       : null;
-    clear(right).append(renderEntry({ entry, key, known, onOpen: path => select(path), actions: remove ? [edit, remove] : [edit] }));
+    clear(pane).append(renderEntry({ entry, key, known, onOpen: path => select(path), actions: remove ? [edit, remove] : [edit] }));
+    announce.textContent = `Opened ${entry.title || entry.path}`;
   }
 
   // Asks first and names the entry and the entries that link to it; a failed DELETE leaves the entry open.
@@ -154,16 +182,19 @@ export async function render(ctx) {
     page.mode = 'new';
     paintTree();
     await paintRight();
+    showEntry();
   }
 
   // Picking a row keeps the page (no new route), so the address only changes in place.
-  async function select(path, { force = false } = {}) {
+  // An entry (or `open`, for the proposals) shows the entry screen on a phone; otherwise the list stays.
+  async function select(path, { force = false, open = false } = {}) {
     if (!force && !await mayLeave()) return;
     page.mode = 'read';
     page.selected = path;
     paintTree();
     try { history.replaceState(null, '', path ? entryHref(key, path) : `#/p/${encodeURIComponent(key)}/knowledge`); } catch { /* no history in tests */ }
     await paintRight();
+    if (path || open) showEntry(); else setScreen('list');
     // In one column (phone, narrow window) the right pane sits under the tree: bring the opened entry into view.
     if (path && globalThis.matchMedia?.('(max-width: 900px)').matches) right.scrollIntoView?.({ block: 'start' });
   }

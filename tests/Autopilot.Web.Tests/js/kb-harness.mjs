@@ -434,6 +434,85 @@ switch (scenario) {
     };
     break;
   }
+  case 'phone': {
+    // 375px wide: both the phone (640px) and the one column (900px) queries match
+    globalThis.matchMedia = q => ({ matches: /max-width: (640|900)px/.test(q) });
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/entry': p => [200, { path: decodeURIComponent(p.split('path=')[1]), title: 'Build steps', kind: 'rule', tags: [], sources: [], roles: [], markdown: 'x', linksTo: [], linkedFrom: [], version: 'v' }] };
+    const view = await page();
+    const layout = view.querySelector('[data-page="knowledge"]');
+    const screen = () => layout.getAttribute('data-screen');
+    const first = screen();
+    const back = part(view, 'kb-back');
+    const backInRight = back.parentNode === part(view, 'kb-right');
+    rowsOf(part(view, 'kb-tree')).find(r => r.dataset.path === 'docs/knowledge/area/build.md').click();
+    await tick();
+    const opened = { screen: screen(), reader: part(view, 'kb-reader') !== null, focus: document.activeElement === back, announce: part(view, 'kb-announce').textContent };
+    back.click();
+    await tick();
+    const afterBack = { screen: screen(), focusPath: document.activeElement?.dataset?.path ?? null, readerKept: part(view, 'kb-reader') !== null };
+    part(view, 'kb-proposals-btn').click();
+    await tick();
+    const proposals = screen();
+    back.click();
+    part(view, 'kb-new').click();
+    await tick();
+    const newEntry = screen();
+    const routed = (await page(['docs/knowledge/area/build.md'])).querySelector('[data-page="knowledge"]').getAttribute('data-screen');
+    result = { first, backInRight, backLabel: back.getAttribute('aria-label'), opened, afterBack, proposals, newEntry, routed };
+    break;
+  }
+  case 'aria': {
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/entry': p => [200, { path: decodeURIComponent(p.split('path=')[1]), title: 'Coding style', kind: 'rule', tags: [], sources: [], roles: [], markdown: 'x', linksTo: [], linkedFrom: [], version: 'v' }] };
+    const home = await page();
+    const proposalsView = part(home, 'kb-proposals-view');
+    const view = await page(['docs/knowledge/coding-style.md']);
+    const tree = part(view, 'kb-tree');
+    const rows = rowsOf(tree);
+    const search = part(view, 'kb-search').parentNode;
+    const regions = {
+      left: [part(view, 'kb-left').getAttribute('role'), part(view, 'kb-left').getAttribute('aria-label')],
+      right: [part(view, 'kb-right').getAttribute('role'), part(view, 'kb-right').getAttribute('aria-label')],
+      search: [search.getAttribute('role'), search.getAttribute('aria-label')],
+      results: [part(view, 'kb-search-results').getAttribute('role'), part(view, 'kb-search-results').getAttribute('aria-label')],
+      tree: [tree.getAttribute('role'), tree.getAttribute('aria-label')],
+      reader: [part(view, 'kb-reader').getAttribute('aria-label')],
+      proposals: [proposalsView.getAttribute('role'), proposalsView.getAttribute('aria-label')],
+    };
+    const groups = rows.filter(r => r.hasClass('tree-group'));
+    const entries = rows.filter(r => r.hasClass('tree-entry'));
+    const treeAttrs = {
+      groupsExpanded: groups.every(g => g.getAttribute('aria-expanded') === 'true' || g.getAttribute('aria-expanded') === 'false'),
+      groupLevel: groups.every(g => g.getAttribute('aria-level') === '1'),
+      entriesSelected: entries.every(e => e.getAttribute('aria-selected') === 'true' || e.getAttribute('aria-selected') === 'false'),
+      entryLevel: entries.every(e => e.getAttribute('aria-level') === '2'),
+      current: entries.filter(e => e.getAttribute('aria-current') === 'page').map(e => e.dataset.path),
+      groupHasSelected: groups.some(g => g.hasAttribute('aria-selected')),
+    };
+    const announce = part(view, 'kb-announce');
+    const announced = { role: announce.getAttribute('role'), live: announce.getAttribute('aria-live'), text: announce.textContent };
+    // tab order: every focusable element in document order, named by its part
+    const focusables = root => {
+      const out = [];
+      const walk = el => {
+        for (const c of el.children) {
+          if (!(c instanceof FakeElement) || c.hidden) continue;
+          if (['BUTTON', 'INPUT', 'TEXTAREA', 'SELECT', 'A'].includes(c.tagName) || c.getAttribute('tabindex') === '0') {
+            out.push(c.dataset.part || c.dataset.field || (c.hasClass('tree-row') ? 'tree-row' : c.tagName.toLowerCase()));
+          }
+          walk(c);
+        }
+      };
+      walk(root);
+      return out;
+    };
+    const readOrder = focusables(view);
+    part(view, 'kb-edit').click();
+    await tick();
+    const editOrder = focusables(view);
+    const editorLabel = part(view, 'kb-editor').getAttribute('aria-label');
+    result = { regions, treeAttrs, announced, readOrder, editOrder, editorLabel };
+    break;
+  }
   case 'group': {
     const entries = kbTree.flattenEntries(sampleTree.roots);
     const groups = kbTree.groupByKind([...entries, { path: 'x.md', title: 'X', kind: 'zeta', tags: [] }]);
