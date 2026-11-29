@@ -5,7 +5,7 @@ namespace Autopilot.Core.Settings;
 
 /// <summary>
 /// Moves the old per-project key <c>pool.master.answerHumanQuestions</c> to the one workspace switch of Autopilot
-/// mode (D-037). The pool runs it when it starts: a newer pool reads the workspace switch, so the key in the file
+/// mode (D-038). The pool runs it when it starts: a newer pool reads the workspace switch, so the key in the file
 /// is no longer needed. An older pool binary reads only the file, which is why the web UI does not move it.
 /// </summary>
 public static class AutopilotModeMigration

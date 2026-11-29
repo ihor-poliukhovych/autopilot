@@ -100,7 +100,7 @@ public sealed record PoolMasterConfig
     /// <summary>
     /// The old place of Autopilot mode. The mode is now one switch for the whole workspace
     /// (<c>WorkspaceSettings.AutopilotMode</c>); this key counts only while that switch was never set, and the pool
-    /// moves it to the workspace and removes it from the file when it starts (D-037). Nothing writes it any more.
+    /// moves it to the workspace and removes it from the file when it starts (D-038). Nothing writes it any more.
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool AnswerHumanQuestions { get; init; }

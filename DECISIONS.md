@@ -591,7 +591,7 @@ prices" and "Log". It uses this app's colour tokens, so light and dark both work
 Consequences: a change to the panel shows on both pages. The Tasks page loads no extra list for the panel: the
 card comes from its list, and the steps from one small read.
 
-## D-037 Autopilot mode is one switch for the whole workspace, in the site header (accepted, 2026-11-29)
+## D-038 Autopilot mode is one switch for the whole workspace, in the site header (accepted, 2026-11-29)
 
 Context: Autopilot mode (tasks 359 and 361) was the per-project key `pool.master.answerHumanQuestions`, with a
 pool-level override of the same name, and could be turned on only by editing `autopilot.json`. The owner wants
@@ -618,14 +618,14 @@ Consequences: one place holds the mode for every project. Until the running pool
 the old key stays in `dev-autopilot`'s `autopilot.json`; the header shows the mode on (source "project") in the
 meantime. The animation is decoration only: if it fails, the mode is already saved.
 
-## D-038 The self-check of Autopilot mode is read-only and lives in the pool run (accepted, 2026-11-29)
+## D-039 The self-check of Autopilot mode is read-only and lives in the pool run (accepted, 2026-11-29)
 
 Context: in Autopilot mode nobody watches the pool, and problems (no merges for an hour, tasks failing one after
 another, idle slots) were noticed only when a person asked for a status (task 431). The person split the task:
 first the timer and the read-only checks, then the banner, the automatic actions later.
 
 Decision: `PoolSelfCheck` runs inside the pool run loop, once per `pool.selfCheckMinutes` (default 20, at least
-5, `ConfigLoader` refuses less) and only while Autopilot mode is on (the workspace switch, D-037). It is
+5, `ConfigLoader` refuses less) and only while Autopilot mode is on (the workspace switch, D-038). It is
 plain code with no model call. It checks: running or paused; idle slots and why (file overlap, dependencies,
 empty queue); time since the last merge (a warning after 1 hour, a problem after 2, only while tasks run or
 wait); tasks parked in a row since the last merge (3 is a problem); tasks parked since the last check; the
