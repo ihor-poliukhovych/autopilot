@@ -30,7 +30,7 @@ const envelope = p => Math.min(1, p / 0.15, (1 - p) / 0.25);
 function colours(win, doc) {
   const style = win.getComputedStyle(doc.documentElement);
   const read = (name, fallback) => (style.getPropertyValue(name) || '').trim() || fallback;
-  return { accent: read('--accent', '#2b6cb0'), text: read('--text', '#24201b') };
+  return { accent: read('--blue', '#2b6cb0'), text: read('--text', '#24201b') };
 }
 
 /**

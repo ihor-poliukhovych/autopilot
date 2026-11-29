@@ -38,7 +38,8 @@ public sealed class TrackerTasksPageTests
         var side = Regex.Match(css, @"\.tasks-layout \.app-left, \.tasks-layout \.app-right\s*\{([^}]*)\}").Groups[1].Value;
         Assert.Contains("min-width: 0", side);
         Assert.Contains("max-width: 100%", side);
-        Assert.Matches(@"main:has\(\.tasks-layout\)\s*\{[^}]*max-width: none", css);
+        // The Tasks page keeps the one centred column of every page (D-049): no rule widens main for it.
+        Assert.DoesNotContain("main:has(.tasks-layout)", css);
     }
 
     [Fact]
