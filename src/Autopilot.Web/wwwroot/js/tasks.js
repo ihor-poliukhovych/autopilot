@@ -486,8 +486,13 @@ function triageSection(key, task, detail, reload) {
 async function renderTaskPanel(ctx, sel, changed) {
   const { view, key } = ctx;
   const id = String(sel.id);
-  const item = ((sel.data && sel.data.items) || []).find(i => String(i.id) === id) || { id, title: `Task ${id}` };
-  const card = (sel.data && sel.data.cards && sel.data.cards[id]) || null;
+  let item = ((sel.data && sel.data.items) || []).find(i => String(i.id) === id);
+  let card = item && sel.data.cards ? sel.data.cards[id] || null : null;
+  if (!item) {
+    // Opened by address beyond the page of the list that is loaded: read this one task and its card.
+    try { const one = await get(`${base(key)}/tasks/${encodeURIComponent(id)}/card`); item = one.item; card = one.card; }
+    catch { item = { id, title: `Task ${id}` }; card = null; }
+  }
   const taskBody = h('div', { class: 'stack' });
   const state = { tab: null };
   let steps = null;

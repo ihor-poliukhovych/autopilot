@@ -790,7 +790,26 @@ public sealed class PoolRunner(
                 lock (cleanedUp) { cleanedUp.Add($"{id}: {cleaned}"); }
             }
 
-            var attempts = 0;
+            // Failures already counted for this task, also by an earlier pool run: a restart gives no fresh retries (D-037).
+            var attempts = _options.State?.Failures(id) ?? 0;
+            void CountFailure()
+            {
+                attempts++;
+                _options.State?.SetFailures(id, attempts, clock.GetUtcNow());
+            }
+
+            // A second merge conflict uses a retry, like a failure.
+            bool CountRetry()
+            {
+                if (attempts >= config.OnFailure.Retries)
+                {
+                    return false;
+                }
+
+                CountFailure();
+                return true;
+            }
+
             var retriages = 0;
             var conflictRequeues = 0;
             var firstAttempt = true;
@@ -859,7 +878,7 @@ public sealed class PoolRunner(
 
                         mergeStep?.End(merged is not { Merged: false }, merged is { Merged: false } ? merged.Message : null);
                         if (merged is { Merged: false, ConflictFiles: { } conflictFiles } && _options.Tasks is { } requeue
-                            && (conflictRequeues++ == 0 || attempts++ < config.OnFailure.Retries))
+                            && (conflictRequeues++ == 0 || CountRetry()))
                         {
                             // The merge conflicts with what other tasks put in the integration branch: the task goes back to the
                             // queue with the files named and runs again on the new head. The first conflict is free; a second one uses a retry.
@@ -867,6 +886,11 @@ public sealed class PoolRunner(
                             await requeue.PrepareRetryAsync(id, ct).ConfigureAwait(false);
                             await requeue.AnswerAsync(id, $"The earlier attempt conflicted with the integration branch in: {files}. Start again on the current head of the integration branch and keep what other tasks changed there.", ct).ConfigureAwait(false);
                             continue;
+                        }
+
+                        if (merged is not { Merged: false })
+                        {
+                            _options.State?.ClearFailures(id);
                         }
 
                         return Integrated(result, merged);
@@ -917,7 +941,7 @@ public sealed class PoolRunner(
                             default:
                                 if (attempts < config.OnFailure.Retries)
                                 {
-                                    attempts++;
+                                    CountFailure();
                                     await tasks.PrepareRetryAsync(id, ct).ConfigureAwait(false);
                                     if (!string.IsNullOrWhiteSpace(verdict.Notes))
                                     {

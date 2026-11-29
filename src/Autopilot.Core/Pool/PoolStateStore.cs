@@ -162,6 +162,50 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         Db.Execute(connection, "DELETE FROM pool_task_notes WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
     }
 
+    // ---------- failures counted against the retries ----------
+
+    // The store creates this table itself, so an older binary sharing the workspace keeps opening it (D-030, D-037).
+    private const string CreateFailures = """
+        CREATE TABLE IF NOT EXISTS pool_task_failures (
+            project_key  TEXT NOT NULL,
+            work_item_id TEXT NOT NULL,
+            failures     INTEGER NOT NULL,
+            updated_at   TEXT NOT NULL,
+            PRIMARY KEY (project_key, work_item_id)
+        );
+        """;
+
+    /// <summary>
+    /// How many failed attempts of a task have used up a retry. Kept in the workspace, so a pool restart or the task
+    /// being picked again does not give it a fresh set of retries (D-037).
+    /// </summary>
+    public int Failures(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateFailures);
+        return Db.Query(connection, r => r.GetInt32(0),
+            "SELECT failures FROM pool_task_failures WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId))
+            .FirstOrDefault();
+    }
+
+    public void SetFailures(string workItemId, int failures, DateTimeOffset at)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateFailures);
+        Db.Execute(connection,
+            "INSERT INTO pool_task_failures (project_key, work_item_id, failures, updated_at) VALUES ($k, $i, $f, $t) " +
+            "ON CONFLICT (project_key, work_item_id) DO UPDATE SET failures = excluded.failures, updated_at = excluded.updated_at",
+            ("$k", projectKey), ("$i", workItemId), ("$f", failures), ("$t", Db.Stamp(at)));
+    }
+
+    /// <summary>Forgets the failures of a task: it was merged, or a person put it back with fresh retries.</summary>
+    public void ClearFailures(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateFailures);
+        Db.Execute(connection, "DELETE FROM pool_task_failures WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
+    }
+
     // ---------- parked ----------
 
     public void Park(string workItemId, string? category, string reason, DateTimeOffset at)
@@ -172,8 +216,10 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             ("$k", projectKey), ("$i", workItemId), ("$c", category), ("$r", reason), ("$t", Db.Stamp(at)));
     }
 
+    /// <summary>A person puts the task back: it gets its retries again.</summary>
     public bool Unpark(string workItemId)
     {
+        ClearFailures(workItemId);
         using var connection = workspace.Open();
         return Db.Execute(connection, "DELETE FROM pool_parked WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId)) > 0;
     }

@@ -84,6 +84,7 @@ globalThis.__api = {
         // Task 1 went through the pipeline, task 2 did not.
         cards: { 1: { dots: [], stages: [], detail: { meta: [], result: '-', note: '-' }, outsideAutopilot: false }, 2: { dots: [], stages: [], detail: { meta: [], result: '-', note: '-' }, outsideAutopilot: true } } };
     }
+    if (path.endsWith('/tasks/9/card')) return { item: { id: 9, title: 'Task nine', lastRun: null }, card: { dots: [], stages: [], detail: { meta: [], result: '-', note: '-' }, outsideAutopilot: false } };
     const m = /\/tasks\/(\d+)$/.exec(path);
     if (m) return { task: { id: Number(m[1]), number: Number(m[1]), title: `Task ${m[1]}`, body: '', labels: [], state: 'open', closed: false, author: 'me', createdAt: null }, triage: null, triageJob: null, comments: [], history: [] };
     throw new Error('unexpected ' + path);
@@ -162,6 +163,15 @@ switch (scenario) {
     const pipelineTabs = tabsOf().filter(t => t === 'progress');
     stop();
     result = { tabs, selected, hasForm, panels, pipelineTabs };
+    break;
+  }
+  case 'panel-missing': {
+    // Task 9 is not in the loaded page of the list: the panel reads its card on its own.
+    const { view, stop } = await mount(['9']);
+    const tabs = view.querySelectorAll('.ptab').map(b => b.getAttribute('data-tab'));
+    const title = view.querySelectorAll('.pdetail-title')[0]?.textContent;
+    stop();
+    result = { tabs, title, calls: [...calls], lists: lists() };
     break;
   }
   default: throw new Error('unknown scenario ' + scenario);

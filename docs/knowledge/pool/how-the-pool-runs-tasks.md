@@ -53,3 +53,9 @@ tests (D-034).
 
 When several tasks reach the merge gate with the same base at the same time, one builds and tests the base
 and the others wait for its result (D-035). Before, each ran the full suite on it next to the others.
+
+## Retries survive a restart
+
+A failed attempt that uses up a retry is counted in the workspace, so restarting the pool gives a task no
+fresh retries. When the gate rejects a change, its message lists each finding and what the reviewer asked
+for, and the pool master writes its notes for the next attempt from that (D-037).
