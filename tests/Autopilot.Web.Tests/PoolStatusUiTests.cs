@@ -131,7 +131,7 @@ public sealed class PoolStatusUiTests
         // The settings are one details element: closed on a phone, one line per setting.
         Assert.Contains("h('details', { class: 'card pool-panel', open: true", unattended);
         Assert.Contains("if (phone.matches && details) details.open = false", js);
-        Assert.Contains("place(live, finalPrCard(key, status, reload), parkedCard(key, status, reload), decisionsCard(key, status, reload))", unattended);
+        Assert.Contains("place(live, finalPrCard(key, status, reload), parkedCard(key, status, reload), selfAnsweredCard(key, status, reload), decisionsCard(key, status, reload))", unattended);
         Assert.Contains("right: live", unattended);
     }
 

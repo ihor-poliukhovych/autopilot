@@ -1114,7 +1114,8 @@ public sealed class PoolRunner(
         Section(text, "Rejected", result.Rejected.Select(r => $"{r.WorkItemId}: {r.Message}{Where(r)}"));
         Section(text, "Needs a person", result.NeedsHuman.Select(r => $"{r.WorkItemId}: {r.Message}"));
         Section(text, "Parked for a person", result.Parked.Select(p => $"{p.WorkItemId}: {p.Reason}" + (p.Category is not null ? $" [{p.Category}]" : string.Empty)));
-        Section(text, "Decisions of the pool master", result.Decisions.Select(d => $"{d.WorkItemId} ({d.Kind}): {d.Answer}. Why: {d.Reason}"));
+        Section(text, "Decisions of the pool master", result.Decisions.Where(d => !d.SelfAnsweredForHuman).Select(d => $"{d.WorkItemId} ({d.Kind}): {d.Answer}. Why: {d.Reason}"));
+        Section(text, "Answered in Autopilot mode", result.Decisions.Where(d => d.SelfAnsweredForHuman).Select(d => $"{d.WorkItemId} [{d.Category ?? "other"}]: {d.Answer}. Why: {d.Reason}"));
         Section(text, "Bugs found in Autopilot", result.Bugs);
         Section(text, "Interrupted earlier (the run died, the task was tried again)", result.Recovered.Select(id => $"{id}: no sign of life from the earlier run."));
         Section(text, "Cleaned up after a run that died", result.CleanedUp);

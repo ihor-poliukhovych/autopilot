@@ -427,6 +427,9 @@ public sealed record PoolStatusView(
     IntegrationInfo Integration,
     bool Busy)
 {
+    /// <summary>Answers the master gave in Autopilot mode to questions meant for a person, each with an Undo.</summary>
+    public IReadOnlyList<PoolDecision> SelfAnswered { get; init; } = [];
+
     /// <summary>The status of the latest pool run (Planned when there is none).</summary>
     public string Status { get; init; } = nameof(PoolRunStatus.Planned);
 
@@ -618,6 +621,7 @@ public sealed class PoolOperations(WebUiOptions options)
             integration,
             scope.Lock.Holder(scope.Project.Key) is not null)
         {
+            SelfAnswered = SelfAnsweredAudit.List(state),
             Status = personPause?.Status ?? snapshot.State.Status.ToString(),
             SubStatus = personPause?.SubStatus ?? snapshot.State.Sub.ToString(),
             Progress = new PoolRunProgressView(snapshot.Progress.Done, snapshot.Progress.Total, snapshot.Progress.Parked),
@@ -703,25 +707,8 @@ public sealed class PoolOperations(WebUiOptions options)
     }
 
     /// <summary>Undoes a decision of the pool master: its answer leaves the task, the task goes back in the pool.</summary>
-    public bool RevertDecision(ProjectScope scope, long id)
-    {
-        var state = new PoolStateStore(scope.Workspace, scope.Project.Key);
-        var decision = state.Decision(id);
-        if (decision is null || decision.RevertedAt is not null)
-        {
-            return false;
-        }
-
-        if (decision.Kind == DecisionKinds.Answer && scope.LocalTasks is { } tasks && LocalTaskService.TryParseNumber(decision.WorkItemId, out var number) && tasks.Get(number) is { } task)
-        {
-            tasks.Update(number, null, MasterGuard.RetractAnswers(task.Body), LocalTaskService.DefaultAuthor());
-        }
-
-        state.Revert(id, DateTimeOffset.UtcNow);
-        state.Unpark(decision.WorkItemId);
-        scope.Pool.Add(decision.WorkItemId);
-        return true;
-    }
+    public bool RevertDecision(ProjectScope scope, long id) =>
+        SelfAnsweredAudit.Undo(new PoolStateStore(scope.Workspace, scope.Project.Key), scope.Pool, scope.LocalTasks, id, LocalTaskService.DefaultAuthor(), DateTimeOffset.UtcNow);
 
     public bool Unpark(ProjectScope scope, string id)
     {
