@@ -451,6 +451,10 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             }
         }
 
+        // The base branch (in a pool, the integration branch) may have moved while the agents worked. Its new head is
+        // merged in now, so the gate checks the very files that will be merged and nothing is left to build after it.
+        baseCommit = await CatchUpAsync(item, triage, branch, baseCommit, worktree, context, ct).ConfigureAwait(false);
+
         // The gate collects its own facts on clean checkouts.
         ReportStage(id, "gate");
         Write($"{id}: merge gate (build and tests on clean checkouts)");
@@ -480,6 +484,61 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         return new ImplementResult(id, ImplementOutcome.Published, "The gate passed. A draft is waiting for a person.", published.BranchName ?? branch, published.Location, decision);
     }
+
+    /// <summary>
+    /// Merges the current head of the base branch into the task branch when it moved since the task started. When the
+    /// merge conflicts, one implementer run resolves the conflicts in place. Returns the base the gate compares with:
+    /// the new head when the branch now contains it, otherwise the old base (the merge was undone).
+    /// </summary>
+    private async Task<string> CatchUpAsync(WorkItem item, TriageResult triage, string branch, string baseCommit, string worktree, ProjectContext context, CancellationToken ct)
+    {
+        var id = item.Id;
+        var current = (await _git.ResolveBranchAsync(_config.BaseBranch, ct).ConfigureAwait(false))?.Commit;
+        if (current is null || current == baseCommit)
+        {
+            return baseCommit;
+        }
+
+        if (await _git.IsAncestorAsync(current, branch, ct).ConfigureAwait(false))
+        {
+            return current;
+        }
+
+        var message = $"Merge {_config.BaseBranch} into {branch}";
+        Write($"{id}: {_config.BaseBranch} moved since the task started, merging its head before the gate");
+        var (head, conflicts) = await _git.StartMergeAsync(worktree, current, message, ct).ConfigureAwait(false);
+        if (head is not null)
+        {
+            return current;
+        }
+
+        Write($"{id}: the merge conflicts in {(conflicts.Count > 0 ? string.Join(", ", conflicts) : "unknown files")}; the implementer resolves them");
+        var writable = _config.WritablePaths;
+        var resolve = await RunAgentAsync(id, AgentRole.Implementer, worktree,
+            PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, context: context,
+                conflicts: new PromptLibrary.MergeConflicts(_config.BaseBranch, conflicts)), writable, ct).ConfigureAwait(false);
+        if (resolve.Succeeded && conflicts.Count > 0 && !HasConflictMarkers(worktree, conflicts))
+        {
+            await _git.CommitAllAsync(worktree, message, ct).ConfigureAwait(false);
+            if (await _git.IsAncestorAsync(current, branch, ct).ConfigureAwait(false))
+            {
+                return current;
+            }
+        }
+
+        // Not resolved: the branch stays on the old base, and the merge into the base branch shows the conflict later.
+        await _git.AbortMergeAsync(worktree, ct).ConfigureAwait(false);
+        Write($"{id}: the conflicts were not resolved, the merge was undone");
+        return baseCommit;
+    }
+
+    private static bool HasConflictMarkers(string worktree, IReadOnlyList<string> files) =>
+        files.Any(file =>
+        {
+            var path = Path.Combine(worktree, file);
+            return File.Exists(path) && File.ReadLines(path).Any(line =>
+                line.StartsWith("<<<<<<< ", StringComparison.Ordinal) || line.StartsWith(">>>>>>> ", StringComparison.Ordinal) || line == "=======");
+        });
 
     private async Task<ReviewResult?> ReviewAsync(WorkItem item, TriageResult triage, string baseCommit, string branch, string worktree, ProjectContext context, int round, CancellationToken ct)
     {

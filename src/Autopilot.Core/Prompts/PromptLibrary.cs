@@ -112,6 +112,9 @@ public static class PromptLibrary
     /// <summary>A retry that continues from the previous attempt: which attempt, and what its reviewer and gate found.</summary>
     public sealed record RetryContinuation(int Attempt, IReadOnlyList<string> Findings);
 
+    /// <summary>A merge of the moved base branch into the task branch that stopped on conflicts in these files.</summary>
+    public sealed record MergeConflicts(string BaseBranch, IReadOnlyList<string> Files);
+
     public static string ImplementerPrompt(
         WorkItem item,
         TriageResult triage,
@@ -119,10 +122,25 @@ public static class PromptLibrary
         CommandsConfig commands,
         IReadOnlyList<string>? reviewFindings = null,
         ProjectContext? context = null,
-        RetryContinuation? retry = null)
+        RetryContinuation? retry = null,
+        MergeConflicts? conflicts = null)
     {
         var text = new StringBuilder();
-        if (retry is not null)
+        if (conflicts is not null)
+        {
+            text.AppendLine($"Your change for this item is committed in this worktree. Other tasks have changed `{conflicts.BaseBranch}` since you started, and a merge of its head into this branch is in progress. It conflicts in the files below.");
+            text.AppendLine("Resolve every conflict: keep what the other tasks changed and what your change needs, and remove every conflict marker. Do not abort the merge, do not commit, and change nothing else. Run the build and the tests, then answer with a new self-review of the whole change.");
+            text.AppendLine();
+            text.AppendLine("## Files with conflicts");
+            text.AppendLine();
+            foreach (var file in conflicts.Files)
+            {
+                text.AppendLine($"- `{file}`");
+            }
+
+            text.AppendLine();
+        }
+        else if (retry is not null)
         {
             text.AppendLine($"An earlier attempt (attempt {retry.Attempt}) at this item was not accepted. Its change is already committed in this worktree (merged with the current base). Continue the existing change: fix exactly the points below and do not rewrite what works. Then answer with a new self-review of the whole change.");
             text.AppendLine();

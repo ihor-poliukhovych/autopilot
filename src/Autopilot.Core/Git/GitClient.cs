@@ -296,20 +296,43 @@ public sealed class GitClient
     /// <summary>Like <see cref="MergeNoFastForwardAsync"/>, and when the merge conflicts also names the files that conflict (read before the merge is aborted).</summary>
     public async Task<(string? Head, IReadOnlyList<string> Conflicts)> MergeNoFastForwardWithConflictsAsync(string worktreePath, string branch, string message, CancellationToken ct = default)
     {
+        var (head, conflicts) = await StartMergeAsync(worktreePath, branch, message, ct).ConfigureAwait(false);
+        if (head is null)
+        {
+            await AbortMergeAsync(worktreePath, ct).ConfigureAwait(false);
+        }
+
+        return (head, conflicts);
+    }
+
+    /// <summary>
+    /// Like <see cref="MergeNoFastForwardWithConflictsAsync"/>, but a conflicting merge stays in progress with the
+    /// conflict markers in the files, so they can be resolved in place. Finish it with <see cref="CommitAllAsync"/>
+    /// or undo it with <see cref="AbortMergeAsync"/>.
+    /// </summary>
+    public async Task<(string? Head, IReadOnlyList<string> Conflicts)> StartMergeAsync(string worktreePath, string branch, string message, CancellationToken ct = default)
+    {
         var result = await RunGitAsync(worktreePath,
             ["-c", "user.name=" + Identity.Name, "-c", "user.email=" + Identity.Email, "-c", "commit.gpgsign=false", "merge", "--no-ff", "--no-edit", "-m", message, branch], ct).ConfigureAwait(false);
         if (!result.Succeeded)
         {
-            var unmerged = await RunGitAsync(worktreePath, ["diff", "--name-only", "--diff-filter=U"], ct).ConfigureAwait(false);
-            var files = unmerged.Succeeded
-                ? unmerged.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                : [];
-            await RunGitAsync(worktreePath, ["merge", "--abort"], ct).ConfigureAwait(false);
-            return (null, files);
+            return (null, await UnmergedFilesAsync(worktreePath, ct).ConfigureAwait(false));
         }
 
         return ((await RunCheckedAsync(worktreePath, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim(), []);
     }
+
+    /// <summary>The files a merge in progress still has conflicts in.</summary>
+    public async Task<IReadOnlyList<string>> UnmergedFilesAsync(string worktreePath, CancellationToken ct = default)
+    {
+        var unmerged = await RunGitAsync(worktreePath, ["diff", "--name-only", "--diff-filter=U"], ct).ConfigureAwait(false);
+        return unmerged.Succeeded
+            ? unmerged.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            : [];
+    }
+
+    public async Task AbortMergeAsync(string worktreePath, CancellationToken ct = default) =>
+        await RunGitAsync(worktreePath, ["merge", "--abort"], ct).ConfigureAwait(false);
 
     /// <summary>Moves the checked-out branch of a worktree back to a commit, dropping what came after.</summary>
     public Task ResetHardAsync(string worktreePath, string commit, CancellationToken ct = default) =>
