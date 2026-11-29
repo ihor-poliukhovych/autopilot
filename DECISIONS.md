@@ -489,3 +489,18 @@ shows the test files and lines as facts.
 
 Consequences: a change can carry any number of tests. An old `maxTestLinesChanged` key in a project's
 `autopilot.json` is ignored.
+
+## D-035 Tasks that reach the gate with the same base share one base run (accepted, 2026-11-29)
+
+Context: the gate builds and tests the base and the branch of each task on clean checkouts. The base result
+is cached by tree, but only once a run has finished. With four agents, two or three tasks often reach the
+gate together with the same base, and each ran the full suite on it next to the others: up to six suites at
+once on one machine. That made the gate take about twenty minutes and made timing-dependent tests fail.
+
+Decision: a base run in progress is shared inside the pool process, keyed like the cache (tree, build and
+test commands, tool version). A second task with the same base waits for that run and takes its result,
+with a line in its gate log. When the shared run fails, is stopped or has no test counts, the waiting task
+runs the base itself.
+
+Consequences: tasks with the same base start their branch run later, but the machine runs one base suite
+instead of several. Runs in different processes (two pools, or a CLI gate next to the pool) do not share.

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -133,10 +134,50 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             return new CheckoutRun(cached.BuildSucceeded, cached.TestsSucceeded, counts, null, null, config.Commands.Test, FromCache: true);
         }
 
-        var run = await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct, fixedPlan: affected ? plan : null).ConfigureAwait(false);
-        Store(tree, testKey, run, "base", log);
-        return run;
+        // Several tasks often reach the gate with the same base at the same time: one builds and tests it, the
+        // others wait for that result instead of running the same suite next to it (D-035).
+        var mine = new TaskCompletionSource<CheckoutRun>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var running = BaseRuns.GetOrAdd(file, mine.Task);
+        if (running != mine.Task)
+        {
+            log.AppendLine($"== gate-base ({Short(baseCommit)}): another task is building and testing the same base; waiting for its result");
+            try
+            {
+                var shared = await running.WaitAsync(ct).ConfigureAwait(false);
+                if (shared.BuildSucceeded && shared.Counts.Found)
+                {
+                    log.AppendLine($"-> shared: build ok, tests {(shared.TestsSucceeded ? "passed" : "failed")}, {shared.Counts.Total} tests, {shared.Counts.Skipped} skipped, {shared.Counts.Failed} failed");
+                    return shared with { Build = null, Test = null, FromCache = true };
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // The other run failed or was stopped: this task runs the base itself below.
+            }
+
+            return await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct, fixedPlan: affected ? plan : null).ConfigureAwait(false);
+        }
+
+        try
+        {
+            var run = await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct, fixedPlan: affected ? plan : null).ConfigureAwait(false);
+            Store(tree, testKey, run, "base", log);
+            mine.SetResult(run);
+            return run;
+        }
+        catch (Exception ex)
+        {
+            mine.TrySetException(ex);
+            throw;
+        }
+        finally
+        {
+            BaseRuns.TryRemove(new KeyValuePair<string, Task<CheckoutRun>>(file, mine.Task));
+        }
     }
+
+    /// <summary>Base runs in progress in this process, by cache file, so tasks with the same base share one.</summary>
+    private static readonly ConcurrentDictionary<string, Task<CheckoutRun>> BaseRuns = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Keeps the branch's result as a base result for its tree. When the branch is merged and nothing else came
