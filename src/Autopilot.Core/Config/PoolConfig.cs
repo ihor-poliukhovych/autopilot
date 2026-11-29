@@ -10,6 +10,14 @@ public sealed record PoolConfig
     /// <summary>When true the pool never waits for a person: the pool master answers questions and classifies failures.</summary>
     public bool Unattended { get; init; }
 
+    /// <summary>Model for every role while the pool runs (a known model id). Unset: falls through to the project.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Model { get; init; }
+
+    /// <summary>Effort for every role while the pool runs: low, medium or high. Unset: falls through to the project.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Effort { get; init; }
+
     public PoolMasterConfig Master { get; init; } = new();
 
     public PoolFailureConfig OnFailure { get; init; } = new();

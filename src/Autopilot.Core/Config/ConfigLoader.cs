@@ -194,6 +194,8 @@ public static class ConfigLoader
         }
 
         ValidatePool(config, problems);
+        ValidateModelSettings("", config.Model, config.Effort, problems);
+        ValidateModelSettings("pool.", config.Pool?.Model, config.Pool?.Effort, problems);
 
         if (config.Gate is null)
         {
@@ -287,6 +289,20 @@ public static class ConfigLoader
             || normalized.StartsWith("**/" + AutopilotConfig.FolderName, StringComparison.OrdinalIgnoreCase)
             || normalized.StartsWith(".autopilot*", StringComparison.OrdinalIgnoreCase)
             || normalized.StartsWith(".*", StringComparison.Ordinal);
+    }
+
+    private static void ValidateModelSettings(string prefix, string? model, string? effort, List<string> problems)
+    {
+        var known = Autopilot.Core.Models.KnownModels.Default;
+        if (model is not null && !known.IsKnown(model))
+        {
+            problems.Add($"{prefix}model is \"{model}\". Use one of: {string.Join(", ", known.Ids)}, or remove it.");
+        }
+
+        if (effort is not null && !Autopilot.Core.Models.EffortLevels.IsValid(effort))
+        {
+            problems.Add($"{prefix}effort is \"{effort}\". Use one of: {string.Join(", ", Autopilot.Core.Models.EffortLevels.All)}, or remove it.");
+        }
     }
 
     private static void ValidatePool(AutopilotConfig config, List<string> problems)

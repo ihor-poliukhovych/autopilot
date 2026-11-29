@@ -1,0 +1,18 @@
+{
+  "models": [
+    { "id": "claude-fable-5-2", "description": "Fable 5.2" },
+    { "id": "claude-opus-5-5", "description": "Opus 5.5" },
+    { "id": "claude-sonnet-5-5", "description": "Sonnet 5.5" },
+    { "id": "claude-haiku-5-5", "description": "Haiku 5.5" },
+    { "id": "fable", "description": "Alias for the newest Fable" },
+    { "id": "opus", "description": "Alias for the newest Opus" },
+    { "id": "sonnet", "description": "Alias for the newest Sonnet" },
+    { "id": "haiku", "description": "Alias for the newest Haiku" }
+  ],
+  "defaults": {
+    "triage": { "model": "claude-haiku-5-5", "effort": "low" },
+    "implementer": { "model": "claude-sonnet-5-5", "effort": "medium" },
+    "reviewer": { "model": "claude-sonnet-5-5", "effort": "medium" },
+    "master": { "model": "claude-sonnet-5-5", "effort": "medium" }
+  }
+}
