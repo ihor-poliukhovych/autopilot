@@ -606,6 +606,10 @@ button.pool-menu-item:disabled { opacity: .4; }
 .pool-q { display: grid; grid-template-columns: 52px minmax(0, 1fr) 150px 44px; gap: 10px; align-items: center; height: 44px; padding: 0 8px 0 18px; box-shadow: inset 0 1px 0 var(--border); position: relative; }
 .pool-q-id { font-family: var(--mono); font-size: var(--fs-sm); color: var(--link); }
 .pool-q-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pool-q-note { margin-left: 8px; font-size: var(--fs-xs); color: var(--warn); }
+.pool-q.interrupted { grid-template-columns: 52px minmax(0, 1fr) 150px auto 44px; }
+.pool-q .pool-putback { min-height: 24px; height: 24px; box-sizing: border-box; padding: 0 .6rem; }
+.pool-dot.warn { background: var(--warn); border-color: var(--warn); }
 .pool-more { display: flex; justify-content: center; padding: 6px; border-top: 1px solid var(--border); }
 .pool-queue .empty { border-top: 1px solid var(--border); }
 

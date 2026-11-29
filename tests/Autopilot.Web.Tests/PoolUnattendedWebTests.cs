@@ -114,6 +114,28 @@ public sealed class PoolUnattendedWebTests
     }
 
     [Fact]
+    public async Task Put_back_removes_the_interrupted_slot_and_queues_the_task_and_refuses_other_slots()
+    {
+        await using var ui = await WithProjectAsync();
+        var state = new PoolStateStore(ui.Workspace, "demo");
+        var now = DateTimeOffset.UtcNow;
+        state.SetSlot("5", "interrupted", "The run was interrupted.", now);
+        state.SetSlot("6", "running", null, now);
+
+        var (_, other) = await ui.PostAsync(Pool("/interrupted/6/put-back"));
+        Assert.False(other.GetProperty("putBack").GetBoolean());
+        var (_, missing) = await ui.PostAsync(Pool("/interrupted/9/put-back"));
+        Assert.False(missing.GetProperty("putBack").GetBoolean());
+        Assert.Contains(state.Slots(), s => s.WorkItemId == "6");
+        Assert.Empty(new PoolService(ui.Workspace, "demo").List());
+
+        var (_, done) = await ui.PostAsync(Pool("/interrupted/5/put-back"));
+        Assert.True(done.GetProperty("putBack").GetBoolean());
+        Assert.DoesNotContain(state.Slots(), s => s.WorkItemId == "5");
+        Assert.Equal(["5"], new PoolService(ui.Workspace, "demo").List().Select(e => e.WorkItemId));
+    }
+
+    [Fact]
     public async Task A_dated_schedule_is_planned_confirmed_shown_and_cancelled()
     {
         await using var ui = await WithProjectAsync();

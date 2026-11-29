@@ -97,7 +97,27 @@ export function waitingPlace(status) {
 /** Tasks the agent works on right now and tasks that wait for a slot, from status.slots. */
 export function slotCounts(status) {
   const slots = status?.slots ?? [];
-  return { working: slots.filter(s => s.state === 'running').length, waiting: slots.filter(s => s.state !== 'running').length };
+  return {
+    working: slots.filter(s => s.state === 'running').length,
+    waiting: slots.filter(s => s.state !== 'running' && s.state !== 'interrupted').length,
+    interrupted: slots.filter(s => s.state === 'interrupted').length,
+  };
+}
+
+/** How long ago a slot was last seen alive, in words ("no sign of life 5 min ago"); the slot's detail when it has no usable time. */
+export function interruptedText(slot, now = new Date()) {
+  const since = slot?.since ? new Date(slot.since).getTime() : NaN;
+  const end = new Date(now).getTime();
+  if (Number.isNaN(since) || Number.isNaN(end)) return slot?.detail ?? '';
+  return `no sign of life ${elapsedText(Math.max(0, Math.floor((end - since) / 60000)))} ago`;
+}
+
+/** Puts an interrupted task back: the server drops its slot and queues it again, then the page reloads. */
+export async function putBack(key, id, { post, reload, toast }) {
+  try {
+    await post(`/projects/${encodeURIComponent(key)}/pool/interrupted/${encodeURIComponent(id)}/put-back`);
+    await reload();
+  } catch (e) { toast(e.message, true); }
 }
 
 /** Whole minutes between two instants, never negative; null when either is missing or not a date. */
@@ -300,7 +320,8 @@ export function statLine(status, now = new Date()) {
 
 /** One word and a tone for a queue row. A task the agent works on shows its run state; the rest show readiness. */
 export function rowPill(row, slot) {
-  if (slot) return slot.state === 'running' ? { text: 'Running', tone: 'run' } : { text: 'Waiting for a slot', tone: 'idle' };
+  if (slot?.state === 'interrupted') return { text: 'Interrupted', tone: 'warn' };
+  if (slot) return slot.state === 'running' ?{ text: 'Running', tone: 'run' } : { text: 'Waiting for a slot', tone: 'idle' };
   const word = row?.readiness ?? '';
   if (word === 'ready') return { text: 'Ready', tone: 'ok' };
   if (word === 'needs an answer') return { text: 'Needs an answer', tone: 'need' };
