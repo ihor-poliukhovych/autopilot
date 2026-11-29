@@ -41,6 +41,23 @@ public sealed class SystemDiffGenerator(IAgentRunner agent)
         "description and the key code hunks; what to check by hand; risk notes (what could break, what the tests do and do not cover). " +
         "Be short. Do not include links.";
 
+    /// <summary>
+    /// The one small script of the page. It applies a theme the container sends with postMessage and tells the
+    /// container the content height, so the frame can grow to fit. It reads nothing else and loads nothing.
+    /// </summary>
+    public const string Script =
+        "(function(){var d=document.documentElement;" +
+        "function h(){parent.postMessage({type:'autopilot-diff-height',height:Math.ceil(document.body.getBoundingClientRect().height)},'*');}" +
+        "addEventListener('message',function(e){if(e.source!==parent)return;var m=e.data;" +
+        "if(m&&m.type==='autopilot-diff-theme'){if(m.theme==='dark'||m.theme==='light'){d.dataset.theme=m.theme;}else{delete d.dataset.theme;}h();}});" +
+        "addEventListener('load',h);" +
+        "if(window.ResizeObserver){new ResizeObserver(h).observe(document.body);}" +
+        "})();";
+
+    /// <summary>The CSP source expression that allows exactly <see cref="Script"/> and no other script.</summary>
+    public static string ScriptSource =>
+        "'sha256-" + Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(Script))) + "'";
+
     /// <summary>Where the page of a run is stored.</summary>
     public static string PagePath(string runFolder) => Path.Combine(runFolder, FileName);
 
@@ -151,7 +168,7 @@ public sealed class SystemDiffGenerator(IAgentRunner agent)
             sb.Append("</details>");
         }
 
-        sb.Append("</section>\n</main></body></html>\n");
+        sb.Append("</section>\n</main><script>").Append(Script).Append("</script></body></html>\n");
         return sb.ToString();
     }
 
@@ -168,7 +185,8 @@ public sealed class SystemDiffGenerator(IAgentRunner agent)
 
     private const string Css =
         ":root{--bg:#ffffff;--fg:#1f2328;--muted:#656d76;--border:#d0d7de;--code-bg:#f6f8fa;--accent:#0969da}" +
-        "@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#8b949e;--border:#30363d;--code-bg:#161b22;--accent:#58a6ff}}" +
+        "@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0d1117;--fg:#e6edf3;--muted:#8b949e;--border:#30363d;--code-bg:#161b22;--accent:#58a6ff}}" +
+        ":root[data-theme=dark]{--bg:#0d1117;--fg:#e6edf3;--muted:#8b949e;--border:#30363d;--code-bg:#161b22;--accent:#58a6ff}" +
         "body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}" +
         "main{max-width:50rem;margin:0 auto;padding:1.5rem}h1,h2{line-height:1.2}h2{border-bottom:1px solid var(--border);padding-bottom:.25rem}" +
         ".muted{color:var(--muted)}details{border:1px solid var(--border);border-radius:6px;padding:.5rem .75rem;margin:.5rem 0}" +
