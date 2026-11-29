@@ -29,7 +29,7 @@ export async function render({ key, reload }) {
 
 function paintLive(live, key, status, reload) {
   clear(live);
-  place(live, finalPrCard(key, status, reload), parkedCard(key, status, reload), decisionsCard(key, status, reload));
+  place(live, finalPrCard(key, status, reload), parkedCard(key, status, reload), selfAnsweredCard(key, status, reload), decisionsCard(key, status, reload));
 }
 
 function paint(holder, live, key, status, schedule, reload) {
@@ -117,6 +117,24 @@ function settingsPanel(key, s, status, schedule, save, reload) {
       setting('set-integration', 'Integration branch', integrationHint, toggle('set-integration', s.integrationEnabled, v => ({ integrationEnabled: v }))),
       sched.row),
     sched.form);
+}
+
+function selfAnsweredCard(key, status, reload) {
+  const list = status.selfAnswered || [];
+  return h('section', { class: 'card stack', 'data-part': 'self-answered' },
+    h('h2', {}, 'Answered in Autopilot mode'),
+    h('p', { class: 'muted' }, 'Questions meant for a person that the master answered. Undo reopens the question and parks the task for you.'),
+    !list.length ? h('p', { class: 'muted' }, 'Nothing was answered for you.') : h('div', { class: 'table-wrap' }, h('table', { class: 'stack-sm' },
+      h('thead', {}, h('tr', {}, ['Task', 'Category', 'Answer', 'Why', 'When', ''].map(t => h('th', {}, t)))),
+      h('tbody', {}, list.map(d => h('tr', {},
+        h('td', { 'data-label': 'Task' }, `#${d.workItemId}`),
+        h('td', { 'data-label': 'Category' }, d.category ? badge(d.category, 'warn') : ''),
+        h('td', { 'data-label': 'Answer' }, d.answer),
+        h('td', { 'data-label': 'Why' }, d.reason),
+        h('td', { 'data-label': 'When' }, ago(d.createdAt)),
+        h('td', { class: 'actions' }, h('button', { type: 'button', onclick: async () => {
+          try { await post(`${base(key)}/decisions/${d.id}/revert`); toast('Undone. The question is open for you.'); await reload(); } catch (e) { toast(e.message, true); }
+        } }, 'Undo'))))))));
 }
 
 function decisionsCard(key, status, reload) {

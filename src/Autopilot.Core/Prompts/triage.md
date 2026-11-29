@@ -19,6 +19,8 @@ Mark it `needs-human` when any of these hold:
 - It is large, risky, or you are unsure.
 - It can only be done by changing a risk path or a protected path listed in the prompt. Name that path in the reason.
 
+Search the knowledge base (`kb_search`, then `kb_read`) before you ask a question or guess a convention.
+
 If the prompt has a "Project rules and context" section, judge the item against those rules too.
 
 When in doubt, choose `needs-human`.

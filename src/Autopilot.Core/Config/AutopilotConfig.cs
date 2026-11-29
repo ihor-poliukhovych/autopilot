@@ -49,6 +49,14 @@ public sealed record AutopilotConfig
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? TargetBranchField { get; init; }
 
+    /// <summary>Project-wide model for every role (a known model id). Unset: the built-in default of the role.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Model { get; init; }
+
+    /// <summary>Project-wide effort: low, medium or high. Unset: the built-in default of the role.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Effort { get; init; }
+
     public CommandsConfig Commands { get; init; } = new();
 
     /// <summary>Glob patterns (relative to the project root) the implementer may write to.</summary>

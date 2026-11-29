@@ -31,6 +31,41 @@ public sealed class PoolStatusMappingTests
         }
     }
 
+    [Fact]
+    public void An_interrupted_slot_shows_Interrupted_with_warn_tone_and_is_not_counted_as_working()
+    {
+        var pill = Eval("(() => { const p = m.rowPill({ readiness: 'ready' }, { state: 'interrupted' }); return p.text + ':' + p.tone; })()");
+        var running = Eval("(() => { const p = m.rowPill({ readiness: 'ready' }, { state: 'running' }); return p.text + ':' + p.tone; })()");
+        var counts = Eval("m.slotCounts({ slots: [{ state: 'running' }, { state: 'interrupted' }, { state: 'waiting' }] })");
+        var text = Eval("m.interruptedText({ since: '2026-01-01T10:00:00Z' }, new Date('2026-01-01T10:05:30Z'))");
+        var fallback = Eval("m.interruptedText({ since: null, detail: 'The run was interrupted.' })");
+        if (pill is null) return;
+        Assert.Equal("Interrupted:warn", pill.Value.GetString());
+        Assert.Equal("Running:run", running!.Value.GetString());
+        Assert.Equal("""{"working":1,"waiting":1,"interrupted":1}""", counts!.Value.GetRawText());
+        Assert.Equal("no sign of life 5 min ago", text!.Value.GetString());
+        Assert.Equal("The run was interrupted.", fallback!.Value.GetString());
+    }
+
+    [Fact]
+    public void Put_back_posts_to_the_endpoint_and_reloads_the_page()
+    {
+        var result = Eval("""
+            await (async () => {
+              const log = [];
+              await m.putBack('demo', '7', { post: async url => { log.push('post ' + url); }, reload: async () => { log.push('reload'); }, toast: () => log.push('toast') });
+              return log;
+            })()
+            """);
+        if (result is null) return;
+        Assert.Equal("""["post /projects/demo/pool/interrupted/7/put-back","reload"]""", result.Value.GetRawText());
+
+        var pool = File.ReadAllText(WwwrootFiles.FullPath("js/pool.js"));
+        Assert.Contains("putBack(key, row.id", pool, StringComparison.Ordinal);
+        Assert.Contains("'Put back'", pool, StringComparison.Ordinal);
+        Assert.Contains("interrupted ? h('button'", pool, StringComparison.Ordinal);
+    }
+
     private static string States(JsonElement steps) => string.Join(",", steps.EnumerateArray().Select(s => s.GetProperty("state").GetString()));
 
     [Theory]

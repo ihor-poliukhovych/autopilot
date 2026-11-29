@@ -62,6 +62,7 @@ public static class WebUi
         builder.Services.AddSingleton<TaskOperations>();
         builder.Services.AddSingleton<PoolOperations>();
         builder.Services.AddSingleton<RunOperations>();
+        builder.Services.AddSingleton<KbOperations>();
 
         var app = builder.Build();
         app.Use(Timing(options));
@@ -152,6 +153,7 @@ public static class WebUi
             {
                 NotFoundException => (404, (IReadOnlyList<string>)[ex.Message]),
                 ConflictException => (409, [ex.Message]),
+                Autopilot.Core.Knowledge.KbProposalException => (409, [ex.Message]),
                 SetupRefusedException e => (400, e.Problems),
                 SettingsInvalidException e => (400, e.Problems),
                 WorkspaceException or ConfigException or ArgumentException or BadHttpRequestException or JsonException => (400, [ex.Message]),

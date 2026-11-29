@@ -2,6 +2,7 @@ import { get, post, put } from './api.js';
 import { h, clear, toast, badge, ago, field, emptyState, busy, ask } from './dom.js';
 import { pipelineHref } from './pipelinelink.js';
 import { renderTree, expandedStore, findNode } from './tree.js';
+import { parseEditRoute, renderShell } from './taskedit.js';
 
 const TRACKER_NOTE = /live in its tracker/i;
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -14,7 +15,10 @@ export async function render(ctx) {
   const right = h('div', { class: 'app-right open', 'data-part': 'task-detail' });
   const left = h('div', { class: 'app-left stack', 'data-part': 'task-list' });
   const sel = { id: ctx.rest[0] ? String(ctx.rest[0]) : null, auto: !ctx.rest[0], paintList: () => {}, loadDetail: async () => {} };
-  ctx.view.append(h('div', { class: 'app-layout tasks-layout', 'data-page': 'tasks' }, left, right));
+  const editing = parseEditRoute(ctx.rest).edit;
+  const layout = h('div', { class: 'app-layout tasks-layout', 'data-page': 'tasks' }, left, right);
+  if (editing) layout.className += ' split';
+  ctx.view.append(layout);
 
   const select = async id => {
     sel.id = String(id);
@@ -25,6 +29,7 @@ export async function render(ctx) {
   sel.loadDetail = async () => {
     clear(right);
     if (!sel.id) { right.append(h('div', { class: 'card' }, emptyState('Pick a task in the list to see its text, triage and comments here.', null, 'Select a task'))); return; }
+    if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) { right.append(renderShell(sel.id)); return; }
     const group = findNode(sel.tree || [], sel.id);
     if (group && group.counts) { await renderGroupPanel({ ...ctx, view: right }, group, sel.tree, select, async () => { await sel.reloadList?.(); await sel.loadDetail(); }); return; }
     await renderDetail({ ...ctx, view: right }, sel.id, () => sel.reloadList?.());
@@ -138,7 +143,7 @@ function triageBadges(item) {
 function lastRun(item) {
   const r = item.lastRun;
   if (!r) return h('span', { class: 'muted' }, 'never');
-  return h('a', { href: `#/p/${encodeURIComponent(r.projectKey)}/runs/${r.id}` }, `${r.outcome}${r.gateVerdict ? ', gate ' + r.gateVerdict : ''}`);
+  return h('a', { href: `#/p/${encodeURIComponent(r.projectKey)}/runs/${encodeURIComponent(r.id)}` }, `${r.outcome}${r.gateVerdict ? ', gate ' + r.gateVerdict : ''}`);
 }
 
 const STATES = [['', 'All', 'all'], ['needs-human', 'Needs a person', 'needsHuman'], ['agent-ready', 'Agent-ready', 'agentReady'], ['not-triaged', 'Not triaged', 'notTriaged'], ['stale', 'Stale triage', 'stale']];

@@ -103,12 +103,93 @@ export function initialRunning(rest, key, storage = store()) {
 
 /** The 'Running now' toggle; its state shows in aria-pressed and the on class. */
 export function runningToggle(key, filters, repaint) {
-  const btn = h('button', { type: 'button', class: 'pf-running', 'data-filter': 'running' }, 'Running now');
+  const btn = h('button', { type: 'button', class: 'pf-running', 'data-filter': 'running' }, 'Running only');
   const sync = () => { btn.setAttribute('aria-pressed', String(!!filters.running)); btn.classList.toggle('on', !!filters.running); };
   btn.addEventListener('click', () => { filters.running = !filters.running; saveRunning(key, filters.running); sync(); repaint(); });
   sync();
   return btn;
 }
+
+// ---- sorting ----
+export const SORTS = [['activity', 'Activity'], ['newest', 'Newest'], ['number', 'Task number']];
+const sortKey = key => `autopilot.pipeline.sort.${key}`;
+
+/** The saved sort mode for a project; a missing, corrupt or unknown value gives 'activity'. */
+export function readSort(key, storage = store()) {
+  try {
+    const v = storage && storage.getItem(sortKey(key));
+    return SORTS.some(([id]) => id === v) ? v : 'activity';
+  } catch { return 'activity'; }
+}
+
+export function saveSort(key, mode, storage = store()) {
+  try { if (storage) storage.setItem(sortKey(key), mode); } catch { /* storage unavailable: the sort is just not remembered */ }
+}
+
+const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const time = v => { const t = v ? new Date(v).getTime() : 0; return Number.isFinite(t) ? t : 0; };
+const jobTime = job => time(job.startedAt || job.createdAt);
+const finishedAt = item => time(item.lastRun && (item.lastRun.finishedAt || item.lastRun.startedAt));
+
+/** 0 running, 1 waiting for a person, 2 queued, 3 not started, 4 finished, 5 failed or parked. */
+export function activityRank(item, card, job) {
+  if (job) return 0;
+  const r = item.lastRun;
+  if (card && card.actionDue) return 1;
+  if (r && r.humanDecision !== 'merged' && /fail|error|cancel/i.test(String(r.outcome || ''))) return 5;
+  if (/park/i.test(String(item.state || ''))) return 5;
+  const stage = stageOf(item, null);
+  if (stage === 'person') return 1;
+  if (stage === 'pool' || item.inPool) return 2;
+  if (stage === 'done') return 4;
+  return 3;
+}
+
+/**
+ * Pure sort. items: work items; jobs: Map of task id (string) to its active job; cards: the tasks.cards object.
+ * Modes: 'activity' (default), 'newest' (highest id first), 'number' (lowest id first). Returns a new array.
+ */
+export function sortItems(items, mode, jobs = new Map(), cards = {}) {
+  const job = i => (jobs instanceof Map ? jobs.get(String(i.id)) : null) || null;
+  const card = i => (cards && cards[i.id]) || EMPTY_CARD;
+  const byId = (a, b) => num(b.id) - num(a.id);
+  const list = [...items];
+  if (mode === 'number') return list.sort((a, b) => num(a.id) - num(b.id));
+  if (mode === 'newest') return list.sort(byId);
+  const rank = new Map(list.map(i => [i, activityRank(i, card(i), job(i))]));
+  return list.sort((a, b) => {
+    const d = rank.get(a) - rank.get(b);
+    if (d) return d;
+    if (rank.get(a) === 0) return jobTime(job(b)) - jobTime(job(a)) || byId(a, b);
+    if (rank.get(a) >= 4) return finishedAt(b) - finishedAt(a) || byId(a, b);
+    return byId(a, b);
+  });
+}
+
+/** Keeps the current row order across a refresh: known ids keep their place, vanished ids drop, new ids go last (in sorted order). */
+export function stableOrder(previous, sortedIds) {
+  const present = new Set(sortedIds);
+  const kept = (previous || []).filter(id => present.has(id));
+  const known = new Set(kept);
+  return [...kept, ...sortedIds.filter(id => !known.has(id))];
+}
+
+/** The line on a running row: the current step and how long the job has been in it. */
+export function runningLine(job, now = Date.now()) {
+  const since = job.stepStartedAt || job.startedAt || job.createdAt;
+  return `${job.step || job.status} · ${duration(now - new Date(since))}`;
+}
+
+/** The sort select and the Sort button. Changing the select saves the choice and re-sorts; Sort re-sorts now. */
+export function sortControl(key, sort, resort) {
+  const select = h('select', { 'data-sort': 'mode', 'aria-label': 'Sort by', onchange: ev => { sort.mode = readableMode(ev.target.value); saveSort(key, sort.mode); resort(); } },
+    SORTS.map(([id, label]) => h('option', { value: id }, label)));
+  select.value = sort.mode;
+  return h('div', { class: 'pipeline-sort', role: 'group', 'aria-label': 'Sort' },
+    h('span', { class: 'muted small' }, 'Sort by'), select,
+    h('button', { type: 'button', class: 'pipeline-sort-btn', 'data-action': 'sort', onclick: () => resort() }, 'Sort'));
+}
+const readableMode = v => (SORTS.some(([id]) => id === v) ? v : 'activity');
 
 function filtersBar(key, tasks, filters, repaint) {
   const uniq = values => [...new Set(values.filter(Boolean))].sort();
@@ -128,16 +209,17 @@ function filtersBar(key, tasks, filters, repaint) {
 }
 
 /** One card: id, outside-autopilot badge and age, the wrapped title, then the dot strip and a button only when a person is due. */
-function pipelineCard(key, item, c, isSelected, onSelect) {
+function pipelineCard(key, item, c, isSelected, onSelect, job) {
   const r = item.lastRun;
   const when = (r && r.finishedAt) || (item.triage && item.triage.triagedAt);
   const target = r && c.actionDue ? link(key, `runs/${r.id}`) : (item.url || link(key, `tasks/${encodeURIComponent(item.id)}`));
-  return h('div', { class: 'card pcard' + (isSelected ? ' selected' : ''), 'data-id': item.id, 'aria-current': isSelected ? 'true' : null, onclick: onSelect },
+  return h('div', { class: 'card pcard' + (isSelected ? ' selected' : '') + (job ? ' is-running' : ''), 'data-id': item.id, 'aria-current': isSelected ? 'true' : null, onclick: onSelect },
     h('div', { class: 'pcard-head' },
       h('span', { class: 'pcard-id' }, `#${item.id}`),
       c.outsideAutopilot ? h('span', { class: 'badge-dashed' }, 'outside autopilot') : null,
       h('span', { class: 'pcard-age muted small' }, when ? ago(when) : '')),
     h('div', { class: 'pcard-title', title: item.title }, item.title),
+    job ? h('div', { class: 'pcard-running small', 'data-row': 'running-step' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), ' ', runningLine(job)) : null,
     h('div', { class: 'pcard-strip' },
       h('ol', { class: 'dots', 'aria-label': 'Pipeline steps' }, c.dots.map(d =>
         h('li', { class: `dot ${d.state}`, title: `${d.step}: ${d.state}` }, h('span', { class: 'sr-only' }, `${d.step}: ${d.state}`)))),
@@ -195,6 +277,29 @@ export function jobsSection(key, entries, reload) {
   return entries.length ? h('div', { class: 'pdetail-jobs', 'data-part': 'jobs' }, entries.map(e => jobSection(key, e, reload))) : null;
 }
 
+/** The task id a Pipeline address selects (#/p/<key>/pipeline/<id>), or null for the running hint, a job address or none. */
+export const taskFromRest = rest => (Array.isArray(rest) && rest[0] && rest[0] !== 'running' && rest[0] !== 'job' ? String(rest[0]) : null);
+
+/** Records the person's decision on a run (the call the Runs page makes), toasts, then reloads the panel. */
+export async function decide(key, run, decision, reload) {
+  try { await post(`${base(key)}/runs/${run.id}/decision`, { decision }); toast('Recorded.'); await reload(); }
+  catch (e) { toast(e.message, true); }
+}
+
+/** The run log link and the decision action for the task's last run. Null when the task has no run. */
+export function runSection(key, item, reload) {
+  const r = item.lastRun;
+  if (!r) return null;
+  const decided = r.humanDecision;
+  return h('section', { class: 'pdetail-run', 'data-part': 'run', 'aria-label': 'Last run' },
+    h('p', {}, h('a', { href: link(key, `runs/${r.id}`), 'data-action': 'run-log' }, 'Open the run log')),
+    h('div', { 'data-part': 'decision' },
+      decided ? h('p', { 'data-row': 'decision' }, decided === 'merged' ? 'Decision: merged by a person' : 'Decision: rejected by a person') : null,
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: decided ? '' : 'primary', 'data-action': 'decide-merged', onclick: () => decide(key, r, 'merged', reload) }, 'I merged it'),
+        h('button', { type: 'button', 'data-action': 'decide-rejected', onclick: () => decide(key, r, 'rejected', reload) }, 'I rejected it'))));
+}
+
 /** The meta line, Result and Note come from the server (PipelineSteps.DetailOf), which leaves out fields with no data. */
 export function detailPanel(key, item, c, tabState, repaint, jobs, reload) {
   const d = c.detail || { meta: [], result: '–', note: '–' };
@@ -210,7 +315,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload) {
     h('div', { class: 'tabs', role: 'tablist' }, tab('progress', 'Progress'), tab('diff', 'System diff')),
     tabState.tab === 'diff'
       ? h('p', { class: 'muted', 'data-part': 'diff-placeholder' }, 'System diff comes later.')
-      : h('div', {}, jobsSection(key, jobsForTask(jobs, item.id), reload), stepper(stages),
+      : h('div', {}, jobsSection(key, jobsForTask(jobs, item.id), reload), runSection(key, item, reload), stepper(stages),
         h('dl', { class: 'pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
         logBlock(d.log)));
 }
@@ -222,14 +327,24 @@ export async function render({ view, key, rest, go }) {
   let timer = null;
   // #/p/<key>/pipeline/running turns the filter on; with no hint the saved choice (default off) applies.
   const filters = { state: '', assignee: '', release: '', label: '', running: initialRunning(rest, key), active: new Set() };
-  let selected = null;
+  let selected = taskFromRest(rest);
   const tabState = { tab: 'progress' };
   let jobs = [];
+  const sort = { mode: readSort(key) };
+  let order = null; // row order; null means "sort on the next load" (page load or the Sort button)
 
   async function load() {
     const [tasks, runs] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`)]);
     jobs = runs.jobs;
     filters.active = new Set(runs.jobs.filter(j => j.job.isActive).map(j => String(j.job.workItemId)));
+    const activeJobs = new Map();
+    for (const e of runs.jobs) {
+      const j = e.job;
+      if (j.isActive && (!activeJobs.has(String(j.workItemId)) || jobTime(j) > jobTime(activeJobs.get(String(j.workItemId))))) activeJobs.set(String(j.workItemId), j);
+    }
+    const sortedIds = sortItems(tasks.items, sort.mode, activeJobs, tasks.cards).map(i => i.id);
+    order = stableOrder(order, sortedIds);
+    const resort = () => { order = null; load().catch(e => toast(e.message, true)); };
     clear(holder);
     holder.append(h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Pipeline'),
       h('p', {}, 'Every open task, from backlog to a draft a person merges.')),
@@ -252,22 +367,23 @@ export async function render({ view, key, rest, go }) {
     const paintDetail = () => {
       clear(detail);
       requestAnimationFrame(() => keepStickyFit(detail));
-      const sel = selected && tasks.items.find(i => i.id === selected);
+      const sel = selected && tasks.items.find(i => String(i.id) === String(selected));
       if (sel) detail.append(detailPanel(key, sel, cardOf(tasks, sel), tabState, paintDetail, jobs, load));
       else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
     };
     const paintList = () => {
       clear(list);
-      const shown = tasks.items.filter(i => matches(i, cardOf(tasks, i), filters));
+      const byId = new Map(tasks.items.map(i => [i.id, i]));
+      const shown = order.map(id => byId.get(id)).filter(i => i && matches(i, cardOf(tasks, i), filters));
       if (!shown.length) list.append(emptyState('No work item matches these filters.', null, 'Nothing to show'));
       for (const item of shown) {
-        list.append(pipelineCard(key, item, cardOf(tasks, item), selected === item.id, () => { selected = item.id; paintList(); paintDetail(); }));
+        list.append(pipelineCard(key, item, cardOf(tasks, item), selected === item.id, () => { selected = item.id; paintList(); paintDetail(); }, activeJobs.get(String(item.id))));
       }
     };
     const filterBar = filtersBar(key, tasks, filters, paintList);
     paintList();
     paintDetail();
-    holder.append(h('div', { class: 'pipeline-page' }, filterBar,
+    holder.append(h('div', { class: 'pipeline-page' }, filterBar, sortControl(key, sort, resort),
       h('div', { class: 'app-layout', 'data-page': 'pipeline' },
         h('div', { class: 'app-left' }, list), h('div', { class: 'app-right open' }, detail))));
     keepStickyFit(detail);

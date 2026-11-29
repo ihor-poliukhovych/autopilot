@@ -1,9 +1,11 @@
 import { get, post, del } from './api.js';
 import { h, clear, put, toast, emptyState, ask } from './dom.js';
+import { pipelineHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
 import {
   STEPS, stepper, statePill, subChips, progressSegments, statLine, rowPill, queueWindow, eventView, eventWindow,
   readinessCounts, waitingPlace, estimateAgentRuns, startedAt, EVENT_CAP, stageLine, summarySentence, workingSlots,
+  interruptedText, putBack,
 } from './poolstatus.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -141,7 +143,7 @@ export async function render({ view, key }) {
     const branch = i?.enabled ? (i.branch ?? `new branch from ${i.baseBranch}`) : `no integration branch, PRs go to ${i?.baseBranch ?? 'the base branch'}`;
     const { lead, chips } = subChips(status);
     const action = status?.busy
-      ? h('a', { class: 'btn', href: `#/p/${encodeURIComponent(key)}/runs` }, 'Follow the run')
+      ? h('a', { class: 'btn', href: pipelineHref(key, true) }, 'Follow the run')
       : h('button', { type: 'button', class: 'primary', disabled: !items.length, title: items.length ? null : 'Add tasks to the pool first.', onclick: () => runPool() }, 'Run pool');
     put(heroCard,
       h('div', { class: 'pool-title' },
@@ -150,7 +152,7 @@ export async function render({ view, key }) {
         h('div', { class: 'pool-actions' }, action,
           kebab('More pool actions', [
             { label: 'Refresh', run: () => refresh(true) },
-            { label: 'Open runs', run: () => { location.hash = `#/p/${encodeURIComponent(key)}/runs`; } },
+            { label: 'Open runs', run: () => { location.hash = pipelineHref(key, false); } },
             { label: 'Add tasks', run: () => { location.hash = `#/p/${encodeURIComponent(key)}/tasks`; } },
           ]))),
       status?.pause ? h('div', { class: 'pool-pause', role: 'status' },
@@ -203,10 +205,13 @@ export async function render({ view, key }) {
     const win = queueWindow(rows, showAllRows);
     put(queue, h('ul', { class: 'pool-q-list' }, win.visible.map((row, rank) => {
       const slot = slotOf(row.id);
-      return h('li', { class: 'pool-q', 'data-id': row.id },
+      const interrupted = slot?.state === 'interrupted';
+      return h('li', { class: 'pool-q' + (interrupted ? ' interrupted' : ''), 'data-id': row.id },
         h('span', { class: 'pool-q-id' }, '#' + row.id),
-        h('span', { class: 'pool-q-title', title: slot?.detail ? `${row.title}\n${slot.detail}` : row.title }, row.title),
+        h('span', { class: 'pool-q-title', title: slot?.detail ? `${row.title}\n${slot.detail}` : row.title }, row.title,
+          interrupted ? h('span', { class: 'pool-q-note' }, interruptedText(slot)) : null),
         pill(rowPill(row, slot)),
+        interrupted ? h('button', { type: 'button', class: 'sm pool-putback', onclick: () => putBack(key, row.id, { post, toast, reload: () => refresh(true) }) }, 'Put back') : null,
         rowMenu(row, rank, win.visible.length));
     })));
     if (win.hidden) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'ghost sm', onclick: () => { showAllRows = true; queueView(); } }, `Show ${win.hidden} more`)));

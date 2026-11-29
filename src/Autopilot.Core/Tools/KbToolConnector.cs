@@ -1,0 +1,186 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using Autopilot.Core.Knowledge;
+
+namespace Autopilot.Core.Tools;
+
+/// <summary>
+/// Offers the knowledge base to agents: kb_search, kb_read and kb_list (read), kb_propose (write).
+/// Agents never write knowledge base files; kb_propose only stores a pending proposal.
+/// </summary>
+public sealed class KbToolConnector(
+    string projectRoot,
+    string? kbPath,
+    string indexDbPath,
+    KbProposalStore proposals,
+    string sourceTaskId,
+    int maxReadChars = KbToolConnector.DefaultMaxReadChars) : IToolConnector
+{
+    public const int DefaultMaxReadChars = 20_000;
+    public const int MaxSearchLimit = 50;
+
+    public string Name => "kb";
+
+    public void Register(ToolRegistry registry)
+    {
+        registry.Add(new ToolDefinition(
+            "kb_search", "Search the project knowledge base. Do this before asking a question or guessing a convention.",
+            Schema("""{"type":"object","properties":{"query":{"type":"string"},"kind":{"type":"string"},"tag":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}"""),
+            Schema("""{"type":"object","properties":{"hits":{"type":"array"}}}"""),
+            ToolTier.Read, (input, _) => Task.FromResult<JsonNode?>(Search(input))));
+
+        registry.Add(new ToolDefinition(
+            "kb_read", "Read a knowledge base entry by path. Long entries are truncated; pass heading to read one section.",
+            Schema("""{"type":"object","properties":{"path":{"type":"string"},"heading":{"type":"string"}},"required":["path"]}"""),
+            Schema("""{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"},"truncated":{"type":"boolean"},"error":{"type":"string"}}}"""),
+            ToolTier.Read, (input, _) => Task.FromResult<JsonNode?>(Read(input))));
+
+        registry.Add(new ToolDefinition(
+            "kb_list", "List the knowledge base entries (path, title, kind, tags).",
+            Schema("""{"type":"object","properties":{}}"""),
+            Schema("""{"type":"object","properties":{"entries":{"type":"array"}}}"""),
+            ToolTier.Read, (_, _) => Task.FromResult<JsonNode?>(List())));
+
+        registry.Add(new ToolDefinition(
+            "kb_propose", "Propose a knowledge base change for a person to review. Never edits files.",
+            Schema("""{"type":"object","properties":{"kind":{"type":"string","enum":["NewEntry","ChangeEntry","MarkStale"]},"targetPath":{"type":"string"},"content":{"type":"string"},"reason":{"type":"string"}},"required":["kind","targetPath"]}"""),
+            Schema("""{"type":"object","properties":{"id":{"type":"integer"},"status":{"type":"string"},"error":{"type":"string"}}}"""),
+            ToolTier.Write, (input, _) => Task.FromResult<JsonNode?>(Propose(input))));
+    }
+
+    private static JsonNode Schema(string json) => JsonNode.Parse(json)!;
+
+    private static JsonObject Error(string message) => new() { ["error"] = message };
+
+    private JsonNode Search(JsonNode? input)
+    {
+        var query = Str(input, "query");
+        if (string.IsNullOrWhiteSpace(query)) return Error("kb_search needs a query.");
+        var limit = input?["limit"] is JsonValue l && l.TryGetValue<int>(out var n) ? Math.Clamp(n, 1, MaxSearchLimit) : 10;
+        KbIndex.Build(projectRoot, indexDbPath, kbPath);
+        var hits = KbIndex.Search(indexDbPath, query, Str(input, "kind"), Str(input, "tag"), limit);
+        var array = new JsonArray();
+        foreach (var h in hits)
+        {
+            array.Add(new JsonObject
+            {
+                ["path"] = h.Path,
+                ["kind"] = h.Kind,
+                ["tags"] = new JsonArray(h.Tags.Select(t => (JsonNode?)JsonValue.Create(t)).ToArray()),
+                ["heading"] = h.Heading,
+                ["tokens"] = h.Tokens,
+                ["snippet"] = h.Snippet,
+            });
+        }
+
+        return new JsonObject { ["hits"] = array };
+    }
+
+    private JsonNode List()
+    {
+        var array = new JsonArray();
+        foreach (var e in KnowledgeScanner.Scan(projectRoot, kbPath).Entries)
+        {
+            array.Add(new JsonObject
+            {
+                ["path"] = e.Path,
+                ["title"] = e.Title,
+                ["kind"] = e.Kind,
+                ["tags"] = new JsonArray(e.Tags.Select(t => (JsonNode?)JsonValue.Create(t)).ToArray()),
+            });
+        }
+
+        return new JsonObject { ["entries"] = array };
+    }
+
+    private JsonNode Read(JsonNode? input)
+    {
+        var path = Str(input, "path");
+        if (string.IsNullOrWhiteSpace(path)) return Error("kb_read needs a path.");
+        var root = Path.GetFullPath(projectRoot);
+        var relative = KnowledgeScanner.Normalize(path);
+        var kbRel = KnowledgeScanner.Normalize(string.IsNullOrWhiteSpace(kbPath) ? KnowledgeScanner.DefaultKbPath : kbPath);
+        var resolved = KnowledgeScanner.Resolve(root, relative);
+        if (resolved is null || !new[] { kbRel, KnowledgeScanner.AdrPath }.Any(folder =>
+                KnowledgeScanner.Resolve(root, folder) is { } f
+                && resolved.StartsWith(f.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+            return Error($"Path '{path}' escapes the knowledge base root.");
+        var full = resolved;
+
+        var tree = KnowledgeScanner.Scan(root, kbPath);
+        var entry = tree.Find(Path.GetRelativePath(root, full).Replace('\\', '/'));
+        if (entry is null || !File.Exists(full))
+            return Error($"No knowledge base file at '{path}'. Use kb_list or kb_search to find paths.");
+
+        string text;
+        try { text = File.ReadAllText(full); }
+        catch (IOException ex) { return Error($"Cannot read '{path}': {ex.Message}"); }
+
+        var heading = Str(input, "heading");
+        if (!string.IsNullOrWhiteSpace(heading))
+        {
+            var section = Section(text, heading);
+            if (section is null) return Error($"No heading '{heading}' in '{entry.Path}'.");
+            text = section;
+        }
+
+        var truncated = text.Length > maxReadChars;
+        if (truncated) text = text[..maxReadChars];
+        return new JsonObject { ["path"] = entry.Path, ["content"] = text, ["truncated"] = truncated };
+    }
+
+    /// <summary>The section under a heading (case-insensitive), up to the next heading of the same or a higher level.</summary>
+    internal static string? Section(string text, string heading)
+    {
+        var lines = text.Replace("\r\n", "\n").Split('\n');
+        var wanted = heading.Trim().TrimStart('#').Trim();
+        var result = new StringBuilder();
+        var level = 0;
+        var fenced = false;
+        foreach (var line in lines)
+        {
+            if (line.TrimStart().StartsWith("```", StringComparison.Ordinal) || line.TrimStart().StartsWith("~~~", StringComparison.Ordinal))
+                fenced = !fenced;
+            var n = 0;
+            while (!fenced && n < line.Length && line[n] == '#') n++;
+            var isHeading = !fenced && n is >= 1 and <= 6 && n < line.Length && line[n] == ' ';
+            if (level == 0)
+            {
+                if (isHeading && string.Equals(line[n..].Trim().TrimEnd('#').Trim(), wanted, StringComparison.OrdinalIgnoreCase))
+                {
+                    level = n;
+                    result.AppendLine(line);
+                }
+
+                continue;
+            }
+
+            if (isHeading && n <= level) break;
+            result.AppendLine(line);
+        }
+
+        return level == 0 ? null : result.ToString().TrimEnd();
+    }
+
+    private JsonNode Propose(JsonNode? input)
+    {
+        if (!Enum.TryParse<KbProposalKind>(Str(input, "kind"), ignoreCase: true, out var kind) || !Enum.IsDefined(kind))
+            return Error("kind must be NewEntry, ChangeEntry or MarkStale.");
+        KbProposal proposal;
+        try
+        {
+            proposal = new KbProposal(kind, Str(input, "targetPath") ?? "", Str(input, "content") ?? "", [sourceTaskId], Str(input, "reason") ?? "");
+        }
+        catch (ArgumentException ex)
+        {
+            return Error(ex.Message);
+        }
+
+        var stored = proposals.Add(proposal);
+        if (stored is null) return Error("This proposal was already proposed or rejected.");
+        return new JsonObject { ["id"] = stored.Id, ["status"] = "pending" };
+    }
+
+    private static string? Str(JsonNode? input, string name) =>
+        input?[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+}

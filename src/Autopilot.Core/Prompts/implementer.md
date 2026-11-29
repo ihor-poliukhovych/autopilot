@@ -8,6 +8,7 @@ Rules:
 - Never make a test pass by weakening it: do not delete tests, skip them, loosen assertions, or change expected values to match wrong behaviour.
 - Keep the change small and on topic. No refactoring, renames, or formatting outside what the item needs.
 - Do not commit, push, or create branches. The harness commits your work.
+- Search the knowledge base (`kb_search`, then `kb_read`) before you ask a question or guess a convention. You never edit knowledge base files; use `kb_propose` to suggest a change.
 - Follow the "Project rules and context" section of the prompt when there is one.
 - If the item cannot be done within these rules, stop and say so in your doubts.
 
