@@ -1,4 +1,4 @@
-/* Autopilot UI. One file: fonts and tokens first, then base, shell, components, pages. The GoOps look (D-049):
+/* Autopilot UI. One file: fonts and tokens first, then base, shell, components, pages. The GoOps look (D-050):
    docs/knowledge/ui/goops-base.md lists every shared class and token; docs/ui-tokens.md the contrast checks. */
 
 /* Overpass draws the middle dot (U+00B7) with zero width, so "Implement · Gate" collapses. This face gives that one
@@ -133,7 +133,7 @@ main:focus, main:focus-visible { outline: none; } /* the router focuses main for
 .page-head p { margin: 0; color: var(--muted); }
 
 
-/* buttons (D-049): 32px (sm 26px), radius 6, 600 13px. The default is the secondary button; .primary fills blue,
+/* buttons (D-050): 32px (sm 26px), radius 6, 600 13px. The default is the secondary button; .primary fills blue,
    .outline is the pill for a row's next action, .link and .lnk are link-like actions. Focus: 2px blue outline;
    disabled: raised background and faint text. .danger is a secondary button with red text for removing things. */
 button, .btn { font: 600 13px/1 var(--sans); padding: 0 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--raised); color: var(--text); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--h-control); white-space: nowrap; }
@@ -558,7 +558,7 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .app-right > .is-sticky { position: sticky; top: var(--s4); }
 /* A detail column that grows or shrinks never moves the page: the list stays where the person left it (D-045). */
 .app-right { overflow-anchor: none; }
-/* The live indicator (D-047, styled by D-049): one component for every page that reads itself again (js/dom.js
+/* The live indicator (D-047, styled by D-050): one component for every page that reads itself again (js/dom.js
    liveIndicator). A 30px pill: the dot beats once per read, the tick bar fills toward the next read, the 24px round
    icon spins while it loads. A failed read turns the dot red and says "Not updated since hh:mm:ss". */
 .live { position: relative; display: inline-flex; align-items: center; gap: 10px; height: 30px; padding: 0 4px 0 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); overflow: hidden; white-space: nowrap; font-size: 12.5px; color: var(--muted); }

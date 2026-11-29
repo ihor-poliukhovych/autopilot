@@ -225,7 +225,7 @@ public sealed class NavigationLayoutTests
     [Fact]
     public void Phone_block_puts_the_header_controls_on_their_own_row_and_wraps_the_tabs()
     {
-        // D-049: at phone width the brand sits on the first row and the controls (project, Autopilot mode, theme,
+        // D-050: at phone width the brand sits on the first row and the controls (project, Autopilot mode, theme,
         // Feedback) on a full-width second row, with the 16px side padding; nothing scrolls sideways.
         var css = Wwwroot("app.css");
         var blocks = Regex.Matches(css, @"@media \(max-width: 640px\) \{(.*?)\n\}", RegexOptions.Singleline)

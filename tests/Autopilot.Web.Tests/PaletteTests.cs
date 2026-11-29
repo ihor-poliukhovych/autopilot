@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace Autopilot.Web.Tests;
 
-/// <summary>The colour tokens of the GoOps look (D-049): GoOps Autopilot's values, light --faint #6f6d6b, AA contrast.</summary>
+/// <summary>The colour tokens of the GoOps look (D-050): GoOps Autopilot's values, light --faint #6f6d6b, AA contrast.</summary>
 public sealed class PaletteTests
 {
     private static string Css() => File.ReadAllText(FindApp());

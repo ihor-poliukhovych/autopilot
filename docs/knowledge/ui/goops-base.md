@@ -9,7 +9,7 @@ roles: [implementer, reviewer]
 ---
 # The GoOps look: the shared base
 
-Part 1 of the GoOps-look redesign (#570, D-049). Every page builds on this base; the page layouts are parts 2-5
+Part 1 of the GoOps-look redesign (#570, D-050). Every page builds on this base; the page layouts are parts 2-5
 (#571 Pipeline and its detail panel, #572 Tasks, #573 Inbox, #574 Pool). The design is the Claude Design canvas
 "Autopilot UI" (boards Pipeline, Detail, Tasks, Inbox, Pool and Components, each dark and light); the look copies
 GoOps Autopilot (http://localhost:5191). Use these classes and helpers; do not add a second copy on a page.

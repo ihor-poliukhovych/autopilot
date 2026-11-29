@@ -1,4 +1,4 @@
-// Shared components of the GoOps look (D-049): filter chips, the sortable table header and status dots.
+// Shared components of the GoOps look (D-050): filter chips, the sortable table header and status dots.
 // The classes are styled in app.css; docs/knowledge/ui/goops-base.md lists them. Pages build with these, not their own copies.
 import { h } from './dom.js';
 

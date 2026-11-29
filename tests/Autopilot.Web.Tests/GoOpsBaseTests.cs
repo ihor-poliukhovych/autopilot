@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace Autopilot.Web.Tests;
 
 /// <summary>
-/// The GoOps look, part 1 (#570, D-049): the shared base every page builds on. GoOps colour tokens, the Sep middle-dot
+/// The GoOps look, part 1 (#570, D-050): the shared base every page builds on. GoOps colour tokens, the Sep middle-dot
 /// face first in every proportional font stack, the four button kinds, filter chips with checkbox dropdowns, a sortable
 /// table header, status dots with pulse and flash, the site header and one centred 1440 px column.
 /// </summary>

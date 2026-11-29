@@ -4,7 +4,7 @@ Source of truth: the token blocks at the top of `src/Autopilot.Web/wwwroot/app.c
 (`:root` for light, `@media (prefers-color-scheme: dark)` and `:root[data-theme="dark"]` for dark).
 `tests/Autopilot.Web.Tests/PaletteTests.cs` checks the values, the contrast and that every `var(--x)` resolves.
 
-The look is the GoOps Autopilot look (D-049): its colour tokens, Overpass and Overpass Mono, tight spacing.
+The look is the GoOps Autopilot look (D-050): its colour tokens, Overpass and Overpass Mono, tight spacing.
 The shared classes built on these tokens are listed in `docs/knowledge/ui/goops-base.md`.
 
 ## Colour

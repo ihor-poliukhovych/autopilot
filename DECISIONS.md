@@ -798,7 +798,7 @@ line; below that it stays 380 px. This replaces the earlier "Tasks uses the full
 
 Consequences: on a wide screen the Tasks page has side margins like the other pages.
 
-## D-049 The GoOps look: GoOps tokens, Overpass and one shared base for every page (accepted, 2026-11-29)
+## D-050 The GoOps look: GoOps tokens, Overpass and one shared base for every page (accepted, 2026-11-29)
 
 The owner found the Autopilot UI much worse than GoOps Autopilot: warm paper colours, mixed button styles, filters on
 two lines, pages wider than the header. A Claude Design mockup was made and checked (#570 to #574).
