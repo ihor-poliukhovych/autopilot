@@ -55,7 +55,57 @@ public static class KbCommand
             return ExitCodes.Ok;
         });
 
-        return new Command("kb", "Search the project knowledge base.") { index, search };
+        return new Command("kb", "Search the project knowledge base.") { index, search, ProposalsCommand(projectOption, context) };
+    }
+
+    private static Command ProposalsCommand(ProjectOptions projectOption, CliContext context)
+    {
+        KbProposalStore Store(ProjectTarget target)
+        {
+            var (project, workspace) = target.RequireRegistered();
+            return new KbProposalStore(workspace, project.Key);
+        }
+
+        var list = new Command("list", "List the pending knowledge base proposals.");
+        list.SetAction(async (parse, ct) =>
+        {
+            var pending = Store(projectOption.Resolve(parse)).List(KbProposalStatus.Pending);
+            if (pending.Count == 0)
+            {
+                await context.Out.WriteLineAsync("No pending knowledge base proposals.").ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+
+            foreach (var p in pending)
+            {
+                await context.Out.WriteLineAsync($"{p.Id}  {p.Kind}  {p.TargetPath}  {p.Status.ToString().ToLowerInvariant()}").ConfigureAwait(false);
+            }
+
+            return ExitCodes.Ok;
+        });
+
+        var acceptId = new Argument<long>("id") { Description = "Proposal id." };
+        var accept = new Command("accept", "Apply a pending proposal to the knowledge base files as an uncommitted change. Does not commit.") { acceptId };
+        accept.SetAction(async (parse, ct) =>
+        {
+            var target = projectOption.Resolve(parse);
+            var id = parse.GetValue(acceptId);
+            var done = KbProposalApplier.Accept(Store(target), target.RepoRoot, id, DateOnly.FromDateTime(DateTime.Now));
+            await context.Out.WriteLineAsync($"Accepted proposal {id}: {done.TargetPath} changed (not committed).").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+
+        var rejectId = new Argument<long>("id") { Description = "Proposal id." };
+        var reject = new Command("reject", "Reject a pending proposal. No file changes; an equal proposal is not proposed again.") { rejectId };
+        reject.SetAction(async (parse, ct) =>
+        {
+            var id = parse.GetValue(rejectId);
+            KbProposalApplier.Reject(Store(projectOption.Resolve(parse)), id);
+            await context.Out.WriteLineAsync($"Rejected proposal {id}.").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+
+        return new Command("proposals", "List, accept or reject knowledge base proposals.") { list, accept, reject };
     }
 
     private static string DbPath(ProjectTarget target) =>
