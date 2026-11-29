@@ -7,11 +7,11 @@ const letter = index => String.fromCharCode(65 + index);
 // Drafts live in memory and in localStorage, per task, so a re-render or a reload never loses typed text.
 const drafts = new Map();
 const draftKey = (key, id) => `autopilot-draft:${key}:${id}`;
-function readDraft(key, id) {
+export function readDraft(key, id) {
   if (drafts.has(draftKey(key, id))) return drafts.get(draftKey(key, id));
   try { return localStorage.getItem(draftKey(key, id)) || ''; } catch { return ''; }
 }
-function writeDraft(key, id, text) {
+export function writeDraft(key, id, text) {
   drafts.set(draftKey(key, id), text);
   try { if (text) localStorage.setItem(draftKey(key, id), text); else localStorage.removeItem(draftKey(key, id)); } catch { /* the draft stays in memory only */ }
 }
@@ -30,7 +30,7 @@ export function answerText(index, option, note) {
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 /** Starts a triage and waits for its job. Only one triage runs at a time, so a busy answer waits and tries again. */
-async function triageAndWait(key, id, stopped, onState) {
+export async function triageAndWait(key, id, stopped, onState) {
   let job = null;
   for (let tries = 0; !job && tries < 150; tries++) {
     if (stopped()) return null;
