@@ -11,7 +11,7 @@ namespace Autopilot.Web.Tests;
 public sealed class PipelineDiffPanelTests
 {
     private const string FakeApi = """
-        export const get = () => {};
+        export const get = (...a) => globalThis.fakeGet(...a);
         export const put = () => {};
         export const post = async () => ({});
         """;
@@ -23,13 +23,15 @@ public sealed class PipelineDiffPanelTests
           addEventListener(t, f) { this.listeners[t] = f; }
           set className(v) { this.set = new Set(String(v).split(' ').filter(Boolean)); }
           get classList() { const s = this.set; return { toggle: (c, on) => (on ? s.add(c) : s.delete(c)), contains: c => s.has(c) }; }
-          append(...k) { this.kids.push(...k); }
+          append(...k) { k.forEach(x => { if (x && typeof x === 'object') x.parent = this; }); this.kids.push(...k); }
           replaceChildren() { this.kids = []; }
+          replaceWith(n) { const p = this.parent; if (p) p.kids[p.kids.indexOf(this)] = n; n.parent = p; }
           remove() {}
         }
         const text = e => (e.text !== undefined ? e.text : (e.kids || []).map(text).join(''));
         const find = (e, pred, out = []) => { if (e.attrs && pred(e)) out.push(e); (e.kids || []).forEach(k => find(k, pred, out)); return out; };
         globalThis.Node = FakeEl;
+        globalThis.requestAnimationFrame = () => 0;
         const toasts = new FakeEl('div');
         const root = new FakeEl('html'); root.dataset = {};
         globalThis.document = { createElement: t => new FakeEl(t), createTextNode: t => ({ text: t }), getElementById: () => toasts, documentElement: root };
@@ -89,10 +91,40 @@ public sealed class PipelineDiffPanelTests
         messageHandler({ source: {}, data: { type: 'autopilot-diff-height', height: 50 } });
         messageHandler({ source: frame.contentWindow, data: { type: 'other', height: 60 } });
 
-        const cardLinks = { rest: [m.tabFromRest(['7', 'diff']), m.tabFromRest(['7']), m.tabFromRest([]), m.tabFromRest(['running'])],
+        const cardLinks = { rest: [m.tabFromRest(['7', 'diff']), m.tabFromRest(['7']), m.tabFromRest([]), m.tabFromRest(['running']), m.tabFromRest(['7', 'other'])],
           hashes: [m.taskHash('my key', 7, 'diff'), m.taskHash('my key', 7, 'progress')] };
 
-        console.log(JSON.stringify({ noDiff, withDiffWaiting, withDiffIdle, explicitProgress, explicitDiff, diffWithoutPage, noRun,
+        // the whole page: render, then (non-forced) refreshes, with a fake server
+        const tick = () => new Promise(r => setTimeout(r, 0));
+        const serve = hasSystemDiff => {
+          globalThis.fakeGet = async url => (url.endsWith('/tasks')
+            ? { items: [{ id: 7, title: 't', lastRun: { id: 'r9' } }], cards: { 7: { detail: { meta: [], result: '-', note: '-' }, stages: [], dots: dots('done'), hasSystemDiff } } }
+            : { jobs: [], status: { busy: false } });
+        };
+        const mount = async (hasSystemDiff, rest) => {
+          serve(hasSystemDiff);
+          const view = new FakeEl('div');
+          await m.render({ view, key: 'my key', rest, go: () => {} });
+          return view;
+        };
+        const refreshOf = view => find(view, e => e.tag === 'button' && text(e) === 'Refresh')[0];
+        const frameOf = view => find(view, e => e.tag === 'iframe')[0];
+        const cardLink = view => find(view, e => e.attrs['data-action'] === 'card-diff').map(e => e.attrs.href);
+
+        const pageView = await mount(true, ['7', 'diff']);
+        const before = frameOf(pageView);
+        const cardsWith = cardLink(pageView);
+        refreshOf(pageView).listeners.click(); await tick();
+        refreshOf(pageView).listeners.click(); await tick();
+        const sameAfterRefresh = before !== undefined && frameOf(pageView) === before;
+        find(pageView, e => e.attrs['data-tab'] === 'progress')[0].listeners.click();
+        const noFrameOnProgress = frameOf(pageView) === undefined;
+        find(pageView, e => e.attrs['data-tab'] === 'diff')[0].listeners.click();
+        const newOnForce = frameOf(pageView) !== undefined && frameOf(pageView) !== before;
+        const cardsWithout = cardLink(await mount(false, []));
+        const pageResult = { sameAfterRefresh, noFrameOnProgress, newOnForce, cardsWith, cardsWithout };
+
+        console.log(JSON.stringify({ pageResult, noDiff, withDiffWaiting, withDiffIdle, explicitProgress, explicitDiff, diffWithoutPage, noRun,
           afterDiffClick, afterProgressClick, sent, heightAfterOwn, heightFinal: frame.style.height, cardLinks }));
         """;
 
@@ -220,13 +252,16 @@ public sealed class PipelineDiffPanelTests
     }
 
     [Fact]
-    public void The_list_card_link_and_the_refresh_guard_are_in_the_source()
+    public void A_refresh_keeps_the_same_frame_and_the_list_card_link_shows_only_with_a_page()
     {
+        if (RunNode() is not { } r) return;
+        var p = r.GetProperty("pageResult");
+        Assert.True(p.GetProperty("sameAfterRefresh").GetBoolean());
+        Assert.True(p.GetProperty("noFrameOnProgress").GetBoolean());
+        Assert.True(p.GetProperty("newOnForce").GetBoolean());
+        Assert.Equal(["#/p/my%20key/pipeline/7/diff"], Strings(p.GetProperty("cardsWith")));
+        Assert.Empty(p.GetProperty("cardsWithout").EnumerateArray());
         var js = File.ReadAllText(Wwwroot("js/pipeline.js"));
-        Assert.Contains("'data-action': 'card-diff'", js, StringComparison.Ordinal);
-        Assert.Contains("hasDiff(item, c) ? h('a', { class: 'pcard-diff", js, StringComparison.Ordinal);
-        // a refresh (not forced) returns before the detail is cleared when the same diff frame is showing
-        Assert.Contains("if (!force && tab === 'diff' && shown", js, StringComparison.Ordinal);
         Assert.DoesNotContain("allow-same-origin", js, StringComparison.Ordinal);
     }
 }
