@@ -558,8 +558,9 @@ public sealed partial class SetupService(WebUiOptions options)
         && names.Any(n => name.Equals(n, StringComparison.Ordinal) || (n == "azure devops" && name.StartsWith("azure devops", StringComparison.Ordinal)));
 
     /// <summary>Doctor's fixes name files and commands; the page speaks in terms of its own fields.</summary>
-    private static string? PlainFix(CheckLine line)
+    public static string? PlainFix(CheckLine line)
     {
+        ArgumentNullException.ThrowIfNull(line);
         if (line.Status is not (CheckLine.Fail or CheckLine.Warn) || line.Fix is null)
         {
             return line.Fix;
@@ -568,6 +569,9 @@ public sealed partial class SetupService(WebUiOptions options)
         return line.Name switch
         {
             "git repository" => "Choose the folder that has the .git folder inside (the top of the repository), and make sure it is committed.",
+            // A warning means the branch exists, but only as a remote-tracking branch; doctor's fix is the command that creates the local one.
+            "base branch" when line.Status == CheckLine.Warn =>
+                $"Nothing is wrong with the name: the branch exists only as a remote copy, and that copy is used. To work from a local branch, create it from the remote copy with '{line.Fix}'.",
             "base branch" => "Use the name of a branch that exists in that repository, for example main. If it only exists on the server, run 'git fetch' first.",
             "writable paths" => "Change the writable paths above so that each one points at a folder or file that exists in the repository.",
             "context" => "Commit the listed context files to the base branch, or remove them from the context list.",
