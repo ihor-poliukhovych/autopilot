@@ -96,6 +96,11 @@ export function saveRunning(key, on, storage = store()) {
   try { if (storage) storage.setItem(runningKey(key), on ? '1' : '0'); } catch { /* storage unavailable: the filter just is not remembered */ }
 }
 
+/** Initial filter state: the URL hint 'running' turns it on, otherwise the saved choice (default off). */
+export function initialRunning(rest, key, storage = store()) {
+  return (Array.isArray(rest) && rest[0] === 'running') || readRunning(key, storage);
+}
+
 /** The 'Running now' toggle; its state shows in aria-pressed and the on class. */
 export function runningToggle(key, filters, repaint) {
   const btn = h('button', { type: 'button', class: 'pf-running', 'data-filter': 'running' }, 'Running now');
@@ -192,7 +197,7 @@ export async function render({ view, key, rest, go }) {
   view.append(holder);
   let timer = null;
   // #/p/<key>/pipeline/running turns the filter on; with no hint the saved choice (default off) applies.
-  const filters = { state: '', assignee: '', release: '', label: '', running: rest[0] === 'running' || readRunning(key), active: new Set() };
+  const filters = { state: '', assignee: '', release: '', label: '', running: initialRunning(rest, key), active: new Set() };
   let selected = null;
   const tabState = { tab: 'progress' };
 

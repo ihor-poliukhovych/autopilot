@@ -116,6 +116,6 @@ public sealed class RunsRedirectTests
         Assert.Equal([2], r.GetProperty("running").EnumerateArray().Select(x => x.GetInt32()));
         Assert.Equal([1, 2, 3], r.GetProperty("all").EnumerateArray().Select(x => x.GetInt32()));
         Assert.Equal([1, 2, 3], r.GetProperty("noHint").EnumerateArray().Select(x => x.GetInt32()));
-        Assert.Contains("running: rest[0] === 'running'", File.ReadAllText(Wwwroot("js/pipeline.js")));
+        Assert.Contains("running: initialRunning(rest, key)", File.ReadAllText(Wwwroot("js/pipeline.js")));
     }
 }

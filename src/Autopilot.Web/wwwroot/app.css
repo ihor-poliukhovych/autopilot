@@ -441,6 +441,11 @@ main:has(.tasks-layout) { max-width: none; padding-left: var(--s3); padding-righ
 .pipeline-filters { gap: 6px; margin-bottom: 8px; }
 .pipeline-filters .pf { height: 28px; box-sizing: border-box; padding: 0 10px; }
 .pipeline-filters .pf select { min-height: 0; height: 100%; }
+.pipeline-filters .pf-running { display: inline-flex; align-items: center; gap: .3rem; height: 28px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.pipeline-filters .pf-running::before { content: ''; width: .5rem; height: .5rem; border-radius: 50%; border: 1px solid currentColor; box-sizing: border-box; }
+.pipeline-filters .pf-running.on, .pipeline-filters .pf-running[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+.pipeline-filters .pf-running.on::before, .pipeline-filters .pf-running[aria-pressed="true"]::before { background: currentColor; }
+.pipeline-filters .pf-running:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (min-width: 761px) { .pipeline-page .app-layout { --left-col: 340px; grid-template-columns: 340px minmax(0, 1fr); } }
 .pipeline-page .plist { display: block; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
 .pipeline-page .plist > .pcard + .pcard { border-top: 1px solid var(--border); }

@@ -23,7 +23,7 @@ public sealed class PipelineRunningFilterTests
         }
         globalThis.Node = FakeEl;
         globalThis.document = { createElement: t => new FakeEl(t), createTextNode: t => ({ text: t }) };
-        const { readRunning, saveRunning, runningToggle, matches } = await import('./pipeline.js');
+        const { readRunning, saveRunning, runningToggle, matches, initialRunning } = await import('./pipeline.js');
         const mem = () => { const m = new Map(); return { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, v), m }; };
         const throwing = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
 
@@ -52,12 +52,25 @@ public sealed class PipelineRunningFilterTests
         const afterOff2 = { pressed: btn.attrs['aria-pressed'], filter: filters.running, saved: readRunning('a', s) };
         const hinted = runningToggle('a', { running: true }, () => {}).attrs['aria-pressed'];
 
+        const h1 = mem(); h1.setItem('autopilot.pipeline.running.a', '1');
+        const h0 = mem(); h0.setItem('autopilot.pipeline.running.a', 'garbage');
+        const init = {
+          hintOn: initialRunning(['running'], 'a', mem()),
+          hintOverridesSavedOff: initialRunning(['running'], 'a', h0),
+          savedOn: initialRunning([], 'a', h1),
+          savedOnUndefinedRest: initialRunning(undefined, 'a', h1),
+          noHintNothingSaved: initialRunning([], 'a', mem()),
+          invalid: initialRunning([], 'a', h0),
+          otherHintInvalid: initialRunning(['other'], 'a', h0),
+          unavailable: initialRunning([], 'a', throwing),
+        };
+
         const items = [{ id: 1 }, { id: 2 }, { id: 3 }];
         const active = new Set(['2']);
         const c = { labels: [] };
         const ids = f => items.filter(i => matches(i, c, f)).map(i => i.id);
         console.log(JSON.stringify({ defaultOff, restoredA, otherProject, afterOff, invalid, storageOk, unavailable, noStorage,
-          before, afterOn, afterOff2, hinted, on: ids({ running: true, active }), off: ids({ running: false, active }) }));
+          before, afterOn, afterOff2, hinted, init, on: ids({ running: true, active }), off: ids({ running: false, active }) }));
         """;
 
     private static string Wwwroot(string relative)
@@ -153,8 +166,22 @@ public sealed class PipelineRunningFilterTests
     [Fact]
     public void Url_hint_turns_the_filter_on_and_the_toggle_is_in_the_filter_bar()
     {
+        if (RunNode() is { } r)
+        {
+            var init = r.GetProperty("init");
+            Assert.True(init.GetProperty("hintOn").GetBoolean());
+            Assert.True(init.GetProperty("hintOverridesSavedOff").GetBoolean());
+            Assert.True(init.GetProperty("savedOn").GetBoolean());
+            Assert.True(init.GetProperty("savedOnUndefinedRest").GetBoolean());
+            Assert.False(init.GetProperty("noHintNothingSaved").GetBoolean());
+            Assert.False(init.GetProperty("invalid").GetBoolean());
+            Assert.False(init.GetProperty("otherHintInvalid").GetBoolean());
+            Assert.False(init.GetProperty("unavailable").GetBoolean());
+        }
+
         var js = File.ReadAllText(Wwwroot("js/pipeline.js"));
-        Assert.Contains("running: rest[0] === 'running' || readRunning(key)", js);
+        Assert.Contains("running: initialRunning(rest, key)", js);
+        Assert.Contains(".pf-running[aria-pressed=\"true\"]", File.ReadAllText(Wwwroot("app.css")));
         Assert.Contains("runningToggle(key, filters, repaint)", js);
         Assert.Contains("filtersBar(key, tasks, filters, paintList)", js);
         Assert.Contains("pipelineHref(r.key, d.status.busy)", File.ReadAllText(Wwwroot("js/app.js")));
