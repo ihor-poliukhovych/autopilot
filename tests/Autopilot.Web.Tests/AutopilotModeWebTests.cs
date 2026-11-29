@@ -143,7 +143,7 @@ public sealed class AutopilotModeWebTests
         Assert.Contains("headerSwitch()", app);
         Assert.Contains("refreshMode()", app);
         var pool = WwwrootFiles.Read("js/poolunattended.js");
-        Assert.Contains("poolBanner()", pool);
+        Assert.Contains("poolBanner()", WwwrootFiles.Read("js/pool.js"));
         Assert.DoesNotContain("autopilotSwitch", pool);
         Assert.DoesNotContain("settingsautopilot", WwwrootFiles.Read("js/settings.js"));
         var mode = WwwrootFiles.Read("js/settingsautopilot.js");
@@ -201,7 +201,7 @@ public sealed class AutopilotModeWebTests
           const win = {
             innerWidth: 800, innerHeight: 600, devicePixelRatio: 1,
             matchMedia: () => ({ matches: reduced }),
-            getComputedStyle: () => ({ getPropertyValue: n => (n === '--accent' ? '#2b6cb0' : '#24201b') }),
+            getComputedStyle: () => ({ getPropertyValue: n => (n === '--blue' ? '#2b6cb0' : '#24201b') }),
             requestAnimationFrame: fn => { frames.push(fn); return frames.length; },
             cancelAnimationFrame: () => {},
             addEventListener: (t, fn) => { (listeners[t] ||= []).push(fn); },

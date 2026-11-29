@@ -42,6 +42,23 @@ public interface IAzureDevOpsProbe
     Task<TrackerImportReport> ImportAsync(ModuleConfig module, string repositoryFolder, LocalTaskService tasks, int? limit, bool dryRun, CancellationToken ct);
 }
 
+/// <summary>The Claude Code account of this computer: the one every agent run uses. Never holds a token.</summary>
+public sealed record ClaudeAccountView(bool LoggedIn, string? Email, string? Subscription, string? Plan, string? Problem)
+{
+    public static readonly ClaudeAccountView NotAvailable = new(false, null, null, null, "This build cannot read the Claude Code sign-in.");
+}
+
+/// <summary>The answer to "sign in again": whether the sign-in window opened, the command to run by hand, and why not.</summary>
+public sealed record ClaudeLoginStart(bool Started, string Command, string? Problem);
+
+/// <summary>Reads the Claude Code sign-in and opens a new sign-in. The command line project supplies it.</summary>
+public interface IClaudeAccount
+{
+    Task<ClaudeAccountView> StatusAsync(CancellationToken ct);
+
+    ClaudeLoginStart StartLogin();
+}
+
 /// <summary>Builds the work item source of a project (the local tasks, the task files or a tracker).</summary>
 public interface IWorkItemSourceFactory
 {

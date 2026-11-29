@@ -5,7 +5,7 @@ let counter = 0;
 /**
  * A collapsible section: a 32px header button (caps label, summary, amber dot when changed, chevron)
  * and a body. The header is a real button, so Enter and Space work. Returns the element with
- * `toggle(open?)`, `setChanged(bool)`, `setSummary(text)` and `body`.
+ * `toggle(open?)`, `setChanged(bool)`, `setSummary(text)`, `setDisabled(bool)` and `body`.
  */
 export function section({ label, summary = '', open = false, changed = false, body = null } = {}) {
   const id = `te-section-${++counter}`;
@@ -27,7 +27,14 @@ export function section({ label, summary = '', open = false, changed = false, bo
   };
   el.setChanged = value => { dot.hidden = !value; };
   el.setSummary = text => { sum.textContent = text; };
-  head.addEventListener('click', () => el.toggle());
+  // A disabled section stays collapsed and its header does not open it.
+  el.setDisabled = value => {
+    head.disabled = !!value;
+    el.disabled = !!value;
+    el.className = 'te-section' + (value ? ' is-disabled' : '');
+    if (value) el.toggle(false);
+  };
+  head.addEventListener('click', () => { if (!el.disabled) el.toggle(); });
   el.toggle(open);
   el.setChanged(changed);
   return el;
