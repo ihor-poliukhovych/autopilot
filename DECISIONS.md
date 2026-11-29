@@ -343,6 +343,139 @@ Consequences: no items are created in a tracker, a person is not asked to split,
 checked by the build and tests. Splitting into items stays for work that is really independent and can
 run in parallel slots.
 
+## D-026 Front-end repositories are detected as front-end repositories (accepted, 2026-11-29)
+
+Four parts, one per task (328, 329, 327, 325), so a person adding a front-end monorepo gets settings that fit it.
+
+### Part 1: build commands follow the workspace tool, install once, and include lint and type check
+
+The add-project flow proposed `npm ci && npm run build` and `npm ci && npm test` for a front-end monorepo
+only because the two scripts existed, both with high confidence. In an nx workspace `nx build` without a
+project builds one project only, the install ran twice per check, lint and type check were missing, and a
+test command that ran no test passed like a green one.
+
+Decision: the package manager comes from the manifest's `packageManager` field, else from the lock file
+(pnpm, yarn, bun, npm). With nx, turbo or lerna, a missing root script, or one that hands a target to nx
+without a project name, becomes the tool's run over every project (`nx run-many -t build`, medium
+confidence, the "affected" variant as another choice); a `pre<target>` script still runs first. Lint, type
+check and format check scripts are appended to the build command, so the gate runs them after the build and
+the person can edit or remove them in one field. The install is part of the build command only; the test
+command runs in the same checkout after it. The doctor's test check is a warning when the output does not
+say that any test ran. .NET, Python and the other stacks are unchanged.
+
+Consequences: a lint or type check failure shows as a failed build. A separate gate step per check, with its
+own result, is a later change.
+
+### Part 2: writable and risk paths follow the workspace layout and the stack
+
+For a front-end monorepo the add-project flow proposed only `apps/**` as writable, while most shared code
+was in `libs/`, and did not say which top folders it skipped. Its risk paths had .NET patterns
+(`**/web.config`) and name patterns (`**/*Auth*.*`, `**/*Security*/**`) that also block UI components such
+as `AuthButton.tsx`, and missed the files front-end teams guard.
+
+Decision: every workspace folder (`workspaces` in `package.json`, `pnpm-workspace.yaml`, `lerna.json`)
+and the conventional `libs/` and `projects/` folders are writable; a warning lists the top folders that were
+left out. A repository without a .NET stack gets no .NET-only risk rules and the authentication and
+security convention as folders named exactly `auth` and `security`. Node risk rules cover `.npmrc`, yarn
+and pnpm settings, `nx.json`, `project.json`, `angular.json`, `turbo.json`, `lerna.json`, the root
+`tsconfig` files, ESLint and Prettier settings, lint-staged, `.husky/` and the Node version pins. Each
+proposed risk pattern says how many files it matches now. .NET repositories keep their rules.
+
+Consequences: an auth component outside an `auth` folder is no longer guarded by the convention in a
+front-end repository; the person adds a pattern when the team keeps such code elsewhere.
+
+### Part 3: detection, checks and runs use one base commit, origin when the local base is only behind
+
+The add-project flow detected from the working tree of whatever branch was checked out, while the checks
+ran on a local base branch hundreds of commits behind origin. The lock file and the rules documents were on
+origin only, so the build check failed with an npm usage text and nothing named the stale branch; the fix
+offered was a `git branch -f` command to run by hand. A base that existed only on the remote was used
+without a word, so the two cases behaved differently. Task 185 had chosen to warn and keep the local
+branch, to stay safe offline, for local-only branches and for unpushed local commits.
+
+Decision: the base commit is `origin/<base>` when the local branch is behind it and has no commit of its
+own (its commits are all in origin), else the local branch, else the remote-tracking branch. Nothing is
+fetched and the local branch is never changed. The analyzer lists and reads the files of that commit
+(`git ls-tree`, `git show`), says which ref it read, and reads the working tree only before the first
+commit with files. The doctor and the pipeline use the same commit and say when it came from origin. A
+local branch with its own commits is kept; the doctor then warns, and a failing build or test check names
+the stale base as the likely cause first and suggests pushing or merging. This supersedes the "local branch
+only, with a warning" choice of task 185 for the ancestor case; the other cases keep it.
+
+Consequences: a new commit on origin reaches the runs after a `git fetch` without updating the local
+branch. The pool's integration branch is resolved by its own code and is not affected.
+
+### Part 4: the base branch proposal lists the long-lived branches and follows the rules document
+
+The add-project flow proposed only the remote default branch, with high confidence, for a repository whose
+origin/HEAD is the release branch while the team branches from and opens pull requests into a development
+branch, as its rules document says. Nothing hinted that a second long-lived branch exists, so agent
+branches and drafts would target the wrong branch.
+
+Decision: the candidates are origin/HEAD, the long-lived names (`main`, `master`, `develop`,
+`development`, `dev`, `trunk`), the release branches and the checked-out branch, shown as the other
+choices. A rules document on the default branch (`CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, the pull
+request template, `README.md`) that names an existing branch to branch from or open pull requests into is
+the proposal, cited with high confidence. Otherwise a long-lived branch with at least 3 merges in the last
+90 days and more than twice as many as the default branch is proposed at medium confidence; else
+origin/HEAD. With more than one long-lived branch the confidence is at most medium, the evidence lists
+them with their merge counts, and the wizard asks the person to confirm.
+
+Consequences: a repository with both `main` and a quiet `develop` now asks once which one is the base.
+
+## D-027 Agent commands, test file patterns and tool checks follow the detected stack (accepted, 2026-11-29)
+
+A new project for a front-end repository got the .NET defaults in three places: the implementer could run
+only `dotnet build`, `dotnet test`, `git diff` and `git status`; the gate counted only `tests/**` and
+`*Tests.cs` files as tests, so "a source change must come with a test change" could never be met; and the
+first-run checks looked for `dotnet` but not for Node or the package manager.
+
+Decision: the analysis derives all three from the stack it detects (package.json, the `packageManager`
+field, lock files, tsconfig, tool config files, solution files). A Node project allows the package
+manager's install, run, test and exec commands, `node`, the lint and type check scripts and the tools it
+uses (tsc, eslint, vitest, jest, playwright, nx, turbo, ...), plus the read-only git commands. Its test
+files are the specs next to the code (`**/*.test.*`, `**/*.spec.*`), `__tests__`, snapshot, e2e and test
+folders; only patterns that match an existing file are kept, and when none does the analysis warns. Doctor
+checks the tools the stack needs, and compares node and the package manager with the version range from
+`engines`, `.nvmrc`, `.node-version`, the `packageManager` field or the pipeline files: a mismatch is a
+warning. It also warns when the implementer may run none of the stack's commands, and when no file matches
+the test patterns while a test change is required. The wizard and the settings page show both lists as
+editable fields, with the evidence. A folder with only .NET, or with no recognised stack, gets exactly the
+old defaults.
+
+Consequences: a front-end project can install, test, lint and type check from its first run, and its specs
+count as tests. The configured build and test command lines stay allowed on top of the list, as before.
+An install smoke test and a workspace tool version check are not part of this change.
+
+## D-028 GitHub CI builds every PR but runs the tests only by hand, for a few days (accepted, 2026-11-29)
+
+Context: the full suite takes over ten minutes per run on the GitHub runners, and it fails now and then on
+timing alone, so each PR into main waited a long time. Human asked to pause the tests there.
+
+Decision: the `windows-latest` and `ubuntu-latest` jobs still run on every PR and push to main, and they still
+build, so the required checks of main stay as they are. The test step runs only when the workflow is started
+by hand (Run workflow). Before a PR goes into main, the affected test projects run locally and must be green.
+
+Consequences: a PR into main is checked in about three minutes. A test that fails only on Linux or on a slow
+machine is not caught until someone runs the workflow by hand. Undo this by removing the `if:` on the Test
+step in `.github/workflows/build.yml`.
+
+## D-029 The gate runs failed tests once more, alone, before a failure counts (accepted, 2026-11-29)
+
+Context: with four tasks running, the machine is loaded and tests that depend on timing fail on a clean
+checkout of a good branch. The gate rejected the change, the task was retried from scratch and then parked:
+on 29 Nov tasks 455, 437, 454, 436 and 524 (six attempts) lost about an hour each this way, and the pool
+finished fewer than ten tasks that day.
+
+Decision: when the full test run of a checkout fails and its TRX files name at most 10 failed tests (and
+the summary counts no more failures than that), the gate runs only those tests once more, with a
+`--filter` on their full names. When all of them pass, the run counts as green and the gate log lists them
+as flaky. When any fails again, or a name cannot go into a filter safely, the failure stands. Builds,
+non-dotnet test commands and configured test reports are unchanged.
+
+Consequences: a change that breaks a test only now and then can pass the gate; the flaky names in the gate
+log are the trail. Fixing the flaky tests themselves stays task 524.
+
 ## D-030 Steps of a task's run are stored in a table its store creates, not in a numbered migration (accepted, 2026-11-29)
 
 The Pipeline page needs the run log by stage and the cost of each agent run (tasks 451, 366, 452), and nothing

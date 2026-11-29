@@ -72,6 +72,24 @@ public sealed class KnowledgeReadApiTests
     }
 
     [Fact]
+    public async Task Entry_lists_the_entries_it_links_to_and_the_ones_that_link_to_it()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        Write(ui, "docs/knowledge/a.md", "---\ntitle: Alpha\nkind: rule\n---\nSee [b](sub/b.md), [gone](missing.md) and [web](https://example.com/x.md).\n");
+        Write(ui, "docs/knowledge/sub/b.md", "---\ntitle: Beta\nkind: note\n---\nBack to [a](../a.md).\n");
+        Write(ui, "docs/knowledge/c.md", "---\ntitle: Gamma\nkind: note\n---\nAlso [a](a.md).\n");
+
+        var (_, a) = await ui.GetAsync($"{Base}/entry?path=docs/knowledge/a.md");
+        var (_, b) = await ui.GetAsync($"{Base}/entry?path=docs/knowledge/sub/b.md");
+
+        Assert.Equal(["docs/knowledge/sub/b.md"], a.GetProperty("linksTo").EnumerateArray().Select(l => l.GetProperty("path").GetString()));
+        Assert.Equal("Beta", a.GetProperty("linksTo")[0].GetProperty("title").GetString());
+        Assert.Equal(["docs/knowledge/c.md", "docs/knowledge/sub/b.md"], a.GetProperty("linkedFrom").EnumerateArray().Select(l => l.GetProperty("path").GetString()));
+        Assert.Equal(["docs/knowledge/a.md"], b.GetProperty("linksTo").EnumerateArray().Select(l => l.GetProperty("path").GetString()));
+    }
+
+    [Fact]
     public async Task An_unknown_path_is_404()
     {
         await using var ui = new UiFixture();

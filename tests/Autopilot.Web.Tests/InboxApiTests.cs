@@ -22,7 +22,7 @@ public sealed class InboxApiTests
     }
 
     [Fact]
-    public async Task An_answered_question_of_a_task_in_the_pool_leaves_the_inbox_and_one_outside_the_pool_stays()
+    public async Task An_answered_question_leaves_the_inbox_in_or_outside_the_pool()
     {
         await using var ui = new UiFixture();
         await ui.CreateProjectAsync();
@@ -43,7 +43,32 @@ public sealed class InboxApiTests
 
         var (_, items) = await ui.GetAsync(Inbox);
 
-        Assert.Equal(["2", "3"], items.EnumerateArray().Select(e => e.GetProperty("id").GetString()).Order());
+        Assert.Equal(["3"], items.EnumerateArray().Select(e => e.GetProperty("id").GetString()));
+    }
+
+    [Fact]
+    public async Task A_parked_task_whose_question_was_answered_leaves_the_inbox()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        tasks.Add("answered");      // 1
+        tasks.Add("not answered");  // 2
+        var triage = new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"));
+        foreach (var n in new[] { 1, 2 })
+        {
+            await triage.SaveAsync(LocalTaskWorkItemSource.ToItem(tasks.Get(n)!),
+                new TriageResult(TriageLabel.NeedsHuman, "Split it? (A) yes, (B) no.", [], RiskLevel.Low, ["yes", "no"], 0), CancellationToken.None);
+        }
+
+        var state = new PoolStateStore(ui.Workspace, "demo");
+        state.Park("1", "other", "Still not ready after the master's answer.", DateTimeOffset.UtcNow);
+        state.Park("2", "other", "Still not ready after the master's answer.", DateTimeOffset.UtcNow);
+        await ui.PostAsync("/api/projects/demo/tasks/1/answer", new { text = "Option B: no" });
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        Assert.Equal(["2"], items.EnumerateArray().Select(e => e.GetProperty("id").GetString()));
     }
 
     [Fact]

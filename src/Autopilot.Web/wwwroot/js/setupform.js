@@ -101,6 +101,7 @@ export const STEPS = [
       return h('div', { class: 'form-grid' },
         field('Writable paths', lines(draft, 'writablePaths'), 'One pattern per line, for example src/** and tests/**. The agent cannot write anywhere else.'),
         field('Risk paths', lines(draft, 'riskPaths', 7), 'Patterns for security, configuration and project files. The agent cannot write them either.'),
+        field('Test files', lines(draft, 'testPaths', 5), 'Patterns that mark a test file for the gate, for example **/*.test.ts or **/*Tests/**. With "a source change must come with a test change" on, a change must touch one of them.'),
         field('Context documents', lines(draft, 'context', 3), 'Optional. Files or folders with project rules the agent reads on every run, for example docs/agent-rules.md. The agent cannot change them.'));
     },
   },
@@ -175,7 +176,8 @@ export const STEPS = [
       const role = (label, path) => h('fieldset', {}, h('legend', {}, label),
         h('div', { class: 'form-grid' },
           field('Model', text(draft, `${path}.model`, { mono: true, placeholder: 'empty: Claude Code default' }), 'A model name or alias such as sonnet or opus.'),
-          field('Most tool calls', number(draft, `${path}.maxToolCalls`), 'After this many calls every further call is denied.')));
+          field('Most tool calls', number(draft, `${path}.maxToolCalls`), 'After this many calls every further call is denied.'),
+          path === 'triage' ? null : field('Allowed commands', lines(draft, `${path}.allowedCommands`, 6), 'One command per line. A shell command runs when it equals a line or starts with it followed by a space. The configured build and test commands are always allowed for the implementer.')));
       return h('div', { class: 'stack' },
         h('fieldset', {}, h('legend', {}, 'Agent identity'), h('div', { class: 'form-grid' },
           field('Name', text(draft, 'identity.name'), 'The author name of the agent\'s commits.'),
@@ -257,12 +259,14 @@ export function evidenceBox(analysis, group) {
   if (!analysis) return null;
   const rows = [];
   if (group === 'folder') {
-    rows.push(evidenceRow('Base branch', analysis.baseBranch), evidenceRow('Project key', analysis.key), evidenceRow('Display name', analysis.displayName));
+    rows.push(evidenceRow('Base branch', analysis.baseBranch), ...(analysis.readFrom ? [evidenceRow('Files read from', analysis.readFrom)] : []), evidenceRow('Project key', analysis.key), evidenceRow('Display name', analysis.displayName));
   } else if (group === 'commands') {
-    rows.push(evidenceRow('Build', analysis.build), evidenceRow('Test', analysis.test));
+    rows.push(evidenceRow('Build', analysis.build), ...(analysis.checks || []).map(d => evidenceRow('In the build', d)), evidenceRow('Test', analysis.test));
   } else if (group === 'paths') {
-    rows.push(...analysis.writablePaths.map(d => evidenceRow('Writable', d)), ...analysis.riskPaths.map(d => evidenceRow('Risk', d)), ...analysis.context.map(d => evidenceRow('Context', d)));
+    rows.push(...analysis.writablePaths.map(d => evidenceRow('Writable', d)), ...analysis.riskPaths.map(d => evidenceRow('Risk', d)), ...(analysis.testPaths || []).map(d => evidenceRow('Test files', d)), ...analysis.context.map(d => evidenceRow('Context', d)));
     if (!analysis.writablePaths.length) rows.unshift(evidenceRow('Writable', null));
+  } else if (group === 'agent') {
+    rows.push(...(analysis.agentCommands || []).map(d => evidenceRow('Implementer', d)));
   } else if (group === 'source') {
     rows.push(evidenceRow('Task source', analysis.taskSource));
     const ado = analysis.azureDevOps;

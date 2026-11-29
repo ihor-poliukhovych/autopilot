@@ -254,6 +254,7 @@ export function subChips(status) {
     lead = name;
     chip(name === 'Failed' ? 'the run stopped with an error' : 'the run was cancelled');
   }
+  if (status?.warning) chip(status.warning, 'need');
   return { lead, chips };
 }
 
@@ -368,6 +369,7 @@ const EVENT_TEXT = {
   TaskMerged: t => [`${t} merged into the integration branch`, 'ok'],
   TaskParked: t => [`${t} needs you`, 'need'],
   RunFinished: () => ['The run finished', 'ok'],
+  AppContainerWarning: () => ['Started inside an app container: builds may fail', 'bad'],
 };
 
 /** Text and dot tone of one timeline entry. `taskId` names the task when the event is about one. */

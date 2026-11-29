@@ -40,7 +40,7 @@ public sealed class DoctorAdoptionTests
     {
         using var repo = await RepoAsync();
         repo.Write("marker.txt", "only in the working tree\n");
-        Save(repo, new AutopilotConfig { Commands = new CommandsConfig { Build = Shell.PrintFile("marker.txt"), Test = "echo tested" } });
+        Save(repo, new AutopilotConfig { Commands = new CommandsConfig { Build = Shell.PrintFile("marker.txt"), Test = "echo Passed!  - Failed: 0, Passed: 1, Skipped: 0, Total: 1" } });
 
         var clean = await RunAsync(repo);
         var inPlace = await RunAsync(repo, inPlace: true);
@@ -51,6 +51,20 @@ public sealed class DoctorAdoptionTests
         Assert.Contains("in the project folder", Check(inPlace, "build command").Detail, StringComparison.Ordinal);
         Assert.Equal(CheckStatus.Ok, Check(inPlace, "test command").Status);
         Assert.Empty(Directory.GetDirectories(repo.WorktreeRoot));
+    }
+
+    [Fact]
+    public async Task A_test_command_that_reports_no_tests_is_a_warning()
+    {
+        using var repo = await RepoAsync();
+        Save(repo, new AutopilotConfig { Commands = new CommandsConfig { Build = "echo built", Test = "echo nothing to run" } });
+
+        var results = await RunAsync(repo, inPlace: true);
+
+        var test = Check(results, "test command");
+        Assert.Equal(CheckStatus.Warn, test.Status);
+        Assert.Contains("how many tests ran", test.Detail, StringComparison.Ordinal);
+        Assert.Contains("finds the tests", test.Fix, StringComparison.Ordinal);
     }
 
     [Fact]

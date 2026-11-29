@@ -23,7 +23,8 @@ public static class ProjectProposal
         ConventionProposal? conventions = null;
         if (analysis.IsGitRepository)
         {
-            conventions = ConventionDetector.Detect(await ConventionGitReader.ReadAsync(analysis.Folder, null, ct).ConfigureAwait(false));
+            var revision = analysis.ReadFrom is { Value: not "working tree" } from ? from.Value : null;
+            conventions = ConventionDetector.Detect(await ConventionGitReader.ReadAsync(analysis.Folder, null, ct, revision).ConfigureAwait(false));
         }
 
         return new ProjectDetection(analysis, conventions);

@@ -128,14 +128,17 @@ public static class KbIndex
         return new KbIndexResult(indexed, skipped, removed);
     }
 
-    /// <summary>Ranked chunks (best match first). A chunk that matches more query words ranks higher.</summary>
-    public static IReadOnlyList<KbSearchHit> Search(string dbPath, string query, string? kind = null, string? tag = null, int limit = 10)
+    /// <summary>
+    /// Ranked chunks (best match first). A chunk that matches more query words ranks higher.
+    /// The snippet wraps each matched word in <paramref name="open"/> and <paramref name="close"/>.
+    /// </summary>
+    public static IReadOnlyList<KbSearchHit> Search(string dbPath, string query, string? kind = null, string? tag = null, int limit = 10, string open = "[", string close = "]")
     {
         var match = MatchExpression(query);
         if (match is null || limit < 1) return [];
 
         using var db = Open(dbPath);
-        var sql = "SELECT path, kind, tags, heading, tokens, snippet(chunks, 0, '[', ']', '...', 16) FROM chunks WHERE chunks MATCH $q";
+        var sql = "SELECT path, kind, tags, heading, tokens, snippet(chunks, 0, $open, $close, '...', 16) FROM chunks WHERE chunks MATCH $q";
         if (kind is not null) sql += " AND kind = $k";
         if (tag is not null) sql += " AND tags LIKE $g ESCAPE '\\'";
         sql += " ORDER BY bm25(chunks) LIMIT $l";
@@ -144,6 +147,8 @@ public static class KbIndex
         cmd.CommandText = sql;
         cmd.Parameters.AddWithValue("$q", match);
         cmd.Parameters.AddWithValue("$l", limit);
+        cmd.Parameters.AddWithValue("$open", open);
+        cmd.Parameters.AddWithValue("$close", close);
         if (kind is not null) cmd.Parameters.AddWithValue("$k", kind);
         if (tag is not null)
         {

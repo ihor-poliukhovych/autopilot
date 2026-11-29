@@ -141,6 +141,44 @@ public sealed class GitClient
     }
 
     /// <summary>
+    /// The base branch that work starts from, as fresh as the refs already fetched allow (nothing is fetched):
+    /// <c>origin/&lt;branch&gt;</c> when the local branch is behind it and has no commit of its own, else what
+    /// <see cref="ResolveBranchAsync"/> finds. A local branch with commits of its own is kept, and the result says it is behind.
+    /// </summary>
+    public async Task<BaseResolution?> ResolveBaseAsync(string branch, CancellationToken ct = default)
+    {
+        var resolved = await ResolveBranchAsync(branch, ct).ConfigureAwait(false);
+        if (resolved is null || resolved.RemoteOnly || !resolved.Ref.StartsWith(HeadsPrefix, StringComparison.Ordinal))
+        {
+            return resolved is null ? null : new BaseResolution(resolved, 0, 0);
+        }
+
+        var originRef = $"{RemotesPrefix}origin/{resolved.Name}";
+        var origin = await TryGetCommitAsync(originRef, ct).ConfigureAwait(false);
+        if (origin is null || origin == resolved.Commit)
+        {
+            return new BaseResolution(resolved, 0, 0);
+        }
+
+        var behind = await CountAsync($"{resolved.Commit}..{origin}", ct).ConfigureAwait(false);
+        if (behind == 0)
+        {
+            return new BaseResolution(resolved, 0, 0);
+        }
+
+        var ahead = await CountAsync($"{origin}..{resolved.Commit}", ct).ConfigureAwait(false);
+        return ahead == 0
+            ? new BaseResolution(new ResolvedBranch(resolved.Name, originRef, origin), behind, 0, resolved.Commit)
+            : new BaseResolution(resolved, behind, ahead);
+    }
+
+    private async Task<int> CountAsync(string range, CancellationToken ct)
+    {
+        var result = await RunGitAsync(RepositoryPath, ["rev-list", "--count", range], ct).ConfigureAwait(false);
+        return result.Succeeded && int.TryParse(result.StandardOutput.Trim(), out var count) ? count : 0;
+    }
+
+    /// <summary>
     /// How many commits <c>origin/&lt;branch&gt;</c> has that the local branch lacks, from the refs already
     /// fetched (nothing is fetched). Null when there is no local branch or no origin ref; 0 when not behind. Never throws.
     /// </summary>
@@ -583,6 +621,28 @@ public sealed record ResolvedBranch(string Name, string Ref, string Commit)
     public string? RemoteNote => RemoteOnly
         ? $"branch \"{Name}\" exists only as {ShortRef}; using {ShortRef} ({Commit[..Math.Min(12, Commit.Length)]}). To track it locally: git branch {Name} {ShortRef}"
         : null;
+}
+
+/// <summary>
+/// The base commit work starts from (<see cref="GitClient.ResolveBaseAsync"/>). <see cref="Behind"/> is how many commits
+/// origin has that the local branch lacks; <see cref="LocalCommit"/> is set when origin was used instead of the stale local branch.
+/// </summary>
+public sealed record BaseResolution(ResolvedBranch Branch, int Behind, int Ahead, string? LocalCommit = null)
+{
+    /// <summary>True when the local branch was behind and had no commit of its own, so origin/&lt;branch&gt; is used.</summary>
+    public bool UsesOrigin => LocalCommit is not null;
+
+    /// <summary>True when the local branch is used although origin has newer commits, because it has commits of its own.</summary>
+    public bool StaleLocal => Behind > 0 && LocalCommit is null;
+
+    /// <summary>What a person should know about the choice, or null when the local branch is up to date.</summary>
+    public string? Note => UsesOrigin
+        ? $"the local {Branch.Name} is {Behind} commits behind origin/{Branch.Name} and has no commit of its own, so origin/{Branch.Name} ({Short(Branch.Commit)}) is used"
+        : StaleLocal
+            ? $"the local {Branch.Name} ({Short(Branch.Commit)}) is {Behind} commits behind origin/{Branch.Name} and has {Ahead} commit(s) of its own, so the local branch is used"
+            : null;
+
+    private static string Short(string commit) => commit[..Math.Min(12, commit.Length)];
 }
 
 /// <summary>A git command failed. The message includes git's own error text.</summary>

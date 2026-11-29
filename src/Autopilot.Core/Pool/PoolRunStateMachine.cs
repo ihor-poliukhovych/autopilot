@@ -98,6 +98,9 @@ public enum PoolRunEvent
     TaskMerged,
     TaskParked,
     RunFinished,
+
+    /// <summary>The run started inside an app container (a redirected %LOCALAPPDATA%): builds may fail.</summary>
+    AppContainerWarning,
 }
 
 /// <summary>The result of a transition: allowed with the new state, or refused with a reason.</summary>

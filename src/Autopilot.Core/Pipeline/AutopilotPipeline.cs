@@ -522,7 +522,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     private async Task<string> CatchUpAsync(WorkItem item, TriageResult triage, string branch, string baseCommit, string worktree, ProjectContext context, CancellationToken ct)
     {
         var id = item.Id;
-        var current = (await _git.ResolveBranchAsync(_config.BaseBranch, ct).ConfigureAwait(false))?.Commit;
+        var current = (await _git.ResolveBaseAsync(_config.BaseBranch, ct).ConfigureAwait(false))?.Branch.Commit;
         if (current is null || current == baseCommit)
         {
             return baseCommit;
@@ -663,11 +663,15 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     private ProjectContext? _context;
 
-    /// <summary>The base commit: the local branch, else a remote-tracking branch (with a note in the log).</summary>
+    /// <summary>
+    /// The base commit: the local branch, or origin/&lt;base&gt; when the local branch is behind it and has no commit of
+    /// its own, else a remote-tracking branch (each with a note in the log).
+    /// </summary>
     private async Task<string?> ResolveBaseAsync(CancellationToken ct)
     {
-        var resolved = await _git.ResolveBranchAsync(_config.BaseBranch, ct).ConfigureAwait(false);
-        if (resolved?.RemoteNote is { } note && !_baseNoteWritten)
+        var resolution = await _git.ResolveBaseAsync(_config.BaseBranch, ct).ConfigureAwait(false);
+        var resolved = resolution?.Branch;
+        if (resolved?.RemoteNote is { } note && !resolution!.UsesOrigin && !_baseNoteWritten)
         {
             _baseNoteWritten = true;
             Write("Note: base " + note);
@@ -676,9 +680,13 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         if (resolved is not null)
         {
             Write($"Base: {_config.BaseBranch} ({resolved.Commit[..Math.Min(12, resolved.Commit.Length)]})");
-            if (await _git.GetCommitsBehindOriginAsync(_config.BaseBranch, ct).ConfigureAwait(false) is > 0 and var behind)
+            if (resolution!.UsesOrigin)
             {
-                Write($"Warning: {_config.BaseBranch} is {behind} commits behind origin/{_config.BaseBranch}; this run uses the local {_config.BaseBranch}. Run 'git fetch' and update it to build on the newer code.");
+                Write("Note: " + resolution.Note + ".");
+            }
+            else if (resolution.StaleLocal)
+            {
+                Write($"Warning: {resolution.Note}. Push or merge the local commits so the branch contains origin/{_config.BaseBranch}, to build on the newer code.");
             }
         }
 

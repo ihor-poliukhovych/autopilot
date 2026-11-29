@@ -92,6 +92,12 @@ public sealed class PoolRunOptions
     public Func<string?>? FinalPrUrl { get; init; }
 
     /// <summary>
+    /// Tells whether the pool runs inside an app container (see <see cref="Process.AppContainer"/>). When it says
+    /// yes, the run's first event is a warning. Null does not check.
+    /// </summary>
+    public Func<bool>? AppContainerDetector { get; init; }
+
+    /// <summary>
     /// Stores the steps of each task's run. The runner points it at the pool run and the task's attempt and
     /// stores the merge into the integration branch; the pipeline and the master store their own steps. Null stores nothing.
     /// </summary>
@@ -186,6 +192,11 @@ public sealed class PoolRunner(
                     events.Append(runId, runEvent, clock.GetUtcNow(), taskId, detail);
                 }
             }
+        }
+
+        if (_options.AppContainerDetector?.Invoke() == true)
+        {
+            Record(PoolRunEvent.AppContainerWarning, null, Process.AppContainer.RunLogWarning);
         }
 
         Record(PoolRunEvent.Enqueue);

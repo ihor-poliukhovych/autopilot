@@ -280,6 +280,15 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
                 var test = await ShellRunner.RunAsync(testCommand, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
                 AppendLog(log, test);
                 var counts = ReadRunCounts(results, path, started, before, log);
+                if (!test.Succeeded && UsesHarnessTrx())
+                {
+                    var flaky = await RetryFailedAsync(path, label, results, started, counts, log, ct).ConfigureAwait(false);
+                    if (flaky.Count > 0)
+                    {
+                        return new CheckoutRun(true, true, counts with { Failed = 0 }, build, test, testCommand, Plan: plan, FlakyTests: flaky);
+                    }
+                }
+
                 return new CheckoutRun(true, test.Succeeded, counts, build, test, testCommand, Plan: plan);
             }
             finally
@@ -290,6 +299,54 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         finally
         {
             await git.RemoveWorktreeAsync(path, CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Most failed tests run again before a failure counts; more than this is not timing noise.</summary>
+    public const int MaxRetriedTests = 10;
+
+    /// <summary>
+    /// Runs the tests that failed once more, alone. When every one of them passes, they failed on timing (the
+    /// machine runs several tasks at once), not on the change: returns their names. Otherwise returns none.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> RetryFailedAsync(string path, string label, string results, DateTime started, TrxCounts counts,
+        StringBuilder log, CancellationToken ct)
+    {
+        var failed = TrxTestCounts.FailedTests(results, started);
+        if (failed.Count == 0 || failed.Count > MaxRetriedTests || counts.Failed != failed.Count)
+        {
+            return [];
+        }
+
+        var retryResults = results + "-retry";
+        DeleteFolder(retryResults);
+        Directory.CreateDirectory(retryResults);
+        try
+        {
+            var retry = TrxTestCounts.RetryCommand(config.Commands.Test, failed);
+            var command = retry is null ? null : TrxTestCounts.WithTrxLogger(retry, retryResults);
+            if (command is null)
+            {
+                return [];
+            }
+
+            log.AppendLine($"== {label}: {failed.Count} test(s) failed; running them once more alone: {command}");
+            var retryStarted = DateTime.UtcNow.AddSeconds(-2);
+            var run = await ShellRunner.RunAsync(command, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
+            AppendLog(log, run);
+            var again = ReadCounts(retryResults, retryStarted, log);
+            if (!run.Succeeded || !again.Found || again.Total == 0 || again.Failed > 0)
+            {
+                log.AppendLine($"== {label}: the failed tests failed again: the failure stands.");
+                return [];
+            }
+
+            log.AppendLine($"== {label}: flaky, passed when run again alone: {string.Join(", ", failed)}");
+            return failed;
+        }
+        finally
+        {
+            DeleteFolder(retryResults);
         }
     }
 
@@ -469,4 +526,5 @@ public sealed record CheckoutRun(
     ProcessResult? Test,
     string TestCommand,
     bool FromCache = false,
-    TestPlan? Plan = null);
+    TestPlan? Plan = null,
+    IReadOnlyList<string>? FlakyTests = null);

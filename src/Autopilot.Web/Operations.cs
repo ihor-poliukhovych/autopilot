@@ -301,16 +301,18 @@ public sealed class TaskOperations(WebUiOptions options)
         // yet, and the task is triaged again when that task is done.
         bool WaitsForOpenTask(WorkItemListEntry i) => PoolTaskHints.DependenciesFrom(i.Labels ?? []).Any(titles.ContainsKey);
 
-        // An answered question of a task in the pool waits for triage, not for a person: the answer made the verdict
-        // stale, and the pool triages the task again before it starts it.
-        bool AnsweredInPool(WorkItemListEntry i) => i.InPool && i.Triage is { Stale: true } && AnswerOf(scope, i.Id) is not null;
+        // An answered question waits for triage, not for a person: the answer made the verdict stale. It comes back only
+        // when a new triage asks again (then the verdict is no longer stale).
+        bool Answered(WorkItemListEntry i) => i.Triage is { Stale: true } && AnswerOf(scope, i.Id) is not null;
         var questions = items
-            .Where(i => i.Triage is { Label: "needs-human" } && !WaitsForOpenTask(i) && !AnsweredInPool(i))
+            .Where(i => i.Triage is { Label: "needs-human" } && !WaitsForOpenTask(i) && !Answered(i))
             .Select(i => new InboxItem(InboxKinds.Question, i.Id, i.Title, i.Triage!.TriagedAt, reasons.GetValueOrDefault(i.Id), Needs(scope, i)))
             .ToList();
         var questionIds = questions.Select(q => q.Id).ToHashSet(StringComparer.Ordinal);
+        // A parked task whose question was answered after it was parked waits for triage, not for a person.
+        var answeredIds = items.Where(Answered).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
         var parked = parkedEntries
-            .Where(p => !questionIds.Contains(p.WorkItemId))
+            .Where(p => !questionIds.Contains(p.WorkItemId) && !answeredIds.Contains(p.WorkItemId))
             .Select(p => new InboxItem(InboxKinds.Parked, p.WorkItemId, titles.GetValueOrDefault(p.WorkItemId, p.WorkItemId), p.ParkedAt, p.Reason, null));
         return [.. questions.Concat(parked).OrderBy(i => i.CreatedAt)];
     }
@@ -484,6 +486,9 @@ public sealed record PoolStatusView(
     /// With an integration branch, <see cref="Integration"/> lists the merges since the last final PR instead.
     /// </summary>
     public IReadOnlyList<string> MergedTaskIds { get; init; } = [];
+
+    /// <summary>A warning about how the latest run was started (for example inside an app container); null when there is none.</summary>
+    public string? Warning { get; init; }
 }
 
 public sealed record PoolRunProgressView(int Done, int Total, int Parked);
@@ -661,8 +666,13 @@ public sealed class PoolOperations(WebUiOptions options)
             Queue = queue,
             AgentRunsToday = state.AgentRunsInLastDay(DateTimeOffset.UtcNow),
             MergedTaskIds = integration.Branch is null ? events.MergedTaskIds() : [],
+            Warning = RunWarning(runEvents),
         };
     }
+
+    /// <summary>The warning the Pool page status shows for a run: one that started inside an app container. Null otherwise.</summary>
+    public static string? RunWarning(IEnumerable<PoolRunEventRecord> runEvents) =>
+        runEvents.Any(e => e.Event == PoolRunEvent.AppContainerWarning) ? Autopilot.Core.Process.AppContainer.PoolStatus : null;
 
     private static string Readiness(string id, WorkItemListEntry? entry, IReadOnlySet<string> parked, IReadOnlySet<string> inPool)
     {
