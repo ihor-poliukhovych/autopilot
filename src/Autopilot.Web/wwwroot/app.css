@@ -46,6 +46,10 @@
 /* touch and phone: 44px hit targets and a 14px body */
 @media (pointer: coarse), (max-width: 640px) {
   :root { --fs-body: 14px; --h-control: 44px; --h-row-control: 44px; --h-hit: 44px; --h-chip: 32px; --h-topbar: 44px; --h-tab: 44px; }
+  /* Settings page: the 36px rows and bands grow to the 44px touch target. */
+  .settings-page .set-row, .settings-page .set-band { height: auto; min-height: var(--h-touch); }
+  .settings-page button, .settings-page input:not([type="checkbox"]):not([type="radio"]), .settings-page select { min-height: var(--h-touch); }
+  .settings-page .radio-line { min-height: var(--h-touch); align-items: center; }
 }
 
 /* base */
@@ -212,6 +216,23 @@ td.actions { white-space: nowrap; text-align: right; }
 .evidence-row:first-child { border-top: 0; }
 .evidence-row .lbl { min-width: 6.5rem; font-weight: 600; }
 .evidence-row .ev { flex-basis: 100%; font-size: .85rem; }
+/* add-project wizard: controls and rows follow --h-control, which the touch / phone query raises to 44px */
+.wizard { min-width: 0; overflow-wrap: anywhere; }
+.wizard button, .wizard input:not([type="checkbox"]):not([type="radio"]), .wizard select { min-height: var(--h-control); }
+.wizard .evidence > summary, .wizard .evidence-row, .wizard .check-row, .wizard .radio-line { min-height: var(--h-control); }
+.wizard-summary { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-4) var(--sp-16); margin: 0; }
+.wizard-summary dd { margin: 0; word-break: break-word; }
+@media (max-width: 640px) {
+  .wizard button, .wizard input:not([type="checkbox"]):not([type="radio"]), .wizard select, .wizard .steps li { min-height: var(--h-touch); }
+  .wizard .steps li { display: flex; align-items: center; }
+  .wizard .card { padding: var(--sp-12); max-width: 100%; }
+  .wizard .grid, .wizard .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .wizard .row { flex-direction: column; align-items: stretch; }
+  .wizard .row > button { width: 100%; }
+  .wizard .steps { flex-direction: column; }
+  .wizard .wizard-summary { grid-template-columns: minmax(0, 1fr); }
+  .wizard .wizard-summary dd { margin-bottom: var(--sp-8); }
+}
 
 /* diff, meter, stat */
 .diff { font-family: var(--mono); font-size: .82rem; }
@@ -868,3 +889,32 @@ input.pool-switch:checked::after { left: 19px; background: var(--accent-text); }
   .te-tab { flex: 1 1 0; }
   .te-hist-row { flex-direction: column; gap: var(--sp-2); }
 }
+
+/* Settings page (settings.js): stats strip, a 340px left column with one 36px row per group and the Save panel,
+   group header bands on the right. Every rule is scoped to .settings-page; 44px touch sizes are in the touch block. */
+.settings-page .settings-stats { height: auto; min-height: 34px; flex-wrap: wrap; justify-content: flex-start; gap: var(--sp-4) var(--sp-16); padding: var(--sp-6) var(--sp-12); }
+.settings-page .settings-stat { display: inline-flex; align-items: baseline; gap: var(--sp-6); min-width: 0; white-space: nowrap; }
+.settings-page .settings-stat-label { font-size: var(--fs-label); font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.settings-page .settings-stat b { color: var(--text); font-weight: 650; }
+@media (min-width: 761px) { .settings-page .settings-layout { grid-template-columns: var(--left-col) minmax(0, 1fr); } .settings-page .settings-left { position: sticky; top: var(--sp-12); } }
+.settings-page .settings-left { display: grid; gap: var(--gutter); min-width: 0; }
+.settings-page .settings-left > * { margin: 0; }
+.settings-page .card { padding: var(--sp-12); margin: 0; }
+.settings-page .card h3 { margin: 0 0 var(--sp-8); font-size: var(--fs-body); }
+.settings-page .purpose { padding: var(--sp-6) var(--sp-10); margin-bottom: var(--sp-8); font-size: var(--fs-sm); }
+.settings-page .stack > * + * { margin-top: var(--sp-8); }
+.settings-page .form-grid { gap: var(--sp-8) var(--sp-12); }
+.settings-page fieldset { padding: var(--sp-8) var(--sp-12); margin: 0; }
+.settings-page .set-nav { padding: 0; overflow: hidden; }
+.settings-page .set-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); width: 100%; height: 36px; min-height: 36px; padding: 0 var(--sp-12); border: 0; border-top: 1px solid var(--border); border-radius: 0; background: transparent; color: var(--text); font-weight: 550; text-align: left; }
+.settings-page .set-row:first-child { border-top: 0; }
+.settings-page .set-row:hover { background: var(--surface-2); }
+.settings-page .set-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.settings-page .set-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-page .set-row-value { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-sm); font-weight: 500; }
+.settings-page .settings-groups { display: grid; gap: var(--gutter); }
+.settings-page .set-group { display: grid; gap: var(--sp-8); }
+.settings-page .set-group-body { display: grid; gap: var(--sp-8); }
+.settings-page .set-band { display: flex; align-items: center; height: 36px; margin: 0; padding: 0 var(--sp-12); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-panel); color: var(--text-2); font-size: var(--fs-label); font-weight: 650; letter-spacing: .06em; text-transform: uppercase; scroll-margin-top: var(--sp-12); }
+.settings-page .set-band:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 760px) { .settings-page .settings-stat { white-space: normal; } }

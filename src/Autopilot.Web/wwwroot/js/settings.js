@@ -2,37 +2,94 @@ import { get, put } from './api.js';
 import { h, clear, toast, busy, badge, field } from './dom.js';
 import { connectAzureDevOps } from './connect.js';
 import { importPanel } from './importpanel.js';
-import { STEPS, trustField, runChecks, gateLimitProblems } from './setupform.js';
+import { STEPS, TRUST_LEVELS, trustField, runChecks, gateLimitProblems } from './setupform.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
+
+/**
+ * The groups of the Settings page, built from the existing sections: the Merging note, the wizard steps
+ * (by step id) and the Context documents editor. Each group gets a header band on the right and a 36px row
+ * in the left column.
+ */
+export const SETTINGS_GROUPS = [
+  { id: 'merging', title: 'Merging', steps: [] },
+  { id: 'repository', title: 'Repository', steps: [1, 2] },
+  { id: 'task-source', title: 'Task source', steps: [4] },
+  { id: 'agent', title: 'Agent and paths', steps: [3, 5] },
+  { id: 'context', title: 'Context documents', steps: [] },
+];
+
+const trustLabel = value => (TRUST_LEVELS.find(([v]) => v === value) || [value, value || 'not set'])[1];
+const sourceLabel = draft => (draft.taskSource === 'local' ? 'Local' : 'Azure DevOps');
+
+/** The stats strip items: [label, value], all taken from the loaded setup draft (no extra request). */
+export function settingsStats(draft) {
+  return [
+    ['Base branch', draft.baseBranch || 'not set'],
+    ['Task source', sourceLabel(draft)],
+    ['Trust', trustLabel(draft.trust)],
+    ['Gate', `${draft.maxFilesChanged} files, ${draft.maxSourceLinesChanged} / ${draft.maxTestLinesChanged} lines`],
+    ['Context', `${(draft.context || []).length} paths`],
+  ];
+}
+
+/** The short value shown next to each group in the left column. */
+function groupValue(id, draft) {
+  switch (id) {
+    case 'merging': return 'by a person';
+    case 'repository': return draft.baseBranch || '';
+    case 'task-source': return sourceLabel(draft);
+    case 'agent': return `trust ${trustLabel(draft.trust).toLowerCase()}`;
+    default: return `${(draft.context || []).length} paths`;
+  }
+}
+
+function statsStripFor(draft) {
+  return h('div', { class: 'stats-strip settings-stats', role: 'group', 'aria-label': 'Settings summary' },
+    ...settingsStats(draft).map(([label, value]) => h('span', { class: 'settings-stat' }, h('span', { class: 'settings-stat-label' }, label), h('b', {}, String(value)))));
+}
 
 export async function render({ view, key, refreshState }) {
   const draft = await get(`${base(key)}/setup`);
   const mode = 'edit';
   const original = { ...draft };
 
-  view.append(
-    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Project settings'),
-      h('p', {}, 'The same steps as the setup wizard. Each section can be checked on its own; nothing is saved until you press Save.'))),
-    h('section', { class: 'card' },
-      h('h2', {}, 'Merging'),
-      h('p', {}, badge('merged by a person', 'ok'), ' The agent never merges. It ends every run with a draft; a person reviews and merges it in their own tool. This cannot be switched off.')),
-    h('section', { class: 'card' },
-      h('h2', {}, 'Task source'),
-      h('p', {}, draft.taskSource === 'local'
-        ? 'Local tasks: written and kept in this tool.'
-        : `Azure DevOps: ${draft.ado.organizationUrl} / ${draft.ado.project}. Only names of environment variables are stored; the secrets are not.`),
-      draft.taskSource === 'local' ? connectAzureDevOps(draft) : h('div', { class: 'stack' }, h('p', { class: 'muted small' }, 'Change it in the section "Task source" below.'), importPanel(key))));
+  const bands = {};
+  const right = h('div', { class: 'app-right settings-groups' });
+  for (const g of SETTINGS_GROUPS) {
+    const band = h('h2', { class: 'set-band', id: `settings-${g.id}`, tabindex: '-1' }, g.title);
+    const body = h('div', { class: 'set-group-body' });
+    bands[g.id] = { band, body };
+    right.append(h('section', { class: 'set-group', 'aria-labelledby': `settings-${g.id}` }, band, body));
+  }
+
+  bands.merging.body.append(h('section', { class: 'card' },
+    h('p', {}, badge('merged by a person', 'ok'), ' The agent never merges. It ends every run with a draft; a person reviews and merges it in their own tool. This cannot be switched off.')));
+  bands['task-source'].body.append(h('section', { class: 'card' },
+    h('h3', {}, 'Current source'),
+    h('p', {}, draft.taskSource === 'local'
+      ? 'Local tasks: written and kept in this tool.'
+      : `Azure DevOps: ${draft.ado.organizationUrl} / ${draft.ado.project}. Only names of environment variables are stored; the secrets are not.`),
+    draft.taskSource === 'local' ? connectAzureDevOps(draft) : h('div', { class: 'stack' }, h('p', { class: 'muted small' }, 'Change it in the section "Task source" below.'), importPanel(key))));
 
   for (const def of STEPS) {
+    const group = SETTINGS_GROUPS.find(g => g.steps.includes(def.id));
     const results = h('div', { 'aria-live': 'polite' });
     const checkBtn = h('button', { type: 'button' }, 'Check');
     checkBtn.addEventListener('click', () => busy(checkBtn, () => runChecks(def.id, draft, results, { projectKey: key })));
-    view.append(h('section', { class: 'card stack' },
-      h('h2', {}, def.title), h('div', { class: 'purpose' }, def.purpose), def.build(draft, { mode }),
+    bands[group.id].body.append(h('section', { class: 'card stack' },
+      h('h3', {}, def.title), h('div', { class: 'purpose' }, def.purpose), def.build(draft, { mode }),
       def.id === 5 ? trustField(draft) : null,
       h('div', {}, checkBtn), results));
   }
+
+  const nav = h('nav', { class: 'card set-nav', 'aria-label': 'Settings groups' },
+    ...SETTINGS_GROUPS.map(g => h('button', { type: 'button', class: 'set-row', onclick: () => { bands[g.id].band.scrollIntoView({ block: 'start' }); bands[g.id].band.focus({ preventScroll: true }); } },
+      h('span', { class: 'set-row-name' }, g.title), h('span', { class: 'set-row-value' }, groupValue(g.id, draft)))));
+  const left = h('div', { class: 'app-left settings-left' }, nav,
+    h('p', { class: 'hint' }, 'The same steps as the setup wizard. Each section can be checked on its own; nothing is saved until you press Save.'));
+  let strip = statsStripFor(draft);
+  view.append(h('div', { class: 'settings-page', 'data-page': 'settings' }, strip, h('div', { class: 'app-layout settings-layout' }, left, right)));
 
   const saveResult = h('div');
   const save = h('button', { class: 'primary', type: 'button' }, 'Save settings');
@@ -46,18 +103,21 @@ export async function render({ view, key, refreshState }) {
       }
       await put(`${base(key)}/setup`, draft);
       await refreshState();
+      const next = statsStripFor(draft);
+      strip.replaceWith(next);
+      strip = next;
       toast('Saved.');
     } catch (e) {
       saveResult.append(h('div', { class: 'banner bad' }, h('b', {}, 'Not saved. '), ...(e.problems || [e.message]).map(p => h('div', {}, p))));
     }
   }));
-  view.append(h('div', { class: 'card row' }, save, saveResult));
+  left.append(h('div', { class: 'card set-save stack' }, save, saveResult));
 
-  await contextEditor(view, key, draft);
+  await contextEditor(bands.context.body, key, draft);
 }
 
 async function contextEditor(view, key, draft) {
-  const card = h('section', { class: 'card stack' }, h('h2', {}, 'Context documents'),
+  const card = h('section', { class: 'card stack' },
     h('p', { class: 'muted' }, 'Rules and background the agent reads before every run, such as architecture notes and conventions. The agent can read them but never change them. They are read from the base branch, so commit them there.'));
   view.append(card);
   const files = await get(`${base(key)}/context`);
