@@ -134,7 +134,21 @@ public sealed class TaskOperations(WebUiOptions options)
         var items = matching.Skip((page - 1) * pageSize).Take(pageSize).ToList();
         var eventCounts = scope.Runs.List().GroupBy(r => r.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         return new TaskListView(items, scope.LocalTasks is not null, scope.LegacyTaskFiles, active, Status(scope), matching.Count, page, pageSize, counts, triageJobs,
-            items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id)), StringComparer.Ordinal));
+            items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id)), StringComparer.Ordinal));
+    }
+
+    /// <summary>True when a system diff page is stored for the work item's runs (the same file the endpoint serves).</summary>
+    private static bool HasSystemDiff(ProjectScope scope, string workItemId)
+    {
+        try
+        {
+            return File.Exists(Autopilot.Core.Diff.SystemDiffGenerator.PagePath(
+                Autopilot.Core.Local.ProjectPaths.RunFolder(scope.Project.RepositoryFolder, workItemId, scope.DataFolder)));
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
     }
 
     public static RunStatus Status(ProjectScope scope) =>
@@ -395,12 +409,23 @@ public sealed record ScheduleView(bool Set, bool InstalledInOs, SchedulePlanView
 }
 
 /// <summary>The pool settings the Pool page edits. Null means "leave as it is".</summary>
-public sealed record PoolSettingsBody(bool? Unattended, int? Concurrency, bool? MasterEnabled, bool? IntegrationEnabled, int? MaxAgentRuns, int? StopAtUsagePercent);
+public sealed record PoolSettingsBody(bool? Unattended, int? Concurrency, bool? MasterEnabled, bool? IntegrationEnabled, int? MaxAgentRuns, int? StopAtUsagePercent)
+{
+    /// <summary>off, serial-list or strict. Null leaves it as it is.</summary>
+    public string? Overlap { get; init; }
+
+    /// <summary>The hot files of the serial-list mode. Null leaves them as they are; an empty list clears them.</summary>
+    public IReadOnlyList<string>? SerialPaths { get; init; }
+}
 
 public sealed record PoolSettingsView(
     bool Unattended, int Concurrency, int MaxConcurrency, bool MasterEnabled, bool IntegrationEnabled,
     int? MaxAgentRuns, int StopAtUsagePercent, IReadOnlyList<string> AlwaysAsk, int Retries)
 {
+    public string Overlap { get; init; } = Autopilot.Core.Config.PoolOverlapModes.SerialList;
+
+    public IReadOnlyList<string> SerialPaths { get; init; } = [];
+
     /// <summary>Effective value and source ("pool" or "project") of the five settings a pool override can change.</summary>
     public EffectivePoolSettings? Effective { get; init; }
 
@@ -660,6 +685,27 @@ public sealed class PoolOperations(WebUiOptions options)
         if (body.Concurrency is { } c) { pool["concurrency"] = c; }
         if (body.MasterEnabled is { } m) { pool["master"] = new System.Text.Json.Nodes.JsonObject { ["enabled"] = m }; }
         if (body.IntegrationEnabled is { } i) { pool["integration"] = new System.Text.Json.Nodes.JsonObject { ["enabled"] = i }; }
+        if (body.Overlap is { } overlap)
+        {
+            if (!Autopilot.Core.Config.PoolOverlapModes.All.Contains(overlap, StringComparer.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException($"Overlap must be one of: {string.Join(", ", Autopilot.Core.Config.PoolOverlapModes.All)}.");
+            }
+
+            pool["overlap"] = overlap.ToLowerInvariant();
+        }
+
+        if (body.SerialPaths is { } serial)
+        {
+            var array = new System.Text.Json.Nodes.JsonArray();
+            foreach (var path in serial.Select(p => p.Trim()).Where(p => p.Length > 0))
+            {
+                array.Add(path);
+            }
+
+            pool["serialPaths"] = array;
+        }
+
         var budget = new System.Text.Json.Nodes.JsonObject();
         // 0 means "no limit": the key is stored as null, which is how the file says it.
         if (body.MaxAgentRuns is { } r) { budget["maxAgentRuns"] = r == 0 ? null : r; }
@@ -701,6 +747,8 @@ public sealed class PoolOperations(WebUiOptions options)
             effective.MasterEnabled.Value, effective.IntegrationEnabled.Value,
             p.Budget.MaxAgentRuns, effective.BudgetStopPercent.Value, p.AlwaysAsk, p.OnFailure.Retries)
         {
+            Overlap = p.Overlap,
+            SerialPaths = p.SerialPaths,
             Effective = effective,
             Override = overrides,
         };

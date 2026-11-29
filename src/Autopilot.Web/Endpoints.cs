@@ -173,7 +173,7 @@ internal static class Endpoints
                 throw new NotFoundException($"Run {id} has no system diff page.");
             }
 
-            http.Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+            http.Response.Headers.ContentSecurityPolicy = $"default-src 'none'; script-src {Autopilot.Core.Diff.SystemDiffGenerator.ScriptSource}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
             http.Response.Headers.XContentTypeOptions = "nosniff";
             return Results.Content(File.ReadAllText(file), "text/html; charset=utf-8");
         });
