@@ -84,7 +84,33 @@ export function matches(item, c, f) {
     && (!f.label || labelsOf(item, c).includes(f.label));
 }
 
-function filtersBar(tasks, filters, repaint) {
+const runningKey = key => `autopilot.pipeline.running.${key}`;
+const store = () => { try { return globalThis.localStorage || null; } catch { return null; } };
+
+/** The saved 'Running now' choice for a project: true only for the saved value '1'; anything else, or no storage, is off. */
+export function readRunning(key, storage = store()) {
+  try { return !!storage && storage.getItem(runningKey(key)) === '1'; } catch { return false; }
+}
+
+export function saveRunning(key, on, storage = store()) {
+  try { if (storage) storage.setItem(runningKey(key), on ? '1' : '0'); } catch { /* storage unavailable: the filter just is not remembered */ }
+}
+
+/** Initial filter state: the URL hint 'running' turns it on, otherwise the saved choice (default off). */
+export function initialRunning(rest, key, storage = store()) {
+  return (Array.isArray(rest) && rest[0] === 'running') || readRunning(key, storage);
+}
+
+/** The 'Running now' toggle; its state shows in aria-pressed and the on class. */
+export function runningToggle(key, filters, repaint) {
+  const btn = h('button', { type: 'button', class: 'pf-running', 'data-filter': 'running' }, 'Running now');
+  const sync = () => { btn.setAttribute('aria-pressed', String(!!filters.running)); btn.classList.toggle('on', !!filters.running); };
+  btn.addEventListener('click', () => { filters.running = !filters.running; saveRunning(key, filters.running); sync(); repaint(); });
+  sync();
+  return btn;
+}
+
+function filtersBar(key, tasks, filters, repaint) {
   const uniq = values => [...new Set(values.filter(Boolean))].sort();
   const cards = tasks.items.map(i => [i, cardOf(tasks, i)]);
   const select = (name, label, values) => {
@@ -94,6 +120,7 @@ function filtersBar(tasks, filters, repaint) {
     return h('label', { class: 'pf' }, h('span', { class: 'muted small' }, label), el);
   };
   return h('div', { class: 'pipeline-filters', role: 'group', 'aria-label': 'Filters' },
+    runningToggle(key, filters, repaint),
     select('state', 'State', uniq(tasks.items.map(i => i.state))),
     select('assignee', 'Assignee', uniq(tasks.items.map(i => i.assignedTo))),
     select('release', 'Release', uniq(cards.map(([, c]) => c.release))),
@@ -169,8 +196,8 @@ export async function render({ view, key, rest, go }) {
   const holder = h('div', {}, loading());
   view.append(holder);
   let timer = null;
-  // #/p/<key>/pipeline/running shows only items with an active job; no hint shows all.
-  const filters = { state: '', assignee: '', release: '', label: '', running: rest[0] === 'running', active: new Set() };
+  // #/p/<key>/pipeline/running turns the filter on; with no hint the saved choice (default off) applies.
+  const filters = { state: '', assignee: '', release: '', label: '', running: initialRunning(rest, key), active: new Set() };
   let selected = null;
   const tabState = { tab: 'progress' };
 
@@ -211,7 +238,7 @@ export async function render({ view, key, rest, go }) {
         list.append(pipelineCard(key, item, cardOf(tasks, item), selected === item.id, () => { selected = item.id; paintList(); paintDetail(); }));
       }
     };
-    const filterBar = filtersBar(tasks, filters, paintList);
+    const filterBar = filtersBar(key, tasks, filters, paintList);
     paintList();
     paintDetail();
     holder.append(h('div', { class: 'pipeline-page' }, filterBar,
