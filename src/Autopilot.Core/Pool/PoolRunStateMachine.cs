@@ -98,6 +98,12 @@ public enum PoolRunEvent
     TaskMerged,
     TaskParked,
     RunFinished,
+
+    /// <summary>The run started inside an app container (a redirected %LOCALAPPDATA%): builds may fail.</summary>
+    AppContainerWarning,
+
+    /// <summary>One self-check of Autopilot mode; its detail starts with "Self-check:".</summary>
+    SelfCheck,
 }
 
 /// <summary>The result of a transition: allowed with the new state, or refused with a reason.</summary>

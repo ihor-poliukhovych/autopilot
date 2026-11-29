@@ -2,14 +2,26 @@ using System.Text.RegularExpressions;
 using Autopilot.Core;
 using Autopilot.Core.Analysis;
 using Autopilot.Core.Config;
+using Autopilot.Core.Gate;
+using Autopilot.Core.Git;
+using Autopilot.Core.Models;
+using Autopilot.Core.Onboarding;
 using Autopilot.Core.Runs;
 using Autopilot.Core.Tasks;
 using Autopilot.Core.Workspace;
 
 namespace Autopilot.Web;
 
-/// <summary>What Analyze returns: the draft with every detected value filled in, and the evidence behind each value.</summary>
-public sealed record AnalyzeResult(ProjectDraft Draft, ProjectAnalysis Analysis);
+/// <summary>
+/// What Analyze returns: the draft with every detected value filled in, and the evidence behind each value.
+/// Detected context documents are not in the draft; the form shows them as checkboxes, off by default, next to
+/// <paramref name="ContextWarning"/>.
+/// </summary>
+public sealed record AnalyzeResult(ProjectDraft Draft, ProjectAnalysis Analysis, string ContextWarning = AnalyzeResult.RepositoryInstructionsWarning)
+{
+    /// <summary>Shown next to the context checkboxes: a ticked file reaches every agent run.</summary>
+    public const string RepositoryInstructionsWarning = "Every agent run will receive the text of the files you tick here. " + RepoAssets.PromptInjectionWarning;
+}
 
 /// <summary>What Core detected about a folder. Findings carry their examples as evidence; they are null when there is no history.</summary>
 public sealed record ProposalResult(
@@ -22,6 +34,24 @@ public sealed record ProposalResult(
     ConventionFinding? TaskIdPattern,
     Detected? Build,
     Detected? Test);
+
+/// <summary>One detected repository asset as the page shows it.</summary>
+public sealed record RepoAssetFile(string RelativePath, long SizeBytes);
+
+/// <summary>
+/// One group of detected assets. <see cref="Switch"/> is the switch that turns the group on (rules, skills) and
+/// <see cref="Locked"/> is true for the MCP config and settings group, which can never be turned on.
+/// </summary>
+public sealed record RepoAssetGroupView(string Group, string Title, string Switch, bool Locked, IReadOnlyList<RepoAssetFile> Files);
+
+/// <summary>What the repository-assets block shows: the warning, the allowed values and every group with its files.</summary>
+public sealed record RepoAssetsView(string Warning, IReadOnlyList<string> Values, IReadOnlyList<RepoAssetGroupView> Groups)
+{
+    public bool IsEmpty => Groups.All(g => g.Files.Count == 0);
+}
+
+/// <summary>The model one agent role uses and where it comes from: task, pool, project or default.</summary>
+public sealed record EffectiveModel(string Role, string Model, string Source, IReadOnlyList<string> Problems);
 
 /// <summary>The result of the checks of one wizard step.</summary>
 public sealed record StepCheckResult(int Step, bool Passed, IReadOnlyList<CheckLine> Checks);
@@ -39,9 +69,9 @@ public sealed partial class SetupService(WebUiOptions options)
     {
         [1] = ["folder", "git repository", "base branch"],
         [2] = ["build command", "test command"],
-        [3] = ["writable paths", "context"],
+        [3] = ["writable paths", "test files", "context"],
         [4] = ["task source", "environment", "work items", "publisher", "local tasks", "azure devops"],
-        [5] = ["identity", "config", "dotnet", "git", "claude"],
+        [5] = ["identity", "config", "agent commands", "dotnet", "node", "npm", "pnpm", "yarn", "python", "go", "cargo", "mvn", "gradle", "git", "claude"],
     };
 
     /// <summary>A draft with the values found for a folder (build and test commands, paths, base branch).</summary>
@@ -96,8 +126,39 @@ public sealed partial class SetupService(WebUiOptions options)
         return ProjectDraft.FromConfig(view.Config, scope.Project.Key, scope.Project.DisplayName, scope.Project.RepositoryFolder, scope.Project.TaskSource);
     }
 
+    /// <summary>The repository's own agent assets in a folder (read only), grouped, with the prompt injection warning.</summary>
+    public static RepoAssetsView RepoAssetsOf(string folder)
+    {
+        var path = SafeFolder(folder) ?? throw new ArgumentException($"There is no folder \"{folder}\".");
+        var found = RepoAssetDetector.Detect(path);
+        RepoAssetGroupView Group(RepoAssetGroup group, string title, string toggle, bool locked) =>
+            new(group.ToString(), title, toggle, locked,
+                [.. found.Where(a => a.Group == group).Select(a => new RepoAssetFile(a.RelativePath, a.SizeBytes))]);
+        return new RepoAssetsView(RepoAssets.PromptInjectionWarning, RepoAssets.All,
+        [
+            Group(RepoAssetGroup.RulesAndInstructions, "Rules and instructions", "rules", locked: false),
+            Group(RepoAssetGroup.SkillsAndCommands, "Skills and commands", "skills", locked: false),
+            Group(RepoAssetGroup.McpConfigAndSettings, "MCP config and settings", "mcp", locked: true),
+        ]);
+    }
+
+    /// <summary>
+    /// The model each agent role will use with the draft's settings, and where it comes from (task, pool, project or
+    /// default), as <see cref="ModelResolver"/> picks it. Problems name a model that is unknown and was skipped.
+    /// </summary>
+    public IReadOnlyList<EffectiveModel> EffectiveModels(ProjectDraft draft)
+    {
+        ArgumentNullException.ThrowIfNull(draft);
+        var config = draft.ApplyTo(TryLoadExisting(draft.Key) ?? new AutopilotConfig());
+        return [.. new[] { ModelRole.Triage, ModelRole.Implementer, ModelRole.Reviewer }
+            .Select(role => ModelResolver.Resolve(config, role))
+            .Select(r => new EffectiveModel(r.Role.ToString().ToLowerInvariant(), r.Model, ModelResolver.SourceName(r.ModelSource), r.Problems))];
+    }
+
     /// <summary>Runs the checks of one step (1 to 5) or all of them (6).</summary>
-    public async Task<StepCheckResult> CheckAsync(int step, ProjectDraft draft, CancellationToken ct)
+    public Task<StepCheckResult> CheckAsync(int step, ProjectDraft draft, CancellationToken ct) => CheckAsync(step, draft, withHistory: true, ct);
+
+    private async Task<StepCheckResult> CheckAsync(int step, ProjectDraft draft, bool withHistory, CancellationToken ct)
     {
         if (step is < 1 or > LastStep)
         {
@@ -115,6 +176,10 @@ public sealed partial class SetupService(WebUiOptions options)
             var all = await RunDoctorAsync(checkDraft, folder, skipBuild: step is not (2 or LastStep), ct).ConfigureAwait(false);
             // In the steps that run the build, a broken config is shown too: the build and test checks are skipped while it is broken.
             lines.AddRange(step == LastStep ? all : all.Where(l => Belongs(step, l.Name) || (step == 2 && l.Name == "config" && l.Status == CheckLine.Fail)));
+            if (withHistory && step is 5 or LastStep)
+            {
+                lines.AddRange(await GateHistoryLinesAsync(draft, folder, ct).ConfigureAwait(false));
+            }
         }
 
         // A check that was skipped did not prove anything, so it does not count as passed.
@@ -178,7 +243,7 @@ public sealed partial class SetupService(WebUiOptions options)
         }
 
         // Cheap checks again on the server: a client cannot skip them. The build and tests were checked in step 2.
-        var result = await CheckAsync(5, draft with { RepositoryFolder = folder }, ct).ConfigureAwait(false);
+        var result = await CheckAsync(5, draft with { RepositoryFolder = folder }, withHistory: false, ct).ConfigureAwait(false);
         if (!result.Passed)
         {
             throw new SetupRefusedException([.. result.Checks.Where(c => c.Status == CheckLine.Fail).Select(c => $"{c.Name}: {c.Detail}")]);
@@ -228,7 +293,6 @@ public sealed partial class SetupService(WebUiOptions options)
     [
         ("gate.maxFilesChanged", 1, 200),
         ("gate.maxSourceLinesChanged", 10, 5000),
-        ("gate.maxTestLinesChanged", 10, 5000),
     ];
 
     /// <summary>
@@ -238,8 +302,8 @@ public sealed partial class SetupService(WebUiOptions options)
     public static IReadOnlyList<string> GateLimitProblems(ProjectDraft draft, GateConfig current)
     {
         var problems = new List<string>();
-        var values = new[] { draft.MaxFilesChanged, draft.MaxSourceLinesChanged, draft.MaxTestLinesChanged };
-        var olds = new[] { current.MaxFilesChanged, current.MaxSourceLinesChanged, current.MaxTestLinesChanged };
+        var values = new[] { draft.MaxFilesChanged, draft.MaxSourceLinesChanged };
+        var olds = new[] { current.MaxFilesChanged, current.MaxSourceLinesChanged };
         for (var i = 0; i < GateLimitRanges.Count; i++)
         {
             var (field, min, max) = GateLimitRanges[i];
@@ -273,11 +337,6 @@ public sealed partial class SetupService(WebUiOptions options)
         if (before.MaxSourceLinesChanged != after.MaxSourceLinesChanged)
         {
             changes.Add(("gate.maxSourceLinesChanged", before.MaxSourceLinesChanged, after.MaxSourceLinesChanged));
-        }
-
-        if (before.MaxTestLinesChanged != after.MaxTestLinesChanged)
-        {
-            changes.Add(("gate.maxTestLinesChanged", before.MaxTestLinesChanged, after.MaxTestLinesChanged));
         }
 
         return changes;
@@ -417,6 +476,54 @@ public sealed partial class SetupService(WebUiOptions options)
             }
         }
     }
+
+    /// <summary>
+    /// Compares the gate limits with the last merged changes on the base branch. A limit the history does not fit
+    /// is a warning, never a failure; a short history or a branch that cannot be read only says so.
+    /// </summary>
+    private async Task<IReadOnlyList<CheckLine>> GateHistoryLinesAsync(ProjectDraft draft, string folder, CancellationToken ct)
+    {
+        var gate = draft.ApplyTo(TryLoadExisting(draft.Key) ?? new AutopilotConfig()).Gate;
+        var branch = draft.BaseBranch.Trim();
+        ResolvedBranch? resolved;
+        try
+        {
+            resolved = await new GitClient(folder).ResolveBranchAsync(branch, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            resolved = null;
+        }
+
+        var changes = resolved is null ? [] : await GateHistory.ReadAsync(folder, resolved.Commit, gate.TestPaths, GateHistory.DefaultCount, ct).ConfigureAwait(false);
+        return GateHistoryLines(changes, gate, branch);
+    }
+
+    /// <summary>The "gate limits" lines for the given history: one warning per limit the history does not fit.</summary>
+    public static IReadOnlyList<CheckLine> GateHistoryLines(IReadOnlyList<ChangeSize> changes, GateConfig gate, string branch)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+        ArgumentNullException.ThrowIfNull(gate);
+        if (changes.Count < GateHistory.MinimumChanges)
+        {
+            return [new CheckLine(CheckLine.Skip, GateLimitsCheck,
+                $"Only {changes.Count} merged change{(changes.Count == 1 ? "" : "s")} on {branch}; at least {GateHistory.MinimumChanges} are needed to compare the limits with the history.")];
+        }
+
+        var hints = GateHistory.Hints(changes, gate);
+        if (hints.Count == 0)
+        {
+            return [new CheckLine(CheckLine.Ok, GateLimitsCheck,
+                $"The last {changes.Count} merged changes on {branch} fit the limits: 9 in 10 touch at most {GateHistory.Percentile90(changes.Select(c => c.SourceFiles))} files and {GateHistory.Percentile90(changes.Select(c => c.SourceLines))} source lines (tests not counted).")];
+        }
+
+        return [.. hints.Select(h => new CheckLine(CheckLine.Warn, GateLimitsCheck,
+            $"9 in 10 of the last {h.Changes} merged changes on {branch} have up to {h.Percentile90} {h.What} (90th percentile), but {h.Field} is {h.Limit}. " +
+            "A change over the limit goes to a person (needs-human), so many tasks of this size would stop there.",
+            $"History suggests {h.Field} = {h.Suggested}. Raise it in the gate limits above if changes of that size are normal here."))];
+    }
+
+    private const string GateLimitsCheck = "gate limits";
 
     private AutopilotConfig? TryLoadExisting(string key)
     {

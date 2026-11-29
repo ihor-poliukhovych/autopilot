@@ -8,8 +8,9 @@ namespace Autopilot.Core.Analysis;
 public static class AnalysisApplier
 {
     /// <summary>
-    /// The settings an analysis suggests. Context documents of low confidence are left out; everything else is
-    /// used, so the result is a complete starting point that a person can still edit.
+    /// The settings an analysis suggests, a complete starting point that a person can still edit. Detected context
+    /// documents are not added: their text is instructions from the repository, so the context list stays empty until
+    /// a person selects files.
     /// </summary>
     public static AutopilotConfig ToConfig(ProjectAnalysis analysis, AutopilotConfig? start = null)
     {
@@ -24,8 +25,18 @@ public static class AnalysisApplier
             },
             WritablePaths = [.. analysis.WritablePaths.Select(p => p.Value)],
             RiskPaths = [.. analysis.RiskPaths.Select(p => p.Value)],
-            Context = [.. analysis.Context.Where(c => c.Confidence != Confidence.Low).Select(c => c.Value)],
+            Context = [],
         };
+
+        if (analysis.AgentCommands.Count > 0)
+        {
+            config = config with { Roles = config.Roles with { Implementer = config.Roles.Implementer with { AllowedCommands = [.. analysis.AgentCommands.Select(c => c.Value)] } } };
+        }
+
+        if (analysis.TestPaths.Count > 0)
+        {
+            config = config with { Gate = config.Gate with { TestPaths = [.. analysis.TestPaths.Select(p => p.Value)] } };
+        }
 
         if (analysis.TaskSource.Value == ProjectRegistry.AzureDevOpsSource && analysis.AzureDevOps is { } ado)
         {
@@ -73,9 +84,14 @@ public static class AnalysisApplier
         Line("Git root", a.GitRoot);
         text.AppendLine($"  Remotes       {(a.Remotes.Count == 0 ? "(none)" : string.Join("; ", a.Remotes.Select(r => $"{r.Name} = {r.Url} ({r.Kind})")))}");
         Line("Base branch", a.BaseBranch);
+        Line("Read from", a.ReadFrom);
         text.AppendLine($"  Stacks        {(a.Stacks.Count == 0 ? "(none recognised)" : string.Join("; ", a.Stacks.Select(s => $"{s.Kind} in {s.Path} ({s.Evidence})")))}");
         Line("Build", a.Build);
         Line("Test", a.Test);
+        foreach (var check in a.Checks)
+        {
+            Line("  in build", check);
+        }
         Line("Task source", a.TaskSource);
         if (a.AzureDevOps is { } ado)
         {
@@ -88,7 +104,9 @@ public static class AnalysisApplier
         Line("Name", a.DisplayName);
         Group(text, "Writable paths", a.WritablePaths);
         Group(text, "Risk paths", a.RiskPaths);
-        Group(text, "Context", a.Context);
+        Group(text, "Agent commands", a.AgentCommands);
+        Group(text, "Test files", a.TestPaths);
+        Group(text, "Context (found, not selected: these are instructions from the repository; list the ones you want under \"context\")", [.. a.Context.Select(c => new Detected(c.Value, c.Evidence, c.Confidence))]);
         if (a.NeedsInput.Count > 0)
         {
             text.AppendLine("Needs a person:");

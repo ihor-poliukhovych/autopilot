@@ -224,10 +224,8 @@ public sealed class ProjectAndWizardTests
     [InlineData("maxFilesChanged", 201, "gate.maxFilesChanged")]
     [InlineData("maxSourceLinesChanged", 9, "gate.maxSourceLinesChanged")]
     [InlineData("maxSourceLinesChanged", 5001, "gate.maxSourceLinesChanged")]
-    [InlineData("maxTestLinesChanged", 9, "gate.maxTestLinesChanged")]
-    [InlineData("maxTestLinesChanged", 5001, "gate.maxTestLinesChanged")]
     [InlineData("maxFilesChanged", 2.5, "gate.maxFilesChanged")]
-    [InlineData("maxTestLinesChanged", 100.5, "gate.maxTestLinesChanged")]
+    [InlineData("maxSourceLinesChanged", 100.5, "gate.maxSourceLinesChanged")]
     public async Task Changed_gate_limits_out_of_range_or_not_whole_are_refused_naming_the_field(string property, double value, string field)
     {
         await using var ui = new UiFixture();
@@ -251,17 +249,16 @@ public sealed class ProjectAndWizardTests
         var draft = await LoadDraftAsync(ui);
         draft["maxFilesChanged"] = 200;
         draft["maxSourceLinesChanged"] = 10;
-        draft["maxTestLinesChanged"] = 5000;
         var (status, body) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/setup", draft);
         Assert.True(status == HttpStatusCode.OK, body.ToString());
 
         var after = ConfigLoader.Load(ui.RepoFolder, folder);
-        Assert.Equal((200, 10, 5000), (after.Gate.MaxFilesChanged, after.Gate.MaxSourceLinesChanged, after.Gate.MaxTestLinesChanged));
-        var expected = before with { Gate = before.Gate with { MaxFilesChanged = 200, MaxSourceLinesChanged = 10, MaxTestLinesChanged = 5000 } };
+        Assert.Equal((200, 10), (after.Gate.MaxFilesChanged, after.Gate.MaxSourceLinesChanged));
+        var expected = before with { Gate = before.Gate with { MaxFilesChanged = 200, MaxSourceLinesChanged = 10 } };
         Assert.Equal(System.Text.Json.JsonSerializer.Serialize(expected), System.Text.Json.JsonSerializer.Serialize(after));
 
         var history = new SettingsChangeStore(ui.Workspace, "demo").List();
-        Assert.Equal(3, history.Count);
+        Assert.Equal(2, history.Count);
         var files = Assert.Single(history, c => c.Field == "gate.maxFilesChanged");
         Assert.Equal(("6", "200"), (files.OldValue, files.NewValue));
         Assert.True(files.At > DateTimeOffset.UtcNow.AddMinutes(-5));
@@ -372,7 +369,11 @@ public sealed class ProjectAndWizardTests
         Assert.Equal("dotnet build \"Shop.sln\"", draft.GetProperty("buildCommand").GetString());
         Assert.Equal("shop-api", draft.GetProperty("key").GetString());
         Assert.Contains("src/**", draft.GetProperty("writablePaths").EnumerateArray().Select(p => p.GetString()));
-        Assert.Contains("CLAUDE.md", draft.GetProperty("context").EnumerateArray().Select(p => p.GetString()));
+        Assert.Empty(draft.GetProperty("context").EnumerateArray());
+        var rules = body.GetProperty("analysis").GetProperty("context").EnumerateArray().Single(c => c.GetProperty("value").GetString() == "CLAUDE.md");
+        Assert.Equal(5, rules.GetProperty("size").GetInt64());
+        Assert.Equal("rules", rules.GetProperty("preview").GetString());
+        Assert.Equal(AnalyzeResult.RepositoryInstructionsWarning, body.GetProperty("contextWarning").GetString());
         Assert.Equal("local", draft.GetProperty("taskSource").GetString());
         var build = body.GetProperty("analysis").GetProperty("build");
         Assert.Contains("Shop.sln", build.GetProperty("evidence").GetString());
