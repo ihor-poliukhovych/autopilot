@@ -33,6 +33,15 @@ public sealed record PoolConfig
     /// <summary>How many agents work at once, 1 to <see cref="MaxConcurrency"/>. Read again before each task is started.</summary>
     public int Concurrency { get; init; } = 1;
 
+    /// <summary>
+    /// When a task waits for a running one: <see cref="PoolOverlapModes.Off"/> never, <see cref="PoolOverlapModes.SerialList"/>
+    /// (default) only when both name a hot file from <see cref="SerialPaths"/>, <see cref="PoolOverlapModes.Strict"/> whenever their Paths overlap.
+    /// </summary>
+    public string Overlap { get; init; } = PoolOverlapModes.SerialList;
+
+    /// <summary>The hot files of the serial-list mode: tasks that both name one of them do not run together.</summary>
+    public IReadOnlyList<string> SerialPaths { get; init; } = [.. PoolOverlapModes.DefaultSerialPaths];
+
     public IntegrationConfig Integration { get; init; } = new();
 
     public PoolRetryConfig Retry { get; init; } = new();
@@ -40,6 +49,26 @@ public sealed record PoolConfig
     public PoolTriageConfig Triage { get; init; } = new();
 
     public const int MaxConcurrency = 4;
+}
+
+/// <summary>The values of <c>pool.overlap</c>.</summary>
+public static class PoolOverlapModes
+{
+    public const string Off = "off";
+    public const string SerialList = "serial-list";
+    public const string Strict = "strict";
+
+    public static IReadOnlyList<string> All { get; } = [Off, SerialList, Strict];
+
+    /// <summary>Files that many tasks touch and that merge badly: the style sheet, the endpoint list, the command list, project files and the SQL migrations.</summary>
+    public static IReadOnlyList<string> DefaultSerialPaths { get; } =
+    [
+        "src/Autopilot.Web/wwwroot/app.css",
+        "src/Autopilot.Web/Endpoints.cs",
+        "src/Autopilot.Cli/CliApp.cs",
+        "**/*.csproj",
+        "src/Autopilot.Core/Workspace/Migrations",
+    ];
 }
 
 public sealed record PoolTriageConfig

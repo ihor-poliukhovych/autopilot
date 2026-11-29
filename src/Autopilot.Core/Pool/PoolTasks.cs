@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Autopilot.Core.Config;
 using Autopilot.Core.Paths;
 
 namespace Autopilot.Core.Pool;
@@ -28,7 +29,12 @@ public sealed record PoolTaskInfo(
     string? Topic = null,
     PathSource PathSource = PathSource.Declared);
 
-public sealed record IntegrationResult(bool Merged, string Message);
+/// <summary><paramref name="Message"/> says what happened. <see cref="ConflictFiles"/> is set (even when empty) only when the merge failed on a conflict.</summary>
+public sealed record IntegrationResult(bool Merged, string Message)
+{
+    /// <summary>The files that conflict with the integration branch; null when the failure was not a merge conflict.</summary>
+    public IReadOnlyList<string>? ConflictFiles { get; init; }
+}
 
 /// <summary>What the stored triage of a task says.</summary>
 public enum PoolTriageState
@@ -156,6 +162,80 @@ public static class PathOverlap
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The pair that makes two tasks wait for each other under a mode of <c>pool.overlap</c>, or null when they may run together.
+    /// <c>strict</c>: any overlap of the Paths (<see cref="Find(IReadOnlyList{string}, IReadOnlyList{string})"/>).
+    /// <c>off</c>: never. Anything else (<c>serial-list</c>): only when both name the same hot file of <paramref name="serialPaths"/>.
+    /// </summary>
+    public static (string First, string Second)? Find(IReadOnlyList<string> first, IReadOnlyList<string> second, string? mode, IReadOnlyList<string> serialPaths)
+    {
+        if (string.Equals(mode, PoolOverlapModes.Strict, StringComparison.OrdinalIgnoreCase))
+        {
+            return Find(first, second);
+        }
+
+        if (string.Equals(mode, PoolOverlapModes.Off, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        foreach (var hot in serialPaths.Select(Clean).Where(h => h.Length > 0))
+        {
+            if (first.Any(p => Names(p, hot)) && second.Any(p => Names(p, hot)))
+            {
+                return (hot, hot);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// True when the pattern names the hot file: a concrete path of it, or the folder that holds it at its own depth
+    /// (<c>src/a/*</c> or <c>src/a/**</c> for <c>src/a/x.css</c>). A broad glob such as <c>src/**</c> never counts, nor does a path under tests/.
+    /// A hot entry without an extension is a folder: a path inside it counts.
+    /// </summary>
+    private static bool Names(string pattern, string hot)
+    {
+        var path = Clean(pattern);
+        if (path.Length == 0 || path.StartsWith("tests/", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var hotIsFolder = !HasWildcard(hot) && !hot.Split('/').Last().Contains('.', StringComparison.Ordinal);
+        if (hotIsFolder)
+        {
+            var folder = hot.TrimEnd('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var concrete = Prefix(path);
+            return concrete.Length >= folder.Length && StartsWith(concrete, folder);
+        }
+
+        if (!HasWildcard(path))
+        {
+            return GlobMatcher.IsMatch(path, [hot]);
+        }
+
+        // A pattern with wildcards names the hot file only through its last segment (src/a/*.csproj) or as the folder at the file's own depth.
+        var last = segments[^1];
+        var concreteFolder = Prefix(path);
+        if (last is "*" or "**")
+        {
+            var hotFolder = hot.Contains('/', StringComparison.Ordinal) ? hot[..hot.LastIndexOf('/')] : string.Empty;
+            return !HasWildcard(hotFolder) && concreteFolder.Length > 0 && string.Equals(string.Join('/', concreteFolder), hotFolder, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (concreteFolder.Length != segments.Length - 1)
+        {
+            return false;
+        }
+
+        return HasWildcard(hot)
+            ? GlobMatcher.IsMatch(string.Join('/', [.. concreteFolder, last.Replace("*", "x", StringComparison.Ordinal)]), [hot])
+            : GlobMatcher.IsMatch(hot, [path]);
     }
 
     /// <summary>A sentence part that says why two tasks collide, for example "both change src/a/**".</summary>
