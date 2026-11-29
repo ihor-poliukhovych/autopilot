@@ -68,6 +68,8 @@ public static class WebUi
         // Until a real analyst is wired in, the onboarding analysis reports 'not available'; a host may register its own first.
         builder.Services.TryAddSingleton<Autopilot.Core.Onboarding.IOnboardingAnalyst, NotAvailableOnboardingAnalyst>();
         builder.Services.AddSingleton<OnboardingOperations>();
+        // Error reports go nowhere until a host registers its own sink; the default makes no network call.
+        builder.Services.TryAddSingleton<IErrorReportSink, NoOpErrorReportSink>();
 
         var app = builder.Build();
         app.Use(Timing(options));
