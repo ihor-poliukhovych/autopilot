@@ -29,14 +29,15 @@ export function renderShell(id, { store, state = 'open', readOnly = false, onSav
   const page = h('div', { class: 'te-page', 'data-part': 'task-edit', 'data-task': isNew ? 'new' : String(id) });
   const head = editHeader({
     store: changes, number: isNew ? null : id, state, readOnly, onSave, isNew, onTriage, onAddToPool, confirm,
-    onCreate: () => actions.create?.({ title: changes.get('title'), text: changes.get('text'), labels: changes.get('labels') }),
+    onCreate: actions.create && (() => actions.create({ title: changes.get('title'), text: changes.get('text'), labels: changes.get('labels') })),
     onCreated: task => {
       panel.setNew(false);
       if (task && task.number !== undefined && task.number !== null) page.setAttribute('data-task', String(task.number));
       onCreated?.(task);
     },
-    onClose: number => actions.close?.(number),
-    onReopen: number => actions.reopen?.(number),
+    // Only handlers the caller really supplies reach the header; a missing one disables its button.
+    onClose: actions.close && (number => actions.close(number)),
+    onReopen: actions.reopen && (number => actions.reopen(number)),
   });
   const header = h('header', { class: 'te-header', 'data-part': 'te-header' }, head);
   page.append(

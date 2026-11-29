@@ -28,6 +28,8 @@ export const CLOSE_QUESTION = {
  * `onCreate`; Triage, Add to pool and Close stay disabled until the first save succeeds. `onCreate` returns
  * the saved task ({ number }); the header then shows that number and the pill Open, and calls `onCreated`.
  * A failed save keeps the values and shows the error. Close asks `confirm` first; Reopen does not.
+ * Without a handler a button never changes state: Save (new mode) and Close / Reopen are disabled, and
+ * Triage / Add to pool are hidden.
  * Returns the element with `refresh()`, `setState(state)` and `mode` ({ isNew, number, state }).
  */
 export function editHeader({ store, number, state = 'open', readOnly = false, onSave, isNew = false, onCreate,
@@ -45,21 +47,27 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
     try { await work(); showError(null); return true; } catch (e) { showError(e); return false; }
   };
 
-  const triage = h('button', { type: 'button', class: 'te-triage-btn', 'data-part': 'te-triage', onclick: () => act(() => onTriage?.()) }, 'Triage');
-  const pool = h('button', { type: 'button', class: 'te-pool-btn', 'data-part': 'te-add-pool', onclick: () => act(() => onAddToPool?.()) }, 'Add to pool');
+  const triage = h('button', { type: 'button', class: 'te-triage-btn', 'data-part': 'te-triage', onclick: () => { if (onTriage) act(() => onTriage()); } }, 'Triage');
+  const pool = h('button', { type: 'button', class: 'te-pool-btn', 'data-part': 'te-add-pool', onclick: () => { if (onAddToPool) act(() => onAddToPool()); } }, 'Add to pool');
+  // Triage and Add to pool are hidden when the caller gives no handler, so no button does nothing.
+  triage.hidden = !onTriage;
+  pool.hidden = !onAddToPool;
   const close = h('button', { type: 'button', class: 'te-close', 'data-part': 'te-close', onclick: async () => {
     if (mode.isNew) return;
     if (mode.state === 'closed') {
-      if (await act(() => onReopen?.(mode.number))) el.setState('open');
+      if (!onReopen) return;
+      if (await act(() => onReopen(mode.number))) el.setState('open');
       return;
     }
+    if (!onClose) return;
     if (!(await confirm(CLOSE_QUESTION))) return;
-    if (await act(() => onClose?.(mode.number))) el.setState('closed');
+    if (await act(() => onClose(mode.number))) el.setState('closed');
   } }, 'Close');
   const discard = h('button', { type: 'button', class: 'te-discard', 'data-part': 'te-discard', onclick: () => store.discard() }, 'Discard');
   const save = h('button', { type: 'button', class: 'primary te-save', 'data-part': 'te-save', onclick: async () => {
     if (mode.isNew && !hasTitle(store.get('title'))) return;
     const creating = mode.isNew;
+    if (creating && !onCreate) return;
     let result;
     try { result = await (creating ? onCreate : onSave)?.(); } catch (e) { showError(e); return; }
     showError(null);
@@ -87,11 +95,11 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
   el.refresh = () => {
     const dirty = store.isDirty();
     const closed = mode.state === 'closed';
-    save.disabled = mode.isNew ? !hasTitle(store.get('title')) : !dirty;
+    save.disabled = mode.isNew ? !(onCreate && hasTitle(store.get('title'))) : !dirty;
     discard.disabled = !dirty;
-    triage.disabled = mode.isNew;
-    pool.disabled = mode.isNew;
-    close.disabled = mode.isNew;
+    triage.disabled = mode.isNew || !onTriage;
+    pool.disabled = mode.isNew || !onAddToPool;
+    close.disabled = mode.isNew || !(closed ? onReopen : onClose);
     close.textContent = closed ? 'Reopen' : 'Close';
     close.className = closed ? 'primary te-close' : 'te-close';
     save.className = closed ? 'te-save' : 'primary te-save';
