@@ -67,9 +67,16 @@ public static class ClaudeResultParser
                 usage,
                 duration,
                 model,
-                error);
+                error,
+                ParseCost(root));
         }
     }
+
+    /// <summary>The CLI's own figure (<c>total_cost_usd</c>): an API-price equivalent, not a bill. Null when not reported.</summary>
+    private static decimal? ParseCost(JsonElement root) =>
+        root.TryGetProperty("total_cost_usd", out JsonElement cost) && cost.ValueKind == JsonValueKind.Number && cost.TryGetDecimal(out decimal value)
+            ? value
+            : null;
 
     public static AgentRunResult Failure(string error, TimeSpan duration) =>
         new(false, string.Empty, null, 0, TokenUsage.Zero, duration, null, error);

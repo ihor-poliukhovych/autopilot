@@ -198,6 +198,38 @@ public sealed class PipelineTests
     }
 
     [Fact]
+    public async Task Every_step_of_a_run_is_stored_with_its_role_round_tokens_and_cost()
+    {
+        using var repo = await CreateProjectAsync();
+        var workspaceFolder = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        try
+        {
+            var store = new Autopilot.Core.Runs.AgentRunStore(new Autopilot.Core.Workspace.Workspace(workspaceFolder), "demo");
+            var pipeline = CreatePipeline(repo, ScriptedRunner(), new FakeFactsCollector(), PassWhenApproved);
+            pipeline.AgentRunRecorder = new Autopilot.Core.Runs.AgentRunRecorder(store);
+
+            await pipeline.RunAsync(limit: null, CancellationToken.None);
+
+            var runs = store.ForTask("001");
+            Assert.Equal(
+                ["triage", "implementer round 1", "reviewer round 1", "implementer round 2", "reviewer round 2", "gate", "publish"],
+                runs.Select(r => r.Name));
+            Assert.All(runs, r => Assert.NotNull(r.EndedAt));
+            Assert.All(runs, r => Assert.True(r.Succeeded));
+            Assert.All(runs.Take(5), r => Assert.Equal(new TokenUsage(100, 50, 10, 5), r.Usage));
+            Assert.All(runs.Take(5), r => Assert.Equal("test-model", r.Model));
+            Assert.Equal(0m, runs[5].CostUsd);
+            Assert.Equal(TokenUsage.Zero, runs[6].Usage);
+            Assert.Equal(new TokenUsage(500, 250, 50, 25), Autopilot.Core.Runs.AgentRunStore.Total(runs).Usage);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(workspaceFolder, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
     public async Task Real_gate_and_facts_collector_pass_a_small_tested_change()
     {
         if (!OperatingSystem.IsWindows())

@@ -35,7 +35,7 @@ public static class ProjectCommand
         var source = new Option<string>("--source") { Description = "Where tasks come from: 'local' (files in the workspace) or 'azure-devops'.", DefaultValueFactory = _ => ProjectRegistry.LocalSource };
         source.AcceptOnlyFromAmong(ProjectRegistry.LocalSource, ProjectRegistry.AzureDevOpsSource);
         var detect = new Option<bool>("--detect") { Description = "Analyze the folder and use what it finds: base branch, build and test commands, paths, context documents and, for an Azure DevOps remote, the task source. Prints what was chosen and why. --name, --base-branch and --source still win." };
-        var yes = new Option<bool>("--yes") { Description = "With --detect: do not ask 'Add this project?', save right away." };
+        var yes = new Option<bool>("--yes") { Description = "Do not ask anything: with --detect, save without 'Add this project?'; repository agent files stay off (repoAssets none)." };
         var set = new Option<string[]>("--set") { Description = "Change a value before saving: key=value. Keys: branchTemplate, commitTemplate, prTitleTemplate, baseBranch, commands.build, commands.test. Repeatable.", AllowMultipleArgumentsPerToken = false };
         var command = new Command("add", "Register a project and create its folder in the workspace. Nothing is written to the repository.") { key, repo, name, baseBranch, source, detect, yes, set };
         command.SetAction(async (parse, ct) =>
@@ -127,6 +127,9 @@ public static class ProjectCommand
                     }
                 }
             }
+
+            var mayAsk = !parse.GetValue(yes) && (context.IsInputInteractive?.Invoke() ?? !(ReferenceEquals(context.In, Console.In) && Console.IsInputRedirected));
+            config = config with { RepoAssets = await RepoAssetsPrompt.AskAsync(repoFolder, mayAsk, context, ct).ConfigureAwait(false) };
 
             var record = registry.Add(new NewProject(projectKey, repoFolder, parse.GetValue(name) ?? detected?.DisplayName.Value, config.BaseBranch, taskSource));
             var folder = registry.Workspace.ProjectFolder(record.Key);

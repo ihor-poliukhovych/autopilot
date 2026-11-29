@@ -141,6 +141,47 @@ public sealed class GateFactsCollectorTests
     }
 
     [Fact]
+    public async Task Two_gates_with_the_same_base_at_the_same_time_build_and_test_it_once()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        using var cache = new TempFolder();
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        var heads = new List<string>();
+        foreach (var name in new[] { "a", "b" })
+        {
+            await repo.GitAsync("checkout", "-q", "-b", name, "main");
+            repo.Write(name + ".txt", name);
+            await repo.Git.CommitAllAsync(repo.Root, name);
+            heads.Add(await repo.Git.GetCommitAsync(name));
+        }
+
+        // Every build appends a line; the build is slow enough that both gates reach the base while it runs. It
+        // touches result.trx after the wait, so the copy the fake dotnet makes is newer than the test run's start.
+        var builds = cache.Combine("builds");
+        Directory.CreateDirectory(builds);
+        var config = new AutopilotConfig
+        {
+            Commands = new CommandsConfig { Build = $"ping -n 3 127.0.0.1 >nul & copy /b result.trx +,, >nul & for %I in (.) do echo built> \"{builds}{Path.DirectorySeparatorChar}%~nxI.txt\"", Test = "dotnet test" },
+        };
+        var cacheFolder = cache.Combine("gate-base");
+        GateFactsCollector Collector() => new(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cacheFolder };
+
+        var both = await Task.WhenAll(
+            Collector().CollectAsync("001", baseCommit, heads[0], NoEvidence, CancellationToken.None),
+            Collector().CollectAsync("002", baseCommit, heads[1], NoEvidence, CancellationToken.None));
+
+        Assert.Equal(3, Directory.GetFiles(builds).Length); // one base, two branches
+        Assert.All(both, g => Assert.Equal(3, g.Tests.TestCountBefore));
+        Assert.All(both, g => Assert.True(g.Tests.TestCountsKnown));
+    }
+
+    [Fact]
     public async Task A_merge_commit_with_the_files_of_a_checked_branch_is_not_built_again_as_the_next_base()
     {
         if (!OperatingSystem.IsWindows())
