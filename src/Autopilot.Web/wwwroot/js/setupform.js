@@ -175,7 +175,8 @@ export const STEPS = [
       const role = (label, path) => h('fieldset', {}, h('legend', {}, label),
         h('div', { class: 'form-grid' },
           field('Model', text(draft, `${path}.model`, { mono: true, placeholder: 'empty: Claude Code default' }), 'A model name or alias such as sonnet or opus.'),
-          field('Most tool calls', number(draft, `${path}.maxToolCalls`), 'After this many calls every further call is denied.')));
+          field('Most tool calls', number(draft, `${path}.maxToolCalls`), 'After this many calls every further call is denied.'),
+          path === 'triage' ? null : field('Allowed commands', lines(draft, `${path}.allowedCommands`, 6), 'One command per line. A shell command runs when it equals a line or starts with it followed by a space. The configured build and test commands are always allowed for the implementer.')));
       return h('div', { class: 'stack' },
         h('fieldset', {}, h('legend', {}, 'Agent identity'), h('div', { class: 'form-grid' },
           field('Name', text(draft, 'identity.name'), 'The author name of the agent\'s commits.'),
@@ -263,6 +264,8 @@ export function evidenceBox(analysis, group) {
   } else if (group === 'paths') {
     rows.push(...analysis.writablePaths.map(d => evidenceRow('Writable', d)), ...analysis.riskPaths.map(d => evidenceRow('Risk', d)), ...analysis.context.map(d => evidenceRow('Context', d)));
     if (!analysis.writablePaths.length) rows.unshift(evidenceRow('Writable', null));
+  } else if (group === 'agent') {
+    rows.push(...(analysis.agentCommands || []).map(d => evidenceRow('Implementer', d)));
   } else if (group === 'source') {
     rows.push(evidenceRow('Task source', analysis.taskSource));
     const ado = analysis.azureDevOps;

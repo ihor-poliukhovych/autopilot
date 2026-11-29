@@ -103,6 +103,7 @@ export async function render({ view, go, refreshState }) {
       section('Build and test', 'The commands that must pass on the base branch. The checks below run them on a clean copy of that branch, like the merge gate, so this can take a few minutes.', 'commands', build(2)),
       section('Paths', 'Where the agent may write, which changes always need a close look, and the rule documents the agent reads on every run.', 'paths', build(3)),
       section('Task source', 'Where the work comes from. Secrets are never typed here: only the names of environment variables that hold them.', 'source', connectAzureDevOps(draft, { analysis, wizard: true })),
+      section('Agent', 'Who the agent commits as, the commands each role may run (detected from the stack), and the limits the gate enforces.', 'agent', build(5)),
       h('section', { class: 'card stack' },
         h('h2', {}, 'Checks'),
         h('div', { class: 'purpose' }, 'Every required check runs on these values: the folder, the base branch, the build and the tests on a clean checkout, the paths, the task source and its connection. The project can be created only when none fails.'),
@@ -142,7 +143,7 @@ export async function render({ view, go, refreshState }) {
       const result = await run();
       if (result?.passed) { step += 1; draw(); }
     }));
-    const group = { 1: 'folder', 2: 'commands', 3: 'paths', 4: 'source' }[def.id];
+    const group = { 1: 'folder', 2: 'commands', 3: 'paths', 4: 'source', 5: 'agent' }[def.id];
     holder.append(h('section', { class: 'card stack' },
       h('h2', {}, `Step ${def.id}: ${def.title}`),
       h('div', { class: 'purpose' }, def.purpose),

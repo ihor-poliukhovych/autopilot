@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.Text;
 using System.Text.RegularExpressions;
 using Autopilot.AzureDevOps;
+using Autopilot.Core.Analysis;
 using Autopilot.Core.Config;
 using Autopilot.Core.Facts;
 using Autopilot.Core.Git;
@@ -105,6 +106,8 @@ public static partial class DoctorCommand
             await output.WriteLineAsync(Format(result)).ConfigureAwait(false);
         }
 
+        // The settings are compared with the stack the repository has.
+        var facts = Directory.Exists(projectRoot) ? StackProfile.Read(projectRoot) : null;
         if (options.CheckTools)
         {
             await Report(await ToolCheckAsync("dotnet", "dotnet --version", "Install the .NET 10 SDK from https://dot.net.", projectRoot, ct).ConfigureAwait(false)).ConfigureAwait(false);
@@ -194,6 +197,11 @@ public static partial class DoctorCommand
                 : new CheckResult(CheckStatus.Fail, "writable paths", $"nothing exists for: {string.Join(", ", missing)}", "Fix writablePaths in .autopilot/autopilot.json.")).ConfigureAwait(false);
 
             await Report(await ContextCheckAsync(projectRoot, config, git, baseBranch, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            if (facts is not null && AgentCommandsCheck(config, facts) is { } agentCommands)
+            {
+                await Report(agentCommands).ConfigureAwait(false);
+            }
+
             await Report(NamingCheck(config)).ConfigureAwait(false);
         }
 
@@ -411,6 +419,33 @@ public static partial class DoctorCommand
 
         text.Append(Environment.NewLine).Append("        Full log: ").Append(logFile);
         return text.ToString();
+    }
+
+    /// <summary>
+    /// Warns when the implementer may run none of the commands the stack needs (for example only dotnet commands in a
+    /// Node repository). The configured build and test command lines are always allowed on top of the list.
+    /// </summary>
+    public static CheckResult? AgentCommandsCheck(AutopilotConfig config, StackFacts facts)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(facts);
+        var allowed = config.Roles.Implementer.AllowedCommands;
+        var needed = facts.AgentCommands.Select(c => c.Value).Where(c => !StackProfile.GitCommands.Contains(c)).ToList();
+        if (facts.Stacks.Count == 0 || needed.Count == 0)
+        {
+            return null;
+        }
+
+        var missing = needed.Where(n => !allowed.Contains(n, StringComparer.Ordinal)).ToList();
+        if (missing.Count < needed.Count)
+        {
+            return new CheckResult(CheckStatus.Ok, "agent commands", string.Join(", ", allowed));
+        }
+
+        var kinds = string.Join(" and ", facts.Stacks.Select(s => s.Kind).Distinct());
+        return new CheckResult(CheckStatus.Warn, "agent commands",
+            $"the implementer may run none of the commands this {kinds} project needs (allowed: {(allowed.Count == 0 ? "none" : string.Join(", ", allowed))}); only the exact build and test command lines would run",
+            $"Add them to roles.implementer.allowedCommands in .autopilot/autopilot.json, for example: {string.Join(", ", missing.Take(6))}.");
     }
 
     private static async Task<CheckResult> ToolCheckAsync(string name, string command, string fix, string workingDirectory, CancellationToken ct)
