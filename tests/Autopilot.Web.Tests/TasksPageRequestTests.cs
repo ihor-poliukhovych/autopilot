@@ -33,7 +33,7 @@ public sealed class TasksPageRequestTests
         {
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
-            foreach (var name in new[] { "tasks.js", "tree.js", "dom.js" })
+            foreach (var name in new[] { "tasks.js", "tree.js", "dom.js", "pipelinelink.js" })
                 File.Copy(Find("src", "Autopilot.Web", "wwwroot", "js", name), Path.Combine(work, name));
             var harness = Path.Combine(work, "tasks-harness.mjs");
             File.Copy(Find("tests", "Autopilot.Web.Tests", "js", "tasks-harness.mjs"), harness);

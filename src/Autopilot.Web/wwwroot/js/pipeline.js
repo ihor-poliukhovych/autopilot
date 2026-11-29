@@ -77,7 +77,8 @@ const labelsOf = (item, c) => item.labels || c.labels || [];
 
 /** Filters only, no grouping: an item stays in the list when it matches every chosen value. */
 export function matches(item, c, f) {
-  return (!f.state || item.state === f.state)
+  return (!f.running || (f.active instanceof Set && f.active.has(String(item.id))))
+    && (!f.state || item.state === f.state)
     && (!f.assignee || item.assignedTo === f.assignee)
     && (!f.release || c.release === f.release)
     && (!f.label || labelsOf(item, c).includes(f.label));
@@ -168,12 +169,14 @@ export async function render({ view, key, rest, go }) {
   const holder = h('div', {}, loading());
   view.append(holder);
   let timer = null;
-  const filters = { state: '', assignee: '', release: '', label: '' };
+  // #/p/<key>/pipeline/running shows only items with an active job; no hint shows all.
+  const filters = { state: '', assignee: '', release: '', label: '', running: rest[0] === 'running', active: new Set() };
   let selected = null;
   const tabState = { tab: 'progress' };
 
   async function load() {
     const [tasks, runs] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`)]);
+    filters.active = new Set(runs.jobs.filter(j => j.job.isActive).map(j => String(j.job.workItemId)));
     clear(holder);
     holder.append(h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Pipeline'),
       h('p', {}, 'Every open task, from backlog to a draft a person merges.')),
