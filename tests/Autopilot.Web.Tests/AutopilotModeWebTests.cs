@@ -143,7 +143,7 @@ public sealed class AutopilotModeWebTests
         Assert.Contains("headerSwitch()", app);
         Assert.Contains("refreshMode()", app);
         var pool = WwwrootFiles.Read("js/poolunattended.js");
-        Assert.Contains("poolBanner()", pool);
+        Assert.Contains("poolBanner()", WwwrootFiles.Read("js/pool.js"));
         Assert.DoesNotContain("autopilotSwitch", pool);
         Assert.DoesNotContain("settingsautopilot", WwwrootFiles.Read("js/settings.js"));
         var mode = WwwrootFiles.Read("js/settingsautopilot.js");
