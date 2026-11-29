@@ -50,7 +50,8 @@ public sealed class NavigationLayoutTests
         var dom = Wwwroot("js/dom.js");
         Assert.Contains("export function statsStrip(", dom);
         Assert.Contains("'Refresh'", dom);
-        Assert.Contains("updated ${clock()} every", dom);
+        Assert.Contains("export function liveIndicator(", dom);
+        Assert.Contains("const live = liveIndicator({", dom);
         Assert.Contains("statsStrip({", Wwwroot("js/app.js"));
     }
 
@@ -176,8 +177,10 @@ public sealed class NavigationLayoutTests
         Assert.Contains("'Select a task'", js);
         Assert.DoesNotContain("Waiting for a person", js);
         Assert.DoesNotContain("waitingPanel", js);
-        Assert.Contains("link(key, 'inbox') }, 'Inbox'", js);
-        Assert.Contains("link(key, 'runs') }, 'Runs'", js);
+        // The owner removed the Inbox and Runs links and the Refresh button: the page reads itself (D-047).
+        Assert.DoesNotContain("link(key, 'inbox') }, 'Inbox'", js);
+        Assert.DoesNotContain("link(key, 'runs') }, 'Runs'", js);
+        Assert.Contains("liveIndicator({ every: 10", js);
         Assert.Contains("class: 'pipeline-filters'", js);
         Assert.Matches(@"\.pipeline-filters\s*\{[^}]*flex-wrap: wrap", css);
         Assert.DoesNotMatch(@"\.pipeline-filters\s*\{[^}]*overflow", css);

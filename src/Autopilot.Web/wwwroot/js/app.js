@@ -13,6 +13,7 @@ import * as wizard from './wizard.js';
 import { pipelineHref, isOldRunsList } from './pipelinelink.js';
 import { headerSwitch, refreshMode } from './settingsautopilot.js';
 import { parseRoute, projectPage } from './routes.js';
+import { watchBuild } from './build.js';
 import './feedback.js';
 headerSwitch();
 
@@ -78,7 +79,16 @@ switcher.addEventListener('change', () => {
 let generation = 0;
 let shownPage = '';
 
+// A deploy while the page is open: say so, and load the new page files at the next page change (nothing typed is lost).
+let build = null;
+function newBuild() {
+  if (document.getElementById('new-build')) return;
+  document.body.prepend(h('div', { id: 'new-build', class: 'banner new-build', role: 'status' }, 'A new version of Autopilot is running. ',
+    h('button', { type: 'button', class: 'sm', onclick: () => location.reload() }, 'Reload now')));
+}
+
 async function route() {
+  if (build && build.changed()) { location.reload(); return; }
   const mine = ++generation;
   if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
   const r = parse();
@@ -183,4 +193,6 @@ try {
 } catch (e) {
   toast(e.message, true);
 }
+build = watchBuild(state.build, async () => (await get('/state')).build, newBuild);
+addEventListener('visibilitychange', () => { if (!document.hidden && build) build.check(); });
 route();
