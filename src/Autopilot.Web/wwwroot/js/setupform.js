@@ -30,8 +30,10 @@ function number(draft, path, min = 1) {
 }
 /** The two merge gate size limits (test files and test lines do not count): the draft property, the config name, the label, the default and the range allowed when saving. */
 export const GATE_LIMITS = [
-  { path: 'maxFilesChanged', name: 'gate.maxFilesChanged', label: 'Most files changed (tests not counted)', def: 6, min: 1, max: 200 },
-  { path: 'maxSourceLinesChanged', name: 'gate.maxSourceLinesChanged', label: 'Most source lines changed (tests not counted)', def: 150, min: 10, max: 5000 },
+  { path: 'maxFilesChanged', name: 'gate.maxFilesChanged', label: 'Most files changed (tests not counted)', def: 6, min: 1, max: 200,
+    example: 'For example, a front-end change to a component, its template, its style and two translation files is already 5 files.' },
+  { path: 'maxSourceLinesChanged', name: 'gate.maxSourceLinesChanged', label: 'Most source lines changed (tests not counted)', def: 150, min: 10, max: 5000,
+    example: 'Added and removed lines both count.' },
 ];
 
 /**
@@ -56,14 +58,113 @@ function limitField(draft, l) {
   input.addEventListener('input', () => { draft[l.path] = input.value === '' ? NaN : Number(input.value); });
   return field(l.label, input,
     `Default ${l.def}. Current value ${loaded}. Allowed when saving: whole numbers from ${l.min} to ${l.max}. ` +
-    'A larger limit loosens this review check: bigger changes pass the gate without a closer look, and the change is recorded in the history.');
+    `A change over this limit is stopped by the gate and goes to a person (needs-human) instead of becoming a draft for review. ${l.example} ` +
+    'A larger limit loosens this review check: bigger changes pass the gate without a closer look, and the change is recorded in the history. ' +
+    'Press Check to compare the limit with the recent merged changes of this repository.');
 }
 
-function check(draft, path, label) {
+/** Help of "Changed source code must come with a test change", with an example of what it blocks. */
+export const TEST_CHANGE_HELP =
+  'When this is on, a change that touches files outside the test files must also add or change a test file, or it goes to a person (needs-human). ' +
+  'For example, a change that only edits a stylesheet (button.css) or only a template (button.html) touches no test file, so it is blocked. ' +
+  'Turn it off if such changes are common in this repository.';
+
+function check(draft, path, label, hint) {
   const box = h('input', { type: 'checkbox' });
   box.checked = !!getPath(draft, path);
   box.addEventListener('change', () => setPath(draft, path, box.checked));
-  return h('label', { class: 'radio-line' }, box, h('span', {}, label));
+  return h('label', { class: 'radio-line' }, box, h('span', {}, label, hint ? h('div', { class: 'hint' }, hint) : null));
+}
+
+/** Reads the effective model of each role for the draft: of a registered project (`projectKey`) or of the wizard draft. */
+export function loadEffectiveModels(draft, projectKey) {
+  return projectKey ? post(`/projects/${encodeURIComponent(projectKey)}/setup/models`, draft) : post('/wizard/models', draft);
+}
+
+const MODEL_SOURCE_TEXT = {
+  task: 'from a task label', pool: 'from the pool settings', project: 'from the project settings',
+  default: 'built-in default, used because no task, pool or project setting names a valid model',
+};
+
+/** One line saying which model a role uses and where it comes from, e.g. "Effective model: opus (from the project settings)". */
+export function effectiveModelText(m) {
+  return `Effective model: ${m.model} (${MODEL_SOURCE_TEXT[m.source] || m.source})`;
+}
+
+function renderEffectiveModel(target, m) {
+  clear(target);
+  if (!m) return;
+  target.append(h('div', { class: 'hint' }, effectiveModelText(m)),
+    ...(m.problems || []).map(p => h('div', { class: 'banner warn' }, p)));
+}
+
+/** The model fields of the Models section: the draft path, the autopilot.json key, the label and the effective-model role. */
+export const MODEL_FIELDS = [
+  { path: 'triage.model', key: 'roles.triage.model', label: 'Triage', role: 'triage' },
+  { path: 'implementer.model', key: 'roles.implementer.model', label: 'Implementer', role: 'implementer' },
+  { path: 'reviewer.model', key: 'roles.reviewer.model', label: 'Reviewer', role: 'reviewer' },
+  { path: 'masterModel', key: 'pool.master.model', label: 'Pool master', role: null },
+];
+
+/** The note next to every model field: the pool reads the models when it starts. */
+export const MODEL_RESTART_NOTE = 'applies after pool restart';
+
+const OTHER_MODEL = /^[A-Za-z0-9._-]{1,100}$/;
+
+/** What a selector shows for a stored value: 'default' (null or empty), a known id, or 'other' with the free text. */
+export function modelChoice(value, knownIds) {
+  const v = (value || '').trim();
+  if (!v) return { choice: 'default', other: '' };
+  const known = (knownIds || []).find(id => id.toLowerCase() === v.toLowerCase());
+  return known ? { choice: known, other: '' } : { choice: 'other', other: v };
+}
+
+/** The value a selector stores: null for Default (and for an empty Other), the id, or the trimmed free text. */
+export function modelValue(choice, other) {
+  if (choice === 'default') return null;
+  if (choice === 'other') { const v = (other || '').trim(); return v || null; }
+  return choice;
+}
+
+/** The same rule as the server's save check: null is fine, a known id is fine, another id must match OTHER_MODEL. */
+export function modelIdProblem(key, value, knownIds) {
+  if (value == null || value === '') return null;
+  if ((knownIds || []).some(id => id.toLowerCase() === String(value).trim().toLowerCase()) || OTHER_MODEL.test(value)) return null;
+  return `${key} is "${value}". Choose Default, one of ${(knownIds || []).join(', ')}, or another id of 1 to 100 letters, digits, '.', '-' or '_' without spaces.`;
+}
+
+/**
+ * The Models section of the Settings page: one selector per role (triage, implementer, reviewer, pool master) with
+ * Default, the known model ids and Other with a free-text id. Every field says when a change applies.
+ */
+export function modelsSection(draft, knownIds, ctx = {}) {
+  const effective = {};
+  let timer = null;
+  const refresh = async () => {
+    try {
+      const models = await loadEffectiveModels(draft, ctx.projectKey);
+      for (const m of models) if (effective[m.role]) renderEffectiveModel(effective[m.role], m);
+    } catch { /* the line stays as it was */ }
+  };
+  const later = () => { clearTimeout(timer); timer = setTimeout(refresh, 400); };
+  const one = f => {
+    const start = modelChoice(getPath(draft, f.path), knownIds);
+    const select = h('select', { 'aria-label': `${f.label} model`, 'data-model': f.key },
+      h('option', { value: 'default', selected: start.choice === 'default' }, 'Default'),
+      ...(knownIds || []).map(id => h('option', { value: id, selected: start.choice === id }, id)),
+      h('option', { value: 'other', selected: start.choice === 'other' }, 'Other'));
+    const other = h('input', { type: 'text', class: 'mono', placeholder: 'another model id', autocomplete: 'off', spellcheck: 'false', 'aria-label': `${f.label} other model id` });
+    other.value = start.other;
+    other.hidden = start.choice !== 'other';
+    const store = () => { other.hidden = select.value !== 'other'; setPath(draft, f.path, modelValue(select.value, other.value)); later(); };
+    select.addEventListener('change', store);
+    other.addEventListener('input', store);
+    const box = f.role ? (effective[f.role] = h('div', { 'aria-live': 'polite', 'data-role': f.role })) : null;
+    return field(`${f.label} (${f.key})`, h('div', { class: 'stack' }, select, other, box),
+      `Default stores null: the claude CLI picks the model. Other takes any id of letters, digits, '.', '-' and '_'. Note: ${MODEL_RESTART_NOTE}.`);
+  };
+  refresh();
+  return h('div', { class: 'form-grid', 'data-part': 'models' }, ...MODEL_FIELDS.map(one));
 }
 
 export const TRUST_LEVELS = [
@@ -187,12 +288,26 @@ export const STEPS = [
   },
   {
     id: 5, title: 'Agent', purpose: 'Who the agent commits as, which models each role uses, and how much it may do before the gate looks at the result.',
-    build(draft) {
+    build(draft, ctx = {}) {
+      const effective = {};
+      let timer = null;
+      const refresh = async () => {
+        try {
+          const models = await loadEffectiveModels(draft, ctx.projectKey);
+          for (const m of models) if (effective[m.role]) renderEffectiveModel(effective[m.role], m);
+        } catch { /* the line stays as it was; the checks name the problem */ }
+      };
+      const later = () => { clearTimeout(timer); timer = setTimeout(refresh, 400); };
       const role = (label, path) => h('fieldset', {}, h('legend', {}, label),
         h('div', { class: 'form-grid' },
-          field('Model', text(draft, `${path}.model`, { mono: true, placeholder: 'empty: Claude Code default' }), 'A model name or alias such as sonnet or opus.'),
+          // On the Settings page the Models section holds the model of each role.
+          ctx.mode === 'edit' ? null : field('Model', h('div', { class: 'stack' },
+            text(draft, `${path}.model`, { mono: true, placeholder: 'empty: the effective model below is used', onchange: later }),
+            effective[path] = h('div', { 'aria-live': 'polite', 'data-role': path })),
+          'A model name or alias such as sonnet or opus. When empty, the pool or project model is used, else the built-in default.'),
           field('Most tool calls', number(draft, `${path}.maxToolCalls`), 'After this many calls every further call is denied.'),
           path === 'triage' ? null : field('Allowed commands', lines(draft, `${path}.allowedCommands`, 6), 'One command per line. A shell command runs when it equals a line or starts with it followed by a space. The configured build and test commands are always allowed for the implementer.')));
+      refresh();
       return h('div', { class: 'stack' },
         h('fieldset', {}, h('legend', {}, 'Agent identity'), h('div', { class: 'form-grid' },
           field('Name', text(draft, 'identity.name'), 'The author name of the agent\'s commits.'),
@@ -200,7 +315,7 @@ export const STEPS = [
         role('Triage', 'triage'), role('Implementer', 'implementer'), role('Reviewer', 'reviewer'),
         h('fieldset', {}, h('legend', {}, 'Limits the gate enforces'), h('div', { class: 'form-grid' },
           ...GATE_LIMITS.map(l => limitField(draft, l)),
-          check(draft, 'requireTestChange', 'Changed source code must come with a test change'))));
+          check(draft, 'requireTestChange', 'Changed source code must come with a test change', TEST_CHANGE_HELP))));
     },
   },
 ];

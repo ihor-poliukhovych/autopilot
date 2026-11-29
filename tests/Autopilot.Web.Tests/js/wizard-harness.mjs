@@ -1,0 +1,243 @@
+// Runs the real wwwroot/js/wizard.js (with a fake api.js, a fake window, a fake localStorage and a tiny fake DOM).
+// Usage: node wizard-harness.mjs <scenario> <dir>. Prints one JSON object on stdout; WizardDraftTests asserts on it.
+
+class FakeNode {
+  constructor() { this.parentNode = null; }
+  remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(c => c !== this); this.parentNode = null; }
+}
+class FakeText extends FakeNode {
+  constructor(text) { super(); this.text = String(text); }
+  get textContent() { return this.text; }
+}
+class FakeElement extends FakeNode {
+  constructor(tag) {
+    super();
+    this.tagName = tag; this.children = []; this.attrs = {}; this.listeners = {}; this.style = { cssText: '' };
+    this.className = ''; this.value = ''; this.dataset = {}; this.disabled = false; this.checked = false;
+  }
+  get textContent() { return this.children.map(c => c.textContent).join(''); }
+  set textContent(v) { this.replaceChildren(); this.append(String(v)); }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+  focus() {}
+  append(...items) {
+    for (const item of items) {
+      const node = item instanceof FakeNode ? item : new FakeText(item);
+      node.remove(); node.parentNode = this; this.children.push(node);
+    }
+  }
+  replaceChildren() { for (const c of this.children) c.parentNode = null; this.children = []; }
+  get isConnected() { return true; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+}
+
+// Events bubble from the target up through its parents, like input, change and click do in a browser.
+const fire = (el, type) => {
+  const ev = { type, target: el, key: '', preventDefault() {}, stopPropagation() {} };
+  const out = [];
+  for (let n = el; n; n = n.parentNode) for (const fn of n.listeners?.[type] ?? []) out.push(fn(ev));
+  return out;
+};
+
+const elements = {};
+globalThis.Node = FakeNode;
+globalThis.document = {
+  createElement: t => new FakeElement(t),
+  createTextNode: t => new FakeText(t),
+  getElementById: id => (elements[id] ??= new FakeElement('div')),
+  activeElement: null,
+  hidden: false,
+};
+
+// localStorage: a Map; `failWrites` makes every setItem throw like a full quota.
+const store = new Map();
+let failWrites = false;
+globalThis.localStorage = {
+  getItem: k => (store.has(k) ? store.get(k) : null),
+  setItem: (k, v) => { if (failWrites) throw new Error('QuotaExceededError'); store.set(k, String(v)); },
+  removeItem: k => { store.delete(k); },
+};
+
+// The window: capture listeners run before the others, stopImmediatePropagation ends the dispatch, a listener
+// removed during a dispatch is not called (as in a browser).
+const reg = { capture: {}, bubble: {} };
+let hash = '#/new';
+let asked = 0;
+let answer = false;
+const dispatch = (type, ev) => {
+  let stopped = false;
+  ev.stopImmediatePropagation = () => { stopped = true; };
+  const list = [...(reg.capture[type] || []).map(f => ['capture', f]), ...(reg.bubble[type] || []).map(f => ['bubble', f])];
+  for (const [phase, f] of list) {
+    if (stopped) break;
+    if (!(reg[phase][type] || []).includes(f)) continue;
+    f(ev);
+  }
+  return ev;
+};
+const win = {
+  location: { get hash() { return hash; }, set hash(v) { hash = v; dispatch('hashchange', {}); } },
+  addEventListener(t, f, capture) { ((capture ? reg.capture : reg.bubble)[t] ||= []).push(f); },
+  removeEventListener(t, f, capture) { const r = capture ? reg.capture : reg.bubble; r[t] = (r[t] || []).filter(x => x !== f); },
+  confirm: () => { asked++; return answer; },
+  scrollTo() {},
+};
+globalThis.window = win;
+const listeners = () => ['hashchange', 'beforeunload'].reduce((n, t) => n + (reg.capture[t] || []).length + (reg.bubble[t] || []).length, 0);
+
+const realSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (fn, ms) => realSetTimeout(fn, Math.min(ms, 1));
+const settle = () => new Promise(r => realSetTimeout(r, 20));
+
+const [, , scenario, dir] = process.argv;
+const base = 'file:///' + dir.replace(/\\/g, '/') + '/';
+const wizard = await import(new URL('wizard.js', base).href);
+const D = await import(new URL('wizard-draft.js', base).href);
+
+// The fake api: the analysis of the folder, the checks (always passing) and the create call.
+const calls = [];
+let checkRound = 0;
+globalThis.__api = {
+  get: async path => { calls.push('GET ' + path); throw new Error('unexpected ' + path); },
+  post: async (path, body) => {
+    calls.push('POST ' + path);
+    if (path === '/wizard/analyze') {
+      return {
+        draft: {
+          repositoryFolder: body.folder, baseBranch: 'main', key: 'demo', displayName: 'Demo', buildCommand: 'dotnet build', testCommand: 'dotnet test',
+          writablePaths: ['src/**'], riskPaths: [], testPaths: [], context: [], taskSource: 'local', ado: { auth: 'pat' },
+          identity: { name: 'Autopilot', email: 'autopilot@localhost' }, triage: { maxToolCalls: 10 }, implementer: { maxToolCalls: 10, allowedCommands: [] },
+          reviewer: { maxToolCalls: 10, allowedCommands: [] }, maxFilesChanged: 6, maxSourceLinesChanged: 150, requireTestChange: false, repoAssets: 'none',
+        },
+        analysis: { baseBranch: null, key: null, displayName: null, build: null, test: null, writablePaths: [], riskPaths: [], context: [], needsInput: [], warnings: [], taskSource: null, agentCommands: [] },
+        contextWarning: '',
+      };
+    }
+    if (path === '/wizard/check') { checkRound++; return { passed: true, checks: [{ name: `Round ${checkRound}`, status: 'ok' }] }; }
+    if (path === '/projects') return {};
+    throw new Error('unexpected ' + path);
+  },
+  put: async path => { calls.push('PUT ' + path); return {}; },
+};
+const count = p => calls.filter(c => c === p).length;
+
+const all = (el, out = []) => { for (const c of el.children || []) if (c instanceof FakeElement) { out.push(c); all(c, out); } return out; };
+const button = (view, text) => all(view).find(e => e.tagName === 'button' && e.textContent === text);
+const fieldInput = (view, label) => all(view).find(e => e.className === 'field' && e.children[0]?.textContent === label)?.children[1];
+const folderInput = view => all(view).find(e => e.tagName === 'input' && e.attrs['aria-label'] === 'Repository folder');
+const click = async el => { await Promise.all(fire(el, 'click')); await settle(); };
+const type = (el, value) => { el.value = value; fire(el, 'input'); };
+const routed = [];
+let stop = null;
+// The app router: a non-capture hashchange listener added before the page, which leaves the page (its cleanup).
+win.addEventListener('hashchange', () => { routed.push(hash); if (stop) { stop(); stop = null; } });
+const goes = [];
+const mount = async () => {
+  const view = new FakeElement('div');
+  stop = await wizard.render({ view, go: p => goes.push(p), refreshState: async () => ({}) });
+  return view;
+};
+const analyze = async (view, folder) => { type(folderInput(view), folder); await click(button(view, 'Analyze the folder')); };
+const saved = folder => { const v = store.get(D.draftKey(folder)); return v ? JSON.parse(v) : null; };
+
+let result;
+switch (scenario) {
+  case 'save-restore-create': {
+    let view = await mount();
+    const offerAtFirst = !!button(view, 'Continue where you left off');
+    await analyze(view, 'C:\\code\\Demo\\');
+    const first = saved('c:/code/demo');
+    type(fieldInput(view, 'Display name'), 'Edited name');
+    const afterEdit = saved('C:/Code/Demo')?.draft?.displayName;
+    stop(); stop = null;
+    const before = { analyze: count('POST /wizard/analyze'), checks: count('POST /wizard/check') };
+
+    // Come back: the most recent folder is offered and restored without a new analysis or check run.
+    view = await mount();
+    await click(button(view, 'Continue where you left off'));
+    const restored = {
+      analyze: count('POST /wizard/analyze'), checks: count('POST /wizard/check'),
+      displayName: fieldInput(view, 'Display name')?.value, fromEarlier: view.textContent.includes('From earlier'),
+      earlierRound: view.textContent.includes('Round 1'), createEnabled: !button(view, 'Add this project').disabled,
+    };
+
+    // Create runs the checks again first, then POST /projects; the saved draft and the guard are gone.
+    await click(button(view, 'Add this project'));
+    result = {
+      offerAtFirst, first: first && { mode: first.mode, folder: first.folder, displayName: first.draft.displayName, hasAnalysis: !!first.analysis, checkSteps: first.checks.map(c => c[0]) },
+      afterEdit, before, restored,
+      afterCreate: { checks: count('POST /wizard/check'), projects: count('POST /projects'), order: calls.slice(-2), saved: saved('c:/code/demo'), last: store.get(D.LAST_FOLDER) ?? null, listeners: listeners(), goes },
+    };
+    break;
+  }
+  case 'typed-folder': {
+    let view = await mount();
+    await analyze(view, '/home/me/app');
+    stop(); stop = null;
+    store.delete(D.LAST_FOLDER);
+    view = await mount();
+    const offerEmpty = !!button(view, 'Continue where you left off');
+    type(folderInput(view), '/home/me/other');
+    const offerOther = !!button(view, 'Continue where you left off');
+    type(folderInput(view), '/home/me/app/');
+    const offerTyped = !!button(view, 'Continue where you left off');
+    stop(); stop = null;
+    result = { offerEmpty, offerOther, offerTyped };
+    break;
+  }
+  case 'guard': {
+    const view = await mount();
+    const unload = () => { let p = false; dispatch('beforeunload', { preventDefault() { p = true; } }); return p; };
+    const o = { folderUnload: unload() };
+    win.location.hash = '#/projects';           // nothing to lose on the folder step: no question, the router leaves
+    o.folderStep = { asked, hash, routed: routed.length };
+    // Back on the wizard with a draft (review page).
+    hash = '#/new';
+    const view2 = await mount();
+    await analyze(view2, 'C:\\code\\demo');
+    type(fieldInput(view2, 'Display name'), 'Mine');
+    o.reviewUnload = unload();
+    answer = false;
+    win.location.hash = '#/p/x/tasks';           // declined: stays on the wizard, the router never ran, the edit is there
+    o.declined = { asked, hash, routed: routed.length, displayName: fieldInput(view2, 'Display name')?.value, stillMounted: stop !== null };
+    answer = true;
+    win.location.hash = '#/projects';            // confirmed: the router leaves and the page removes its guard
+    o.confirmed = { asked, hash, routed: routed.length, listeners: listeners() };
+    o.kept = saved('c:/code/demo')?.draft?.displayName;
+    result = o;
+    void view;
+    break;
+  }
+  case 'start-again': {
+    const view = await mount();
+    await analyze(view, 'C:\\code\\demo');
+    const before = !!saved('c:/code/demo');
+    const pending = fire(button(view, 'Choose another folder'), 'click');
+    await settle();
+    await click(button(elements.dialog, 'Start again'));
+    await Promise.all(pending); await settle();
+    result = { before, after: saved('c:/code/demo'), folderStep: !!folderInput(view), offer: !!button(view, 'Continue where you left off'), unload: (() => { let p = false; dispatch('beforeunload', { preventDefault() { p = true; } }); return p; })() };
+    stop();
+    break;
+  }
+  case 'quota': {
+    failWrites = true;
+    let view = await mount();
+    await analyze(view, 'C:\\code\\demo');
+    const review = !!button(view, 'Add this project');
+    type(fieldInput(view, 'Display name'), 'In memory');
+    stop(); stop = null;
+    view = await mount();
+    const offer = !!button(view, 'Continue where you left off');
+    if (offer) await click(button(view, 'Continue where you left off'));
+    result = { review, stored: store.size, offer, displayName: fieldInput(view, 'Display name')?.value ?? null, analyze: count('POST /wizard/analyze') };
+    stop();
+    break;
+  }
+  default: throw new Error('unknown scenario ' + scenario);
+}
+console.log(JSON.stringify(result));
+process.exit(0);

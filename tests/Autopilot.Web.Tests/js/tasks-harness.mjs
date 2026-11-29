@@ -78,7 +78,7 @@ globalThis.__api = {
   get: async path => {
     calls.push('GET ' + path.replace('/projects/k', ''));
     if (path.endsWith('/tasks/tree')) return [{ id: 1, title: 'Task 1', status: 'not started', children: [] }, { id: 2, title: 'Task 2', status: 'not started', children: [] }];
-    if (path.includes('/tasks?')) {
+    if (path.includes('/tasks?') || path.endsWith('/tasks')) {
       return { page: 1, pageSize: 200, total: 2, items: [item(1), item(2)], counts: { all: 2, needsHuman: 0, agentReady: 0, notTriaged: 2, stale: 0 },
         status: { busy: state.busy, owner: 'x' }, triageJobs: state.triage, activeJobs: {}, localTasks: true, legacyTaskFiles: false,
         // Task 1 went through the pipeline, task 2 did not.
@@ -93,7 +93,7 @@ globalThis.__api = {
   put: async path => { calls.push('PUT ' + path.replace('/projects/k', '')); return {}; },
 };
 
-const lists = () => calls.filter(c => c.startsWith('GET /tasks?')).length;
+const lists = () => calls.filter(c => c.startsWith('GET /tasks?') || c === 'GET /tasks').length;
 const trees = () => calls.filter(c => c === 'GET /tasks/tree').length;
 const settle = () => new Promise(r => realSetTimeout(r, 20));
 const mount = async rest => {
@@ -109,7 +109,7 @@ switch (scenario) {
   case 'visit': {
     const { view, stop } = await mount([]);
     const afterOpen = { calls: [...calls], lists: lists(), trees: trees() };
-    const rows = view.querySelectorAll('.tree-row');
+    const rows = view.querySelectorAll('.tt-item');
     rows[1].fire('click'); await settle();             // select another task: the detail loads, the list does not
     const afterSelect = { lists: lists(), trees: trees() };
     buttonText(view, 'Refresh').fire('click'); await settle();
@@ -159,10 +159,25 @@ switch (scenario) {
     const hasForm = view.querySelectorAll('.card').some(c => c.textContent.includes('Save changes'));
     const panels = view.querySelectorAll('.pdetail').length;
     const tabs = tabsOf();
-    view.querySelectorAll('.tree-row')[0].fire('click'); await settle();
+    view.querySelectorAll('.tt-item')[0].fire('click'); await settle();
     const pipelineTabs = tabsOf().filter(t => t === 'progress');
     stop();
     result = { tabs, selected, hasForm, panels, pipelineTabs };
+    break;
+  }
+  case 'table': {
+    // Task 436: the page opens on the whole table; a row opens the shared panel beside it; Close brings the table back.
+    const { view, stop } = await mount([]);
+    const layout = () => view.querySelectorAll('.tasks-layout')[0];
+    const panels = () => view.querySelectorAll('.pdetail').length;
+    const open = { detail: layout().hasClass('has-detail'), panels: panels(), rows: view.querySelectorAll('.tt-item').length };
+    view.querySelectorAll('.tt-item')[0].fire('click'); await settle();
+    const clicked = { detail: layout().hasClass('has-detail'), panels: panels(), selected: view.querySelectorAll('.tt-item').find(r => r.hasClass('selected'))?.dataset.id ?? null };
+    view.querySelectorAll('.tt-close')[0].fire('click'); await settle();
+    const closed = { detail: layout().hasClass('has-detail'), panels: panels() };
+    stop();
+    result = { openDetail: open.detail, openPanels: open.panels, rows: open.rows, clickedDetail: clicked.detail, clickedPanels: clicked.panels,
+      selected: clicked.selected, closedDetail: closed.detail, closedPanels: closed.panels, lists: lists() };
     break;
   }
   case 'panel-missing': {

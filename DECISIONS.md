@@ -657,3 +657,131 @@ re-queueing parked tasks and pausing on repeated failures stay a later task, wit
 Consequences: the running pool picks the check up only after it is restarted with this build. An old binary
 that reads a run holding a `SelfCheck` event would fail to parse it, so the pool and the UI must be updated
 together.
+
+## D-040 The Claude Code sign-in is shown and renewed from Settings, by the person in a console window (accepted, 2026-11-29)
+
+Context: every agent run uses the Claude Code sign-in of the computer (`claude` on PATH, its config folder in
+the user profile). On 29 Nov 2026 that account hit its 5-hour limit while the person had already signed in to
+another account in the desktop app; the pool kept the old one and nothing on the site showed which account it
+used.
+
+Decision: the Settings page has a "Claude Code account" group. `GET /api/claude/account` runs
+`claude auth status` with the same program the agent runs start and returns only `loggedIn`, `email`,
+`subscription`, `plan` and a problem text, never tokens or organisation ids. `POST /api/claude/login` opens
+`claude auth login` in a console window of its own (Windows only; elsewhere it returns the command to run).
+The person signs in there and in the browser; the UI never sees a password or a code. The page then reads
+the account every 3 seconds for up to 5 minutes until it changes. A sign-in form inside the page was rejected:
+it would have to pass the login link and code through the UI.
+
+Consequences: the sign-in is per computer, so the group is the same on every project. The running pool picks
+up a new sign-in on its next agent call, without a restart. Pausing the pool on a usage limit and offering the
+sign-in from that banner is task 569 (after 209).
+
+## D-041 A usage limit or a lost sign-in pauses the pool from any agent, as one Inbox item (accepted, 2026-11-29)
+
+Context: on 29 Nov 2026 the Claude Code account hit its 5-hour limit. The pause on a usage limit (task 209)
+did not start: Claude Code wrote "You've hit your 5-hour limit", and the classifier only knew the exact phrase
+"hit your limit". Triage and the pool master never checked their own errors at all. In six minutes the pool
+parked 95 tasks (failed retries, "could not be triaged", "the master did not decide", and every task that
+depended on them) and the Inbox got an item for each (task 569).
+
+Decision: `UsageLimit` matches "hit your ... limit" with up to two words in between (5-hour, weekly, Opus). The
+same pause is used whichever agent meets the error: the implementer, triage (a missing triage result whose
+error is an infrastructure error), the pool master answering a question (`MasterAnswer.Failure` carries the run
+error) and the pool master looking at a failure. The task stays in its place in the queue, no retry is used,
+and the pool waits until the reset time in the message. While the pool is paused by itself, the Inbox shows one
+"paused" item for the whole pause instead of one per task; a pause a person set is not shown there. When the
+pause is about the account (`PoolPause.AccountProblem`: usage limit or sign-in), the pause block on the Pool page
+and the Inbox item offer "Sign in with another account" (D-040).
+
+Consequences: the running pool keeps the old behaviour until it is restarted with this build. Tasks parked
+before this change stay parked; they are put back with `autopilot pool unpark`.
+
+## D-042 The Tasks page is one table, and the shared panel opens only for an opened task (accepted, 2026-11-29)
+
+Context: the Tasks page kept the task tree in a 420px column and always showed a task on the right, picking the
+first one when none was asked for. The redesign mock-up drawn for task 436 shows the Tasks page as a table across
+the page, capped at 1440px and centred, and the task panel beside a narrow list once a task is opened. The person
+had decided that the stats strip shows the existing counts in one row and replaces the "N open" text.
+
+Decision: the Tasks page is a table with the columns Task, Triage, Autopilot steps, Labels and Last
+(`tasks-table.js`). Groups are rows with a chevron, "group · N tasks" and a progress bar; their tasks sit indented
+under them, and a collapsed group hides them (the same remembered state as before). The steps column shows the
+task's seven dots from its pipeline card and one line with the current step and what waits there ("Merge · Review
+draft"); a closed task, which only the tree knows, shows "Done · closed". The page has no title: the stats strip
+(All, Needs a person, Agent-ready, Not triaged, Stale triage, with counts) is also the triage filter, the actions
+(Refresh, Group, + New task) sit on its right, and the search row is under it. Without a task in the address
+nothing is selected and the table takes the page. A click on a row (or Enter) opens the shared panel (D-036) on the
+Task tab, puts the task in the address and narrows the table to number, title, steps and age; Close goes back. Rows
+keep the checkboxes and the selection bar, and a row dropped on a group row moves there. The whole table asks for
+the list without a page size, so every open task has its triage and steps; a filter still pages the flat list. The
+colours are this app's tokens; the mock-up's own palette is not copied.
+
+Consequences: the Tasks page no longer draws the shared tree component (`tree.js` stays for Knowledge and keeps
+`expandedStore` and `canMoveTo` for the table). A task dropped on the table's header row leaves its group, as the
+tree's root did. Below 900px an open task hides the list, and Close brings it back. At 375px a row is a card with
+44px targets.
+
+## D-043 An open page reloads itself after a deploy (accepted, 2026-11-29)
+
+After a UI deploy, Ihor saw the old Pipeline panel until he reloaded without the cache. The page files already go out
+with `Cache-Control: no-cache` and an ETag, so a normal reload revalidates them. But this is a single-page app: moving
+between pages changes only the address after `#`, so an open tab never loads its modules again.
+
+Decision: `/api/state` names the build of the page files (`build`, a hash of the embedded `wwwroot`). The page
+remembers the build it started with and checks it every minute and when its tab becomes visible again. After a deploy
+it shows a banner with "Reload now" and reloads by itself at the next page change, so nothing typed is lost.
+
+Consequences: a deploy reaches an open page within a minute and one page change; the page files keep `no-cache` and
+the ETag (a test checks both).
+
+## D-044 "Running only" counts the tasks the pool runs (accepted, 2026-11-29)
+
+"Running only" on the Pipeline page showed "Nothing to show" while the pool ran four tasks: it knew only background
+jobs, and the pool runs its tasks in its own process, not as jobs.
+
+Decision: the task list returns `poolRunning`, the pool's running slots with their stage, attempt and stage start.
+The page treats those tasks as running, like a job: they pass "Running only", sort first, and their row shows the
+stage and how long it has run.
+
+Consequences: one more read of the pool slots per list read (a small table).
+
+## D-045 Opening a task never moves the list (accepted, 2026-11-29)
+
+In a long Pipeline or Tasks list, a click on a task opened its panel at the top of the right column, far above the
+row. A panel taller than the screen does not stick, so nothing seemed to happen until the person scrolled up, and the
+Pipeline page rebuilt the whole list on every click.
+
+Decision: a click marks the new row and leaves the other rows alone. The panel opens level with the view (16 px under
+the top of the screen, never above its column), and the page does not scroll. The detail column has
+`overflow-anchor: none`, so the browser does not shift the page when the panel grows or shrinks. A refresh keeps
+the offset and the scroll.
+
+Consequences: after scrolling back up, an open panel stays where it was opened until the next task is picked.
+
+## D-046 The panel lists a task's questions compactly; only the open one is expanded (accepted, 2026-11-29)
+
+The Pipeline panel showed the full answer card even for a question that was already answered and only waited for
+triage, and it showed nothing of the earlier questions of the task.
+
+Decision: the steps read returns the task's questions from its history: each needs-human triage is a question, and
+the first "Answer to the triage question" comment after it is its answer. The panel lists every answered question
+on one line (question, then the answer after an arrow). Only an open question is expanded and highlighted, with the
+Inbox answer card. A question answered but still waiting for triage shows as a line, not as a card (`openOnly` in
+`needs.js`). The Inbox is unchanged.
+
+Consequences: a tracker task has no question history here (its questions live in the tracker).
+
+## D-047 Pages that read themselves show one live indicator; the Pipeline header loses its links (accepted, 2026-11-29)
+
+The Pipeline page header had Inbox and Runs links and a Refresh button that the owner did not want, and it read the
+list again only while a run was active. The Pool page had its own "updated ... every 10 s" text and button.
+
+Decision: one shared component, `liveIndicator` in `dom.js`: "Updated hh:mm:ss · every N s", a dot that beats on
+each read (red when a read failed), a bar that fills toward the next read, and a small refresh icon that spins while
+it loads. It reads every N seconds and skips a read while the tab is hidden. The Pipeline page reads every 10 s with
+it and keeps the selection, the open tab and the scroll across reads. The Pool page's stats strip uses it too. The
+Inbox and the Tasks page do not read themselves on a timer (Tasks only while a run or triage is active), so they
+keep what they have. The coming design restyles the component; pages only call it.
+
+Consequences: the Pipeline list is read every 10 s even when nothing runs.
