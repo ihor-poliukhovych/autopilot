@@ -156,6 +156,8 @@ public sealed class SecretRedactorTests
     [InlineData("The author wrote a note about tokens of appreciation and secret santa.")]
     [InlineData("Привет, мир! ünïcödé 日本語 text")]
     [InlineData("Program.cs, readme.md and a/b are plain.")]
+    [InlineData("The basic authentication bearer concept is explained in the docs.")]
+    [InlineData("Use basic authentication or bearer authentication for the API.")]
     [InlineData("")]
     public void Innocent_text_is_unchanged(string input) => Assert.Equal(input, SecretRedactor.Redact(input));
 
@@ -228,6 +230,13 @@ public sealed class SecretRedactorTests
     [InlineData("1.")]
     [InlineData("ab:")]
     [InlineData("Server=a;")]
+    [InlineData("https://")]
+    [InlineData("x@")]
+    [InlineData("password=\"")]
+    [InlineData("secret='")]
+    [InlineData("/")]
+    [InlineData("Basic ")]
+    [InlineData("authorization:")]
     public void Very_long_input_does_not_backtrack_catastrophically(string unit)
     {
         var text = string.Concat(Enumerable.Repeat(unit, 150_000));
@@ -262,9 +271,132 @@ public sealed class SecretRedactorTests
     [Fact]
     public void Exception_stack_trace_paths_are_masked()
     {
-        var ex = new Exception("x");
-        var output = SecretRedactor.Redact(new InvalidOperationException("boom", ex));
-        Assert.DoesNotContain(Environment.UserName.Length > 3 ? Environment.UserName : "\0", output.Replace("InvalidOperation", ""));
+        Exception ex;
+        try { Thrower(); ex = null!; }
+        catch (Exception e) { ex = e; }
+
+        // The raw trace carries a real source path (needs debug info, which test builds have).
+        var raw = ex.StackTrace ?? "";
+        Assert.Contains(" in ", raw);
+        var dir = System.IO.Path.GetDirectoryName(new System.Diagnostics.StackTrace(true).GetFrame(0)!.GetFileName())!;
+        Assert.Contains(dir, raw);
+
+        var output = SecretRedactor.Redact(ex);
+        Assert.DoesNotContain(dir, output);
+        Assert.Contains(SecretRedactor.Path, output);
+        Assert.True(output.Contains(":line ", StringComparison.Ordinal), output);
+        Assert.Equal(output, SecretRedactor.Redact(output));
+    }
+
+    private static void Thrower() => throw new InvalidOperationException("boom");
+
+    [Fact]
+    public void RedactException_and_RedactReport_match_Redact()
+    {
+        var ex = new InvalidOperationException("password=zz1");
+        Assert.Equal(SecretRedactor.Redact(ex), SecretRedactor.RedactException(ex));
+        Assert.Equal(SecretRedactor.Redact(ex), SecretRedactor.RedactReport(ex));
+        Assert.Equal(SecretRedactor.Redact("a@b.com"), SecretRedactor.RedactReport("a@b.com"));
+    }
+
+    [Theory]
+    [InlineData("Authorization: Basic dXNlcjpwYXNzd29yZA==", "dXNlcjpwYXNzd29yZA", "Authorization: Basic " + SecretRedactor.Token)]
+    [InlineData("authorization: Negotiate YIIabc123", "YIIabc123", "authorization: Negotiate " + SecretRedactor.Token)]
+    [InlineData("Authorization: Bearer abcdef1234567890xyz", "abcdef1234567890xyz", "Authorization: Bearer " + SecretRedactor.Token)]
+    [InlineData("Authorization: rawsecret99", "rawsecret99", "Authorization: " + SecretRedactor.Token)]
+    public void Authorization_header_is_masked_for_any_scheme(string input, string leaked, string expected)
+    {
+        var output = SecretRedactor.Redact(input);
+        Assert.DoesNotContain(leaked, output);
+        Assert.Equal(expected, output);
+        Assert.Equal(output, SecretRedactor.Redact(output));
+    }
+
+    [Fact]
+    public void Basic_credentials_outside_a_header_are_masked() =>
+        AssertMasked("sent Basic dXNlcjpwYXNzd29yZA== to it", "dXNlcjpwYXNzd29yZA", "Basic " + SecretRedactor.Token);
+
+    [Theory]
+    [InlineData("sk_live_abcdefghij1234567890")]
+    [InlineData("AIzaSyA-1234567890abcdefghijklmnopqrstu")]
+    [InlineData("npm_abcdefghijklmnopqrstuvwxyz0123456789")]
+    [InlineData("xoxb-1234567890-abcdefghij")]
+    public void Other_vendor_tokens_are_masked(string tokenText) => AssertMasked($"key {tokenText} end", tokenText, SecretRedactor.Token);
+
+    [Fact]
+    public void Windows_host_names_are_masked() => AssertMasked("machine DESKTOP-AB12CD3 and LAPTOP-9XYZ77Q", "AB12CD3", SecretRedactor.Host);
+
+    [Fact]
+    public void Url_host_is_masked_even_without_a_known_tld()
+    {
+        var output = SecretRedactor.Redact("open http://buildbox:8080/job/1 now");
+        Assert.Equal("open http://" + SecretRedactor.Host + ":8080/job/1 now", output);
+        Assert.Equal(output, SecretRedactor.Redact(output));
+    }
+
+    [Fact]
+    public void Escaped_json_values_are_masked()
+    {
+        var text = "{\"log\":\"{\\\"password\\\":\\\"hunter2\\\",\\\"n\\\":1}\"}";
+        var output = SecretRedactor.Redact(text);
+        Assert.DoesNotContain("hunter2", output);
+        Assert.Contains("\\\"n\\\":1", output);
+        Assert.Equal(output, SecretRedactor.Redact(output));
+    }
+
+    [Fact]
+    public void Multi_line_quoted_secret_is_fully_masked()
+    {
+        var text = "before\npassword=\"first line\nsecond line\r\nthird line\" after";
+        var output = SecretRedactor.Redact(text);
+        Assert.Equal("before\npassword=\"" + SecretRedactor.Secret + "\" after", output);
+        Assert.Equal(output, SecretRedactor.Redact(output));
+    }
+
+    [Fact]
+    public void Multi_line_single_quoted_secret_is_fully_masked()
+    {
+        var output = SecretRedactor.Redact("secret: 'a\nb\nc' end");
+        Assert.Equal("secret: '" + SecretRedactor.Secret + "' end", output);
+    }
+
+    [Fact]
+    public void Unterminated_quoted_password_is_masked_to_the_end_of_the_line()
+    {
+        var output = SecretRedactor.Redact("password=\"never closed\nnext line");
+        Assert.DoesNotContain("never closed", output);
+        Assert.Contains("next line", output);
+        Assert.Equal(output, SecretRedactor.Redact(output));
+    }
+
+    [Fact]
+    public void Unicode_around_a_secret_is_kept_and_secret_masked()
+    {
+        var output = SecretRedactor.Redact("пароль 🔒 password=hunter2 конец ✓");
+        Assert.Equal("пароль 🔒 password=" + SecretRedactor.Secret + " конец ✓", output);
+    }
+
+    [Fact]
+    public void Placeholders_are_stable_exact_strings()
+    {
+        Assert.Equal("[REDACTED:token]", SecretRedactor.Token);
+        Assert.Equal("[REDACTED:secret]", SecretRedactor.Secret);
+        Assert.Equal("[REDACTED:email]", SecretRedactor.Email);
+        Assert.Equal("[REDACTED:path]", SecretRedactor.Path);
+        Assert.Equal("[REDACTED:ip]", SecretRedactor.Ip);
+        Assert.Equal("[REDACTED:host]", SecretRedactor.Host);
+        Assert.Equal("[REDACTED:private-key]", SecretRedactor.PrivateKey);
+        Assert.Equal("[REDACTED:connection-string]", SecretRedactor.ConnectionString);
+        Assert.Equal("[REDACTED:credentials]", SecretRedactor.Credentials);
+        Assert.Equal("mail [REDACTED:email].", SecretRedactor.Redact("mail a.b@x.org."));
+        Assert.Equal("ip [REDACTED:ip] up", SecretRedactor.Redact("ip 10.1.2.3 up"));
+        Assert.Equal("t " + SecretRedactor.Token, SecretRedactor.Redact("t " + Gh));
+    }
+
+    [Fact]
+    public void Connection_string_exact_output()
+    {
+        Assert.Equal("c: " + SecretRedactor.ConnectionString, SecretRedactor.Redact("c: Server=s;Database=d;Password=p"));
     }
 
     [Fact]
@@ -280,8 +412,9 @@ public sealed class SecretRedactorTests
     public void Deep_inner_exception_chain_terminates()
     {
         Exception ex = new("leaf password=deep1");
-        for (var i = 0; i < 100; i++) ex = new Exception("level " + i, ex);
+        for (var i = 0; i < 200; i++) ex = new Exception("level " + i, ex);
         var output = SecretRedactor.Redact(ex);
+        Assert.Contains("[inner exceptions truncated]", output);
         Assert.DoesNotContain("deep1", output);
     }
 }

@@ -61,35 +61,47 @@ public static class SecretRedactor
         Fixed(@"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*", Token),
         Fixed(@"\bxox[abprs]-[A-Za-z0-9-]{10,}", Token),
         Fixed(@"\bsk-[A-Za-z0-9_-]{20,}", Token),
+        Fixed(@"\b[spr]k_(?:live|test)_[A-Za-z0-9]{10,}", Token),
+        Fixed(@"\bAIza[A-Za-z0-9_-]{35}", Token),
+        Fixed(@"\bnpm_[A-Za-z0-9]{36}\b", Token),
         // Azure DevOps PAT: 52 chars of base32 (lowercase a-z, 2-7), with at least one digit.
         Fixed(@"\b(?=[a-z2-7]{52}\b)(?=[a-z]*[2-7])[a-z2-7]{52}\b", Token),
-        Fixed(@"\b(Bearer|Basic)[ \t]+[A-Za-z0-9._~+/=-]{8,}", "$1 " + Token, RegexOptions.IgnoreCase),
+        // Authorization header with any scheme (the scheme word is kept, the credential is masked).
+        Fixed(@"(?<h>\bauthorization[ \t]*[:=][ \t]*(?>(?:(?:Bearer|Basic|Digest|Negotiate|NTLM|Token|ApiKey|Hawk|AWS4-HMAC-SHA256)[ \t]+)?))(?!\[REDACTED:)[^\s,;]+", "${h}" + Token, RegexOptions.IgnoreCase),
+        // Bare Bearer/Basic credentials. The value must look like a token (a digit or token symbol, or 24+ chars),
+        // so prose such as "basic authentication" is left alone.
+        Fixed(@"\b(Bearer|Basic)[ \t]+(?=[A-Za-z0-9._~+/=-]*[0-9._~+/=-]|[A-Za-z]{24})[A-Za-z0-9._~+/=-]{8,}", "$1 " + Token, RegexOptions.IgnoreCase),
+
+        // Local paths come before key=value so a file name such as SecretStore.cs:line 3 is not read as "secret: ...".
+        // Windows user profiles first (the user name may contain a space), then any Windows / UNC / Unix path.
+        Fixed(@"(?<!\w)[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/](?:[^\s\\/:*?""<>|]+(?: [^\s\\/:*?""<>|]+){0,2}(?=[\\/])|[^\s\\/:*?""<>|]+)(?:[\\/][^" + PathStop + @"]*)?", Path),
+        Fixed(@"(?<!\w)[A-Za-z]:[\\/][^" + PathStop + @"]+", Path),
+        Fixed(@"(?<![\w\\])\\\\[\w.$-]+(?:\\[^" + PathStop + @"\\]+)+", Path),
+        Fixed(@"(?<![\w/.:\-])(?:/(?:home|Users|root|var|etc|opt|usr|tmp|mnt|srv|private|Volumes|proc|run|snap|workspace|app|build|data|github|__w)\b|~(?=/))(?:/[^" + PathStop + @"]*)?", Path),
 
         // key=value / key: value / JSON "key": "value" secrets.
         new Rule(
-            R(@"(?<key>(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|account[_-]?key|credential)[\w.-]{0,40}[""']?[ \t]*[:=][ \t]*)(?!""?'?\[REDACTED:)(?<val>""[^""\r\n]*""|'[^'\r\n]*'|[^\s,;&""'}\]]+)", RegexOptions.IgnoreCase),
+            R(@"(?<key>(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|account[_-]?key|credential)[\w.-]{0,40}(?:\\?[""'])?[ \t]*[:=][ \t]*)(?!\\?""?'?\[REDACTED:)(?<val>\\""[^""\\]{0,4000}\\""|""[^""]{0,4000}""|'[^']{0,4000}'|""[^""\r\n]*|'[^'\r\n]*|[^\s,;&""'}\]]+)", RegexOptions.IgnoreCase),
             m =>
             {
                 var v = m.Groups["val"].Value;
-                var quote = v[0] is '"' or '\'' ? v[0].ToString() : "";
+                var quote = v.StartsWith("\\\"", StringComparison.Ordinal) ? "\\\"" : v[0] is '"' or '\'' ? v[0].ToString() : "";
+                if (quote.Length > 0 && v.Length > quote.Length && !v.EndsWith(quote, StringComparison.Ordinal)) return m.Groups["key"].Value + quote + Secret;
                 return m.Groups["key"].Value + quote + Secret + quote;
             }),
 
         // E-mail addresses.
         Fixed(@"(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+", Email),
 
-        // Local paths: Windows user profiles first (the user name may contain a space), then any Windows / UNC / Unix path.
-        Fixed(@"(?<!\w)[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/](?:[^\s\\/:*?""<>|]+(?: [^\s\\/:*?""<>|]+){0,2}(?=[\\/])|[^\s\\/:*?""<>|]+)(?:[\\/][^" + PathStop + @"]*)?", Path),
-        Fixed(@"(?<!\w)[A-Za-z]:[\\/][^" + PathStop + @"]+", Path),
-        Fixed(@"(?<![\w\\])\\\\[\w.$-]+(?:\\[^" + PathStop + @"\\]+)+", Path),
-        Fixed(@"(?<![\w/.:\-])(?:/(?:home|Users|root|var|etc|opt|usr|tmp|mnt|srv|private|Volumes|proc|run|snap|workspace|app|build|data|github|__w)\b|~(?=/))(?:/[^" + PathStop + @"]*)?", Path),
-
         // IP addresses and host names.
         Fixed(@"\b(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}\b", Ip),
         Fixed(@"(?<![\w:])(?:[0-9A-Fa-f]{1,4}:){1,6}:(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,5})?(?![\w:])|(?<![\w:])::1(?![\w:])", Ip),
         Fixed(@"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\d.]*\d)", Ip),
+        Fixed(@"\b(?:DESKTOP|LAPTOP)-[A-Z0-9]{4,}\b", Host),
         // Lower-case or upper-case TLD only, so code names such as System.IO or System.Net are left alone.
         Fixed(@"(?<![\w.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:" + HostTlds + "|" + HostTlds.ToUpperInvariant() + @")\b(?![\w-])", Host),
+        // Any host name inside a URL (single-label names such as intranet servers too).
+        Fixed(@"(?<=://)(?!\[)[^\s/:@?#""'<>\[\]]+(?=[/:?#\s""'<>)\],;]|\z)", Host),
     ];
 
     /// <summary>Masks secrets in free text. Null-safe: null returns an empty string.</summary>
@@ -119,6 +131,15 @@ public static class SecretRedactor
         Append(sb, exception, 0);
         return sb.ToString().TrimEnd();
     }
+
+    /// <summary>Same as <see cref="Redact(Exception?)"/>.</summary>
+    public static string RedactException(Exception? exception) => Redact(exception);
+
+    /// <summary>Redacts an error report given as text.</summary>
+    public static string RedactReport(string? report) => Redact(report);
+
+    /// <summary>Redacts an error report given as an exception.</summary>
+    public static string RedactReport(Exception? exception) => Redact(exception);
 
     private const int MaxDepth = 16;
 
