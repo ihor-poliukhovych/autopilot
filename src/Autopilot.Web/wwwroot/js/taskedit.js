@@ -1,6 +1,7 @@
 import { h } from './dom.js';
 import { createChangeStore } from './taskedit-store.js';
 import { editHeader } from './taskedit-header.js';
+import { tabsStrip } from './taskedit-tabs.js';
 
 /**
  * Parses the rest of a tasks route (the parts after #/p/<project>/tasks/).
@@ -14,7 +15,7 @@ export function parseEditRoute(rest) {
 }
 
 /** Shell of the task edit page: the header is filled, other regions are placeholders for later steps. No network. */
-export function renderShell(id, { store, state = 'open', readOnly = false, onSave } = {}) {
+export function renderShell(id, { store, state = 'open', readOnly = false, onSave, history = [], comments = [], project, postComment } = {}) {
   const changes = store || createChangeStore({ title: { label: 'Title', value: '' }, text: { label: 'Text', value: '' } });
   const header = h('header', { class: 'te-header', 'data-part': 'te-header' },
     editHeader({ store: changes, number: id, state, readOnly, onSave }));
@@ -23,5 +24,6 @@ export function renderShell(id, { store, state = 'open', readOnly = false, onSav
     h('div', { class: 'te-columns' },
       h('div', { class: 'te-text', 'data-part': 'te-text' }),
       h('aside', { class: 'te-side', 'data-part': 'te-side' })),
-    h('footer', { class: 'te-strip', 'data-part': 'te-strip' }));
+    h('footer', { class: 'te-strip', 'data-part': 'te-strip' },
+      tabsStrip({ history, comments, project, number: id, postComment })));
 }
