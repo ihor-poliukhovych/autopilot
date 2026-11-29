@@ -510,21 +510,12 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 }
 .stepper { display: flex; gap: var(--s2); list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
 
-/* Inbox cards: id, kind badge and age on the first row, then a two-line title and a three-line summary. */
-.inbox-card { display: block; width: 100%; text-align: left; border-left: 3px solid transparent; }
-.inbox-card.selected { border-left-color: var(--blue); background: var(--sel); }
-.inbox-card .inbox-head { display: flex; align-items: center; gap: .5rem; }
-.inbox-card .inbox-id { color: var(--link, var(--blue)); font-weight: 600; }
-.inbox-card .inbox-age { margin-left: auto; }
 .kb-proposal { padding: var(--sp-8) var(--sp-10); gap: var(--sp-6); }
 .kb-diff { margin: 0; padding: var(--sp-6) 0; font-size: var(--fs-sm); background: var(--log); border-radius: var(--radius-control); }
 .kb-diff .ln { display: block; padding: 0 var(--sp-8); white-space: pre-wrap; }
 .kb-diff .ln.add { background: var(--green-soft); color: var(--green); }
 .kb-diff .ln.del { background: var(--red-soft); color: var(--red); }
 .kb-diff .ln.hunk { color: var(--muted); }
-.inbox-card .inbox-title { margin: .25rem 0 0; font-weight: 600; text-align: left; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.inbox-card .inbox-summary { margin: .25rem 0 0; text-align: left; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.app-right > [data-part="inbox-detail"].is-sticky { position: sticky; top: var(--s4); }
 @media (max-width: 760px) {
   .app-layout { grid-template-columns: minmax(0, 1fr); }
   /* On phone width the right column stacks under the left one; nothing opens a drawer, so a fixed overlay would hide the whole page. */
@@ -1287,6 +1278,69 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 @media (max-width: 640px) {
   .kb-hit { min-height: var(--h-touch); }
 }
+/* ----- Inbox (task 573, D-052): "Waits for you" and "Answered by the master", the open question on --q-bg ----- */
+.inbox-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
+.inbox-stats { display: flex; gap: 6px 18px; flex-wrap: wrap; }
+.inbox-stats b { color: var(--text); font-weight: 800; margin-left: 4px; }
+.inbox-stats .hot b { color: var(--red); }
+.inbox-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.inbox .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--shadow); overflow: hidden; min-width: 0; }
+.inbox .w-head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--raised); }
+.inbox .w-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.inbox .w-head .n { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.inbox .w-head .sub { margin-left: auto; font-size: 12px; color: var(--muted); }
+.inbox .w-list { list-style: none; margin: 0; padding: 0; }
+.inbox .w-row { padding: 10px 16px; border-top: 1px solid var(--line-soft); }
+.inbox .w-row:first-child { border-top: 0; }
+.inbox .w-row.open { background: var(--q-bg); box-shadow: inset 3px 0 0 var(--amber); }
+.inbox .w-line { display: flex; gap: 8px; align-items: baseline; font-size: 13px; min-width: 0; }
+.inbox .ring { width: 11px; height: 11px; border-radius: 50%; border: 2.5px solid var(--red); flex: none; align-self: center; }
+.inbox .ring.q { border-color: var(--amber); }
+.inbox .kind { display: inline-block; padding: 0 7px; border: 1px solid var(--line); border-radius: 10px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.inbox .kind.act { color: var(--red); border-color: var(--red); }
+.inbox .kind.q { color: var(--amber-text); border-color: var(--amber); }
+.inbox .w-id { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+.inbox .w-title { font-weight: 600; min-width: 0; flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inbox .w-end { margin-left: auto; display: flex; gap: 12px; align-items: center; flex: none; }
+.inbox .age { font-family: var(--mono); font-size: 11.5px; font-weight: 600; }
+.inbox .age.amber { color: var(--amber-text); }
+.inbox .age.red { color: var(--red); }
+.inbox .w-why { margin: 3px 0 0 19px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inbox .w-why.wrap { white-space: normal; }
+.inbox .w-acts { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 2px 19px; }
+.inbox .qt { margin: 6px 0 0 19px; font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.inbox .opts { display: grid; gap: 6px; margin: 10px 0 0 19px; }
+.inbox button.opt { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 10px; align-items: start; justify-content: stretch; min-height: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: 400 13px/1.45 var(--sans); text-align: left; white-space: normal; }
+.inbox button.opt:hover:not(:disabled) { border-color: var(--blue); }
+.inbox button.opt[aria-pressed="true"] { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 12%, var(--surface)); }
+.inbox .opt-text { overflow-wrap: anywhere; }
+.inbox .qn { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); font-size: 12px; font-weight: 600; background: var(--surface); }
+.inbox .opt[aria-pressed="true"] .qn { background: var(--blue); border-color: var(--blue); color: var(--surface); }
+.inbox .rec { padding: 0 7px; border-radius: 10px; border: 1px solid var(--green); color: var(--green); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.inbox .q-note { display: block; width: calc(100% - 19px); margin: 8px 0 0 19px; min-height: 4.5rem; }
+.inbox .qfoot { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; margin: 10px 0 2px 19px; font-size: 12px; color: var(--muted); }
+.inbox .qfoot .sp { margin-left: auto; }
+.inbox .dec { display: grid; grid-template-columns: 48px 44px minmax(0, 1fr); gap: 4px 10px; padding: 9px 16px; border-top: 1px solid var(--line-soft); font-size: 12.5px; }
+.inbox .dec:first-child { border-top: 0; }
+.inbox .dec .t { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.inbox .dec .w { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inbox .dec .a { grid-column: 3; font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.inbox .dec .a::before { content: "\2192  "; color: var(--green); font-weight: 800; }
+.inbox .dec .undo { grid-column: 3; justify-self: start; font-size: 12px; }
+.inbox .dec-more { display: block; padding: 8px 16px 12px; border-top: 1px solid var(--line-soft); }
+.inbox .dec-empty { margin: 0; padding: 12px 16px; font-size: 12.5px; color: var(--muted); }
+.inbox .empty { padding: 24px 16px; }
+@media (max-width: 1000px) { .inbox-cols { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  .inbox .w-line { flex-wrap: wrap; }
+  .inbox .w-title { flex-basis: 100%; order: 5; white-space: normal; }
+  .inbox .w-end { margin-left: 0; order: 6; flex-basis: 100%; justify-content: flex-start; }
+  .inbox .w-why { white-space: normal; }
+  .inbox .w-why, .inbox .qt, .inbox .opts, .inbox .qfoot, .inbox .w-acts { margin-left: 0; }
+  .inbox .q-note { width: 100%; margin-left: 0; }
+  .inbox .qfoot .sp { margin-left: 0; width: 100%; }
+}
+
 /* Settings page (settings.js): stats strip, a 340px left column with one 36px row per group and the Save panel,
    group header bands on the right. Every rule is scoped to .settings-page; 44px touch sizes are in the touch block. */
 .settings-page .settings-stats { height: auto; min-height: 34px; flex-wrap: wrap; justify-content: flex-start; gap: var(--sp-4) var(--sp-16); padding: var(--sp-6) var(--sp-12); }
@@ -1315,3 +1369,4 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .settings-page .set-band { display: flex; align-items: center; height: 36px; margin: 0; padding: 0 var(--sp-12); background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-panel); color: var(--muted); font-size: var(--fs-label); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; scroll-margin-top: var(--sp-12); }
 .settings-page .set-band:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 @media (max-width: 760px) { .settings-page .settings-stat { white-space: normal; } }
+

@@ -60,6 +60,6 @@ public sealed class ClaudeAccountApiTests
     public void An_account_pause_offers_the_sign_in_on_the_pool_page_and_in_the_inbox()
     {
         Assert.Contains("status.pause.accountProblem ? signInButton('sm')", WwwrootFiles.Read("js/pool.js"));
-        Assert.Contains("pause.accountProblem ? signInButton()", WwwrootFiles.Read("js/inbox.js"));
+        Assert.Contains("pause.accountProblem ? signInButton('primary sm', 'Sign in again')", WwwrootFiles.Read("js/inbox.js"));
     }
 }
