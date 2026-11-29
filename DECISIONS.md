@@ -860,3 +860,49 @@ answered (`InboxApiTests`).
 Consequences: the Inbox draws its own question card (`inbox.js`); the Pipeline panel keeps `needs.js`. Both store the
 same answer text ("Option A: ..."), though the Inbox shows the options as 1, 2, 3.
 
+
+## D-053 The Tasks page: shared filter chips over the loaded list, list 1 : panel 2 (accepted, 2026-11-29)
+
+The Tasks page had its own head (count buttons, Refresh, a search that asked the server for a paged flat list) and,
+with a task open, a fixed 520 px list beside the panel (D-048). The Task tab was a stack of cards with an always-open
+edit form. Part 3 of D-050 (#572) brings it to the reference design.
+
+Decision: the head spans the page above the list and the panel: the counts (still the triage filter, plus "In the
+pool"), the live indicator in place of Refresh (it reads every 5 s only while a run or a triage job is active), Group
+and "+ New task". Under it one row of the shared filter chips (State, Triage, Step, Label, Parent), "Flat list", Clear
+and the search. The page reads every open task and the tree once; the chips, the search and the sort (the shared
+header) work on that copy and send no request, and a filtered tree keeps the groups that hold a match. The page opens
+on State = Open; Clear goes back to that. With a task open the grid is `minmax(380px, 1fr) minmax(0, 2fr)` inside the
+centred width (this replaces the 520 px list of D-048; the counts no longer sit in the list), and the list is the
+compact one: id and updated, a two-line title, the step dots. The Task tab shows actions (Edit, Triage again, Close
+task, Start now, Add to pool), the facts (state and triage, labels, parent, depends on, created and updated), the
+triage reason, the description, the comments and the history. Edit opens the old form in place.
+
+Consequences: the paged `GET /tasks?pageSize=` stays in the API but the page no longer uses it. The run chip is only in
+the header. `editTaskForm` in `tasks.js` is the one hook the task-edit tasks (#371, #378-#382) replace.
+
+## D-054 The Pool page: the board layout, honest waiting groups and an estimate from the merge rate (accepted, 2026-11-29)
+
+The Pool page had a settings column on the left, a "Working now" sentence, a big hero card and a queue whose
+"Waiting for you" counted every parked task (66 at one point), though most waited for another task or for the pool.
+Its "about 38 min left" came from the average pace since the run started. Part 5 of D-050 (#574) brings it to the
+reference design and takes in #525 (percent done and an estimate) and #523 (say whom each task waits for).
+
+Decision: one function in Core, `PoolWaiting.Classify`, puts every task that waits into one of four groups with a reason
+code: waiting for you (a question, an owner-only category, retries used up, a gate finding), waiting for another task
+(depends on one that has not merged or did not finish; it names the task), waiting for a slot or for files (queued,
+busy slots, a shared hot file) and held by the pool (the master's decision limit, a pause, a triage in another
+process). The status API sends the list and the counts; the stepper's "Waiting for you" and the tile count only the
+first group, the others are chips next to Running, and the bar has one colour per group (amber only for "you"). The
+Inbox drops parked tasks that are not in the first group. `PoolEstimate` (Core, pure) gives percent done (merged of
+planned, the bar's numbers), the tasks left divided by the merge rate of the last 3 hours of this run (at least 3 merges,
+else "not enough data yet"), a range from the 1 hour and 6 hour rates, the tasks it leaves out, and when the run budget
+is reached at the agent-run rate of the last 3 hours. The finish time is whole minutes so two reads match.
+The page follows the board: a state bar with the live indicator and Pause pool, the Autopilot mode banner, six tiles,
+the progress panel, then Running now (a small four-step stepper per slot) and the queue (each row says what it waits
+for, "waits for #N" links to the task) beside the events and "Settings in effect", whose Change opens the old settings
+panel in place. It reads again every 10 s. The shell no longer draws its own "N in pool" strip.
+
+Consequences: Run pool, "Resume and run" and the timed pause (D-049), Pause, moving and removing tasks, Put back and
+the integration branch block stay as they were. Task links go to the Pipeline panel, not the Runs pages. A new park
+reason in `PoolRunner` must get a case in `PoolWaiting` or it counts as waiting for you.

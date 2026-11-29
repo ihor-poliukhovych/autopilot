@@ -230,11 +230,12 @@ public sealed class PoolStatusMappingTests
     }
 
     [Fact]
-    public void A_working_run_offers_Pause_next_to_Follow_the_run()
+    public void A_working_run_offers_Pause_pool()
     {
         var js = WwwrootFiles.Read("js/pool.js");
         Assert.Contains("post(`${base(key)}/pool/pause`)", js);
-        Assert.Contains("[status?.pause ? null : pause, h('a', { class: 'btn', href: pipelineHref(key, true) }, 'Follow the run')]", js);
+        Assert.Contains("? [status?.pause ? null : pause]", js);
+        Assert.Contains("'Pause pool')", js);
     }
 
     [Fact]
