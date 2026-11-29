@@ -476,6 +476,71 @@ non-dotnet test commands and configured test reports are unchanged.
 Consequences: a change that breaks a test only now and then can pass the gate; the flaky names in the gate
 log are the trail. Fixing the flaky tests themselves stays task 524.
 
+## D-030 Steps of a task's run are stored in a table its store creates, not in a numbered migration (accepted, 2026-11-29)
+
+The Pipeline page needs the run log by stage and the cost of each agent run (tasks 451, 366, 452), and nothing
+stored them: `TokenUsage` lived only in memory and the cost the CLI reports (`total_cost_usd`) was not read. The
+owner approved a new table. A numbered migration bumps the version of the shared workspace database, and an
+older binary refuses a newer database, so a UI-only deploy with a migration stops the running pool.
+
+Decision: one row per step of a task's run in `agent_runs`: role (triage, implementer, reviewer, conflicts, gate,
+publish, merge, master), round, attempt, pool run id, start and end time, success, the four token counts, the
+cost in US dollars as the CLI reports it (null when it reports none), model and error. A step is written when it
+starts and finished when it ends, so a running step has no end time. Gate, publish and merge are the harness's
+own steps: zero tokens and cost 0. `AgentRunStore` creates the table with `CREATE TABLE IF NOT EXISTS` and the
+schema version stays as it is. A failing write never stops a run.
+
+Consequences: a UI-only deploy stays safe while an older pool runs, and the older pool simply stores no steps. A
+later numbered migration may take over the same `CREATE TABLE IF NOT EXISTS` once every binary is updated. The
+amounts are API-price equivalents, not a bill.
+
+## D-031 The Pipeline panel loads the log and cost of the selected task only (accepted, 2026-11-29)
+
+The run log by stage and the Cost block (task 366) come from the stored steps (D-030). The task list of the
+Pipeline page has one card per open task (more than a hundred), so building them into every card would read
+the steps of every task on each refresh.
+
+Decision: a separate read `GET /api/projects/{key}/tasks/{id}/steps` returns the log and the cost of one task,
+and the panel loads it for the selected task when it is picked and on each refresh. The log has one collapsible
+block per stage (Qualify, Implement, Review, Gate, Merge); consecutive steps of one stage share a block, so a
+second attempt starts new blocks and the newest stage is last and open. A failed step is marked and opens its
+block. The Cost block shows the total, the token sums and one row per step; a step whose CLI reported no cost
+reads "n/a", and the block says the amounts are API-price equivalents, not a bill. A task with no stored steps
+keeps the short log of its last run.
+
+Consequences: the list stays as fast as before; the panel costs one small read per refresh.
+
+## D-032 Stepper sub-steps come from the stored steps and the pool slot, not from a pipeline definition (accepted, 2026-11-29)
+
+Every sub-step of the Pipeline stepper was a fixed name that never left pending. Task 452 waited for the
+pipeline definitions of task 458 to know which steps exist, so it stayed at the end of the queue.
+
+Decision: the stages stay the task's lifecycle (Start, Qualify, Implement, Merge, Verify dev, Verify prod,
+Done). Their chips are our own pipeline's steps: Qualify has Triage; Implement has Implementer N, Review N,
+Conflicts, Gate and Publish; Merge has Waiting to merge and Merge into pool branch. A stored step (D-030) gives
+a chip its state (done, problem, or current while it runs) and its time; a second attempt adds chips with
+"(attempt N)". When no stored step runs (an older pool stores none), the stage the pool writes on the task's
+slot (`PoolStages`) lights its chip and the steps before it count as done; "waiting to merge" always comes from
+the slot. The chips not reached yet stay pending. For a task the pool ran, Verify dev and Verify prod show
+"Not run by the pool" dimmed. The current chip pulses, and while one is current the panel refreshes every
+4 seconds. Task 458 is not needed: when pipeline definitions exist, they can choose which chips a stage shows.
+
+Consequences: the stepper is live today, also with the running older pool. Chips for steps no executor of
+ours performs (attack, judge, wait for deployment) are gone.
+
+## D-033 A task's open question is answered in the Pipeline panel with the Inbox card (accepted, 2026-11-29)
+
+A person looking at a needs-human task on the Pipeline page had to go to the Inbox to answer it. Task 567.
+
+Decision: when the selected task waits for a person (its triage is needs-human, or its Qualify dot is a
+problem), the detail panel shows the Inbox question card (`needs.js`, `only` the task) above the stepper. It
+behaves as in the Inbox: picking an option only selects it, Save stores the answer (and, with the box ticked,
+triages the task again and puts it in the pool). The card is kept across the panel's refreshes, so a picked
+option and typed text stay. A task whose question is hidden (D-024) or gone shows no card; `needs.js` got a
+`quiet` option for that. `pipeline.js` loads `needs.js` only when a task has a question.
+
+Consequences: one question card, two places; a change to the Inbox card shows on the Pipeline page too.
+
 ## D-034 Tests do not count toward the gate's size limits (accepted, 2026-11-29)
 
 Context: the gate limited a change to 6 files and 300 test lines, and the file count included test files. A

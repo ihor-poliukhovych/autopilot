@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using Autopilot.Core;
 using Autopilot.Core.Analysis;
 using Autopilot.Core.Config;
+using Autopilot.Core.Onboarding;
 using Autopilot.Core.Runs;
 using Autopilot.Core.Tasks;
 using Autopilot.Core.Workspace;
@@ -22,6 +23,21 @@ public sealed record ProposalResult(
     ConventionFinding? TaskIdPattern,
     Detected? Build,
     Detected? Test);
+
+/// <summary>One detected repository asset as the page shows it.</summary>
+public sealed record RepoAssetFile(string RelativePath, long SizeBytes);
+
+/// <summary>
+/// One group of detected assets. <see cref="Switch"/> is the switch that turns the group on (rules, skills) and
+/// <see cref="Locked"/> is true for the MCP config and settings group, which can never be turned on.
+/// </summary>
+public sealed record RepoAssetGroupView(string Group, string Title, string Switch, bool Locked, IReadOnlyList<RepoAssetFile> Files);
+
+/// <summary>What the repository-assets block shows: the warning, the allowed values and every group with its files.</summary>
+public sealed record RepoAssetsView(string Warning, IReadOnlyList<string> Values, IReadOnlyList<RepoAssetGroupView> Groups)
+{
+    public bool IsEmpty => Groups.All(g => g.Files.Count == 0);
+}
 
 /// <summary>The result of the checks of one wizard step.</summary>
 public sealed record StepCheckResult(int Step, bool Passed, IReadOnlyList<CheckLine> Checks);
@@ -94,6 +110,22 @@ public sealed partial class SetupService(WebUiOptions options)
     {
         var view = scope.Settings.Read();
         return ProjectDraft.FromConfig(view.Config, scope.Project.Key, scope.Project.DisplayName, scope.Project.RepositoryFolder, scope.Project.TaskSource);
+    }
+
+    /// <summary>The repository's own agent assets in a folder (read only), grouped, with the prompt injection warning.</summary>
+    public static RepoAssetsView RepoAssetsOf(string folder)
+    {
+        var path = SafeFolder(folder) ?? throw new ArgumentException($"There is no folder \"{folder}\".");
+        var found = RepoAssetDetector.Detect(path);
+        RepoAssetGroupView Group(RepoAssetGroup group, string title, string toggle, bool locked) =>
+            new(group.ToString(), title, toggle, locked,
+                [.. found.Where(a => a.Group == group).Select(a => new RepoAssetFile(a.RelativePath, a.SizeBytes))]);
+        return new RepoAssetsView(RepoAssets.PromptInjectionWarning, RepoAssets.All,
+        [
+            Group(RepoAssetGroup.RulesAndInstructions, "Rules and instructions", "rules", locked: false),
+            Group(RepoAssetGroup.SkillsAndCommands, "Skills and commands", "skills", locked: false),
+            Group(RepoAssetGroup.McpConfigAndSettings, "MCP config and settings", "mcp", locked: true),
+        ]);
     }
 
     /// <summary>Runs the checks of one step (1 to 5) or all of them (6).</summary>
