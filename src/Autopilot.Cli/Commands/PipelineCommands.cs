@@ -290,7 +290,7 @@ public static class PipelineCommands
         await output.WriteLineAsync($"{ready} agent-ready, {results.Count(r => r.Triage?.Label == TriageLabel.NeedsHuman)} needs-human, {results.Count(r => r.Triage is null)} error(s). Details in .autopilot/out/triage/.").ConfigureAwait(false);
     }
 
-    internal static async Task PrintImplementAsync(TextWriter output, ImplementResult result)
+    public static async Task PrintImplementAsync(TextWriter output, ImplementResult result)
     {
         var outcome = result.Outcome switch
         {
@@ -307,6 +307,14 @@ public static class PipelineCommands
             foreach (var finding in decision.Findings)
             {
                 await output.WriteLineAsync($"  - [{finding.RuleId}] {finding.Message}{(finding.HighRisk ? " (high risk)" : string.Empty)}").ConfigureAwait(false);
+            }
+        }
+
+        if (result.Decision is { Warnings.Count: > 0 } warned)
+        {
+            foreach (var warning in warned.Warnings)
+            {
+                await output.WriteLineAsync($"  - warning [{warning.RuleId}] {warning.Message}").ConfigureAwait(false);
             }
         }
 

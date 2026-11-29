@@ -409,11 +409,45 @@ public class MergeGateTests
     }
 
     [Fact]
-    public void Unknown_test_counts_are_rejected()
+    public void Unknown_test_counts_are_a_warning_not_a_rejection()
     {
-        var finding = Single(Run(Clean(tests: GoodTests() with { TestCountsKnown = false })), "tests.count");
+        var decision = Run(Clean(tests: GoodTests() with { TestCountsKnown = false }));
 
-        Assert.Contains("could not count tests", finding.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+        Assert.Empty(decision.Findings);
+        var warning = Assert.Single(decision.Warnings);
+        Assert.Equal("tests.count", warning.RuleId);
+        Assert.Contains("test count unknown", warning.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Unknown_test_counts_still_reject_a_failing_build_or_tests()
+    {
+        var decision = Run(Clean(tests: GoodTests() with { TestCountsKnown = false, BuildSucceeded = false, TestsSucceeded = false }));
+
+        Assert.Equal(GateOutcome.Rejected, decision.Outcome);
+        Assert.Contains("tests.build", Rules(decision));
+        Assert.Contains("tests.pass", Rules(decision));
+        Assert.DoesNotContain("tests.count", Rules(decision));
+        Assert.Contains(decision.Warnings, w => w.RuleId == "tests.count");
+    }
+
+    [Fact]
+    public void Unknown_test_counts_still_require_a_changed_test()
+    {
+        var decision = Run(Clean([Source()], tests: GoodTests() with { TestCountsKnown = false }));
+
+        Assert.Contains("evidence.test-change", Rules(decision));
+    }
+
+    [Fact]
+    public void Known_test_counts_with_a_drop_are_rejected()
+    {
+        var decision = Run(Clean(tests: GoodTests() with { TestCountBefore = 10, TestCountAfter = 9 }));
+
+        Assert.Equal(GateOutcome.Rejected, decision.Outcome);
+        Assert.Contains("tests.count", Rules(decision));
+        Assert.Empty(decision.Warnings);
     }
 
     [Fact]

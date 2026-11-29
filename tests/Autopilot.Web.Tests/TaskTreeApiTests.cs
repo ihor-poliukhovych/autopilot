@@ -87,12 +87,13 @@ public sealed class TaskTreeApiTests
     {
         var dir = AppContext.BaseDirectory;
         var root = dir[..dir.IndexOf("tests", StringComparison.Ordinal)];
-        var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"));
+        var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"))
+            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tree.js"));
         var css = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "app.css"));
         Assert.Contains("/tasks/tree", js);
-        Assert.Contains("TASKS AND GROUPS / PROGRESS", js);
+        Assert.Contains("'TREE'", js);
         Assert.Contains("tree-chevron", js);
-        Assert.Contains("`${c.done} of ${total}`", js);
+        Assert.Contains("`${c.done} of ${total} done`", js);
         Assert.Contains("expanded.set(node.id", js);
         Assert.Contains("node.status", js);
         Assert.Matches(@"\.tasks-layout\s*\{\s*--left-col:\s*420px", css);
@@ -106,7 +107,8 @@ public sealed class TaskTreeApiTests
     {
         var dir = AppContext.BaseDirectory;
         var root = dir[..dir.IndexOf("tests", StringComparison.Ordinal)];
-        var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"));
+        var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"))
+            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tree.js"));
         var css = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "app.css"));
         Assert.Contains("type: 'checkbox', class: 'tree-check'", js);
         Assert.Contains("ev.stopPropagation(); bulk.toggle", js);
@@ -121,7 +123,7 @@ public sealed class TaskTreeApiTests
         Assert.Contains("groups.map(g => h('option'", js);
         Assert.Contains("draggable: 'true'", js);
         Assert.Contains("ondrop:", js);
-        Assert.Contains("bulk.drop(", js);
+        Assert.Contains("onMove(id, node.id)", js);
         Assert.Contains("[hidden]", css);
     }
 

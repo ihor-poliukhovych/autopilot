@@ -23,7 +23,7 @@ public sealed record TestFacts(
     /// <summary>Tests newly marked as skipped by the change (for example a new Skip = "...").</summary>
     int SkipsAdded,
     string Log,
-    /// <summary>False when the test counts could not be read from TRX for the base or the branch run.</summary>
+    /// <summary>False when no supported test report was found for the base or the branch run.</summary>
     bool TestCountsKnown = true);
 
 public sealed record GateInput(
@@ -41,5 +41,8 @@ public sealed record GateFinding(string RuleId, string Message, bool HighRisk = 
 
 public sealed record GateDecision(GateOutcome Outcome, IReadOnlyList<GateFinding> Findings)
 {
+    /// <summary>Notes that do not reject the change, for example "test count unknown".</summary>
+    public IReadOnlyList<GateFinding> Warnings { get; init; } = [];
+
     public bool HighRisk => Findings.Any(f => f.HighRisk);
 }

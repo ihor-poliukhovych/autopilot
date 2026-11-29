@@ -3,9 +3,12 @@ using Autopilot.Core.Config;
 namespace Autopilot.Core.Pool;
 
 /// <summary>Pool-level values stored in the workspace. A null field means "not overridden".</summary>
-public sealed record PoolOverride(bool? Unattended, int? Concurrency, bool? MasterEnabled, int? BudgetStopPercent, bool? IntegrationEnabled)
+public sealed record PoolOverride(
+    bool? Unattended, int? Concurrency, bool? MasterEnabled, int? BudgetStopPercent, bool? IntegrationEnabled,
+    bool? AnswerHumanQuestions = null, IReadOnlyList<string>? StayHuman = null)
 {
-    public bool IsEmpty => Unattended is null && Concurrency is null && MasterEnabled is null && BudgetStopPercent is null && IntegrationEnabled is null;
+    public bool IsEmpty => Unattended is null && Concurrency is null && MasterEnabled is null && BudgetStopPercent is null && IntegrationEnabled is null
+        && AnswerHumanQuestions is null && StayHuman is null;
 }
 
 public static class PoolSettingSources
@@ -22,7 +25,9 @@ public sealed record EffectivePoolSettings(
     EffectiveSetting<int> Concurrency,
     EffectiveSetting<bool> MasterEnabled,
     EffectiveSetting<int> BudgetStopPercent,
-    EffectiveSetting<bool> IntegrationEnabled);
+    EffectiveSetting<bool> IntegrationEnabled,
+    EffectiveSetting<bool>? AnswerHumanQuestions = null,
+    EffectiveSetting<IReadOnlyList<string>>? StayHuman = null);
 
 public static class PoolSettingsResolver
 {
@@ -35,7 +40,11 @@ public static class PoolSettingsResolver
             Pick(pool?.Concurrency, project.Concurrency),
             Pick(pool?.MasterEnabled, project.Master.Enabled),
             Pick(pool?.BudgetStopPercent, project.Budget.StopAtUsagePercent),
-            Pick(pool?.IntegrationEnabled, project.Integration.Enabled));
+            Pick(pool?.IntegrationEnabled, project.Integration.Enabled),
+            Pick(pool?.AnswerHumanQuestions, project.Master.AnswerHumanQuestions),
+            pool?.StayHuman is { } stay
+                ? new EffectiveSetting<IReadOnlyList<string>>(stay, PoolSettingSources.Pool)
+                : new EffectiveSetting<IReadOnlyList<string>>(project.Master.StayHuman, PoolSettingSources.Project));
     }
 
     private static EffectiveSetting<T> Pick<T>(T? pool, T project) where T : struct =>

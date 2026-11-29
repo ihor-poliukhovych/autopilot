@@ -47,6 +47,8 @@ public sealed record TaskQuery(string? State = null, string? Search = null, int 
     }
 }
 
+public sealed record GroupingPreview(IReadOnlyList<GroupProposal> Groups, bool CanUndo);
+
 public sealed record TaskTreeCounts(int Done, int InProgress, int NeedsYou, int NotStarted);
 
 /// <summary>One node of the task tree. <see cref="Counts"/> is set on groups (tasks with children) only.</summary>
@@ -57,6 +59,12 @@ public sealed record TaskTreeNode(int Id, string Title, int? ParentId, bool Clos
 
     /// <summary>The status word of the node: done, in progress, needs you or not started. A group takes it from its leaves.</summary>
     public string Status { get; init; } = StatusWords[3];
+
+    /// <summary>True when the pool parked this task and it waits for a person.</summary>
+    public bool Parked { get; init; }
+
+    /// <summary>Task ids this task waits for (from its depends-on labels).</summary>
+    public IReadOnlyList<string> DependsOn { get; init; } = [];
 
     internal static readonly string[] StatusWords = ["done", "in progress", "needs you", "not started"];
 
@@ -163,6 +171,22 @@ public sealed class TaskOperations(WebUiOptions options)
     /// <summary>Moves a task or group under another task, or to the root (null). Cycles and unknown ids are rejected.</summary>
     public LocalTask SetParent(ProjectScope scope, int number, int? parentId) => Local(scope).SetParent(number, parentId);
 
+    private static TaskGrouping Grouping(ProjectScope scope) =>
+        new(Local(scope), Path.Combine(scope.Workspace.ProjectFolder(scope.Project.Key), "task-grouping-undo.json"));
+
+    /// <summary>The proposed groups. Changes nothing.</summary>
+    public GroupingPreview GroupPreview(ProjectScope scope)
+    {
+        var grouping = Grouping(scope);
+        return new GroupingPreview(grouping.Preview(), grouping.CanUndo);
+    }
+
+    /// <summary>Applies the (edited) groups; only tasks not in a group yet are moved.</summary>
+    public object GroupApply(ProjectScope scope, IReadOnlyList<GroupChoice> groups) => new { moved = Grouping(scope).Apply(groups) };
+
+    /// <summary>Restores the state from before the last grouping.</summary>
+    public object GroupUndo(ProjectScope scope) => new { restored = Grouping(scope).Undo() };
+
     /// <summary>The task tree. A group's counts are taken over all its descendant leaf tasks.</summary>
     public async Task<IReadOnlyList<TaskTreeNode>> TreeAsync(ProjectScope scope, CancellationToken ct)
     {
@@ -171,21 +195,26 @@ public sealed class TaskOperations(WebUiOptions options)
         var needsYou = entries.Where(i => i.Triage is { Label: "needs-human" }).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
         var active = scope.Jobs.List().Where(j => j.IsActive && j.Kind == JobKinds.Implement).Select(j => j.WorkItemId).ToHashSet(StringComparer.Ordinal);
 
+        var parkedIds = new PoolStateStore(scope.Workspace, scope.Project.Key).Parked().Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal);
+        var labelsById = entries.ToDictionary(e => e.Id, e => e.Labels ?? [], StringComparer.Ordinal);
+
         TaskTreeNode Build(TaskNode node)
         {
             var children = node.Children.Select(Build).ToList();
             var t = node.Task;
+            var parked = parkedIds.Contains(t.Id);
+            var dependsOn = PoolTaskHints.DependenciesFrom(labelsById.GetValueOrDefault(t.Id) ?? []);
             if (children.Count == 0)
             {
                 var bucket = t.Closed ? 0 : active.Contains(t.Id) ? 1 : needsYou.Contains(t.Id) ? 2 : 3;
-                return new TaskTreeNode(t.Number, t.Title, t.ParentNumber, t.Closed, node.Kind, null, []) { Bucket = bucket, Status = TaskTreeNode.StatusWords[bucket] };
+                return new TaskTreeNode(t.Number, t.Title, t.ParentNumber, t.Closed, node.Kind, null, []) { Bucket = bucket, Status = TaskTreeNode.StatusWords[bucket], Parked = parked, DependsOn = dependsOn };
             }
 
             var counts = new TaskTreeCounts(
                 children.Sum(c => c.Leaf(0)), children.Sum(c => c.Leaf(1)), children.Sum(c => c.Leaf(2)), children.Sum(c => c.Leaf(3)));
             var total = counts.Done + counts.InProgress + counts.NeedsYou + counts.NotStarted;
             var word = counts.Done == total ? 0 : counts.InProgress > 0 ? 1 : counts.NeedsYou > 0 ? 2 : 3;
-            return new TaskTreeNode(t.Number, t.Title, t.ParentNumber, t.Closed, node.Kind, counts, children) { Status = TaskTreeNode.StatusWords[word] };
+            return new TaskTreeNode(t.Number, t.Title, t.ParentNumber, t.Closed, node.Kind, counts, children) { Status = TaskTreeNode.StatusWords[word], Parked = parked, DependsOn = dependsOn };
         }
 
         return roots.Select(Build).ToList();
@@ -382,7 +411,11 @@ public sealed record PoolSettingsView(
 /// <summary>The pool-level override to store. A null field clears that field's override.</summary>
 public sealed record PoolOverrideBody(bool? Unattended, int? Concurrency, bool? MasterEnabled, int? BudgetStopPercent, bool? IntegrationEnabled);
 
-public sealed record PoolSlotView(string Id, string Title, string State, string? Detail, DateTimeOffset Since);
+/// <param name="Since">When the task started (its total start).</param>
+/// <param name="Stage">What the task does now (triage, implementer, reviewer round N, gate, merging); null when unknown.</param>
+/// <param name="Attempt">The attempt number; null when unknown.</param>
+/// <param name="StageSince">When the stage began; null when unknown.</param>
+public sealed record PoolSlotView(string Id, string Title, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null);
 
 public sealed record PoolStatusView(
     PoolSettingsView Settings,
@@ -571,7 +604,7 @@ public sealed class PoolOperations(WebUiOptions options)
         var personPause = PersonPauseStatus(currentPause, slotList);
         return new PoolStatusView(
             SettingsView(scope, pool),
-            [.. slotList.Select(s => new PoolSlotView(s.WorkItemId, titles.GetValueOrDefault(s.WorkItemId, s.WorkItemId), s.State, s.Detail, s.Since))],
+            [.. slotList.Select(s => new PoolSlotView(s.WorkItemId, titles.GetValueOrDefault(s.WorkItemId, s.WorkItemId), s.State, s.Detail, s.Since, s.Stage, s.Attempt, s.StageSince))],
             currentPause,
             parked,
             state.Decisions(50),
