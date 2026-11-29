@@ -26,7 +26,7 @@ public sealed class WorkItemCache(TimeSpan ttl, Func<DateTimeOffset>? clock = nu
         Task<IReadOnlyList<WorkItem>> served;
         lock (_gate)
         {
-            if (!_entries.TryGetValue(key, out var entry))
+            if (!_entries.TryGetValue(key, out var entry) || (entry.Task.IsCompleted && !entry.Task.IsCompletedSuccessfully))
             {
                 entry = new Entry { Task = Start(key, fetch), At = _clock() };
                 _entries[key] = entry;
