@@ -318,6 +318,16 @@ public static class ConfigLoader
             problems.Add($"pool.concurrency is {pool.Concurrency}. Use a number from 1 to {PoolConfig.MaxConcurrency}.");
         }
 
+        if (!PoolOverlapModes.All.Contains(pool.Overlap ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+        {
+            problems.Add($"pool.overlap is \"{pool.Overlap}\". Use one of: {string.Join(", ", PoolOverlapModes.All)}.");
+        }
+
+        if (pool.SerialPaths is null)
+        {
+            problems.Add("pool.serialPaths is missing. Remove it to use the defaults.");
+        }
+
         if (pool.Triage is null)
         {
             problems.Add("pool.triage is missing. Remove it to use the defaults.");

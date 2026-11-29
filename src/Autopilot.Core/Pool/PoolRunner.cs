@@ -662,9 +662,14 @@ public sealed class PoolRunner(
                 }
             }
 
+            var pool = _options.Config();
+            var strict = string.Equals(pool.Overlap, PoolOverlapModes.Strict, StringComparison.OrdinalIgnoreCase);
             foreach (var other in running.Values.Select(r => r.Id))
             {
-                if (infos.TryGetValue(other, out var otherInfo) && PathOverlap.Find(info.Paths, otherInfo.Paths) is { } overlap)
+                // Outside strict mode a task whose paths are not known never waits and is never waited for.
+                if (infos.TryGetValue(other, out var otherInfo)
+                    && (strict || (info.PathSource != PathSource.Project && otherInfo.PathSource != PathSource.Project))
+                    && PathOverlap.Find(info.Paths, otherInfo.Paths, pool.Overlap, pool.SerialPaths) is { } overlap)
                 {
                     var why = PathOverlap.Describe(overlap);
                     var unknown = info.PathSource == PathSource.Project ? id : otherInfo.PathSource == PathSource.Project ? other : null;
@@ -726,6 +731,7 @@ public sealed class PoolRunner(
 
             var attempts = 0;
             var retriages = 0;
+            var conflictRequeues = 0;
             var firstAttempt = true;
 
             // Triage comes first: implementing a task that has no triage only wastes an agent run.
@@ -771,7 +777,19 @@ public sealed class PoolRunner(
                     case ImplementOutcome.Published:
                         _options.State?.ClearNotes(id);
                         Stage(PoolStages.Merging, attempts + 1);
-                        return await IntegrateAsync(result, ct).ConfigureAwait(false);
+                        var merged = _options.Tasks is { } integrator ? await integrator.IntegrateAsync(result, ct).ConfigureAwait(false) : null;
+                        if (merged is { Merged: false, ConflictFiles: { } conflictFiles } && _options.Tasks is { } requeue
+                            && (conflictRequeues++ == 0 || attempts++ < config.OnFailure.Retries))
+                        {
+                            // The merge conflicts with what other tasks put in the integration branch: the task goes back to the
+                            // queue with the files named and runs again on the new head. The first conflict is free; a second one uses a retry.
+                            var files = conflictFiles.Count > 0 ? string.Join(", ", conflictFiles) : "unknown files";
+                            await requeue.PrepareRetryAsync(id, ct).ConfigureAwait(false);
+                            await requeue.AnswerAsync(id, $"The earlier attempt conflicted with the integration branch in: {files}. Start again on the current head of the integration branch and keep what other tasks changed there.", ct).ConfigureAwait(false);
+                            continue;
+                        }
+
+                        return Integrated(result, merged);
 
                     case ImplementOutcome.NotReady when master is not null && _options.Tasks is { } tasks:
                     {
@@ -967,14 +985,8 @@ public sealed class PoolRunner(
         }
     }
 
-    private async Task<Processed> IntegrateAsync(ImplementResult result, CancellationToken ct)
+    private Processed Integrated(ImplementResult result, IntegrationResult? merged)
     {
-        if (_options.Tasks is not { } tasks)
-        {
-            return new Processed(BucketDone, result, null, false);
-        }
-
-        var merged = await tasks.IntegrateAsync(result, ct).ConfigureAwait(false);
         if (merged is null || merged.Merged)
         {
             return new Processed(BucketDone, result, null, false);

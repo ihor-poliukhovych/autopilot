@@ -257,6 +257,8 @@ public sealed class PoolUnattendedCliTests : IDisposable
 
         Assert.False(conflict.Merged);
         Assert.Contains("conflicts", conflict.Message, StringComparison.Ordinal);
+        Assert.Equal(["src/a.cs"], conflict.ConflictFiles);
+        Assert.Contains("src/a.cs", conflict.Message, StringComparison.Ordinal);
         Assert.Equal(head, (await repo.GitAsync("rev-parse", branch)).Trim());
     }
 
