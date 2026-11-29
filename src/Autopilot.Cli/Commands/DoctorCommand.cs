@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.Text;
 using System.Text.RegularExpressions;
 using Autopilot.AzureDevOps;
+using Autopilot.Core.Analysis;
 using Autopilot.Core.Config;
 using Autopilot.Core.Facts;
 using Autopilot.Core.Git;
@@ -105,16 +106,23 @@ public static partial class DoctorCommand
             await output.WriteLineAsync(Format(result)).ConfigureAwait(false);
         }
 
+        // The stack decides which tools are needed: dotnet for .NET, node and the package manager for a front end.
+        var facts = Directory.Exists(projectRoot) ? StackProfile.Read(projectRoot) : null;
+        var tools = facts?.Tools ?? [new ToolRequirement("dotnet", "dotnet --version", null, "default", "Install the .NET 10 SDK from https://dot.net.")];
         if (options.CheckTools)
         {
-            await Report(await ToolCheckAsync("dotnet", "dotnet --version", "Install the .NET 10 SDK from https://dot.net.", projectRoot, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            foreach (var tool in tools)
+            {
+                await Report(await ToolCheckAsync(tool, projectRoot, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            }
+
             await Report(await ToolCheckAsync("git", "git --version", "Install git from https://git-scm.com and make sure it is on PATH.", projectRoot, ct).ConfigureAwait(false)).ConfigureAwait(false);
             await Report(await ToolCheckAsync("claude", "claude --version",
                 "Install Claude Code (https://docs.claude.com/en/docs/claude-code) and sign in once by running 'claude'.", projectRoot, ct).ConfigureAwait(false)).ConfigureAwait(false);
         }
         else
         {
-            await Report(new CheckResult(CheckStatus.Skip, "tools", "dotnet, git and claude were not checked")).ConfigureAwait(false);
+            await Report(new CheckResult(CheckStatus.Skip, "tools", $"{string.Join(", ", tools.Select(t => t.Name))}, git and claude were not checked")).ConfigureAwait(false);
         }
 
         // Git repository.
@@ -193,7 +201,17 @@ public static partial class DoctorCommand
                 ? new CheckResult(CheckStatus.Ok, "writable paths", string.Join(", ", config.WritablePaths))
                 : new CheckResult(CheckStatus.Fail, "writable paths", $"nothing exists for: {string.Join(", ", missing)}", "Fix writablePaths in .autopilot/autopilot.json.")).ConfigureAwait(false);
 
+            if (facts is not null && TestFilesCheck(config, facts) is { } testFiles)
+            {
+                await Report(testFiles).ConfigureAwait(false);
+            }
+
             await Report(await ContextCheckAsync(projectRoot, config, git, baseBranch, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            if (facts is not null && AgentCommandsCheck(config, facts) is { } agentCommands)
+            {
+                await Report(agentCommands).ConfigureAwait(false);
+            }
+
             await Report(NamingCheck(config)).ConfigureAwait(false);
         }
 
@@ -411,6 +429,78 @@ public static partial class DoctorCommand
 
         text.Append(Environment.NewLine).Append("        Full log: ").Append(logFile);
         return text.ToString();
+    }
+
+    /// <summary>A tool of the stack: installed, and inside the version range the repository asks for.</summary>
+    private static async Task<CheckResult> ToolCheckAsync(ToolRequirement tool, string workingDirectory, CancellationToken ct)
+    {
+        var installed = await ToolCheckAsync(tool.Name, tool.VersionCommand, tool.Fix, workingDirectory, ct).ConfigureAwait(false);
+        return installed.Status == CheckStatus.Ok ? WithRange(installed, tool) : installed;
+    }
+
+    /// <summary>An installed tool's line, compared with the version range the repository asks for. A mismatch is a warning.</summary>
+    public static CheckResult WithRange(CheckResult installed, ToolRequirement tool)
+    {
+        ArgumentNullException.ThrowIfNull(installed);
+        ArgumentNullException.ThrowIfNull(tool);
+        if (tool.Range is null)
+        {
+            return installed;
+        }
+
+        return StackProfile.Satisfies(installed.Detail, tool.Range) switch
+        {
+            true => installed with { Detail = $"{installed.Detail} (required {tool.Range}, {tool.Evidence})" },
+            false => new CheckResult(CheckStatus.Warn, tool.Name, $"{installed.Detail} is installed, but the repository requires {tool.Range} ({tool.Evidence}); the install and the build may fail with an unrelated error", tool.Fix),
+            null => installed with { Detail = $"{installed.Detail} (the required range '{tool.Range}' could not be read, {tool.Evidence})" },
+        };
+    }
+
+    /// <summary>
+    /// Warns when the gate asks for a test change but no file in the repository matches the test file patterns:
+    /// then every source change would be rejected.
+    /// </summary>
+    public static CheckResult? TestFilesCheck(AutopilotConfig config, StackFacts facts)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(facts);
+        if (!config.Gate.RequireTestChange || facts.Stacks.Count == 0)
+        {
+            return null;
+        }
+
+        var count = facts.CountMatching(config.Gate.TestPaths);
+        return count > 0
+            ? new CheckResult(CheckStatus.Ok, "test files", $"{count} file(s) match the test file patterns ({string.Join(", ", config.Gate.TestPaths)})")
+            : new CheckResult(CheckStatus.Warn, "test files", $"no file matches the test file patterns ({string.Join(", ", config.Gate.TestPaths)}), so a source change can never come with a test change",
+                "Set gate.testPaths in .autopilot/autopilot.json to the patterns of your test files (for example **/*.test.ts), or turn off gate.requireTestChange.");
+    }
+
+    /// <summary>
+    /// Warns when the implementer may run none of the commands the stack needs (for example only dotnet commands in a
+    /// Node repository). The configured build and test command lines are always allowed on top of the list.
+    /// </summary>
+    public static CheckResult? AgentCommandsCheck(AutopilotConfig config, StackFacts facts)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(facts);
+        var allowed = config.Roles.Implementer.AllowedCommands;
+        var needed = facts.AgentCommands.Select(c => c.Value).Where(c => !StackProfile.GitCommands.Contains(c)).ToList();
+        if (facts.Stacks.Count == 0 || needed.Count == 0)
+        {
+            return null;
+        }
+
+        var missing = needed.Where(n => !allowed.Contains(n, StringComparer.Ordinal)).ToList();
+        if (missing.Count < needed.Count)
+        {
+            return new CheckResult(CheckStatus.Ok, "agent commands", string.Join(", ", allowed));
+        }
+
+        var kinds = string.Join(" and ", facts.Stacks.Select(s => s.Kind).Distinct());
+        return new CheckResult(CheckStatus.Warn, "agent commands",
+            $"the implementer may run none of the commands this {kinds} project needs (allowed: {(allowed.Count == 0 ? "none" : string.Join(", ", allowed))}); only the exact build and test command lines would run",
+            $"Add them to roles.implementer.allowedCommands in .autopilot/autopilot.json, for example: {string.Join(", ", missing.Take(6))}.");
     }
 
     private static async Task<CheckResult> ToolCheckAsync(string name, string command, string fix, string workingDirectory, CancellationToken ct)
