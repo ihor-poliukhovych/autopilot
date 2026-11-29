@@ -4,7 +4,7 @@ kind: feature
 tags: [ui, pipeline, table, detail-panel, steps, cost, log]
 status: current
 updated: 2026-11-29
-sources: [571, 570, 366, 451, 452]
+sources: [571, 570, 406, 366, 451, 452]
 roles: [implementer, reviewer]
 ---
 # The Pipeline page and the task detail panel
@@ -36,6 +36,14 @@ out on the Task tab, which has its own), and the meta line. The Pipeline tab, in
 Questions (answered ones on one line, the open one expanded on `--q-bg`), the background jobs and the run, Result and
 notes, Cost (step with its tokens, start, amount, total) and Log (one track per stage; times shown as clock times, the
 full time in the tooltip).
+
+## No Runs pages (D-056)
+
+There is no Runs list or run page. A run address (`#/p/<key>/runs/<id>`, `/run/<id>`, `/runs`) redirects: the router
+reads the run and opens its task in the panel, or the Pipeline list without an id. The panel's run section folds the
+gate report of the last run ("Gate report of run #N"), read from `GET /runs/<id>` when opened: verdict, build and
+tests, size, base, findings, the draft text or the rejection reason, files, the end of the build and test log. The
+stats bar adds "Person agrees with gate" once a person has recorded a decision.
 
 ## Server data
 
