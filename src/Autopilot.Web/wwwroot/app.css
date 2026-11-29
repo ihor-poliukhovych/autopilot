@@ -890,6 +890,27 @@ input.pool-switch:checked::after { left: 19px; background: var(--accent-text); }
   .te-hist-row { flex-direction: column; gap: var(--sp-2); }
 }
 
+/* Repository assets block (repoassets.js), on the add-project page and in settings. Compact: tokens only. */
+.repo-assets { display: flex; flex-direction: column; gap: var(--sp-8); font-size: var(--fs-body); }
+.repo-assets .ra-warning { margin: 0; padding: var(--sp-6) var(--sp-10); font-size: var(--fs-sm); }
+.repo-assets .ra-empty { margin: 0; font-size: var(--fs-sm); }
+.repo-assets .ra-group { padding: var(--sp-6) var(--sp-10); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); }
+.repo-assets .ra-group.locked { background: var(--surface-2); }
+.repo-assets .ra-head { display: flex; align-items: center; gap: var(--sp-8); min-height: var(--h-control); }
+.repo-assets .ra-toggle { display: inline-flex; align-items: center; gap: var(--sp-8); min-height: var(--h-control); cursor: pointer; }
+.repo-assets .ra-title { font-weight: 650; }
+.repo-assets .ra-count { margin-left: auto; font-size: var(--fs-sm); }
+.repo-assets .hint { margin: var(--sp-2) 0 0; font-size: var(--fs-sm); }
+.repo-assets .ra-files { list-style: none; margin: var(--sp-4) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.repo-assets .ra-files li { display: flex; align-items: baseline; gap: var(--sp-8); min-width: 0; }
+.repo-assets .ra-files code { overflow-wrap: anywhere; font-size: var(--fs-sm); }
+.repo-assets .ra-size { margin-left: auto; font-size: var(--fs-sm); white-space: nowrap; }
+.repo-assets input.ra-switch { appearance: none; -webkit-appearance: none; width: 32px; height: 18px; min-height: 0; padding: 0; margin: 0; border: 0; border-radius: var(--radius-pill); background: var(--border-strong); position: relative; flex: none; cursor: pointer; }
+.repo-assets input.ra-switch::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); }
+.repo-assets input.ra-switch:checked { background: var(--accent); }
+.repo-assets input.ra-switch:checked::after { left: 16px; background: var(--accent-text); }
+.repo-assets input.ra-switch:disabled { opacity: .5; cursor: not-allowed; }
+
 /* Knowledge page: 340px tree of entries grouped by kind on the left, the right pane takes the rest; one column below 900px. */
 .kb-layout { --left-col: 340px; grid-template-columns: var(--left-col) minmax(0, 1fr); }
 .kb-layout .app-left, .kb-layout .app-right { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
