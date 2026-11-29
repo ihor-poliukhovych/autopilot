@@ -9,7 +9,7 @@ roles: [implementer, reviewer]
 ---
 # The Pipeline page and the task detail panel
 
-Part 2 of the new look (#571, D-054), built on the shared base (`look-base.md`). Code: `js/pipeline-list.js` (the
+Part 2 of the new look (#571, D-055), built on the shared base (`look-base.md`). Code: `js/pipeline-list.js` (the
 table row, the compact list item, the mini stepper and its label, the stats, the filter options, the column sort),
 `js/pipeline.js` (the page and `detailPanel`, which the Tasks page uses too), the `#571` blocks in `app.css`.
 

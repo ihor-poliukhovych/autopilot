@@ -40,7 +40,7 @@ public sealed class SharedTaskPanelTests
         Assert.Equal(0, v.GetProperty("ownTask").GetInt32());
     }
 
-    // #571, D-054: the tabs sit at the very top with "Open in a new tab" and x, then the big number and the title.
+    // #571, D-055: the tabs sit at the very top with "Open in a new tab" and x, then the big number and the title.
     [Fact]
     public void The_tabs_come_first_then_the_head_with_its_actions_only_outside_the_Task_tab()
     {

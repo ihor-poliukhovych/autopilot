@@ -454,6 +454,14 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     }
 
     /// <summary>Agent runs started in the 24 hours before <paramref name="now"/>.</summary>
+    /// <summary>When the agent runs since <paramref name="since"/> started, oldest first (the budget estimate reads the rate).</summary>
+    public IReadOnlyList<DateTimeOffset> AgentRunTimes(DateTimeOffset since)
+    {
+        using var connection = workspace.Open();
+        var rows = Db.Query(connection, r => r.GetString(0), "SELECT started_at FROM pool_agent_runs WHERE project_key = $k", ("$k", projectKey));
+        return [.. rows.Select(Db.ParseStamp).Where(t => t > since).Order()];
+    }
+
     public int AgentRunsInLastDay(DateTimeOffset now)
     {
         using var connection = workspace.Open();
