@@ -4,7 +4,7 @@ kind: feature
 tags: [pool, pool-master, autopilot-mode, ui]
 status: current
 updated: 2026-11-29
-sources: [359, 360, 361]
+sources: [359, 360, 361, 431]
 roles: [triage, implementer, reviewer]
 ---
 # Autopilot mode
@@ -30,3 +30,12 @@ main stays with a person.
 - Each answer is a master decision with `selfAnsweredForHuman`, its category and reason.
 - The Pool page lists them under "Answered in Autopilot mode", each with Undo (it reopens the question and
   parks the task again, `SelfAnsweredAudit`). `POOL-REPORT.md` has the same section.
+
+## The self-check
+
+While the mode is on, the pool checks itself every `pool.selfCheckMinutes` (default 20, at least 5; editable
+next to the switch on the Pool page). `PoolSelfCheck` is plain code with no model: running or paused, idle
+slots and why, time since the last merge, tasks parked in a row since the last merge, tasks parked since the
+last check, and the budget. Each check writes one `SelfCheck` pool event. The Pool page shows the last one in
+the live block, and a banner only for a problem. The check never changes anything (D-036); automatic
+re-queue and pause are not built yet.

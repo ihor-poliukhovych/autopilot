@@ -1,0 +1,255 @@
+using Autopilot.Core.Config;
+using Autopilot.Core.Pool;
+using Microsoft.Data.Sqlite;
+using Ws = Autopilot.Core.Workspace.Workspace;
+
+namespace Autopilot.Core.Tests;
+
+/// <summary>The self-check of Autopilot mode (#431): a timer, deterministic checks, one pool event per check.</summary>
+public sealed class PoolSelfCheckTests : IDisposable
+{
+    private const string Run = "run1";
+    private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+    private readonly PoolService _pool;
+    private readonly PoolStateStore _state;
+    private readonly PoolRunEventStore _events;
+    private readonly FakeClock _clock = new(new DateTimeOffset(2026, 11, 28, 1, 0, 0, TimeSpan.Zero));
+    private PoolConfig _config = new() { Concurrency = 2, Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
+    private readonly PoolSelfCheck _check;
+
+    public PoolSelfCheckTests()
+    {
+        var workspace = new Ws(Path.Combine(_temp, "ws"));
+        _pool = new PoolService(workspace, "demo");
+        _state = new PoolStateStore(workspace, "demo");
+        _events = new PoolRunEventStore(workspace);
+        _check = new PoolSelfCheck(_state, _events, _pool, () => _config, _clock);
+    }
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_temp))
+        {
+            Directory.Delete(_temp, recursive: true);
+        }
+    }
+
+    private IReadOnlyList<PoolRunEventRecord> Checks() => _events.OfKind(PoolRunEvent.SelfCheck);
+
+    /// <summary>The first Tick only starts the timer; this moves to the first due time and runs the check.</summary>
+    private SelfCheckResult FirstCheck()
+    {
+        Assert.Null(_check.Tick(Run));
+        _clock.Advance(TimeSpan.FromMinutes(_config.SelfCheckMinutes));
+        return _check.Tick(Run)!;
+    }
+
+    [Fact]
+    public void The_setting_defaults_to_20_minutes_and_less_than_5_is_refused()
+    {
+        Assert.Equal(20, new PoolConfig().SelfCheckMinutes);
+        Assert.Equal(30, ConfigLoader.Parse("""{ "pool": { "selfCheckMinutes": 30 } }""").Pool.SelfCheckMinutes);
+        Assert.DoesNotContain(ConfigLoader.Validate(ConfigLoader.Parse("""{ "pool": { "selfCheckMinutes": 5 } }""")), p => p.Contains("selfCheckMinutes", StringComparison.Ordinal));
+        Assert.Contains(ConfigLoader.Validate(ConfigLoader.Parse("""{ "pool": { "selfCheckMinutes": 4 } }""")),
+            p => p.Contains("pool.selfCheckMinutes is 4", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_check_runs_once_per_interval_and_not_before()
+    {
+        _config = _config with { SelfCheckMinutes = 10 };
+        Assert.Null(_check.Tick(Run));
+        Assert.Equal(_clock.GetUtcNow().AddMinutes(10), _check.NextAt);
+
+        _clock.Advance(TimeSpan.FromMinutes(9));
+        Assert.Null(_check.Tick(Run));
+        Assert.Empty(Checks());
+
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.NotNull(_check.Tick(Run));
+        Assert.Single(Checks());
+
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        Assert.Null(_check.Tick(Run));
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        Assert.NotNull(_check.Tick(Run));
+        Assert.Equal(2, Checks().Count);
+    }
+
+    [Fact]
+    public void With_autopilot_mode_off_nothing_runs_and_no_event_is_written()
+    {
+        _config = new PoolConfig();
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Null(_check.Tick(Run));
+            _clock.Advance(TimeSpan.FromMinutes(30));
+        }
+
+        Assert.Empty(Checks());
+        Assert.Null(_check.NextAt);
+    }
+
+    [Fact]
+    public void Autopilot_mode_from_the_pool_override_starts_the_timer_too()
+    {
+        _config = new PoolConfig();
+        _state.SetOverride(new PoolOverride(null, null, null, null, null, true, null));
+
+        Assert.NotNull(FirstCheck());
+        Assert.Single(Checks());
+    }
+
+    [Fact]
+    public void A_quiet_pool_with_an_empty_queue_is_ok_and_the_event_holds_the_facts()
+    {
+        _config = _config with { Budget = new PoolBudgetConfig { MaxAgentRuns = 10 } };
+        _events.Append(Run, PoolRunEvent.TaskMerged, _clock.GetUtcNow(), "9");
+
+        var result = FirstCheck();
+
+        Assert.Equal(SelfCheckVerdicts.Ok, result.Verdict);
+        var line = Assert.Single(Checks()).Detail!;
+        Assert.StartsWith("Self-check: ok.", line, StringComparison.Ordinal);
+        Assert.Contains("pool running", line, StringComparison.Ordinal);
+        Assert.Contains("idle slots 2 of 2 (empty queue)", line, StringComparison.Ordinal);
+        Assert.Contains("last merge 20 min ago", line, StringComparison.Ordinal);
+        Assert.Contains("failures in a row 0", line, StringComparison.Ordinal);
+        Assert.Contains("parked since the last check 0", line, StringComparison.Ordinal);
+        Assert.Contains("budget 0 of 10 agent runs in 24 hours", line, StringComparison.Ordinal);
+        Assert.Null(result.Action);
+    }
+
+    [Fact]
+    public void Idle_slots_with_waiting_tasks_say_why()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        _pool.Add("3");
+        _state.SetSlot("1", "running", null, _clock.GetUtcNow());
+        _state.SetSlot("2", "waiting", "shares files with task 1 (src/A.cs)", _clock.GetUtcNow());
+        _state.SetSlot("3", "waiting", "waits for task 1 (depends-on)", _clock.GetUtcNow());
+        _events.Append(Run, PoolRunEvent.TaskMerged, _clock.GetUtcNow(), "9");
+
+        var result = FirstCheck();
+
+        Assert.Contains("idle slots 1 of 2 (file overlap, dependencies; 2 waiting)", result.Line, StringComparison.Ordinal);
+        Assert.Equal(SelfCheckVerdicts.Warning, result.Verdict);
+    }
+
+    [Fact]
+    public void No_merge_for_an_hour_while_work_waits_is_a_warning_and_two_hours_a_problem()
+    {
+        _pool.Add("1");
+        _state.SetSlot("1", "running", null, _clock.GetUtcNow());
+        _events.Append(Run, PoolRunEvent.TaskMerged, _clock.GetUtcNow(), "9");
+        _config = _config with { Concurrency = 1, SelfCheckMinutes = 60 };
+
+        var first = FirstCheck();
+        Assert.Equal(SelfCheckVerdicts.Warning, first.Verdict);
+        Assert.Contains("last merge 1 h 0 min ago", first.Line, StringComparison.Ordinal);
+
+        _clock.Advance(TimeSpan.FromMinutes(60));
+        var second = _check.Tick(Run)!;
+        Assert.Equal(SelfCheckVerdicts.Problem, second.Verdict);
+        Assert.Contains("no merge for 2 h", second.Reason, StringComparison.Ordinal);
+        Assert.NotNull(second.Action);
+    }
+
+    [Fact]
+    public void No_merge_with_nothing_to_do_is_not_a_problem()
+    {
+        _config = _config with { SelfCheckMinutes = 180 };
+
+        Assert.Equal(SelfCheckVerdicts.Ok, FirstCheck().Verdict);
+    }
+
+    [Fact]
+    public void Three_failures_in_a_row_after_a_merge_are_a_problem_and_a_merge_resets_the_count()
+    {
+        _events.Append(Run, PoolRunEvent.TaskMerged, _clock.GetUtcNow(), "9");
+        foreach (var id in new[] { "1", "2", "3" })
+        {
+            _events.Append(Run, PoolRunEvent.TaskParked, _clock.GetUtcNow(), id, "the gate failed: build");
+        }
+
+        var result = FirstCheck();
+        Assert.Equal(SelfCheckVerdicts.Problem, result.Verdict);
+        Assert.Contains("failures in a row 3", result.Line, StringComparison.Ordinal);
+        Assert.Contains("3 tasks failed in a row", result.Reason, StringComparison.Ordinal);
+
+        _events.Append(Run, PoolRunEvent.TaskMerged, _clock.GetUtcNow(), "4");
+        _clock.Advance(TimeSpan.FromMinutes(20));
+        Assert.Contains("failures in a row 0", _check.Tick(Run)!.Line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_pause_is_a_warning_with_its_reason_and_parked_tasks_since_the_last_check_are_counted()
+    {
+        _events.Append(Run, PoolRunEvent.TaskMerged, _clock.GetUtcNow(), "9");
+        _state.Pause("the agent service is down", null, _clock.GetUtcNow());
+        Assert.Null(_check.Tick(Run));
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        _state.Park("2", null, "needs a look", _clock.GetUtcNow());
+        _clock.Advance(TimeSpan.FromMinutes(15));
+
+        var result = _check.Tick(Run)!;
+
+        Assert.Equal(SelfCheckVerdicts.Warning, result.Verdict);
+        Assert.Contains("pool paused (the agent service is down)", result.Line, StringComparison.Ordinal);
+        Assert.Contains("parked since the last check 1", result.Line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_budget_used_up_is_a_problem()
+    {
+        _events.Append(Run, PoolRunEvent.TaskMerged, _clock.GetUtcNow(), "9");
+        _config = _config with { Budget = new PoolBudgetConfig { MaxAgentRuns = 2 } };
+        _state.CountAgentRun("1", "implementer", _clock.GetUtcNow());
+        _state.CountAgentRun("1", "reviewer", _clock.GetUtcNow());
+
+        var result = FirstCheck();
+
+        Assert.Equal(SelfCheckVerdicts.Problem, result.Verdict);
+        Assert.Contains("budget 2 of 2 agent runs in 24 hours", result.Line, StringComparison.Ordinal);
+        Assert.Contains("budget", result.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_check_changes_nothing_but_writes_its_event()
+    {
+        _pool.Add("1");
+        _state.Park("2", PoolCategories.Secrets, "needs a secret", _clock.GetUtcNow());
+        foreach (var id in new[] { "3", "4", "5" })
+        {
+            _events.Append(Run, PoolRunEvent.TaskParked, _clock.GetUtcNow(), id, "same failure");
+        }
+
+        Assert.Equal(SelfCheckVerdicts.Problem, FirstCheck().Verdict);
+
+        Assert.Equal(["1"], _pool.List().Select(e => e.WorkItemId));
+        Assert.Equal(["2"], _state.Parked().Select(p => p.WorkItemId));
+        Assert.Null(_state.CurrentPause());
+        Assert.Null(_state.Override());
+    }
+
+    [Fact]
+    public void The_latest_check_is_read_back_with_its_verdict_reason_and_action()
+    {
+        Assert.Null(PoolSelfCheck.Latest(_events));
+        foreach (var id in new[] { "1", "2", "3" })
+        {
+            _events.Append(Run, PoolRunEvent.TaskParked, _clock.GetUtcNow(), id, "x");
+        }
+
+        var result = FirstCheck();
+        var latest = PoolSelfCheck.Latest(_events)!;
+
+        Assert.Equal(result.At, latest.At);
+        Assert.Equal(SelfCheckVerdicts.Problem, latest.Verdict);
+        Assert.Equal(result.Reason, latest.Reason);
+        Assert.Equal(result.Action, latest.Action);
+        Assert.Equal(result.Summary, latest.Summary);
+    }
+}

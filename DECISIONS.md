@@ -507,3 +507,24 @@ under prefers-reduced-motion).
 
 Consequences: one place holds the mode, and the running pool reads it on its next question. The animation is
 decoration only: if it fails, the mode is already saved.
+
+## D-036 The self-check of Autopilot mode is read-only and lives in the pool run (accepted, 2026-11-29)
+
+Context: in Autopilot mode nobody watches the pool, and problems (no merges for an hour, tasks failing one after
+another, idle slots) were noticed only when a person asked for a status (task 431). The person split the task:
+first the timer and the read-only checks, then the banner, the automatic actions later.
+
+Decision: `PoolSelfCheck` runs inside the pool run loop, once per `pool.selfCheckMinutes` (default 20, at least
+5, `ConfigLoader` refuses less) and only while Autopilot mode is on (project setting or pool override). It is
+plain code with no model call. It checks: running or paused; idle slots and why (file overlap, dependencies,
+empty queue); time since the last merge (a warning after 1 hour, a problem after 2, only while tasks run or
+wait); tasks parked in a row since the last merge (3 is a problem); tasks parked since the last check; the
+daily agent runs and the usage cap. Each check appends one `SelfCheck` pool event whose detail is
+"Self-check: verdict. facts. Why: reason. Action: action.". The status API reads the newest one back; the Pool
+page shows a compact line in the live block, and a banner with the reason and the suggested action only for a
+problem. With no check for two intervals the line says the pool may not be running. The check changes nothing:
+re-queueing parked tasks and pausing on repeated failures stay a later task, with undo.
+
+Consequences: the running pool picks the check up only after it is restarted with this build. An old binary
+that reads a run holding a `SelfCheck` event would fail to parse it, so the pool and the UI must be updated
+together.

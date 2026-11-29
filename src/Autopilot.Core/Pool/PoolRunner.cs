@@ -208,6 +208,10 @@ public sealed class PoolRunner(
         var recovered = state?.ReleaseDead(clock.GetUtcNow(), _options.StaleAfter, _options.IsProcessAlive ?? ProjectRunLock.IsAlive, pid) ?? [];
         state?.ClearSlots();
         using var beat = new Heartbeat(state, pid, clock);
+        // Autopilot mode watches the pool on a timer (read-only, one pool event per check).
+        var selfCheck = state is not null && _options.Events is { } checkEvents
+            ? new PoolSelfCheck(state, checkEvents, pool, _options.Config, clock, _options.UsagePercent)
+            : null;
 
         // A pause from an earlier run (infrastructure) holds until its retry time. A budget pause is only a
         // message: the budget itself is checked again below, so a raised limit takes effect at once.
@@ -450,6 +454,7 @@ public sealed class PoolRunner(
             // While tasks wait for a slot, look again now and then: a person may have raised the concurrency.
             // The pool also beats now and then, so a run that dies is noticed.
             beat.Touch();
+            selfCheck?.Tick(runId);
             var waiting = new List<Task>(running.Keys);
             waiting.Add(Task.Delay(Min(_options.PollInterval, _options.HeartbeatInterval), ct));
 

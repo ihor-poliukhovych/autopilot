@@ -1,0 +1,160 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Net;
+using System.Text.Json;
+using Autopilot.Core.Pool;
+
+namespace Autopilot.Web.Tests;
+
+/// <summary>The self-check of Autopilot mode on the Pool page (#431): the status field, the setting, the line and the banner.</summary>
+public sealed class PoolSelfCheckWebTests
+{
+    private const string Status = "/api/projects/demo/pool/status";
+
+    private static void WriteCheck(UiFixture ui, DateTimeOffset at, string line) =>
+        new PoolRunEventStore(ui.Workspace).Append("run1", PoolRunEvent.SelfCheck, at, null, line);
+
+    [Fact]
+    public async Task With_autopilot_mode_off_the_status_has_no_self_check()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        WriteCheck(ui, DateTimeOffset.UtcNow, "Self-check: ok. pool running.");
+
+        var (_, body) = await ui.GetAsync(Status);
+
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("selfCheck").ValueKind);
+    }
+
+    [Fact]
+    public async Task With_autopilot_mode_on_the_status_has_the_latest_check_and_the_next_time()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/pool/autopilot-mode", new { enabled = true });
+        var at = DateTimeOffset.UtcNow.AddMinutes(-5);
+        WriteCheck(ui, at.AddMinutes(-20), "Self-check: ok. pool running.");
+        WriteCheck(ui, at, "Self-check: problem. pool running; failures in a row 3. Why: 3 tasks failed in a row since the last merge. Action: read the reasons of the parked tasks.");
+
+        var (_, body) = await ui.GetAsync(Status);
+
+        var check = body.GetProperty("selfCheck");
+        Assert.Equal(20, check.GetProperty("intervalMinutes").GetInt32());
+        Assert.False(check.GetProperty("stale").GetBoolean());
+        var last = check.GetProperty("last");
+        Assert.Equal("problem", last.GetProperty("verdict").GetString());
+        Assert.Equal("3 tasks failed in a row since the last merge", last.GetProperty("reason").GetString());
+        Assert.Equal("read the reasons of the parked tasks", last.GetProperty("action").GetString());
+        Assert.Equal("pool running; failures in a row 3", last.GetProperty("summary").GetString());
+        Assert.Equal(at.AddMinutes(20).ToUnixTimeSeconds(), check.GetProperty("nextAt").GetDateTimeOffset().ToUnixTimeSeconds());
+    }
+
+    [Fact]
+    public async Task A_check_older_than_two_intervals_is_stale()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/pool/autopilot-mode", new { enabled = true });
+        WriteCheck(ui, DateTimeOffset.UtcNow.AddMinutes(-41), "Self-check: ok. pool running.");
+
+        var (_, body) = await ui.GetAsync(Status);
+
+        Assert.True(body.GetProperty("selfCheck").GetProperty("stale").GetBoolean());
+    }
+
+    [Fact]
+    public async Task The_interval_is_saved_in_the_pool_settings_and_less_than_5_minutes_is_refused()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+
+        var (ok, saved) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/pool/settings", new { selfCheckMinutes = 30 });
+        var (refused, _) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/pool/settings", new { selfCheckMinutes = 4 });
+
+        Assert.Equal(HttpStatusCode.OK, ok);
+        Assert.Equal(30, saved.GetProperty("selfCheckMinutes").GetInt32());
+        Assert.Equal(HttpStatusCode.BadRequest, refused);
+        Assert.Equal(30, (await ui.GetAsync(Status)).Body.GetProperty("settings").GetProperty("selfCheckMinutes").GetInt32());
+    }
+
+    [Fact]
+    public void The_pool_page_shows_the_line_in_the_live_block_and_the_banner_in_the_status_card()
+    {
+        var pool = WwwrootFiles.Read("js/pool.js");
+        Assert.Contains("from './poolselfcheck.js'", pool);
+        Assert.Contains("selfCheckLine(status", pool);
+        Assert.Contains("selfCheckBanner(status", pool);
+        Assert.Contains("selfCheckField(", WwwrootFiles.Read("js/poolunattended.js"));
+    }
+
+    private const string Harness = """
+        import * as s from './poolselfcheck.js';
+        const now = new Date('2026-11-29T12:00:00Z');
+        const sc = (verdict, extra = {}) => ({ intervalMinutes: 20, stale: false, nextAt: '2026-11-29T12:15:00Z',
+          last: { verdict, at: '2026-11-29T11:55:00Z', summary: 'pool running; idle slots 0 of 4', reason: verdict === 'ok' ? null : 'no merge for 2 h 5 min', action: verdict === 'ok' ? null : 'open the Pipeline page' }, ...extra });
+        const st = selfCheck => ({ selfCheck });
+        console.log(JSON.stringify({
+          off: s.selfCheckLine(st(null), now),
+          none: s.selfCheckLine(st({ intervalMinutes: 20, stale: true, nextAt: null, last: null }), now),
+          ok: s.selfCheckLine(st(sc('ok')), now),
+          warning: s.selfCheckLine(st(sc('warning')), now),
+          stale: s.selfCheckLine(st(sc('ok', { stale: true })), now),
+          bannerOk: s.selfCheckBanner(st(sc('ok'))),
+          bannerWarning: s.selfCheckBanner(st(sc('warning'))),
+          bannerProblem: s.selfCheckBanner(st(sc('problem'))),
+          bannerOff: s.selfCheckBanner(st(null)),
+        }));
+        """;
+
+    private static JsonElement? RunHarness()
+    {
+        var work = Path.Combine(Path.GetTempPath(), "autopilot-selfcheck-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(work);
+        try
+        {
+            File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
+            File.WriteAllText(Path.Combine(work, "harness.mjs"), Harness);
+            File.WriteAllText(Path.Combine(work, "poolselfcheck.js"), WwwrootFiles.Read("js/poolselfcheck.js"));
+            var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
+            info.ArgumentList.Add(Path.Combine(work, "harness.mjs"));
+            Process process;
+            try { process = Process.Start(info)!; }
+            catch (Win32Exception) { return null; }
+            using (process)
+            {
+                var error = process.StandardError.ReadToEndAsync();
+                var output = process.StandardOutput.ReadToEnd();
+                process.WaitForExit();
+                Assert.True(process.ExitCode == 0, error.Result);
+                return JsonDocument.Parse(output).RootElement.Clone();
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(work, true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public void The_summary_line_says_the_verdict_when_it_ran_and_when_the_next_one_runs()
+    {
+        if (RunHarness() is not { } r) return;
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("off").ValueKind);
+        Assert.Equal("Self-check every 20 min: none yet.", r.GetProperty("none").GetString());
+        Assert.Equal("Self-check 5 min ago: ok. Next in 15 min.", r.GetProperty("ok").GetString());
+        Assert.Equal("Self-check 5 min ago: warning, no merge for 2 h 5 min. Next in 15 min.", r.GetProperty("warning").GetString());
+        Assert.Equal("Self-check 5 min ago: ok. No check since then: the pool may not be running.", r.GetProperty("stale").GetString());
+    }
+
+    [Fact]
+    public void Only_a_problem_shows_the_banner_with_the_reason_and_the_action()
+    {
+        if (RunHarness() is not { } r) return;
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("bannerOk").ValueKind);
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("bannerWarning").ValueKind);
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("bannerOff").ValueKind);
+        var problem = r.GetProperty("bannerProblem");
+        Assert.Equal("No merge for 2 h 5 min.", problem.GetProperty("reason").GetString());
+        Assert.Equal("Open the Pipeline page.", problem.GetProperty("action").GetString());
+    }
+}

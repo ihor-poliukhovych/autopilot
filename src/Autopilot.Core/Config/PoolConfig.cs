@@ -53,6 +53,13 @@ public sealed record PoolConfig
     public PoolTriageConfig Triage { get; init; } = new();
 
     public const int MaxConcurrency = 4;
+
+    public const int DefaultSelfCheckMinutes = 20;
+
+    public const int MinSelfCheckMinutes = 5;
+
+    /// <summary>How often the pool checks itself while Autopilot mode is on, in minutes. Default 20, at least 5.</summary>
+    public int SelfCheckMinutes { get; init; } = DefaultSelfCheckMinutes;
 }
 
 /// <summary>The values of <c>pool.overlap</c>.</summary>

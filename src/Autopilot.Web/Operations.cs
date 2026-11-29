@@ -420,6 +420,9 @@ public sealed record ScheduleView(bool Set, bool InstalledInOs, SchedulePlanView
 /// <summary>The pool settings the Pool page edits. Null means "leave as it is".</summary>
 public sealed record PoolSettingsBody(bool? Unattended, int? Concurrency, bool? MasterEnabled, bool? IntegrationEnabled, int? MaxAgentRuns, int? StopAtUsagePercent)
 {
+    /// <summary>pool.selfCheckMinutes: how often Autopilot mode checks the pool, 5 or more. Null leaves it as it is.</summary>
+    public int? SelfCheckMinutes { get; init; }
+
     /// <summary>off, serial-list or strict. Null leaves it as it is.</summary>
     public string? Overlap { get; init; }
 
@@ -435,6 +438,9 @@ public sealed record PoolSettingsView(
 
     public IReadOnlyList<string> SerialPaths { get; init; } = [];
 
+    /// <summary>pool.selfCheckMinutes: how often Autopilot mode checks the pool.</summary>
+    public int SelfCheckMinutes { get; init; } = Autopilot.Core.Config.PoolConfig.DefaultSelfCheckMinutes;
+
     /// <summary>Effective value and source ("pool" or "project") of the five settings a pool override can change.</summary>
     public EffectivePoolSettings? Effective { get; init; }
 
@@ -447,6 +453,14 @@ public sealed record PoolSettingsView(
 public sealed record AutopilotModeView(bool Enabled, string Source, IReadOnlyList<string> StayHuman);
 
 public sealed record AutopilotModeBody(bool? Enabled);
+
+/// <summary>
+/// The self-check of Autopilot mode on the Pool page: the latest check (null before the first), when the next is due,
+/// and Stale when no check came for two intervals (the pool is probably not running).
+/// </summary>
+public sealed record PoolSelfCheckView(int IntervalMinutes, PoolSelfCheckEntryView? Last, DateTimeOffset? NextAt, bool Stale);
+
+public sealed record PoolSelfCheckEntryView(DateTimeOffset At, string Verdict, string Summary, string? Reason, string? Action);
 
 /// <summary>The pool-level override to store. A null field clears that field's override.</summary>
 public sealed record PoolOverrideBody(bool? Unattended, int? Concurrency, bool? MasterEnabled, int? BudgetStopPercent, bool? IntegrationEnabled);
@@ -469,6 +483,9 @@ public sealed record PoolStatusView(
 {
     /// <summary>Answers the master gave in Autopilot mode to questions meant for a person, each with an Undo.</summary>
     public IReadOnlyList<PoolDecision> SelfAnswered { get; init; } = [];
+
+    /// <summary>The self-check of Autopilot mode; null while the mode is off.</summary>
+    public PoolSelfCheckView? SelfCheck { get; init; }
 
     /// <summary>The status of the latest pool run (Planned when there is none).</summary>
     public string Status { get; init; } = nameof(PoolRunStatus.Planned);
@@ -673,7 +690,25 @@ public sealed class PoolOperations(WebUiOptions options)
             AgentRunsToday = state.AgentRunsInLastDay(DateTimeOffset.UtcNow),
             MergedTaskIds = integration.Branch is null ? events.MergedTaskIds() : [],
             Warning = RunWarning(runEvents),
+            SelfCheck = SelfCheckView(pool, state.Override(), events, DateTimeOffset.UtcNow),
         };
+    }
+
+    /// <summary>The self-check part of the status: null while Autopilot mode is off.</summary>
+    public static PoolSelfCheckView? SelfCheckView(Autopilot.Core.Config.PoolConfig pool, PoolOverride? stored, PoolRunEventStore events, DateTimeOffset now)
+    {
+        if (!PoolSelfCheck.ModeOn(pool, stored))
+        {
+            return null;
+        }
+
+        var interval = TimeSpan.FromMinutes(Math.Max(pool.SelfCheckMinutes, Autopilot.Core.Config.PoolConfig.MinSelfCheckMinutes));
+        var last = PoolSelfCheck.Latest(events);
+        return new PoolSelfCheckView(
+            (int)interval.TotalMinutes,
+            last is null ? null : new PoolSelfCheckEntryView(last.At, last.Verdict, last.Summary, last.Reason, last.Action),
+            last is null ? null : last.At + interval,
+            last is null || now - last.At > interval * 2);
     }
 
     /// <summary>The warning the Pool page status shows for a run: one that started inside an app container. Null otherwise.</summary>
@@ -716,6 +751,16 @@ public sealed class PoolOperations(WebUiOptions options)
             }
 
             pool["overlap"] = overlap.ToLowerInvariant();
+        }
+
+        if (body.SelfCheckMinutes is { } minutes)
+        {
+            if (minutes < Autopilot.Core.Config.PoolConfig.MinSelfCheckMinutes)
+            {
+                throw new ArgumentException($"The self-check runs every {Autopilot.Core.Config.PoolConfig.MinSelfCheckMinutes} minutes or more.");
+            }
+
+            pool["selfCheckMinutes"] = minutes;
         }
 
         if (body.SerialPaths is { } serial)
@@ -806,6 +851,7 @@ public sealed class PoolOperations(WebUiOptions options)
         {
             Overlap = p.Overlap,
             SerialPaths = p.SerialPaths,
+            SelfCheckMinutes = p.SelfCheckMinutes,
             Effective = effective,
             Override = overrides,
         };
