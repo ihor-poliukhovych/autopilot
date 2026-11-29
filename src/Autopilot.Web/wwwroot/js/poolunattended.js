@@ -2,6 +2,7 @@ import { get, post, put, del } from './api.js';
 import { h, clear, put as place, toast, badge, field, ask, ago } from './dom.js';
 import { overrides } from './poolstatus.js';
 import { mergesList } from './poolintegration.js';
+import { poolBanner } from './settingsautopilot.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}/pool`;
 
@@ -17,12 +18,9 @@ export async function render({ key, reload }) {
   const live = h('div', { class: 'stack pool-live' });
   const [status, schedule] = await Promise.all([get(`${base(key)}/status`), get(`${base(key)}/schedule`)]);
   paint(holder, live, key, status, schedule, reload);
-  // refreshLive redraws only the parts that change while a run is active; the settings the person may be typing in stay.
-  const refreshLive = async () => {
-    const next = await get(`${base(key)}/status`);
-    paintLive(live, key, next, reload);
-    return next;
-  };
+  // refreshLive redraws only the parts that change while a run is active, from the status the page just read;
+  // the settings the person may be typing in stay.
+  const refreshLive = next => paintLive(live, key, next, reload);
   // element: the left column (the settings panel). right: the wide right area (final PR, parked, decisions).
   return { element: holder, right: live, refreshLive };
 }
@@ -41,7 +39,22 @@ function paint(holder, live, key, status, schedule, reload) {
   };
 
   paintLive(live, key, status, reload);
-  place(holder, settingsPanel(key, s, status, schedule, save, reload));
+  place(holder, poolBanner(), h('section', { class: 'card', 'data-part': 'pool-selfcheck-settings' }, selfCheckField(s, save)), settingsPanel(key, s, status, schedule, save, reload));
+}
+
+/** pool.selfCheckMinutes, next to the Autopilot mode switch. It saves when it loses focus or Enter is pressed. */
+function selfCheckField(s, save) {
+  const min = 5;
+  const current = s.selfCheckMinutes ?? 20;
+  const input = h('input', { id: 'set-selfcheck', type: 'number', inputmode: 'numeric', min, max: 1440, step: 1, class: 'pool-num', 'aria-describedby': 'set-selfcheck-hint' });
+  input.value = current;
+  input.addEventListener('change', () => {
+    const n = Number(input.value.trim());
+    if (n === current) return;
+    if (!Number.isInteger(n) || n < min || n > 1440) { toast(`Enter a whole number of minutes from ${min} to 1440.`, true); input.value = current; return; }
+    save({ selfCheckMinutes: n });
+  });
+  return setting('set-selfcheck', 'Self-check every (minutes)', 'While Autopilot mode is on, the pool checks itself on this timer and writes what it found to the pool events. Off when Autopilot mode is off.', input);
 }
 
 /** One settings row: the label (and a short hint) on the left, the control on the right. */
@@ -95,11 +108,11 @@ function settingsPanel(key, s, status, schedule, save, reload) {
 
   // Overlap: when a task waits for a running one. One line per mode; the hot-file list is a textarea that saves when it changes.
   const overlapModes = [
-    ['serial-list', 'Hot files only', 'Tasks run side by side. Only tasks that both change a hot file wait for each other.'],
-    ['off', 'Never wait', 'Nothing waits for another task. Conflicts show up when a task is merged.'],
+    ['off', 'Never wait', 'Tasks run side by side. Before its gate each task takes in what the others merged and resolves conflicts itself.'],
+    ['serial-list', 'Hot files only', 'Only tasks that both change a hot file wait for each other. For files that clash without a text conflict, such as numbered migrations.'],
     ['strict', 'Any shared path', 'A task waits when its Paths overlap with a running task. Few tasks run side by side.'],
   ];
-  const overlapNow = s.overlap ?? 'serial-list';
+  const overlapNow = s.overlap ?? 'off';
   const overlapSelect = h('select', { id: 'set-overlap', 'aria-describedby': 'set-overlap-hint', onchange: () => save({ overlap: overlapSelect.value }) },
     overlapModes.map(([value, text]) => h('option', { value, selected: value === overlapNow }, text)));
   const overlapHint = (overlapModes.find(([value]) => value === overlapNow) ?? overlapModes[0])[2];

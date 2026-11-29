@@ -2,17 +2,15 @@ using Autopilot.Core.Config;
 
 namespace Autopilot.Core.Gate;
 
-/// <summary>Optional pool-level overrides of the three gate size limits. Null means "use the project value".</summary>
-public sealed record PoolGateLimits(int? MaxFilesChanged = null, int? MaxSourceLinesChanged = null, int? MaxTestLinesChanged = null);
+/// <summary>Optional pool-level overrides of the two gate size limits. Null means "use the project value".</summary>
+public sealed record PoolGateLimits(int? MaxFilesChanged = null, int? MaxSourceLinesChanged = null);
 
 /// <summary>The effective gate size limits and which of them came from the pool.</summary>
 public sealed record EffectiveGateLimits(
     int MaxFilesChanged,
     int MaxSourceLinesChanged,
-    int MaxTestLinesChanged,
     bool MaxFilesChangedFromPool,
-    bool MaxSourceLinesChangedFromPool,
-    bool MaxTestLinesChangedFromPool);
+    bool MaxSourceLinesChangedFromPool);
 
 public static class GateLimitResolver
 {
@@ -25,8 +23,7 @@ public static class GateLimitResolver
         var defaults = new GateConfig();
         var (files, filesPool) = Pick(pool?.MaxFilesChanged, project?.MaxFilesChanged, defaults.MaxFilesChanged);
         var (source, sourcePool) = Pick(pool?.MaxSourceLinesChanged, project?.MaxSourceLinesChanged, defaults.MaxSourceLinesChanged);
-        var (test, testPool) = Pick(pool?.MaxTestLinesChanged, project?.MaxTestLinesChanged, defaults.MaxTestLinesChanged);
-        return new EffectiveGateLimits(files, source, test, filesPool, sourcePool, testPool);
+        return new EffectiveGateLimits(files, source, filesPool, sourcePool);
     }
 
     private static (int Value, bool FromPool) Pick(int? pool, int? project, int fallback)

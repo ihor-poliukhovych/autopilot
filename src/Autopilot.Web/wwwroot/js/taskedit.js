@@ -2,6 +2,7 @@ import { h } from './dom.js';
 import { createChangeStore } from './taskedit-store.js';
 import { editHeader } from './taskedit-header.js';
 import { tabsStrip } from './taskedit-tabs.js';
+import { TextEditor } from './taskedit-editor.js';
 
 /**
  * Parses the rest of a tasks route (the parts after #/p/<project>/tasks/).
@@ -22,7 +23,7 @@ export function renderShell(id, { store, state = 'open', readOnly = false, onSav
   return h('div', { class: 'te-page', 'data-part': 'task-edit', 'data-task': String(id) },
     header,
     h('div', { class: 'te-columns' },
-      h('div', { class: 'te-text', 'data-part': 'te-text' }),
+      h('div', { class: 'te-text', 'data-part': 'te-text' }, TextEditor({ store: changes, readOnly })),
       h('aside', { class: 'te-side', 'data-part': 'te-side' })),
     h('footer', { class: 'te-strip', 'data-part': 'te-strip' },
       tabsStrip({ history, comments, project, number: id, postComment })));

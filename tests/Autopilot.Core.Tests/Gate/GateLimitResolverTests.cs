@@ -5,7 +5,7 @@ namespace Autopilot.Core.Tests.Gate;
 
 public class GateLimitResolverTests
 {
-    private static readonly GateConfig Project = new() { MaxFilesChanged = 10, MaxSourceLinesChanged = 200, MaxTestLinesChanged = 400 };
+    private static readonly GateConfig Project = new() { MaxFilesChanged = 10, MaxSourceLinesChanged = 200 };
 
     [Fact]
     public void Pool_files_value_wins()
@@ -24,37 +24,28 @@ public class GateLimitResolverTests
     }
 
     [Fact]
-    public void Pool_test_value_wins()
-    {
-        var r = GateLimitResolver.Resolve(new PoolGateLimits(MaxTestLinesChanged: 90), Project);
-        Assert.Equal(90, r.MaxTestLinesChanged);
-        Assert.True(r.MaxTestLinesChangedFromPool);
-    }
-
-    [Fact]
     public void Empty_pool_values_use_the_project()
     {
         var r = GateLimitResolver.Resolve(new PoolGateLimits(), Project);
-        Assert.Equal((10, 200, 400), (r.MaxFilesChanged, r.MaxSourceLinesChanged, r.MaxTestLinesChanged));
-        Assert.False(r.MaxFilesChangedFromPool || r.MaxSourceLinesChangedFromPool || r.MaxTestLinesChangedFromPool);
+        Assert.Equal((10, 200), (r.MaxFilesChanged, r.MaxSourceLinesChanged));
+        Assert.False(r.MaxFilesChangedFromPool || r.MaxSourceLinesChangedFromPool);
     }
 
     [Fact]
     public void Neither_set_uses_built_in_defaults()
     {
         var r = GateLimitResolver.Resolve(null, null);
-        Assert.Equal((6, 150, 300), (r.MaxFilesChanged, r.MaxSourceLinesChanged, r.MaxTestLinesChanged));
+        Assert.Equal((6, 150), (r.MaxFilesChanged, r.MaxSourceLinesChanged));
         Assert.False(r.MaxFilesChangedFromPool);
     }
 
     [Fact]
     public void Mixed_limits_resolve_independently()
     {
-        var r = GateLimitResolver.Resolve(new PoolGateLimits(MaxFilesChanged: 2, MaxTestLinesChanged: 5), Project);
-        Assert.Equal((2, 200, 5), (r.MaxFilesChanged, r.MaxSourceLinesChanged, r.MaxTestLinesChanged));
+        var r = GateLimitResolver.Resolve(new PoolGateLimits(MaxFilesChanged: 2), Project);
+        Assert.Equal((2, 200), (r.MaxFilesChanged, r.MaxSourceLinesChanged));
         Assert.True(r.MaxFilesChangedFromPool);
         Assert.False(r.MaxSourceLinesChangedFromPool);
-        Assert.True(r.MaxTestLinesChangedFromPool);
     }
 
     [Theory]
@@ -62,8 +53,8 @@ public class GateLimitResolverTests
     [InlineData(-4)]
     public void Non_positive_pool_values_are_ignored_and_fall_back_to_the_project(int bad)
     {
-        var r = GateLimitResolver.Resolve(new PoolGateLimits(bad, bad, bad), Project);
-        Assert.Equal((10, 200, 400), (r.MaxFilesChanged, r.MaxSourceLinesChanged, r.MaxTestLinesChanged));
-        Assert.False(r.MaxFilesChangedFromPool || r.MaxSourceLinesChangedFromPool || r.MaxTestLinesChangedFromPool);
+        var r = GateLimitResolver.Resolve(new PoolGateLimits(bad, bad), Project);
+        Assert.Equal((10, 200), (r.MaxFilesChanged, r.MaxSourceLinesChanged));
+        Assert.False(r.MaxFilesChangedFromPool || r.MaxSourceLinesChangedFromPool);
     }
 }

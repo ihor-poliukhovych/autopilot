@@ -105,7 +105,7 @@ public sealed class GateFactsCollectorTests
     }
 
     [Fact]
-    public async Task Base_result_is_cached_per_commit_commands_and_tool_version()
+    public async Task Base_result_is_cached_per_tree_commands_and_tool_version()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -121,7 +121,7 @@ public sealed class GateFactsCollectorTests
             new(repo.Git, c, repo.WorktreeRoot) { BaseCacheFolder = cache.Path, ToolVersion = version };
 
         var first = await Collector(config).CollectAsync("001", baseCommit, baseCommit, NoEvidence, CancellationToken.None);
-        var key = GateFactsCollector.BaseCacheKey(baseCommit, "echo built", "dotnet test", "1.0.0");
+        var key = GateFactsCollector.BaseCacheKey(await repo.Git.GetTreeAsync(baseCommit), "echo built", "dotnet test", "1.0.0");
         var cacheFile = Path.Combine(cache.Path, key + ".json");
         var second = await Collector(config).CollectAsync("001", baseCommit, baseCommit, NoEvidence, CancellationToken.None);
         var otherVersion = await Collector(config, "1.0.1").CollectAsync("001", baseCommit, baseCommit, NoEvidence, CancellationToken.None);
@@ -138,6 +138,80 @@ public sealed class GateFactsCollectorTests
         Assert.DoesNotContain("reused the cached result", otherVersion.Tests.Log, StringComparison.Ordinal);
         Assert.DoesNotContain("reused the cached result", otherTest.Tests.Log, StringComparison.Ordinal);
         Assert.Equal(3, Directory.GetFiles(cache.Path, "*.json").Length);
+    }
+
+    [Fact]
+    public async Task Two_gates_with_the_same_base_at_the_same_time_build_and_test_it_once()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        using var cache = new TempFolder();
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        var heads = new List<string>();
+        foreach (var name in new[] { "a", "b" })
+        {
+            await repo.GitAsync("checkout", "-q", "-b", name, "main");
+            repo.Write(name + ".txt", name);
+            await repo.Git.CommitAllAsync(repo.Root, name);
+            heads.Add(await repo.Git.GetCommitAsync(name));
+        }
+
+        // Every build appends a line; the build is slow enough that both gates reach the base while it runs. It
+        // touches result.trx after the wait, so the copy the fake dotnet makes is newer than the test run's start.
+        var builds = cache.Combine("builds");
+        Directory.CreateDirectory(builds);
+        var config = new AutopilotConfig
+        {
+            Commands = new CommandsConfig { Build = $"ping -n 3 127.0.0.1 >nul & copy /b result.trx +,, >nul & for %I in (.) do echo built> \"{builds}{Path.DirectorySeparatorChar}%~nxI.txt\"", Test = "dotnet test" },
+        };
+        var cacheFolder = cache.Combine("gate-base");
+        GateFactsCollector Collector() => new(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cacheFolder };
+
+        var both = await Task.WhenAll(
+            Collector().CollectAsync("001", baseCommit, heads[0], NoEvidence, CancellationToken.None),
+            Collector().CollectAsync("002", baseCommit, heads[1], NoEvidence, CancellationToken.None));
+
+        Assert.Equal(3, Directory.GetFiles(builds).Length); // one base, two branches
+        Assert.All(both, g => Assert.Equal(3, g.Tests.TestCountBefore));
+        Assert.All(both, g => Assert.True(g.Tests.TestCountsKnown));
+    }
+
+    [Fact]
+    public async Task A_merge_commit_with_the_files_of_a_checked_branch_is_not_built_again_as_the_next_base()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        using var cache = new TempFolder();
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        await repo.GitAsync("checkout", "-q", "-b", "task");
+        repo.Write("src/one.cs", "class One {}\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "task");
+        var head = await repo.Git.GetCommitAsync("task");
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test" } };
+        var collector = new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cache.Path };
+        var gate = await collector.CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        // The integration branch merges the task with a merge commit: a new commit, the same files.
+        await repo.GitAsync("checkout", "-q", "main");
+        await repo.GitAsync("-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "--no-ff", "-m", "merge task", "task");
+        var merged = await repo.Git.GetCommitAsync("main");
+        var next = await collector.CollectAsync("002", merged, merged, NoEvidence, CancellationToken.None);
+
+        Assert.NotEqual(head, merged);
+        Assert.Contains("branch result cached in", gate.Tests.Log, StringComparison.Ordinal);
+        Assert.Contains("reused the cached result", next.Tests.Log, StringComparison.Ordinal);
+        Assert.Single(next.Tests.Log.Split('\n'), l => l.StartsWith("== gate-", StringComparison.Ordinal) && l.Contains("echo built", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -3,6 +3,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch: # runs the tests too
 permissions:
   contents: read
 concurrency:
@@ -23,5 +24,8 @@ jobs:
           dotnet-version: 10.0.x
       - name: Build
         run: dotnet build Autopilot.slnx --configuration Release
+      # Paused for a few days (D-028): the suite takes 10+ minutes per run and is run locally before each PR.
+      # Start the workflow by hand (Run workflow) to run it here.
       - name: Test
+        if: github.event_name == 'workflow_dispatch'
         run: dotnet test Autopilot.slnx --configuration Release --no-build

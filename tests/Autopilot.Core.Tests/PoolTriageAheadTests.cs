@@ -51,7 +51,7 @@ public sealed class PoolTriageAheadTests : IDisposable
 
     private static async Task WaitAsync(Func<bool> condition)
     {
-        for (var i = 0; i < 300 && !condition(); i++)
+        for (var i = 0; i < 3000 && !condition(); i++)
         {
             await Task.Delay(20);
         }
@@ -82,7 +82,15 @@ public sealed class PoolTriageAheadTests : IDisposable
             {
             }
 
-            await Task.Delay(600);
+            // Hold each triage until as many run at once as the setting allows (or 20 s pass), so a slow machine
+            // that starts the next triage late does not end the first one before the others begin.
+            var until = DateTime.UtcNow.AddSeconds(20);
+            while (Volatile.Read(ref active) < Math.Min(triageConcurrency, 3) && DateTime.UtcNow < until)
+            {
+                await Task.Delay(20);
+            }
+
+            await Task.Delay(300);
             Interlocked.Decrement(ref active);
         };
 
@@ -124,6 +132,35 @@ public sealed class PoolTriageAheadTests : IDisposable
     public async Task With_triage_concurrency_1_the_triages_run_one_after_another()
     {
         Assert.Equal(1, await MostAtOnceAsync(1));
+    }
+
+    [Fact]
+    public async Task A_task_that_waits_for_a_task_still_in_the_pool_is_not_triaged_ahead()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        _pool.Add("3");
+        _tasks.Untriaged.UnionWith(["2", "3"]);
+        _tasks.Infos["2"] = new PoolTaskInfo("2", "", ["**"], ["1"]);
+        var gate = new TaskCompletionSource();
+        var run = RunAsync(async id =>
+        {
+            if (id == "1")
+            {
+                await gate.Task;
+            }
+
+            return Done(id);
+        });
+
+        await WaitAsync(() => Triages("3") == 1);
+        await Task.Delay(300);
+        Assert.Equal(0, Triages("2")); // task 1 still runs: triage now could only ask to wait for it
+        gate.SetResult();
+        var result = await run;
+
+        Assert.Equal(["1", "2", "3"], result.Done.Select(d => d.WorkItemId).Order());
+        Assert.Equal(1, Triages("2"));
     }
 
     [Fact]

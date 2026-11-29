@@ -34,6 +34,30 @@ public sealed class PoolRunEventStore(Workspace.Workspace workspace)
             ("$r", runId));
     }
 
+    /// <summary>The events of one kind in any run, oldest first.</summary>
+    public IReadOnlyList<PoolRunEventRecord> OfKind(PoolRunEvent kind) => Query("WHERE event = $e ORDER BY id", kind);
+
+    /// <summary>The newest event of one kind in any run, or null.</summary>
+    public PoolRunEventRecord? LatestOfKind(PoolRunEvent kind) => Query("WHERE event = $e ORDER BY id DESC LIMIT 1", kind).FirstOrDefault();
+
+    /// <summary>The merges and the parked tasks of every run, oldest first (what the self-check counts).</summary>
+    public IReadOnlyList<PoolRunEventRecord> MergesAndParks()
+    {
+        using var connection = workspace.Open();
+        return Db.Query(connection, Row,
+            "SELECT run_id, at, event, task_id, detail FROM pool_run_events WHERE event IN ($m, $p) ORDER BY id",
+            ("$m", nameof(PoolRunEvent.TaskMerged)), ("$p", nameof(PoolRunEvent.TaskParked)));
+    }
+
+    private IReadOnlyList<PoolRunEventRecord> Query(string where, PoolRunEvent kind)
+    {
+        using var connection = workspace.Open();
+        return Db.Query(connection, Row, "SELECT run_id, at, event, task_id, detail FROM pool_run_events " + where, ("$e", kind.ToString()));
+    }
+
+    private static PoolRunEventRecord Row(Microsoft.Data.Sqlite.SqliteDataReader r) =>
+        new(r.GetString(0), Db.ParseStamp(r.GetString(1)), Enum.Parse<PoolRunEvent>(r.GetString(2)), Db.StringOrNull(r, 3), Db.StringOrNull(r, 4));
+
     /// <summary>
     /// The ids of the tasks merged (event TaskMerged) since the last final PR was approved (event PersonApproved,
     /// in any run), each once, oldest first. Without an approval yet, every merge counts.

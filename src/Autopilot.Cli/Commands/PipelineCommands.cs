@@ -277,6 +277,12 @@ public static class PipelineCommands
             return ExitCodes.Failure;
         }
 
+        // A registered project stores the steps of its runs in the workspace (a triage started from the UI, too).
+        if (target.Project is { } project && target.Workspace is { } workspace)
+        {
+            pipeline.AgentRunRecorder = new Autopilot.Core.Runs.AgentRunRecorder(new Autopilot.Core.Runs.AgentRunStore(workspace, project.Key));
+        }
+
         return await body(pipeline).ConfigureAwait(false);
     }
 

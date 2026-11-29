@@ -20,6 +20,16 @@ public enum Confidence
 /// <param name="Alternatives">Other values that would also be reasonable (for example the build command of another stack).</param>
 public sealed record Detected(string Value, string Evidence, Confidence Confidence, IReadOnlyList<string>? Alternatives = null);
 
+/// <summary>
+/// A rule or context document found on the base commit. It is only a suggestion: nothing goes into the project's
+/// context list until a person selects it, because the text is instructions from the repository.
+/// </summary>
+/// <param name="Value">The path, relative to the repository root, forward slashes. A folder has no trailing slash.</param>
+/// <param name="Size">Bytes on the base commit; for a folder, the bytes of every file in it.</param>
+/// <param name="Preview">The first lines of the file (cut to a fixed length), or the first file names of a folder.</param>
+/// <param name="ImportedBy">The rules document that imports this file (an <c>@path</c> line), or null when it was found directly.</param>
+public sealed record ContextDocument(string Value, string Evidence, Confidence Confidence, long Size, string Preview, string? ImportedBy = null);
+
 /// <summary>A language or build system found in the folder, and where its project files are.</summary>
 /// <param name="Kind">dotnet, node, python, go, rust, maven or gradle.</param>
 /// <param name="Path">Folder relative to the analyzed folder, with forward slashes; "." for the root.</param>

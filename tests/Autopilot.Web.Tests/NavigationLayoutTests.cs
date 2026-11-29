@@ -66,9 +66,8 @@ public sealed class NavigationLayoutTests
     [Fact]
     public void A_project_address_without_a_tab_lands_on_Inbox()
     {
-        var js = Wwwroot("js/app.js");
-        Assert.Contains("tab: parts[2] || 'inbox'", js);
-        Assert.Contains("let lastTab = 'inbox'", js);
+        Assert.Contains("tab: parts[2] || 'inbox'", Wwwroot("js/routes.js"));
+        Assert.Contains("let lastTab = 'inbox'", Wwwroot("js/app.js"));
     }
 
     [Fact]
@@ -76,7 +75,8 @@ public sealed class NavigationLayoutTests
     {
         var js = Wwwroot("js/app.js");
         Assert.Contains("const LEGACY = { runs: runs, run: runs, needs: needs }", js);
-        Assert.Contains("r.tab === 'run' ? 'runs'", js);
+        Assert.Contains("const page = projectPage(r.tab);", js);
+        Assert.Contains("if (tab === 'run') return 'runs';", Wwwroot("js/routes.js"));
     }
 
     [Fact]
@@ -142,7 +142,8 @@ public sealed class NavigationLayoutTests
         Assert.Contains("class: 'app-left stack', 'data-part': 'task-list'", js);
         Assert.Contains("class: 'app-right open', 'data-part': 'task-detail'", js);
         Assert.Contains("renderList({ ...ctx, view: left }", js);
-        Assert.Contains("renderDetail({ ...ctx, view: right }", js);
+        // The right side is the shared detail panel (D-036), opened on the Task tab.
+        Assert.Contains("renderTaskPanel({ ...ctx, view: right }", js);
         Assert.Contains("onclick: () => select(item.id)", js);
         Assert.Contains("sel.id = String(data.items[0].id)", js);
         Assert.DoesNotContain("All tasks", js);
@@ -232,8 +233,11 @@ public sealed class NavigationLayoutTests
     [Fact]
     public void Legacy_lookup_ignores_inherited_object_keys()
     {
+        // The page decision lives in routes.js and checks plain lists, so keys such as "constructor" are not found
+        // (NotFoundRouteTests runs this in Node); app.js only looks LEGACY up with a page that decision returned.
         var js = Wwwroot("js/app.js");
-        Assert.Contains("Object.hasOwn(LEGACY, r.tab)", js);
+        Assert.Contains("LEGACY_IDS.includes(tab)", Wwwroot("js/routes.js"));
+        Assert.Contains("const page = projectPage(r.tab);", js);
         Assert.DoesNotContain("LEGACY[r.tab] ?", js);
         Assert.DoesNotContain("LEGACY[page] ?", js);
     }

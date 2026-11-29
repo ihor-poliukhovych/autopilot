@@ -110,6 +110,38 @@ public sealed class PoolRunStatusFolderTests : IDisposable
         Assert.Contains(stored, e => e.Event == E.RunFinished);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_run_inside_an_app_container_records_the_warning_as_its_first_event(bool inAppContainer)
+    {
+        var workspace = new Ws(Path.Combine(_temp, "ws-container"));
+        var pool = new PoolService(workspace, "demo");
+        pool.Add("1");
+        var events = new PoolRunEventStore(workspace);
+        var runner = new PoolRunner(pool, new RunStore(workspace, "demo"), new ProjectRunLock(workspace, _ => false), "demo",
+            (id, _) => Task.FromResult(new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id)),
+            new PoolRunOptions { Config = () => new PoolConfig(), Events = events, Clock = new FakeClock(T0), AppContainerDetector = () => inAppContainer });
+
+        await runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        var stored = events.Read(Assert.Single(RunIds(workspace)));
+        if (inAppContainer)
+        {
+            Assert.Equal(E.AppContainerWarning, stored[0].Event);
+            Assert.Equal(Autopilot.Core.Process.AppContainer.RunLogWarning, stored[0].Detail);
+            Assert.Single(stored, e => e.Event == E.AppContainerWarning);
+        }
+        else
+        {
+            Assert.DoesNotContain(stored, e => e.Event == E.AppContainerWarning);
+            Assert.Equal(E.Enqueue, stored[0].Event);
+        }
+
+        // The warning changes no state: the run folds the same way either way.
+        Assert.Equal(PoolRunState.Queued, PoolRunStatusFolder.Fold([new PoolRunEventRecord("r", T0, E.AppContainerWarning, null, null), Ev(E.Enqueue)]).State);
+    }
+
     private static List<string> RunIds(Ws workspace)
     {
         using var connection = workspace.Open();

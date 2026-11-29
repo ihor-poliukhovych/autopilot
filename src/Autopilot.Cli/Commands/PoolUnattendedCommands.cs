@@ -100,6 +100,8 @@ internal static class PoolUnattendedCommands
             ? new LocalTaskWorkItemSource(local, triage)
             : ProjectServices.CreateModules(target.RepoRoot, config, target.DataFolder, target.LocalTasks).WorkItems;
         var settings = new ProjectSettingsService(target.RepoRoot, target.DataFolder);
+        // Autopilot mode is one workspace switch now: the old per-project key moves there (D-036).
+        AutopilotModeMigration.MoveToWorkspace(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), settings.Path);
         var current = config;
         PoolConfig ReadPool()
         {
@@ -116,9 +118,16 @@ internal static class PoolUnattendedCommands
             return current.Pool;
         }
 
+        var inAppContainer = (context.AppContainerDetector ?? Autopilot.Core.Process.AppContainer.Detect)();
+        if (inAppContainer)
+        {
+            await context.Out.WriteLineAsync("WARN  " + Autopilot.Core.Process.AppContainer.RunLogWarning).ConfigureAwait(false);
+        }
+
+        var agentRuns = new Autopilot.Core.Runs.AgentRunRecorder(new Autopilot.Core.Runs.AgentRunStore(workspace, project.Key), clock);
         var master = new ClaudePoolMaster(ProjectServices.CreateRunner(context, config), config.Pool.Master, repoRoot,
             Path.Combine(workspace.ProjectFolder(project.Key), "pool-master"), ReadRules(settings),
-            git, () => branch, worktreeRoot);
+            git, () => branch, worktreeRoot, agentRuns);
         var runner = new PoolRunner(new PoolService(workspace, project.Key), new Autopilot.Core.Runs.RunStore(workspace, project.Key),
             new ProjectRunLock(workspace, context.IsProcessAlive), project.Key, pipeline.ImplementAsync,
             new PoolRunOptions
@@ -136,9 +145,12 @@ internal static class PoolUnattendedCommands
                 History = new PoolRunHistoryStore(workspace),
                 IntegrationBranch = () => branch,
                 FinalPrUrl = () => integration.Info().FinalPrUrl,
+                AppContainerDetector = () => inAppContainer,
+                AgentRuns = agentRuns,
             });
 
         pipeline.StageReporter = runner.ReportStage;
+        pipeline.AgentRunRecorder = agentRuns;
 
         if (branch is not null)
         {

@@ -1,6 +1,7 @@
 // The setup steps, shared by the add-project wizard (one step at a time) and the settings page (all at once).
 import { get, post } from './api.js';
 import { h, clear, field, badge, toast, busy } from './dom.js';
+import { contextPicker } from './contextpicker.js';
 
 const getPath = (obj, path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), obj);
 function setPath(obj, path, value) {
@@ -27,11 +28,12 @@ function number(draft, path, min = 1) {
   input.addEventListener('input', () => setPath(draft, path, Number(input.value)));
   return input;
 }
-/** The three merge gate size limits: the draft property, the config name, the label, the default and the range allowed when saving. */
+/** The two merge gate size limits (test files and test lines do not count): the draft property, the config name, the label, the default and the range allowed when saving. */
 export const GATE_LIMITS = [
-  { path: 'maxFilesChanged', name: 'gate.maxFilesChanged', label: 'Most files changed', def: 6, min: 1, max: 200 },
-  { path: 'maxSourceLinesChanged', name: 'gate.maxSourceLinesChanged', label: 'Most source lines changed', def: 150, min: 10, max: 5000 },
-  { path: 'maxTestLinesChanged', name: 'gate.maxTestLinesChanged', label: 'Most test lines changed', def: 300, min: 10, max: 5000 },
+  { path: 'maxFilesChanged', name: 'gate.maxFilesChanged', label: 'Most files changed (tests not counted)', def: 6, min: 1, max: 200,
+    example: 'For example, a front-end change to a component, its template, its style and two translation files is already 5 files.' },
+  { path: 'maxSourceLinesChanged', name: 'gate.maxSourceLinesChanged', label: 'Most source lines changed (tests not counted)', def: 150, min: 10, max: 5000,
+    example: 'Added and removed lines both count.' },
 ];
 
 /**
@@ -56,14 +58,44 @@ function limitField(draft, l) {
   input.addEventListener('input', () => { draft[l.path] = input.value === '' ? NaN : Number(input.value); });
   return field(l.label, input,
     `Default ${l.def}. Current value ${loaded}. Allowed when saving: whole numbers from ${l.min} to ${l.max}. ` +
-    'A larger limit loosens this review check: bigger changes pass the gate without a closer look, and the change is recorded in the history.');
+    `A change over this limit is stopped by the gate and goes to a person (needs-human) instead of becoming a draft for review. ${l.example} ` +
+    'A larger limit loosens this review check: bigger changes pass the gate without a closer look, and the change is recorded in the history. ' +
+    'Press Check to compare the limit with the recent merged changes of this repository.');
 }
 
-function check(draft, path, label) {
+/** Help of "Changed source code must come with a test change", with an example of what it blocks. */
+export const TEST_CHANGE_HELP =
+  'When this is on, a change that touches files outside the test files must also add or change a test file, or it goes to a person (needs-human). ' +
+  'For example, a change that only edits a stylesheet (button.css) or only a template (button.html) touches no test file, so it is blocked. ' +
+  'Turn it off if such changes are common in this repository.';
+
+function check(draft, path, label, hint) {
   const box = h('input', { type: 'checkbox' });
   box.checked = !!getPath(draft, path);
   box.addEventListener('change', () => setPath(draft, path, box.checked));
-  return h('label', { class: 'radio-line' }, box, h('span', {}, label));
+  return h('label', { class: 'radio-line' }, box, h('span', {}, label, hint ? h('div', { class: 'hint' }, hint) : null));
+}
+
+/** Reads the effective model of each role for the draft: of a registered project (`projectKey`) or of the wizard draft. */
+export function loadEffectiveModels(draft, projectKey) {
+  return projectKey ? post(`/projects/${encodeURIComponent(projectKey)}/setup/models`, draft) : post('/wizard/models', draft);
+}
+
+const MODEL_SOURCE_TEXT = {
+  task: 'from a task label', pool: 'from the pool settings', project: 'from the project settings',
+  default: 'built-in default, used because no task, pool or project setting names a valid model',
+};
+
+/** One line saying which model a role uses and where it comes from, e.g. "Effective model: opus (from the project settings)". */
+export function effectiveModelText(m) {
+  return `Effective model: ${m.model} (${MODEL_SOURCE_TEXT[m.source] || m.source})`;
+}
+
+function renderEffectiveModel(target, m) {
+  clear(target);
+  if (!m) return;
+  target.append(h('div', { class: 'hint' }, effectiveModelText(m)),
+    ...(m.problems || []).map(p => h('div', { class: 'banner warn' }, p)));
 }
 
 export const TRUST_LEVELS = [
@@ -97,11 +129,16 @@ export const STEPS = [
   },
   {
     id: 3, title: 'Paths', purpose: 'Where the agent may write, and which changes always need a close look. A change touching a risk path is never treated as low risk.',
-    build(draft) {
+    build(draft, ctx = {}) {
+      const contextLines = lines(draft, 'context', 3);
+      // When the folder was analyzed, the rule documents found on the base commit are offered as checkboxes, all off.
+      const picker = ctx.analysis ? contextPicker(draft, ctx.analysis.context, ctx.contextWarning || '', list => { contextLines.value = list.join('\n'); }) : null;
       return h('div', { class: 'form-grid' },
         field('Writable paths', lines(draft, 'writablePaths'), 'One pattern per line, for example src/** and tests/**. The agent cannot write anywhere else.'),
         field('Risk paths', lines(draft, 'riskPaths', 7), 'Patterns for security, configuration and project files. The agent cannot write them either.'),
-        field('Context documents', lines(draft, 'context', 3), 'Optional. Files or folders with project rules the agent reads on every run, for example docs/agent-rules.md. The agent cannot change them.'));
+        field('Test files', lines(draft, 'testPaths', 5), 'Patterns that mark a test file for the gate, for example **/*.test.ts or **/*Tests/**. With "a source change must come with a test change" on, a change must touch one of them.'),
+        picker,
+        field('Context documents', contextLines, 'Optional. Files or folders with project rules the agent reads on every run, for example docs/agent-rules.md. The agent cannot change them.'));
     },
   },
   {
@@ -158,24 +195,49 @@ export const STEPS = [
           field('Query (optional)', text(draft, 'ado.query', { mono: true, placeholder: 'Leave empty: open items tagged autopilot' }), 'A WIQL query. Empty uses the built-in one.'),
           h('div', {}, previewBtn), preview);
       };
-      const radio = (value, label, hint) => {
+      // One choice. When the analysis found an Azure DevOps remote, that option says "detected" and where; local stays the default.
+      const guess = ctx && ctx.analysis && ctx.analysis.azureDevOps;
+      const where = guess ? `${guess.organizationUrl.value} / ${guess.project.value} / ${guess.repository.value}` : null;
+      const radio = (value, label, hint, extra = null) => {
         const input = h('input', { type: 'radio', name: 'task-source', value, checked: draft.taskSource === value });
-        input.addEventListener('change', () => { draft.taskSource = value; renderAdo(); });
-        return h('label', { class: 'radio-line' }, input, h('span', {}, h('b', {}, label), h('div', { class: 'hint' }, hint)));
+        input.addEventListener('change', () => {
+          draft.taskSource = value;
+          renderAdo();
+          if (ctx && ctx.onSourceChange) ctx.onSourceChange(value);
+        });
+        return h('label', { class: 'radio-line' }, input, h('span', {}, h('b', {}, label), extra ? [' ', extra] : null, h('div', { class: 'hint' }, hint)));
       };
-      source.append(radio('local', 'Local tasks', 'Write tasks and comments in this tool. Nothing is sent to any tracker.'),
-        radio('azure-devops', 'Azure DevOps', 'Read work items from Azure DevOps and write back labels, comments and draft pull requests.'));
+      source.append(radio('local', 'Local tasks', 'Write tasks and comments in this tool. Nothing is sent to any tracker. You can connect Azure DevOps later in the project settings.'),
+        radio('azure-devops', 'Azure DevOps',
+          where
+            ? `This repository's remote is on Azure DevOps (${where}). Read work items from there and write back labels, comments and draft pull requests.`
+            : 'Read work items from Azure DevOps and write back labels, comments and draft pull requests.',
+          where ? badge('detected', 'info') : null));
       renderAdo();
-      return h('div', { class: 'stack' }, source, adoBox);
+      return h('div', { class: 'stack' }, h('div', { role: 'radiogroup', 'aria-label': 'Task source' }, source), adoBox);
     },
   },
   {
     id: 5, title: 'Agent', purpose: 'Who the agent commits as, which models each role uses, and how much it may do before the gate looks at the result.',
-    build(draft) {
+    build(draft, ctx = {}) {
+      const effective = {};
+      let timer = null;
+      const refresh = async () => {
+        try {
+          const models = await loadEffectiveModels(draft, ctx.projectKey);
+          for (const m of models) if (effective[m.role]) renderEffectiveModel(effective[m.role], m);
+        } catch { /* the line stays as it was; the checks name the problem */ }
+      };
+      const later = () => { clearTimeout(timer); timer = setTimeout(refresh, 400); };
       const role = (label, path) => h('fieldset', {}, h('legend', {}, label),
         h('div', { class: 'form-grid' },
-          field('Model', text(draft, `${path}.model`, { mono: true, placeholder: 'empty: Claude Code default' }), 'A model name or alias such as sonnet or opus.'),
-          field('Most tool calls', number(draft, `${path}.maxToolCalls`), 'After this many calls every further call is denied.')));
+          field('Model', h('div', { class: 'stack' },
+            text(draft, `${path}.model`, { mono: true, placeholder: 'empty: the effective model below is used', onchange: later }),
+            effective[path] = h('div', { 'aria-live': 'polite', 'data-role': path })),
+          'A model name or alias such as sonnet or opus. When empty, the pool or project model is used, else the built-in default.'),
+          field('Most tool calls', number(draft, `${path}.maxToolCalls`), 'After this many calls every further call is denied.'),
+          path === 'triage' ? null : field('Allowed commands', lines(draft, `${path}.allowedCommands`, 6), 'One command per line. A shell command runs when it equals a line or starts with it followed by a space. The configured build and test commands are always allowed for the implementer.')));
+      refresh();
       return h('div', { class: 'stack' },
         h('fieldset', {}, h('legend', {}, 'Agent identity'), h('div', { class: 'form-grid' },
           field('Name', text(draft, 'identity.name'), 'The author name of the agent\'s commits.'),
@@ -183,7 +245,7 @@ export const STEPS = [
         role('Triage', 'triage'), role('Implementer', 'implementer'), role('Reviewer', 'reviewer'),
         h('fieldset', {}, h('legend', {}, 'Limits the gate enforces'), h('div', { class: 'form-grid' },
           ...GATE_LIMITS.map(l => limitField(draft, l)),
-          check(draft, 'requireTestChange', 'Changed source code must come with a test change'))));
+          check(draft, 'requireTestChange', 'Changed source code must come with a test change', TEST_CHANGE_HELP))));
     },
   },
 ];
@@ -257,12 +319,14 @@ export function evidenceBox(analysis, group) {
   if (!analysis) return null;
   const rows = [];
   if (group === 'folder') {
-    rows.push(evidenceRow('Base branch', analysis.baseBranch), evidenceRow('Project key', analysis.key), evidenceRow('Display name', analysis.displayName));
+    rows.push(evidenceRow('Base branch', analysis.baseBranch), ...(analysis.readFrom ? [evidenceRow('Files read from', analysis.readFrom)] : []), evidenceRow('Project key', analysis.key), evidenceRow('Display name', analysis.displayName));
   } else if (group === 'commands') {
-    rows.push(evidenceRow('Build', analysis.build), evidenceRow('Test', analysis.test));
+    rows.push(evidenceRow('Build', analysis.build), ...(analysis.checks || []).map(d => evidenceRow('In the build', d)), evidenceRow('Test', analysis.test));
   } else if (group === 'paths') {
-    rows.push(...analysis.writablePaths.map(d => evidenceRow('Writable', d)), ...analysis.riskPaths.map(d => evidenceRow('Risk', d)), ...analysis.context.map(d => evidenceRow('Context', d)));
+    rows.push(...analysis.writablePaths.map(d => evidenceRow('Writable', d)), ...analysis.riskPaths.map(d => evidenceRow('Risk', d)), ...(analysis.testPaths || []).map(d => evidenceRow('Test files', d)), ...analysis.context.map(d => evidenceRow('Context', d)));
     if (!analysis.writablePaths.length) rows.unshift(evidenceRow('Writable', null));
+  } else if (group === 'agent') {
+    rows.push(...(analysis.agentCommands || []).map(d => evidenceRow('Implementer', d)));
   } else if (group === 'source') {
     rows.push(evidenceRow('Task source', analysis.taskSource));
     const ado = analysis.azureDevOps;
