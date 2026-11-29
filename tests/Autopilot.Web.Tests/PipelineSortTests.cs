@@ -173,7 +173,7 @@ public sealed class PipelineSortTests
         var js = File.ReadAllText(Wwwroot("js/pipeline.js"));
         Assert.Contains("order = stableOrder(order, sortedIds)", js);
         Assert.Contains("const resort = () => { order = null;", js);
-        // The column headers sort the table (D-052); the old sort menu is gone.
+        // The column headers sort the table (D-054); the old sort menu is gone.
         Assert.Contains("sortHeader({ columns: TABLE_COLUMNS", js);
         Assert.DoesNotContain("sortControl(", js);
         var css = File.ReadAllText(Wwwroot("app.css"));

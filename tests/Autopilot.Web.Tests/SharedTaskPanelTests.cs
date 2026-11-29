@@ -40,6 +40,42 @@ public sealed class SharedTaskPanelTests
         Assert.Equal(0, v.GetProperty("ownTask").GetInt32());
     }
 
+    // #571, D-054: the tabs sit at the very top with "Open in a new tab" and x, then the big number and the title.
+    [Fact]
+    public void The_tabs_come_first_then_the_head_with_its_actions_only_outside_the_Task_tab()
+    {
+        var r = RunPanel(Setup + """
+            const item = { id: 7, title: 'Seven', lastRun: { id: 'r1' } };
+            let closed = 0;
+            const onClose = () => { closed++; };
+            const p = detailPanel('k', item, card(), { tab: null }, () => {}, [], async () => {}, { questions: [
+              { question: 'Wait for 307?', askedAt: '2026-11-29T08:30:00Z', answer: 'Yes', answeredAt: '2026-11-29T09:12:00Z' }] }, null,
+              { from: 'pipeline', taskTab: taskBody(), onClose });
+            const kids = p.kids.filter(k => k && k.tag);
+            find(p, e => e.attrs['data-action'] === 'close-panel')[0].listeners.click();
+            const onTask = detailPanel('k', item, card(), { tab: 'task' }, () => {}, [], async () => {}, null, null, { from: 'pipeline', taskTab: taskBody() });
+            console.log(JSON.stringify({
+              order: kids.map(k => [...k.set][0]), closed,
+              train: text(find(p, e => has(e, 'train'))[0]),
+              newTab: find(p, e => e.attrs['data-action'] === 'open-new-tab').map(e => e.attrs.target),
+              acts: find(p, e => e.attrs['data-action'] === 'edit-task' || e.attrs['data-action'] === 'triage-again').map(text),
+              onTaskActs: find(onTask, e => e.attrs['data-action'] === 'edit-task' || e.attrs['data-action'] === 'triage-again').length,
+              noClose: find(onTask, e => e.attrs['data-action'] === 'close-panel').length,
+              sections: find(p, e => e.tag === 'h4').map(e => [...e.set].join(' ')),
+            }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(["tabs", "rp-head"], v.GetProperty("order").EnumerateArray().Take(2).Select(x => x.GetString()));
+        Assert.Equal(1, v.GetProperty("closed").GetInt32());
+        Assert.Equal("#7", v.GetProperty("train").GetString());
+        Assert.Equal(["_blank"], v.GetProperty("newTab").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Edit task", "Triage again"], v.GetProperty("acts").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, v.GetProperty("onTaskActs").GetInt32());
+        Assert.Equal(0, v.GetProperty("noClose").GetInt32());
+        Assert.All(v.GetProperty("sections").EnumerateArray(), x => Assert.Equal("sec", x.GetString()));
+        Assert.True(v.GetProperty("sections").GetArrayLength() >= 2);
+    }
+
     [Fact]
     public void From_the_Tasks_page_the_same_panel_opens_on_Task_and_shows_the_task_body()
     {

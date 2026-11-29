@@ -300,7 +300,7 @@ const STAMP = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d:\d\d)(:\d\d)?/;
 export const clockOf = t => { const m = STAMP.exec(t || ''); return m ? m[4] + (m[5] || '') : (t || ''); };
 /** A server time as a short date ("29 Nov 15:46") for the cost rows and the stage ranges; other text stays. */
 export const dayOf = t => { const m = STAMP.exec(t || ''); return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[4]}` : (t || ''); };
-/** A section heading of the detail panel (D-052): small uppercase text over a thin line, with an optional count. */
+/** A section heading of the detail panel (D-054): small uppercase text over a thin line, with an optional count. */
 export const secHead = (title, extra = null) => h('h4', { class: 'sec' }, title, extra ? [' ', extra] : null);
 
 /** The Cost block: the total, the token sums and one row per step. Null when nothing ran yet. */
@@ -551,7 +551,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   let body;
   if (active === 'diff') body = diffTab(key, item.lastRun);
   else if (active === 'task') body = h('div', { class: 'pdetail-task', 'data-part': 'task-tab' }, opts.taskTab || h('p', { class: 'muted' }, 'Loading the task…'));
-  // The tabs come first, then the head (D-052): the big task number, the title, and the actions on the right.
+  // The tabs come first, then the head (D-054): the big task number, the title, and the actions on the right.
   return h('section', { class: 'panel rp pdetail', 'aria-label': `Task ${item.id}`, 'data-from': from },
     h('div', { class: 'tabs ptabs', role: 'tablist', 'aria-label': 'Task panel' }, tabs.map(tab),
       h('div', { class: 'end' },
@@ -561,9 +561,9 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     h('div', { class: 'rp-head pdetail-head' },
       h('h2', {}, h('a', { class: 'train pdetail-id', href: taskHash(key, item.id, null) }, `#${item.id}`),
         h('span', { class: 'title pdetail-title', title: item.title }, item.title)),
-      h('div', { class: 'acts' },
-        active !== 'task' ? h('button', { type: 'button', class: 'link', 'data-action': 'edit-task', onclick: () => choose('task') }, 'Edit task') : null,
-        triageAgain)),
+      // The Task tab has its own Edit and Triage again (D-053), so the head offers them only on the other tabs.
+      active !== 'task' ? h('div', { class: 'acts' },
+        h('button', { type: 'button', class: 'link', 'data-action': 'edit-task', onclick: () => choose('task') }, 'Edit task'), triageAgain) : null),
     meta.length ? h('div', { class: 'meta pdetail-meta' }, meta) : null,
     body || h('div', { class: 'pdetail-pipeline' },
       stepper(stages, steps && steps.models),
@@ -695,7 +695,7 @@ export async function render({ view, key, rest, go }) {
     const select = item => {
       const id = String(item.id);
       const wasCompact = ui.compact;
-      // From the wide table the list turns compact: the clicked task stays where it was on the screen (D-045, D-052).
+      // From the wide table the list turns compact: the clicked task stays where it was on the screen (D-045, D-054).
       const before = rowTop(list, id);
       selected = item.id; tabState.tab = null;
       if (wasCompact) markSelected(); else paintList();
@@ -759,7 +759,7 @@ export async function render({ view, key, rest, go }) {
   return () => { live.stop(); dropQuestion(); };
 }
 
-/** The table's columns (D-052): the design's widths are set in app.css on .ptable rows and the header. */
+/** The table's columns (D-054): the design's widths are set in app.css on .plist rows and the header. */
 export const TABLE_COLUMNS = [
   { key: 'item', text: 'Work item' }, { key: 'next', text: 'Next' }, { key: 'steps', text: 'Autopilot steps' },
   { key: 'cost', text: 'Cost', align: 'end' }, { key: 'last', text: 'Last', align: 'end' },

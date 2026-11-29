@@ -177,17 +177,17 @@ button.link:disabled { background: none; }
 .toggle-pill[aria-pressed="true"] { border-color: var(--blue); background: var(--sel); color: var(--link); }
 .toggle-pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--unlit); }
 .toggle-pill[aria-pressed="true"] i { background: var(--green); }
-/* the bar above a list (D-052, shared): counts on the left, the live indicator on the right */
+/* the bar above a list (D-054, shared): counts on the left, the live indicator on the right */
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
 .stats { display: flex; gap: 18px; flex-wrap: wrap; }
 .stats b { margin-left: 4px; color: var(--text); font-weight: 800; }
 .stats .hot b { color: var(--red); }
-/* a search box at the end of a filter row, and "14 of 268" after it (D-052, shared) */
+/* a search box at the end of a filter row, and "14 of 268" after it (D-054, shared) */
 .filters .search { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; height: 28px; width: 250px; max-width: 100%; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--muted); }
 .filters .search input { all: unset; flex: 1; min-width: 0; font-size: 12.5px; color: var(--text); }
 .filters .search:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
 .shown { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
-/* a panel: the surface of a table, a list or the detail panel (D-052, shared) */
+/* a panel: the surface of a table, a list or the detail panel (D-054, shared) */
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
 
 /* sortable table header (js/ui.js sortHeader): raised, 11.5px 800 uppercase; a click sorts, the arrow marks the column.
@@ -590,7 +590,7 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .badge-dashed { border: 1px dashed var(--muted); color: var(--muted); border-radius: 999px; padding: 0 .5rem; font-size: var(--fs-sm, .8rem); }
 @media (min-width: 761px) { .pipeline-page .app-layout { --left-col: 340px; grid-template-columns: 340px minmax(0, 1fr); } }
 .diff-frame { display: block; width: 100%; height: 70vh; min-height: 12rem; border: 0; background: transparent; color-scheme: normal; }
-/* ===== Pipeline page, GoOps look (#571, D-052) ===== */
+/* ===== Pipeline page, GoOps look (#571, D-054) ===== */
 /* No task open: the table takes the whole column. A task open: the compact list (340px) beside the panel. */
 .pipeline-page > .app-layout.pipe-wide { grid-template-columns: minmax(0, 1fr); }
 .pipeline-page > .app-layout.pipe-wide > .app-right { display: none; }
@@ -635,7 +635,7 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
   .plist .prow .next { grid-column: 1; }
   .filters .search { margin-left: 0; width: 100%; }
 }
-/* ===== The detail panel, GoOps look (#571, D-052): shared by the Pipeline and the Tasks page ===== */
+/* ===== The detail panel, GoOps look (#571, D-054): shared by the Pipeline and the Tasks page ===== */
 .rp { padding: 0 22px 24px; }
 .rp .ptabs { display: flex; align-items: flex-end; gap: 2px; margin: 0 -22px; padding: 4px 14px 0 22px; border-bottom: 1px solid var(--line); }
 .rp .ptabs .ptab { font: 600 13px var(--sans); color: var(--muted); background: none; border: 0; border-radius: 0; border-bottom: 3px solid transparent; padding: 10px 12px 9px; margin-bottom: -1px; min-height: 0; height: auto; cursor: pointer; }

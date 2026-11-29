@@ -294,7 +294,7 @@ public sealed class PipelineStepsTests
             Assert.Equal(1, r.GetProperty("groups").GetInt32());
             Assert.Equal("Implement A – B", r.GetProperty("heading").GetString());
             Assert.Equal("A agent Implement succeeded ok", r.GetProperty("line").GetString());
-            Assert.Contains("log-line", r.GetProperty("lineClass").GetString()); // the .log box around the lines sets the mono font (D-052)
+            Assert.Contains("log-line", r.GetProperty("lineClass").GetString()); // the .log box around the lines sets the mono font (D-054)
         }
         finally { File.Delete(file); }
     }

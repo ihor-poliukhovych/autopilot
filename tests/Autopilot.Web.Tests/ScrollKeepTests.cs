@@ -47,7 +47,7 @@ public sealed class ScrollKeepTests
             const stop = await pm.render({ view, key: 'k', rest: [], go: () => {} });
             const list = find(view, e => e.attrs['data-part'] === 'pipeline-list')[0];
             const rows = () => find(list, e => e.attrs['data-id'] !== undefined && has(e, 'it'));
-            // The first click turns the wide table into the compact list beside the panel (D-052); later clicks keep it.
+            // The first click turns the wide table into the compact list beside the panel (D-054); later clicks keep it.
             find(list, e => e.attrs['data-id'] !== undefined && has(e, 'prow'))[0].listeners.click();
             await new Promise(r => setTimeout(r, 10));
             const before = rows();

@@ -1,4 +1,4 @@
-// The Pipeline table of the GoOps look (#571, D-052): rows, the compact list beside the panel, the mini stepper and its
+// The Pipeline table of the GoOps look (#571, D-054): rows, the compact list beside the panel, the mini stepper and its
 // label, the stats, the filter options and the column sorting. Pure builders: pipeline.js draws the page with them.
 import { h, ago } from './dom.js';
 import { statusDot } from './ui.js';

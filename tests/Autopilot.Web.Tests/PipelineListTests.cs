@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Autopilot.Web.Tests;
 
-/// <summary>The Pipeline table of the GoOps look (#571, D-052): rows, the compact list, the mini stepper and its label, stats, filters and sorting.</summary>
+/// <summary>The Pipeline table of the GoOps look (#571, D-054): rows, the compact list, the mini stepper and its label, stats, filters and sorting.</summary>
 public sealed class PipelineListTests
 {
     private const string Fixture = """
