@@ -192,6 +192,46 @@ public sealed class TaskEditPathsTests
     }
 
     [Fact]
+    public void Move_to_No_group_posts_a_null_parent_id()
+    {
+        var r = Run(Setup + Groups + """
+            let moved = 'unset';
+            const el = pa.ParentSelect({ groups, parentId: 2, projectKey: 'k', taskId: 7, post, notify: () => {}, onMoved: v => { moved = v; } });
+            el.select.value = ''; el.select.fire('change');
+            const enabled = !el.moveButton.disabled;
+            await el.move();
+            console.log(JSON.stringify([enabled, posts, moved, el.moveButton.disabled]));
+            """);
+        if (r is null) return;
+        Assert.Equal("""[true,[["/projects/k/tasks/7/parent",{"parentId":null}]],null,true]""", Json(r));
+    }
+
+    [Fact]
+    public void A_current_parent_missing_from_the_list_is_shown_and_keeps_Move_disabled()
+    {
+        var r = Run(Setup + Groups + """
+            const el = pa.ParentSelect({ groups, parentId: 9, projectKey: 'k', taskId: 7, post, notify: () => {} });
+            const before = [el.select.value, el.moveButton.disabled];
+            el.select.value = '1'; el.select.fire('change');
+            console.log(JSON.stringify([before, !el.moveButton.disabled]));
+            """);
+        if (r is null) return;
+        Assert.Equal("""[["9",true],true]""", Json(r));
+    }
+
+    [Fact]
+    public void The_task_and_its_descendants_are_not_move_targets()
+    {
+        var r = Run(Setup + """
+            const groups = [{ id: 1, title: 'A', parentId: null }, { id: 7, title: 'Self', parentId: 1 }, { id: 8, title: 'Child', parentId: 7 }, { id: 9, title: 'Grand', parentId: 8 }, { id: 2, title: 'Other', parentId: 1 }];
+            const el = pa.ParentSelect({ groups, parentId: 1, projectKey: 'k', taskId: 7, post: async () => {}, notify: () => {} });
+            console.log(JSON.stringify(el.select.children.map(o => o.value)));
+            """);
+        if (r is null) return;
+        Assert.Equal("""["","1","2"]""", Json(r));
+    }
+
+    [Fact]
     public void Path_and_parent_css_uses_tokens_only_and_44px_phone_targets()
     {
         var css = File.ReadAllText(WwwrootFiles.FullPath("app.css"));
