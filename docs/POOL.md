@@ -30,8 +30,11 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | `unattended` | The pool never waits for a person. `pool run --unattended` turns it on for one run. |
 | `master` | The pool master: a read-only `claude -p` run that answers needs-human questions and classifies failures. Only used when the pool is unattended. |
 | `master.maxDecisionsPerRun` | After this many answers in one run the master parks the rest. |
+| `master.answerHumanQuestions` | Autopilot mode, off by default. When true the master may also answer questions in the `alwaysAsk` categories, except those in `master.stayHuman`. Each such answer is stored as a decision with `selfAnsweredForHuman`, its category and reason. A pool-level override wins over this value. |
+| `master.stayHuman` | Categories that always stay with a person in Autopilot mode. Default `["secrets", "paid"]`. |
 | `onFailure` | A task that failed for its own reasons is tried again `retries` times with the master's notes, then parked. `pauseMinutes` is how long an infrastructure failure pauses the pool. |
 | `retry.continue` | `true` (default): a retry starts from the previous attempt's kept branch (`<prefix><id>-attempt-N`, the latest), merged with the current base, and its prompt lists the earlier reviewer and gate findings. If the merge conflicts the retry starts clean and the log says so. `false`: every attempt starts clean. |
+| `triage.concurrency` | Default 3, at least 1. While a pool run works, queued tasks without a valid stored triage are triaged in the background, in queue order, this many at a time. Each triage counts against the budget. Two triages of one task never run at once. A task still untriaged keeps the whole-project path and waits as before. |
 | `alwaysAsk` | Topics the master never decides. A question about one of them parks the task. |
 | `budget` | `maxAgentRuns` is the most agent runs (implement attempts and master calls) in a rolling 24 hours. `stopAtUsagePercent` stops the pool when the subscription usage is known and at or above it. |
 | `concurrency` | 1 to 4 agents at once. |

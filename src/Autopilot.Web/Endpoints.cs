@@ -10,6 +10,8 @@ public sealed record IdBody(string? Id);
 
 public sealed record ParentBody(int? ParentId);
 
+public sealed record GroupingBody(Autopilot.Core.Tasks.GroupChoice[]? Groups);
+
 public sealed record MoveBody(int Position);
 
 public sealed record LimitBody(int? Limit);
@@ -73,6 +75,9 @@ internal static class Endpoints
         tasks.MapPost("/", (string key, TaskBody b, ProjectScopes p, TaskOperations t) =>
             t.Add(p.Get(key), b.Title ?? string.Empty, b.Body, b.Labels));
         tasks.MapGet("/tree", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.TreeAsync(p.Get(key), ct));
+        tasks.MapGet("/grouping", (string key, ProjectScopes p, TaskOperations t) => t.GroupPreview(p.Get(key)));
+        tasks.MapPost("/grouping", (string key, GroupingBody b, ProjectScopes p, TaskOperations t) => t.GroupApply(p.Get(key), b.Groups ?? []));
+        tasks.MapPost("/grouping/undo", (string key, ProjectScopes p, TaskOperations t) => t.GroupUndo(p.Get(key)));
         tasks.MapPost("/{number:int}/parent", (string key, int number, ParentBody b, ProjectScopes p, TaskOperations t) =>
             t.SetParent(p.Get(key), number, b.ParentId));
         tasks.MapGet("/{number:int}", (string key, int number, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.DetailAsync(p.Get(key), number, ct));
@@ -130,6 +135,30 @@ internal static class Endpoints
         // ----- runs and jobs -----
         project.MapGet("/runs", (string key, ProjectScopes p, RunOperations r, CancellationToken ct) => r.OverviewAsync(p.Get(key), ct));
         project.MapGet("/runs/{id:long}", (string key, long id, ProjectScopes p, RunOperations r, CancellationToken ct) => r.DetailAsync(p.Get(key), id, ct));
+        project.MapGet("/runs/{id:long}/system-diff", (string key, long id, ProjectScopes p, HttpContext http) =>
+        {
+            var scope = p.Get(key);
+            var run = scope.Runs.Get(id) ?? throw new NotFoundException($"There is no run {id}.");
+            string file;
+            try
+            {
+                file = Autopilot.Core.Diff.SystemDiffGenerator.PagePath(
+                    Autopilot.Core.Local.ProjectPaths.RunFolder(scope.Project.RepositoryFolder, run.WorkItemId, scope.DataFolder));
+            }
+            catch (ArgumentException)
+            {
+                throw new NotFoundException($"Run {id} has no system diff page.");
+            }
+
+            if (!File.Exists(file))
+            {
+                throw new NotFoundException($"Run {id} has no system diff page.");
+            }
+
+            http.Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+            http.Response.Headers.XContentTypeOptions = "nosniff";
+            return Results.Content(File.ReadAllText(file), "text/html; charset=utf-8");
+        });
         project.MapPost("/runs/{id:long}/decision", (string key, long id, DecisionBody b, ProjectScopes p, RunOperations r) =>
             new { recorded = r.Decide(p.Get(key), id, b.Decision ?? string.Empty) });
         project.MapGet("/jobs/{id}", (string key, string id, ProjectScopes p, RunOperations r, CancellationToken ct) => r.JobAsync(p.Get(key), id, ct));

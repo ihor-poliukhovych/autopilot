@@ -3,7 +3,7 @@ import { h, clear, put, toast, emptyState, ask } from './dom.js';
 import * as unattended from './poolunattended.js';
 import {
   STEPS, stepper, statePill, subChips, progressSegments, statLine, rowPill, queueWindow, eventView, eventWindow,
-  readinessCounts, estimateAgentRuns, startedAt, EVENT_CAP,
+  readinessCounts, estimateAgentRuns, startedAt, EVENT_CAP, stageLine, summarySentence, workingSlots,
 } from './poolstatus.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -105,6 +105,7 @@ export async function render({ view, key }) {
   const heroCard = h('section', { class: 'card pool-hero', 'data-part': 'pool-status' });
   const queue = h('section', { class: 'card pool-queue', 'data-part': 'pool-queue' });
   const events = h('section', { class: 'card pool-events', 'data-part': 'pool-events' });
+  const live = h('section', { class: 'card pool-live', 'data-part': 'pool-live' });
   view.append(holder);
   let extra = null;
   let timer = null;
@@ -116,7 +117,20 @@ export async function render({ view, key }) {
   let focusAfter = null;
   let drawn = null;
 
-  const redraw = () => { heroView(); queueView(); eventsView(); };
+  const redraw = () => { liveView(); heroView(); queueView(); eventsView(); };
+
+  // ----- live status: one sentence, then one line per running task. Redrawn on every poll (elapsed times move). -----
+  function liveView() {
+    clear(live);
+    const running = workingSlots(status);
+    const now = new Date();
+    put(live,
+      h('p', { class: 'pool-summary', role: 'status' }, summarySentence(status)),
+      h('h2', {}, 'Working now'),
+      running.length
+        ? h('ul', { class: 'pool-working' }, running.map(s => h('li', { 'data-id': s.id }, dot('run'), h('span', {}, stageLine(s, now)))))
+        : h('p', { class: 'hint pool-working-empty' }, 'No task is running right now.'));
+  }
 
   // ----- hero: title, state, one primary action, the five steps, chips and the progress strip -----
   function heroView() {
@@ -228,7 +242,7 @@ export async function render({ view, key }) {
       const [next, nextStatus] = await Promise.all([get(`${base(key)}/pool${loud ? '?fresh=true' : ''}`), get(`${base(key)}/pool/status`), extra?.refreshLive()]);
       // Draw again only when something changed: a redraw drops the focus from the button a person tabbed to.
       const signature = JSON.stringify([next, nextStatus]);
-      if (signature === drawn) return;
+      if (signature === drawn) { if (!stopped) liveView(); return; }
       drawn = signature;
       items = next;
       status = nextStatus;
@@ -291,7 +305,7 @@ export async function render({ view, key }) {
     holder.append(
       h('div', { class: 'app-layout pool-layout' },
         h('div', { class: 'app-left pool-settings stack' }, extra.element),
-        h('div', { class: 'app-right open stack pool-right' }, heroCard, h('div', { class: 'pool-main' }, queue, events), extra.right)));
+        h('div', { class: 'app-right open stack pool-right' }, live, heroCard, h('div', { class: 'pool-main' }, queue, events), extra.right)));
   }
 
   await load();

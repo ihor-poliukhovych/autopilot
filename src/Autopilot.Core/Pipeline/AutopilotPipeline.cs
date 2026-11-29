@@ -60,6 +60,15 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     private readonly TriageStore _triageStore = new(options.ProjectRoot, options.DataFolder);
     private readonly string _projectRoot = Path.GetFullPath(options.ProjectRoot);
 
+    /// <summary>Told (work item id, stage word) when an implement run enters the reviewer or the gate. The pool runner sets it to write the slot's stage.</summary>
+    public Action<string, string>? StageReporter { get; set; }
+
+    private void ReportStage(string id, string stage)
+    {
+        try { StageReporter?.Invoke(id, stage); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { }
+    }
+
     /// <summary>Worktree for triage. '@' cannot appear in an id, so no agent worktree can have this name.</summary>
     public const string TriageWorktreeName = "@triage";
 
@@ -390,7 +399,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             return await RejectAsync(item, branch, runFolder, ImplementOutcome.Rejected, "The implementer made no changes.").ConfigureAwait(false);
         }
 
-        var review = await ReviewAsync(item, triage, baseCommit, branch, worktree, context, ct).ConfigureAwait(false);
+        var review = await ReviewAsync(item, triage, baseCommit, branch, worktree, context, 1, ct).ConfigureAwait(false);
 
         // Round 2: one more implementer round when the reviewer asked for changes.
         if (review is { Verdict: ReviewVerdict.RequestChanges })
@@ -406,11 +415,12 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 }
 
                 await _git.CommitAllAsync(worktree, CommitMessages.Build(_config.CommitStyle, item, 2), ct).ConfigureAwait(false);
-                review = await ReviewAsync(item, triage, baseCommit, branch, worktree, context, ct).ConfigureAwait(false);
+                review = await ReviewAsync(item, triage, baseCommit, branch, worktree, context, 2, ct).ConfigureAwait(false);
             }
         }
 
         // The gate collects its own facts on clean checkouts.
+        ReportStage(id, "gate");
         Write($"{id}: merge gate (build and tests on clean checkouts)");
         var headCommit = await _git.GetCommitAsync(branch, ct).ConfigureAwait(false);
         var evidence = new Evidence(id, triage, selfReview, review);
@@ -439,8 +449,9 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         return new ImplementResult(id, ImplementOutcome.Published, "The gate passed. A draft is waiting for a person.", published.BranchName ?? branch, published.Location, decision);
     }
 
-    private async Task<ReviewResult?> ReviewAsync(WorkItem item, TriageResult triage, string baseCommit, string branch, string worktree, ProjectContext context, CancellationToken ct)
+    private async Task<ReviewResult?> ReviewAsync(WorkItem item, TriageResult triage, string baseCommit, string branch, string worktree, ProjectContext context, int round, CancellationToken ct)
     {
+        ReportStage(item.Id, Pool.PoolStages.Reviewer(round));
         Write($"{item.Id}: reviewer");
         var diff = await _git.GetDiffAsync(baseCommit, branch, ct).ConfigureAwait(false);
         var run = await RunAgentAsync(item.Id, AgentRole.Reviewer, worktree, PromptLibrary.ReviewerPrompt(item, triage, diff, context), [], ct).ConfigureAwait(false);
