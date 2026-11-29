@@ -228,8 +228,8 @@ export async function render({ view, key }) {
         interrupted ? h('button', { type: 'button', class: 'sm pool-putback', onclick: () => putBack(key, row.id, { post, toast, reload: () => refresh(true) }) }, 'Put back') : null,
         rowMenu(row, rank, win.visible.length));
     })));
-    if (win.hidden) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'ghost sm', onclick: () => { showAllRows = true; queueView(); } }, `Show ${win.hidden} more`)));
-    else if (win.canCollapse) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'ghost sm', onclick: () => { showAllRows = false; queueView(); } }, 'Show fewer')));
+    if (win.hidden) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'link', onclick: () => { showAllRows = true; queueView(); } }, `Show ${win.hidden} more`)));
+    else if (win.canCollapse) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'link', onclick: () => { showAllRows = false; queueView(); } }, 'Show fewer')));
     if (focusAfter) { queue.querySelector(`.pool-kebab[data-id="${CSS.escape(focusAfter)}"]`)?.focus(); }
     focusAfter = null;
   }
@@ -241,7 +241,7 @@ export async function render({ view, key }) {
     const hasAny = win.rows.length > 0;
     put(events, h('div', { class: 'pool-head' }, h('h2', {}, 'Events'),
       (status?.timeline?.length ?? 0) > EVENT_CAP
-        ? h('button', { type: 'button', class: 'ghost sm', onclick: () => { showAllEvents = !showAllEvents; eventsView(); } }, showAllEvents ? 'Fewer events' : `All events (${status.timeline.length})`) : null));
+        ? h('button', { type: 'button', class: 'link', onclick: () => { showAllEvents = !showAllEvents; eventsView(); } }, showAllEvents ? 'Fewer events' : `All events (${status.timeline.length})`) : null));
     if (!hasAny) {
       put(events, h('div', { class: 'pool-empty' }, clockIcon(), h('b', {}, 'Nothing has run yet'),
         h('span', {}, 'Starts, merges and questions for you will show up here as the pool works.')));

@@ -20,25 +20,25 @@ public sealed class NavigationLayoutTests
     public void Page_column_token_exists_and_header_tabs_and_main_use_it_without_fixed_widths()
     {
         var css = Wwwroot("app.css");
-        Assert.Matches(@":root\s*\{[^}]*--page-max:\s*1400px", css);
+        Assert.Matches(@":root\s*\{[^}]*--page-max:\s*1440px", css);
         Assert.Matches(@"--left-col:\s*340px", css);
         foreach (var sel in new[] { @"\.topbar", @"\.tabs", "main" })
         {
             var rule = Regex.Match(css, @"^" + sel + @" \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value;
             Assert.Contains("max-width: var(--page-max)", rule);
             Assert.Contains("margin-inline: auto", rule);
-            // No fixed width, so the column shrinks below 1400px and never scrolls sideways at 1280, 1440 or 1920.
+            // No fixed width, so the column shrinks below 1440px and never scrolls sideways at 1280, 1440 or 1920.
             Assert.DoesNotMatch(@"(^|[\s;])(min-)?width:", rule);
         }
         Assert.DoesNotMatch(@"(^|[\s;])(min-)?width:\s*\d{4,}px", css);
     }
 
     [Fact]
-    public void Main_keeps_the_gutter_and_the_stats_strip_is_34px()
+    public void Main_keeps_the_page_padding_and_the_stats_strip_is_34px()
     {
         var css = Wwwroot("app.css");
         var main = Regex.Match(css, @"^main \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value;
-        Assert.Contains("var(--gutter)", main);
+        Assert.Matches(@"padding: \S+ var\(--page-pad\)", main);
         var strip = Regex.Match(css, @"^\.stats-strip \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value;
         Assert.Contains("height: 34px", strip);
         Assert.DoesNotContain("overflow", strip);
@@ -109,7 +109,7 @@ public sealed class NavigationLayoutTests
         Assert.Contains(".inbox-card .inbox-title", css);
         Assert.Contains("-webkit-line-clamp: 2", css);
         Assert.Contains("-webkit-line-clamp: 3", css);
-        Assert.Contains(".inbox-card.selected { border-left-color: var(--accent)", css);
+        Assert.Contains(".inbox-card.selected { border-left-color: var(--blue)", css);
         Assert.Contains("[data-part=\"inbox-detail\"].is-sticky { position: sticky", css);
     }
 
@@ -223,14 +223,16 @@ public sealed class NavigationLayoutTests
     }
 
     [Fact]
-    public void Phone_block_keeps_topbar_on_one_row_and_tabs_scrollable()
+    public void Phone_block_puts_the_header_controls_on_their_own_row_and_wraps_the_tabs()
     {
+        // D-050: at phone width the brand sits on the first row and the controls (project, Autopilot mode, theme,
+        // Feedback) on a full-width second row, with the 16px side padding; nothing scrolls sideways.
         var css = Wwwroot("app.css");
         var blocks = Regex.Matches(css, @"@media \(max-width: 640px\) \{(.*?)\n\}", RegexOptions.Singleline)
             .Select(m => m.Groups[1].Value).ToArray();
         var block = Assert.Single(blocks, b => b.Contains(".topbar {"));
-        Assert.Matches(@"\.topbar\s*\{[^}]*flex-wrap:\s*nowrap", block);
-        Assert.Matches(@"\.topbar > \*\s*\{[^}]*flex-shrink:\s*0", block);
+        Assert.Matches(@"--page-pad:\s*16px", block);
+        Assert.Matches(@"\.topbar-end\s*\{[^}]*width:\s*100%", block);
         Assert.Matches(@"\.tabs\s*\{[^}]*flex-wrap:\s*wrap", block);
         Assert.Matches(@"\.tabs a\s*\{[^}]*flex-shrink:\s*0[^}]*white-space:\s*nowrap", block);
     }

@@ -201,7 +201,7 @@ public sealed class AutopilotModeWebTests
           const win = {
             innerWidth: 800, innerHeight: 600, devicePixelRatio: 1,
             matchMedia: () => ({ matches: reduced }),
-            getComputedStyle: () => ({ getPropertyValue: n => (n === '--accent' ? '#2b6cb0' : '#24201b') }),
+            getComputedStyle: () => ({ getPropertyValue: n => (n === '--blue' ? '#2b6cb0' : '#24201b') }),
             requestAnimationFrame: fn => { frames.push(fn); return frames.length; },
             cancelAnimationFrame: () => {},
             addEventListener: (t, fn) => { (listeners[t] ||= []).push(fn); },
