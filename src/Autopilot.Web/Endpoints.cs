@@ -104,6 +104,12 @@ internal static class Endpoints
 
         project.MapGet("/inbox", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAsync(p.Get(key), ct));
 
+        // ----- knowledge base proposals -----
+        var kb = project.MapGroup("/kb/proposals");
+        kb.MapGet("/", (string key, ProjectScopes p, KbOperations k) => k.Pending(p.Get(key)));
+        kb.MapPost("/{id:long}/accept", (string key, long id, ProjectScopes p, KbOperations k) => k.Accept(p.Get(key), id));
+        kb.MapPost("/{id:long}/reject", (string key, long id, ProjectScopes p, KbOperations k) => k.Reject(p.Get(key), id));
+
         // ----- pool and the night run -----
         var pool = project.MapGroup("/pool");
         pool.MapGet("/", (string key, bool? fresh, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ListAsync(p.Get(key), ct, fresh ?? false));

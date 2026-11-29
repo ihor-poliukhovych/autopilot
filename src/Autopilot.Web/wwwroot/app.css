@@ -387,6 +387,12 @@ main:has(.tasks-layout) { max-width: none; padding-left: var(--s3); padding-righ
 .inbox-card .inbox-head { display: flex; align-items: center; gap: .5rem; }
 .inbox-card .inbox-id { color: var(--link, var(--accent)); font-weight: 650; }
 .inbox-card .inbox-age { margin-left: auto; }
+.kb-proposal { padding: var(--sp-8) var(--sp-10); gap: var(--sp-6); }
+.kb-diff { margin: 0; padding: var(--sp-6) 0; font-size: var(--fs-sm); background: var(--code-bg); border-radius: var(--radius-control); }
+.kb-diff .ln { display: block; padding: 0 var(--sp-8); white-space: pre-wrap; }
+.kb-diff .ln.add { background: var(--ok-soft); color: var(--ok); }
+.kb-diff .ln.del { background: var(--bad-soft); color: var(--bad); }
+.kb-diff .ln.hunk { color: var(--muted); }
 .inbox-card .inbox-title { margin: .25rem 0 0; font-weight: 600; text-align: left; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .inbox-card .inbox-summary { margin: .25rem 0 0; text-align: left; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .app-right > [data-part="inbox-detail"].is-sticky { position: sticky; top: var(--s4); }
