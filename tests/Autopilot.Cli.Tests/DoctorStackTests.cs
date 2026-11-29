@@ -75,4 +75,30 @@ public sealed class DoctorStackTests
 
         Assert.DoesNotContain(results, r => r.Name == "test files");
     }
+
+    // #339
+    [Fact]
+    public async Task A_node_repository_lists_node_and_npm_not_dotnet()
+    {
+        using var repo = await FrontEndAsync();
+
+        var results = await RunAsync(repo, new AutopilotConfig());
+
+        var skipped = results.Single(r => r.Name == "tools");
+        Assert.Equal("node, npm, git and claude were not checked", skipped.Detail);
+    }
+
+    [Fact]
+    public void An_installed_version_outside_the_required_range_is_a_warning()
+    {
+        var tool = new ToolRequirement("node", "node --version", ">=20 <21", "\"engines.node\" in package.json", "Install Node.js 20.");
+
+        var wrong = DoctorCommand.WithRange(new CheckResult(CheckStatus.Ok, "node", "v22.3.0"), tool);
+        var right = DoctorCommand.WithRange(new CheckResult(CheckStatus.Ok, "node", "v20.11.1"), tool);
+
+        Assert.Equal(CheckStatus.Warn, wrong.Status);
+        Assert.Contains("requires >=20 <21", wrong.Detail, StringComparison.Ordinal);
+        Assert.Equal(CheckStatus.Ok, right.Status);
+        Assert.Contains("required >=20 <21", right.Detail, StringComparison.Ordinal);
+    }
 }

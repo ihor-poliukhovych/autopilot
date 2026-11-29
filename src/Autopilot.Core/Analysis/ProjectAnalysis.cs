@@ -46,6 +46,9 @@ public sealed record ProjectAnalysis
     /// <summary>Glob patterns that mark a test file for the gate, derived from the stacks and the files that exist.</summary>
     public IReadOnlyList<Detected> TestPaths { get; init; } = [];
 
+    /// <summary>The tools the project needs on the machine, with the version range the repository asks for.</summary>
+    public IReadOnlyList<ToolRequirement> Tools { get; init; } = [];
+
     /// <summary>Rule and context documents of the project, best first.</summary>
     public IReadOnlyList<Detected> Context { get; init; } = [];
 

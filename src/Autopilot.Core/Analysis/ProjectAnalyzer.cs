@@ -44,6 +44,7 @@ public static partial class ProjectAnalyzer
         var writable = StackDetector.WritablePaths(index, stacks);
         var agentCommands = StackProfile.AgentCommands(index, stacks);
         var testPaths = StackProfile.TestPaths(index, stacks, warnings);
+        var tools = StackProfile.RequiredTools(index, stacks);
         var risk = PathSuggester.RiskPaths(index);
         var context = PathSuggester.Context(index, warnings);
         var (taskSource, ado) = ChooseTaskSource(remotes);
@@ -107,6 +108,7 @@ public static partial class ProjectAnalyzer
             WritablePaths = writable,
             AgentCommands = agentCommands,
             TestPaths = testPaths,
+            Tools = tools,
             RiskPaths = risk,
             Context = context,
             TaskSource = taskSource,

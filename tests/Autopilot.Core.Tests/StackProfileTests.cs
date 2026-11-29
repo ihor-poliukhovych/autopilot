@@ -107,4 +107,57 @@ public sealed class StackProfileTests
 
         Assert.Equal(new GateConfig().TestPaths, config.Gate.TestPaths);
     }
+
+    // #339
+    [Fact]
+    public void A_front_end_project_needs_node_and_its_package_manager_in_the_required_versions()
+    {
+        using var folder = FrontEnd();
+
+        var tools = StackProfile.Read(folder.Root).Tools;
+
+        Assert.Equal(["node", "pnpm"], tools.Select(t => t.Name).ToArray());
+        Assert.Equal(">=20.11 <21", tools[0].Range);
+        Assert.Contains("engines.node", tools[0].Evidence, StringComparison.Ordinal);
+        Assert.Equal("9.12.0", tools[1].Range);
+    }
+
+    [Fact]
+    public void The_node_version_is_read_from_nvmrc_or_the_pipeline_when_package_json_has_no_engines()
+    {
+        using var nvm = new AnalyzerFolder("a").File("package.json", "{}").File(".nvmrc", "v18.19.0\n");
+        using var pipeline = new AnalyzerFolder("b").File("package.json", "{}").File(".github/workflows/ci.yml", "steps:\n  - uses: actions/setup-node@v4\n    with:\n      node-version: '22.x'\n");
+
+        Assert.Equal("18.19.0", StackProfile.Read(nvm.Root).Tools.Single(t => t.Name == "node").Range);
+        Assert.Equal("22.x", StackProfile.Read(pipeline.Root).Tools.Single(t => t.Name == "node").Range);
+    }
+
+    [Fact]
+    public void A_dotnet_project_still_needs_dotnet_only()
+    {
+        using var folder = Dotnet();
+
+        Assert.Equal(["dotnet"], StackProfile.Read(folder.Root).Tools.Select(t => t.Name).ToArray());
+    }
+
+    [Theory]
+    [InlineData("v20.11.1", ">=20.11 <21", true)]
+    [InlineData("v20.10.0", ">=20.11 <21", false)]
+    [InlineData("v21.0.0", ">=20.11 <21", false)]
+    [InlineData("v20.3.0", "^20.1", true)]
+    [InlineData("v21.0.0", "^20.1", false)]
+    [InlineData("v18.19.2", "~18.19.0", true)]
+    [InlineData("v18.20.0", "~18.19.0", false)]
+    [InlineData("v22.4.0", "22.x", true)]
+    [InlineData("v22.4.0", "20", false)]
+    [InlineData("v20.1.0", "18 || 20", true)]
+    [InlineData("v19.0.0", "18 - 20", true)]
+    [InlineData("v21.0.0", "18 - 20", false)]
+    [InlineData("9.12.0", "9.12.0", true)]
+    [InlineData("9.11.0", "9.12.0", false)]
+    public void Version_ranges_are_compared_like_npm(string version, string range, bool expected) =>
+        Assert.Equal(expected, StackProfile.Satisfies(version, range));
+
+    [Fact]
+    public void An_unreadable_range_is_not_guessed() => Assert.Null(StackProfile.Satisfies("v20.0.0", "lts/iron"));
 }

@@ -342,3 +342,27 @@ into account. Task 565 builds it.
 Consequences: no items are created in a tracker, a person is not asked to split, and each slice is
 checked by the build and tests. Splitting into items stays for work that is really independent and can
 run in parallel slots.
+
+## D-027 Agent commands, test file patterns and tool checks follow the detected stack (accepted, 2026-11-29)
+
+A new project for a front-end repository got the .NET defaults in three places: the implementer could run
+only `dotnet build`, `dotnet test`, `git diff` and `git status`; the gate counted only `tests/**` and
+`*Tests.cs` files as tests, so "a source change must come with a test change" could never be met; and the
+first-run checks looked for `dotnet` but not for Node or the package manager.
+
+Decision: the analysis derives all three from the stack it detects (package.json, the `packageManager`
+field, lock files, tsconfig, tool config files, solution files). A Node project allows the package
+manager's install, run, test and exec commands, `node`, the lint and type check scripts and the tools it
+uses (tsc, eslint, vitest, jest, playwright, nx, turbo, ...), plus the read-only git commands. Its test
+files are the specs next to the code (`**/*.test.*`, `**/*.spec.*`), `__tests__`, snapshot, e2e and test
+folders; only patterns that match an existing file are kept, and when none does the analysis warns. Doctor
+checks the tools the stack needs, and compares node and the package manager with the version range from
+`engines`, `.nvmrc`, `.node-version`, the `packageManager` field or the pipeline files: a mismatch is a
+warning. It also warns when the implementer may run none of the stack's commands, and when no file matches
+the test patterns while a test change is required. The wizard and the settings page show both lists as
+editable fields, with the evidence. A folder with only .NET, or with no recognised stack, gets exactly the
+old defaults.
+
+Consequences: a front-end project can install, test, lint and type check from its first run, and its specs
+count as tests. The configured build and test command lines stay allowed on top of the list, as before.
+An install smoke test and a workspace tool version check are not part of this change.

@@ -106,18 +106,23 @@ public static partial class DoctorCommand
             await output.WriteLineAsync(Format(result)).ConfigureAwait(false);
         }
 
-        // The settings are compared with the stack the repository has.
+        // The stack decides which tools are needed: dotnet for .NET, node and the package manager for a front end.
         var facts = Directory.Exists(projectRoot) ? StackProfile.Read(projectRoot) : null;
+        var tools = facts?.Tools ?? [new ToolRequirement("dotnet", "dotnet --version", null, "default", "Install the .NET 10 SDK from https://dot.net.")];
         if (options.CheckTools)
         {
-            await Report(await ToolCheckAsync("dotnet", "dotnet --version", "Install the .NET 10 SDK from https://dot.net.", projectRoot, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            foreach (var tool in tools)
+            {
+                await Report(await ToolCheckAsync(tool, projectRoot, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            }
+
             await Report(await ToolCheckAsync("git", "git --version", "Install git from https://git-scm.com and make sure it is on PATH.", projectRoot, ct).ConfigureAwait(false)).ConfigureAwait(false);
             await Report(await ToolCheckAsync("claude", "claude --version",
                 "Install Claude Code (https://docs.claude.com/en/docs/claude-code) and sign in once by running 'claude'.", projectRoot, ct).ConfigureAwait(false)).ConfigureAwait(false);
         }
         else
         {
-            await Report(new CheckResult(CheckStatus.Skip, "tools", "dotnet, git and claude were not checked")).ConfigureAwait(false);
+            await Report(new CheckResult(CheckStatus.Skip, "tools", $"{string.Join(", ", tools.Select(t => t.Name))}, git and claude were not checked")).ConfigureAwait(false);
         }
 
         // Git repository.
@@ -424,6 +429,31 @@ public static partial class DoctorCommand
 
         text.Append(Environment.NewLine).Append("        Full log: ").Append(logFile);
         return text.ToString();
+    }
+
+    /// <summary>A tool of the stack: installed, and inside the version range the repository asks for.</summary>
+    private static async Task<CheckResult> ToolCheckAsync(ToolRequirement tool, string workingDirectory, CancellationToken ct)
+    {
+        var installed = await ToolCheckAsync(tool.Name, tool.VersionCommand, tool.Fix, workingDirectory, ct).ConfigureAwait(false);
+        return installed.Status == CheckStatus.Ok ? WithRange(installed, tool) : installed;
+    }
+
+    /// <summary>An installed tool's line, compared with the version range the repository asks for. A mismatch is a warning.</summary>
+    public static CheckResult WithRange(CheckResult installed, ToolRequirement tool)
+    {
+        ArgumentNullException.ThrowIfNull(installed);
+        ArgumentNullException.ThrowIfNull(tool);
+        if (tool.Range is null)
+        {
+            return installed;
+        }
+
+        return StackProfile.Satisfies(installed.Detail, tool.Range) switch
+        {
+            true => installed with { Detail = $"{installed.Detail} (required {tool.Range}, {tool.Evidence})" },
+            false => new CheckResult(CheckStatus.Warn, tool.Name, $"{installed.Detail} is installed, but the repository requires {tool.Range} ({tool.Evidence}); the install and the build may fail with an unrelated error", tool.Fix),
+            null => installed with { Detail = $"{installed.Detail} (the required range '{tool.Range}' could not be read, {tool.Evidence})" },
+        };
     }
 
     /// <summary>
