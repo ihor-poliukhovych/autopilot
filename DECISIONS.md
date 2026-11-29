@@ -811,20 +811,20 @@ passed does not block a run; the pool lifts it itself.
 
 Consequences: a person pause is lifted by one deliberate click on "Resume and run" (or "Resume now").
 
-## D-050 The GoOps look: GoOps tokens, Overpass and one shared base for every page (accepted, 2026-11-29)
+## D-050 The new look: design tokens, Overpass and one shared base for every page (accepted, 2026-11-29)
 
-The owner found the Autopilot UI much worse than GoOps Autopilot: warm paper colours, mixed button styles, filters on
+The owner found the Autopilot UI much worse than the reference design: warm paper colours, mixed button styles, filters on
 two lines, pages wider than the header. A Claude Design mockup was made and checked (#570 to #574).
 
-Decision: the UI takes GoOps Autopilot's colour tokens under GoOps names (`--page`, `--raised`, `--line`, `--blue`,
+Decision: the UI takes the design's colour tokens under short names (`--page`, `--raised`, `--line`, `--blue`,
 `--link`, `--green`, `--amber-text`, `--red`, `--violet`, ...), with one change: light `--faint` is `#6f6d6b` because
-GoOps's `#8a8886` fails AA. The old token names are removed, not aliased. Fonts are Overpass and Overpass Mono, with a
+the reference `#8a8886` fails AA. The old token names are removed, not aliased. Fonts are Overpass and Overpass Mono, with a
 one-character `Sep` face first in every proportional stack because Overpass draws the middle dot with zero width.
 Buttons are four kinds (secondary by default, primary, outline pill, link-like); `ghost` is gone. Filter chips, the
 sortable header and status dots are shared helpers in `js/ui.js`; the live indicator stays in `dom.js` (D-047) and
-takes the GoOps style. The header, the tabs and every page share one centred 1440px column (16px side padding at
-phone width). Pages adopt the helpers in parts 2-5; `docs/knowledge/ui/goops-base.md` lists them.
+takes the new style. The header, the tabs and every page share one centred 1440px column (16px side padding at
+phone width). Pages adopt the helpers in parts 2-5; `docs/knowledge/ui/look-base.md` lists them.
 
 Consequences: Overpass is only used where it is installed until the font files are served by the app (the content
-policy forbids Google Fonts), so most machines show Segoe UI for now. Dark `--red` (GoOps's value) is 4.25:1 on
+policy forbids Google Fonts), so most machines show Segoe UI for now. Dark `--red` (the reference value) is 4.25:1 on
 `--surface`; red text stays bold or next to an icon.
