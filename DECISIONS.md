@@ -696,3 +696,28 @@ and the Inbox item offer "Sign in with another account" (D-040).
 
 Consequences: the running pool keeps the old behaviour until it is restarted with this build. Tasks parked
 before this change stay parked; they are put back with `autopilot pool unpark`.
+
+## D-042 The Tasks page is one table, and the shared panel opens only for an opened task (accepted, 2026-11-29)
+
+Context: the Tasks page kept the task tree in a 420px column and always showed a task on the right, picking the
+first one when none was asked for. The redesign mock-up drawn for task 436 shows the Tasks page as a table across
+the page, capped at 1440px and centred, and the task panel beside a narrow list once a task is opened. The person
+had decided that the stats strip shows the existing counts in one row and replaces the "N open" text.
+
+Decision: the Tasks page is a table with the columns Task, Triage, Autopilot steps, Labels and Last
+(`tasks-table.js`). Groups are rows with a chevron, "group · N tasks" and a progress bar; their tasks sit indented
+under them, and a collapsed group hides them (the same remembered state as before). The steps column shows the
+task's seven dots from its pipeline card and one line with the current step and what waits there ("Merge · Review
+draft"); a closed task, which only the tree knows, shows "Done · closed". The page has no title: the stats strip
+(All, Needs a person, Agent-ready, Not triaged, Stale triage, with counts) is also the triage filter, the actions
+(Refresh, Group, + New task) sit on its right, and the search row is under it. Without a task in the address
+nothing is selected and the table takes the page. A click on a row (or Enter) opens the shared panel (D-036) on the
+Task tab, puts the task in the address and narrows the table to number, title, steps and age; Close goes back. Rows
+keep the checkboxes and the selection bar, and a row dropped on a group row moves there. The whole table asks for
+the list without a page size, so every open task has its triage and steps; a filter still pages the flat list. The
+colours are this app's tokens; the mock-up's own palette is not copied.
+
+Consequences: the Tasks page no longer draws the shared tree component (`tree.js` stays for Knowledge and keeps
+`expandedStore` and `canMoveTo` for the table). A task dropped on the table's header row leaves its group, as the
+tree's root did. Below 900px an open task hides the list, and Close brings it back. At 375px a row is a card with
+44px targets.
