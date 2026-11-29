@@ -89,12 +89,11 @@ public sealed class PipelineRegistryTests
     public void Gate_settings_override_the_gate_step_parameters(string id)
     {
         var config = ConfigLoader.Parse($$"""
-            { "pipeline": "{{id}}", "gate": { "maxFilesChanged": 3, "maxSourceLinesChanged": 50, "maxTestLinesChanged": 70, "requireTestChange": false, "scope": "affected" } }
+            { "pipeline": "{{id}}", "gate": { "maxFilesChanged": 3, "maxSourceLinesChanged": 50, "requireTestChange": false, "scope": "affected" } }
             """);
         var gate = PipelineRegistry.Resolve(config).Steps.Single(s => s.Id == "gate").Parameters;
         Assert.Equal("3", gate["maxFilesChanged"]);
         Assert.Equal("50", gate["maxSourceLinesChanged"]);
-        Assert.Equal("70", gate["maxTestLinesChanged"]);
         Assert.Equal("false", gate["requireTestChange"]);
         Assert.Equal("affected", gate["scope"]);
 

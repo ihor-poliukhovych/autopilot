@@ -40,7 +40,6 @@ public static class PipelineRegistry
         {
             ["maxFilesChanged"] = Num(gate.MaxFilesChanged),
             ["maxSourceLinesChanged"] = Num(gate.MaxSourceLinesChanged),
-            ["maxTestLinesChanged"] = Num(gate.MaxTestLinesChanged),
             ["requireTestChange"] = gate.RequireTestChange ? "true" : "false",
             ["scope"] = gate.Scope,
         };
@@ -77,7 +76,6 @@ public static class PipelineRegistry
             ["checks"] = checks,
             ["maxFilesChanged"] = Num(gate.MaxFilesChanged),
             ["maxSourceLinesChanged"] = Num(gate.MaxSourceLinesChanged),
-            ["maxTestLinesChanged"] = Num(gate.MaxTestLinesChanged),
             ["requireTestChange"] = gate.RequireTestChange ? "true" : "false",
             ["scope"] = gate.Scope,
         };
