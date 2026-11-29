@@ -607,3 +607,53 @@ reviewer's findings, so the master and the parked reason name what was wrong.
 
 Consequences: a task that keeps failing is parked after its retries, whatever happens to the pool process.
 Counts made by older binaries were not stored, so tasks start from zero once.
+
+card comes from its list, and the steps from one small read.
+
+## D-038 Autopilot mode is one switch for the whole workspace, in the site header (accepted, 2026-11-29)
+
+Context: Autopilot mode (tasks 359 and 361) was the per-project key `pool.master.answerHumanQuestions`, with a
+pool-level override of the same name, and could be turned on only by editing `autopilot.json`. The owner wants
+one switch for the whole account: turning it on turns it on for every project, and it lives in the site header,
+not in one project's settings.
+
+Decision: the mode is the workspace setting `pool.autopilotMode` (table `workspace_settings`).
+`GET`/`PUT /api/autopilot-mode {enabled}` read and switch it; the response names the source and the
+`stayHuman` categories of the projects. The pool resolves `answerHumanQuestions` from it with source
+"workspace". The workspace switch wins; there is no project or pool-level override of the mode any more, and
+`stayHuman` stays per project (and in the pool override). The old project key counts only while the switch was
+never set, so nothing changes for a pool that still runs an older build. The pool moves the old key to the
+switch and removes it from `autopilot.json` when it starts (`AutopilotModeMigration`); turning the mode off in
+the UI also removes the old key from every project, so an older pool stops answering too. Nothing writes the
+old key any more.
+
+The switch is a pill in the site header, on every page. Turning it on needs `AUTOPILOT` typed exactly or the
+button held for 2 seconds; turning it off ("Back to normal") needs nothing. The Pool page shows the state: the
+"Autopilot mode" badge with Back to normal, or one line saying it is off. After a confirmed switch-on,
+`warp.js` draws light streaks for 2 seconds on a transparent canvas (theme colours, clicks pass through, a key
+or click skips it, a 0.3 s fade under prefers-reduced-motion).
+
+Consequences: one place holds the mode for every project. Until the running pool is restarted with this build
+the old key stays in `dev-autopilot`'s `autopilot.json`; the header shows the mode on (source "project") in the
+meantime. The animation is decoration only: if it fails, the mode is already saved.
+
+## D-039 The self-check of Autopilot mode is read-only and lives in the pool run (accepted, 2026-11-29)
+
+Context: in Autopilot mode nobody watches the pool, and problems (no merges for an hour, tasks failing one after
+another, idle slots) were noticed only when a person asked for a status (task 431). The person split the task:
+first the timer and the read-only checks, then the banner, the automatic actions later.
+
+Decision: `PoolSelfCheck` runs inside the pool run loop, once per `pool.selfCheckMinutes` (default 20, at least
+5, `ConfigLoader` refuses less) and only while Autopilot mode is on (the workspace switch, D-038). It is
+plain code with no model call. It checks: running or paused; idle slots and why (file overlap, dependencies,
+empty queue); time since the last merge (a warning after 1 hour, a problem after 2, only while tasks run or
+wait); tasks parked in a row since the last merge (3 is a problem); tasks parked since the last check; the
+daily agent runs and the usage cap. Each check appends one `SelfCheck` pool event whose detail is
+"Self-check: verdict. facts. Why: reason. Action: action.". The status API reads the newest one back; the Pool
+page shows a compact line in the live block, and a banner with the reason and the suggested action only for a
+problem. With no check for two intervals the line says the pool may not be running. The check changes nothing:
+re-queueing parked tasks and pausing on repeated failures stay a later task, with undo.
+
+Consequences: the running pool picks the check up only after it is restarted with this build. An old binary
+that reads a run holding a `SelfCheck` event would fail to parse it, so the pool and the UI must be updated
+together.
