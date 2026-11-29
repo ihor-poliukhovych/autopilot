@@ -442,6 +442,12 @@ public sealed record PoolSettingsView(
     public PoolOverride? Override { get; init; }
 }
 
+/// <summary>Autopilot mode: the agent answers questions meant for a person. <c>Source</c> is "pool" or "project".</summary>
+/// <param name="StayHuman">The categories that still wait for a person.</param>
+public sealed record AutopilotModeView(bool Enabled, string Source, IReadOnlyList<string> StayHuman);
+
+public sealed record AutopilotModeBody(bool? Enabled);
+
 /// <summary>The pool-level override to store. A null field clears that field's override.</summary>
 public sealed record PoolOverrideBody(bool? Unattended, int? Concurrency, bool? MasterEnabled, int? BudgetStopPercent, bool? IntegrationEnabled);
 
@@ -746,8 +752,42 @@ public sealed class PoolOperations(WebUiOptions options)
             throw new ArgumentException("The budget stop percent must be 1 to 100.");
         }
 
-        state.SetOverride(new PoolOverride(body.Unattended, body.Concurrency, body.MasterEnabled, body.BudgetStopPercent, body.IntegrationEnabled));
+        // The body has no Autopilot mode fields: the stored ones stay as they are.
+        var kept = state.Override();
+        state.SetOverride(new PoolOverride(body.Unattended, body.Concurrency, body.MasterEnabled, body.BudgetStopPercent, body.IntegrationEnabled,
+            kept?.AnswerHumanQuestions, kept?.StayHuman));
         return SettingsView(scope, ReadPool(scope));
+    }
+
+    /// <summary>Autopilot mode as the pool resolves it: the pool override when one is stored, else the project's autopilot.json.</summary>
+    public AutopilotModeView GetAutopilotMode(ProjectScope scope)
+    {
+        var effective = PoolSettingsResolver.Resolve(ReadPool(scope), new PoolStateStore(scope.Workspace, scope.Project.Key).Override());
+        return new AutopilotModeView(effective.AnswerHumanQuestions!.Value, effective.AnswerHumanQuestions.Source, effective.StayHuman!.Value);
+    }
+
+    /// <summary>
+    /// Saves Autopilot mode in the project's autopilot.json (pool.master.answerHumanQuestions). When the pool override
+    /// also holds the mode, it gets the same value, so what the switch shows is what the pool does.
+    /// </summary>
+    public AutopilotModeView SetAutopilotMode(ProjectScope scope, AutopilotModeBody body)
+    {
+        if (body.Enabled is not { } enabled)
+        {
+            throw new ArgumentException("Say whether Autopilot mode is on (enabled: true or false).");
+        }
+
+        scope.Settings.Save(new System.Text.Json.Nodes.JsonObject
+        {
+            ["pool"] = new System.Text.Json.Nodes.JsonObject { ["master"] = new System.Text.Json.Nodes.JsonObject { ["answerHumanQuestions"] = enabled } },
+        });
+        var state = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        if (state.Override() is { AnswerHumanQuestions: not null } stored)
+        {
+            state.SetOverride(stored with { AnswerHumanQuestions = enabled });
+        }
+
+        return GetAutopilotMode(scope);
     }
 
     public PoolSettingsView ClearOverride(ProjectScope scope)

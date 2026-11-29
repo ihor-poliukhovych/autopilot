@@ -2,6 +2,7 @@ import { get, post, put, del } from './api.js';
 import { h, clear, put as place, toast, badge, field, ask, ago } from './dom.js';
 import { overrides } from './poolstatus.js';
 import { mergesList } from './poolintegration.js';
+import { autopilotSwitch, poolBanner } from './settingsautopilot.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}/pool`;
 
@@ -38,7 +39,7 @@ function paint(holder, live, key, status, schedule, reload) {
   };
 
   paintLive(live, key, status, reload);
-  place(holder, settingsPanel(key, s, status, schedule, save, reload));
+  place(holder, poolBanner(key), h('section', { class: 'card', 'data-part': 'autopilot-mode' }, autopilotSwitch(key)), settingsPanel(key, s, status, schedule, save, reload));
 }
 
 /** One settings row: the label (and a short hint) on the left, the control on the right. */

@@ -489,3 +489,21 @@ shows the test files and lines as facts.
 
 Consequences: a change can carry any number of tests. An old `maxTestLinesChanged` key in a project's
 `autopilot.json` is ignored.
+
+## D-035 The Autopilot mode switch saves the project setting and asks for a deliberate confirmation (accepted, 2026-11-29)
+
+Context: Autopilot mode (`pool.master.answerHumanQuestions`, tasks 359 and 361) could be turned on only by
+editing `autopilot.json`. An earlier attempt (42db0fa) saved it only as a pool-level override, so the UI and
+the file could disagree, and saving the other override fields wiped it.
+
+Decision: `PUT /api/projects/{key}/pool/autopilot-mode {enabled}` writes `pool.master.answerHumanQuestions`
+into the project's `autopilot.json`. When the pool override also holds the mode, it gets the same value, so the
+switch always shows what the pool does; `GET` returns the effective value, its source and `stayHuman`.
+Saving the pool override keeps its Autopilot mode fields. Turning the mode on needs `AUTOPILOT` typed exactly
+or the button held for 2 seconds; turning it off ("Back to normal") needs nothing. A badge shows in the top
+bar and on the Pool page while it is on. After a confirmed switch-on, `warp.js` draws light streaks for
+2 seconds on a transparent canvas (theme colours, clicks pass through, a key or click skips it, a 0.3 s fade
+under prefers-reduced-motion).
+
+Consequences: one place holds the mode, and the running pool reads it on its next question. The animation is
+decoration only: if it fails, the mode is already saved.

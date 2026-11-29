@@ -2,6 +2,7 @@ import { get, put } from './api.js';
 import { h, clear, toast, busy, badge, field } from './dom.js';
 import { connectAzureDevOps } from './connect.js';
 import { importPanel } from './importpanel.js';
+import { autopilotSwitch } from './settingsautopilot.js';
 import { STEPS, TRUST_LEVELS, trustField, runChecks, gateLimitProblems } from './setupform.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -64,7 +65,8 @@ export async function render({ view, key, refreshState }) {
   }
 
   bands.merging.body.append(h('section', { class: 'card' },
-    h('p', {}, badge('merged by a person', 'ok'), ' The agent never merges. It ends every run with a draft; a person reviews and merges it in their own tool. This cannot be switched off.')));
+    h('p', {}, badge('merged by a person', 'ok'), ' The agent never merges. It ends every run with a draft; a person reviews and merges it in their own tool. This cannot be switched off.')),
+    h('section', { class: 'card', 'data-part': 'autopilot-mode' }, h('h3', {}, 'Autopilot mode'), autopilotSwitch(key)));
   bands['task-source'].body.append(h('section', { class: 'card' },
     h('h3', {}, 'Current source'),
     h('p', {}, draft.taskSource === 'local'
