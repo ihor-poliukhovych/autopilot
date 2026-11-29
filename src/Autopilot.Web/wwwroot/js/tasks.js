@@ -143,7 +143,7 @@ function triageBadges(item) {
 function lastRun(item) {
   const r = item.lastRun;
   if (!r) return h('span', { class: 'muted' }, 'never');
-  return h('a', { href: `#/p/${encodeURIComponent(r.projectKey)}/runs/${r.id}` }, `${r.outcome}${r.gateVerdict ? ', gate ' + r.gateVerdict : ''}`);
+  return h('a', { href: `#/p/${encodeURIComponent(r.projectKey)}/runs/${encodeURIComponent(r.id)}` }, `${r.outcome}${r.gateVerdict ? ', gate ' + r.gateVerdict : ''}`);
 }
 
 const STATES = [['', 'All', 'all'], ['needs-human', 'Needs a person', 'needsHuman'], ['agent-ready', 'Agent-ready', 'agentReady'], ['not-triaged', 'Not triaged', 'notTriaged'], ['stale', 'Stale triage', 'stale']];

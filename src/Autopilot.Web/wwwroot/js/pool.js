@@ -1,5 +1,6 @@
 import { get, post, del } from './api.js';
 import { h, clear, put, toast, emptyState, ask } from './dom.js';
+import { pipelineHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
 import {
   STEPS, stepper, statePill, subChips, progressSegments, statLine, rowPill, queueWindow, eventView, eventWindow,
@@ -142,7 +143,7 @@ export async function render({ view, key }) {
     const branch = i?.enabled ? (i.branch ?? `new branch from ${i.baseBranch}`) : `no integration branch, PRs go to ${i?.baseBranch ?? 'the base branch'}`;
     const { lead, chips } = subChips(status);
     const action = status?.busy
-      ? h('a', { class: 'btn', href: `#/p/${encodeURIComponent(key)}/runs` }, 'Follow the run')
+      ? h('a', { class: 'btn', href: pipelineHref(key, true) }, 'Follow the run')
       : h('button', { type: 'button', class: 'primary', disabled: !items.length, title: items.length ? null : 'Add tasks to the pool first.', onclick: () => runPool() }, 'Run pool');
     put(heroCard,
       h('div', { class: 'pool-title' },
@@ -151,7 +152,7 @@ export async function render({ view, key }) {
         h('div', { class: 'pool-actions' }, action,
           kebab('More pool actions', [
             { label: 'Refresh', run: () => refresh(true) },
-            { label: 'Open runs', run: () => { location.hash = `#/p/${encodeURIComponent(key)}/runs`; } },
+            { label: 'Open runs', run: () => { location.hash = pipelineHref(key, false); } },
             { label: 'Add tasks', run: () => { location.hash = `#/p/${encodeURIComponent(key)}/tasks`; } },
           ]))),
       status?.pause ? h('div', { class: 'pool-pause', role: 'status' },
