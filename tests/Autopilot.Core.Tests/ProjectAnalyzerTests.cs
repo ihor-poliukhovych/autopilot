@@ -143,8 +143,9 @@ public sealed class ProjectAnalyzerTests
         var a = await folder.AnalyzeAsync();
 
         Assert.Equal("npm ci && npm run build", a.Build?.Value);
-        Assert.Equal("npm ci && npm test", a.Test?.Value);
+        Assert.Equal("npm test", a.Test?.Value);
         Assert.Contains("package.json", a.Build?.Evidence, StringComparison.Ordinal);
+        Assert.Contains("installs the dependencies first", a.Test?.Evidence, StringComparison.Ordinal);
         Assert.Contains("src/**", a.WritablePaths.Select(p => p.Value));
         Assert.Contains("test/**", a.WritablePaths.Select(p => p.Value));
         Assert.Contains("**/package-lock.json", a.RiskPaths.Select(p => p.Value));
@@ -161,6 +162,57 @@ public sealed class ProjectAnalyzerTests
         Assert.Equal("pnpm install --frozen-lockfile && pnpm run build", a.Build?.Value);
         Assert.Null(a.Test);
         Assert.Contains(a.NeedsInput, n => n.Field == "testCommand");
+    }
+
+    [Fact]
+    public async Task An_nx_monorepo_runs_every_project_installs_once_and_adds_lint_and_type_check()
+    {
+        using var folder = new AnalyzerFolder("shop-web");
+        folder.File("package.json", """{ "scripts": { "prebuild": "node tools/gen.js", "build": "nx build", "test": "nx test", "lint": "nx lint", "typecheck": "tsc -b" }, "workspaces": ["apps/*", "libs/*"] }""")
+            .File("package-lock.json", "{}").File("nx.json", "{}").File("eslint.config.mjs").File("apps/shop/src/main.ts").File("libs/ui/src/button.ts").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal("npm ci && npm run prebuild && npx nx run-many -t build && npx nx run-many -t lint && npm run typecheck", a.Build?.Value);
+        Assert.Equal(Confidence.Medium, a.Build?.Confidence);
+        Assert.Contains("without a project name", a.Build?.Evidence, StringComparison.Ordinal);
+        Assert.Contains("prebuild", a.Build?.Evidence, StringComparison.Ordinal);
+        Assert.Contains("npm ci && npm run prebuild && npx nx affected -t build", a.Build?.Alternatives ?? []);
+        Assert.Equal("npx nx run-many -t test", a.Test?.Value);
+        Assert.DoesNotContain("npm ci", a.Test?.Value, StringComparison.Ordinal);
+        Assert.Contains("npx nx affected -t test", a.Test?.Alternatives ?? []);
+        Assert.Equal(["npx nx run-many -t lint", "npm run typecheck"], a.Checks.Select(c => c.Value).ToArray());
+        Assert.Contains(a.NeedsInput, n => n.Field == "buildCommand" && n.Question.Contains("check", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData("pnpm-lock.yaml", null, "pnpm install --frozen-lockfile && pnpm exec turbo run build", "pnpm exec turbo run test")]
+    [InlineData("yarn.lock", null, "yarn install --frozen-lockfile && yarn turbo run build", "yarn turbo run test")]
+    [InlineData("package-lock.json", "pnpm@9.1.0", "pnpm install --frozen-lockfile && pnpm exec turbo run build", "pnpm exec turbo run test")]
+    public async Task A_turbo_workspace_without_root_scripts_uses_the_package_manager_of_the_manifest_or_lock_file(string lockFile, string? packageManager, string build, string test)
+    {
+        using var folder = new AnalyzerFolder();
+        var manager = packageManager is null ? string.Empty : $", \"packageManager\": \"{packageManager}\"";
+        folder.File("package.json", "{ \"workspaces\": [\"packages/*\"]" + manager + " }").File(lockFile).File("turbo.json", "{}").File("packages/core/src/a.ts").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal(build, a.Build?.Value);
+        Assert.Equal(test, a.Test?.Value);
+    }
+
+    [Fact]
+    public async Task A_plain_node_project_keeps_its_scripts_with_high_confidence_and_a_format_check()
+    {
+        using var folder = new AnalyzerFolder();
+        folder.File("package.json", """{ "scripts": { "build": "vite build", "test": "vitest run", "format:check": "prettier --check ." } }""").File("package-lock.json", "{}").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal("npm ci && npm run build && npm run format:check", a.Build?.Value);
+        Assert.Equal(Confidence.High, a.Build?.Confidence);
+        Assert.Equal("npm test", a.Test?.Value);
+        Assert.Contains("format check", Assert.Single(a.Checks).Evidence, StringComparison.Ordinal);
     }
 
     [Fact]

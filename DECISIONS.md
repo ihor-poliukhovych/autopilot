@@ -342,3 +342,26 @@ into account. Task 565 builds it.
 Consequences: no items are created in a tracker, a person is not asked to split, and each slice is
 checked by the build and tests. Splitting into items stays for work that is really independent and can
 run in parallel slots.
+
+## D-026 Front-end repositories are detected as front-end repositories (accepted, 2026-11-29)
+
+Four parts, one per task (328, 329, 327, 325), so a person adding a front-end monorepo gets settings that fit it.
+
+### Part 1: build commands follow the workspace tool, install once, and include lint and type check
+
+The add-project flow proposed `npm ci && npm run build` and `npm ci && npm test` for a front-end monorepo
+only because the two scripts existed, both with high confidence. In an nx workspace `nx build` without a
+project builds one project only, the install ran twice per check, lint and type check were missing, and a
+test command that ran no test passed like a green one.
+
+Decision: the package manager comes from the manifest's `packageManager` field, else from the lock file
+(pnpm, yarn, bun, npm). With nx, turbo or lerna, a missing root script, or one that hands a target to nx
+without a project name, becomes the tool's run over every project (`nx run-many -t build`, medium
+confidence, the "affected" variant as another choice); a `pre<target>` script still runs first. Lint, type
+check and format check scripts are appended to the build command, so the gate runs them after the build and
+the person can edit or remove them in one field. The install is part of the build command only; the test
+command runs in the same checkout after it. The doctor's test check is a warning when the output does not
+say that any test ran. .NET, Python and the other stacks are unchanged.
+
+Consequences: a lint or type check failure shows as a failed build. A separate gate step per check, with its
+own result, is a later change.

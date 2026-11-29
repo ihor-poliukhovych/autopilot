@@ -384,20 +384,28 @@ public static partial class DoctorCommand
 
         await File.WriteAllTextAsync(testLog, test.Output, ct).ConfigureAwait(false);
         string countText;
+        int? total;
         if (counts.Found)
         {
             countText = $", {counts.Total} tests, {counts.Skipped} skipped (from TRX)";
+            total = counts.Total;
         }
         else
         {
             var summary = TestSummaryParser.Parse(test.Output);
             countText = summary.Found ? $", {summary.Total} tests, {summary.Skipped} skipped" : ", no test summary found";
+            total = summary.Found ? summary.Total : null;
         }
 
-        checks.Add(test.Succeeded
-            ? new CheckResult(CheckStatus.Ok, "test command", $"{config.Commands.Test} ({test.Duration.TotalSeconds:0}s{countText}, {where})")
-            : new CheckResult(CheckStatus.Fail, "test command", FailureDetail(config.Commands.Test, test, where, testLog),
-                "Make the tests pass on the base branch, or fix commands.test."));
+        // A test command that runs no test passes just like a green one, so it is a warning, not a pass.
+        var passedDetail = $"{config.Commands.Test} ({test.Duration.TotalSeconds:0}s{countText}, {where})";
+        checks.Add(!test.Succeeded
+            ? new CheckResult(CheckStatus.Fail, "test command", FailureDetail(config.Commands.Test, test, where, testLog),
+                "Make the tests pass on the base branch, or fix commands.test.")
+            : total is null or 0
+                ? new CheckResult(CheckStatus.Warn, "test command", passedDetail + (total is 0 ? "; it ran no test" : "; nothing in the output says how many tests ran"),
+                    $"Check that the test command finds the tests (full log: {testLog}). A command that runs no test passes like a green one.")
+                : new CheckResult(CheckStatus.Ok, "test command", passedDetail));
         return checks;
     }
 

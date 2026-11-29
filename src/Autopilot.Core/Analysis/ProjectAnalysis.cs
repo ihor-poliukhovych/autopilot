@@ -36,6 +36,12 @@ public sealed record ProjectAnalysis
 
     public Detected? Test { get; init; }
 
+    /// <summary>
+    /// Lint, type check and format check commands found next to the build. They are already part of
+    /// <see cref="Build"/> (run after it, in the same command); listed here so a person sees each one and its evidence.
+    /// </summary>
+    public IReadOnlyList<Detected> Checks { get; init; } = [];
+
     public IReadOnlyList<Detected> WritablePaths { get; init; } = [];
 
     public IReadOnlyList<Detected> RiskPaths { get; init; } = [];

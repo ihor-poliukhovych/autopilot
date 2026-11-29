@@ -40,7 +40,7 @@ public static partial class ProjectAnalyzer
         }
 
         var stacks = StackDetector.Detect(index);
-        var (build, test) = StackDetector.Commands(index, stacks, warnings);
+        var (build, test, checks) = StackDetector.Commands(index, stacks, warnings);
         var writable = StackDetector.WritablePaths(index, stacks);
         var risk = PathSuggester.RiskPaths(index);
         var context = PathSuggester.Context(index, warnings);
@@ -65,6 +65,10 @@ public static partial class ProjectAnalyzer
         else if (build.Confidence == Confidence.Low)
         {
             needs.Add(new NeedsInput("buildCommand", $"The build command is a low-confidence guess ({build.Evidence}). Is it right?"));
+        }
+        else if (checks.Count > 0)
+        {
+            needs.Add(new NeedsInput("buildCommand", $"The build command also runs these checks after the build: {string.Join(", ", checks.Select(c => c.Value))}. Keep the ones your pull request check runs and remove the others."));
         }
 
         if (test is null)
@@ -102,6 +106,7 @@ public static partial class ProjectAnalyzer
             Stacks = stacks,
             Build = build,
             Test = test,
+            Checks = checks,
             WritablePaths = writable,
             RiskPaths = risk,
             Context = context,

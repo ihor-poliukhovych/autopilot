@@ -76,6 +76,10 @@ public static class AnalysisApplier
         text.AppendLine($"  Stacks        {(a.Stacks.Count == 0 ? "(none recognised)" : string.Join("; ", a.Stacks.Select(s => $"{s.Kind} in {s.Path} ({s.Evidence})")))}");
         Line("Build", a.Build);
         Line("Test", a.Test);
+        foreach (var check in a.Checks)
+        {
+            Line("  in build", check);
+        }
         Line("Task source", a.TaskSource);
         if (a.AzureDevOps is { } ado)
         {
