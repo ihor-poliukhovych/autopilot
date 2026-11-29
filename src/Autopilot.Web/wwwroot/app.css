@@ -342,15 +342,7 @@ td.actions { white-space: nowrap; text-align: right; }
   .wizard .wizard-summary dd { margin-bottom: var(--sp-8); }
 }
 
-/* diff, meter, stat */
-.diff { font-family: var(--mono); font-size: .82rem; }
-.diff .add { background: var(--green-soft); display: block; }
-.diff .del { background: var(--red-soft); display: block; }
-.diff .hunk { color: var(--blue); display: block; }
-.diff .file { font-weight: 700; display: block; margin-top: .5rem; }
-.diff span { white-space: pre; }
-.meter { height: 10px; border-radius: var(--radius-pill); background: var(--raised); overflow: hidden; }
-.meter > div { height: 100%; background: var(--green); }
+/* stat */
 .stat { font-size: var(--fs-stat); font-weight: 700; line-height: 1.1; }
 .comment { border-left: 3px solid var(--track); padding: .2rem .8rem; margin: .6rem 0; }
 .comment .who { font-size: .82rem; color: var(--muted); }
@@ -365,11 +357,6 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .toast.bad { background: var(--red); color: #fff; }
 
 /* funnel strip */
-.funnel { display: grid; gap: var(--s3); grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); margin-bottom: var(--s4); }
-.funnel .tile { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s3) var(--s4); box-shadow: var(--shadow); }
-.funnel .tile .label { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
-.funnel .tile .stat { margin: var(--s1) 0 0; }
-.funnel .tile .sub { font-size: var(--fs-sm); color: var(--muted); }
 
 /* waiting for a person */
 .waiting { border-left: 4px solid var(--amber-text); }
@@ -387,13 +374,6 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .lane.s-run .bar { background: var(--blue); } .lane.s-gate .bar { background: var(--amber-text); } .lane.s-pr .bar { background: var(--green); }
 .lane.s-person .bar { background: var(--red); } .lane.s-done .bar { background: var(--green); } .lane.s-pool .bar, .lane.s-triaged .bar { background: var(--blue); }
 .lane-empty { color: var(--muted); font-size: var(--fs-sm); padding: var(--s3) var(--s2); text-align: center; }
-.tcard { display: block; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--s3); margin-bottom: var(--s2); color: var(--text); text-decoration: none; box-shadow: var(--shadow); }
-.tcard:hover { border-color: var(--blue); }
-.tcard .id { font-size: var(--fs-xs); color: var(--muted); font-weight: 600; }
-.tcard .title { font-weight: 600; margin: .1rem 0 var(--s2); overflow-wrap: anywhere; }
-.tcard .meta { display: flex; flex-wrap: wrap; gap: var(--s1); align-items: center; }
-.tcard .foot { margin-top: var(--s2); font-size: var(--fs-xs); color: var(--muted); display: flex; justify-content: space-between; gap: var(--s2); }
-.tcard.is-run { border-color: var(--blue); }
 
 /* run timeline */
 .timeline { list-style: none; margin: 0; padding: 0; }
@@ -726,6 +706,16 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .costs .tok { display: block; font-family: var(--mono); font-size: 11px; color: var(--faint); }
 .costs tr.tot td { border-bottom: 0; font-weight: 800; }
 .pdetail-cost > p { margin: 6px 0 0; }
+/* The gate report of the last run in the detail panel (D-056): it replaces the Runs page. */
+.gate-box { margin: 0 0 8px; }
+.gate-box > summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+.gate-report { padding: 8px 0 0; display: grid; gap: 8px; }
+.gate-report .s-ok { color: var(--green); }
+.gate-report .s-wait { color: var(--red); }
+.gate-findings { margin: 0; padding-left: 18px; font-size: 13px; }
+.gate-files { margin: 0; padding-left: 18px; font-size: 11.5px; }
+.gate-fold > summary { cursor: pointer; font-size: 12.5px; color: var(--muted); }
+.gate-fold pre { max-height: none; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* the log: one track per stage, green where it passed, red where a line failed */
 .pdetail-log { margin: 0; }
 .slog { position: relative; margin-left: 9px; padding: 0 0 16px 20px; border-left: 4px solid var(--track); }
@@ -1482,4 +1472,3 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .settings-page .set-band { display: flex; align-items: center; height: 36px; margin: 0; padding: 0 var(--sp-12); background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-panel); color: var(--muted); font-size: var(--fs-label); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; scroll-margin-top: var(--sp-12); }
 .settings-page .set-band:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 @media (max-width: 760px) { .settings-page .settings-stat { white-space: normal; } }
-

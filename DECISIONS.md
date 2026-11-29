@@ -931,3 +931,23 @@ the log (one track per stage, green where it passed, red where a line failed). T
 Consequences: the sort menu, the filter selects and the card list are gone, with their CSS. A rerun over a failed
 stage pulses green instead of staying red. The server adds `cost` to each card and the slot to the running pool
 entry; nothing in the database changes.
+
+## D-056 The Runs pages are gone; a run address opens its task in the Pipeline panel (accepted, 2026-11-29)
+
+The Runs list (`#/p/<key>/runs`) and the run page (`#/p/<key>/runs/<id>`) repeated what the Pipeline panel shows
+since D-036 and D-055, and the owner asked to drop them (#571, which takes over #406).
+
+Decision: `runs.js`, its route and its CSS are removed. Any run address (`runs` or `run`, with or without an id)
+redirects: with a run id the router reads the run and opens its task in the Pipeline panel
+(`#/p/<key>/pipeline/<task id>`); without an id, or when the run cannot be read, it opens the Pipeline list. So the
+pool section's "Last run" link, notifications and old bookmarks keep working without a change. What only the Runs
+pages showed moves into the Pipeline: the gate report of the task's last run is a folded "Gate report of run #N"
+block in the panel (verdict and high risk, build and tests with the test counts and added skips, the size of the
+change, the base commit, the findings, and folded the draft text or why it was rejected, the files and the end of the
+build and test log), read from `GET /runs/<id>` when the person opens it; "Person agrees with gate" (n %) joins the
+Pipeline stats once a person has recorded a decision. The draft-PR decision buttons were already in the panel (D-051).
+
+Dropped: the run history table (the panel's log and cost cover each task), the raw diff view of a run (the System diff
+tab and the branch hold it), the Running card with Stop (the panel's job section has Stop), the "gate too lenient /
+too strict" counts and the first-pass rate and time-to-merge tiles (unused code). The `/runs` API stays: the Pipeline
+page reads its jobs and stats, and the panel reads one run.

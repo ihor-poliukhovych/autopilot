@@ -97,8 +97,9 @@ const slotText = running => {
 function nextCell(key, item, c, running) {
   if (running) return h('span', { class: 'next' }, h('span', { class: 'note' }, slotText(running)));
   if (!(c && c.actionDue)) return h('span', { class: 'next' });
-  const r = item.lastRun;
-  const href = r && c.actionLabel !== 'Answer' ? link(key, `runs/${encodeURIComponent(r.id)}`) : (item.url || link(key, `pipeline/${encodeURIComponent(item.id)}`));
+  // A draft to review opens the task on its System diff tab when there is one; the Runs page is gone (D-056).
+  const tab = c.actionLabel !== 'Answer' && hasDiff(item, c) ? '/diff' : '';
+  const href = c.actionLabel === 'Answer' && item.url ? item.url : link(key, `pipeline/${encodeURIComponent(item.id)}${tab}`);
   return h('span', { class: 'next' }, h('a', { class: 'btn outline sm', href, onclick: stopClick }, c.actionLabel || 'Open'));
 }
 
@@ -124,7 +125,7 @@ export function tableRow(key, item, c, opts = {}) {
     h('span', { class: 'wi' },
       h('span', { class: 't' }, h('span', { class: 'id' }, `#${item.id}`), h('span', { class: 'ttl', title: item.title }, item.title)),
       h('span', { class: 'm' }, meta.map(x => h('span', {}, x)),
-        r && r.branch ? h('a', { class: 'lnk', href: link(key, `runs/${encodeURIComponent(r.id)}`), onclick: stopClick }, r.branch) : null,
+        r && r.branch ? h('span', { class: 'branch' }, r.branch) : null,
         diffLink(key, item, c))),
     nextCell(key, item, c, running),
     h('span', { class: 'steps' }, miniSteps(c.dots, running, c), h('span', { class: `stg ${label.cls}` }, label.text)),
@@ -144,7 +145,7 @@ export function listItem(key, item, c, opts = {}) {
 }
 
 /** The counts of the bar. "Needs you" is the Inbox count when it is known, so the bar and the Inbox badge agree. */
-export function statsOf(items, cards, running, inboxCount = null) {
+export function statsOf(items, cards, running, inboxCount = null, gate = null) {
   const card = i => (cards && cards[i.id]) || {};
   const drafts = items.filter(i => { const c = card(i); return c.actionDue && stageOf(c) === 'Merge'; }).length;
   return [
@@ -154,6 +155,9 @@ export function statsOf(items, cards, running, inboxCount = null) {
     { label: 'Drafts to review', n: drafts },
     { label: 'Not started', n: items.filter(i => card(i).outsideAutopilot).length },
     { label: 'Stale triage', n: items.filter(i => i.triage && i.triage.stale).length },
+    // How often a person's decision matched the gate's verdict, from the Runs page that is gone (D-056).
+    ...(gate && gate.decided > 0 ? [{ label: 'Person agrees with gate', n: `${Math.round(100 * gate.agreementRate)}%`,
+      title: `${gate.agreed} of ${gate.decided} decisions matched the gate's verdict` }] : []),
   ];
 }
 
