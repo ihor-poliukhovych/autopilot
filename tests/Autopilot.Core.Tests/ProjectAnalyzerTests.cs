@@ -395,7 +395,7 @@ public sealed class ProjectAnalyzerTests
         using var folder = new AnalyzerFolder();
         folder.File("CLAUDE.md", "rules").File("AGENTS.md", "rules").File("docs/decisions/0001-use-x.md", "decision").File(".claude/skills/review/SKILL.md", "skill")
             .File(".claude/rules/style.md", "style").File(".github/workflows/ci.yml").File("azure-pipelines.yml").File("src/Data/Migrations/001.cs")
-            .File("infra/main.tf").File("Dockerfile").File("pnpm-lock.yaml").File("package.json", "{}").File("src/Auth/Login.cs").Repository();
+            .File("infra/main.tf").File("Dockerfile").File("pnpm-lock.yaml").File("package.json", "{}").File("src/Auth/Login.cs").File("src/App.csproj").Repository();
 
         var a = await folder.AnalyzeAsync();
 
@@ -415,6 +415,52 @@ public sealed class ProjectAnalyzerTests
         Assert.Contains("**/pnpm-lock.yaml", risk);
         Assert.Contains("**/*Auth*/**", risk);
         Assert.All(a.RiskPaths, r => Assert.False(string.IsNullOrWhiteSpace(r.Evidence)));
+    }
+
+    [Fact]
+    public async Task A_front_end_monorepo_gets_every_workspace_folder_and_front_end_risk_paths()
+    {
+        using var folder = new AnalyzerFolder("shop-web");
+        folder.File("package.json", """{ "scripts": { "build": "nx run-many -t build" }, "workspaces": ["apps/*", "libs/**", "!libs/legacy"] }""").File("package-lock.json", "{}")
+            .File("nx.json", "{}").File("tsconfig.base.json", "{}").File(".npmrc").File(".env.local").File("eslint.config.mjs").File(".prettierrc").File(".husky/pre-commit")
+            .File("apps/shop/project.json", "{}").File("apps/shop/src/main.ts").File("apps/shop/src/web.config")
+            .File("libs/ui/src/AuthButton.tsx").File("libs/ui/src/auth/session.ts").File("libs/i18n/en.json").File("tools/gen.js").File("docs/readme.md").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        var writable = a.WritablePaths.Select(p => p.Value).ToList();
+        Assert.Contains("apps/**", writable);
+        Assert.Contains("libs/**", writable);
+        Assert.Contains(a.WritablePaths, p => p.Value == "libs/**" && p.Evidence.Contains("workspaces", StringComparison.Ordinal));
+        Assert.Contains(a.Warnings, w => w.Contains("tools/", StringComparison.Ordinal) && w.Contains("docs/", StringComparison.Ordinal) && w.Contains("not proposed as writable", StringComparison.Ordinal));
+
+        var risk = a.RiskPaths.Select(r => r.Value).ToList();
+        Assert.DoesNotContain("**/web.config", risk);
+        Assert.DoesNotContain("**/*Auth*.*", risk);
+        Assert.DoesNotContain("**/*Security*/**", risk);
+        Assert.Contains("**/auth/**", risk);
+        foreach (var expected in new[] { "**/.env*", "**/.npmrc", "nx.json", "tsconfig.base.json", "**/eslint.config.*", "**/.prettierrc*", ".husky/**", "**/project.json", "**/package-lock.json", "**/package.json" })
+        {
+            Assert.Contains(expected, risk);
+        }
+
+        Assert.Contains("1 file match", a.RiskPaths.Single(r => r.Value == "**/auth/**").Evidence, StringComparison.Ordinal);
+        Assert.Contains("1 file", a.RiskPaths.Single(r => r.Value == ".husky/**").Evidence, StringComparison.Ordinal);
+        Assert.False(Autopilot.Core.Paths.GlobMatcher.IsMatch("libs/ui/src/AuthButton.tsx", risk));
+    }
+
+    [Fact]
+    public async Task A_dotnet_repository_keeps_its_risk_conventions()
+    {
+        using var folder = new AnalyzerFolder();
+        folder.File("App.sln").File("src/App/App.csproj").File("src/App/web.config").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        var risk = a.RiskPaths.Select(r => r.Value).ToList();
+        Assert.Contains("**/web.config", risk);
+        Assert.Contains("**/*Auth*.*", risk);
+        Assert.Contains("**/*Security*/**", risk);
     }
 
     [Fact]

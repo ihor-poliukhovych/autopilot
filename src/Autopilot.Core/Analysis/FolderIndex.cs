@@ -32,7 +32,7 @@ public sealed class FolderIndex
     /// <summary>Dot folders that hold something the analyzer cares about; every other one is skipped.</summary>
     private static readonly HashSet<string> KeptDotFolders = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".github", ".claude", ".azuredevops", ".pipelines", ".circleci", ".gitlab", ".devcontainer",
+        ".github", ".claude", ".azuredevops", ".pipelines", ".circleci", ".gitlab", ".devcontainer", ".husky",
     };
 
     private FolderIndex(string root, List<IndexEntry> entries, bool truncated)

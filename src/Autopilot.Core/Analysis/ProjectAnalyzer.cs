@@ -41,8 +41,8 @@ public static partial class ProjectAnalyzer
 
         var stacks = StackDetector.Detect(index);
         var (build, test, checks) = StackDetector.Commands(index, stacks, warnings);
-        var writable = StackDetector.WritablePaths(index, stacks);
-        var risk = PathSuggester.RiskPaths(index);
+        var writable = StackDetector.WritablePaths(index, stacks, warnings);
+        var risk = PathSuggester.RiskPaths(index, stacks);
         var context = PathSuggester.Context(index, warnings);
         var (taskSource, ado) = ChooseTaskSource(remotes);
         var (key, displayName) = ChooseNames(root, remotes);

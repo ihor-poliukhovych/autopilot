@@ -4,7 +4,7 @@ kind: feature
 tags: [setup, wizard, detection, node, monorepo]
 status: current
 updated: 2026-11-29
-sources: [328]
+sources: [328, 329]
 roles: [implementer, reviewer]
 ---
 # How the add-project flow detects a project's settings
@@ -26,3 +26,14 @@ evidence next to each field; the person can change every value.
   command and listed as "In the build" in the wizard. Remove the ones the team's pull request check does
   not run.
 - The doctor's test check is a warning when the output does not say how many tests ran.
+
+## Writable and risk paths
+
+- **Writable:** the conventional source and test folders of each stack. For Node also every workspace
+  folder (`workspaces` in `package.json`, `pnpm-workspace.yaml`, `lerna.json`) and `libs/`, `projects/`.
+  A warning names the top folders that were left out, so the person can add them (D-026, part 2).
+- **Risk:** files that always need a person (manifests, lock files, pipelines, settings, secrets,
+  migrations, infrastructure). A repository without .NET gets no .NET-only rules and guards folders named
+  `auth` and `security` instead of every file whose name contains "Auth" or "Security". Front-end rules
+  cover package manager, workspace tool, compiler, lint and formatter settings, git hooks and Node version
+  pins. Each pattern says how many files it matches now.

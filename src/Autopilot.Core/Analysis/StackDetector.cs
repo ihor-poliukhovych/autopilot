@@ -5,7 +5,7 @@ internal static class StackDetector
 {
     private static readonly string[] KindOrder = ["dotnet", "node", "python", "go", "rust", "maven", "gradle"];
 
-    private static readonly string[] SourceFolders = ["src", "lib", "app", "apps", "packages", "components", "pages", "cmd", "internal", "pkg"];
+    private static readonly string[] SourceFolders = ["src", "lib", "libs", "app", "apps", "packages", "projects", "components", "pages", "cmd", "internal", "pkg"];
 
     private static readonly string[] TestFolders = ["tests", "test", "__tests__", "spec", "e2e"];
 
@@ -67,8 +67,30 @@ internal static class StackDetector
         return (Finish(primary.Commands.Build, c => c.Build), Finish(primary.Commands.Test, c => c.Test), primary.Commands.Checks ?? []);
     }
 
-    /// <summary>Source and test folders for every stack.</summary>
-    public static IReadOnlyList<Detected> WritablePaths(FolderIndex index, IReadOnlyList<DetectedStack> stacks)
+    /// <summary>Top folders of a Node repository that are never code the agent writes.</summary>
+    private static readonly string[] NotCodeFolders = ["node_modules", "dist", "build", "coverage", "out", "tmp"];
+
+    /// <summary>Source and test folders for every stack. For a Node repository the top folders left out are named in a warning.</summary>
+    public static IReadOnlyList<Detected> WritablePaths(FolderIndex index, IReadOnlyList<DetectedStack> stacks, List<string>? warnings = null)
+    {
+        var result = WritablePathsCore(index, stacks);
+        if (warnings is not null && stacks.Any(s => s.Kind == "node" && s.Path == "."))
+        {
+            var skipped = index.Directories
+                .Where(e => !e.Path.Contains('/', StringComparison.Ordinal) && !e.Name.StartsWith('.') && !NotCodeFolders.Contains(e.Name, StringComparer.OrdinalIgnoreCase))
+                .Where(e => !result.Any(p => p.Value.StartsWith(e.Path + "/", StringComparison.OrdinalIgnoreCase)))
+                .Select(e => e.Path + "/")
+                .ToList();
+            if (skipped.Count > 0)
+            {
+                warnings.Add($"Top folders not proposed as writable: {string.Join(", ", skipped)}. Add them in the Paths step if the agent should change code there.");
+            }
+        }
+
+        return result;
+    }
+
+    private static IReadOnlyList<Detected> WritablePathsCore(FolderIndex index, IReadOnlyList<DetectedStack> stacks)
     {
         var found = new Dictionary<string, Detected>(StringComparer.OrdinalIgnoreCase);
         void Add(string pattern, string evidence, Confidence confidence) => found.TryAdd(pattern, new Detected(pattern, evidence, confidence));
@@ -76,6 +98,18 @@ internal static class StackDetector
         foreach (var stack in stacks)
         {
             var d = stack.Path;
+            if (stack.Kind == "node" && NodeProject.Read(index, d) is { } node)
+            {
+                // Workspace folders (package.json workspaces, pnpm-workspace.yaml, lerna.json): every project lives there.
+                foreach (var (folder, glob, from) in node.WorkspaceFolders())
+                {
+                    if (index.DirectoryExists(folder))
+                    {
+                        Add($"{folder}/**", $"Workspace folder {folder}/ (\"{glob}\" in {from})", Confidence.High);
+                    }
+                }
+            }
+
             foreach (var folder in SourceFolders.Concat(TestFolders))
             {
                 if (index.DirectoryExists(Rel(d, folder)) && AppliesTo(stack.Kind, folder))

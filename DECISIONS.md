@@ -365,3 +365,21 @@ say that any test ran. .NET, Python and the other stacks are unchanged.
 
 Consequences: a lint or type check failure shows as a failed build. A separate gate step per check, with its
 own result, is a later change.
+
+### Part 2: writable and risk paths follow the workspace layout and the stack
+
+For a front-end monorepo the add-project flow proposed only `apps/**` as writable, while most shared code
+was in `libs/`, and did not say which top folders it skipped. Its risk paths had .NET patterns
+(`**/web.config`) and name patterns (`**/*Auth*.*`, `**/*Security*/**`) that also block UI components such
+as `AuthButton.tsx`, and missed the files front-end teams guard.
+
+Decision: every workspace folder (`workspaces` in `package.json`, `pnpm-workspace.yaml`, `lerna.json`)
+and the conventional `libs/` and `projects/` folders are writable; a warning lists the top folders that were
+left out. A repository without a .NET stack gets no .NET-only risk rules and the authentication and
+security convention as folders named exactly `auth` and `security`. Node risk rules cover `.npmrc`, yarn
+and pnpm settings, `nx.json`, `project.json`, `angular.json`, `turbo.json`, `lerna.json`, the root
+`tsconfig` files, ESLint and Prettier settings, lint-staged, `.husky/` and the Node version pins. Each
+proposed risk pattern says how many files it matches now. .NET repositories keep their rules.
+
+Consequences: an auth component outside an `auth` folder is no longer guarded by the convention in a
+front-end repository; the person adds a pattern when the team keeps such code elsewhere.
