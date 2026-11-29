@@ -45,6 +45,25 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | `serialPaths` | The hot files of `serial-list` mode, empty by default. Use it for files that clash without a text conflict, such as numbered migrations. |
 | `integration` | See below. |
 
+## Models per agent role
+
+Each agent role can use its own model. The keys are in `autopilot.json`. You can also set them in the
+Models section of the project Settings page.
+
+| Key | Role |
+| --- | --- |
+| `roles.triage.model` | Triage, which qualifies a task. |
+| `roles.implementer.model` | The implementer, which writes the change. |
+| `roles.reviewer.model` | The reviewer, which checks the change. |
+| `pool.master.model` | The pool master. |
+
+`null` (the default, "Default" in the Settings page) means the default model of the `claude` CLI.
+Another value is either an id from the known model list or another id: at most 100 characters of
+letters, digits, `.`, `-` and `_`, with no spaces. The Settings page rejects any other value and
+names the key in the message. A change applies after pool restart. The task page shows, next to
+each stage, the model the run used (the `model` field of the run's `runs.jsonl`, or "default"
+when that field is missing).
+
 ## Pool-level override of the project defaults
 
 Five settings can also be stored per project in the workspace database (table `pool_overrides`,

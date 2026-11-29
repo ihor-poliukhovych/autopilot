@@ -20,6 +20,9 @@ public sealed class WebUiOptions
 
     public IAzureDevOpsProbe? AzureDevOps { get; init; }
 
+    /// <summary>The Claude Code sign-in of this computer. Null means the UI cannot read or renew it.</summary>
+    public IClaudeAccount? ClaudeAccount { get; init; }
+
     public IJobLauncher Launcher { get; init; } = new DetachedProcessLauncher();
 
     public IProcessKiller Killer { get; init; } = new ProcessTreeKiller();

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Autopilot.Core.Config;
+using Autopilot.Core.Evals;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
@@ -470,6 +471,78 @@ public sealed class PoolUnattendedTests : IDisposable
         var third = await RunAsync(Implement);
         Assert.Equal(2, third.Done.Count);
         Assert.Null(_state.CurrentPause());
+    }
+
+    // The text Claude Code printed on 29 Nov 2026, when the pool swept its queue instead of pausing (task 569).
+    private const string FiveHourLimit = "Claude Code reported an error (success, api_error): You've hit your 5-hour limit · resets 7pm (Europe/Warsaw)";
+
+    /// <summary>7pm in Warsaw on the test day: 18:00 UTC (winter time).</summary>
+    private static readonly DateTimeOffset WarsawSevenPm = new(2026, 11, 28, 18, 0, 0, TimeSpan.Zero);
+
+    private void AssertPausedForTheLimitWithTheQueueKept(params string[] queue)
+    {
+        var pause = _state.CurrentPause();
+        Assert.NotNull(pause);
+        Assert.Equal(UsageLimit.Reason, pause!.Reason);
+        Assert.True(pause.AccountProblem);
+        Assert.Equal(WarsawSevenPm, pause.RetryAt);
+        Assert.Empty(_state.Parked());
+        Assert.Equal(queue, _pool.List().Select(e => e.WorkItemId));
+    }
+
+    [Fact]
+    public async Task A_named_limit_from_the_implementer_pauses_until_its_reset_and_uses_no_retry()
+    {
+        Add("1", "2");
+        var calls = 0;
+
+        var result = await RunAsync(id => { calls++; return Task.FromResult(Result(id, ImplementOutcome.Failed, FiveHourLimit)); });
+
+        Assert.NotNull(result.StoppedBecause);
+        Assert.Equal(1, calls);
+        Assert.Empty(_master.Asked);
+        AssertPausedForTheLimitWithTheQueueKept("1", "2");
+    }
+
+    [Fact]
+    public async Task A_limit_in_triage_pauses_the_pool_instead_of_parking_the_task()
+    {
+        Add("1", "2");
+        _tasks.Untriaged.Add("1");
+        _tasks.Retriage = _ => new PoolTriage(PoolTriageState.Missing, "The triage agent failed: " + FiveHourLimit);
+        var implemented = 0;
+
+        var result = await RunAsync(id => { implemented++; return Task.FromResult(Result(id, ImplementOutcome.Published)); });
+
+        Assert.NotNull(result.StoppedBecause);
+        Assert.Equal(0, implemented);
+        AssertPausedForTheLimitWithTheQueueKept("1", "2");
+    }
+
+    [Fact]
+    public async Task A_limit_in_the_masters_answer_pauses_the_pool_instead_of_parking_the_task()
+    {
+        Add("1", "2");
+        _tasks.Questions["1"] = "Sort by name or by date?";
+        _master.Answer = _ => new MasterAnswer(false, null, string.Empty, "The master run failed or gave no structured answer.", PoolCategories.Other, false, FiveHourLimit);
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.NotNull(result.StoppedBecause);
+        Assert.Empty(_tasks.Answers);
+        AssertPausedForTheLimitWithTheQueueKept("1", "2");
+    }
+
+    [Fact]
+    public async Task A_limit_while_the_master_looks_at_a_failure_pauses_and_blames_no_task()
+    {
+        Add("1", "2");
+        _master.Classify = _ => new FailureVerdict(FailureKind.Infrastructure, string.Empty, FiveHourLimit, null);
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Failed, "The tests failed.")));
+
+        Assert.NotNull(result.StoppedBecause);
+        AssertPausedForTheLimitWithTheQueueKept("1", "2");
     }
 
     [Fact]
