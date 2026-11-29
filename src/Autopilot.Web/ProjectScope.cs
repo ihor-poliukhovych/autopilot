@@ -20,6 +20,7 @@ public sealed class ProjectScope
         DataFolder = Workspace.ProjectFolder(project.Key);
         Pool = new PoolService(Workspace, project.Key);
         Runs = new RunStore(Workspace, project.Key);
+        AgentRuns = new AgentRunStore(Workspace, project.Key);
         Jobs = new JobService(Workspace, project.Key, options.IsProcessAlive);
         Lock = new ProjectRunLock(Workspace, options.IsProcessAlive);
         Settings = new ProjectSettingsService(project.RepositoryFolder, DataFolder);
@@ -46,6 +47,9 @@ public sealed class ProjectScope
     public PoolService Pool { get; }
 
     public RunStore Runs { get; }
+
+    /// <summary>The stored steps of task runs: the log by stage, the cost and the live sub-steps of the Pipeline panel.</summary>
+    public AgentRunStore AgentRuns { get; }
 
     public JobService Jobs { get; }
 

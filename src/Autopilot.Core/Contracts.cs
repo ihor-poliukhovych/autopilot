@@ -99,7 +99,8 @@ public sealed record AgentRunResult(
     TokenUsage Usage,
     TimeSpan Duration,
     string? Model,
-    string? Error);
+    string? Error,
+    decimal? CostUsd = null);
 
 public interface IAgentRunner
 {

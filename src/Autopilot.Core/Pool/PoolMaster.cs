@@ -193,7 +193,8 @@ public sealed class ClaudePoolMaster(
     string rules,
     Git.GitClient? git = null,
     Func<string?>? integrationBranch = null,
-    string? worktreeRoot = null) : IPoolMaster
+    string? worktreeRoot = null,
+    Runs.AgentRunRecorder? recorder = null) : IPoolMaster
 {
     /// <summary>Name prefix of the master's worktree; '@' cannot appear in an id, and it differs from "@triage".</summary>
     public const string WorktreeNamePrefix = "@master-";
@@ -250,7 +251,7 @@ public sealed class ClaudePoolMaster(
             .AppendLine()
             .AppendLine("Project rules:").AppendLine(string.IsNullOrWhiteSpace(rules) ? "(none given)" : rules)
             .ToString();
-        var result = await RunAsync(AnswerPrompt, prompt, AnswerSchema, "answer-" + question.WorkItemId, ct).ConfigureAwait(false);
+        var result = await RunAsync(AnswerPrompt, prompt, AnswerSchema, "answer-" + question.WorkItemId, question.WorkItemId, ct).ConfigureAwait(false);
         if (result is not { } json)
         {
             return new MasterAnswer(false, null, string.Empty, "The master run failed or gave no structured answer.", PoolCategories.Other, false);
@@ -274,7 +275,7 @@ public sealed class ClaudePoolMaster(
             .AppendLine()
             .AppendLine("Log excerpt:").AppendLine(failure.LogExcerpt ?? "(none)")
             .ToString();
-        var result = await RunAsync(FailurePrompt, prompt, FailureSchema, "failure-" + failure.WorkItemId, ct).ConfigureAwait(false);
+        var result = await RunAsync(FailurePrompt, prompt, FailureSchema, "failure-" + failure.WorkItemId, failure.WorkItemId, ct).ConfigureAwait(false);
         if (result is not { } json)
         {
             return new FailureVerdict(FailureKind.Task, string.Empty, "The master run failed, so the failure is treated as the task's own.", null);
@@ -289,7 +290,7 @@ public sealed class ClaudePoolMaster(
         return new FailureVerdict(kind, Text(json, "notes"), Text(json, "reason"), json.TryGetProperty("bugTitle", out var title) && title.ValueKind == JsonValueKind.String ? title.GetString() : null);
     }
 
-    private async Task<JsonElement?> RunAsync(string system, string prompt, string schema, string name, CancellationToken ct)
+    private async Task<JsonElement?> RunAsync(string system, string prompt, string schema, string name, string taskId, CancellationToken ct)
     {
         var folder = Path.Combine(runFolder, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}-{name}");
         Directory.CreateDirectory(folder);
@@ -307,7 +308,20 @@ public sealed class ClaudePoolMaster(
 
         try
         {
-            var run = await runner.RunAsync(new AgentRunRequest(AgentRole.Triage, worktree ?? workingDirectory, system, prompt, role, [], schema, folder), ct).ConfigureAwait(false);
+            // A master run belongs to the task it was asked about.
+            var step = recorder?.Begin(taskId, Runs.AgentRunRoles.Master);
+            AgentRunResult run;
+            try
+            {
+                run = await runner.RunAsync(new AgentRunRequest(AgentRole.Triage, worktree ?? workingDirectory, system, prompt, role, [], schema, folder), ct).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                step?.End(false, ex.Message);
+                throw;
+            }
+
+            step?.End(run);
             return run.Succeeded ? run.StructuredOutput : null;
         }
         finally
