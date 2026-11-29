@@ -58,6 +58,9 @@ internal static class Endpoints
 
         // ----- feedback: builds the prefilled GitHub new-issue address; nothing is sent from here -----
         api.MapPost("/feedback", (FeedbackBody b) => Feedback.Build(b, WebUi.Version, Feedback.OperatingSystem, Feedback.LocalNames()));
+        // Error-report mode: the preview only redacts; the confirm redacts again and hands the text to IErrorReportSink.
+        api.MapPost("/feedback/error-report/preview", (ErrorReportPreviewBody b) => ErrorReport.Preview(b));
+        api.MapPost("/feedback/error-report/confirm", (ErrorReportConfirmBody b, IErrorReportSink sink, CancellationToken ct) => ErrorReport.ConfirmAsync(b, sink, ct));
 
         // ----- projects and the wizard -----
         api.MapGet("/projects", (WebUiOptions o) => new ProjectRegistry(o.Workspace).List().Select(Summary));
