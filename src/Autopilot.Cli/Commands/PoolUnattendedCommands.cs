@@ -116,6 +116,12 @@ internal static class PoolUnattendedCommands
             return current.Pool;
         }
 
+        var inAppContainer = (context.AppContainerDetector ?? Autopilot.Core.Process.AppContainer.Detect)();
+        if (inAppContainer)
+        {
+            await context.Out.WriteLineAsync("WARN  " + Autopilot.Core.Process.AppContainer.RunLogWarning).ConfigureAwait(false);
+        }
+
         var master = new ClaudePoolMaster(ProjectServices.CreateRunner(context, config), config.Pool.Master, repoRoot,
             Path.Combine(workspace.ProjectFolder(project.Key), "pool-master"), ReadRules(settings),
             git, () => branch, worktreeRoot);
@@ -136,6 +142,7 @@ internal static class PoolUnattendedCommands
                 History = new PoolRunHistoryStore(workspace),
                 IntegrationBranch = () => branch,
                 FinalPrUrl = () => integration.Info().FinalPrUrl,
+                AppContainerDetector = () => inAppContainer,
             });
 
         pipeline.StageReporter = runner.ReportStage;
