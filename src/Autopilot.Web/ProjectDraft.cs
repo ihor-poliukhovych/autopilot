@@ -48,6 +48,9 @@ public sealed record ProjectDraft
     public bool RequireTestChange { get; init; } = true;
     public string Trust { get; init; } = TrustLevels.Ask;
 
+    /// <summary>Which of the repository's own agent assets a run may see: none (the default), rules or rules+skills.</summary>
+    public string RepoAssets { get; init; } = Core.Config.RepoAssets.None;
+
     /// <summary>Always "human": the agent never merges.</summary>
     public string MergeBy => MergeConfig.Human;
 
@@ -88,6 +91,7 @@ public sealed record ProjectDraft
             MaxTestLinesChanged = config.Gate.MaxTestLinesChanged,
             RequireTestChange = config.Gate.RequireTestChange,
             Trust = config.Trust,
+            RepoAssets = config.RepoAssets,
         };
     }
 
@@ -145,6 +149,7 @@ public sealed record ProjectDraft
             Context = Clean(Context),
             Identity = new IdentityConfig { Name = Identity.Name.Trim(), Email = Identity.Email.Trim() },
             Trust = Trust,
+            RepoAssets = RepoAssets,
             Gate = current.Gate with
             {
                 MaxFilesChanged = ToLimit(MaxFilesChanged),

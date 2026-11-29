@@ -1,6 +1,7 @@
 import { post } from './api.js';
 import { h, clear, toast, busy, badge, field, ask } from './dom.js';
 import { connectAzureDevOps } from './connect.js';
+import { repoAssetsBlock } from './repoassets.js';
 import { STEPS, runChecks, analyzeFolder, renderChecks, evidenceBox, needsBox, identityFields } from './setupform.js';
 
 // The wizard has three views of one draft:
@@ -91,7 +92,7 @@ export async function render({ view, go, refreshState }) {
     }));
 
     const section = (title, purpose, group, body) => h('section', { class: 'card stack' },
-      h('h2', {}, title), h('div', { class: 'purpose' }, purpose), evidenceBox(analysis, group), body);
+      h('h2', {}, title), h('div', { class: 'purpose' }, purpose), group ? evidenceBox(analysis, group) : null, body);
     const steps = Object.fromEntries(STEPS.map(s => [s.id, s]));
     const build = id => steps[id].build(draft, { mode: 'review' });
 
@@ -102,6 +103,7 @@ export async function render({ view, go, refreshState }) {
       section('Project', 'The repository, the branch the agent starts from, and the name of the project.', 'folder', identityFields(draft)),
       section('Build and test', 'The commands that must pass on the base branch. The checks below run them on a clean copy of that branch, like the merge gate, so this can take a few minutes.', 'commands', build(2)),
       section('Paths', 'Where the agent may write, which changes always need a close look, and the rule documents the agent reads on every run.', 'paths', build(3)),
+      section('Repository assets', 'The repository\'s own agent files that were found, and which of them the agent may see. Everything is off by default.', null, repoAssetsBlock(draft, { folder: draft.repositoryFolder })),
       section('Task source', 'Where the work comes from. Secrets are never typed here: only the names of environment variables that hold them.', 'source', connectAzureDevOps(draft, { analysis, wizard: true })),
       h('section', { class: 'card stack' },
         h('h2', {}, 'Checks'),
@@ -184,6 +186,7 @@ export async function render({ view, go, refreshState }) {
       ['Build', draft.buildCommand], ['Test', draft.testCommand],
       ['Writable paths', draft.writablePaths.join(', ')],
       ['Task source', draft.taskSource === 'local' ? 'Local tasks' : `Azure DevOps (${draft.ado.organizationUrl}, ${draft.ado.project})`],
+      ['Repository assets', draft.repoAssets || 'none'],
       ['Agent identity', `${draft.identity.name} <${draft.identity.email}>`],
       ['Merging', 'Always by a person'],
     ];

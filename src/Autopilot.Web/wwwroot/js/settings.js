@@ -2,6 +2,7 @@ import { get, put } from './api.js';
 import { h, clear, toast, busy, badge, field } from './dom.js';
 import { connectAzureDevOps } from './connect.js';
 import { importPanel } from './importpanel.js';
+import { repoAssetsBlock } from './repoassets.js';
 import { STEPS, TRUST_LEVELS, trustField, runChecks, gateLimitProblems } from './setupform.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -16,6 +17,7 @@ export const SETTINGS_GROUPS = [
   { id: 'repository', title: 'Repository', steps: [1, 2] },
   { id: 'task-source', title: 'Task source', steps: [4] },
   { id: 'agent', title: 'Agent and paths', steps: [3, 5] },
+  { id: 'repo-assets', title: 'Repository assets', steps: [] },
   { id: 'context', title: 'Context documents', steps: [] },
 ];
 
@@ -40,6 +42,7 @@ function groupValue(id, draft) {
     case 'repository': return draft.baseBranch || '';
     case 'task-source': return sourceLabel(draft);
     case 'agent': return `trust ${trustLabel(draft.trust).toLowerCase()}`;
+    case 'repo-assets': return draft.repoAssets || 'none';
     default: return `${(draft.context || []).length} paths`;
   }
 }
@@ -71,6 +74,10 @@ export async function render({ view, key, refreshState }) {
       ? 'Local tasks: written and kept in this tool.'
       : `Azure DevOps: ${draft.ado.organizationUrl} / ${draft.ado.project}. Only names of environment variables are stored; the secrets are not.`),
     draft.taskSource === 'local' ? connectAzureDevOps(draft) : h('div', { class: 'stack' }, h('p', { class: 'muted small' }, 'Change it in the section "Task source" below.'), importPanel(key))));
+
+  bands['repo-assets'].body.append(h('section', { class: 'card stack' },
+    h('div', { class: 'purpose' }, 'The repository\'s own agent files that were found, and which of them the agent may see. Nothing changes until you press Save.'),
+    repoAssetsBlock(draft, { projectKey: key })));
 
   for (const def of STEPS) {
     const group = SETTINGS_GROUPS.find(g => g.steps.includes(def.id));
