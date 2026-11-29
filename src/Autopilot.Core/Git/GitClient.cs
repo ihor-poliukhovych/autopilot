@@ -279,17 +279,25 @@ public sealed class GitClient
     /// Merges <paramref name="branch"/> into the branch checked out in <paramref name="worktreePath"/> with a merge commit.
     /// Returns the new head, or null (after aborting) when the merge conflicts.
     /// </summary>
-    public async Task<string?> MergeNoFastForwardAsync(string worktreePath, string branch, string message, CancellationToken ct = default)
+    public async Task<string?> MergeNoFastForwardAsync(string worktreePath, string branch, string message, CancellationToken ct = default) =>
+        (await MergeNoFastForwardWithConflictsAsync(worktreePath, branch, message, ct).ConfigureAwait(false)).Head;
+
+    /// <summary>Like <see cref="MergeNoFastForwardAsync"/>, and when the merge conflicts also names the files that conflict (read before the merge is aborted).</summary>
+    public async Task<(string? Head, IReadOnlyList<string> Conflicts)> MergeNoFastForwardWithConflictsAsync(string worktreePath, string branch, string message, CancellationToken ct = default)
     {
         var result = await RunGitAsync(worktreePath,
             ["-c", "user.name=" + Identity.Name, "-c", "user.email=" + Identity.Email, "-c", "commit.gpgsign=false", "merge", "--no-ff", "--no-edit", "-m", message, branch], ct).ConfigureAwait(false);
         if (!result.Succeeded)
         {
+            var unmerged = await RunGitAsync(worktreePath, ["diff", "--name-only", "--diff-filter=U"], ct).ConfigureAwait(false);
+            var files = unmerged.Succeeded
+                ? unmerged.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                : [];
             await RunGitAsync(worktreePath, ["merge", "--abort"], ct).ConfigureAwait(false);
-            return null;
+            return (null, files);
         }
 
-        return (await RunCheckedAsync(worktreePath, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
+        return ((await RunCheckedAsync(worktreePath, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim(), []);
     }
 
     /// <summary>Moves the checked-out branch of a worktree back to a commit, dropping what came after.</summary>

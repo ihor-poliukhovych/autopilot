@@ -44,7 +44,10 @@ public sealed class IntegrationService(
     }
 
     /// <summary>The stored branch of this project, or null before the first pool run.</summary>
-    public string? CurrentBranch()
+    public string? CurrentBranch() => StoredBranch(workspace, projectKey);
+
+    /// <summary>The stored integration branch of a project, or null before the first pool run. Needs no git or config.</summary>
+    public static string? StoredBranch(Workspace.Workspace workspace, string projectKey)
     {
         using var connection = workspace.Open();
         return Db.Query(connection, r => r.GetString(0), "SELECT branch FROM pool_integration WHERE project_key = $k", ("$k", projectKey)).FirstOrDefault();
@@ -125,10 +128,11 @@ public sealed class IntegrationService(
         try
         {
             var before = (await GitClient.RunAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).StandardOutput.Trim();
-            var head = await git.MergeNoFastForwardAsync(worktree, taskBranch, $"chore: merge task {workItemId}", ct).ConfigureAwait(false);
+            var (head, conflicts) = await git.MergeNoFastForwardWithConflictsAsync(worktree, taskBranch, $"chore: merge task {workItemId}", ct).ConfigureAwait(false);
             if (head is null)
             {
-                return new IntegrationResult(false, $"Task {workItemId} conflicts with what is already in {branch}. A person has to resolve it.");
+                var named = conflicts.Count > 0 ? $" Conflicting files: {string.Join(", ", conflicts)}." : string.Empty;
+                return new IntegrationResult(false, $"Task {workItemId} conflicts with what is already in {branch}.{named} A person has to resolve it.") { ConflictFiles = conflicts };
             }
 
             var (ok, message) = await _verify(worktree, ct).ConfigureAwait(false);

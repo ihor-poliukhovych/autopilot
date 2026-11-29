@@ -719,7 +719,7 @@ public sealed class PoolUnattendedTests : IDisposable
     public async Task The_status_names_the_task_that_holds_a_waiting_task_back()
     {
         Add("1", "2");
-        _config = new PoolConfig { Concurrency = 2 };
+        _config = new PoolConfig { Concurrency = 2, Overlap = PoolOverlapModes.Strict };
         _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, ["src/x/**"], []);
         _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/x/y.cs"], []);
         var release = new TaskCompletionSource();

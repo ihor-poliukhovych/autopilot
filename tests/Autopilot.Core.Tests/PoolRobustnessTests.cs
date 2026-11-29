@@ -438,7 +438,7 @@ public sealed class PoolRobustnessTests : IDisposable
     public async Task A_waiting_task_says_in_plain_words_which_paths_collide()
     {
         Add("1", "2");
-        _config = _config with { Concurrency = 2 };
+        _config = _config with { Concurrency = 2, Overlap = PoolOverlapModes.Strict };
         _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, ["src/Pool/**"], [], PathSource: PathSource.Triage);
         _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/Pool/**"], [], PathSource: PathSource.Triage);
         var release = new TaskCompletionSource();
@@ -454,7 +454,7 @@ public sealed class PoolRobustnessTests : IDisposable
     public async Task A_task_without_known_paths_holds_others_back_until_its_triage_gives_them()
     {
         Add("1", "2");
-        _config = _config with { Concurrency = 2 };
+        _config = _config with { Concurrency = 2, Overlap = PoolOverlapModes.Strict };
         _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, ["src/**"], [], PathSource: PathSource.Project);
         _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/b/**"], [], PathSource: PathSource.Triage);
         var started = new List<string>();

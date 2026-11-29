@@ -219,6 +219,7 @@ function pipelineCard(key, item, c, isSelected, onSelect, job) {
       c.outsideAutopilot ? h('span', { class: 'badge-dashed' }, 'outside autopilot') : null,
       h('span', { class: 'pcard-age muted small' }, when ? ago(when) : '')),
     h('div', { class: 'pcard-title', title: item.title }, item.title),
+    hasDiff(item, c) ? h('a', { class: 'pcard-diff small', 'data-action': 'card-diff', href: taskHash(key, item.id, 'diff'), onclick: ev => ev.stopPropagation() }, 'System diff') : null,
     job ? h('div', { class: 'pcard-running small', 'data-row': 'running-step' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), ' ', runningLine(job)) : null,
     h('div', { class: 'pcard-strip' },
       h('ol', { class: 'dots', 'aria-label': 'Pipeline steps' }, c.dots.map(d =>
@@ -300,21 +301,98 @@ export function runSection(key, item, reload) {
         h('button', { type: 'button', 'data-action': 'decide-rejected', onclick: () => decide(key, r, 'rejected', reload) }, 'I rejected it'))));
 }
 
+// ---- system diff tab ----
+/** True when a generated diff page exists for the task's last run (the server says so on the card). */
+export const hasDiff = (item, c) => !!(c && c.hasSystemDiff && item && item.lastRun);
+
+/** The tab a Pipeline address asks for (#/p/<key>/pipeline/<id>/diff): 'diff', or null when it asks for nothing. */
+export const tabFromRest = rest => (Array.isArray(rest) && rest[1] === 'diff' ? 'diff' : null);
+
+/** The task waits for a person at the Merge step. */
+export const waitsAtMerge = c => !!(c && (c.dots || []).some(d => d.step === 'Merge' && d.state === 'current'));
+
+/** The tab that shows: no page means Progress; an explicit choice wins; otherwise System diff while waiting at Merge. */
+export function resolveTab(item, c, requested) {
+  if (!hasDiff(item, c)) return 'progress';
+  if (requested === 'diff' || requested === 'progress') return requested;
+  return waitsAtMerge(c) ? 'diff' : 'progress';
+}
+
+/** The address of a task in the panel, with the tab kept in it: #/p/<key>/pipeline/<id>[/diff]. */
+export const taskHash = (key, id, tab) => link(key, `pipeline/${encodeURIComponent(id)}${tab === 'diff' ? '/diff' : ''}`);
+
+/** The diff page of a run, served by the system-diff endpoint. */
+export const diffUrl = (key, runId) => `/api${base(key)}/runs/${encodeURIComponent(runId)}/system-diff`;
+
+/** Changes the address bar to the given hash without a route change (so nothing is redrawn). */
+export function replaceHash(hash) {
+  try { if (globalThis.history && globalThis.location && globalThis.location.hash !== hash) globalThis.history.replaceState(null, '', hash); } catch { /* the address just is not updated */ }
+}
+
+export const THEME_MESSAGE = 'autopilot-diff-theme';
+export const HEIGHT_MESSAGE = 'autopilot-diff-height';
+export const themeMessage = theme => ({ type: THEME_MESSAGE, theme: theme === 'dark' || theme === 'light' ? theme : null });
+
+/** The pixel height a page reported, or null when the message is something else. */
+export function heightOf(data) {
+  if (!data || data.type !== HEIGHT_MESSAGE || !Number.isFinite(data.height) || data.height < 0) return null;
+  return Math.min(Math.ceil(data.height), 200000);
+}
+
+const currentTheme = () => (globalThis.document && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.theme) || null;
+const frames = new Set();
+let wired = false;
+
+function postTheme(frame) {
+  const w = frame.contentWindow;
+  if (w) w.postMessage(themeMessage(currentTheme()), '*'); // the sandboxed page has an opaque origin, so '*' is the only target
+}
+
+function wireFrames() {
+  if (wired || typeof globalThis.addEventListener !== 'function') return;
+  wired = true;
+  globalThis.addEventListener('message', ev => {
+    const px = heightOf(ev.data);
+    if (px === null) return;
+    for (const f of frames) { if (f.contentWindow && f.contentWindow === ev.source) f.style.height = `${px}px`; }
+  });
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(() => { for (const f of [...frames]) { if (f.isConnected === false) frames.delete(f); else postTheme(f); } })
+      .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  }
+}
+
+/** The sandboxed frame: scripts only, no same-origin access. Theme goes in on load and on every switch; height comes back. */
+export function diffFrame(src) {
+  const frame = h('iframe', { class: 'diff-frame', 'data-part': 'diff-frame', src, sandbox: 'allow-scripts', title: 'System diff', onload: () => postTheme(frame) });
+  frames.add(frame);
+  wireFrames();
+  return frame;
+}
+
+export function diffTab(key, run) {
+  const src = diffUrl(key, run.id);
+  return h('div', { class: 'pdetail-diff', 'data-part': 'diff' },
+    h('p', { class: 'small' }, h('a', { href: src, target: '_blank', rel: 'noopener', 'data-action': 'diff-new-tab' }, 'Open in a new tab')),
+    diffFrame(src));
+}
+
 /** The meta line, Result and Note come from the server (PipelineSteps.DetailOf), which leaves out fields with no data. */
 export function detailPanel(key, item, c, tabState, repaint, jobs, reload) {
   const d = c.detail || { meta: [], result: '–', note: '–' };
   const meta = d.meta.map(p => p.href ? h('a', { href: p.href, target: '_blank', rel: 'noopener' }, p.text) : p.text);
   const joined = meta.flatMap((m, i) => i ? [' · ', m] : [m]);
   const { result, note } = d;
-  const tab = (id, label) => h('button', { type: 'button', role: 'tab', class: tabState.tab === id ? 'active' : '', 'aria-selected': String(tabState.tab === id), 'data-tab': id,
-    onclick: () => { tabState.tab = id; repaint(); } }, label);
+  const active = resolveTab(item, c, tabState.tab);
+  const tab = (id, label) => h('button', { type: 'button', role: 'tab', class: active === id ? 'active' : '', 'aria-selected': String(active === id), 'data-tab': id,
+    onclick: () => { tabState.tab = id; replaceHash(taskHash(key, item.id, id)); repaint(); } }, label);
   const stages = c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, state: d.state, subSteps: [] }));
   return h('section', { class: 'card pdetail', 'aria-label': `Task ${item.id}` },
     h('div', { class: 'pdetail-head' }, h('span', { class: 'pdetail-id' }, `#${item.id}`), h('h2', { class: 'pdetail-title', title: item.title }, item.title)),
     joined.length ? h('div', { class: 'pdetail-meta mono small muted' }, joined) : null,
-    h('div', { class: 'tabs', role: 'tablist' }, tab('progress', 'Progress'), tab('diff', 'System diff')),
-    tabState.tab === 'diff'
-      ? h('p', { class: 'muted', 'data-part': 'diff-placeholder' }, 'System diff comes later.')
+    hasDiff(item, c) ? h('div', { class: 'tabs', role: 'tablist' }, tab('progress', 'Progress'), tab('diff', 'System diff')) : null,
+    active === 'diff'
+      ? diffTab(key, item.lastRun)
       : h('div', {}, jobsSection(key, jobsForTask(jobs, item.id), reload), runSection(key, item, reload), stepper(stages),
         h('dl', { class: 'pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
         logBlock(d.log)));
@@ -328,7 +406,9 @@ export async function render({ view, key, rest, go }) {
   // #/p/<key>/pipeline/running turns the filter on; with no hint the saved choice (default off) applies.
   const filters = { state: '', assignee: '', release: '', label: '', running: initialRunning(rest, key), active: new Set() };
   let selected = taskFromRest(rest);
-  const tabState = { tab: 'progress' };
+  const tabState = { tab: tabFromRest(rest) }; // null means "the default for the task"
+  let ui = null; // the page elements that survive a refresh, so an open diff frame is never recreated
+  let shown = null; // what the detail panel shows now: task id and tab
   let jobs = [];
   const sort = { mode: readSort(key) };
   let order = null; // row order; null means "sort on the next load" (page load or the Sort button)
@@ -345,30 +425,41 @@ export async function render({ view, key, rest, go }) {
     const sortedIds = sortItems(tasks.items, sort.mode, activeJobs, tasks.cards).map(i => i.id);
     order = stableOrder(order, sortedIds);
     const resort = () => { order = null; load().catch(e => toast(e.message, true)); };
-    clear(holder);
-    holder.append(h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Pipeline'),
+    const head = h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Pipeline'),
       h('p', {}, 'Every open task, from backlog to a draft a person merges.')),
     h('div', { class: 'row' },
       h('a', { href: link(key, 'inbox') }, 'Inbox'),
       h('a', { href: link(key, 'runs') }, 'Runs'),
       h('button', { type: 'button', onclick: () => load().catch(e => toast(e.message, true)) }, 'Refresh'),
-      null)));
+      null));
 
     if (!tasks.items.length) {
-      holder.append(h('div', { class: 'card' }, emptyState(
+      ui = null; shown = null;
+      clear(holder);
+      holder.append(head, h('div', { class: 'card' }, emptyState(
         tasks.localTasks ? 'Add a task and it appears here. Triage it, put it in the pool, and the agent turns it into a draft pull request.' : 'No open work items were found in the tracker.',
         tasks.localTasks ? { label: 'Add your first task', href: link(key, 'tasks') } : { label: 'Check the task source', href: link(key, 'settings') },
         'Nothing in the pipeline yet')));
       return;
     }
 
-    const list = h('div', { class: 'plist', 'data-part': 'pipeline-list' });
-    const detail = h('div', { class: 'stack', 'data-part': 'pipeline-detail' });
-    const paintDetail = () => {
+    const first = !ui;
+    if (first) {
+      ui = { list: h('div', { class: 'plist', 'data-part': 'pipeline-list' }), detail: h('div', { class: 'stack', 'data-part': 'pipeline-detail' }),
+        sortBar: sortControl(key, sort, resort), filterBar: null };
+    }
+    const { list, detail } = ui;
+    // force: a person's action. A refresh (not forced) leaves an open diff frame alone, so it keeps its scroll.
+    const paintDetail = (force = false) => {
+      const sel = selected && tasks.items.find(i => String(i.id) === String(selected));
+      const c = sel ? cardOf(tasks, sel) : null;
+      const tab = sel ? resolveTab(sel, c, tabState.tab) : null;
+      if (sel) replaceHash(taskHash(key, sel.id, tab));
+      if (!force && tab === 'diff' && shown && shown.id === String(sel.id) && shown.tab === 'diff' && shown.run === sel.lastRun.id) return;
+      shown = sel ? { id: String(sel.id), tab, run: tab === 'diff' ? sel.lastRun.id : null } : null;
       clear(detail);
       requestAnimationFrame(() => keepStickyFit(detail));
-      const sel = selected && tasks.items.find(i => String(i.id) === String(selected));
-      if (sel) detail.append(detailPanel(key, sel, cardOf(tasks, sel), tabState, paintDetail, jobs, load));
+      if (sel) detail.append(detailPanel(key, sel, c, tabState, () => paintDetail(true), jobs, load));
       else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
     };
     const paintList = () => {
@@ -377,15 +468,22 @@ export async function render({ view, key, rest, go }) {
       const shown = order.map(id => byId.get(id)).filter(i => i && matches(i, cardOf(tasks, i), filters));
       if (!shown.length) list.append(emptyState('No work item matches these filters.', null, 'Nothing to show'));
       for (const item of shown) {
-        list.append(pipelineCard(key, item, cardOf(tasks, item), selected === item.id, () => { selected = item.id; paintList(); paintDetail(); }, activeJobs.get(String(item.id))));
+        list.append(pipelineCard(key, item, cardOf(tasks, item), selected === item.id, () => { selected = item.id; tabState.tab = null; paintList(); paintDetail(true); }, activeJobs.get(String(item.id))));
       }
     };
     const filterBar = filtersBar(key, tasks, filters, paintList);
     paintList();
     paintDetail();
-    holder.append(h('div', { class: 'pipeline-page' }, filterBar, sortControl(key, sort, resort),
-      h('div', { class: 'app-layout', 'data-page': 'pipeline' },
-        h('div', { class: 'app-left' }, list), h('div', { class: 'app-right open' }, detail))));
+    if (first) {
+      ui.head = head; ui.filterBar = filterBar;
+      clear(holder);
+      holder.append(head, h('div', { class: 'pipeline-page' }, filterBar, ui.sortBar,
+        h('div', { class: 'app-layout', 'data-page': 'pipeline' },
+          h('div', { class: 'app-left' }, list), h('div', { class: 'app-right open' }, detail))));
+    } else {
+      ui.head.replaceWith(head); ui.head = head;
+      ui.filterBar.replaceWith(filterBar); ui.filterBar = filterBar;
+    }
     keepStickyFit(detail);
     return runs;
   }
