@@ -11,6 +11,18 @@ namespace Autopilot.Web;
 /// <summary>What Analyze returns: the draft with every detected value filled in, and the evidence behind each value.</summary>
 public sealed record AnalyzeResult(ProjectDraft Draft, ProjectAnalysis Analysis);
 
+/// <summary>What Core detected about a folder. Findings carry their examples as evidence; they are null when there is no history.</summary>
+public sealed record ProposalResult(
+    string Folder,
+    bool HasHistory,
+    string? Note,
+    ConventionFinding? BranchPattern,
+    ConventionFinding? CommitPattern,
+    ConventionFinding? PullRequestTitlePattern,
+    ConventionFinding? TaskIdPattern,
+    Detected? Build,
+    Detected? Test);
+
 /// <summary>The result of the checks of one wizard step.</summary>
 public sealed record StepCheckResult(int Step, bool Passed, IReadOnlyList<CheckLine> Checks);
 
@@ -56,6 +68,25 @@ public sealed partial class SetupService(WebUiOptions options)
         var config = AnalysisApplier.ToConfig(analysis);
         var draft = ProjectDraft.FromConfig(config, analysis.Key.Value, analysis.DisplayName.Value, analysis.Folder, analysis.TaskSource.Value);
         return new AnalyzeResult(draft, analysis);
+    }
+
+    /// <summary>The detected conventions of a folder, as Core reports them. Only maps; no detection happens here.</summary>
+    public async Task<ProposalResult> ProposalAsync(string folder, CancellationToken ct)
+    {
+        var detection = await ProjectProposal.DetectAsync(FullFolder(folder), ct).ConfigureAwait(false);
+        var c = detection.Conventions;
+        var hasHistory = c is { HasHistory: true };
+        var note = hasHistory ? null : c?.Note ?? "There is no git history to read conventions from.";
+        return new ProposalResult(
+            detection.Analysis.Folder,
+            hasHistory,
+            note,
+            hasHistory ? c!.BranchPattern : null,
+            hasHistory ? c!.CommitPattern : null,
+            hasHistory ? c!.PullRequestTitlePattern : null,
+            hasHistory ? c!.TaskIdPattern : null,
+            detection.Analysis.Build,
+            detection.Analysis.Test);
     }
 
     /// <summary>The draft of a registered project, read from its settings file.</summary>
