@@ -589,6 +589,25 @@ has passed, a ring around the current one, small pills for the steps, and labell
 prices" and "Log". It uses this app's colour tokens, so light and dark both work.
 
 Consequences: a change to the panel shows on both pages. The Tasks page loads no extra list for the panel: the
+card comes from its list, and the steps from one small read. A task opened by address beyond the loaded page of
+the list reads its own card (`GET /tasks/{id}/card`).
+
+## D-037 Failed attempts are counted in the workspace, and the master reads the gate's findings (accepted, 2026-11-29)
+
+Context: task 524 ran eight attempts although `pool.onFailure.retries` is 1. The pool kept the count in the
+memory of one run, so every restart, and every time the task was picked again, gave it fresh retries. The
+pool master also got only "The merge gate rejected the change (1 finding(s))", so its notes for the next
+attempt were general ("fix the flakiness properly") instead of what the reviewer had asked for.
+
+Decision: the failures that use up a retry are stored per task in the workspace (table `pool_task_failures`,
+created by the pool state store like D-030). A run starts from that count, a second merge conflict counts
+the same way, a merge clears it, and a person who puts a parked task back gives it its retries again. A
+rejection message lists each gate finding with its rule, and, when the reviewer asked for changes, the
+reviewer's findings, so the master and the parked reason name what was wrong.
+
+Consequences: a task that keeps failing is parked after its retries, whatever happens to the pool process.
+Counts made by older binaries were not stored, so tasks start from zero once.
+
 card comes from its list, and the steps from one small read.
 
 ## D-038 Autopilot mode is one switch for the whole workspace, in the site header (accepted, 2026-11-29)

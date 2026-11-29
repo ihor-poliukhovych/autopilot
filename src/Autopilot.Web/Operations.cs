@@ -9,6 +9,9 @@ using Autopilot.Core.Workspace;
 
 namespace Autopilot.Web;
 
+/// <summary>One task of the list and its Pipeline card.</summary>
+public sealed record TaskCardView(WorkItemListEntry Item, PipelineCard Card);
+
 public sealed record TaskListView(
     IReadOnlyList<WorkItemListEntry> Items,
     bool LocalTasks,
@@ -135,6 +138,19 @@ public sealed class TaskOperations(WebUiOptions options)
         var eventCounts = scope.Runs.List().GroupBy(r => r.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         return new TaskListView(items, scope.LocalTasks is not null, scope.LegacyTaskFiles, active, Status(scope), matching.Count, page, pageSize, counts, triageJobs,
             items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id)), StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// One task with its Pipeline card, for the shared detail panel when the task is not in the page of the list the
+    /// page loaded (D-036). The same data the list gives for it.
+    /// </summary>
+    public async Task<TaskCardView> CardAsync(ProjectScope scope, string id, CancellationToken ct)
+    {
+        var all = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        var item = all.FirstOrDefault(i => string.Equals(i.Id, id, StringComparison.Ordinal)) ?? throw new NotFoundException($"There is no task {id}.");
+        var active = scope.Jobs.List().Any(j => j.IsActive && j.Kind == JobKinds.Implement && string.Equals(j.WorkItemId, id, StringComparison.Ordinal));
+        var events = scope.Runs.List().Count(r => string.Equals(r.WorkItemId, id, StringComparison.Ordinal));
+        return new TaskCardView(item, PipelineSteps.CardOf(item, active, events, item.LastRun is not null && HasSystemDiff(scope, id)));
     }
 
     /// <summary>True when a system diff page is stored for the work item's runs (the same file the endpoint serves).</summary>

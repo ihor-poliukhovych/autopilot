@@ -85,6 +85,30 @@ public sealed class SharedTaskPanelTests
     }
 
     [Fact]
+    public async Task The_card_read_gives_one_task_and_its_card_for_a_task_outside_the_loaded_page()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        await ui.PostAsync("/api/projects/demo/tasks", new { title = "Panel task", body = "Do it." });
+
+        var (_, body) = await ui.GetAsync("/api/projects/demo/tasks/1/card");
+
+        Assert.Equal("Panel task", body.GetProperty("item").GetProperty("title").GetString());
+        Assert.True(body.GetProperty("card").GetProperty("outsideAutopilot").GetBoolean());
+        Assert.Equal(7, body.GetProperty("card").GetProperty("dots").GetArrayLength());
+    }
+
+    [Fact]
+    public void A_task_opened_by_address_beyond_the_loaded_list_still_gets_its_title_and_Pipeline_tab()
+    {
+        if (TasksHarness.Run("panel-missing") is not { } r) return;
+        Assert.Equal(["task", "progress"], r.GetProperty("tabs").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal("Task nine", r.GetProperty("title").GetString());
+        Assert.Contains("GET /tasks/9/card", r.GetProperty("calls").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(1, r.GetProperty("lists").GetInt32());
+    }
+
+    [Fact]
     public void The_Tasks_page_draws_its_detail_in_the_shared_panel_on_the_Task_tab()
     {
         if (TasksHarness.Run("panel") is not { } r) return;

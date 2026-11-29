@@ -488,8 +488,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             await File.WriteAllTextAsync(Path.Combine(runFolder, "change.patch"), diff, ct).ConfigureAwait(false);
             await report.WriteAsync(runFolder, ct).ConfigureAwait(false);
             await WriteRejectedAsync(runFolder, item, branch, "The merge gate rejected the change.", decision.Findings, decision, report, review?.Findings).ConfigureAwait(false);
-            return new ImplementResult(id, ImplementOutcome.Rejected,
-                $"The merge gate rejected the change ({decision.Findings.Count} finding(s)).", branch, runFolder, decision);
+            return new ImplementResult(id, ImplementOutcome.Rejected, RejectedMessage(decision, review?.Findings), branch, runFolder, decision);
         }
 
         Write($"{id}: gate passed, publishing");
@@ -559,6 +558,31 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         await _git.AbortMergeAsync(worktree, ct).ConfigureAwait(false);
         Write($"{id}: the conflicts were not resolved, the merge was undone");
         return baseCommit;
+    }
+
+    /// <summary>
+    /// The gate's findings and, when the reviewer asked for changes, what it asked for: the pool master reads this
+    /// message to classify the failure and write the notes for the next attempt (D-037).
+    /// </summary>
+    public static string RejectedMessage(GateDecision decision, IReadOnlyList<string>? reviewFindings)
+    {
+        ArgumentNullException.ThrowIfNull(decision);
+        var text = new StringBuilder($"The merge gate rejected the change ({decision.Findings.Count} finding(s)):");
+        foreach (var finding in decision.Findings)
+        {
+            text.Append($"\n- [{finding.RuleId}] {finding.Message}");
+        }
+
+        if (reviewFindings is { Count: > 0 } && decision.Findings.Any(f => f.RuleId == "evidence.review"))
+        {
+            text.Append("\nThe reviewer asked for:");
+            foreach (var finding in reviewFindings)
+            {
+                text.Append($"\n- {finding}");
+            }
+        }
+
+        return text.ToString();
     }
 
     private static bool HasConflictMarkers(string worktree, IReadOnlyList<string> files) =>
