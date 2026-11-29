@@ -309,8 +309,10 @@ public sealed class TaskOperations(WebUiOptions options)
             .Select(i => new InboxItem(InboxKinds.Question, i.Id, i.Title, i.Triage!.TriagedAt, reasons.GetValueOrDefault(i.Id), Needs(scope, i)))
             .ToList();
         var questionIds = questions.Select(q => q.Id).ToHashSet(StringComparer.Ordinal);
+        // A parked task whose question was answered after it was parked waits for triage, not for a person.
+        var answeredIds = items.Where(Answered).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
         var parked = parkedEntries
-            .Where(p => !questionIds.Contains(p.WorkItemId))
+            .Where(p => !questionIds.Contains(p.WorkItemId) && !answeredIds.Contains(p.WorkItemId))
             .Select(p => new InboxItem(InboxKinds.Parked, p.WorkItemId, titles.GetValueOrDefault(p.WorkItemId, p.WorkItemId), p.ParkedAt, p.Reason, null));
         return [.. questions.Concat(parked).OrderBy(i => i.CreatedAt)];
     }
