@@ -503,8 +503,24 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .te-title::placeholder { color: var(--muted); font-weight: 400; }
 .te-error { flex-basis: 100%; font-size: var(--fs-sm); color: var(--red); }
 .te-head-row { flex-wrap: wrap; }
+/* save states: busy (spinner, progress line, fields read only at 60%) and the failure banner */
+.te-unsaved.is-failed { color: var(--red); font-weight: 600; }
+.te-save { display: inline-flex; align-items: center; gap: var(--sp-6); }
+.te-spinner { width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
+.te-progress { height: 3px; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--blue), transparent) 0 0 / 200% 100% var(--line-soft); animation: shimmer 1.2s linear infinite; }
+.te-page.is-saving .te-title, .te-page.is-saving .te-columns { opacity: .6; }
+.te-page.is-saving .te-columns { pointer-events: none; }
+.te-banner { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); padding: var(--sp-8) var(--sp-12); font-size: var(--fs-body); color: var(--text);
+  background: color-mix(in srgb, var(--red) 10%, var(--surface)); border: 1px solid var(--red); border-left-width: 4px; border-radius: var(--radius-panel); }
+.te-banner-title { color: var(--red); }
+.te-banner-text { flex: 1 1 240px; min-width: 0; }
+.te-banner-actions { display: flex; flex-wrap: wrap; gap: var(--sp-6); }
+.te-banner-btn { height: var(--h-control); }
+.te-banner-note { flex-basis: 100%; font-size: var(--fs-sm); color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .te-spinner, .te-progress { animation: none; } }
 @media (max-width: 600px) {
   .te-actions button { min-height: var(--h-touch); min-width: var(--h-touch); }
+  .te-banner-btn { min-height: var(--h-touch); }
 }
 .te-columns { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: var(--s3); align-items: start; }
 .te-text, .te-side, .te-strip { min-width: 0; }
