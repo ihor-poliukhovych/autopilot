@@ -148,14 +148,14 @@ public sealed class PipelineLiveStepsTests
         Assert.Contains(chips, c => c.StartsWith("Not run by the pool", StringComparison.Ordinal) && c.EndsWith("sub off", StringComparison.Ordinal));
     }
 
-    internal static JsonElement? RunNode(string body)
+    internal static JsonElement? RunNode(string body, string? api = null)
     {
         var work = Path.Combine(Path.GetTempPath(), "autopilot-live-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(work);
         try
         {
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
-            File.WriteAllText(Path.Combine(work, "api.js"),
+            File.WriteAllText(Path.Combine(work, "api.js"), api ??
                 "export const calls = []; export const get = async () => ({}); export const post = async (url, body) => { calls.push({ url, body }); return {}; }; export const put = async () => ({});");
             foreach (var name in Directory.GetFiles(Path.GetDirectoryName(WwwrootFiles.FullPath("js/pipeline.js"))!, "*.js"))
             {

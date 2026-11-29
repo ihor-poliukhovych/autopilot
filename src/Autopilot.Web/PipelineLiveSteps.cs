@@ -97,6 +97,9 @@ public static class PipelineLiveSteps
     /// <summary>True when a chip is current: the panel then refreshes by itself.</summary>
     public static bool IsLive(IReadOnlyList<PipelineStage> stages) => stages.Any(s => s.SubSteps.Any(c => c.State == DotState.Current));
 
+    /// <summary>The stepper stage of a stored role (triage: Qualify, implementer and reviewer: Implement); null for one without a stage.</summary>
+    public static string? StageOfRole(string role) => StageOf(role);
+
     private static string? StageOf(string role) => role switch
     {
         AgentRunRoles.Triage => "Qualify",

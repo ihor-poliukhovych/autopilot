@@ -95,7 +95,7 @@ public sealed class TaskEditPanelTests
         Assert.Matches(@"\.te-head\s*\{[^}]*height: 32px", css);
         Assert.Matches(@"@media \(max-width: 900px\)\s*\{\s*\.te-panel\s*\{\s*width: 100%", css);
         Assert.Matches(@"\.te-label\s*\{[^}]*text-transform: uppercase", css);
-        Assert.Matches(@"\.te-dot\s*\{[^}]*background: var\(--warn\)", css);
+        Assert.Matches(@"\.te-dot\s*\{[^}]*background: var\(--amber-text\)", css);
         Assert.DoesNotMatch(new Regex(@"\.te-[\w-]+[^{]*\{[^}]*#[0-9a-fA-F]{3,6}"), css);
     }
 }
