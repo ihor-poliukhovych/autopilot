@@ -5,7 +5,8 @@ namespace Autopilot.Web.Tests;
 
 /// <summary>
 /// Runs the real status mapping of the Pool page (js/poolstatus.js, a module without DOM code) in Node, with
-/// the status JSON the API sends. The tests do nothing on a machine without Node.
+/// the status JSON the API sends. Node is required: without it the tests fail with a clear message instead of
+/// passing without checking anything.
 /// </summary>
 public sealed class PoolStatusMappingTests
 {
@@ -19,7 +20,7 @@ public sealed class PoolStatusMappingTests
         info.ArgumentList.Add(script);
         Process? started;
         try { started = Process.Start(info); }
-        catch (System.ComponentModel.Win32Exception) { return null; }
+        catch (System.ComponentModel.Win32Exception ex) { throw new InvalidOperationException("These tests need Node (the node program) on the PATH to run js/poolstatus.js: " + ex.Message, ex); }
 
         using (var process = started ?? throw new InvalidOperationException("node did not start"))
         {
@@ -180,6 +181,42 @@ public sealed class PoolStatusMappingTests
         Assert.Equal("Running", pill.Value.GetProperty("text").GetString());
         Assert.StartsWith("Running: 1 task; 1 merged", summary.Value.GetString());
         Assert.Equal("1 done", line.Value.GetString());
+    }
+
+    [Fact]
+    public void Tasks_merged_into_the_base_branch_without_an_integration_branch_are_done()
+    {
+        // No integration branch: no merges list, an earlier run merged 2 tasks, the latest run has no events.
+        var status = "{ status: 'Planned', progress: { done: 0, total: 0, parked: 0 }, queue: [], timeline: [], "
+            + "integration: { enabled: false, branch: null, merges: [] }, mergedTaskIds: ['10', '11'] }";
+        var line = Eval($"m.statLine({status}).tasks.slice(0, 2).join('')");
+        Assert.Equal("2 done (0 in this run)", line!.Value.GetString());
+    }
+
+    [Fact]
+    public void A_task_that_is_merged_and_still_in_the_queue_is_counted_once_in_the_strip()
+    {
+        var status = "{ status: 'Running', progress: { done: 0, total: 0, parked: 0 }, "
+            + "queue: [{ id: '1', readiness: 'ready' }, { id: '2', readiness: 'ready' }], integration: { merges: [{ workItemId: '1' }, { workItemId: '5' }] } }";
+        var seg = Eval($"m.progressSegments({status})");
+        Assert.Equal(2, seg!.Value.GetProperty("done").GetInt32());
+        Assert.Equal(1, seg.Value.GetProperty("queued").GetInt32());
+        Assert.Equal(3, seg.Value.GetProperty("total").GetInt32());
+    }
+
+    [Fact]
+    public void The_stepper_chips_and_estimate_use_the_same_effective_state_as_the_pill()
+    {
+        // A CLI run: status still Planned, but the project is busy. Everything must read it as Running.
+        var status = "{ status: 'Planned', busy: true, progress: { done: 0, total: 0, parked: 0 }, parked: [], slots: [], queue: [{ readiness: 'ready' }], agentRunsToday: 0 }";
+        var effective = Eval($"m.effectiveStatus({status})");
+        var steps = Eval($"m.stepper({status})");
+        var chips = Eval($"m.subChips({status}).chips.map(c => c.text)");
+        var right = Eval($"m.statLine({status}).right.join('')");
+        Assert.Equal("Running", effective!.Value.GetString());
+        Assert.Equal("done,current,todo,todo,todo", States(steps!.Value));
+        Assert.Equal(["working"], chips!.Value.EnumerateArray().Select(c => c.GetString()!));
+        Assert.StartsWith("agent runs used:", right!.Value.GetString());
     }
 
     [Fact]

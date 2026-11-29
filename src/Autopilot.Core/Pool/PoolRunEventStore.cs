@@ -33,4 +33,13 @@ public sealed class PoolRunEventStore(Workspace.Workspace workspace)
             "SELECT run_id, at, event, task_id, detail FROM pool_run_events WHERE run_id = $r ORDER BY id",
             ("$r", runId));
     }
+
+    /// <summary>The ids of the tasks merged (event TaskMerged) in any run, each once, oldest first.</summary>
+    public IReadOnlyList<string> MergedTaskIds()
+    {
+        using var connection = workspace.Open();
+        return Db.Query(connection, r => r.GetString(0),
+            "SELECT task_id FROM pool_run_events WHERE event = $e AND task_id IS NOT NULL GROUP BY task_id ORDER BY MIN(id)",
+            ("$e", nameof(PoolRunEvent.TaskMerged)));
+    }
 }

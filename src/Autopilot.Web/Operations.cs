@@ -443,6 +443,12 @@ public sealed record PoolStatusView(
 
     /// <summary>Agent runs the pool started in the last 24 hours, the number the daily limit counts.</summary>
     public int AgentRunsToday { get; init; }
+
+    /// <summary>
+    /// Tasks merged by any run when the project has no integration branch (they went into the base branch).
+    /// With an integration branch, <see cref="Integration"/> lists the merges since the last final PR instead.
+    /// </summary>
+    public IReadOnlyList<string> MergedTaskIds { get; init; } = [];
 }
 
 public sealed record PoolRunProgressView(int Done, int Total, int Parked);
@@ -618,6 +624,7 @@ public sealed class PoolOperations(WebUiOptions options)
             Timeline = [.. runEvents.Select(e => new PoolTimelineEntryView(e.At, e.Event.ToString(), e.Detail) { TaskId = e.TaskId })],
             Queue = queue,
             AgentRunsToday = state.AgentRunsInLastDay(DateTimeOffset.UtcNow),
+            MergedTaskIds = integration.Branch is null ? events.MergedTaskIds() : [],
         };
     }
 
