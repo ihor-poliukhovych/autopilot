@@ -841,3 +841,22 @@ the final PR", without the buttons. A single-task draft keeps both buttons; they
 that moves the draft past Merge and feeds "Person agrees with gate".
 
 Consequences: the Runs page's run view still has the buttons for every run.
+
+## D-052 The Inbox: two groups, one open question, the master's answers of today (accepted, 2026-11-29)
+
+The Inbox was a list of cards with a detail pane, unlike the reference design (#573, part 4 of D-050). It is the first
+page a person opens.
+
+Decision: the Inbox has two panels. "Waits for you" lists, oldest first, a pause the pool set itself (with "Sign in
+again" when the account is the problem, and "Resume now"), parked tasks with their reason and "Retry" (unpark), and
+the questions. Only one question is open: the oldest, or the one a person opened with "Answer". It is drawn on
+`--q-bg` with numbered options and the Recommended chip; a click on an option only selects it, "Save answer" saves it
+with "answer-and-continue" (the answer goes to the task as a comment, the task goes in the pool, triage runs again).
+"Answered by the master" lists what the pool master answered today, newest first, each with Undo; it reads the new
+`GET /inbox/answered`. The page reads itself every 10 s with the shared live indicator. What leaves the Inbox does not
+change: an answered question, a question of a task that waits for an open task, and a parked task whose question was
+answered (`InboxApiTests`).
+
+Consequences: the Inbox draws its own question card (`inbox.js`); the Pipeline panel keeps `needs.js`. Both store the
+same answer text ("Option A: ..."), though the Inbox shows the options as 1, 2, 3.
+

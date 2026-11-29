@@ -1,0 +1,49 @@
+---
+title: The Inbox page (Waits for you, Answered by the master)
+kind: feature
+tags: [ui, inbox, questions, parked, pause, live]
+status: current
+updated: 2026-11-29
+sources: [573, 437]
+roles: [implementer, reviewer]
+---
+# The Inbox page
+
+Part 4 of the new look (#573, D-052), built on the shared base (`look-base.md`). Code: `js/inbox.js`, the
+`Inbox (#573` block in `app.css`. Tests: `InboxPageTests` (the page, in node), `InboxApiTests` (what is in the list),
+`InboxAnsweredApiTests` (the answered group).
+
+## What it shows
+
+- A counts line ("Waits for you" in red, Parked, Open questions, Answered by the master today) and the live
+  indicator (`liveIndicator`, every 10 s; it skips reads while the tab is hidden).
+- "Waits for you", oldest first, from `GET /api/projects/{key}/inbox`:
+  - the pool's own pause (kind `paused`): reason, when it starts again, "Sign in again" when `pause.accountProblem`
+    (`signInButton` from `claudeaccount.js`), "Resume now", "Open pool";
+  - parked tasks: reason, "Open in Pipeline", "Retry" (= unpark);
+  - questions: the open one is expanded on `--q-bg` with an amber bar; the others are one line with "Answer".
+- "Answered by the master", newest first, from `GET /api/projects/{key}/inbox/answered`: the pool master's decisions
+  since local midnight that nobody undid (`InboxAnsweredAsync`). The first 20 show, the rest behind "Show all".
+  Undo calls `POST pool/decisions/{id}/revert` after a confirm.
+
+## The open question
+
+- Only one question is open: the oldest, unless a person opened another with "Answer". It stays open across refreshes.
+- A click on an option only selects it (`aria-pressed`); a second click clears it. "Add a note" shows the text field;
+  the typed text is kept per task in `localStorage` (`readDraft` / `writeDraft` from `needs.js`).
+- "Save answer" posts `tasks/{n}/answer-and-continue` with `answerText` (stored as "Option A: ..." although the page
+  numbers the options 1, 2, 3). When another triage is running the server says so; the page then waits with
+  `triageAndWait` and triages the task after it.
+- Rows are kept between refreshes and only redrawn when their data changed, so a refresh never takes the focus out of
+  the note. The age ("4h 12m") is updated in place.
+
+## Rules kept from before
+
+An answered question leaves the Inbox (in or outside the pool); a question of a task that waits for an open task is not
+shown; a parked task whose question was answered leaves; a closed task drops its parked entry; a pause a person set is
+not in the Inbox. These live on the server (`TaskOperations.InboxAsync`).
+
+## Phone width
+
+Below 1000px the two panels stack; below 640px a row wraps (chip and id, then the title, then age and actions) and the
+Save button takes the full width.
