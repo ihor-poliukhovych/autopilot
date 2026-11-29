@@ -43,7 +43,7 @@ internal static class Endpoints
         api.MapGet("/state", (WebUiOptions o) =>
         {
             var projects = new ProjectRegistry(o.Workspace).List();
-            return new { version = WebUi.Version, workspace = o.Workspace.Root, azureDevOps = o.AzureDevOps is not null, projects = projects.Select(Summary) };
+            return new { version = WebUi.Version, build = EmbeddedSite.BuildId, workspace = o.Workspace.Root, azureDevOps = o.AzureDevOps is not null, projects = projects.Select(Summary) };
         });
 
         // ----- Autopilot mode: one switch for the whole workspace (the site header) -----

@@ -696,3 +696,16 @@ and the Inbox item offer "Sign in with another account" (D-040).
 
 Consequences: the running pool keeps the old behaviour until it is restarted with this build. Tasks parked
 before this change stay parked; they are put back with `autopilot pool unpark`.
+
+## D-042 An open page reloads itself after a deploy (accepted, 2026-11-29)
+
+After a UI deploy, Ihor saw the old Pipeline panel until he reloaded without the cache. The page files already go out
+with `Cache-Control: no-cache` and an ETag, so a normal reload revalidates them. But this is a single-page app: moving
+between pages changes only the address after `#`, so an open tab never loads its modules again.
+
+Decision: `/api/state` names the build of the page files (`build`, a hash of the embedded `wwwroot`). The page
+remembers the build it started with and checks it every minute and when its tab becomes visible again. After a deploy
+it shows a banner with "Reload now" and reloads by itself at the next page change, so nothing typed is lost.
+
+Consequences: a deploy reaches an open page within a minute and one page change; the page files keep `no-cache` and
+the ETag (a test checks both).
