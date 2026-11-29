@@ -755,6 +755,21 @@ input.pool-switch:checked::after { left: 19px; background: var(--accent-text); }
   .te-label-input, .te-label-add, .te-suggest-chip.editing .te-suggest-input { height: var(--h-touch); }
 }
 
+/* Task edit path chips and parent select (taskedit-paths.js, taskedit-parent.js). Tokens only. */
+.te-paths { display: flex; flex-direction: column; gap: var(--sp-8); }
+.te-path-chip { border-radius: var(--radius-sm); }
+.te-path-text, .te-path-input { font-family: var(--mono); font-size: var(--fs-sm); }
+.te-path-input { flex: 1; min-width: 0; height: var(--h-control); }
+.te-path-add { height: var(--h-control); flex: none; }
+.te-parent { display: flex; gap: var(--sp-6); }
+.te-parent-select { flex: 1; min-width: 0; height: var(--h-control); }
+.te-parent-move { flex: none; height: var(--h-control); }
+.te-parent-move:disabled { opacity: .5; cursor: not-allowed; }
+.te-path-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (max-width: 640px) {
+  .te-path-input, .te-path-add, .te-parent-select, .te-parent-move { height: var(--h-touch); }
+}
+
 /* Task edit triage card (taskedit-triage.js). Tokens only. */
 .te-triage { display: flex; flex-direction: column; gap: var(--sp-8); }
 .te-stale { margin: 0; padding: var(--sp-6) var(--sp-10); font-weight: 650; }
