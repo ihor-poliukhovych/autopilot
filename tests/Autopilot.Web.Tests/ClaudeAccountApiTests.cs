@@ -48,10 +48,18 @@ public sealed class ClaudeAccountApiTests
     [Fact]
     public void The_settings_page_has_the_account_group()
     {
-        var js = WwwrootFiles.Read("js/settings.js");
+        var settings = WwwrootFiles.Read("js/settings.js");
+        var account = WwwrootFiles.Read("js/claudeaccount.js");
 
-        Assert.Contains("{ id: 'claude', title: 'Claude Code account'", js);
-        Assert.Contains("post('/claude/login')", js);
-        Assert.Contains("get('/claude/account')", js);
+        Assert.Contains("{ id: 'claude', title: 'Claude Code account'", settings);
+        Assert.Contains("post('/claude/login')", account);
+        Assert.Contains("get('/claude/account')", account);
+    }
+
+    [Fact]
+    public void An_account_pause_offers_the_sign_in_on_the_pool_page_and_in_the_inbox()
+    {
+        Assert.Contains("status.pause.accountProblem ? signInButton('sm')", WwwrootFiles.Read("js/pool.js"));
+        Assert.Contains("pause.accountProblem ? signInButton()", WwwrootFiles.Read("js/inbox.js"));
     }
 }
