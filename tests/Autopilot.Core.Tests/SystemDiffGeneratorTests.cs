@@ -68,7 +68,10 @@ public sealed class SystemDiffGeneratorTests : IDisposable
         Assert.DoesNotContain("http://", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("https://", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("@import", html, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("<script", html, StringComparison.OrdinalIgnoreCase);
+        // The page's own fixed script is the only script; nothing the agent wrote becomes one.
+        var ownScript = "<script>" + SystemDiffGenerator.Script + "</script>";
+        Assert.Contains(ownScript, html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<script", html.Replace(ownScript, string.Empty, StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("<b>", html, StringComparison.Ordinal);
         Assert.DoesNotMatch(@"(?i)<[^>]*\b(src|href)\s*=", html);
     }
