@@ -216,6 +216,23 @@ td.actions { white-space: nowrap; text-align: right; }
 .evidence-row:first-child { border-top: 0; }
 .evidence-row .lbl { min-width: 6.5rem; font-weight: 600; }
 .evidence-row .ev { flex-basis: 100%; font-size: .85rem; }
+/* add-project wizard: controls and rows follow --h-control, which the touch / phone query raises to 44px */
+.wizard { min-width: 0; overflow-wrap: anywhere; }
+.wizard button, .wizard input:not([type="checkbox"]):not([type="radio"]), .wizard select { min-height: var(--h-control); }
+.wizard .evidence > summary, .wizard .evidence-row, .wizard .check-row, .wizard .radio-line { min-height: var(--h-control); }
+.wizard-summary { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-4) var(--sp-16); margin: 0; }
+.wizard-summary dd { margin: 0; word-break: break-word; }
+@media (max-width: 640px) {
+  .wizard button, .wizard input:not([type="checkbox"]):not([type="radio"]), .wizard select, .wizard .steps li { min-height: var(--h-touch); }
+  .wizard .steps li { display: flex; align-items: center; }
+  .wizard .card { padding: var(--sp-12); max-width: 100%; }
+  .wizard .grid, .wizard .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .wizard .row { flex-direction: column; align-items: stretch; }
+  .wizard .row > button { width: 100%; }
+  .wizard .steps { flex-direction: column; }
+  .wizard .wizard-summary { grid-template-columns: minmax(0, 1fr); }
+  .wizard .wizard-summary dd { margin-bottom: var(--sp-8); }
+}
 
 /* diff, meter, stat */
 .diff { font-family: var(--mono); font-size: .82rem; }
