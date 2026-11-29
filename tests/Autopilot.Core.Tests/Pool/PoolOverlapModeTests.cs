@@ -1,0 +1,257 @@
+using Autopilot.Core.Config;
+using Autopilot.Core.Pipeline;
+using Autopilot.Core.Pool;
+using Autopilot.Core.Runs;
+using Microsoft.Data.Sqlite;
+using Ws = Autopilot.Core.Workspace.Workspace;
+
+namespace Autopilot.Core.Tests;
+
+/// <summary>The three overlap modes: when a task waits for a running one because of its Paths.</summary>
+public sealed class PoolOverlapModeTests : IDisposable
+{
+    private static readonly IReadOnlyList<string> Hot = PoolOverlapModes.DefaultSerialPaths;
+
+    private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+    private readonly Ws _workspace;
+    private readonly PoolService _pool;
+    private readonly PoolStateStore _state;
+    private readonly FakeClock _clock = new(new DateTimeOffset(2026, 11, 29, 1, 0, 0, TimeSpan.Zero));
+    private readonly FakeMaster _master = new();
+    private readonly FakeTasks _tasks = new();
+    private PoolConfig _config = new() { Unattended = true };
+
+    public PoolOverlapModeTests()
+    {
+        _workspace = new Ws(Path.Combine(_temp, "ws"));
+        _pool = new PoolService(_workspace, "demo");
+        _state = new PoolStateStore(_workspace, "demo");
+    }
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_temp))
+        {
+            Directory.Delete(_temp, recursive: true);
+        }
+    }
+
+    private static bool Waits(string[] first, string[] second, string mode = PoolOverlapModes.SerialList) =>
+        PathOverlap.Find(first, second, mode, Hot) is not null;
+
+    [Fact]
+    public void The_default_mode_is_serial_list_with_the_hot_files()
+    {
+        var pool = new AutopilotConfig().Pool;
+        Assert.Equal("serial-list", pool.Overlap);
+        Assert.Contains("src/Autopilot.Web/wwwroot/app.css", pool.SerialPaths);
+        Assert.Contains("**/*.csproj", pool.SerialPaths);
+        Assert.Empty(ConfigLoader.Validate(new AutopilotConfig()));
+        Assert.Equal("strict", ConfigLoader.Parse("""{ "pool": { "overlap": "strict", "serialPaths": ["a.txt"] } }""").Pool.Overlap);
+        Assert.Contains(ConfigLoader.Validate(new AutopilotConfig { Pool = new PoolConfig { Overlap = "sometimes" } }), p => p.Contains("pool.overlap", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Off_never_waits()
+    {
+        Assert.False(Waits(["src/a/**"], ["src/a/**"], PoolOverlapModes.Off));
+        Assert.False(Waits(["src/Autopilot.Web/Endpoints.cs"], ["src/Autopilot.Web/Endpoints.cs"], PoolOverlapModes.Off));
+    }
+
+    [Fact]
+    public void Strict_is_the_old_overlap_rule()
+    {
+        Assert.True(Waits(["src/a/**"], ["src/a/b/*.cs"], PoolOverlapModes.Strict));
+        Assert.True(Waits(["src/**"], ["src/x/y.cs"], PoolOverlapModes.Strict));
+        Assert.False(Waits(["src/a/**"], ["src/b/**"], PoolOverlapModes.Strict));
+    }
+
+    [Fact]
+    public void Serial_list_ignores_broad_globs_and_shared_folders()
+    {
+        Assert.False(Waits(["src/**"], ["src/**"]));
+        Assert.False(Waits(["**"], ["**"]));
+        Assert.False(Waits(["src/a/**"], ["src/a/b/*.cs"]));
+        Assert.False(Waits(["src/Autopilot.Core/**"], ["src/Autopilot.Core/**"]));
+        Assert.False(Waits(["src/Autopilot/**"], ["src/**"]));
+        Assert.False(Waits(["src/Autopilot.Core/Pool/PoolRunner.cs"], ["src/Autopilot.Core/Pool/PoolRunner.cs"]));
+        Assert.False(Waits([], []));
+    }
+
+    [Fact]
+    public void Serial_list_waits_when_both_name_the_same_hot_file()
+    {
+        Assert.True(Waits(["src/Autopilot.Web/Endpoints.cs"], ["src/Autopilot.Web/Endpoints.cs", "docs/x.md"]));
+        Assert.True(Waits(["src/Autopilot.Web/wwwroot/app.css"], ["src/Autopilot.Web/wwwroot/*"]));
+        Assert.True(Waits(["src/Autopilot.Web/wwwroot/**"], ["src/Autopilot.Web/wwwroot/app.css"]));
+        Assert.True(Waits(["src/Autopilot.Cli/CliApp.cs"], ["src/Autopilot.Cli/*.cs"]));
+        Assert.Equal(("src/Autopilot.Cli/CliApp.cs", "src/Autopilot.Cli/CliApp.cs"),
+            PathOverlap.Find(["src/Autopilot.Cli/CliApp.cs"], ["src/Autopilot.Cli/CliApp.cs"], PoolOverlapModes.SerialList, Hot));
+    }
+
+    [Fact]
+    public void Serial_list_needs_both_tasks_to_name_a_hot_file_and_the_same_one()
+    {
+        Assert.False(Waits(["src/Autopilot.Web/Endpoints.cs"], ["src/Autopilot.Core/Pool/PoolRunner.cs"]));
+        Assert.True(Waits(["src/Autopilot.Web/Endpoints.cs"], ["src/Autopilot.Web/**"])); // the folder that holds the file at its own depth
+        Assert.False(Waits(["src/Autopilot.Web/Endpoints.cs"], ["src/**"]));
+        Assert.False(Waits(["src/Autopilot.Web/Endpoints.cs"], ["src/Autopilot.Cli/CliApp.cs"]));
+    }
+
+    [Fact]
+    public void Serial_list_serializes_project_files_and_the_migrations_folder()
+    {
+        Assert.True(Waits(["src/Autopilot.Core/Autopilot.Core.csproj"], ["src/Autopilot.Web/Autopilot.Web.csproj"]));
+        Assert.True(Waits(["src/A/*.csproj"], ["src/B/B.csproj"]));
+        Assert.False(Waits(["src/Autopilot.Core/Autopilot.Core.csproj"], ["src/Autopilot.Core/**"]));
+
+        const string migrations = "src/Autopilot.Core/Workspace/Migrations";
+        Assert.True(Waits([migrations + "/018-a.sql"], [migrations + "/019-b.sql"]));
+        Assert.True(Waits([migrations + "/**"], [migrations + "/018-a.sql"]));
+        Assert.True(Waits([migrations], [migrations + "/*.sql"]));
+        Assert.False(Waits(["src/Autopilot.Core/**"], [migrations + "/018-a.sql"]));
+    }
+
+    [Fact]
+    public void Paths_under_tests_never_count()
+    {
+        Assert.False(Waits(["tests/Autopilot.Web.Tests/Autopilot.Web.Tests.csproj"], ["tests/Autopilot.Core.Tests/Autopilot.Core.Tests.csproj"]));
+        Assert.False(Waits(["tests/**"], ["tests/**"]));
+        Assert.False(Waits(["tests/src/Autopilot.Web/Endpoints.cs"], ["src/Autopilot.Web/Endpoints.cs"]));
+        Assert.False(Waits(["tests/Autopilot.Core.Tests/Autopilot.Core.Tests.csproj"], ["src/Autopilot.Core/Autopilot.Core.csproj"]));
+    }
+
+    [Fact]
+    public void A_custom_list_replaces_the_default()
+    {
+        string[] custom = ["docs/INDEX.md"];
+        Assert.True(PathOverlap.Find(["docs/INDEX.md"], ["docs/INDEX.md"], PoolOverlapModes.SerialList, custom) is not null);
+        Assert.Null(PathOverlap.Find(["src/Autopilot.Web/Endpoints.cs"], ["src/Autopilot.Web/Endpoints.cs"], PoolOverlapModes.SerialList, custom));
+    }
+
+    // ---------- the runner ----------
+
+    private Task<PoolRunResult> RunAsync(Func<string, Task<ImplementResult>> implement) =>
+        new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, _ => false), "demo", (id, _) => implement(id),
+            new PoolRunOptions
+            {
+                Config = () => _config,
+                Master = _master,
+                Tasks = _tasks,
+                State = _state,
+                TaskLock = new TaskRunLock(_workspace, _ => false),
+                Clock = _clock,
+                PollInterval = TimeSpan.FromMilliseconds(20),
+            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+    private static ImplementResult Published(string id) => new(id, ImplementOutcome.Published, "ok", "autopilot/" + id);
+
+    private static async Task WaitAsync(Func<bool> condition)
+    {
+        var until = DateTime.UtcNow.AddSeconds(15);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < until, "The condition did not hold in time.");
+            await Task.Delay(10);
+        }
+    }
+
+    [Fact]
+    public async Task The_default_mode_starts_up_to_concurrency_tasks_with_broad_paths()
+    {
+        foreach (var id in new[] { "1", "2", "3", "4" })
+        {
+            _pool.Add(id);
+        }
+
+        _config = _config with { Concurrency = 3 };
+        _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, ["src/**"], [], PathSource: PathSource.Triage);
+        _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/**", "tests/**"], [], PathSource: PathSource.Declared);
+        _tasks.Infos["3"] = new PoolTaskInfo("Three", string.Empty, ["**"], [], PathSource: PathSource.Project);
+        _tasks.Infos["4"] = new PoolTaskInfo("Four", string.Empty, ["tests/**"], [], PathSource: PathSource.Triage);
+        var started = new List<string>();
+        var release = new TaskCompletionSource();
+        var run = RunAsync(async id =>
+        {
+            lock (started) { started.Add(id); }
+            await release.Task;
+            return Published(id);
+        });
+
+        await WaitAsync(() => { lock (started) { return started.Count == 3; } });
+        await Task.Delay(100);
+        lock (started) { Assert.Equal(3, started.Count); } // the fourth waits for a free slot, not for paths
+        release.SetResult();
+        Assert.Equal(4, (await run).Done.Count);
+    }
+
+    [Fact]
+    public async Task Two_tasks_that_both_name_a_hot_file_wait_for_each_other_and_the_reason_is_shown()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        _config = _config with { Concurrency = 2 };
+        _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, ["src/Autopilot.Web/Endpoints.cs"], [], PathSource: PathSource.Triage);
+        _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/Autopilot.Web/Endpoints.cs", "src/B/**"], [], PathSource: PathSource.Triage);
+        var release = new TaskCompletionSource();
+        var run = RunAsync(async id => { await release.Task; return Published(id); });
+
+        await WaitAsync(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting"));
+        Assert.Equal("shares files with task 1 (both change src/Autopilot.Web/Endpoints.cs)", _state.Slots().Single(s => s.WorkItemId == "2").Detail);
+        release.SetResult();
+        Assert.Equal(2, (await run).Done.Count);
+    }
+
+    [Fact]
+    public async Task Strict_mode_keeps_one_lane_for_overlapping_globs()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        _config = _config with { Concurrency = 2, Overlap = PoolOverlapModes.Strict };
+        _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, ["src/**"], [], PathSource: PathSource.Triage);
+        _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/x/**"], [], PathSource: PathSource.Triage);
+        var release = new TaskCompletionSource();
+        var run = RunAsync(async id => { await release.Task; return Published(id); });
+
+        await WaitAsync(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting"));
+        Assert.Contains("shares files with task 1", _state.Slots().Single(s => s.WorkItemId == "2").Detail, StringComparison.Ordinal);
+        release.SetResult();
+        await run;
+    }
+
+    // ---------- conflicts at merge ----------
+
+    [Fact]
+    public async Task A_merge_conflict_sends_the_task_back_once_with_the_files_named_without_using_a_retry()
+    {
+        _pool.Add("1");
+        var merges = 0;
+        _tasks.Integrate = r => ++merges == 1
+            ? new IntegrationResult(false, "conflict") { ConflictFiles = ["src/a.cs", "src/b.cs"] }
+            : new IntegrationResult(true, "Merged.");
+        var runs = 0;
+
+        var result = await RunAsync(id => { runs++; return Task.FromResult(Published(id)); });
+
+        Assert.Equal(2, runs);
+        Assert.Single(result.Done);
+        Assert.Empty(_state.Parked());
+        Assert.Equal(["1"], _tasks.Retried);
+        Assert.Contains("src/a.cs, src/b.cs", Assert.Single(_tasks.Answers).Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_second_merge_conflict_uses_the_retry_and_a_third_parks_the_task()
+    {
+        _pool.Add("1");
+        _tasks.Integrate = _ => new IntegrationResult(false, "Task 1 conflicts. Conflicting files: src/a.cs.") { ConflictFiles = ["src/a.cs"] };
+        var runs = 0;
+
+        var result = await RunAsync(id => { runs++; return Task.FromResult(Published(id)); });
+
+        Assert.Equal(3, runs); // first run, a free requeue, one retry (pool.onFailure.retries is 1)
+        Assert.Empty(result.Done);
+        Assert.Contains("src/a.cs", Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+    }
+}
