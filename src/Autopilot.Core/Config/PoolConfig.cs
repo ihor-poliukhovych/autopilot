@@ -149,7 +149,22 @@ public sealed record IntegrationConfig
     /// <summary>How the final PR is opened. Only "draft" exists: a person marks it ready and merges it.</summary>
     public string FinalPr { get; init; } = "draft";
 
+    /// <summary>
+    /// What is checked after a task is merged. "changed" (default) skips build and tests when the merge result is
+    /// exactly the tree the task's own gate already checked in full (the integration branch had not moved).
+    /// "always" builds and tests after every merge.
+    /// </summary>
+    public string Verify { get; init; } = IntegrationVerifyModes.Changed;
+
     public const string BranchPrefix = "integration/";
+}
+
+public static class IntegrationVerifyModes
+{
+    public const string Always = "always";
+    public const string Changed = "changed";
+
+    public static IReadOnlyList<string> All { get; } = [Always, Changed];
 }
 
 public static class PoolCategories

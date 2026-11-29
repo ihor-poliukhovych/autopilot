@@ -417,6 +417,11 @@ public static class ConfigLoader
             return;
         }
 
+        if (!IntegrationVerifyModes.All.Contains(integration.Verify ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+        {
+            problems.Add($"pool.integration.verify is \"{integration.Verify}\". Use one of: {string.Join(", ", IntegrationVerifyModes.All)}.");
+        }
+
         if (!string.Equals(integration.FinalPr, "draft", StringComparison.Ordinal))
         {
             problems.Add($"pool.integration.finalPr is \"{integration.FinalPr}\". The only value is \"draft\": a person marks the final PR ready and merges it.");

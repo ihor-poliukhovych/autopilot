@@ -23,7 +23,7 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
   "concurrency": 1,
   "overlap": "serial-list",
   "serialPaths": ["src/Autopilot.Web/wwwroot/app.css", "src/Autopilot.Web/Endpoints.cs", "src/Autopilot.Cli/CliApp.cs", "**/*.csproj", "src/Autopilot.Core/Workspace/Migrations"],
-  "integration": { "enabled": true, "branch": null, "baseBranch": null, "finalPr": "draft" }
+  "integration": { "enabled": true, "branch": null, "baseBranch": null, "finalPr": "draft", "verify": "changed" }
 }
 ```
 
@@ -169,7 +169,11 @@ With `integration.enabled` (the default) the pool does not send each task to the
 3. After a task passes the gate and the review, the pool merges it into the integration branch with
    a merge commit in a temporary worktree, then runs the project's build and test commands. If the
    merge conflicts or build or tests fail, the merge is undone, the task is parked and the reason is
-   shown.
+   shown. `integration.verify` sets how often that check runs: `changed` (default) skips it when the
+   merge result is exactly the tree the task's own gate already built and tested in full (the
+   integration branch had not moved since the task started, and `gate.scope` is `full`); `always`
+   checks after every merge. The check runs inside the merge lock, one merge at a time, so skipping it
+   frees the other agents sooner.
 4. When you are ready, `autopilot pool integration pr` (or the button on the Pool page) pushes the
    integration branch and opens one **draft** PR into the base branch with the `gh` program. You
    mark it ready and merge it.
