@@ -45,7 +45,6 @@ public sealed record ProjectDraft
     // Doubles, so a non-whole number reaches the save check and is named, instead of failing to parse.
     public double MaxFilesChanged { get; init; } = 6;
     public double MaxSourceLinesChanged { get; init; } = 150;
-    public double MaxTestLinesChanged { get; init; } = 300;
     public bool RequireTestChange { get; init; } = true;
 
     /// <summary>Glob patterns that mark a test file. Null keeps the saved list.</summary>
@@ -90,7 +89,6 @@ public sealed record ProjectDraft
             Reviewer = new RoleDraft(config.Roles.Reviewer.Model, config.Roles.Reviewer.MaxToolCalls, config.Roles.Reviewer.AllowedCommands),
             MaxFilesChanged = config.Gate.MaxFilesChanged,
             MaxSourceLinesChanged = config.Gate.MaxSourceLinesChanged,
-            MaxTestLinesChanged = config.Gate.MaxTestLinesChanged,
             RequireTestChange = config.Gate.RequireTestChange,
             TestPaths = config.Gate.TestPaths,
             Trust = config.Trust,
@@ -155,7 +153,6 @@ public sealed record ProjectDraft
             {
                 MaxFilesChanged = ToLimit(MaxFilesChanged),
                 MaxSourceLinesChanged = ToLimit(MaxSourceLinesChanged),
-                MaxTestLinesChanged = ToLimit(MaxTestLinesChanged),
                 RequireTestChange = RequireTestChange,
                 TestPaths = TestPaths is null ? current.Gate.TestPaths : Clean(TestPaths),
             },

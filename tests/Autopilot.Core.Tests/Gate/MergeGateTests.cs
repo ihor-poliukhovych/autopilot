@@ -60,7 +60,7 @@ public class MergeGateTests
     [Fact]
     public void Too_many_files_is_rejected()
     {
-        var changes = Enumerable.Range(1, 6).Select(i => Source($"src/F{i}.cs", 1, 0)).Append(Test()).ToList();
+        var changes = Enumerable.Range(1, 7).Select(i => Source($"src/F{i}.cs", 1, 0)).Append(Test()).ToList();
 
         var finding = Single(Run(Clean(changes)), "scope.files");
         Assert.Contains("7", finding.Message);
@@ -70,12 +70,21 @@ public class MergeGateTests
     [Fact]
     public void Files_at_the_limit_pass()
     {
-        var changes = Enumerable.Range(1, 5).Select(i => Source($"src/F{i}.cs", 1, 0)).Append(Test()).ToList();
+        var changes = Enumerable.Range(1, 6).Select(i => Source($"src/F{i}.cs", 1, 0)).Append(Test()).ToList();
 
         Assert.DoesNotContain("scope.files", Rules(Run(Clean(changes))));
     }
 
-    // ---------- scope.source-lines / scope.test-lines ----------
+    [Fact]
+    public void Test_files_do_not_count_toward_the_file_limit()
+    {
+        var changes = Enumerable.Range(1, 6).Select(i => Source($"src/F{i}.cs", 1, 0))
+            .Concat(Enumerable.Range(1, 20).Select(i => Test($"tests/App.Tests/F{i}Tests.cs", 50, 0))).ToList();
+
+        Assert.Equal(GateOutcome.Passed, Run(Clean(changes)).Outcome);
+    }
+
+    // ---------- scope.source-lines (test lines have no limit) ----------
 
     [Fact]
     public void Too_many_source_lines_is_rejected()
@@ -94,11 +103,9 @@ public class MergeGateTests
     }
 
     [Fact]
-    public void Too_many_test_lines_is_rejected()
+    public void Any_number_of_test_lines_passes()
     {
-        var finding = Single(Run(Clean([Source(), Test(added: 200, removed: 101)])), "scope.test-lines");
-        Assert.Contains("301", finding.Message);
-        Assert.Contains("300", finding.Message);
+        Assert.Equal(GateOutcome.Passed, Run(Clean([Source(), Test(added: 4000, removed: 1500)])).Outcome);
     }
 
     [Fact]
@@ -387,7 +394,7 @@ public class MergeGateTests
         Assert.True(decision.HighRisk);
         string[] expected =
         [
-            "scope.files", "scope.source-lines", "scope.test-lines",
+            "scope.files", "scope.source-lines",
             "paths.allowed", "paths.protected", "paths.risk",
             "tests.build", "tests.pass", "tests.count", "tests.skips", "tests.deleted",
             "evidence.work-item", "evidence.triage", "evidence.self-review", "evidence.review", "evidence.test-change",

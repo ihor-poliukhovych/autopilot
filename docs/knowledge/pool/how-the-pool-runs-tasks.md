@@ -43,3 +43,8 @@ A slice goes through every layer it needs and builds and passes on its own; laye
 When the merge gate's full test run fails on 10 tests or fewer, it runs just those tests once more, alone.
 If they pass, the branch is green and the gate log names them as flaky. Under the load of four agents,
 tests that depend on timing failed on good branches and parked them (D-029).
+
+## Tests do not count toward the size limits
+
+The gate's limits on files and lines count only files outside the test paths. A change can add any number of
+tests (D-034).
