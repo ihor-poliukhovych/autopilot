@@ -13,8 +13,15 @@ public sealed record PipelineCost(
     string Total, decimal CostUsd, long InputTokens, long OutputTokens, long CacheTokens, int RunsWithoutCost, string Note,
     IReadOnlyList<PipelineCostRow> Rows);
 
-/// <summary>What the detail panel loads for the selected task: the log by stage, the cost and the live sub-steps.</summary>
-public sealed record PipelineRunSteps(IReadOnlyList<PipelineLogGroup> Log, PipelineCost Cost, IReadOnlyList<PipelineStage> Stages, bool Live);
+/// <summary>
+/// The model one agent role used in the task's latest run, read from the <c>model</c> field of runs.jsonl.
+/// <see cref="Stage"/> is the stepper stage it belongs to; <see cref="Model"/> is "default" when the field is missing.
+/// </summary>
+public sealed record PipelineStageModel(string Stage, string Role, string Model);
+
+/// <summary>What the detail panel loads for the selected task: the log by stage, the cost, the live sub-steps and the models the runs used.</summary>
+public sealed record PipelineRunSteps(IReadOnlyList<PipelineLogGroup> Log, PipelineCost Cost, IReadOnlyList<PipelineStage> Stages, bool Live,
+    IReadOnlyList<PipelineStageModel>? Models = null);
 
 /// <summary>Builds the log by stage and the Cost block from the stored steps of a task's run (D-030, task 366).</summary>
 public static class PipelineRunView
@@ -75,11 +82,66 @@ public static class PipelineRunView
     }
 
     /// <summary>The log, the cost and the live chips of a task, from the store and the task's pool slot (null when none runs).</summary>
-    public static PipelineRunSteps For(AgentRunStore store, string taskId, Autopilot.Core.Pool.PoolSlot? slot = null)
+    public static PipelineRunSteps For(AgentRunStore store, string taskId, Autopilot.Core.Pool.PoolSlot? slot = null, string? runsLog = null)
     {
         var runs = store.ForTask(taskId);
         var stages = PipelineLiveSteps.StagesOf(runs, slot);
-        return new PipelineRunSteps(LogOf(runs), CostOf(runs), stages, PipelineLiveSteps.IsLive(stages));
+        return new PipelineRunSteps(LogOf(runs), CostOf(runs), stages, PipelineLiveSteps.IsLive(stages), runsLog is null ? [] : ModelsOf(runsLog));
+    }
+
+    public const string DefaultModel = "default";
+
+    /// <summary>
+    /// The model of each agent role in a runs.jsonl file, the last line of a role winning, in stepper stages (triage in
+    /// Qualify, implementer and reviewer in Implement). A missing or empty <c>model</c> reads "default"; a file that does
+    /// not exist and lines that cannot be read give nothing.
+    /// </summary>
+    public static IReadOnlyList<PipelineStageModel> ModelsOf(string runsLog)
+    {
+        if (!File.Exists(runsLog))
+        {
+            return [];
+        }
+
+        var byRole = new Dictionary<string, string>(StringComparer.Ordinal);
+        var order = new List<string>();
+        string[] lines;
+        try
+        {
+            lines = File.ReadAllLines(runsLog);
+        }
+        catch (IOException)
+        {
+            return [];
+        }
+
+        foreach (var line in lines.Where(l => !string.IsNullOrWhiteSpace(l)))
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(line);
+                var root = doc.RootElement;
+                if (root.ValueKind != System.Text.Json.JsonValueKind.Object
+                    || !root.TryGetProperty("role", out var r) || r.ValueKind != System.Text.Json.JsonValueKind.String || r.GetString() is not { Length: > 0 } role)
+                {
+                    continue;
+                }
+
+                var model = root.TryGetProperty("model", out var m) && m.ValueKind == System.Text.Json.JsonValueKind.String && m.GetString() is { Length: > 0 } s ? s : DefaultModel;
+                if (!byRole.ContainsKey(role))
+                {
+                    order.Add(role);
+                }
+
+                byRole[role] = model;
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // A broken line is skipped.
+            }
+        }
+
+        return [.. order.Select(role => new PipelineStageModel(PipelineLiveSteps.StageOfRole(role) ?? "Implement", role, byRole[role]))];
     }
 
     /// <summary>The chips of the stepper; see <see cref="PipelineLiveSteps.StagesOf"/>.</summary>

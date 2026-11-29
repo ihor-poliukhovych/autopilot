@@ -247,11 +247,17 @@ export function liveStages(stages, steps) {
 
 const CHIP_LABEL = { off: 'not run', current: 'running', problem: 'problem', done: 'done', pending: 'pending' };
 
-function stepper(stages) {
+/** The models a stage's runs used, from runs.jsonl ("implementer: claude-sonnet-5-5 · reviewer: default"); empty when none ran. */
+export function stageModelText(models, stage) {
+  return (models || []).filter(m => m.stage === stage).map(m => `${m.role}: ${m.model || 'default'}`).join(' · ');
+}
+
+function stepper(stages, models) {
   return h('ol', { class: 'stepper', 'aria-label': 'Pipeline stages' }, stages.map(s =>
     h('li', { class: `stage ${s.state}`, 'data-stage': s.step },
       h('span', { class: 'node', title: `${s.step}: ${s.state}` }, h('span', { class: 'sr-only' }, `${s.step}: ${s.state}`)),
       h('div', { class: 'stage-name' }, s.step),
+      stageModelText(models, s.step) ? h('div', { class: 'stage-model muted small mono', 'data-part': 'stage-model' }, stageModelText(models, s.step)) : null,
       (s.subSteps || []).length ? h('ul', { class: 'substeps' }, s.subSteps.map(x => {
         const state = x.state || 'pending';
         const time = x.time || (state === 'current' && x.since ? elapsed(x.since) : '');
@@ -504,7 +510,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     h('div', { class: 'pdetail-head' }, h('span', { class: 'pdetail-id' }, `#${item.id}`), h('h2', { class: 'pdetail-title', title: item.title }, item.title)),
     joined.length ? h('div', { class: 'pdetail-meta mono small muted' }, joined) : null,
     h('div', { class: 'tabs ptabs', role: 'tablist' }, tabs.map(tab)),
-    body || h('div', { class: 'pdetail-pipeline' }, question || null, jobsSection(key, jobsForTask(jobs, item.id), reload), runSection(key, item, reload), stepper(stages),
+    body || h('div', { class: 'pdetail-pipeline' }, question || null, jobsSection(key, jobsForTask(jobs, item.id), reload), runSection(key, item, reload), stepper(stages, steps && steps.models),
         h('dl', { class: 'pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
         costBlock(steps && steps.cost),
         logBlock(panelLog(steps, d.log))));
