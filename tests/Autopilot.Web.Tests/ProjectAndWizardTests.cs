@@ -369,7 +369,11 @@ public sealed class ProjectAndWizardTests
         Assert.Equal("dotnet build \"Shop.sln\"", draft.GetProperty("buildCommand").GetString());
         Assert.Equal("shop-api", draft.GetProperty("key").GetString());
         Assert.Contains("src/**", draft.GetProperty("writablePaths").EnumerateArray().Select(p => p.GetString()));
-        Assert.Contains("CLAUDE.md", draft.GetProperty("context").EnumerateArray().Select(p => p.GetString()));
+        Assert.Empty(draft.GetProperty("context").EnumerateArray());
+        var rules = body.GetProperty("analysis").GetProperty("context").EnumerateArray().Single(c => c.GetProperty("value").GetString() == "CLAUDE.md");
+        Assert.Equal(5, rules.GetProperty("size").GetInt64());
+        Assert.Equal("rules", rules.GetProperty("preview").GetString());
+        Assert.Equal(AnalyzeResult.RepositoryInstructionsWarning, body.GetProperty("contextWarning").GetString());
         Assert.Equal("local", draft.GetProperty("taskSource").GetString());
         var build = body.GetProperty("analysis").GetProperty("build");
         Assert.Contains("Shop.sln", build.GetProperty("evidence").GetString());
