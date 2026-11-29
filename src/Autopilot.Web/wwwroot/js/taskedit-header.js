@@ -30,10 +30,13 @@ export const CLOSE_QUESTION = {
  * A failed save keeps the values and shows the error. Close asks `confirm` first; Reopen does not.
  * Without a handler a button never changes state: Save (new mode) and Close / Reopen are disabled, and
  * Triage / Add to pool are hidden.
- * Returns the element with `refresh()`, `setState(state)` and `mode` ({ isNew, number, state }).
+ * With a `saver` (taskedit-save.js) Save of an existing task runs `saver.run()`: while it runs the button shows a
+ * spinner and 'Saving...' and the title is read only; after a failure the indicator says 'Not saved' and Save
+ * reads 'Try again'. A save request while one is running is ignored.
+ * Returns the element with `refresh()`, `setState(state)`, `requestSave()` and `mode` ({ isNew, number, state }).
  */
 export function editHeader({ store, number, state = 'open', readOnly = false, onSave, isNew = false, onCreate,
-  onCreated, onTriage, onAddToPool, onClose, onReopen, confirm = ask } = {}) {
+  onCreated, onTriage, onAddToPool, onClose, onReopen, confirm = ask, saver = null } = {}) {
   const mode = { isNew: !!isNew, number, state: isNew ? 'draft' : state };
   const pill = h('span', { class: 'te-pill', 'data-part': 'te-state' });
   const title = h('input', { class: 'te-title', type: 'text', 'aria-label': 'Title', 'data-part': 'te-title', value: store.get('title') ?? '' });
@@ -64,20 +67,27 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
     if (await act(() => onClose(mode.number))) el.setState('closed');
   } }, 'Close');
   const discard = h('button', { type: 'button', class: 'te-discard', 'data-part': 'te-discard', onclick: () => store.discard() }, 'Discard');
-  const save = h('button', { type: 'button', class: 'primary te-save', 'data-part': 'te-save', onclick: async () => {
+  let pending = false;
+  const requestSave = async () => {
+    // One save at a time: a click or Ctrl+S while a save runs sends nothing.
+    if (pending || saver?.isBusy()) return;
+    if (!mode.isNew && saver) { await saver.run(); return; }
     if (mode.isNew && !hasTitle(store.get('title'))) return;
     const creating = mode.isNew;
     if (creating && !onCreate) return;
     let result;
-    try { result = await (creating ? onCreate : onSave)?.(); } catch (e) { showError(e); return; }
+    pending = true;
+    try { result = await (creating ? onCreate : onSave)?.(); } catch (e) { showError(e); return; } finally { pending = false; }
     showError(null);
     if (creating) {
       mode.isNew = false;
       if (result && result.number !== undefined && result.number !== null) mode.number = result.number;
+      if (saver && result && Number.isInteger(result.version)) saver.setVersion(result.version);
     }
     store.markSaved();
     if (creating) { el.setState('open'); onCreated?.(result); }
-  } }, 'Save');
+  };
+  const save = h('button', { type: 'button', class: 'primary te-save', 'data-part': 'te-save', onclick: requestSave }, 'Save');
   title.addEventListener('input', () => { if (!readOnly) store.set('title', title.value); });
 
   const el = h('div', { class: 'te-head-row' },
@@ -92,11 +102,20 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
     pill.className = 'te-pill te-pill-' + mode.state;
     el.refresh?.();
   };
+  el.requestSave = requestSave;
+  el.titleInput = title;
   el.refresh = () => {
     const dirty = store.isDirty();
     const closed = mode.state === 'closed';
-    save.disabled = mode.isNew ? !(onCreate && hasTitle(store.get('title'))) : !dirty;
-    discard.disabled = !dirty;
+    const busy = !!saver?.isBusy();
+    const failed = !mode.isNew && !!saver?.error();
+    save.disabled = busy || (mode.isNew ? !(onCreate && hasTitle(store.get('title'))) : !(dirty || failed));
+    discard.disabled = busy || !dirty;
+    if (busy) save.replaceChildren(h('span', { class: 'te-spinner', 'data-part': 'te-spinner', 'aria-hidden': 'true' }), h('span', {}, 'Saving...'));
+    else save.textContent = failed ? 'Try again' : 'Save';
+    save.setAttribute('aria-busy', String(busy));
+    // Tracker projects keep the title read only; while saving every field is read only.
+    title.readOnly = readOnly || busy;
     triage.disabled = mode.isNew || !onTriage;
     pool.disabled = mode.isNew || !onAddToPool;
     close.disabled = mode.isNew || !(closed ? onReopen : onClose);
@@ -105,12 +124,13 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
     save.className = closed ? 'te-save' : 'primary te-save';
     numberEl.textContent = mode.isNew ? 'New' : (mode.number === undefined || mode.number === null ? '' : `#${mode.number}`);
     title.setAttribute('placeholder', mode.isNew ? 'Title of the new task' : 'Title');
-    note.textContent = indicatorText(store);
-    note.className = 'te-unsaved' + (dirty ? ' is-dirty' : '');
+    note.textContent = failed ? 'Not saved' : indicatorText(store);
+    note.className = 'te-unsaved' + (failed ? ' is-failed' : dirty ? ' is-dirty' : '');
     const t = store.get('title') ?? '';
     if (title.value !== t) title.value = t;
   };
   el.setState(mode.state);
   store.subscribe(el.refresh);
+  saver?.subscribe(el.refresh);
   return el;
 }
