@@ -3,11 +3,11 @@ using System.Text.RegularExpressions;
 namespace Autopilot.Web.Tests;
 
 /// <summary>
-/// #572, the GoOps look of the Tasks page: the shared filter chips and live indicator, the list beside an open task
+/// #572, the new look of the Tasks page: the shared filter chips and live indicator, the list beside an open task
 /// (1 part list, 2 parts panel, inside the centred width) and the Task tab (facts, body, comments, Edit).
 /// The scenarios run the real tasks.js in Node (TasksHarness); without Node they return without asserting.
 /// </summary>
-public sealed class TasksGoOpsLookTests
+public sealed class TasksLookTests
 {
     private static string[] Strings(System.Text.Json.JsonElement e) => [.. e.EnumerateArray().Select(x => x.GetString()!)];
 

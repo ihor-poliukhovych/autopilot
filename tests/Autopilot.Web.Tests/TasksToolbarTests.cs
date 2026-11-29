@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace Autopilot.Web.Tests;
 
-/// <summary>The head of the Tasks page (task 436, GoOps look in #572): stats, live indicator, Group, New task, chips and search.</summary>
+/// <summary>The head of the Tasks page (task 436, new look in #572): stats, live indicator, Group, New task, chips and search.</summary>
 public sealed class TasksToolbarTests
 {
     private static string Wwwroot(string relative) => WwwrootFiles.Read(relative);

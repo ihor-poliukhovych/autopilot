@@ -151,7 +151,7 @@ const PLUS = 'M6 1v10M1 6h10';
 const LOUPE = 'M5.5 9.5a4 4 0 1 1 0-8 4 4 0 0 1 0 8zM8.5 8.5l3 3';
 
 /**
- * The task list (#572, GoOps look). The head is built once: the stats strip (each count is also the triage filter), the
+ * The task list (#572, the new look). The head is built once: the stats strip (each count is also the triage filter), the
  * live indicator, Group and "+ New task"; under it one row of the shared filter chips, the Flat list toggle, Clear, the
  * search and "N of M". A load reads every open task and the tree; the chips, the search and the sort work on that copy,
  * so they send no request. Without a filter the table is the group tree; a filter keeps the groups of matching tasks.
