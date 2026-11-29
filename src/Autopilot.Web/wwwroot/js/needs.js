@@ -7,11 +7,11 @@ const letter = index => String.fromCharCode(65 + index);
 // Drafts live in memory and in localStorage, per task, so a re-render or a reload never loses typed text.
 const drafts = new Map();
 const draftKey = (key, id) => `autopilot-draft:${key}:${id}`;
-function readDraft(key, id) {
+export function readDraft(key, id) {
   if (drafts.has(draftKey(key, id))) return drafts.get(draftKey(key, id));
   try { return localStorage.getItem(draftKey(key, id)) || ''; } catch { return ''; }
 }
-function writeDraft(key, id, text) {
+export function writeDraft(key, id, text) {
   drafts.set(draftKey(key, id), text);
   try { if (text) localStorage.setItem(draftKey(key, id), text); else localStorage.removeItem(draftKey(key, id)); } catch { /* the draft stays in memory only */ }
 }
@@ -30,7 +30,7 @@ export function answerText(index, option, note) {
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 /** Starts a triage and waits for its job. Only one triage runs at a time, so a busy answer waits and tries again. */
-async function triageAndWait(key, id, stopped, onState) {
+export async function triageAndWait(key, id, stopped, onState) {
   let job = null;
   for (let tries = 0; !job && tries < 150; tries++) {
     if (stopped()) return null;
@@ -54,7 +54,7 @@ async function triageAndWait(key, id, stopped, onState) {
  * `only` shows just that one question without the page header (the Inbox and the Pipeline panel use this); `onChange`
  * runs after a card was redrawn. `quiet` draws nothing when there is no question, instead of the empty-state card.
  */
-export async function render({ view, key, only = null, onChange = null, quiet = false }) {
+export async function render({ view, key, only = null, onChange = null, quiet = false, openOnly = false }) {
   const holder = h('div');
   const list = h('div', { class: 'stack' });
   const top = h('div');
@@ -66,12 +66,16 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
 
   async function fetchItems() {
     const all = await get(`${base(key)}/needs-human`);
-    return only === null ? all : all.filter(i => i.id === only);
+    // openOnly (the Pipeline panel): a question already answered and waiting for triage shows as one line there, not as a card.
+    const open = openOnly ? all.filter(i => !(i.answer && i.stale)) : all;
+    return only === null ? open : open.filter(i => i.id === only);
   }
 
   function header(items) {
     const answered = items.filter(i => i.canAnswer && i.answer && i.stale);
     if (only !== null) {
+      // A quiet card with nothing to answer draws nothing at all, not even this choice.
+      if (quiet && !items.length) { clear(top); return; }
       clear(top).append(h('label', { class: 'check-row' }, continueBox, h('span', {}, 'After an answer is saved, triage the task again and put it in the pool.')));
       return;
     }

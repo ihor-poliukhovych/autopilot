@@ -186,7 +186,7 @@ public sealed class TaskEditLabelsTests
     public void Label_css_uses_tokens_only_has_dashed_suggestions_and_44px_phone_targets()
     {
         var css = File.ReadAllText(WwwrootFiles.FullPath("app.css"));
-        Assert.Matches(@"\.te-suggest-chip\s*\{[^}]*border: 1px dashed var\(--border-strong\)", css);
+        Assert.Matches(@"\.te-suggest-chip\s*\{[^}]*border: 1px dashed var\(--track\)", css);
         Assert.Matches(@"@media \(max-width: 640px\)\s*\{\s*\.te-chip, \.te-suggest-chip\s*\{\s*min-height: var\(--h-touch\)", css);
         Assert.DoesNotMatch(new Regex(@"\.te-(chip|suggest|label)[\w-]*[^{]*\{[^}]*#[0-9a-fA-F]{3,6}"), css);
     }

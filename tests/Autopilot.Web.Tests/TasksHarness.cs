@@ -25,7 +25,10 @@ internal static class TasksHarness
         throw new FileNotFoundException(Path.Combine(relative));
     }
 
-    public static JsonElement? Run(string scenario)
+    public static JsonElement? Run(string scenario) => Run(scenario, "tasks-harness.mjs");
+
+    /// <summary>Runs another harness script of tests/Autopilot.Web.Tests/js (for example wizard-harness.mjs) the same way.</summary>
+    public static JsonElement? Run(string scenario, string harnessFile)
     {
         var work = Path.Combine(Path.GetTempPath(), "autopilot-tasks-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(work);
@@ -38,8 +41,8 @@ internal static class TasksHarness
                 if (Path.GetFileName(file) != "api.js") File.Copy(file, Path.Combine(work, Path.GetFileName(file)));
             }
 
-            var harness = Path.Combine(work, "tasks-harness.mjs");
-            File.Copy(Find("tests", "Autopilot.Web.Tests", "js", "tasks-harness.mjs"), harness);
+            var harness = Path.Combine(work, harnessFile);
+            File.Copy(Find("tests", "Autopilot.Web.Tests", "js", harnessFile), harness);
 
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work, StandardOutputEncoding = System.Text.Encoding.UTF8 };
             foreach (var arg in new[] { harness, scenario, work }) info.ArgumentList.Add(arg);
