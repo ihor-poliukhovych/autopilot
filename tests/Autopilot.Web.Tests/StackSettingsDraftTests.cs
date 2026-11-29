@@ -45,4 +45,20 @@ public sealed class StackSettingsDraftTests
     [Fact]
     public void The_agent_step_shows_the_allowed_commands_with_the_detected_evidence() =>
         Assert.Contains("allowedCommands", Js("setupform.js"), StringComparison.Ordinal);
+
+    // #334
+    [Fact]
+    public void Test_file_patterns_go_through_the_draft_and_the_paths_step_shows_them()
+    {
+        var config = new AutopilotConfig();
+        var draft = ProjectDraft.FromConfig(config, "web", "Web", "C:/code/web", "local");
+        Assert.Equal(config.Gate.TestPaths, draft.TestPaths);
+
+        var saved = (draft with { TestPaths = ["**/*.spec.ts", "**/*.test.tsx"] }).ApplyTo(config);
+
+        Assert.Equal(["**/*.spec.ts", "**/*.test.tsx"], saved.Gate.TestPaths);
+        var form = Js("setupform.js");
+        Assert.Contains("lines(draft, 'testPaths'", form, StringComparison.Ordinal);
+        Assert.Contains("analysis.testPaths", form, StringComparison.Ordinal);
+    }
 }

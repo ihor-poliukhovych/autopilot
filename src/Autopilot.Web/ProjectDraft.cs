@@ -48,6 +48,9 @@ public sealed record ProjectDraft
     public double MaxTestLinesChanged { get; init; } = 300;
     public bool RequireTestChange { get; init; } = true;
 
+    /// <summary>Glob patterns that mark a test file. Null keeps the saved list.</summary>
+    public IReadOnlyList<string>? TestPaths { get; init; }
+
     public string Trust { get; init; } = TrustLevels.Ask;
 
     /// <summary>Always "human": the agent never merges.</summary>
@@ -89,6 +92,7 @@ public sealed record ProjectDraft
             MaxSourceLinesChanged = config.Gate.MaxSourceLinesChanged,
             MaxTestLinesChanged = config.Gate.MaxTestLinesChanged,
             RequireTestChange = config.Gate.RequireTestChange,
+            TestPaths = config.Gate.TestPaths,
             Trust = config.Trust,
         };
     }
@@ -153,6 +157,7 @@ public sealed record ProjectDraft
                 MaxSourceLinesChanged = ToLimit(MaxSourceLinesChanged),
                 MaxTestLinesChanged = ToLimit(MaxTestLinesChanged),
                 RequireTestChange = RequireTestChange,
+                TestPaths = TestPaths is null ? current.Gate.TestPaths : Clean(TestPaths),
             },
             Roles = new RolesConfig
             {

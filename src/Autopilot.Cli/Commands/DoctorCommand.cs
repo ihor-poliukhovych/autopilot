@@ -196,6 +196,11 @@ public static partial class DoctorCommand
                 ? new CheckResult(CheckStatus.Ok, "writable paths", string.Join(", ", config.WritablePaths))
                 : new CheckResult(CheckStatus.Fail, "writable paths", $"nothing exists for: {string.Join(", ", missing)}", "Fix writablePaths in .autopilot/autopilot.json.")).ConfigureAwait(false);
 
+            if (facts is not null && TestFilesCheck(config, facts) is { } testFiles)
+            {
+                await Report(testFiles).ConfigureAwait(false);
+            }
+
             await Report(await ContextCheckAsync(projectRoot, config, git, baseBranch, ct).ConfigureAwait(false)).ConfigureAwait(false);
             if (facts is not null && AgentCommandsCheck(config, facts) is { } agentCommands)
             {
@@ -419,6 +424,26 @@ public static partial class DoctorCommand
 
         text.Append(Environment.NewLine).Append("        Full log: ").Append(logFile);
         return text.ToString();
+    }
+
+    /// <summary>
+    /// Warns when the gate asks for a test change but no file in the repository matches the test file patterns:
+    /// then every source change would be rejected.
+    /// </summary>
+    public static CheckResult? TestFilesCheck(AutopilotConfig config, StackFacts facts)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(facts);
+        if (!config.Gate.RequireTestChange || facts.Stacks.Count == 0)
+        {
+            return null;
+        }
+
+        var count = facts.CountMatching(config.Gate.TestPaths);
+        return count > 0
+            ? new CheckResult(CheckStatus.Ok, "test files", $"{count} file(s) match the test file patterns ({string.Join(", ", config.Gate.TestPaths)})")
+            : new CheckResult(CheckStatus.Warn, "test files", $"no file matches the test file patterns ({string.Join(", ", config.Gate.TestPaths)}), so a source change can never come with a test change",
+                "Set gate.testPaths in .autopilot/autopilot.json to the patterns of your test files (for example **/*.test.ts), or turn off gate.requireTestChange.");
     }
 
     /// <summary>

@@ -67,4 +67,44 @@ public sealed class StackProfileTests
 
         Assert.Equal(RoleConfig.ImplementerDefault.AllowedCommands, config.Roles.Implementer.AllowedCommands);
     }
+
+    // #334
+    [Fact]
+    public async Task A_front_end_project_counts_specs_next_to_the_code_as_tests()
+    {
+        using var folder = FrontEnd().Repository();
+
+        var analysis = await folder.AnalyzeAsync();
+        var config = AnalysisApplier.ToConfig(analysis);
+
+        Assert.Contains("**/*.test.*", config.Gate.TestPaths);
+        Assert.Contains("**/*.spec.*", config.Gate.TestPaths);
+        Assert.Contains("**/__snapshots__/**", config.Gate.TestPaths);
+        Assert.DoesNotContain("**/*Tests.cs", config.Gate.TestPaths);
+        Assert.Contains(analysis.TestPaths, d => d.Value == "**/*.test.*" && d.Evidence.Contains("1 file(s) match", StringComparison.Ordinal));
+        Assert.True(Autopilot.Core.Paths.GlobMatcher.IsMatch("src/App.test.tsx", config.Gate.TestPaths));
+        Assert.False(Autopilot.Core.Paths.GlobMatcher.IsMatch("src/App.tsx", config.Gate.TestPaths));
+    }
+
+    [Fact]
+    public async Task A_front_end_project_without_tests_gets_a_warning_and_the_usual_spec_patterns()
+    {
+        using var folder = new AnalyzerFolder("bare").File("package.json", """{ "scripts": { "build": "vite build" } }""").File("src/main.ts").Repository();
+
+        var analysis = await folder.AnalyzeAsync();
+
+        Assert.Contains("**/*.test.*", analysis.TestPaths.Select(d => d.Value));
+        Assert.All(analysis.TestPaths, d => Assert.Equal(Confidence.Low, d.Confidence));
+        Assert.Contains(analysis.Warnings, w => w.Contains("test change", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_dotnet_project_keeps_the_old_test_patterns()
+    {
+        using var folder = Dotnet().Repository();
+
+        var config = AnalysisApplier.ToConfig(await folder.AnalyzeAsync());
+
+        Assert.Equal(new GateConfig().TestPaths, config.Gate.TestPaths);
+    }
 }

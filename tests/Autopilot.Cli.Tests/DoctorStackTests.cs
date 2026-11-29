@@ -49,5 +49,30 @@ public sealed class DoctorStackTests
         var results = await RunAsync(repo, config);
 
         Assert.Equal(CheckStatus.Ok, results.Single(r => r.Name == "agent commands").Status);
+        Assert.Equal(CheckStatus.Ok, results.Single(r => r.Name == "test files").Status);
+    }
+
+    // #334
+    [Fact]
+    public async Task Dotnet_test_patterns_in_a_node_repository_are_a_warning_when_a_test_change_is_required()
+    {
+        using var repo = await FrontEndAsync();
+
+        var results = await RunAsync(repo, new AutopilotConfig());
+
+        var check = results.Single(r => r.Name == "test files");
+        Assert.Equal(CheckStatus.Warn, check.Status);
+        Assert.Contains("gate.testPaths", check.Fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task No_test_files_check_when_the_rule_is_off()
+    {
+        using var repo = await FrontEndAsync(withTests: false);
+        var config = new AutopilotConfig();
+
+        var results = await RunAsync(repo, config with { Gate = config.Gate with { RequireTestChange = false } });
+
+        Assert.DoesNotContain(results, r => r.Name == "test files");
     }
 }

@@ -101,6 +101,7 @@ export const STEPS = [
       return h('div', { class: 'form-grid' },
         field('Writable paths', lines(draft, 'writablePaths'), 'One pattern per line, for example src/** and tests/**. The agent cannot write anywhere else.'),
         field('Risk paths', lines(draft, 'riskPaths', 7), 'Patterns for security, configuration and project files. The agent cannot write them either.'),
+        field('Test files', lines(draft, 'testPaths', 5), 'Patterns that mark a test file for the gate, for example **/*.test.ts or **/*Tests/**. With "a source change must come with a test change" on, a change must touch one of them.'),
         field('Context documents', lines(draft, 'context', 3), 'Optional. Files or folders with project rules the agent reads on every run, for example docs/agent-rules.md. The agent cannot change them.'));
     },
   },
@@ -262,7 +263,7 @@ export function evidenceBox(analysis, group) {
   } else if (group === 'commands') {
     rows.push(evidenceRow('Build', analysis.build), evidenceRow('Test', analysis.test));
   } else if (group === 'paths') {
-    rows.push(...analysis.writablePaths.map(d => evidenceRow('Writable', d)), ...analysis.riskPaths.map(d => evidenceRow('Risk', d)), ...analysis.context.map(d => evidenceRow('Context', d)));
+    rows.push(...analysis.writablePaths.map(d => evidenceRow('Writable', d)), ...analysis.riskPaths.map(d => evidenceRow('Risk', d)), ...(analysis.testPaths || []).map(d => evidenceRow('Test files', d)), ...analysis.context.map(d => evidenceRow('Context', d)));
     if (!analysis.writablePaths.length) rows.unshift(evidenceRow('Writable', null));
   } else if (group === 'agent') {
     rows.push(...(analysis.agentCommands || []).map(d => evidenceRow('Implementer', d)));

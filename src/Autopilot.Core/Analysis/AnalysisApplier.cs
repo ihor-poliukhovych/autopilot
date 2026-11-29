@@ -32,6 +32,11 @@ public static class AnalysisApplier
             config = config with { Roles = config.Roles with { Implementer = config.Roles.Implementer with { AllowedCommands = [.. analysis.AgentCommands.Select(c => c.Value)] } } };
         }
 
+        if (analysis.TestPaths.Count > 0)
+        {
+            config = config with { Gate = config.Gate with { TestPaths = [.. analysis.TestPaths.Select(p => p.Value)] } };
+        }
+
         if (analysis.TaskSource.Value == ProjectRegistry.AzureDevOpsSource && analysis.AzureDevOps is { } ado)
         {
             var settings = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -94,6 +99,7 @@ public static class AnalysisApplier
         Group(text, "Writable paths", a.WritablePaths);
         Group(text, "Risk paths", a.RiskPaths);
         Group(text, "Agent commands", a.AgentCommands);
+        Group(text, "Test files", a.TestPaths);
         Group(text, "Context", a.Context);
         if (a.NeedsInput.Count > 0)
         {

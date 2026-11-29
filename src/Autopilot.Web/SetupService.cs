@@ -39,7 +39,7 @@ public sealed partial class SetupService(WebUiOptions options)
     {
         [1] = ["folder", "git repository", "base branch"],
         [2] = ["build command", "test command"],
-        [3] = ["writable paths", "context"],
+        [3] = ["writable paths", "test files", "context"],
         [4] = ["task source", "environment", "work items", "publisher", "local tasks", "azure devops"],
         [5] = ["identity", "config", "agent commands", "dotnet", "git", "claude"],
     };
