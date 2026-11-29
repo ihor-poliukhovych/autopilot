@@ -38,7 +38,7 @@ public sealed class TrackerTasksPageTests
         var side = Regex.Match(css, @"\.tasks-layout \.app-left, \.tasks-layout \.app-right\s*\{([^}]*)\}").Groups[1].Value;
         Assert.Contains("min-width: 0", side);
         Assert.Contains("max-width: 100%", side);
-        Assert.Matches(@"main:has\(\.tasks-layout\)\s*\{[^}]*max-width: none", css);
+        Assert.DoesNotMatch(@"main:has\(\.tasks-layout\)\s*\{[^}]*max-width:\s*none", css);
     }
 
     [Fact]

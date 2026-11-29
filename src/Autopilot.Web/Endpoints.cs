@@ -67,6 +67,7 @@ internal static class Endpoints
         api.MapPost("/wizard/repo-assets", (FolderBody b) => SetupService.RepoAssetsOf(b.Folder ?? string.Empty));
         api.MapPost("/wizard/check",(StepBody b, SetupService s, CancellationToken ct) => s.CheckAsync(b.Step, b.Draft, ct));
         api.MapPost("/wizard/models", (ProjectDraft draft, SetupService s) => s.EffectiveModels(draft));
+        api.MapGet("/models/known", () => Autopilot.Core.Models.KnownModels.Default.Ids);
         api.MapPost("/wizard/azure-devops/preview", (PreviewBody b, SetupService s, CancellationToken ct) => s.PreviewAsync(b.Draft, b.Skip ?? 0, ct));
         api.MapPost("/projects", async (ProjectDraft draft, SetupService s, CancellationToken ct) =>
             Results.Created($"/api/projects/{draft.Key}", await s.CreateAsync(draft, ct).ConfigureAwait(false)));
@@ -112,7 +113,10 @@ internal static class Endpoints
             var scope = p.Get(key);
             var slot = new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).Slots()
                 .FirstOrDefault(s => s.WorkItemId == id && s.State == "running");
-            return PipelineRunView.For(scope.AgentRuns, id, slot) with { Questions = TaskQuestions.For(scope, id) };
+            var runsLog = Autopilot.Core.Local.ProjectPaths.IsValidId(id)
+                ? Path.Combine(Autopilot.Core.Local.ProjectPaths.RunFolder(scope.Project.RepositoryFolder, id, scope.DataFolder), "runs.jsonl")
+                : null;
+            return PipelineRunView.For(scope.AgentRuns, id, slot, runsLog) with { Questions = TaskQuestions.For(scope, id) };
         });
         tasks.MapPost("/{id}/start", (string key, string id, ProjectScopes p, TaskOperations t) => t.Start(p.Get(key), id));
         tasks.MapPost("/{id}/triage", (string key, string id, ProjectScopes p, TaskOperations t) =>
