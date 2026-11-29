@@ -786,6 +786,18 @@ keep what they have. The coming design restyles the component; pages only call i
 
 Consequences: the Pipeline list is read every 10 s even when nothing runs.
 
+## D-048 The Tasks page keeps the centred page width (accepted, 2026-11-29)
+
+At about 1885 px, the header and the tab bar sat in the centred 1400 px column, but the Tasks page did not: a rule
+made its main column full width. The list with an open task started at the left edge of the screen, the panel and
+its Close button went to the right edge, and the five count chips wrapped onto two lines in the 380 px list.
+
+Decision: the Tasks page uses the same centred width as the header and every other page. The table fills that width
+and no more. With a task open on a screen 1200 px or wider, the list column is 520 px, so the count chips stay on one
+line; below that it stays 380 px. This replaces the earlier "Tasks uses the full width" rule.
+
+Consequences: on a wide screen the Tasks page has side margins like the other pages.
+
 ## D-049 The GoOps look: GoOps tokens, Overpass and one shared base for every page (accepted, 2026-11-29)
 
 The owner found the Autopilot UI much worse than GoOps Autopilot: warm paper colours, mixed button styles, filters on

@@ -89,7 +89,7 @@ public sealed class GoOpsBaseTests
         {
             var rule = Rule(css, sel);
             Assert.Contains("max-width: var(--page-max)", rule);
-            Assert.Contains("padding-inline: var(--page-pad)", rule);
+            Assert.Matches(@"padding: \S+ var\(--page-pad\)", rule);
         }
         Assert.Contains("border: 5px solid var(--blue)", Rule(css, ".brand-ring"));
         Assert.Contains("border-bottom: 3px solid transparent", Rule(css, ".tabs a"));

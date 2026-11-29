@@ -54,3 +54,8 @@ Checkboxes feed the selection bar (Move to group..., Add to the pool, Close). A 
 into that group; dropped on the table's header row it leaves its group. Both go to
 `POST /tasks/{id}/parent`, and `canMoveTo` from `tree.js` refuses a move into the task itself or its own
 descendants.
+
+## Width
+
+The Tasks page sits in the centred page width (`--page-max`, 1400 px) like the header; the table fills it and the
+list beside an open task is 520 px from 1200 px up, so the count chips fit on one line (D-048).

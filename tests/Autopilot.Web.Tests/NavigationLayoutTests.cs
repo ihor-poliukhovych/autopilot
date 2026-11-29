@@ -38,7 +38,7 @@ public sealed class NavigationLayoutTests
     {
         var css = Wwwroot("app.css");
         var main = Regex.Match(css, @"^main \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value;
-        Assert.Contains("padding-inline: var(--page-pad)", main);
+        Assert.Matches(@"padding: \S+ var\(--page-pad\)", main);
         var strip = Regex.Match(css, @"^\.stats-strip \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value;
         Assert.Contains("height: 34px", strip);
         Assert.DoesNotContain("overflow", strip);
