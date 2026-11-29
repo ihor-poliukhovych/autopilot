@@ -1,7 +1,7 @@
 import { get, post, put } from './api.js';
-import { h, clear, toast, badge, ago, field, emptyState, busy, ask, liveIndicator, svgIcon } from './dom.js';
+import { h, clear, append, toast, badge, ago, field, emptyState, busy, ask, liveIndicator, svgIcon } from './dom.js';
 import { filterChip } from './ui.js';
-import { emptyFilter, isFiltered, taskEntries, matches, chipOptions, pruneTree, sortNodes, plainLabels, dependsOn } from './tasks-filter.js';
+import { defaultFilter, isChanged, isFiltered, taskEntries, matches, chipOptions, pruneTree, sortNodes, plainLabels, dependsOn } from './tasks-filter.js';
 import { expandedStore, findNode } from './tree.js';
 import { parseEditRoute, renderShell } from './taskedit.js';
 import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel } from './pipeline.js';
@@ -23,7 +23,9 @@ export async function render(ctx) {
   if (editing) layout.className += ' split';
   const paintLayout = () => layout.classList.toggle('has-detail', !!sel.id);
   paintLayout();
-  ctx.view.append(layout);
+  // The stats and the filter row span the page above the list and the panel (#572 design).
+  const top = h('div', { class: 'tasks-top', 'data-part': 'tasks-top' });
+  ctx.view.append(top, layout);
 
   const select = async id => {
     sel.id = id === null ? null : String(id);
@@ -47,7 +49,7 @@ export async function render(ctx) {
     await renderTaskPanel({ ...ctx, view: box }, sel, () => sel.reloadList?.());
   };
   sel.open = select;
-  const stop = await renderList({ ...ctx, view: left }, sel, select);
+  const stop = await renderList({ ...ctx, view: left, head: top }, sel, select);
   await sel.loadDetail();
   return stop;
 }
@@ -161,7 +163,7 @@ async function renderList(ctx, sel, select) {
   let timer = null;
   let data = null;
   let tree = null;
-  const filter = emptyFilter();
+  const filter = defaultFilter();
   let sort = { key: null, dir: 'asc' };
   const selected = new Set(); // ids of the checked task rows; survives a list reload
   const expanded = expandedStore(`autopilot.tasks.tree.${key}`); // collapsed groups, remembered in localStorage
@@ -178,7 +180,7 @@ async function renderList(ctx, sel, select) {
 
   const go = () => load().catch(e => toast(e.message, true));
   const live = liveIndicator({ every: 5, onRefresh: () => load().catch(e => { live.beat(false); throw e; }) });
-  const chips = Object.fromEntries(CHIPS.map(([k, label]) => [k, filterChip({ key: k, label, onChange: values => { filter[k] = values; paint(); } })]));
+  const chips = Object.fromEntries(CHIPS.map(([k, label]) => [k, filterChip({ key: k, label, selected: filter[k], onChange: values => { filter[k] = values; paint(); } })]));
   const stats = h('div', { class: 'tb-stats', 'data-part': 'task-filters', role: 'group', 'aria-label': 'Filter tasks by triage' });
   const controls = h('div', { class: 'tb-controls' });
   const viewToggle = h('button', { type: 'button', class: 'toggle-pill tb-view', 'aria-pressed': String(flat), title: 'Show the tasks without their groups',
@@ -194,12 +196,13 @@ async function renderList(ctx, sel, select) {
   const bar = h('div', { class: 'card row between bulk-bar', 'data-part': 'selection-bar', hidden: true });
   const box = h('div', { class: 'tt card', role: 'table', 'aria-label': 'Tasks', 'data-part': 'task-table' });
   const empty = h('div', {});
-  holder.append(head, notes, bar, box, empty);
+  (ctx.head || holder).append(head);
+  holder.append(notes, bar, box, empty);
 
   function clearFilter() {
-    Object.assign(filter, emptyFilter());
+    Object.assign(filter, defaultFilter());
     search.value = '';
-    for (const [k] of CHIPS) chips[k].choose([]);
+    for (const [k] of CHIPS) chips[k].choose(filter[k]);
     paint();
   }
   const pickTriage = value => { filter.triage = value ? [value] : []; chips.triage.choose(filter.triage); paint(); };
@@ -289,7 +292,7 @@ async function renderList(ctx, sel, select) {
     for (const [k] of CHIPS) chips[k].update(options[k]);
     const filtered = isFiltered(filter);
     const keep = new Set(entries.filter(e => matches(e, filter, cards, jobs)).map(e => e.id));
-    clearBtn.hidden = !filtered;
+    clearBtn.hidden = !isChanged(filter);
     shown.textContent = entries.length ? (filtered ? `${keep.size} of ${entries.length}` : `${entries.length} tasks`) : '';
     box.hidden = false;
     if (!entries.length) {
@@ -309,7 +312,7 @@ async function renderList(ctx, sel, select) {
     const nodes = flat
       ? entries.filter(e => keep.has(e.id)).map(e => ({ ...(e.node || { id: e.item.id, title: e.item.title }), children: [] }))
       : filtered ? pruneTree(base0, keep) : base0;
-    const rows = treeRows(sortNodes(nodes, sort, byId, cards, jobs), byId, filtered ? null : expanded);
+    const rows = treeRows(sortNodes(nodes, sort, byId, cards, jobs), byId, expanded);
     renderTable(box, rows, {
       cards, jobs, triageJobs: data.triageJobs || {}, expanded, nodes: tree || [],
       onSelect: select, onRepaint: paint, check, sort,
@@ -363,7 +366,7 @@ function groupMenu(ctx, reload) {
   const { key } = ctx;
   const menu = h('details', { class: 'tb-menu', 'data-part': 'group-menu' });
   const close = () => { menu.open = false; };
-  menu.append(h('summary', { class: 'tb-btn' }, 'Group'),
+  menu.append(h('summary', { class: 'btn tb-btn' }, 'Group'),
     h('div', { class: 'tb-menu-list card stack' },
       h('button', { type: 'button', onclick: async () => { close(); await groupAutomatically(key, reload); } }, 'Group automatically'),
       h('button', { type: 'button', onclick: async () => {
@@ -567,7 +570,7 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
     const act = async (button, path, done) => busy(button, async () => { try { await post(`${base(key)}/tasks/${encodeURIComponent(t.number)}/${path}`); toast(done); await load(); } catch (e) { toast(e.message, true); } });
     const fact = (label, ...value) => [h('dt', {}, label), h('dd', {}, ...value)];
     clear(holder);
-    holder.append(
+    append(holder, [
       inPanel ? null : h('h1', {}, `#${t.number} ${t.title}`),
       h('div', { class: 'task-acts', 'data-part': 'task-actions' },
         t.closed ? null : h('button', { type: 'button', class: 'link', onclick: ev => act(ev.currentTarget, 'start', 'Started. Follow it on the Pipeline page.') }, 'Start now'),
@@ -596,7 +599,7 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
         } }, 'Add comment')))),
       h('details', { class: 'task-history', 'data-part': 'task-history' },
         h('summary', { class: 'task-sec' }, `History · ${detail.history.length}`),
-        detail.history.length ? h('ul', { class: 'task-history-list' }, detail.history.map(e => h('li', {}, `${e.summary} `, h('span', { class: 'when' }, dayTime(e.createdAt)), e.detail ? h('div', { class: 'muted small prewrap' }, e.detail) : null))) : h('p', { class: 'muted' }, 'Nothing yet.')));
+        detail.history.length ? h('ul', { class: 'task-history-list' }, detail.history.map(e => h('li', {}, `${e.summary} `, h('span', { class: 'when' }, dayTime(e.createdAt)), e.detail ? h('div', { class: 'muted small prewrap' }, e.detail) : null))) : h('p', { class: 'muted' }, 'Nothing yet.'))]);
     // Only a change made here (save, close, comment, triage) refreshes the list; the first paint must not.
     if (changed && !first) changed();
   }

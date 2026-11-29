@@ -246,10 +246,13 @@ switch (scenario) {
     search.value = ''; search.fire('input'); await settle();
     view.querySelectorAll('.tb-stat').find(b => b.textContent.startsWith('Agent-ready')).fire('click'); await settle();
     const statPick = ids(view);
+    view.querySelectorAll('.tb-clear')[0].fire('click'); await settle();
+    tick(chip('state'), 'closed'); await settle();
+    const withClosed = ids(view);
     const live = view.querySelectorAll('.live').length;
     const refreshButtons = view.querySelectorAll('.tb-btn').filter(b => b.textContent === 'Refresh').length;
     stop();
-    result = { chips, all, needsPerson, set, shown, cleared, p2, flat, searched, statPick, live, refreshButtons, listsBefore, listsAfter: lists() };
+    result = { chips, all, withClosed, needsPerson, set, shown, cleared, p2, flat, searched, statPick, live, refreshButtons, listsBefore, listsAfter: lists() };
     break;
   }
   case 'look-tasktab': {

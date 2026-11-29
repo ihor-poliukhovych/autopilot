@@ -16,14 +16,16 @@ public sealed class TasksGoOpsLookTests
     {
         if (TasksHarness.Run("look-filters") is not { } r) return;
         Assert.Equal(["state", "triage", "step", "label", "parent"], Strings(r.GetProperty("chips")));
-        Assert.Equal(["10", "1", "2", "3", "4", "5"], Strings(r.GetProperty("all")));
+        // The page opens on the open tasks (STATE Open); the closed one shows when Closed is ticked too.
+        Assert.Equal(["10", "1", "2", "3", "4"], Strings(r.GetProperty("all")));
+        Assert.Equal(["10", "1", "2", "3", "4", "5"], Strings(r.GetProperty("withClosed")));
         // A filtered tree keeps the group of a matching task, so the task stays in its place.
         Assert.Equal(["10", "1"], Strings(r.GetProperty("needsPerson")));
-        Assert.Equal(1, r.GetProperty("set").GetInt32());
+        Assert.Equal(2, r.GetProperty("set").GetInt32());
         Assert.Equal("1 of 5", r.GetProperty("shown").GetString());
-        Assert.Equal(["10", "1", "2", "3", "4", "5"], Strings(r.GetProperty("cleared")));
+        Assert.Equal(["10", "1", "2", "3", "4"], Strings(r.GetProperty("cleared")));
         Assert.Equal(["4"], Strings(r.GetProperty("p2")));
-        Assert.Equal(["1", "2", "3", "4", "5"], Strings(r.GetProperty("flat")));
+        Assert.Equal(["1", "2", "3", "4"], Strings(r.GetProperty("flat")));
         Assert.Equal(["4"], Strings(r.GetProperty("searched")));
         Assert.Equal(["10", "2", "4"], Strings(r.GetProperty("statPick")));
         Assert.Equal(r.GetProperty("listsBefore").GetInt32(), r.GetProperty("listsAfter").GetInt32());

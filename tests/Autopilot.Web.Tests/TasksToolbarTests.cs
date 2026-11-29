@@ -39,7 +39,7 @@ public sealed class TasksToolbarTests
         var js = Wwwroot("js/tasks.js");
         Assert.Matches(@"h\('div', \{ class: 'filters tb-filters', 'data-part': 'task-search' \},\s*CHIPS\.map", js);
         Assert.Contains("h('label', { class: 'tb-searchbox' }, svgIcon(LOUPE, 13, 13), search)", js);
-        Assert.Contains("search.value = '';\n    for (const [k] of CHIPS) chips[k].choose([]);", js.Replace("\r\n", "\n"));
+        Assert.Contains("search.value = '';\n    for (const [k] of CHIPS) chips[k].choose(filter[k]);", js.Replace("\r\n", "\n"));
     }
 
     [Fact]

@@ -10,7 +10,11 @@ export const NO_GROUP = 'none';
 const DEPENDS = /^depends-on[:-](\S+)$/i;
 
 export const emptyFilter = () => ({ state: [], triage: [], step: [], label: [], parent: [], q: '' });
+/** The page opens on the open tasks (the design's STATE Open chip); Clear goes back to this. */
+export const defaultFilter = () => ({ ...emptyFilter(), state: ['open'] });
 export const isFiltered = f => !!(f.q || f.state.length || f.triage.length || f.step.length || f.label.length || f.parent.length);
+/** True when the filter differs from the default, so Clear has something to clear. */
+export const isChanged = f => JSON.stringify({ ...f, q: f.q || '' }) !== JSON.stringify(defaultFilter());
 
 /** The labels shown as chips (a depends-on label is shown as "Depends on" instead) and the tasks it depends on. */
 export const plainLabels = labels => (labels || []).filter(l => !DEPENDS.test(l));
