@@ -93,6 +93,7 @@ internal static class Endpoints
             t.Comment(p.Get(key), number, b.Text ?? string.Empty));
         tasks.MapPost("/{number:int}/close", (string key, int number, ProjectScopes p, TaskOperations t) => new { changed = t.SetClosed(p.Get(key), number, true) });
         tasks.MapPost("/{number:int}/reopen", (string key, int number, ProjectScopes p, TaskOperations t) => new { changed = t.SetClosed(p.Get(key), number, false) });
+        tasks.MapGet("/{id}/card", (string key, string id, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.CardAsync(p.Get(key), id, ct));
         tasks.MapGet("/{id}/steps", (string key, string id, ProjectScopes p) =>
         {
             var scope = p.Get(key);
