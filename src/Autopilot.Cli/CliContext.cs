@@ -55,6 +55,9 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
     /// <summary>False skips the dotnet, git and claude version checks in doctor (tests never start claude).</summary>
     public bool DoctorChecksTools { get; init; } = true;
 
+    /// <summary>Tells whether this process runs inside an app container (a redirected %LOCALAPPDATA%). Null checks the real process.</summary>
+    public Func<bool>? AppContainerDetector { get; init; }
+
     /// <summary>What <c>project add --detect</c> uses to look at a folder. Null means the real analyzer and the git history reader.</summary>
     public Func<string, CancellationToken, Task<Core.Analysis.ProjectDetection>>? Detector { get; init; }
 

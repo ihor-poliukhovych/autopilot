@@ -208,6 +208,30 @@ need more rights for sign-in triggers) you get a note, and you can run `schedule
 The Pool page has the same: date, time, repeat, stop time, limit, a confirmation that describes
 what will happen, the next run, and a button to cancel.
 
+## Running the pool from an app container
+
+On Windows, a process started from a packaged (MSIX) app, such as the Claude desktop app, runs in an
+app container: it sees `%LOCALAPPDATA%` redirected to `...\Packages\<name>\LocalCache\Local`. The pool
+puts its worktrees under `%LOCALAPPDATA%`, but its child processes (build, tests, git) can run outside
+the redirection and look in the real folder. The build then fails with "Could not find a part of the
+path", and the check after a merge into the integration branch undoes the merge.
+
+Autopilot detects this: `%LOCALAPPDATA%` contains both `\Packages\` and `\LocalCache\Local`, or the
+process has a package identity. Then:
+
+- `autopilot doctor` prints a WARN line named `app container` with a fix (a warning does not fail doctor);
+- `autopilot pool run` prints the same warning, and it is the first entry of the run's timeline;
+- the Pool page status shows "started inside an app container: builds may fail".
+
+The fix is to start the pool outside the app:
+
+- from a normal terminal (Windows Terminal, PowerShell or cmd opened from the Start menu):
+  `autopilot pool run`;
+- or as a scheduled task: `autopilot schedule set --at HH:mm --yes` (see "Scheduled runs"), which Task
+  Scheduler starts as the current user, outside any app container.
+
+The worktree root does not change in this version.
+
 ## Command line
 
 ```

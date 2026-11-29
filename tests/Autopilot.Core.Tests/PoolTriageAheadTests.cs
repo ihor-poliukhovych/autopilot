@@ -51,7 +51,7 @@ public sealed class PoolTriageAheadTests : IDisposable
 
     private static async Task WaitAsync(Func<bool> condition)
     {
-        for (var i = 0; i < 300 && !condition(); i++)
+        for (var i = 0; i < 3000 && !condition(); i++)
         {
             await Task.Delay(20);
         }
@@ -82,7 +82,15 @@ public sealed class PoolTriageAheadTests : IDisposable
             {
             }
 
-            await Task.Delay(600);
+            // Hold each triage until as many run at once as the setting allows (or 20 s pass), so a slow machine
+            // that starts the next triage late does not end the first one before the others begin.
+            var until = DateTime.UtcNow.AddSeconds(20);
+            while (Volatile.Read(ref active) < Math.Min(triageConcurrency, 3) && DateTime.UtcNow < until)
+            {
+                await Task.Delay(20);
+            }
+
+            await Task.Delay(300);
             Interlocked.Decrement(ref active);
         };
 

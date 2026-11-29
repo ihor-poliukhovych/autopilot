@@ -27,6 +27,16 @@ public static class AnalysisApplier
             Context = [.. analysis.Context.Where(c => c.Confidence != Confidence.Low).Select(c => c.Value)],
         };
 
+        if (analysis.AgentCommands.Count > 0)
+        {
+            config = config with { Roles = config.Roles with { Implementer = config.Roles.Implementer with { AllowedCommands = [.. analysis.AgentCommands.Select(c => c.Value)] } } };
+        }
+
+        if (analysis.TestPaths.Count > 0)
+        {
+            config = config with { Gate = config.Gate with { TestPaths = [.. analysis.TestPaths.Select(p => p.Value)] } };
+        }
+
         if (analysis.TaskSource.Value == ProjectRegistry.AzureDevOpsSource && analysis.AzureDevOps is { } ado)
         {
             var settings = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -73,9 +83,14 @@ public static class AnalysisApplier
         Line("Git root", a.GitRoot);
         text.AppendLine($"  Remotes       {(a.Remotes.Count == 0 ? "(none)" : string.Join("; ", a.Remotes.Select(r => $"{r.Name} = {r.Url} ({r.Kind})")))}");
         Line("Base branch", a.BaseBranch);
+        Line("Read from", a.ReadFrom);
         text.AppendLine($"  Stacks        {(a.Stacks.Count == 0 ? "(none recognised)" : string.Join("; ", a.Stacks.Select(s => $"{s.Kind} in {s.Path} ({s.Evidence})")))}");
         Line("Build", a.Build);
         Line("Test", a.Test);
+        foreach (var check in a.Checks)
+        {
+            Line("  in build", check);
+        }
         Line("Task source", a.TaskSource);
         if (a.AzureDevOps is { } ado)
         {
@@ -88,6 +103,8 @@ public static class AnalysisApplier
         Line("Name", a.DisplayName);
         Group(text, "Writable paths", a.WritablePaths);
         Group(text, "Risk paths", a.RiskPaths);
+        Group(text, "Agent commands", a.AgentCommands);
+        Group(text, "Test files", a.TestPaths);
         Group(text, "Context", a.Context);
         if (a.NeedsInput.Count > 0)
         {

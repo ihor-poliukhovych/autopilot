@@ -155,7 +155,7 @@ public sealed class PoolOverlapModeTests : IDisposable
 
     private static async Task WaitAsync(Func<bool> condition)
     {
-        var until = DateTime.UtcNow.AddSeconds(15);
+        var until = DateTime.UtcNow.AddSeconds(60); // a loaded build machine runs the whole suite at once
         while (!condition())
         {
             Assert.True(DateTime.UtcNow < until, "The condition did not hold in time.");

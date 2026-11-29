@@ -90,6 +90,12 @@ public sealed class PoolRunOptions
 
     /// <summary>The link of the final pull request, read when the run finishes. Null or a null result means none.</summary>
     public Func<string?>? FinalPrUrl { get; init; }
+
+    /// <summary>
+    /// Tells whether the pool runs inside an app container (see <see cref="Process.AppContainer"/>). When it says
+    /// yes, the run's first event is a warning. Null does not check.
+    /// </summary>
+    public Func<bool>? AppContainerDetector { get; init; }
 }
 
 /// <summary>
@@ -170,6 +176,11 @@ public sealed class PoolRunner(
                     events.Append(runId, runEvent, clock.GetUtcNow(), taskId, detail);
                 }
             }
+        }
+
+        if (_options.AppContainerDetector?.Invoke() == true)
+        {
+            Record(PoolRunEvent.AppContainerWarning, null, Process.AppContainer.RunLogWarning);
         }
 
         Record(PoolRunEvent.Enqueue);

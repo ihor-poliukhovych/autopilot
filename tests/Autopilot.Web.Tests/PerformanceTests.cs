@@ -131,7 +131,6 @@ public sealed class PerformanceTests
             ++attempts == 1 ? throw new InvalidOperationException("tracker down") : Task.FromResult<IReadOnlyList<WorkItem>>([]);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => cache.GetAsync("p", Fetch, default));
-        await Eventually(() => true);
         Assert.Empty(await cache.GetAsync("p", Fetch, default));
         Assert.Equal(2, attempts);
     }
