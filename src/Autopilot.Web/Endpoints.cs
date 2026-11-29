@@ -116,6 +116,7 @@ internal static class Endpoints
         // ----- knowledge base: read only -----
         project.MapGet("/kb/tree", (string key, ProjectScopes p) => KnowledgeReader.Tree(p.Get(key)));
         project.MapGet("/kb/entry", (string key, string? path, ProjectScopes p) => KnowledgeReader.Entry(p.Get(key), path));
+        project.MapGet("/kb/search", (string key, string? q, string? kind, int? limit, ProjectScopes p) => KnowledgeSearch.Search(p.Get(key), q, kind, limit));
 
         // ----- knowledge base: writes stay uncommitted in the working tree -----
         project.MapPost("/kb/entry", (string key, KnowledgeBody b, ProjectScopes p) =>

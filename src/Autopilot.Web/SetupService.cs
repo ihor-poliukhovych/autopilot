@@ -55,9 +55,9 @@ public sealed partial class SetupService(WebUiOptions options)
     {
         [1] = ["folder", "git repository", "base branch"],
         [2] = ["build command", "test command"],
-        [3] = ["writable paths", "context"],
+        [3] = ["writable paths", "test files", "context"],
         [4] = ["task source", "environment", "work items", "publisher", "local tasks", "azure devops"],
-        [5] = ["identity", "config", "dotnet", "git", "claude"],
+        [5] = ["identity", "config", "agent commands", "dotnet", "node", "npm", "pnpm", "yarn", "python", "go", "cargo", "mvn", "gradle", "git", "claude"],
     };
 
     /// <summary>A draft with the values found for a folder (build and test commands, paths, base branch).</summary>

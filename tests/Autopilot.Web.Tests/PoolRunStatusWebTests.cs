@@ -192,4 +192,35 @@ public sealed class PoolRunStatusWebTests
         Assert.Equal("7", timeline[1].GetProperty("taskId").GetString());
         Assert.Equal(1, body.GetProperty("agentRunsToday").GetInt32());
     }
+
+    [Fact]
+    public async Task A_run_started_inside_an_app_container_shows_the_warning_in_the_status()
+    {
+        await using var ui = await WithProjectAsync();
+        var pool = new PoolService(ui.Workspace, "demo");
+        pool.Add("1");
+        var runner = new PoolRunner(pool, new Autopilot.Core.Runs.RunStore(ui.Workspace, "demo"), new ProjectRunLock(ui.Workspace, _ => false), "demo",
+            (id, _) => Task.FromResult(new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id)),
+            new PoolRunOptions { Config = () => new Autopilot.Core.Config.PoolConfig(), Events = new PoolRunEventStore(ui.Workspace), AppContainerDetector = () => true });
+        await runner.RunAsync(null, Path.Combine(ui.Workspace.ProjectFolder("demo"), "report"), CancellationToken.None);
+
+        var (_, body) = await ui.GetAsync(StatusUrl);
+
+        Assert.Equal("started inside an app container: builds may fail", body.GetProperty("warning").GetString());
+        Assert.Equal("AppContainerWarning", body.GetProperty("timeline").EnumerateArray().First().GetProperty("event").GetString());
+    }
+
+    [Fact]
+    public async Task A_normal_run_has_no_warning_in_the_status()
+    {
+        await using var ui = await WithProjectAsync();
+        var events = new PoolRunEventStore(ui.Workspace);
+        events.Append("normal", PoolRunEvent.Enqueue, DateTimeOffset.UtcNow);
+        events.Append("normal", PoolRunEvent.Start, DateTimeOffset.UtcNow);
+
+        var (_, body) = await ui.GetAsync(StatusUrl);
+
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, body.GetProperty("warning").ValueKind);
+        Assert.Null(PoolOperations.RunWarning([]));
+    }
 }

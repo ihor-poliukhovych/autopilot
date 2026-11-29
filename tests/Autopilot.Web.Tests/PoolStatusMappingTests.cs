@@ -115,6 +115,19 @@ public sealed class PoolStatusMappingTests
     }
 
     [Fact]
+    public void An_app_container_warning_becomes_an_amber_chip_and_a_timeline_entry()
+    {
+        var chips = Eval("m.subChips({ status: 'Running', subStatus: 'Working', slots: [], queue: [], warning: 'started inside an app container: builds may fail' }).chips.map(c => c.text + ':' + c.tone)");
+        var none = Eval("m.subChips({ status: 'Running', subStatus: 'Working', slots: [], queue: [] }).chips.map(c => c.text)");
+        var entry = Eval("m.eventView({ event: 'AppContainerWarning', detail: 'x' })");
+        if (chips is null || none is null || entry is null) return;
+        Assert.Equal(["working:run", "started inside an app container: builds may fail:need"], chips.Value.EnumerateArray().Select(c => c.GetString()!));
+        Assert.Equal(["working"], none.Value.EnumerateArray().Select(c => c.GetString()!));
+        Assert.Equal("Started inside an app container: builds may fail", entry.Value.GetProperty("text").GetString());
+        Assert.Equal("bad", entry.Value.GetProperty("tone").GetString());
+    }
+
+    [Fact]
     public void The_pill_says_not_running_when_no_run_holds_the_project()
     {
         var idle = Eval("m.statePill({ status: 'Running' }, false).text");

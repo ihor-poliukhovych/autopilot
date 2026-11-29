@@ -16,7 +16,8 @@ public sealed record AdoDraft
     public string ClientSecretVariable { get; init; } = "AUTOPILOT_ADO_CLIENT_SECRET";
 }
 
-public sealed record RoleDraft(string? Model, int MaxToolCalls);
+/// <summary>One role's settings. <paramref name="AllowedCommands"/> null keeps the saved list.</summary>
+public sealed record RoleDraft(string? Model, int MaxToolCalls, IReadOnlyList<string>? AllowedCommands = null);
 
 public sealed record IdentityDraft(string Name, string Email);
 
@@ -46,6 +47,10 @@ public sealed record ProjectDraft
     public double MaxSourceLinesChanged { get; init; } = 150;
     public double MaxTestLinesChanged { get; init; } = 300;
     public bool RequireTestChange { get; init; } = true;
+
+    /// <summary>Glob patterns that mark a test file. Null keeps the saved list.</summary>
+    public IReadOnlyList<string>? TestPaths { get; init; }
+
     public string Trust { get; init; } = TrustLevels.Ask;
 
     /// <summary>Which of the repository's own agent assets a run may see: none (the default), rules or rules+skills.</summary>
@@ -83,13 +88,14 @@ public sealed record ProjectDraft
                 ClientSecretVariable = Get("clientSecretVariable", "AUTOPILOT_ADO_CLIENT_SECRET"),
             },
             Identity = new IdentityDraft(config.Identity?.Name ?? "Autopilot", config.Identity?.Email ?? "autopilot@localhost"),
-            Triage = new RoleDraft(config.Roles.Triage.Model, config.Roles.Triage.MaxToolCalls),
-            Implementer = new RoleDraft(config.Roles.Implementer.Model, config.Roles.Implementer.MaxToolCalls),
-            Reviewer = new RoleDraft(config.Roles.Reviewer.Model, config.Roles.Reviewer.MaxToolCalls),
+            Triage = new RoleDraft(config.Roles.Triage.Model, config.Roles.Triage.MaxToolCalls, config.Roles.Triage.AllowedCommands),
+            Implementer = new RoleDraft(config.Roles.Implementer.Model, config.Roles.Implementer.MaxToolCalls, config.Roles.Implementer.AllowedCommands),
+            Reviewer = new RoleDraft(config.Roles.Reviewer.Model, config.Roles.Reviewer.MaxToolCalls, config.Roles.Reviewer.AllowedCommands),
             MaxFilesChanged = config.Gate.MaxFilesChanged,
             MaxSourceLinesChanged = config.Gate.MaxSourceLinesChanged,
             MaxTestLinesChanged = config.Gate.MaxTestLinesChanged,
             RequireTestChange = config.Gate.RequireTestChange,
+            TestPaths = config.Gate.TestPaths,
             Trust = config.Trust,
             RepoAssets = config.RepoAssets,
         };
@@ -156,12 +162,13 @@ public sealed record ProjectDraft
                 MaxSourceLinesChanged = ToLimit(MaxSourceLinesChanged),
                 MaxTestLinesChanged = ToLimit(MaxTestLinesChanged),
                 RequireTestChange = RequireTestChange,
+                TestPaths = TestPaths is null ? current.Gate.TestPaths : Clean(TestPaths),
             },
             Roles = new RolesConfig
             {
-                Triage = current.Roles.Triage with { Model = Model(Triage.Model), MaxToolCalls = Triage.MaxToolCalls },
-                Implementer = current.Roles.Implementer with { Model = Model(Implementer.Model), MaxToolCalls = Implementer.MaxToolCalls },
-                Reviewer = current.Roles.Reviewer with { Model = Model(Reviewer.Model), MaxToolCalls = Reviewer.MaxToolCalls },
+                Triage = current.Roles.Triage with { Model = Model(Triage.Model), MaxToolCalls = Triage.MaxToolCalls, AllowedCommands = Triage.AllowedCommands is null ? current.Roles.Triage.AllowedCommands : Clean(Triage.AllowedCommands) },
+                Implementer = current.Roles.Implementer with { Model = Model(Implementer.Model), MaxToolCalls = Implementer.MaxToolCalls, AllowedCommands = Implementer.AllowedCommands is null ? current.Roles.Implementer.AllowedCommands : Clean(Implementer.AllowedCommands) },
+                Reviewer = current.Roles.Reviewer with { Model = Model(Reviewer.Model), MaxToolCalls = Reviewer.MaxToolCalls, AllowedCommands = Reviewer.AllowedCommands is null ? current.Roles.Reviewer.AllowedCommands : Clean(Reviewer.AllowedCommands) },
             },
             Modules = current.Modules with { WorkItems = workItems, Publisher = publisher },
         };
