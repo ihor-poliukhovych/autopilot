@@ -89,6 +89,12 @@ public sealed record AutopilotConfig
     /// </summary>
     public IReadOnlyList<string> Context { get; init; } = [];
 
+    /// <summary>
+    /// Which of the repository's own agent assets a run may see: "none" (default), "rules" or "rules+skills".
+    /// MCP config and settings files are never applied, whatever the value. See docs/REPO-ASSETS.md.
+    /// </summary>
+    public string RepoAssets { get; init; } = Config.RepoAssets.None;
+
     /// <summary>Who merges. Only "human" exists: the agent never merges.</summary>
     public MergeConfig Merge { get; init; } = new();
 

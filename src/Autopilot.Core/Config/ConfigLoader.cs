@@ -177,6 +177,11 @@ public static class ConfigLoader
             problems.Add($"trust is \"{config.Trust}\". Use one of: {string.Join(", ", TrustLevels.All)}.");
         }
 
+        if (!Config.RepoAssets.All.Contains(config.RepoAssets ?? string.Empty, StringComparer.Ordinal))
+        {
+            problems.Add($"repoAssets is \"{config.RepoAssets}\". Use one of: {string.Join(", ", Config.RepoAssets.All)}.");
+        }
+
         if (!CommitStyles.All.Contains(config.CommitStyle ?? string.Empty, StringComparer.Ordinal))
         {
             problems.Add($"commitStyle is \"{config.CommitStyle}\". Use one of: {string.Join(", ", CommitStyles.All)}.");
@@ -321,6 +326,16 @@ public static class ConfigLoader
         if (pool.Concurrency is < 1 or > PoolConfig.MaxConcurrency)
         {
             problems.Add($"pool.concurrency is {pool.Concurrency}. Use a number from 1 to {PoolConfig.MaxConcurrency}.");
+        }
+
+        if (!PoolOverlapModes.All.Contains(pool.Overlap ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+        {
+            problems.Add($"pool.overlap is \"{pool.Overlap}\". Use one of: {string.Join(", ", PoolOverlapModes.All)}.");
+        }
+
+        if (pool.SerialPaths is null)
+        {
+            problems.Add("pool.serialPaths is missing. Remove it to use the defaults.");
         }
 
         if (pool.Triage is null)

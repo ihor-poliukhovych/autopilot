@@ -1,5 +1,6 @@
 using System.CommandLine;
 using Autopilot.Core;
+using Autopilot.Core.Git;
 using Autopilot.Core.Jobs;
 using Autopilot.Core.Local;
 using Autopilot.Core.Pool;
@@ -30,7 +31,7 @@ public static class PipelineCommands
                 var results = await pipeline.TriageAsync(parse.GetValue(id), ct).ConfigureAwait(false);
                 await PrintTriageAsync(context.Out, results).ConfigureAwait(false);
                 return results.Any(r => !r.Succeeded) ? ExitCodes.Failure : ExitCodes.Ok;
-            }).ConfigureAwait(false);
+            }, onIntegrationBranch: true).ConfigureAwait(false);
         });
         return command;
     }
@@ -56,7 +57,7 @@ public static class PipelineCommands
                 var errors = results.Where(r => !r.Succeeded).Select(r => r.Error).ToList();
                 jobs.Finish(jobId, errors.Count == 0 ? JobStatus.Succeeded : JobStatus.Failed, errors.Count == 0 ? "Triage done." : string.Join(' ', errors));
                 return errors.Count == 0 ? ExitCodes.Ok : ExitCodes.Failure;
-            }).ConfigureAwait(false);
+            }, onIntegrationBranch: true).ConfigureAwait(false);
 
             // Finish does nothing for a job that already ended, so this only marks a triage that never got that far.
             jobs.Finish(jobId, JobStatus.Failed, "The triage could not start; see the log.");
@@ -244,13 +245,31 @@ public static class PipelineCommands
         return id => locks.AcquireTriage(project.Key, id, "triage");
     }
 
-    internal static async Task<int> WithPipelineAsync(ProjectTarget target, string? source, CliContext context, CancellationToken ct, Func<AutopilotPipeline, Task<int>> body)
+    /// <summary>
+    /// The integration branch a triage must read: the code earlier pool tasks merged lives there, not on the base
+    /// branch. Null when the project has no integration branch (yet), integration is off, or the branch is gone.
+    /// </summary>
+    private static async Task<string?> IntegrationBaseAsync(ProjectTarget target, CancellationToken ct)
+    {
+        if (target.Project is not { } project || target.Workspace is not { } workspace
+            || IntegrationService.StoredBranch(workspace, project.Key) is not { } branch)
+        {
+            return null;
+        }
+
+        var repoRoot = await GitClient.FindRepositoryRootAsync(target.RepoRoot, ct).ConfigureAwait(false);
+        return repoRoot is not null && await new GitClient(repoRoot).BranchExistsAsync(branch, ct).ConfigureAwait(false) ? branch : null;
+    }
+
+    internal static async Task<int> WithPipelineAsync(ProjectTarget target, string? source, CliContext context, CancellationToken ct, Func<AutopilotPipeline, Task<int>> body, bool onIntegrationBranch = false)
     {
         AutopilotPipeline pipeline;
         try
         {
+            var integrationBranch = onIntegrationBranch ? await IntegrationBaseAsync(target, ct).ConfigureAwait(false) : null;
             pipeline = await ProjectServices.CreatePipelineAsync(target.RepoRoot, context, ct, source, target.DataFolder, target.LocalTasks,
-                acquireTriageLock: TriageLockFor(target, context)).ConfigureAwait(false);
+                c => integrationBranch is not null && c.Pool.Integration.Enabled ? c with { BaseBranch = integrationBranch } : c,
+                TriageLockFor(target, context)).ConfigureAwait(false);
         }
         catch (ProjectSetupException ex)
         {

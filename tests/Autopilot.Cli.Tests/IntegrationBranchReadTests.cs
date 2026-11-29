@@ -86,6 +86,122 @@ public sealed class IntegrationBranchReadTests
         Assert.False(Assert.Single(seen).HasFile);
     }
 
+    [Fact]
+    public async Task Triage_after_a_merge_into_the_integration_branch_sees_the_merged_file_and_context()
+    {
+        using var repo = await CreateRepoAsync();
+        var seen = new List<(string Dir, bool HasFile)>();
+        var prompts = new List<string>();
+        var runner = new FakeAgentRunner((request, _) =>
+        {
+            prompts.Add(request.Prompt);
+            seen.Add((request.WorkingDirectory, File.Exists(Path.Combine(request.WorkingDirectory, "src", "Merged.cs"))));
+            return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "x" }, risk = "low" });
+        });
+        var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
+        {
+            ProjectRoot = repo.Root,
+            Config = new AutopilotConfig
+            {
+                BaseBranch = Branch,
+                Commands = new CommandsConfig { Build = "echo build", Test = "echo test" },
+                WritablePaths = ["src/**", "tests/**"],
+                Context = ["README.md"],
+            },
+            WorkItems = new LocalWorkItemSource(repo.Root),
+            Runner = runner,
+            Publisher = new LocalPublisher(repo.Root),
+            Git = repo.Git,
+            Facts = new NoFacts(),
+            WorktreeRoot = repo.WorktreeRoot,
+        });
+
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+        Assert.False(seen[0].HasFile);
+
+        // A task is merged into the integration branch after the first triage ran.
+        await repo.GitAsync("checkout", "--quiet", Branch);
+        repo.Write("src/Merged.cs", "class Merged { }\n");
+        repo.Write("README.md", "hello from the merged task\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("commit", "--quiet", "-m", "merge task 414");
+        await repo.GitAsync("checkout", "--quiet", "main");
+
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+        Assert.Equal(2, seen.Count);
+        Assert.True(seen[1].HasFile);
+        Assert.Contains("hello from the merged task", prompts[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("hello from the merged task", prompts[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_stored_needs_human_triage_is_not_current_once_the_integration_branch_moved()
+    {
+        using var repo = await CreateRepoAsync();
+        var needsHuman = true;
+        var runner = new FakeAgentRunner((_, _) => needsHuman
+            ? FakeAgentRunner.Answer(new { label = "needs-human", reason = "src/Merged.cs does not exist.", acceptanceCriteria = Array.Empty<string>(), risk = "low" })
+            : FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "x" }, risk = "low" }));
+        var pipeline = Pipeline(repo, runner, Branch);
+        var store = new TriageStore(repo.Root);
+        var tasks = new PipelinePoolTasks(pipeline, new LocalWorkItemSource(repo.Root), store, null, repo.Git,
+            new AutopilotConfig { BaseBranch = Branch }, null);
+
+        Assert.Equal(PoolTriageState.NeedsHuman, (await tasks.RetriageAsync("001", CancellationToken.None)).State);
+        Assert.Equal(PoolTriageState.NeedsHuman, (await tasks.TriageStateAsync("001", CancellationToken.None)).State);
+
+        await repo.GitAsync("checkout", "--quiet", Branch);
+        repo.Write("src/Merged.cs", "class Merged { }\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("commit", "--quiet", "-m", "merge task 414");
+        await repo.GitAsync("checkout", "--quiet", "main");
+
+        Assert.Equal(PoolTriageState.Missing, (await tasks.TriageStateAsync("001", CancellationToken.None)).State);
+
+        needsHuman = false;
+        Assert.Equal(PoolTriageState.AgentReady, (await tasks.RetriageAsync("001", CancellationToken.None)).State);
+        Assert.Equal(PoolTriageState.AgentReady, (await tasks.TriageStateAsync("001", CancellationToken.None)).State);
+    }
+
+    // Trade-off, on purpose: a needs-human result is re-done after ANY integration move, not only when the new code
+    // matters. A result stored before the base commit was kept (no .base file) is left alone, as it was before.
+    [Fact]
+    public async Task A_stored_needs_human_triage_without_a_base_commit_file_is_kept_after_the_integration_branch_moved()
+    {
+        using var repo = await CreateRepoAsync();
+        var runner = new FakeAgentRunner((_, _) =>
+            FakeAgentRunner.Answer(new { label = "needs-human", reason = "Needs a decision.", acceptanceCriteria = Array.Empty<string>(), risk = "low" }));
+        var store = new TriageStore(repo.Root);
+        var tasks = new PipelinePoolTasks(Pipeline(repo, runner, Branch), new LocalWorkItemSource(repo.Root), store, null, repo.Git,
+            new AutopilotConfig { BaseBranch = Branch }, null);
+        Assert.Equal(PoolTriageState.NeedsHuman, (await tasks.RetriageAsync("001", CancellationToken.None)).State);
+        File.Delete(store.BasePath("001"));
+
+        await repo.GitAsync("checkout", "--quiet", Branch);
+        repo.Write("src/Merged.cs", "class Merged { }\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("commit", "--quiet", "-m", "merge task 414");
+        await repo.GitAsync("checkout", "--quiet", "main");
+
+        Assert.Equal(PoolTriageState.NeedsHuman, (await tasks.TriageStateAsync("001", CancellationToken.None)).State);
+    }
+
+    [Fact]
+    public async Task A_dirty_leftover_triage_worktree_does_not_block_the_next_triage()
+    {
+        using var repo = await CreateRepoAsync();
+        var seen = new List<(string Dir, bool HasFile)>();
+        var leftover = Path.Combine(repo.WorktreeRoot, AutopilotPipeline.TriageWorktreeName + "-001");
+        await repo.Git.AddDetachedWorktreeAsync(leftover, (await repo.Git.ResolveBranchAsync(Branch))!.Commit, CancellationToken.None);
+        File.WriteAllText(Path.Combine(leftover, "dirty.txt"), "x");
+
+        var result = Assert.Single(await Pipeline(repo, Recording(seen), Branch).TriageAsync("001", CancellationToken.None));
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.True(Assert.Single(seen).HasFile);
+        Assert.False(Directory.Exists(leftover));
+    }
+
     private static ClaudePoolMaster Master(TestRepo repo, FakeAgentRunner runner, string? branch, string runFolder) =>
         new(runner, new PoolMasterConfig(), repo.Root, runFolder, "", repo.Git, () => branch, repo.WorktreeRoot);
 

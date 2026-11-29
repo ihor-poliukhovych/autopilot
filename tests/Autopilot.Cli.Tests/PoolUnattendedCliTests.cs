@@ -257,6 +257,8 @@ public sealed class PoolUnattendedCliTests : IDisposable
 
         Assert.False(conflict.Merged);
         Assert.Contains("conflicts", conflict.Message, StringComparison.Ordinal);
+        Assert.Equal(["src/a.cs"], conflict.ConflictFiles);
+        Assert.Contains("src/a.cs", conflict.Message, StringComparison.Ordinal);
         Assert.Equal(head, (await repo.GitAsync("rev-parse", branch)).Trim());
     }
 
@@ -470,6 +472,58 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.Single(json.RootElement.GetProperty("merges").EnumerateArray());
         Assert.Contains("a + b", await repo.GitAsync("show", $"{branch}:src/a.cs"), StringComparison.Ordinal);
         Assert.Equal(mainBefore, (await repo.GitAsync("rev-parse", "main")).Trim());
+    }
+
+    [Fact]
+    public async Task The_triage_command_reads_the_current_head_of_the_integration_branch_not_the_base_branch()
+    {
+        using var repo = await AddProjectAsync();
+        await Cli("task", "add", "Use the store", "--body", "Build on the Knowledge store.", "--project", "demo");
+        var branch = (await Service(repo, Config()).EnsureBranchAsync(DateTimeOffset.UtcNow, default))!;
+        var seen = new List<bool>();
+        var runner = new FakeAgentRunner((request, _) =>
+        {
+            seen.Add(File.Exists(Path.Combine(request.WorkingDirectory, "src", "Store.cs")));
+            return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "x" }, risk = "low" });
+        });
+        Assert.Equal(0, (await PoolRunAsync(runner, "triage", "1", "--project", "demo")).Exit);
+
+        // A task is merged into the integration branch; main stays as it was.
+        await TaskBranchAsync(repo, "autopilot/414", "src/Store.cs", "class Store {}\n");
+        await repo.GitAsync("branch", "-f", branch, "autopilot/414");
+        var again = await PoolRunAsync(runner, "triage", "1", "--project", "demo");
+
+        Assert.Equal(0, again.Exit);
+        Assert.Equal([false, true], seen);
+    }
+
+    // Root cause of item 509: the triage worktree is already rebuilt from a freshly resolved commit on every run, so
+    // no refresh was missing. What was wrong is which branch the plain `triage` command (the one the web UI starts)
+    // resolved: the base branch, not the integration branch. This test also covers the crashed-run leftover.
+    [Fact]
+    public async Task A_leftover_dirty_triage_worktree_does_not_block_the_next_triage_and_is_removed_after_it()
+    {
+        using var repo = await AddProjectAsync();
+        await Cli("task", "add", "Use the store", "--body", "Build on the Knowledge store.", "--project", "demo");
+        var branch = (await Service(repo, Config()).EnsureBranchAsync(DateTimeOffset.UtcNow, default))!;
+        await TaskBranchAsync(repo, "autopilot/414", "src/Store.cs", "class Store {}\n");
+        await repo.GitAsync("branch", "-f", branch, "autopilot/414");
+
+        var leftover = _temp.Combine("worktrees", "@triage-1");
+        await repo.GitAsync("worktree", "add", "--detach", leftover, "main");
+        File.WriteAllText(Path.Combine(leftover, "dirty.txt"), "left by a crashed run");
+
+        var seen = new List<bool>();
+        var runner = new FakeAgentRunner((request, _) =>
+        {
+            seen.Add(File.Exists(Path.Combine(request.WorkingDirectory, "src", "Store.cs")));
+            return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "x" }, risk = "low" });
+        });
+        var result = await PoolRunAsync(runner, "triage", "1", "--project", "demo");
+
+        Assert.Equal(0, result.Exit);
+        Assert.Equal([true], seen);
+        Assert.False(Directory.Exists(leftover));
     }
 
     [Fact]
