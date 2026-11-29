@@ -102,6 +102,8 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
         draft = found.draft;
         analysis = found.analysis;
         contextWarning = found.contextWarning;
+        // Local tasks stay the default; a detected Azure DevOps remote is offered as the labelled alternative, its values kept in the draft.
+        draft.taskSource = 'local';
         passed.clear();
         last.clear();
         earlier.clear();
@@ -164,6 +166,21 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     const steps = Object.fromEntries(STEPS.map(s => [s.id, s]));
     const build = id => steps[id].build(draft, { mode: 'review', analysis, contextWarning });
 
+    // Changing the task source marks the full results out of date at once and checks the task source again.
+    const sourceResults = h('div', { 'aria-live': 'polite' });
+    let sourceRun = 0;
+    const onSourceChange = async () => {
+      const run = ++sourceRun;
+      if (results.firstChild && !results.querySelector('.stale')) {
+        results.prepend(h('p', { class: 'stale' }, badge('Out of date', 'warn'), ' The task source changed after these checks ran. Press "Run the checks again" to check everything.'));
+      }
+      const result = await runChecks(4, draft, sourceResults);
+      if (run !== sourceRun) return;
+      if (result && !result.passed) create.disabled = true;
+    };
+    const sourceBody = h('div', { class: 'stack' },
+      connectAzureDevOps(draft, { analysis, wizard: true, onSourceChange }), sourceResults);
+
     holder.append(
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Review the project'),
         h('p', {}, 'Everything below was found in the folder. Change anything that is wrong, then create the project once the checks pass.'))),
@@ -172,7 +189,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       section('Build and test', 'The commands that must pass on the base branch. The checks below run them on a clean copy of that branch, like the merge gate, so this can take a few minutes.', 'commands', build(2)),
       section('Paths', 'Where the agent may write, which changes always need a close look, and the rule documents the agent reads on every run.', 'paths', build(3)),
       section('Repository assets', 'The repository\'s own agent files that were found, and which of them the agent may see. Everything is off by default.', null, repoAssetsBlock(draft, { folder: draft.repositoryFolder })),
-      section('Task source', 'Where the work comes from. Secrets are never typed here: only the names of environment variables that hold them.', 'source', connectAzureDevOps(draft, { analysis, wizard: true })),
+      section('Task source', 'Where the work comes from. Secrets are never typed here: only the names of environment variables that hold them.', 'source', sourceBody),
       section('Agent', 'Who the agent commits as, the commands each role may run (detected from the stack), and the limits the gate enforces.', 'agent', build(5)),
       h('section', { class: 'card stack' },
         h('h2', {}, 'Checks'),
@@ -232,7 +249,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       h('h2', {}, `Step ${def.id}: ${def.title}`),
       h('div', { class: 'purpose' }, def.purpose),
       group ? evidenceBox(analysis, group) : null,
-      def.id === 1 ? identityFields(draft) : def.build(draft, { mode: 'new', analysis, contextWarning }),
+      def.id === 1 ? identityFields(draft) : def.build(draft, { mode: 'new', analysis, contextWarning, onSourceChange: () => run() }),
       h('div', { class: 'row' },
         step > 1 ? h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back') : h('button', { type: 'button', onclick: () => { mode = 'review'; draw(); } }, 'Back to the review page'),
         checkOnly, next),
