@@ -74,6 +74,8 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
   function header(items) {
     const answered = items.filter(i => i.canAnswer && i.answer && i.stale);
     if (only !== null) {
+      // A quiet card with nothing to answer draws nothing at all, not even this choice.
+      if (quiet && !items.length) { clear(top); return; }
       clear(top).append(h('label', { class: 'check-row' }, continueBox, h('span', {}, 'After an answer is saved, triage the task again and put it in the pool.')));
       return;
     }

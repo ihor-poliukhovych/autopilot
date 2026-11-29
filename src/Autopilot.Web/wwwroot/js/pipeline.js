@@ -512,13 +512,15 @@ export function needsAnswer(item, c) {
 export function questionsBlock(questions, card) {
   const list = questions || [];
   const open = list.length && !list[list.length - 1].answer ? list[list.length - 1] : null;
+  // With a known history the card shows only for an open question; without one (a tracker task) the card decides.
+  const showCard = list.length ? !!open : !!card;
   if (!list.length && !card) return null;
   const line = q => h('li', { class: 'pq answered' },
     h('span', { class: 'pq-q', title: q.question }, q.question), ' ', h('span', { class: 'pq-a', title: q.answer }, `→ ${q.answer}`));
   return h('section', { class: 'pdetail-questions', 'data-part': 'questions', 'aria-label': 'Questions' },
     h('ol', { class: 'pq-list' },
       list.filter(q => q.answer).map(line),
-      open || card ? h('li', { class: 'pq open' }, card || h('p', { class: 'pq-q' }, open.question)) : null));
+      showCard ? h('li', { class: 'pq open' }, card || h('p', { class: 'pq-q' }, open.question)) : null));
 }
 
 export async function questionBlock(key, item, onAnswered) {
