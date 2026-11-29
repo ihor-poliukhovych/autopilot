@@ -74,9 +74,36 @@ const tasks = await import(new URL('tasks.js', 'file:///' + dir.replace(/\\/g, '
 const calls = [];
 const state = { busy: false, triage: {} };
 const item = id => ({ id, title: `Task ${id}`, triage: null, lastRun: null, inPool: false });
+// The 'look-*' scenarios (#572) use a richer project: a group with two tasks, two loose tasks and a closed one.
+const at = '2026-11-29T12:48:00Z';
+const richItems = [
+  { ...item(1), title: 'Feedback form', triage: { label: 'needs-human', stale: false, triagedAt: at }, labels: ['P1', 'ui'] },
+  { ...item(2), title: 'Tracker adapter', triage: { label: 'agent-ready', stale: false, triagedAt: at }, labels: ['ui', 'depends-on:1'] },
+  { ...item(3), title: 'Pool page', labels: [] },
+  { ...item(4), title: 'Gate limits', triage: { label: 'agent-ready', stale: true, triagedAt: at }, labels: ['P2'], inPool: true, poolPosition: 1 },
+];
+const richTree = [
+  { id: 10, title: 'Feedback loop', status: 'in progress', counts: { done: 0, inProgress: 2, needsYou: 0, notStarted: 0 }, children: [
+    { id: 1, title: 'Feedback form', status: 'needs you', children: [] },
+    { id: 2, title: 'Tracker adapter', status: 'in progress', dependsOn: ['1'], children: [] }] },
+  { id: 3, title: 'Pool page', status: 'not started', children: [] },
+  { id: 4, title: 'Gate limits', status: 'not started', children: [] },
+  { id: 5, title: 'Old work', status: 'done', closed: true, children: [] },
+];
 globalThis.__api = {
   get: async path => {
     calls.push('GET ' + path.replace('/projects/k', ''));
+    if (state.rich && path.endsWith('/tasks/tree')) return richTree;
+    if (state.rich && (path.includes('/tasks?') || path.endsWith('/tasks'))) {
+      return { page: 1, pageSize: 200, total: 4, items: richItems, counts: { all: 4, needsHuman: 1, agentReady: 2, notTriaged: 1, stale: 1 },
+        status: { busy: false, owner: 'x' }, triageJobs: {}, activeJobs: {}, localTasks: true, legacyTaskFiles: false, cards: {} };
+    }
+    if (state.rich && path.endsWith('/tasks/2')) {
+      return { task: { id: '2', number: 2, title: 'Tracker adapter', body: 'Split of 178, part 3.', labels: ['P1', 'ui', 'depends-on:1'], state: 'open', closed: false,
+        author: 'ipoli', createdAt: '2026-11-28T12:18:00Z', updatedAt: at, parentNumber: 10 },
+        triage: { label: 'needs-human', risk: 'high', reason: 'Which tool first?', stale: false, triagedAt: at }, triageJob: null,
+        comments: [{ author: 'ipoli', body: 'Split first.', createdAt: at }], history: [{ summary: 'Task created.', createdAt: at }] };
+    }
     if (path.endsWith('/tasks/tree')) return [{ id: 1, title: 'Task 1', status: 'not started', children: [] }, { id: 2, title: 'Task 2', status: 'not started', children: [] }];
     if (path.includes('/tasks?') || path.endsWith('/tasks')) {
       return { page: 1, pageSize: 200, total: 2, items: [item(1), item(2)], counts: { all: 2, needsHuman: 0, agentReady: 0, notTriaged: 2, stale: 0 },
@@ -103,6 +130,9 @@ const mount = async rest => {
   return { view, stop };
 };
 const buttonText = (view, text) => view.querySelectorAll('.tb-btn').find(b => b.textContent === text);
+const walk = (el, out = []) => { for (const c of el.children || []) if (c instanceof FakeElement) { out.push(c); walk(c, out); } return out; };
+const ids = view => view.querySelectorAll('.tt-item').map(r => r.dataset.id);
+const tick = (chip, value) => { const box = walk(chip).find(e => e.tagName === 'input' && e.value === value); box.checked = true; box.fire('change'); };
 
 let result;
 switch (scenario) {
@@ -112,7 +142,7 @@ switch (scenario) {
     const rows = view.querySelectorAll('.tt-item');
     rows[1].fire('click'); await settle();             // select another task: the detail loads, the list does not
     const afterSelect = { lists: lists(), trees: trees() };
-    buttonText(view, 'Refresh').fire('click'); await settle();
+    view.querySelectorAll('.refresh')[0].fire('click'); await settle();
     const afterRefresh = { lists: lists(), trees: trees() };
     stop();
     result = { afterOpen, afterSelect, afterRefresh, timers: intervals.length };
@@ -156,7 +186,7 @@ switch (scenario) {
     const { view, stop } = await mount(['2']);
     const tabsOf = () => view.querySelectorAll('.ptab').map(b => b.getAttribute('data-tab'));
     const selected = view.querySelectorAll('.ptab').find(b => b.getAttribute('aria-selected') === 'true')?.getAttribute('data-tab');
-    const hasForm = view.querySelectorAll('.card').some(c => c.textContent.includes('Save changes'));
+    const hasForm = view.querySelectorAll('.task-acts').some(c => c.textContent.includes('Edit'));
     const panels = view.querySelectorAll('.pdetail').length;
     const tabs = tabsOf();
     view.querySelectorAll('.tt-item')[0].fire('click'); await settle();
@@ -187,6 +217,57 @@ switch (scenario) {
     const title = view.querySelectorAll('.pdetail-title')[0]?.textContent;
     stop();
     result = { tabs, title, calls: [...calls], lists: lists() };
+    break;
+  }
+  case 'look-filters': {
+    // #572: the chips filter the loaded list in the page; no filter sends a request.
+    state.rich = true;
+    const { view, stop } = await mount([]);
+    const chip = key => view.querySelectorAll('.dd').find(d => d.getAttribute('data-filter') === key);
+    const chips = view.querySelectorAll('.dd').map(d => d.getAttribute('data-filter'));
+    const all = ids(view);
+    const listsBefore = lists();
+    tick(chip('triage'), 'needs-human'); await settle();
+    const needsPerson = ids(view);
+    const set = view.querySelectorAll('.dd-btn').filter(b => b.hasClass('set')).length;
+    const shown = view.querySelectorAll('.tb-shown')[0]?.textContent;
+    view.querySelectorAll('.tb-clear')[0].fire('click'); await settle();
+    const cleared = ids(view);
+    tick(chip('label'), 'P2'); await settle();
+    const p2 = ids(view);
+    view.querySelectorAll('.tb-clear')[0].fire('click'); await settle();
+    view.querySelectorAll('.tb-view')[0].fire('click'); await settle();
+    const flat = ids(view);
+    view.querySelectorAll('.tb-view')[0].fire('click'); await settle();
+    const search = view.querySelectorAll('.tb-search')[0];
+    search.value = 'gate'; search.fire('input'); await settle();
+    const searched = ids(view);
+    search.value = ''; search.fire('input'); await settle();
+    view.querySelectorAll('.tb-stat').find(b => b.textContent.startsWith('Agent-ready')).fire('click'); await settle();
+    const statPick = ids(view);
+    const live = view.querySelectorAll('.live').length;
+    const refreshButtons = view.querySelectorAll('.tb-btn').filter(b => b.textContent === 'Refresh').length;
+    stop();
+    result = { chips, all, needsPerson, set, shown, cleared, p2, flat, searched, statPick, live, refreshButtons, listsBefore, listsAfter: lists() };
+    break;
+  }
+  case 'look-tasktab': {
+    // #572: the Task tab reads like the design: actions, facts, body, comments; the edit form opens from Edit.
+    state.rich = true;
+    const { view, stop } = await mount(['2']);
+    const facts = view.querySelectorAll('.tfacts')[0];
+    const dts = walk(facts).filter(e => e.tagName === 'dt').map(e => e.textContent);
+    const dds = walk(facts).filter(e => e.tagName === 'dd').map(e => e.textContent);
+    const actions = view.querySelectorAll('.task-acts')[0];
+    const buttons = walk(actions).filter(e => e.tagName === 'button').map(b => b.textContent);
+    const body = view.querySelectorAll('.task-body')[0]?.textContent;
+    const comments = view.querySelectorAll('.task-sec').map(e => e.textContent);
+    const formBefore = view.querySelectorAll('.task-edit').length;
+    walk(actions).find(e => e.getAttribute('data-action') === 'edit-task').fire('click'); await settle();
+    const form = view.querySelectorAll('.task-edit')[0];
+    const formText = form ? form.textContent : '';
+    stop();
+    result = { dts, dds, buttons, body, comments, formBefore, formText };
     break;
   }
   default: throw new Error('unknown scenario ' + scenario);

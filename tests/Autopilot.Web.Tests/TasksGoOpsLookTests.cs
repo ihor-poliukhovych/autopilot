@@ -1,0 +1,81 @@
+using System.Text.RegularExpressions;
+
+namespace Autopilot.Web.Tests;
+
+/// <summary>
+/// #572, the GoOps look of the Tasks page: the shared filter chips and live indicator, the list beside an open task
+/// (1 part list, 2 parts panel, inside the centred width) and the Task tab (facts, body, comments, Edit).
+/// The scenarios run the real tasks.js in Node (TasksHarness); without Node they return without asserting.
+/// </summary>
+public sealed class TasksGoOpsLookTests
+{
+    private static string[] Strings(System.Text.Json.JsonElement e) => [.. e.EnumerateArray().Select(x => x.GetString()!)];
+
+    [Fact]
+    public void The_filter_row_uses_the_shared_chips_and_filters_the_loaded_list_without_a_request()
+    {
+        if (TasksHarness.Run("look-filters") is not { } r) return;
+        Assert.Equal(["state", "triage", "step", "label", "parent"], Strings(r.GetProperty("chips")));
+        Assert.Equal(["10", "1", "2", "3", "4", "5"], Strings(r.GetProperty("all")));
+        // A filtered tree keeps the group of a matching task, so the task stays in its place.
+        Assert.Equal(["10", "1"], Strings(r.GetProperty("needsPerson")));
+        Assert.Equal(1, r.GetProperty("set").GetInt32());
+        Assert.Equal("1 of 5", r.GetProperty("shown").GetString());
+        Assert.Equal(["10", "1", "2", "3", "4", "5"], Strings(r.GetProperty("cleared")));
+        Assert.Equal(["4"], Strings(r.GetProperty("p2")));
+        Assert.Equal(["1", "2", "3", "4", "5"], Strings(r.GetProperty("flat")));
+        Assert.Equal(["4"], Strings(r.GetProperty("searched")));
+        Assert.Equal(["10", "2", "4"], Strings(r.GetProperty("statPick")));
+        Assert.Equal(r.GetProperty("listsBefore").GetInt32(), r.GetProperty("listsAfter").GetInt32());
+    }
+
+    [Fact]
+    public void The_head_shows_the_live_indicator_instead_of_a_Refresh_button()
+    {
+        if (TasksHarness.Run("look-filters") is not { } r) return;
+        Assert.Equal(1, r.GetProperty("live").GetInt32());
+        Assert.Equal(0, r.GetProperty("refreshButtons").GetInt32());
+    }
+
+    [Fact]
+    public void The_Task_tab_shows_actions_facts_body_and_comments_and_Edit_opens_the_form()
+    {
+        if (TasksHarness.Run("look-tasktab") is not { } r) return;
+        Assert.Equal(["State", "Labels", "Parent", "Depends on", "Created"], Strings(r.GetProperty("dts")));
+        var dds = Strings(r.GetProperty("dds"));
+        Assert.StartsWith("open", dds[0]);
+        Assert.Contains("Needs a person", dds[0]);
+        Assert.Equal("P1ui", dds[1]); // the depends-on label is shown as Depends on, not as a chip
+        Assert.Equal("#10 Feedback loop", dds[2]);
+        Assert.Equal("#1 Feedback form", dds[3]);
+        Assert.StartsWith("ipoli · 28 Nov", dds[4]);
+        Assert.Contains("updated 29 Nov", dds[4]);
+        Assert.Equal(["Edit", "Triage again", "Close task"], Strings(r.GetProperty("buttons")).Where(b => b is "Edit" or "Triage again" or "Close task"));
+        Assert.Equal("Split of 178, part 3.", r.GetProperty("body").GetString());
+        Assert.Contains("Comments · 1", Strings(r.GetProperty("comments")));
+        Assert.Equal(0, r.GetProperty("formBefore").GetInt32());
+        Assert.Contains("Save changes", r.GetProperty("formText").GetString());
+    }
+
+    [Fact]
+    public void An_open_task_splits_the_centred_width_one_part_list_two_parts_panel()
+    {
+        var css = WwwrootFiles.Read("app.css");
+        Assert.Matches(@"\.tasks-layout\.has-detail \{[^}]*grid-template-columns: minmax\(380px, 1fr\) minmax\(0, 2fr\)", css);
+        Assert.DoesNotMatch(@"\.tasks-layout\.has-detail \{ --left-col: 520px; \}", css);
+        // The compact list: no triage or label column, a two-line title, the steps under it.
+        Assert.Matches(@"\.tasks-layout\.has-detail \.tt-c1, \.tasks-layout\.has-detail \.tt-c3[^{]*\{[^}]*display: none", css);
+        Assert.Matches(@"\.tasks-layout\.has-detail \.tt-ttl \{[^}]*-webkit-line-clamp: 2", css);
+    }
+
+    [Fact]
+    public void The_table_reuses_the_shared_header_dots_and_chips_instead_of_its_own()
+    {
+        var page = WwwrootFiles.Read("js/tasks.js") + WwwrootFiles.Read("js/tasks-table.js");
+        Assert.Contains("filterChip(", page);
+        Assert.Contains("sortHeader(", page);
+        Assert.Contains("statusDot(", page);
+        Assert.Contains("liveIndicator(", page);
+        Assert.DoesNotMatch(new Regex(@"^\.tt-dot\b", RegexOptions.Multiline), WwwrootFiles.Read("app.css"));
+    }
+}
