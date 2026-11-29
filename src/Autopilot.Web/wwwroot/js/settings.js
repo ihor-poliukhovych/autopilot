@@ -85,7 +85,7 @@ export async function render({ view, key, refreshState }) {
     const checkBtn = h('button', { type: 'button' }, 'Check');
     checkBtn.addEventListener('click', () => busy(checkBtn, () => runChecks(def.id, draft, results, { projectKey: key })));
     bands[group.id].body.append(h('section', { class: 'card stack' },
-      h('h3', {}, def.title), h('div', { class: 'purpose' }, def.purpose), def.build(draft, { mode }),
+      h('h3', {}, def.title), h('div', { class: 'purpose' }, def.purpose), def.build(draft, { mode, projectKey: key }),
       def.id === 5 ? trustField(draft) : null,
       h('div', {}, checkBtn), results));
   }
