@@ -1,4 +1,4 @@
-import { post } from './api.js';
+import { get, post } from './api.js';
 import { h, clear, toast, busy, badge, field, ask } from './dom.js';
 import { connectAzureDevOps } from './connect.js';
 import { repoAssetsBlock } from './repoassets.js';
@@ -21,6 +21,9 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
   let step = 1;
   let folderText = '';
   let created = false;
+  // The onboarding analysis starts after the project is created only when the person ticked the confirm box
+  // under its estimated cost. Off by default; never saved with the draft.
+  let runAnalysis = false;
   const passed = new Set();
   const last = new Map(); // the newest check result of each step, shown again when you come back
   const earlier = new Set(); // steps whose shown result was restored from a saved draft, not run on this visit
@@ -35,7 +38,8 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
   for (const type of ['input', 'change', 'click']) holder.addEventListener(type, persist);
   // On the review page an edited field marks the shown check results out of date (set by drawReview).
   let reviewEdit = null;
-  for (const type of ['input', 'change']) holder.addEventListener(type, () => reviewEdit?.());
+  // The analysis confirm box is not a project setting: ticking it leaves the check results valid.
+  for (const type of ['input', 'change']) holder.addEventListener(type, ev => { if (ev?.target?.getAttribute?.('data-part') !== 'analysis-confirm') reviewEdit?.(); });
 
   const off = leaveGuard({ isDirty: () => !!draft && !created && mode !== 'folder' }, {
     win,
@@ -78,6 +82,14 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     created = true;
     off();
     drafts.remove(folderText);
+    if (runAnalysis) {
+      // Runs in the background: the project is usable at once, the answer comes back without waiting for the run.
+      try {
+        await post(`/projects/${encodeURIComponent(draft.key)}/onboarding/start`, { confirm: true });
+      } catch (e) {
+        toast(`The analysis did not start: ${e.message}`);
+      }
+    }
     try {
       await refreshState();
       toast('Project created.');
@@ -87,6 +99,30 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       results.append(h('div', { class: 'banner bad' }, e.message));
     }
   };
+
+  // The estimated cost of the onboarding analysis and the confirm box that it needs. Without the tick nothing starts.
+  function analysisBlock() {
+    const box = h('input', { type: 'checkbox', 'data-part': 'analysis-confirm', 'aria-label': 'Run the onboarding analysis after the project is added' });
+    box.checked = runAnalysis;
+    box.disabled = true;
+    box.addEventListener('change', () => { runAnalysis = !!box.checked; });
+    const estimate = h('p', { 'data-part': 'analysis-estimate' }, h('span', { class: 'spinner' }), ' Reading the estimate…');
+    get('/onboarding/estimate').then(e => {
+      clear(estimate);
+      estimate.append(`Estimated cost: up to ${e.agentRuns} agent run, ${e.maxSteps} steps and ${Number(e.maxTokens).toLocaleString('en')} tokens.`);
+      box.disabled = false;
+    }, err => {
+      clear(estimate);
+      runAnalysis = false;
+      box.checked = false;
+      estimate.append(h('span', { class: 'muted' }, `The estimate could not be read (${err.message}), so the analysis cannot be started here.`));
+    });
+    return h('section', { class: 'card stack', 'data-part': 'wizard-analysis' },
+      h('h2', {}, 'Analysis of the repository (optional)'),
+      h('div', { class: 'purpose' }, 'An agent reads the repository and proposes knowledge base entries for you to review. It runs in the background after the project is added; the project can be used meanwhile. It never writes into the repository.'),
+      estimate,
+      h('label', { class: 'row' }, box, ' Yes, run the analysis at this cost after the project is added'));
+  }
 
   const earlierNote = () => h('p', {}, badge('From earlier', 'info'), ' ', h('span', { class: 'muted' }, 'These results were saved when you were here before. The checks run again before the project is created.'));
 
@@ -229,6 +265,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       section('Repository assets', 'The repository\'s own agent files that were found, and which of them the agent may see. Everything is off by default.', null, repoAssetsBlock(draft, { folder: draft.repositoryFolder })),
       section('Task source', 'Where the work comes from. Secrets are never typed here: only the names of environment variables that hold them.', 'source', sourceBody),
       section('Agent', 'Who the agent commits as, the commands each role may run (detected from the stack), and the limits the gate enforces.', 'agent', build(5)),
+      analysisBlock(),
       h('section', { class: 'card stack' },
         h('h2', {}, 'Checks'),
         h('div', { class: 'purpose' }, 'Every required check runs on these values: the folder, the base branch, the build and the tests on a clean checkout, the paths, the task source and its connection. The project can be created only when none fails.'),
@@ -298,7 +335,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
   async function drawSummary() {
     const results = h('div', { 'aria-live': 'polite' });
     const create = h('button', { class: 'primary', type: 'button', disabled: true }, 'Add this project');
-    holder.append(h('section', { class: 'card stack' },
+    holder.append(analysisBlock(), h('section', { class: 'card stack' },
       h('h2', {}, 'Summary'),
       h('div', { class: 'purpose' }, 'Every required check runs once more on the whole setup. The project can be created only when none of them fails.'),
       summaryList(),
