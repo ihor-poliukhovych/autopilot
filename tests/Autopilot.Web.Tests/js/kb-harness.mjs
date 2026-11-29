@@ -196,6 +196,56 @@ switch (scenario) {
     result = { count: part(view, 'kb-count').textContent, empty: part(view, 'kb-tree').querySelector('.empty')?.textContent ?? '' };
     break;
   }
+  case 'reader': {
+    const reader = await import(url('knowledge-reader.js'));
+    const entries = {
+      'docs/knowledge/coding-style.md': {
+        path: 'docs/knowledge/coding-style.md', title: 'Coding style', kind: 'rule', tags: ['code', 'style'], status: 'active', updated: '2026-11-01',
+        reviewed: null, sources: ['12'], always: true, roles: [], hasFrontMatter: true, version: 'v1',
+        markdown: '# Coding style\n\nSee [build](area/build.md), [gone](nope.md) and [site](https://example.com).\n\n<b>raw</b>',
+        linksTo: [{ path: 'docs/knowledge/area/build.md', title: 'Build steps', kind: 'rule' }],
+        linkedFrom: [],
+      },
+      'docs/knowledge/area/build.md': {
+        path: 'docs/knowledge/area/build.md', title: 'Build steps', kind: 'rule', tags: ['build'], sources: [], roles: [], hasFrontMatter: true, version: 'v2',
+        markdown: 'Run the build.', linksTo: [], linkedFrom: [{ path: 'docs/knowledge/coding-style.md', title: 'Coding style', kind: 'rule' }],
+      },
+    };
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/entry': p => { const path = decodeURIComponent(p.split('path=')[1]); return entries[path] ? [200, entries[path]] : [404, { error: 'There is no knowledge entry.' }]; } };
+    const view = await page(['docs/knowledge/coding-style.md']);
+    const art = part(view, 'kb-reader');
+    const html = part(view, 'kb-body').innerHTML;
+    const first = {
+      title: art.querySelector('h1').textContent,
+      kind: art.querySelector('.badge').textContent,
+      tags: art.querySelectorAll('[data-part="kb-tag"]').map(t => t.textContent),
+      facts: art.querySelectorAll('dt').map(d => d.textContent),
+      sources: art.querySelector('.kb-sources')?.textContent,
+      linksTo: part(art, 'kb-links-to').querySelectorAll('a').map(a => a.textContent),
+      linkedFromEmpty: part(art, 'kb-linked-from').textContent,
+      proposalsGone: part(view, 'kb-proposals-view') === null,
+      escaped: html.includes('&lt;b&gt;raw&lt;/b&gt;') && !html.includes('<b>'),
+      internalLink: html.includes('href="#/p/demo/knowledge/docs%2Fknowledge%2Farea%2Fbuild.md"'),
+      missingStaysText: html.includes('[gone](nope.md)'),
+    };
+    part(art, 'kb-links-to').querySelector('a').fire('click');
+    await tick();
+    const second = { title: part(view, 'kb-reader').querySelector('h1').textContent, address: addresses.at(-1),
+      selected: rowsOf(part(view, 'kb-tree')).filter(r => r.hasClass('selected')).map(r => r.dataset.path) };
+    rowsOf(part(view, 'kb-tree')).find(r => r.dataset.path === 'docs/knowledge/glossary.md').click();
+    await tick();
+    const missing = part(view, 'kb-right').textContent;
+    result = {
+      first, second, missing,
+      resolve: [
+        reader.resolveLink('docs/knowledge/a.md', 'b.md'), reader.resolveLink('docs/knowledge/sub/a.md', '../b.md#part'),
+        reader.resolveLink('docs/knowledge/a.md', 'https://x/b.md'), reader.resolveLink('a.md', '../../b.md'),
+        reader.resolveLink('docs/knowledge/a.md', 'img.png'), reader.resolveLink('docs/knowledge/a.md', 'my%20note.md'),
+      ].map(x => x ?? '(none)'),
+      address: reader.pathOfAddress('demo', '#/p/demo/knowledge/docs%2Fknowledge%2Fa.md'),
+    };
+    break;
+  }
   case 'group': {
     const entries = kbTree.flattenEntries(sampleTree.roots);
     const groups = kbTree.groupByKind([...entries, { path: 'x.md', title: 'X', kind: 'zeta', tags: [] }]);

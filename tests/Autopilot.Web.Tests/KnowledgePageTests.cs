@@ -91,6 +91,33 @@ public sealed class KnowledgePageTests
     }
 
     [Fact]
+    public void The_reader_shows_title_kind_tags_facts_markdown_and_links_and_opens_linked_entries_in_place()
+    {
+        if (Run("reader") is not { } r) return;
+        var first = r.GetProperty("first");
+        Assert.Equal("Coding style", first.GetProperty("title").GetString());
+        Assert.Equal("Rules", first.GetProperty("kind").GetString());
+        Assert.Equal(["code", "style"], Strings(first.GetProperty("tags")));
+        Assert.Equal(["Status", "Updated", "Context"], Strings(first.GetProperty("facts")));
+        Assert.Equal("From tasks #12", first.GetProperty("sources").GetString());
+        Assert.Equal(["Build steps"], Strings(first.GetProperty("linksTo")));
+        Assert.Contains("None.", first.GetProperty("linkedFromEmpty").GetString());
+        Assert.True(first.GetProperty("proposalsGone").GetBoolean());
+        Assert.True(first.GetProperty("escaped").GetBoolean(), "HTML in the markdown must stay text");
+        Assert.True(first.GetProperty("internalLink").GetBoolean(), "a link to a known entry becomes a page address");
+        Assert.True(first.GetProperty("missingStaysText").GetBoolean(), "a link to a missing entry stays as written");
+
+        var second = r.GetProperty("second");
+        Assert.Equal("Build steps", second.GetProperty("title").GetString());
+        Assert.Equal("#/p/demo/knowledge/docs%2Fknowledge%2Farea%2Fbuild.md", second.GetProperty("address").GetString());
+        Assert.Equal(["docs/knowledge/area/build.md"], Strings(second.GetProperty("selected")));
+
+        Assert.Contains("Cannot open this entry", r.GetProperty("missing").GetString());
+        Assert.Equal(["docs/knowledge/b.md", "docs/knowledge/b.md", "(none)", "(none)", "(none)", "docs/knowledge/my note.md"], Strings(r.GetProperty("resolve")));
+        Assert.Equal("docs/knowledge/a.md", r.GetProperty("address").GetString());
+    }
+
+    [Fact]
     public void Groups_follow_the_kind_order_and_unknown_kinds_go_last()
     {
         if (Run("group") is not { } r) return;

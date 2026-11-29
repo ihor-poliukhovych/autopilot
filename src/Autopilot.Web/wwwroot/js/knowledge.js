@@ -3,6 +3,7 @@ import { h, clear, toast, emptyState } from './dom.js';
 import { expandedStore } from './tree.js';
 import { flattenEntries, groupByKind, renderKbTree } from './knowledge-tree.js';
 import { renderProposals } from './knowledge-proposals.js';
+import { renderEntry } from './knowledge-reader.js';
 
 export { diffLines } from './knowledge-proposals.js';
 
@@ -19,7 +20,7 @@ export function pathFromRest(rest) {
 
 /**
  * The Knowledge page: a 340px left column with the entries grouped by kind, and the right pane.
- * Without a selected entry the right pane shows the proposals waiting for a person.
+ * The right pane reads the selected entry; without one it shows the proposals waiting for a person.
  */
 export async function render(ctx) {
   const { view, key } = ctx;
@@ -59,9 +60,26 @@ export async function render(ctx) {
     paintTree();
   }
 
+  // Only the newest pick may draw the right pane: a slow answer for an older pick is dropped.
+  let drawn = 0;
   async function paintRight() {
-    clear(right);
-    await renderProposals({ view: right, key, changed: loadTree });
+    const mine = ++drawn;
+    if (!page.selected) {
+      clear(right);
+      await renderProposals({ view: right, key, changed: loadTree });
+      return;
+    }
+    let entry;
+    try {
+      entry = await get(`${api(key)}/entry?path=${encodeURIComponent(page.selected)}`);
+    } catch (e) {
+      if (mine !== drawn) return;
+      clear(right).append(h('div', { class: 'card' }, emptyState(e.message, { label: 'Show proposals', onclick: () => select(null) }, 'Cannot open this entry')));
+      return;
+    }
+    if (mine !== drawn) return;
+    const known = new Set(page.entries.map(x => x.path));
+    clear(right).append(renderEntry({ entry, key, known, onOpen: path => select(path) }));
   }
 
   // Picking a row keeps the page (no new route), so the address only changes in place.
