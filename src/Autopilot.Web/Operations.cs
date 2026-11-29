@@ -486,6 +486,9 @@ public sealed record PoolStatusView(
     /// With an integration branch, <see cref="Integration"/> lists the merges since the last final PR instead.
     /// </summary>
     public IReadOnlyList<string> MergedTaskIds { get; init; } = [];
+
+    /// <summary>A warning about how the latest run was started (for example inside an app container); null when there is none.</summary>
+    public string? Warning { get; init; }
 }
 
 public sealed record PoolRunProgressView(int Done, int Total, int Parked);
@@ -663,8 +666,13 @@ public sealed class PoolOperations(WebUiOptions options)
             Queue = queue,
             AgentRunsToday = state.AgentRunsInLastDay(DateTimeOffset.UtcNow),
             MergedTaskIds = integration.Branch is null ? events.MergedTaskIds() : [],
+            Warning = RunWarning(runEvents),
         };
     }
+
+    /// <summary>The warning the Pool page status shows for a run: one that started inside an app container. Null otherwise.</summary>
+    public static string? RunWarning(IEnumerable<PoolRunEventRecord> runEvents) =>
+        runEvents.Any(e => e.Event == PoolRunEvent.AppContainerWarning) ? Autopilot.Core.Process.AppContainer.PoolStatus : null;
 
     private static string Readiness(string id, WorkItemListEntry? entry, IReadOnlySet<string> parked, IReadOnlySet<string> inPool)
     {

@@ -46,6 +46,9 @@ public sealed record DoctorOptions
 
     /// <summary>Folder for the clean checkout. Null means the per-user default outside the project.</summary>
     public string? WorktreeRoot { get; init; }
+
+    /// <summary>Tells whether the process runs under a redirected %LOCALAPPDATA% (an app container). Null checks the real process.</summary>
+    public Func<bool>? AppContainerDetector { get; init; }
 }
 
 /// <summary><c>autopilot doctor [--skip-build] [--in-place]</c>: checks every part of the setup.</summary>
@@ -79,6 +82,7 @@ public static partial class DoctorCommand
                 CheckTools = context.DoctorChecksTools,
                 WorktreeRoot = context.WorktreeRoot,
                 DataFolder = target.DataFolder,
+                AppContainerDetector = context.AppContainerDetector,
             };
             var results = await RunChecksAsync(project, options, context.Out, ct).ConfigureAwait(false);
             var failed = results.Count(r => r.Status == CheckStatus.Fail);
@@ -124,6 +128,8 @@ public static partial class DoctorCommand
         {
             await Report(new CheckResult(CheckStatus.Skip, "tools", $"{string.Join(", ", tools.Select(t => t.Name))}, git and claude were not checked")).ConfigureAwait(false);
         }
+
+        await Report(AppContainerCheck((options.AppContainerDetector ?? AppContainer.Detect)())).ConfigureAwait(false);
 
         // Git repository.
         var repoRoot = await GitClient.FindRepositoryRootAsync(projectRoot, ct).ConfigureAwait(false);
@@ -305,6 +311,11 @@ public static partial class DoctorCommand
 
     [GeneratedRegex(@"\b0\s+error|\bfailed:\s*0\b|warnaserror", RegexOptions.IgnoreCase)]
     private static partial Regex NotAnError();
+
+    /// <summary>A warning when the process runs inside an app container (a redirected %LOCALAPPDATA%), OK otherwise.</summary>
+    public static CheckResult AppContainerCheck(bool redirected) => redirected
+        ? new CheckResult(CheckStatus.Warn, AppContainer.CheckName, AppContainer.WarningDetail, AppContainer.WarningFix)
+        : new CheckResult(CheckStatus.Ok, AppContainer.CheckName, "not inside a packaged app; %LOCALAPPDATA% is not redirected");
 
     /// <summary>Shows the names a sample task would get from the configured or default templates.</summary>
     internal static CheckResult NamingCheck(AutopilotConfig config)
