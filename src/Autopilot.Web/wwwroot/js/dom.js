@@ -109,7 +109,7 @@ export function clock(date = new Date()) { return `${pad2(date.getHours())}:${pa
  * The live indicator (D-047), one component for every page that reads its data again by itself: "Updated hh:mm:ss ·
  * every N s", a dot that beats on each read (red when it failed), a bar that fills toward the next read and a refresh
  * icon that spins while it loads. start() reads every N s while the tab is visible; stop() ends that. beat(ok) marks a
- * read; a failed read says "Not updated since hh:mm:ss". Styled by the GoOps base (D-050); pages only use these calls.
+ * read; a failed read says "Not updated since hh:mm:ss". Styled by the shared base (D-050); pages only use these calls.
  */
 export function liveIndicator({ every = 10, onRefresh } = {}) {
   const stamp = h('b', { class: 'live-time' }, 'never');
