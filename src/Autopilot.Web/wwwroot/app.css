@@ -596,6 +596,7 @@ a.pool-chip { text-decoration: underline; }
 .pool-sub .pool-pill { color: var(--text); }
 .pool-branch { overflow-wrap: anywhere; }
 .pool-actions { display: flex; gap: var(--s2); align-items: center; flex: none; }
+.pool-actions .pool-run-hint { margin: 0; }
 .pool-pause { display: flex; gap: var(--s3); align-items: center; justify-content: space-between; flex-wrap: wrap; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: var(--s2) var(--s3); background: var(--surface-2); }
 .pool-pause p { margin: 0; }
 .pool-live { display: flex; flex-direction: column; gap: var(--s2); }
