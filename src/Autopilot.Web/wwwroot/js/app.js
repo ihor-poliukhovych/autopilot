@@ -7,6 +7,7 @@ import * as tasks from './tasks.js';
 import * as pool from './pool.js';
 import * as runs from './runs.js';
 import * as needs from './needs.js';
+import * as knowledge from './knowledge.js';
 import * as settings from './settings.js';
 import * as wizard from './wizard.js';
 import { pipelineHref, isOldRunsList } from './pipelinelink.js';
@@ -14,7 +15,7 @@ import './feedback.js';
 
 const TABS = [
   ['inbox', 'Inbox', inbox], ['tasks', 'Tasks', tasks], ['pipeline', 'Pipeline', pipeline], ['pool', 'Pool', pool],
-  ['settings', 'Settings', settings],
+  ['knowledge', 'Knowledge', knowledge], ['settings', 'Settings', settings],
 ];
 // Old addresses keep working; they sit under the Inbox tab.
 const LEGACY = { runs: runs, run: runs, needs: needs };
