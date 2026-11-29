@@ -485,8 +485,11 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .te-unsaved.is-dirty { color: var(--amber-text); }
 .te-actions { display: flex; gap: var(--s2); flex: none; }
 .te-actions button { height: var(--h-control); }
+.te-actions button:disabled { cursor: not-allowed; opacity: .55; }
+.te-title::placeholder { color: var(--muted); font-weight: 400; }
+.te-error { flex-basis: 100%; font-size: var(--fs-sm); color: var(--red); }
+.te-head-row { flex-wrap: wrap; }
 @media (max-width: 600px) {
-  .te-head-row { flex-wrap: wrap; }
   .te-actions button { min-height: var(--h-touch); min-width: var(--h-touch); }
 }
 .te-columns { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: var(--s3); align-items: start; }
@@ -1009,6 +1012,9 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .te-head[aria-expanded="true"] .te-chevron { transform: rotate(90deg); }
 .te-body { padding: var(--sp-8) var(--sp-10); }
 .te-body[hidden] { display: none; }
+.te-section.is-disabled .te-head { cursor: default; background: transparent; }
+.te-section.is-disabled .te-label, .te-section.is-disabled .te-chevron { color: var(--muted); }
+.te-section.is-disabled .te-summary { font-style: italic; }
 @media (max-width: 900px) {
   .te-panel { width: 100%; }
 }

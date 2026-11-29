@@ -8,6 +8,7 @@ using Autopilot.Core.Pool;
 using Autopilot.Core.Settings;
 using Autopilot.Core.Workspace;
 using Microsoft.AspNetCore.Http.Json;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 
 namespace Autopilot.Web;
@@ -64,6 +65,9 @@ public static class WebUi
         builder.Services.AddSingleton<AutopilotModeOperations>();
         builder.Services.AddSingleton<RunOperations>();
         builder.Services.AddSingleton<KbOperations>();
+        // Until a real analyst is wired in, the onboarding analysis reports 'not available'; a host may register its own first.
+        builder.Services.TryAddSingleton<Autopilot.Core.Onboarding.IOnboardingAnalyst, NotAvailableOnboardingAnalyst>();
+        builder.Services.AddSingleton<OnboardingOperations>();
 
         var app = builder.Build();
         app.Use(Timing(options));
