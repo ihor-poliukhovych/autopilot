@@ -2,6 +2,7 @@ import { get, post, del } from './api.js';
 import { h, clear, put, toast, emptyState, ask } from './dom.js';
 import { pipelineHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
+import { selfCheckLine, selfCheckBanner } from './poolselfcheck.js';
 import { runPoolButton } from './poolrun.js';
 import {
   STEPS, stepper, statePill, subChips, progressSegments, statLine, rowPill, queueWindow, eventView, eventWindow,
@@ -127,8 +128,10 @@ export async function render({ view, key }) {
     clear(live);
     const running = workingSlots(status);
     const now = new Date();
+    const check = selfCheckLine(status, now);
     put(live,
       h('p', { class: 'pool-summary', role: 'status' }, summarySentence(status)),
+      check ? h('p', { class: 'hint pool-selfcheck', 'data-part': 'pool-selfcheck', 'data-verdict': status.selfCheck.last?.verdict ?? 'none' }, check) : null,
       h('h2', {}, 'Working now'),
       running.length
         ? h('ul', { class: 'pool-working' }, running.map(s => h('li', { 'data-id': s.id }, dot('run'), h('span', {}, stageLine(s, now)))))
@@ -143,6 +146,7 @@ export async function render({ view, key }) {
     const i = status?.integration;
     const branch = i?.enabled ? (i.branch ?? `new branch from ${i.baseBranch}`) : `no integration branch, PRs go to ${i?.baseBranch ?? 'the base branch'}`;
     const { lead, chips } = subChips(status);
+    const problem = selfCheckBanner(status);
     const run = runPoolButton(items.length);
     const action = status?.busy
       ? h('a', { class: 'btn', href: pipelineHref(key, true) }, 'Follow the run')
@@ -161,6 +165,9 @@ export async function render({ view, key }) {
       status?.pause ? h('div', { class: 'pool-pause', role: 'status' },
         h('p', {}, h('b', {}, 'Paused. '), status.pause.reason, status.pause.retryAt ? ` It can start again after ${new Date(status.pause.retryAt).toLocaleString()}.` : ''),
         h('button', { type: 'button', class: 'sm', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now')) : null,
+      problem ? h('div', { class: 'pool-selfcheck-problem', role: 'alert', 'data-part': 'pool-selfcheck-problem' },
+        h('p', {}, h('b', {}, 'Self-check found a problem. '), problem.reason),
+        problem.action ? h('p', { class: 'small' }, h('b', {}, 'Suggested: '), problem.action) : null) : null,
       stepperView(status),
       h('div', { class: 'pool-chips' }, h('span', { class: 'pool-lead' }, lead), chips.map(c => h(c.link ? 'a' : 'span', { class: 'pool-chip ' + c.tone + (c.link ? ' need' : ''), title: c.title ?? null, href: c.link ? `#/p/${encodeURIComponent(key)}/${c.link}` : null }, c.tone === 'run' ? dot('run') : null, c.text))),
       stripView(status));

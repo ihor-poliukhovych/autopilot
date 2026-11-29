@@ -2,6 +2,7 @@ import { get, post, put, del } from './api.js';
 import { h, clear, put as place, toast, badge, field, ask, ago } from './dom.js';
 import { overrides } from './poolstatus.js';
 import { mergesList } from './poolintegration.js';
+import { poolBanner } from './settingsautopilot.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}/pool`;
 
@@ -38,7 +39,22 @@ function paint(holder, live, key, status, schedule, reload) {
   };
 
   paintLive(live, key, status, reload);
-  place(holder, settingsPanel(key, s, status, schedule, save, reload));
+  place(holder, poolBanner(), h('section', { class: 'card', 'data-part': 'pool-selfcheck-settings' }, selfCheckField(s, save)), settingsPanel(key, s, status, schedule, save, reload));
+}
+
+/** pool.selfCheckMinutes, next to the Autopilot mode switch. It saves when it loses focus or Enter is pressed. */
+function selfCheckField(s, save) {
+  const min = 5;
+  const current = s.selfCheckMinutes ?? 20;
+  const input = h('input', { id: 'set-selfcheck', type: 'number', inputmode: 'numeric', min, max: 1440, step: 1, class: 'pool-num', 'aria-describedby': 'set-selfcheck-hint' });
+  input.value = current;
+  input.addEventListener('change', () => {
+    const n = Number(input.value.trim());
+    if (n === current) return;
+    if (!Number.isInteger(n) || n < min || n > 1440) { toast(`Enter a whole number of minutes from ${min} to 1440.`, true); input.value = current; return; }
+    save({ selfCheckMinutes: n });
+  });
+  return setting('set-selfcheck', 'Self-check every (minutes)', 'While Autopilot mode is on, the pool checks itself on this timer and writes what it found to the pool events. Off when Autopilot mode is off.', input);
 }
 
 /** One settings row: the label (and a short hint) on the left, the control on the right. */

@@ -46,6 +46,10 @@ internal static class Endpoints
             return new { version = WebUi.Version, workspace = o.Workspace.Root, azureDevOps = o.AzureDevOps is not null, projects = projects.Select(Summary) };
         });
 
+        // ----- Autopilot mode: one switch for the whole workspace (the site header) -----
+        api.MapGet("/autopilot-mode", (AutopilotModeOperations o) => o.Get());
+        api.MapPut("/autopilot-mode", (AutopilotModeBody b, AutopilotModeOperations o) => o.Set(b));
+
         // ----- feedback: builds the prefilled GitHub new-issue address; nothing is sent from here -----
         api.MapPost("/feedback", (FeedbackBody b) => Feedback.Build(b, WebUi.Version, Feedback.OperatingSystem, Feedback.LocalNames()));
 
