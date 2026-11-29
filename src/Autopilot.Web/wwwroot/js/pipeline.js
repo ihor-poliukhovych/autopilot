@@ -228,14 +228,37 @@ function pipelineCard(key, item, c, isSelected, onSelect, job) {
 }
 
 
+/** Minutes or seconds since an ISO time, for a chip that runs now. */
+export function elapsed(since, now = Date.now()) {
+  const ms = now - new Date(since).getTime();
+  if (!Number.isFinite(ms)) return '';
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s >= 60 ? `${Math.round(s / 60)} min` : `${s} s`;
+}
+
+/** The card's stages with the live chips of the selected task laid over them (a live state wins over the dot). */
+export function liveStages(stages, steps) {
+  const live = new Map(((steps && steps.stages) || []).map(s => [s.step, s]));
+  return stages.map(s => {
+    const l = live.get(s.step);
+    return l ? { ...s, state: l.state || s.state, subSteps: l.subSteps || [] } : s;
+  });
+}
+
+const CHIP_LABEL = { off: 'not run', current: 'running', problem: 'problem', done: 'done', pending: 'pending' };
+
 function stepper(stages) {
   return h('ol', { class: 'stepper', 'aria-label': 'Pipeline stages' }, stages.map(s =>
     h('li', { class: `stage ${s.state}`, 'data-stage': s.step },
       h('span', { class: 'node', title: `${s.step}: ${s.state}` }, h('span', { class: 'sr-only' }, `${s.step}: ${s.state}`)),
       h('div', { class: 'stage-name' }, s.step),
-      (s.subSteps || []).length ? h('ul', { class: 'substeps' }, s.subSteps.map(x =>
-        h('li', { class: `sub ${x.state || 'pending'}` }, h('span', { class: 'sdot', 'aria-hidden': 'true' }), h('span', {}, x.name),
-          h('span', { class: 'sr-only' }, ` (${x.state || 'pending'})`)))) : null)));
+      (s.subSteps || []).length ? h('ul', { class: 'substeps' }, s.subSteps.map(x => {
+        const state = x.state || 'pending';
+        const time = x.time || (state === 'current' && x.since ? elapsed(x.since) : '');
+        return h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}` }, h('span', { class: 'sdot', 'aria-hidden': 'true' }), h('span', {}, x.name),
+          time ? h('span', { class: 'stime muted' }, ` ${time}`) : null,
+          h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[state] || state})`));
+      })) : null)));
 }
 
 /**
@@ -422,7 +445,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   const active = resolveTab(item, c, tabState.tab);
   const tab = (id, label) => h('button', { type: 'button', role: 'tab', class: active === id ? 'active' : '', 'aria-selected': String(active === id), 'data-tab': id,
     onclick: () => { tabState.tab = id; replaceHash(taskHash(key, item.id, id)); repaint(); } }, label);
-  const stages = c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, state: d.state, subSteps: [] }));
+  const stages = liveStages(c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, state: d.state, subSteps: [] })), steps);
   return h('section', { class: 'card pdetail', 'aria-label': `Task ${item.id}` },
     h('div', { class: 'pdetail-head' }, h('span', { class: 'pdetail-id' }, `#${item.id}`), h('h2', { class: 'pdetail-title', title: item.title }, item.title)),
     joined.length ? h('div', { class: 'pdetail-meta mono small muted' }, joined) : null,
@@ -447,7 +470,8 @@ export async function render({ view, key, rest, go }) {
   let ui = null; // the page elements that survive a refresh, so an open diff frame is never recreated
   let shown = null; // what the detail panel shows now: task id and tab
   let jobs = [];
-  const steps = new Map(); // task id -> the stored steps (log, cost), loaded for the selected task only
+  const steps = new Map(); // task id -> the stored steps (log, cost, live chips), loaded for the selected task only
+  let liveCheck = () => {};
   const loadSteps = async id => {
     try { steps.set(String(id), await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`)); return true; }
     catch { return false; }
@@ -512,7 +536,7 @@ export async function render({ view, key, rest, go }) {
       for (const item of shown) {
         list.append(pipelineCard(key, item, cardOf(tasks, item), selected === item.id, () => {
           selected = item.id; tabState.tab = null; paintList(); paintDetail(true);
-          loadSteps(item.id).then(ok => { if (ok && String(selected) === String(item.id)) paintDetail(true); });
+          loadSteps(item.id).then(ok => { if (ok && String(selected) === String(item.id)) { paintDetail(true); liveCheck(); } });
         }, activeJobs.get(String(item.id))));
       }
     };
@@ -534,7 +558,10 @@ export async function render({ view, key, rest, go }) {
   }
 
   const first = await load();
-  if (first && (first.status.busy || first.jobs.some(j => j.job.isActive))) timer = setInterval(() => load().catch(() => {}), 4000);
+  const live = () => selected && steps.get(String(selected)) && steps.get(String(selected)).live;
+  if (first && (first.status.busy || first.jobs.some(j => j.job.isActive) || live())) timer = setInterval(() => load().catch(() => {}), 4000);
+  // A task picked later may run in the pool: start the refresh then, and stop it on leave.
+  liveCheck = () => { if (!timer && live()) timer = setInterval(() => load().catch(() => {}), 4000); };
   return () => { if (timer) clearInterval(timer); };
 }
 

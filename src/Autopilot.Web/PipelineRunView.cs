@@ -14,7 +14,7 @@ public sealed record PipelineCost(
     IReadOnlyList<PipelineCostRow> Rows);
 
 /// <summary>What the detail panel loads for the selected task: the log by stage, the cost and the live sub-steps.</summary>
-public sealed record PipelineRunSteps(IReadOnlyList<PipelineLogGroup> Log, PipelineCost Cost);
+public sealed record PipelineRunSteps(IReadOnlyList<PipelineLogGroup> Log, PipelineCost Cost, IReadOnlyList<PipelineStage> Stages, bool Live);
 
 /// <summary>Builds the log by stage and the Cost block from the stored steps of a task's run (D-029, task 366).</summary>
 public static class PipelineRunView
@@ -74,12 +74,17 @@ public static class PipelineRunView
                 r.Usage.InputTokens, r.Usage.OutputTokens, r.Usage.CacheReadInputTokens, r.Usage.CacheCreationInputTokens, r.Running)).ToList());
     }
 
-    /// <summary>The log and cost of a task, from the store.</summary>
-    public static PipelineRunSteps For(AgentRunStore store, string taskId)
+    /// <summary>The log, the cost and the live chips of a task, from the store and the task's pool slot (null when none runs).</summary>
+    public static PipelineRunSteps For(AgentRunStore store, string taskId, Autopilot.Core.Pool.PoolSlot? slot = null)
     {
         var runs = store.ForTask(taskId);
-        return new PipelineRunSteps(LogOf(runs), CostOf(runs));
+        var stages = PipelineLiveSteps.StagesOf(runs, slot);
+        return new PipelineRunSteps(LogOf(runs), CostOf(runs), stages, PipelineLiveSteps.IsLive(stages));
     }
+
+    /// <summary>The chips of the stepper; see <see cref="PipelineLiveSteps.StagesOf"/>.</summary>
+    public static IReadOnlyList<PipelineStage> StagesOf(IReadOnlyList<AgentRunRecord> runs, Autopilot.Core.Pool.PoolSlot? slot) =>
+        PipelineLiveSteps.StagesOf(runs, slot);
 
     public static string Amount(decimal? cost) => cost is { } c ? "$" + c.ToString("0.0000", CultureInfo.InvariantCulture) : "n/a";
 

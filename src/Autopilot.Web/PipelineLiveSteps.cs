@@ -1,0 +1,158 @@
+using Autopilot.Core.Pool;
+using Autopilot.Core.Runs;
+
+namespace Autopilot.Web;
+
+/// <summary>
+/// The live sub-steps (chips) of the stepper, task 452 and D-031: built from the stored steps of the task (D-029) and
+/// the stage the running pool writes on the task's slot (<see cref="PoolStages"/>). The stages stay the task's
+/// lifecycle (Start to Done); only their chips depend on who ran the task.
+/// </summary>
+public static class PipelineLiveSteps
+{
+    public const string NotRunByThePool = "Not run by the pool";
+    public const string WaitingToMerge = "Waiting to merge";
+    public const string MergeIntoPoolBranch = "Merge into pool branch";
+
+    /// <summary>A chip of a step the project or the executor does not run.</summary>
+    public const string Off = "off";
+
+    /// <summary>The chips of a stage before anything ran: our own pipeline's steps, in order.</summary>
+    public static readonly IReadOnlyDictionary<string, string[]> DefaultChips = new Dictionary<string, string[]>
+    {
+        ["Qualify"] = ["Triage"],
+        ["Implement"] = ["Implementer 1", "Review 1", "Gate", "Publish"],
+        ["Merge"] = [WaitingToMerge, MergeIntoPoolBranch],
+    };
+
+    private static readonly string[] ChipStages = ["Qualify", "Implement", "Merge", "Verify dev", "Verify prod"];
+
+    /// <summary>
+    /// One entry per stage that can have chips. A stage's state is "current" when one of its chips is current, and
+    /// null otherwise (the card's dot state stays). A running stored step is current; so is the slot's stage when no
+    /// stored step runs (an older pool stores none), and "waiting to merge", which has no stored step.
+    /// </summary>
+    public static IReadOnlyList<PipelineStage> StagesOf(IReadOnlyList<AgentRunRecord> runs, PoolSlot? slot)
+    {
+        var chips = ChipStages.ToDictionary(s => s, _ => new List<PipelineSubStep>(), StringComparer.Ordinal);
+        var ordered = runs.OrderBy(r => r.StartedAt).ThenBy(r => r.Id).ToList();
+        string? previous = null;
+        foreach (var run in ordered)
+        {
+            var stage = StageOf(run.Role) ?? previous ?? "Qualify";
+            previous = stage;
+            chips[stage].Add(Chip(run));
+        }
+
+        var live = slot is { State: "running", Stage: { Length: > 0 } s } ? s : null;
+        if (live is not null && (live == PoolStages.MergeWait || !ordered.Any(r => r.Running)) && SlotChip(live) is ({ } liveStage, var name))
+        {
+            // The pool is past every stage before the live one.
+            foreach (var earlier in DefaultChips.Keys.TakeWhile(k => k != liveStage).Where(k => chips[k].Count == 0))
+            {
+                chips[earlier].AddRange(DefaultChips[earlier].Select(n => new PipelineSubStep(n, DotState.Done)));
+            }
+
+            var list = chips[liveStage];
+            if (list.Count == 0)
+            {
+                var defaults = DefaultChips[liveStage];
+                var at = Array.IndexOf(defaults, name);
+                var before = at >= 0 ? defaults[..at] : defaults.TakeWhile(d => d != "Gate").ToArray(); // a later review round
+                list.AddRange(before.Select(n => new PipelineSubStep(n, DotState.Done)));
+            }
+            else if (name == MergeIntoPoolBranch && !list.Any(c => c.Name == WaitingToMerge))
+            {
+                list.Insert(0, new PipelineSubStep(WaitingToMerge, DotState.Done));
+            }
+
+            list.Add(new PipelineSubStep(name, DotState.Current, null, slot!.StageSince ?? slot.Since));
+        }
+
+        // A merge waited for the lock first.
+        var merge = chips["Merge"];
+        if (merge.Any(c => c.Name == MergeIntoPoolBranch) && !merge.Any(c => c.Name == WaitingToMerge))
+        {
+            merge.Insert(0, new PipelineSubStep(WaitingToMerge, DotState.Done));
+        }
+
+        // What comes next stays pending, so the person sees the rest of the way.
+        foreach (var (stage, defaults) in DefaultChips)
+        {
+            var list = chips[stage];
+            var names = list.Select(c => Base(c.Name)).ToHashSet(StringComparer.Ordinal);
+            var reached = list.Count == 0 ? -1 : list.Max(c => Array.IndexOf(defaults, Slot(Base(c.Name))));
+            list.AddRange(defaults.Skip(reached + 1).Where(n => !names.Contains(n)).Select(n => new PipelineSubStep(n, DotState.Pending)));
+        }
+
+        if (ordered.Count > 0 || live is not null)
+        {
+            chips["Verify dev"].Add(new PipelineSubStep(NotRunByThePool, Off));
+            chips["Verify prod"].Add(new PipelineSubStep(NotRunByThePool, Off));
+        }
+
+        return ChipStages.Select(s => new PipelineStage(s, chips[s].Any(c => c.State == DotState.Current) ? DotState.Current : null, chips[s])).ToList();
+    }
+
+    /// <summary>True when a chip is current: the panel then refreshes by itself.</summary>
+    public static bool IsLive(IReadOnlyList<PipelineStage> stages) => stages.Any(s => s.SubSteps.Any(c => c.State == DotState.Current));
+
+    private static string? StageOf(string role) => role switch
+    {
+        AgentRunRoles.Triage => "Qualify",
+        AgentRunRoles.Implementer or AgentRunRoles.Conflicts or AgentRunRoles.Reviewer or AgentRunRoles.Gate or AgentRunRoles.Publish => "Implement",
+        AgentRunRoles.Merge => "Merge",
+        _ => null,
+    };
+
+    private static PipelineSubStep Chip(AgentRunRecord run)
+    {
+        var name = run.Role switch
+        {
+            AgentRunRoles.Triage => "Triage",
+            AgentRunRoles.Implementer => $"Implementer {run.Round ?? 1}",
+            AgentRunRoles.Reviewer => $"Review {run.Round ?? 1}",
+            AgentRunRoles.Conflicts => "Conflicts",
+            AgentRunRoles.Gate => "Gate",
+            AgentRunRoles.Publish => "Publish",
+            AgentRunRoles.Merge => MergeIntoPoolBranch,
+            AgentRunRoles.Master => "Pool master",
+            _ => run.Role,
+        };
+        if (run.Attempt is > 1 && run.Role is not (AgentRunRoles.Merge or AgentRunRoles.Triage))
+        {
+            name += $" (attempt {run.Attempt})";
+        }
+
+        var state = run.Running ? DotState.Current : run.Succeeded == true ? DotState.Done : DotState.Problem;
+        return new PipelineSubStep(name, state, run.EndedAt is { } end ? Duration(end - run.StartedAt) : null, run.Running ? run.StartedAt : null);
+    }
+
+    /// <summary>The chip of a slot stage: its stage and name. Null stage for a stage word this page does not know.</summary>
+    private static (string? Stage, string Name) SlotChip(string stage) => stage switch
+    {
+        PoolStages.Triage => ("Qualify", "Triage"),
+        PoolStages.Implementer => ("Implement", "Implementer 1"),
+        PoolStages.Gate => ("Implement", "Gate"),
+        PoolStages.MergeWait => ("Merge", WaitingToMerge),
+        PoolStages.Merging => ("Merge", MergeIntoPoolBranch),
+        _ when stage.StartsWith("reviewer round ", StringComparison.Ordinal) => ("Implement", "Review " + stage["reviewer round ".Length..]),
+        _ => (null, stage),
+    };
+
+    /// <summary>The default chip a stored chip stands for: every implementer round for "Implementer 1", every review for "Review 1".</summary>
+    private static string Slot(string name) =>
+        name.StartsWith("Implementer ", StringComparison.Ordinal) || name == "Conflicts" ? "Implementer 1"
+        : name.StartsWith("Review ", StringComparison.Ordinal) ? "Review 1"
+        : name;
+
+    /// <summary>A chip name without its attempt suffix: "Gate" for "Gate (attempt 2)".</summary>
+    private static string Base(string name)
+    {
+        var at = name.IndexOf(" (attempt ", StringComparison.Ordinal);
+        return at >= 0 ? name[..at] : name;
+    }
+
+    private static string Duration(TimeSpan span) =>
+        span.TotalMinutes >= 1 ? $"{(int)Math.Round(span.TotalMinutes)} min" : $"{Math.Max(0, (int)Math.Round(span.TotalSeconds))} s";
+}

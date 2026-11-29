@@ -119,11 +119,12 @@ public sealed class PipelineStepsTests
     {
         var stages = PipelineSteps.Stages(PipelineSteps.Dots(new PipelineInput(TriageLabel: "agent-ready", InPool: true)));
         Assert.Equal(["Start", "Qualify", "Implement", "Merge", "Verify dev", "Verify prod", "Done"], stages.Select(s => s.Step).ToArray());
-        Assert.Equal([0, 3, 7, 7, 3, 3, 0], stages.Select(s => s.SubSteps.Count).ToArray());
-        Assert.Equal(["Read Task", "Decide", "Comment Task"], stages[1].SubSteps.Select(x => x.Name).ToArray());
-        Assert.Equal("Publish Pull Request", stages[2].SubSteps[6].Name);
-        Assert.Equal(["Wait for deployment", "Test", "Comment Task"], stages[5].SubSteps.Select(x => x.Name).ToArray());
-        Assert.Equal(["done", "done", "current", "pending", "pending", "pending", "pending"], stages.Select(s => s.State).ToArray());
+        // Our own pipeline's steps (task 452); Verify dev and prod have none until an executor runs them.
+        Assert.Equal([0, 1, 4, 2, 0, 0, 0], stages.Select(s => s.SubSteps.Count).ToArray());
+        Assert.Equal(["Triage"], stages[1].SubSteps.Select(x => x.Name).ToArray());
+        Assert.Equal(["Implementer 1", "Review 1", "Gate", "Publish"], stages[2].SubSteps.Select(x => x.Name).ToArray());
+        Assert.Equal(["Waiting to merge", "Merge into pool branch"], stages[3].SubSteps.Select(x => x.Name).ToArray());
+        Assert.Equal(["done", "done", "current", "pending", "pending", "pending", "pending"], stages.Select(s => s.State!).ToArray());
     }
 
     [Fact]
@@ -146,7 +147,7 @@ public sealed class PipelineStepsTests
         Assert.Equal(7, card.Dots.Count);
         Assert.NotNull(card.Stages);
         Assert.Equal(card.Dots.Select(d => d.State), card.Stages!.Select(s => s.State));
-        Assert.Equal([0, 3, 7, 7, 3, 3, 0], card.Stages!.Select(s => s.SubSteps.Count));
+        Assert.Equal([0, 1, 4, 2, 0, 0, 0], card.Stages!.Select(s => s.SubSteps.Count));
         Assert.NotNull(card.Detail);
     }
 

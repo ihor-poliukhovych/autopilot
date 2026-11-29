@@ -33,3 +33,12 @@ The detail panel loads `GET /api/projects/{key}/tasks/{id}/steps` for the select
 - **Cost**: the total at the top, the token sums (in, out, cache), one row per step (name, start, amount,
   tokens). "n/a" when the CLI reported no cost.
 - A task with no stored steps (run before this change, or by an older pool) keeps the short log of its last run.
+
+## Live sub-steps in the stepper
+
+The steps read also returns `stages` and `live` (D-031). Chips per stage: Qualify: Triage; Implement:
+Implementer N, Review N, Conflicts, Gate, Publish; Merge: Waiting to merge, Merge into pool branch. A stored
+step sets done, problem or current (while it runs) and the time; "(attempt N)" marks a retry. Without stored
+steps the pool slot's stage (`PoolStages`) lights its chip and the earlier ones count as done. Verify dev and
+prod read "Not run by the pool" for pool tasks. The current chip pulses; while one is current the panel
+refreshes every 4 seconds.

@@ -376,3 +376,21 @@ reads "n/a", and the block says the amounts are API-price equivalents, not a bil
 keeps the short log of its last run.
 
 Consequences: the list stays as fast as before; the panel costs one small read per refresh.
+
+## D-031 Stepper sub-steps come from the stored steps and the pool slot, not from a pipeline definition (accepted, 2026-11-29)
+
+Every sub-step of the Pipeline stepper was a fixed name that never left pending. Task 452 waited for the
+pipeline definitions of task 458 to know which steps exist, so it stayed at the end of the queue.
+
+Decision: the stages stay the task's lifecycle (Start, Qualify, Implement, Merge, Verify dev, Verify prod,
+Done). Their chips are our own pipeline's steps: Qualify has Triage; Implement has Implementer N, Review N,
+Conflicts, Gate and Publish; Merge has Waiting to merge and Merge into pool branch. A stored step (D-029) gives
+a chip its state (done, problem, or current while it runs) and its time; a second attempt adds chips with
+"(attempt N)". When no stored step runs (an older pool stores none), the stage the pool writes on the task's
+slot (`PoolStages`) lights its chip and the steps before it count as done; "waiting to merge" always comes from
+the slot. The chips not reached yet stay pending. For a task the pool ran, Verify dev and Verify prod show
+"Not run by the pool" dimmed. The current chip pulses, and while one is current the panel refreshes every
+4 seconds. Task 458 is not needed: when pipeline definitions exist, they can choose which chips a stage shows.
+
+Consequences: the stepper is live today, also with the running older pool. Chips for steps no executor of
+ours performs (attack, judge, wait for deployment) are gone.

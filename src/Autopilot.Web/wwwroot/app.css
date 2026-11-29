@@ -548,6 +548,10 @@ main:has(.tasks-layout) { max-width: none; padding-left: var(--s3); padding-righ
 .stage-name { font-size: 12px; margin: 2px 0; }
 .substeps { font-size: 11px; }
 .substeps .sub { padding: 0; }
+.substeps .sub .stime { font-size: 10.5px; }
+.substeps .sub.off { opacity: .55; font-style: italic; }
+.substeps .sub.pulse .sdot { animation: pulse 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .substeps .sub.pulse .sdot { animation: none; } }
 .pdetail table tr { height: 22px; }
 .pdetail table th, .pdetail table td { padding-top: 0; padding-bottom: 0; line-height: 21px; }
 .pdetail-log { margin-top: 8px; font-size: 11px; }
