@@ -73,6 +73,29 @@ public sealed class KbToolConnectorTests : IDisposable
     }
 
     [Fact]
+    public async Task Search_clamps_limit_and_ignores_non_integer_limit()
+    {
+        var kb = Path.Combine(_temp, "project", "docs", "knowledge");
+        for (var i = 0; i < 60; i++)
+            File.WriteAllText(Path.Combine(kb, $"bulk{i}.md"), $"---\ntitle: Bulk {i}\nkind: note\n---\n# Bulk {i}\nzebrafish\n");
+        Assert.Equal(KbToolConnector.MaxSearchLimit, (await Call("kb_search", """{"query":"zebrafish","limit":1000000}"""))["hits"]!.AsArray().Count);
+        Assert.Single((await Call("kb_search", """{"query":"zebrafish","limit":0}"""))["hits"]!.AsArray());
+        Assert.Single((await Call("kb_search", """{"query":"zebrafish","limit":-5}"""))["hits"]!.AsArray());
+        Assert.Equal(10, (await Call("kb_search", """{"query":"zebrafish","limit":1.5}"""))["hits"]!.AsArray().Count);
+        Assert.Equal(10, (await Call("kb_search", """{"query":"zebrafish","limit":1e12}"""))["hits"]!.AsArray().Count);
+    }
+
+    [Fact]
+    public async Task Propose_rejects_numeric_undefined_kind()
+    {
+        _registry.Enable("kb_propose");
+        var result = await _registry.InvokeAsync("kb_propose", JsonNode.Parse("""{"kind":"7","targetPath":"a.md","content":"x"}"""));
+        Assert.True(result.Succeeded, result.Message);
+        Assert.NotNull(result.Output!["error"]);
+        Assert.Empty(_store.List());
+    }
+
+    [Fact]
     public async Task List_returns_entries()
     {
         var entries = (await Call("kb_list", "{}"))["entries"]!.AsArray();

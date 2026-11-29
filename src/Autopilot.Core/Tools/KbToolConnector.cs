@@ -17,6 +17,7 @@ public sealed class KbToolConnector(
     int maxReadChars = KbToolConnector.DefaultMaxReadChars) : IToolConnector
 {
     public const int DefaultMaxReadChars = 20_000;
+    public const int MaxSearchLimit = 50;
 
     public string Name => "kb";
 
@@ -55,7 +56,7 @@ public sealed class KbToolConnector(
     {
         var query = Str(input, "query");
         if (string.IsNullOrWhiteSpace(query)) return Error("kb_search needs a query.");
-        var limit = input?["limit"] is { } l && l.GetValueKind() == System.Text.Json.JsonValueKind.Number ? l.GetValue<int>() : 10;
+        var limit = input?["limit"] is JsonValue l && l.TryGetValue<int>(out var n) ? Math.Clamp(n, 1, MaxSearchLimit) : 10;
         KbIndex.Build(projectRoot, indexDbPath, kbPath);
         var hits = KbIndex.Search(indexDbPath, query, Str(input, "kind"), Str(input, "tag"), limit);
         var array = new JsonArray();
@@ -163,7 +164,7 @@ public sealed class KbToolConnector(
 
     private JsonNode Propose(JsonNode? input)
     {
-        if (!Enum.TryParse<KbProposalKind>(Str(input, "kind"), ignoreCase: true, out var kind))
+        if (!Enum.TryParse<KbProposalKind>(Str(input, "kind"), ignoreCase: true, out var kind) || !Enum.IsDefined(kind))
             return Error("kind must be NewEntry, ChangeEntry or MarkStale.");
         KbProposal proposal;
         try
