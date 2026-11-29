@@ -353,6 +353,17 @@ main:has(.tasks-layout) { max-width: none; padding-left: var(--s3); padding-righ
   .pool-layout .app-right, .tasks-layout .app-right { position: static; width: auto; transform: none; padding: 0; overflow: visible; background: none; }
   .pool-layout, .tasks-layout { overflow-x: hidden; }
 }
+/* Task edit page: 340px tree, flexible editor; stacks below 900px. */
+.split { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: var(--gutter); align-items: start; }
+.tasks-layout.split { --left-col: 340px; grid-template-columns: 340px minmax(0, 1fr); }
+.te-page { display: grid; gap: var(--s3); min-width: 0; }
+.te-header { position: sticky; top: 0; min-height: 44px; }
+.te-columns { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: var(--s3); align-items: start; }
+.te-text, .te-side, .te-strip { min-width: 0; }
+@media (max-width: 900px) {
+  .split, .tasks-layout.split { grid-template-columns: minmax(0, 1fr); }
+  .te-columns { grid-template-columns: minmax(0, 1fr); }
+}
 .stepper { display: flex; gap: var(--s2); list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
 
 /* Inbox cards: id, kind badge and age on the first row, then a two-line title and a three-line summary. */
