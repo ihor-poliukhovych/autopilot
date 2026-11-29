@@ -171,21 +171,32 @@ export function logBlock(log) {
   }));
 }
 
-/** The meta line, Result and Note come from the server (PipelineSteps.DetailOf), which leaves out fields with no data. */
-/** The background job of the selected task: id, step or status, start time, latest output and a Stop button. Null without an active job. */
+/** One background job: id, step or status, start time and latest output. Only an active job gets a Stop button. */
 export function jobSection(key, entry, reload) {
   const job = entry && entry.job;
-  if (!job || !job.isActive) return null;
+  if (!job) return null;
   return h('section', { class: 'pdetail-job', 'data-part': 'job', 'aria-label': 'Background job' },
     h('div', { class: 'row between' },
       h('h3', {}, 'Background job ', h('span', { class: 'mono small', 'data-row': 'job-id' }, String(job.id))),
-      h('button', { type: 'button', class: 'danger', 'data-action': 'stop-job', onclick: ev => stop(ev.currentTarget, key, job, reload) }, 'Stop')),
-    h('p', {}, h('span', { class: 'spinner', 'aria-hidden': 'true' }), ' Current step: ', h('b', { 'data-row': 'job-step' }, job.step || job.status), ' ',
+      job.isActive ? h('button', { type: 'button', class: 'danger', 'data-action': 'stop-job', onclick: ev => stop(ev.currentTarget, key, job, reload) }, 'Stop') : null),
+    h('p', {}, job.isActive ? h('span', { class: 'spinner', 'aria-hidden': 'true' }) : null, job.isActive ? ' Current step: ' : ' Status: ',
+      h('b', { 'data-row': 'job-step' }, (job.isActive && job.step) || job.status), ' ',
       h('span', { class: 'muted small', 'data-row': 'job-started' }, `started ${ago(job.startedAt || job.createdAt)}`)),
     entry.logTail ? h('pre', { class: 'logtail', 'data-row': 'job-log' }, entry.logTail) : h('p', { class: 'muted small' }, 'No output yet.'));
 }
 
-function detailPanel(key, item, c, tabState, repaint, jobEntry, reload) {
+/** The entries of the /runs response that belong to the selected task (matched by workItemId). */
+export function jobsForTask(jobs, id) {
+  return (jobs || []).filter(e => e && e.job && String(e.job.workItemId) === String(id));
+}
+
+/** Every job of the selected task, one section each. Null when the task has no jobs. */
+export function jobsSection(key, entries, reload) {
+  return entries.length ? h('div', { class: 'pdetail-jobs', 'data-part': 'jobs' }, entries.map(e => jobSection(key, e, reload))) : null;
+}
+
+/** The meta line, Result and Note come from the server (PipelineSteps.DetailOf), which leaves out fields with no data. */
+export function detailPanel(key, item, c, tabState, repaint, jobs, reload) {
   const d = c.detail || { meta: [], result: '–', note: '–' };
   const meta = d.meta.map(p => p.href ? h('a', { href: p.href, target: '_blank', rel: 'noopener' }, p.text) : p.text);
   const joined = meta.flatMap((m, i) => i ? [' · ', m] : [m]);
@@ -199,7 +210,7 @@ function detailPanel(key, item, c, tabState, repaint, jobEntry, reload) {
     h('div', { class: 'tabs', role: 'tablist' }, tab('progress', 'Progress'), tab('diff', 'System diff')),
     tabState.tab === 'diff'
       ? h('p', { class: 'muted', 'data-part': 'diff-placeholder' }, 'System diff comes later.')
-      : h('div', {}, jobSection(key, jobEntry, reload), stepper(stages),
+      : h('div', {}, jobsSection(key, jobsForTask(jobs, item.id), reload), stepper(stages),
         h('dl', { class: 'pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
         logBlock(d.log)));
 }
@@ -242,8 +253,7 @@ export async function render({ view, key, rest, go }) {
       clear(detail);
       requestAnimationFrame(() => keepStickyFit(detail));
       const sel = selected && tasks.items.find(i => i.id === selected);
-      if (sel) detail.append(detailPanel(key, sel, cardOf(tasks, sel), tabState, paintDetail,
-        jobs.find(j => j.job.isActive && String(j.job.workItemId) === String(sel.id)), load));
+      if (sel) detail.append(detailPanel(key, sel, cardOf(tasks, sel), tabState, paintDetail, jobs, load));
       else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
     };
     const paintList = () => {

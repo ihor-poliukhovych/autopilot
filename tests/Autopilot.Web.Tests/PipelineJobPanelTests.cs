@@ -39,7 +39,7 @@ public sealed class PipelineJobPanelTests
         globalThis.Node = FakeEl;
         const dialog = new FakeEl('dialog'), toasts = new FakeEl('div');
         globalThis.document = { createElement: t => new FakeEl(t), createTextNode: t => ({ text: t }), getElementById: id => (id === 'dialog' ? dialog : toasts) };
-        const { jobSection, stop } = await import('./pipeline.js');
+        const { jobSection, jobsForTask, detailPanel, stop } = await import('./pipeline.js');
         const api = await import('./api.js');
 
         const active = { job: { id: 'job-7', workItemId: 5, isActive: true, status: 'running', step: 'Implement', startedAt: new Date().toISOString() }, logTail: 'compiling...' };
@@ -53,9 +53,22 @@ public sealed class PipelineJobPanelTests
           stopText: text(stopBtn),
         } : null;
         const noEntry = jobSection('p', undefined, () => {});
-        const finished = jobSection('p', { job: { id: 'j', isActive: false, status: 'succeeded' }, logTail: 'x' }, () => {});
+        const finished = jobSection('p', { job: { id: 'j', workItemId: 5, isActive: false, status: 'succeeded' }, logTail: 'x' }, () => {});
+        const finishedStops = find(finished, e => e.attrs['data-action'] === 'stop-job').length;
         const noStep = jobSection('p', { job: { id: 'j2', workItemId: 1, isActive: true, status: 'queued', createdAt: new Date().toISOString() }, logTail: '' }, () => {});
         const statusShown = text(find(noStep, e => e.attrs['data-row'] === 'job-step')[0]);
+
+        // The detail panel picks every job of the selected task by workItemId
+        const second = { job: { id: 'job-8', workItemId: 5, isActive: false, status: 'succeeded' }, logTail: '' };
+        const other = { job: { id: 'job-9', workItemId: 6, isActive: true, status: 'running', step: 'Test' }, logTail: '' };
+        const all = [active, other, second];
+        const card = { detail: { meta: [], result: '-', note: '-' }, stages: [], dots: [] };
+        const panelFor = id => detailPanel('p', { id, title: 't' }, card, { tab: 'progress' }, () => {}, all, () => {});
+        const ids = p => find(p, e => e.attrs['data-row'] === 'job-id').map(text);
+        const stopsIn = p => find(p, e => e.attrs['data-action'] === 'stop-job').length;
+        const p5 = panelFor(5), p6 = panelFor(6), p7 = panelFor(7);
+        const panel = { forTask: jobsForTask(all, '5').map(e => e.job.id), ids5: ids(p5), stops5: stopsIn(p5), ids6: ids(p6), ids7: ids(p7),
+          none7: find(p7, e => e.attrs['data-part'] === 'jobs').length };
 
         // Stop button: confirm, POST to the right URL, toast, reload
         let reloads = 0;
@@ -75,7 +88,7 @@ public sealed class PipelineJobPanelTests
         await stopBtn.listeners.click({ currentTarget: new FakeEl('button') });
         const wiredCalls = [...api.calls];
 
-        console.log(JSON.stringify({ shown, noEntry: noEntry === null, finished: finished === null, statusShown,
+        console.log(JSON.stringify({ shown, noEntry: noEntry === null, finishedStops, finishedShown: finished !== null, panel, statusShown,
           okCalls, okToast, okReloads, cancelCalls, cancelReloads, errToast, errReloads, wiredCalls }));
         """;
 
@@ -137,11 +150,25 @@ public sealed class PipelineJobPanelTests
     }
 
     [Fact]
-    public void Job_section_is_hidden_without_an_active_job()
+    public void Job_section_is_hidden_without_a_job_and_a_finished_job_has_no_stop_button()
     {
         if (RunNode() is not { } r) return;
         Assert.True(r.GetProperty("noEntry").GetBoolean());
-        Assert.True(r.GetProperty("finished").GetBoolean());
+        Assert.True(r.GetProperty("finishedShown").GetBoolean());
+        Assert.Equal(0, r.GetProperty("finishedStops").GetInt32());
+    }
+
+    [Fact]
+    public void Detail_panel_lists_every_job_of_the_selected_task_by_work_item_id()
+    {
+        if (RunNode() is not { } r) return;
+        var panel = r.GetProperty("panel");
+        Assert.Equal(["job-7", "job-8"], panel.GetProperty("forTask").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["job-7", "job-8"], panel.GetProperty("ids5").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(1, panel.GetProperty("stops5").GetInt32());
+        Assert.Equal(["job-9"], panel.GetProperty("ids6").EnumerateArray().Select(x => x.GetString()));
+        Assert.Empty(panel.GetProperty("ids7").EnumerateArray());
+        Assert.Equal(0, panel.GetProperty("none7").GetInt32());
     }
 
     [Fact]
@@ -171,7 +198,6 @@ public sealed class PipelineJobPanelTests
     {
         var pipeline = File.ReadAllText(Wwwroot("js/pipeline.js"));
         Assert.Contains("export async function stop(", pipeline);
-        Assert.Contains("jobSection(key, jobEntry, reload)", pipeline);
         var runs = File.ReadAllText(Wwwroot("js/runs.js"));
         Assert.Contains("stop(ev.currentTarget, key, job, reload)", runs);
         Assert.DoesNotContain("/stop`", runs);
