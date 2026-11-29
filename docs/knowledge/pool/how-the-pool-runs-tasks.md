@@ -37,3 +37,9 @@ the integration branch. This entry is the short picture; the settings are in `do
 
 A task that is too big runs as a plan of vertical slices on one branch, not as new items (D-025, task 565).
 A slice goes through every layer it needs and builds and passes on its own; layers are not slices.
+
+## Failed tests get one more run
+
+When the merge gate's full test run fails on 10 tests or fewer, it runs just those tests once more, alone.
+If they pass, the branch is green and the gate log names them as flaky. Under the load of four agents,
+tests that depend on timing failed on good branches and parked them (D-029).

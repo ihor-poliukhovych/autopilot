@@ -459,3 +459,19 @@ by hand (Run workflow). Before a PR goes into main, the affected test projects r
 Consequences: a PR into main is checked in about three minutes. A test that fails only on Linux or on a slow
 machine is not caught until someone runs the workflow by hand. Undo this by removing the `if:` on the Test
 step in `.github/workflows/build.yml`.
+
+## D-029 The gate runs failed tests once more, alone, before a failure counts (accepted, 2026-11-29)
+
+Context: with four tasks running, the machine is loaded and tests that depend on timing fail on a clean
+checkout of a good branch. The gate rejected the change, the task was retried from scratch and then parked:
+on 29 Nov tasks 455, 437, 454, 436 and 524 (six attempts) lost about an hour each this way, and the pool
+finished fewer than ten tasks that day.
+
+Decision: when the full test run of a checkout fails and its TRX files name at most 10 failed tests (and
+the summary counts no more failures than that), the gate runs only those tests once more, with a
+`--filter` on their full names. When all of them pass, the run counts as green and the gate log lists them
+as flaky. When any fails again, or a name cannot go into a filter safely, the failure stands. Builds,
+non-dotnet test commands and configured test reports are unchanged.
+
+Consequences: a change that breaks a test only now and then can pass the gate; the flaky names in the gate
+log are the trail. Fixing the flaky tests themselves stays task 524.
