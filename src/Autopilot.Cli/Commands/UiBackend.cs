@@ -88,7 +88,8 @@ public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsP
         }
     }
 
-    private const string AdoFix = " To fix it: open the project's Settings, go to the Azure DevOps step and press Check (or run: autopilot ado check).";
+    /// <summary>Added to a preview or import error. It points to the Azure DevOps fields on the page the person is on (the wizard has no project yet).</summary>
+    private const string AdoFix = " To fix it: correct the Azure DevOps values in the task source section on this page and try again (or run: autopilot ado check).";
 
     public IWorkItemSource Create(string repositoryFolder, AutopilotConfig config, string dataFolder, LocalTaskService? tasks)
     {

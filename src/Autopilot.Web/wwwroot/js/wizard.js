@@ -3,31 +3,88 @@ import { h, clear, toast, busy, badge, field, ask } from './dom.js';
 import { connectAzureDevOps } from './connect.js';
 import { repoAssetsBlock } from './repoassets.js';
 import { STEPS, runChecks, analyzeFolder, renderChecks, evidenceBox, needsBox, identityFields } from './setupform.js';
+import { leaveGuard } from './taskedit-guard.js';
+import { wizardDrafts } from './wizard-draft.js';
 
 // The wizard has three views of one draft:
 //   folder   - the only thing a person has to do: choose the repository folder and press Analyze.
 //   review   - one page: every detected value (editable, with its evidence), what is still unknown, the live
 //              checks, and the 'Add this project' button.
 //   advanced - the same settings one step at a time, each step with its own check.
-export async function render({ view, go, refreshState }) {
+// After an analysis the draft is saved in the browser per folder (wizard-draft.js) and offered again on the folder
+// step; while there is a draft that is not a project yet, leaving the page asks first.
+export async function render({ view, go, refreshState, drafts = wizardDrafts, win = globalThis.window }) {
   let draft = null;
   let analysis = null;
   let contextWarning = '';
   let mode = 'folder';
   let step = 1;
   let folderText = '';
+  let created = false;
   const passed = new Set();
   const last = new Map(); // the newest check result of each step, shown again when you come back
+  const earlier = new Set(); // steps whose shown result was restored from a saved draft, not run on this visit
   const holder = h('div', { class: 'wizard' });
   view.append(holder);
+
+  const persist = () => {
+    if (!draft || created || mode === 'folder') return;
+    drafts.save(folderText, { draft, analysis, contextWarning, mode, step, passed: [...passed], checks: [...last.entries()] });
+  };
+  // Every edit of a field saves the draft again (the field handlers update the draft first, the event then bubbles here).
+  for (const type of ['input', 'change', 'click']) holder.addEventListener(type, persist);
+
+  const off = leaveGuard({ isDirty: () => !!draft && !created && mode !== 'folder' }, {
+    win,
+    message: 'Leave the add-project wizard? The project is not created yet. Your draft is kept in this browser and offered again when you come back.',
+  });
 
   const draw = () => {
     clear(holder);
     if (mode === 'folder') drawFolder();
     else if (mode === 'review') drawReview();
     else drawAdvanced();
-    window.scrollTo({ top: 0 });
+    persist();
+    win?.scrollTo?.({ top: 0 });
   };
+
+  const restore = record => {
+    folderText = record.folder;
+    draft = record.draft;
+    analysis = record.analysis ?? null;
+    contextWarning = record.contextWarning || '';
+    passed.clear();
+    for (const id of record.passed || []) passed.add(id);
+    last.clear();
+    earlier.clear();
+    for (const [id, result] of record.checks || []) { last.set(id, result); earlier.add(id); }
+    mode = record.mode === 'advanced' ? 'advanced' : 'review';
+    step = Number(record.step) || 1;
+    draw();
+  };
+
+  const createProject = async results => {
+    try {
+      await post('/projects', draft);
+    } catch (e) {
+      clear(results);
+      results.append(h('div', { class: 'banner bad' }, e.message), ...(e.problems || []).slice(1).map(p => h('p', {}, p)));
+      return;
+    }
+    created = true;
+    off();
+    drafts.remove(folderText);
+    try {
+      await refreshState();
+      toast('Project created.');
+      go(`p/${encodeURIComponent(draft.key)}/tasks`);
+    } catch (e) {
+      clear(results);
+      results.append(h('div', { class: 'banner bad' }, e.message));
+    }
+  };
+
+  const earlierNote = () => h('p', {}, badge('From earlier', 'info'), ' ', h('span', { class: 'muted' }, 'These results were saved when you were here before. The checks run again before the project is created.'));
 
   // ----- 1. the folder -----
   function drawFolder() {
@@ -45,8 +102,11 @@ export async function render({ view, go, refreshState }) {
         draft = found.draft;
         analysis = found.analysis;
         contextWarning = found.contextWarning;
+        // Local tasks stay the default; a detected Azure DevOps remote is offered as the labelled alternative, its values kept in the draft.
+        draft.taskSource = 'local';
         passed.clear();
         last.clear();
+        earlier.clear();
         mode = 'review';
         draw();
       } catch (e) {
@@ -56,6 +116,20 @@ export async function render({ view, go, refreshState }) {
     });
     analyze.addEventListener('click', run);
     input.addEventListener('keydown', ev => { if (ev.key === 'Enter') run(); });
+    // A saved draft of the typed folder, or else of the most recent folder, can be continued without a new analysis.
+    const resume = h('div', { 'data-part': 'wizard-resume' });
+    const offer = () => {
+      clear(resume);
+      const typed = input.value.trim();
+      const record = (typed && drafts.load(typed)) || drafts.load(drafts.lastFolder());
+      if (!record) return;
+      const when = record.savedAt ? new Date(record.savedAt).toLocaleString() : '';
+      resume.append(h('div', { class: 'banner' },
+        h('p', {}, 'You started adding ', h('code', {}, record.folder), ' earlier', when ? ` (saved ${when})` : '', '. Your edits, the analysis and the check results were kept.'),
+        h('div', { class: 'row' }, h('button', { type: 'button', class: 'primary', onclick: () => restore(record) }, 'Continue where you left off'))));
+    };
+    input.addEventListener('input', offer);
+    offer();
     holder.append(
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Add a project'),
         h('p', {}, 'Choose the repository folder. Autopilot reads it and fills in every setting for you to review.'))),
@@ -63,6 +137,7 @@ export async function render({ view, go, refreshState }) {
         h('h2', {}, 'Step 1: the repository folder'),
         h('div', { class: 'purpose' }, 'Only reads the folder: it never writes into it, uses no model and sends nothing anywhere. A folder inside a repository is treated as the whole repository.'),
         field('Repository folder', input, 'The top folder of the git repository (the one that contains .git).'),
+        resume,
         h('div', { class: 'row' }, analyze),
         message));
     input.focus();
@@ -75,6 +150,7 @@ export async function render({ view, go, refreshState }) {
     const recheck = h('button', { type: 'button' }, 'Run the checks again');
     const check = async () => {
       const result = await runChecks(6, draft, results);
+      if (result) { last.set(6, result); earlier.delete(6); persist(); }
       create.disabled = !result?.passed;
       return result;
     };
@@ -82,21 +158,28 @@ export async function render({ view, go, refreshState }) {
     create.addEventListener('click', () => busy(create, async () => {
       const result = await check();
       if (!result?.passed) return;
-      try {
-        await post('/projects', draft);
-        await refreshState();
-        toast('Project created.');
-        go(`p/${encodeURIComponent(draft.key)}/tasks`);
-      } catch (e) {
-        clear(results);
-        results.append(h('div', { class: 'banner bad' }, e.message), ...(e.problems || []).slice(1).map(p => h('p', {}, p)));
-      }
+      await createProject(results);
     }));
 
     const section = (title, purpose, group, body) => h('section', { class: 'card stack' },
       h('h2', {}, title), h('div', { class: 'purpose' }, purpose), group ? evidenceBox(analysis, group) : null, body);
     const steps = Object.fromEntries(STEPS.map(s => [s.id, s]));
     const build = id => steps[id].build(draft, { mode: 'review', analysis, contextWarning });
+
+    // Changing the task source marks the full results out of date at once and checks the task source again.
+    const sourceResults = h('div', { 'aria-live': 'polite' });
+    let sourceRun = 0;
+    const onSourceChange = async () => {
+      const run = ++sourceRun;
+      if (results.firstChild && !results.querySelector('.stale')) {
+        results.prepend(h('p', { class: 'stale' }, badge('Out of date', 'warn'), ' The task source changed after these checks ran. Press "Run the checks again" to check everything.'));
+      }
+      const result = await runChecks(4, draft, sourceResults);
+      if (run !== sourceRun) return;
+      if (result && !result.passed) create.disabled = true;
+    };
+    const sourceBody = h('div', { class: 'stack' },
+      connectAzureDevOps(draft, { analysis, wizard: true, onSourceChange }), sourceResults);
 
     holder.append(
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Review the project'),
@@ -106,7 +189,7 @@ export async function render({ view, go, refreshState }) {
       section('Build and test', 'The commands that must pass on the base branch. The checks below run them on a clean copy of that branch, like the merge gate, so this can take a few minutes.', 'commands', build(2)),
       section('Paths', 'Where the agent may write, which changes always need a close look, and the rule documents the agent reads on every run.', 'paths', build(3)),
       section('Repository assets', 'The repository\'s own agent files that were found, and which of them the agent may see. Everything is off by default.', null, repoAssetsBlock(draft, { folder: draft.repositoryFolder })),
-      section('Task source', 'Where the work comes from. Secrets are never typed here: only the names of environment variables that hold them.', 'source', connectAzureDevOps(draft, { analysis, wizard: true })),
+      section('Task source', 'Where the work comes from. Secrets are never typed here: only the names of environment variables that hold them.', 'source', sourceBody),
       section('Agent', 'Who the agent commits as, the commands each role may run (detected from the stack), and the limits the gate enforces.', 'agent', build(5)),
       h('section', { class: 'card stack' },
         h('h2', {}, 'Checks'),
@@ -116,9 +199,22 @@ export async function render({ view, go, refreshState }) {
       h('div', { class: 'row' },
         h('button', { type: 'button', onclick: () => { mode = 'advanced'; step = 1; draw(); } }, 'Advanced: go through the settings step by step'),
         h('button', { type: 'button', onclick: async () => {
-          if (await ask({ title: 'Start again?', body: 'Your changes on this page are dropped and the folder is analyzed again.', confirm: 'Start again' })) { mode = 'folder'; draw(); }
+          if (await ask({ title: 'Start again?', body: 'Your changes on this page and the draft saved in this browser are dropped, and the folder is analyzed again.', confirm: 'Start again' })) {
+            drafts.remove(folderText);
+            draft = null;
+            mode = 'folder';
+            draw();
+          }
         } }, 'Choose another folder')));
-    busy(recheck, check);
+    // Restored from a saved draft: show the earlier results (labelled) once instead of running the long checks again.
+    if (earlier.has(6) && last.has(6)) {
+      const prior = last.get(6);
+      earlier.delete(6);
+      results.append(earlierNote(), h('p', {}, prior.passed ? badge('All checks passed', 'ok') : badge('Something needs fixing', 'bad')), renderChecks(prior));
+      create.disabled = !prior.passed;
+    } else {
+      busy(recheck, check);
+    }
   }
 
   // ----- the advanced view: the old step by step wizard, with the detected evidence on top -----
@@ -133,13 +229,14 @@ export async function render({ view, go, refreshState }) {
 
   function drawStep(def) {
     const results = h('div', { 'aria-live': 'polite' });
-    if (last.has(def.id)) results.append(h('p', {}, last.get(def.id).passed ? badge('Last check passed', 'ok') : badge('Last check failed', 'bad')), renderChecks(last.get(def.id)));
+    if (last.has(def.id)) results.append(earlier.has(def.id) ? earlierNote() : null, h('p', {}, last.get(def.id).passed ? badge('Last check passed', 'ok') : badge('Last check failed', 'bad')), renderChecks(last.get(def.id)));
     const next = h('button', { class: 'primary', type: 'button' }, step === STEPS.length ? 'Check and go to the summary' : 'Check and continue');
     const checkOnly = h('button', { type: 'button' }, 'Check this step');
     const run = async () => {
       const result = await runChecks(def.id, draft, results);
-      if (result) last.set(def.id, result);
+      if (result) { last.set(def.id, result); earlier.delete(def.id); }
       if (result?.passed) passed.add(def.id); else passed.delete(def.id);
+      persist();
       return result;
     };
     checkOnly.addEventListener('click', () => busy(checkOnly, run));
@@ -152,7 +249,7 @@ export async function render({ view, go, refreshState }) {
       h('h2', {}, `Step ${def.id}: ${def.title}`),
       h('div', { class: 'purpose' }, def.purpose),
       group ? evidenceBox(analysis, group) : null,
-      def.id === 1 ? identityFields(draft) : def.build(draft, { mode: 'new', analysis, contextWarning }),
+      def.id === 1 ? identityFields(draft) : def.build(draft, { mode: 'new', analysis, contextWarning, onSourceChange: () => run() }),
       h('div', { class: 'row' },
         step > 1 ? h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back') : h('button', { type: 'button', onclick: () => { mode = 'review'; draw(); } }, 'Back to the review page'),
         checkOnly, next),
@@ -168,18 +265,17 @@ export async function render({ view, go, refreshState }) {
       summaryList(),
       h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back'), create),
       results));
-    const result = await runChecks(6, draft, results);
-    create.disabled = !result?.passed;
+    const check = async () => {
+      const result = await runChecks(6, draft, results);
+      if (result) { last.set(6, result); earlier.delete(6); persist(); }
+      create.disabled = !result?.passed;
+      return result;
+    };
+    await check();
+    // Create runs the checks once more, so a draft that changed (or results from earlier) are never trusted.
     create.addEventListener('click', () => busy(create, async () => {
-      try {
-        await post('/projects', draft);
-        await refreshState();
-        toast('Project created.');
-        go(`p/${encodeURIComponent(draft.key)}/tasks`);
-      } catch (e) {
-        clear(results);
-        results.append(h('div', { class: 'banner bad' }, e.message), ...(e.problems || []).slice(1).map(p => h('p', {}, p)));
-      }
+      const result = await check();
+      if (result?.passed) await createProject(results);
     }));
   }
 
@@ -198,4 +294,5 @@ export async function render({ view, go, refreshState }) {
   }
 
   draw();
+  return () => off();
 }
