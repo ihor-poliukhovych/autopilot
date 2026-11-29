@@ -464,6 +464,29 @@ main:has(.tasks-layout) { max-width: none; padding-left: var(--s3); padding-righ
 /* One page scroll: the filters span both columns, the list and the detail panel grow with the document. */
 .pipeline-page > .pipeline-filters { width: 100%; }
 .app-right > .is-sticky { position: sticky; top: var(--s4); }
+/* A detail column that grows or shrinks never moves the page: the list stays where the person left it (D-045). */
+.app-right { overflow-anchor: none; }
+/* The live indicator (D-047): one component; the coming design restyles it. */
+.live { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 2px 4px 2px 10px; border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--surface); overflow: hidden; white-space: nowrap; font-size: var(--fs-sm); color: var(--muted); }
+.live b { font-family: var(--mono); font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--border-strong); flex: none; }
+.live[data-state="ok"] .live-dot { background: var(--ok); }
+.live[data-state="error"] .live-dot { background: var(--bad); }
+.live.beat[data-state="ok"] .live-dot { animation: live-beat .9s ease-out; }
+@keyframes live-beat { 0% { box-shadow: 0 0 0 0 var(--ok); } 100% { box-shadow: 0 0 0 7px transparent; } }
+.live .tick { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--accent); opacity: .45; transform-origin: left; transform: scaleX(0); }
+.live.beat[data-state="ok"] .tick { animation: live-tick 10s linear forwards; }
+@keyframes live-tick { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.live .refresh { display: inline-grid; place-items: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: transparent; color: var(--link); cursor: pointer; }
+.live .refresh-icon { width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; }
+.live .refresh.loading .refresh-icon { animation: spin .8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .live .live-dot, .live .tick, .live .refresh-icon { animation: none !important; } .live .tick { display: none; } }
+/* The questions of a task in the panel: answered ones on one line, the open one highlighted with its card (D-046). */
+.pq-list { list-style: none; margin: 0 0 var(--s3); padding: 0; display: grid; gap: 4px; font-size: var(--fs-sm); }
+.pq.answered { display: flex; gap: 6px; min-width: 0; color: var(--muted); }
+.pq.answered .pq-q { flex: 1 1 50%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.pq.answered .pq-a { flex: 1 1 50%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pq.open { padding: 8px; border: 1px solid var(--warn); border-radius: var(--radius-sm); background: var(--warn-soft); }
 .pcard { display: block; cursor: pointer; text-align: left; border-left: 3px solid transparent; }
 .pcard.selected { border-left-color: var(--accent); background: var(--accent-soft); }
 .pcard-head { display: flex; align-items: center; gap: .5rem; }
