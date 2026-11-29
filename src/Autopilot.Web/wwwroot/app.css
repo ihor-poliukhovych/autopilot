@@ -175,6 +175,20 @@ button.link:disabled { background: none; }
 .dd-menu input[type="checkbox"] { width: 14px; height: 14px; margin: 0; }
 .toggle-pill { min-height: 28px; height: 28px; padding: 0 12px; border-radius: 999px; background: var(--surface); font-size: 12px; }
 .toggle-pill[aria-pressed="true"] { border-color: var(--blue); background: var(--sel); color: var(--link); }
+.toggle-pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--unlit); }
+.toggle-pill[aria-pressed="true"] i { background: var(--green); }
+/* the bar above a list (D-055, shared): counts on the left, the live indicator on the right */
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
+.stats { display: flex; gap: 18px; flex-wrap: wrap; }
+.stats b { margin-left: 4px; color: var(--text); font-weight: 800; }
+.stats .hot b { color: var(--red); }
+/* a search box at the end of a filter row, and "14 of 268" after it (D-055, shared) */
+.filters .search { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; height: 28px; width: 250px; max-width: 100%; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--muted); }
+.filters .search input { all: unset; flex: 1; min-width: 0; font-size: 12.5px; color: var(--text); }
+.filters .search:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+.shown { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+/* a panel: the surface of a table, a list or the detail panel (D-055, shared) */
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
 
 /* sortable table header (js/ui.js sortHeader): raised, 11.5px 800 uppercase; a click sorts, the arrow marks the column.
    The page sets grid-template-columns to match its rows. */
@@ -548,8 +562,6 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 
 /* Pipeline cards: id, dashed badge and age; wrapped title; a strip of dots joined by a line, action button on the right. */
 .pipeline-filters { display: flex; flex-direction: row; flex-wrap: wrap; gap: var(--s2); margin-bottom: var(--s3, .75rem); }
-.pipeline-filters .pf { display: inline-flex; flex-direction: row; align-items: center; gap: .3rem; flex: 0 1 auto; max-width: 100%; padding: .1rem .5rem; border: 1px solid var(--line); border-radius: 999px; font-size: var(--fs-sm); }
-.pipeline-filters .pf select { border: 0; background: transparent; padding: 0; max-width: 7rem; }
 /* One page scroll: the filters span both columns, the list and the detail panel grow with the document. */
 .pipeline-page > .pipeline-filters { width: 100%; }
 .app-right > .is-sticky { position: sticky; top: var(--s4); }
@@ -578,161 +590,162 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 @keyframes live-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .live .live-dot, .live .tick, .live .refresh svg { animation: none !important; } .live .tick { display: none; } }
 @media (max-width: 560px) { .live .every { display: none; } }
-/* The questions of a task in the panel: answered ones on one line, the open one highlighted with its card (D-046). */
-.pq-list { list-style: none; margin: 0 0 var(--s3); padding: 0; display: grid; gap: 4px; font-size: var(--fs-sm); }
-.pq.answered { display: flex; gap: 6px; min-width: 0; color: var(--muted); }
-.pq.answered .pq-q { flex: 1 1 50%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-.pq.answered .pq-a { flex: 1 1 50%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pq.open { padding: 8px; border: 1px solid var(--amber-text); border-radius: var(--radius-sm); background: var(--amber-soft); }
-.pcard { display: block; cursor: pointer; text-align: left; border-left: 3px solid transparent; }
-.pcard.selected { border-left-color: var(--blue); background: var(--sel); }
-.pcard-head { display: flex; align-items: center; gap: .5rem; }
-.pcard-id { font-weight: 600; }
-.pcard-age { margin-left: auto; }
 .badge-dashed { border: 1px dashed var(--muted); color: var(--muted); border-radius: 999px; padding: 0 .5rem; font-size: var(--fs-sm, .8rem); }
-.pcard-title { margin: .25rem 0 .5rem; font-weight: 600; overflow-wrap: anywhere; white-space: normal; }
-.pcard-strip { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
-.pcard .dots { display: flex; align-items: center; list-style: none; margin: 0; padding: 0; position: relative; flex: 1 1 auto; max-width: 15rem; justify-content: space-between; }
-.pcard .dots::before { content: ""; position: absolute; left: 6px; right: 6px; top: 50%; height: 2px; background: var(--line); z-index: 0; }
-.pcard .dot { position: relative; z-index: 1; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--muted); background: var(--surface, #fff); box-sizing: border-box; }
-.pcard .dot.done { background: var(--green); border-color: var(--green); }
-.pcard .dot.current { background: var(--blue, #2563eb); border-color: var(--blue, #2563eb); }
-.pcard .dot.problem { background: var(--red); border-color: var(--red); }
-
-/* Pipeline detail panel: big id and title, mono meta line, tabs, wide stepper with sub-steps, Result and Note rows. */
-.pdetail-id { font-size: 1.6rem; font-weight: 700; }
-.pdetail-title { margin: .1rem 0 .4rem; overflow-wrap: anywhere; }
-.pdetail-meta { margin-bottom: var(--s3, .75rem); font-family: var(--mono); }
-.pdetail .tabs { display: flex; gap: .25rem; border-bottom: 1px solid var(--line); margin-bottom: var(--s3, .75rem); }
-.pdetail .tabs button { border: 0; background: none; padding: .4rem .8rem; cursor: pointer; border-bottom: 2px solid transparent; }
-.pdetail .tabs button.active { border-bottom-color: var(--blue); font-weight: 600; }
-.stepper { display: flex; list-style: none; margin: 0 0 var(--s3, .75rem); padding: 0; position: relative; justify-content: space-between; gap: .25rem; }
-.stepper::before { content: ""; position: absolute; left: 4%; right: 4%; top: 12px; height: 2px; background: var(--line); }
-.stepper .stage { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; text-align: center; }
-.stepper .node { width: 24px; height: 24px; border-radius: 50%; border: 3px solid var(--muted); background: var(--surface, #fff); box-sizing: border-box; z-index: 1; }
-.stepper .stage.done .node { background: var(--green); border-color: var(--green); }
-.stepper .stage.current .node { background: var(--blue, #2563eb); border-color: var(--blue, #2563eb); }
-.stepper .stage.problem .node { background: var(--red); border-color: var(--red); }
-.stage-name { font-weight: 600; font-size: .85rem; margin: .3rem 0; }
-.substeps { list-style: none; margin: 0; padding: 0; font-size: .75rem; text-align: left; }
-.substeps .sub { display: flex; align-items: center; gap: .3rem; padding: .1rem 0; }
-.substeps .sdot { flex: none; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--muted); box-sizing: border-box; }
-.substeps .sub.done .sdot { background: var(--green); border-color: var(--green); }
-.substeps .sub.current .sdot { background: var(--blue, #2563eb); border-color: var(--blue, #2563eb); }
-.substeps .sub.problem .sdot { background: var(--red); border-color: var(--red); }
-.pdetail-rows { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: 0; }
-.pdetail-rows dt { font-weight: 600; }
-.pdetail-rows dd { margin: 0; overflow-wrap: anywhere; }
-
-/* Compact Pipeline (overrides the rules above): 28px filter chips in one wrapping row, the list as one bordered panel with 1px dividers
-   (cards ~77px), a 340px column, a tight detail panel with a one-line head, 11px mono meta, 14px stage nodes, 22px table rows and an 11px log. */
-.pipeline-filters { gap: 6px; margin-bottom: 8px; }
-.pipeline-filters .pf { height: 28px; box-sizing: border-box; padding: 0 10px; }
-.pipeline-filters .pf select { min-height: 0; height: 100%; }
-.pipeline-filters .pf-running { display: inline-flex; align-items: center; gap: .3rem; height: 28px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: var(--fs-sm); cursor: pointer; }
-.pipeline-filters .pf-running::before { content: ''; width: .5rem; height: .5rem; border-radius: 50%; border: 1px solid currentColor; box-sizing: border-box; }
-.pipeline-filters .pf-running.on, .pipeline-filters .pf-running[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: var(--surface); font-weight: 600; }
-.pipeline-filters .pf-running.on::before, .pipeline-filters .pf-running[aria-pressed="true"]::before { background: currentColor; }
-.pipeline-sort { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
-.pipeline-sort select { height: 28px; box-sizing: border-box; min-height: 0; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: var(--fs-sm); }
-.pipeline-sort .pipeline-sort-btn { height: 28px; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: var(--fs-sm); cursor: pointer; }
-.pipeline-sort .pipeline-sort-btn:focus-visible, .pipeline-sort select:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
-.pcard.is-running { border-left: 3px solid var(--blue); }
-.pcard-running { display: flex; align-items: center; gap: .3rem; margin: .15rem 0; font-weight: 600; }
-.pipeline-filters .pf-running:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 @media (min-width: 761px) { .pipeline-page .app-layout { --left-col: 340px; grid-template-columns: 340px minmax(0, 1fr); } }
-.pipeline-page .plist { display: block; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
-.pipeline-page .plist > .pcard + .pcard { border-top: 1px solid var(--line); }
-.pcard { border: 0; border-left: 3px solid transparent; border-radius: 0; box-shadow: none; margin: 0; padding: 6px 10px; box-sizing: border-box; min-height: 77px; }
-.pcard.selected { border-left-color: var(--blue); }
-.pcard-head { line-height: 16px; }
-.pcard-id { font-size: 12px; }
-.badge-dashed { font-size: 11px; }
-.pcard-title { margin: 2px 0 4px; font-size: 13px; line-height: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pcard-diff { display: inline-block; margin-bottom: 4px; }
 .diff-frame { display: block; width: 100%; height: 70vh; min-height: 12rem; border: 0; background: transparent; color-scheme: normal; }
-.pcard-strip { min-height: 24px; }
-.pcard-strip .btn.sm { min-height: 24px; height: 24px; box-sizing: border-box; padding: 0 .6rem; }
-.pcard .dots::before { left: 4px; right: 4px; height: 1px; }
-.pcard .dot { width: 9px; height: 9px; }
-.pdetail.card { padding: 12px 14px; }
-.pdetail-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.pdetail-id { font-size: 18px; flex: none; }
-.pdetail-title { margin: 0; font-size: 14.5px; line-height: 1.3; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pdetail-meta { margin: 2px 0 8px; font-size: 11px; }
-.pdetail .tabs { margin-bottom: 8px; }
-.pdetail .tabs button { padding: .25rem .7rem; }
-.stepper { margin-bottom: 8px; }
-.stepper::before { top: 6px; }
-.stepper .node { width: 14px; height: 14px; border-width: 2px; }
-.stage-name { font-size: 12px; margin: 2px 0; }
-.substeps { font-size: 11px; }
-.substeps .sub { padding: 0; }
-.substeps .sub .stime { font-size: 10.5px; }
-.substeps .sub.off { opacity: .55; font-style: italic; }
+/* ===== Pipeline page, GoOps look (#571, D-055) ===== */
+/* No task open: the table takes the whole column. A task open: the compact list (340px) beside the panel. */
+.pipeline-page > .app-layout.pipe-wide { grid-template-columns: minmax(0, 1fr); }
+.pipeline-page > .app-layout.pipe-wide > .app-right { display: none; }
+.pipeline-page > .pipeline-filters { margin: 0 0 12px; }
+.pipeline-page .plist.panel { overflow: hidden; }
+.plist .sort-head, .plist .prow.g { grid-template-columns: minmax(0, 1fr) 120px 236px 72px 80px; }
+.plist .sort-head { border-radius: 8px 8px 0 0; }
+.plist .prow.g { display: grid; gap: 16px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line-soft); cursor: pointer; transition: background-color .12s; }
+.plist .prow, .plist .it { outline-offset: -2px; }
+.plist .prow:last-child, .plist .it:last-child { border-bottom: 0; }
+.plist .prow:hover, .plist .it:hover { background: var(--raised); }
+.plist .prow.cur, .plist .it.cur { background: var(--sel); box-shadow: inset 4px 0 var(--blue); }
+.plist .wi { min-width: 0; }
+.plist .wi .t { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.plist .wi .id { font-family: var(--mono); font-size: 13px; color: var(--link); flex: none; }
+.plist .wi .ttl { font-weight: 600; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plist .wi .m { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 2px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.plist .wi .m .lnk { font-family: var(--mono); font-size: 11.5px; font-weight: 400; }
+.plist .next .note { font-size: 12px; color: var(--muted); }
+.plist .next .btn.outline { width: 100%; }
+.plist .num { font-family: var(--mono); font-size: 11.5px; color: var(--muted); text-align: right; white-space: nowrap; }
+.plist .num.has { color: var(--text); font-weight: 600; }
+.ap { display: flex; align-items: center; }
+.ap b { width: 20px; height: 2px; background: var(--unlit); flex: none; }
+.ap b.ok { background: var(--green); }
+.plist .it .ap b { width: 14px; }
+.stg { margin-top: 5px; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stg.now { color: var(--green); }
+.stg.wait { color: var(--red); }
+.stg.done { color: var(--text); }
+.stg.idle { color: var(--muted); font-weight: 400; }
+.plist .list-head { display: flex; justify-content: space-between; padding: 9px 12px; background: var(--raised); border-bottom: 1px solid var(--line); font: 800 11.5px/1.2 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.plist .it { padding: 10px 12px; border-bottom: 1px solid var(--line-soft); cursor: pointer; }
+.plist .it .top { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.plist .it .top span:first-child { color: var(--link); }
+.plist .it .tt { font-weight: 600; font-size: 13.5px; line-height: 1.35; margin: 2px 0 7px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.plist .it .stg { margin-top: 4px; }
+@media (max-width: 900px) {
+  .plist .sort-head { display: none; }
+  .plist .prow.g { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
+  .plist .prow .wi, .plist .prow .steps { grid-column: 1 / -1; }
+  .plist .prow .next { grid-column: 1; }
+  .filters .search { margin-left: 0; width: 100%; }
+}
+/* ===== The detail panel, GoOps look (#571, D-055): shared by the Pipeline and the Tasks page ===== */
+.rp { padding: 0 22px 24px; }
+.rp .ptabs { display: flex; align-items: flex-end; gap: 2px; margin: 0 -22px; padding: 4px 14px 0 22px; border-bottom: 1px solid var(--line); }
+.rp .ptabs .ptab { font: 600 13px var(--sans); color: var(--muted); background: none; border: 0; border-radius: 0; border-bottom: 3px solid transparent; padding: 10px 12px 9px; margin-bottom: -1px; min-height: 0; height: auto; cursor: pointer; }
+.rp .ptabs .ptab:hover { color: var(--text); background: none; }
+.rp .ptabs .ptab.active { color: var(--text); border-bottom-color: var(--blue); }
+.rp .ptabs .end { margin-left: auto; display: flex; align-items: center; gap: 10px; padding-bottom: 7px; font-size: 12px; }
+.xbtn { all: unset; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--muted); cursor: pointer; }
+.xbtn:hover { background: var(--raised); color: var(--text); }
+.xbtn:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.rp-head { display: flex; gap: 16px; align-items: flex-start; padding: 18px 0 12px; border-bottom: 1px solid var(--line-soft); }
+.rp-head h2 { margin: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: inherit; }
+.rp-head .train { font-weight: 800; font-size: 30px; line-height: 1; letter-spacing: -.01em; color: var(--blue); text-decoration: none; }
+.rp-head .title { font-size: 16px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.rp-head .acts { margin-left: auto; display: flex; gap: 10px; align-items: center; flex: none; }
+.rp .meta { display: flex; gap: 6px 12px; flex-wrap: wrap; margin: 10px 0 16px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.rp h4.sec { display: flex; gap: 10px; align-items: baseline; margin: 22px 0 10px; padding-top: 14px; border-top: 1px solid var(--line-soft); font: 800 11px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.rp h4.sec .c { font-weight: 600; letter-spacing: .02em; text-transform: none; font-size: 12px; }
+.rp h4.sec .c b { color: var(--red); }
+.rp .pdetail-cost h4.sec .c b { color: var(--text); }
+.rp .pdetail-task > .stack > .page-head { margin-top: 0; }
+/* the steps: seven stations on one track, sub-steps as pills under each */
+.stepper { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); list-style: none; margin: 4px 0 6px; padding: 0; }
+.stepper .stage { position: relative; display: flex; flex-direction: column; align-items: center; min-width: 0; }
+.stepper .stage-name { order: -1; height: 16px; margin: 0 0 6px; font-size: 12px; color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.stepper .stage.current .stage-name, .stepper .stage.problem .stage-name { font-weight: 800; color: var(--text); }
+.stepper .stage::before { content: ""; position: absolute; top: 33px; left: 0; right: 0; height: 3px; background: var(--track); border-radius: 2px; }
+.stepper .stage:first-child::before { left: 50%; }
+.stepper .stage:last-child::before { right: 50%; }
+.stepper .stage.done::before { background: var(--green); }
+.stepper .stage.current::before, .stepper .stage.problem::before { background: linear-gradient(90deg, var(--green) 50%, var(--track) 50%); }
+.stepper .stage:first-child.current::before, .stepper .stage:first-child.problem::before { background: var(--track); }
+.stepper .node { position: relative; z-index: 1; width: 19px; height: 19px; margin: 3px 0; border-radius: 50%; border: 3px solid var(--unlit); background: var(--surface); box-sizing: border-box; }
+.stepper .stage.done .node { background: var(--green); border-color: var(--green); }
+.stepper .stage.current .node { background: var(--green); border-color: var(--green); animation: dot-pulse 1.6s ease-out infinite; }
+.stepper .stage.problem .node { background: var(--red); border-color: var(--red); box-shadow: 0 0 0 4px var(--surface), 0 0 0 6px color-mix(in srgb, var(--red) 45%, transparent); }
+.stepper .stage-model { margin-top: 4px; font-size: 10.5px; text-align: center; overflow-wrap: anywhere; }
+.substeps { display: flex; flex-direction: column; align-items: center; gap: 4px; list-style: none; margin: 0; padding: 10px 4px 0; }
+.substeps .sub { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 8px 2px 5px; border-radius: 999px; background: var(--raised); font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.substeps .sdot { flex: none; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--unlit); background: var(--surface); box-sizing: border-box; }
+.substeps .sub.done { color: var(--text); }
+.substeps .sub.done .sdot { background: var(--green); border-color: var(--green); }
+.substeps .sub.current { background: color-mix(in srgb, var(--green) 16%, transparent); color: var(--green); font-weight: 600; }
+.substeps .sub.current .sdot { background: var(--green); border-color: var(--green); }
+.substeps .sub.problem { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); font-weight: 600; }
+.substeps .sub.problem .sdot { background: var(--red); border-color: var(--red); }
+.substeps .sub.off { background: none; border: 1px dashed var(--track); font-style: italic; }
 .substeps .sub.pulse .sdot { animation: dot-pulse 1.6s ease-out infinite; }
-@media (prefers-reduced-motion: reduce) { .substeps .sub.pulse .sdot { animation: none; } }
-.pdetail table tr { height: 22px; }
-.pdetail table th, .pdetail table td { padding-top: 0; padding-bottom: 0; line-height: 21px; }
-.pdetail-log { margin-top: 8px; font-size: 11px; }
-.pdetail-log .log-heading { margin: 6px 0 2px; font-size: 12px; }
-.pdetail-log .log-line { font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
-.pdetail-sub { margin: 10px 0 4px; font-size: 12px; }
-.pdetail-question { margin: 0 0 8px; }
-.pdetail-question .card.need { box-shadow: none; border: 1px solid var(--amber-text); background: var(--amber-soft); }
-.pdetail-log details.log-group { border-top: 1px solid var(--line); padding: 2px 0; }
-.pdetail-log details.log-group > summary { cursor: pointer; list-style-position: inside; }
-.pdetail-log details.log-group.has-problem > summary { color: var(--red); }
-.pdetail-log details.log-group > .log-line { padding-left: 12px; }
-.pdetail-log .log-line.problem { color: var(--red); border-left: 2px solid var(--red); padding-left: 4px; }
-.pdetail-log .log-line.running { color: var(--blue); }
-.pdetail-cost { margin-top: 8px; font-size: 11px; }
-.pdetail-cost .row.between { align-items: baseline; }
-.pdetail-cost p { margin: 2px 0; }
-.pdetail-cost .cost-table { width: 100%; border-collapse: collapse; }
-.pdetail-cost .cost-table th { text-align: left; font-weight: 600; color: var(--muted); }
-.pdetail-cost .cost-table td.num, .pdetail-cost .cost-table th:nth-child(n+3) { text-align: right; }
-/* The detail panel looks like the GoOps Autopilot Pipelines panel (D-036): the task number large like a train number,
-   the stages as stations on one track (green where the task has passed, a ring around the one it is at), the steps as
-   small pills under each station, the cost and the log as labelled sections. This app's own colour tokens. */
-.pdetail.card { padding: 18px 22px 22px; }
-.pdetail .pdetail-head { flex-direction: column; align-items: flex-start; gap: 2px; padding-bottom: 10px; }
-.pdetail .pdetail-id { font-size: 30px; font-weight: 800; line-height: 1; letter-spacing: -.01em; color: var(--blue); }
-.pdetail .pdetail-title { font-size: 16px; font-weight: 600; line-height: 1.3; white-space: normal; overflow: visible; }
-.pdetail .pdetail-meta { font-family: var(--mono); font-size: 11.5px; margin: 0 0 4px; }
-.pdetail .ptabs { gap: 2px; margin: 10px 0 14px; border-bottom: 1px solid var(--line); background: none; padding: 0; }
-.pdetail .ptabs .ptab { font-weight: 600; font-size: 13px; color: var(--muted); border-bottom: 3px solid transparent; padding: 6px 12px 7px; margin-bottom: -1px; border-radius: 0; min-height: 0; }
-.pdetail .ptabs .ptab:hover { color: var(--text); }
-.pdetail .ptabs .ptab.active { color: var(--text); border-bottom-color: var(--blue); }
-.pdetail .pdetail-task > .stack > .page-head { margin-top: 0; }
-.pdetail .stepper { margin: 4px 0 10px; gap: 0; }
-.pdetail .stepper::before { display: none; }
-.pdetail .stepper .stage-name { order: -1; height: 16px; line-height: 16px; margin: 0 0 6px; font-size: 12px; font-weight: 500; color: var(--muted); white-space: nowrap; }
-.pdetail .stepper .stage.current .stage-name { font-weight: 800; color: var(--text); }
-.pdetail .stepper .stage:not(:last-child)::after { content: ""; position: absolute; top: 30px; left: 50%; width: 100%; height: 3px; border-radius: 2px; background: var(--track); }
-.pdetail .stepper .stage.done:not(:last-child)::after { background: var(--green); }
-.pdetail .stepper .node { width: 19px; height: 19px; border-width: 3px; border-color: var(--track); }
-.pdetail .stepper .stage.current .node { background: var(--green); border-color: var(--green); box-shadow: 0 0 0 4px var(--surface), 0 0 0 6px var(--blue); }
-.pdetail .stepper .stage.problem .node { box-shadow: 0 0 0 3px var(--red-soft); }
-.pdetail .substeps { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 2px 0 8px; }
-.pdetail .substeps .sub { padding: 1px 6px 1px 4px; border-radius: var(--radius-pill); background: var(--raised); font-size: 11px; line-height: 1.3; white-space: nowrap; color: var(--muted); }
-.pdetail .substeps .sub.done { color: var(--text); }
-.pdetail .substeps .sub.current { background: var(--green-soft); color: var(--green); font-weight: 600; }
-.pdetail .substeps .sub.current .sdot { background: var(--green); border-color: var(--green); }
-.pdetail .substeps .sub.problem { background: var(--red-soft); color: var(--red); font-weight: 600; }
-.pdetail .substeps .sub.off { background: none; border: 1px dashed var(--track); }
-.pdetail .pdetail-sub { margin: 20px 0 8px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
-.pdetail .pdetail-sub b { color: var(--text); }
-.pdetail .pdetail-cost .cost-table td { padding: 3px 0; border-bottom: 1px solid var(--line); }
-.pdetail .pdetail-log { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line); }
-.pdetail .pdetail-log details.log-group { border-top: 0; padding: 4px 0; }
-.pdetail .pdetail-log details.log-group > summary { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
-.pdetail .pdetail-log details.log-group > summary .muted { text-transform: none; letter-spacing: 0; font-weight: 500; }
-.pdetail .pdetail-log details.log-group > .log-line { margin: 2px 0 2px 12px; padding: 3px 8px; background: var(--log); border-radius: var(--radius-sm); font-family: var(--mono); font-size: 11.5px; }
-.pdetail .pdetail-log .log-line .la { font-weight: 700; }
-.pdetail .pdetail-log .log-line.problem { border-left: 3px solid var(--red); }
-@media (max-width: 760px) { .pdetail .substeps .sub { white-space: normal; } .pdetail .stepper .stage-name { white-space: normal; height: auto; } }
-.pdetail-rows { gap: 2px 1rem; }
+.substeps .stime { font-size: 10.5px; }
+@media (prefers-reduced-motion: reduce) { .substeps .sub.pulse .sdot, .stepper .stage.current .node { animation: none; } }
+/* questions: one line per answered question, the open one expanded in amber */
+.qa { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.qa li { display: grid; grid-template-columns: 16px minmax(0, 1.1fr) minmax(0, 1fr) 92px; gap: 10px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--line-soft); font-size: 13px; }
+.qa li:first-child { border-top: 0; }
+.qa li:hover { background: var(--raised); }
+.qa .pq-q { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qa .pq-a { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qa .w { font-family: var(--mono); font-size: 11.5px; color: var(--muted); text-align: right; }
+.chk { width: 16px; height: 16px; border-radius: 50%; background: var(--green); display: grid; place-items: center; color: var(--surface); }
+.qopen { margin-top: 10px; padding: 14px 16px 16px; border: 1px solid var(--amber); border-radius: 8px; background: var(--q-bg); }
+.qopen .card { margin: 0; padding: 0; border: 0; box-shadow: none; background: none; }
+/* result, notes and cost */
+.rp .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; font-size: 13px; }
+.rp .facts dt { color: var(--muted); font-weight: 400; }
+.rp .facts dd { margin: 0; overflow-wrap: anywhere; }
+.costs { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.costs td { padding: 5px 0; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+.costs td.d { width: 150px; text-align: right; padding-right: 24px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.costs td.n { width: 80px; text-align: right; font-family: var(--mono); font-size: 11.5px; }
+.costs .tok { display: block; font-family: var(--mono); font-size: 11px; color: var(--faint); }
+.costs tr.tot td { border-bottom: 0; font-weight: 800; }
+.pdetail-cost > p { margin: 6px 0 0; }
+/* the log: one track per stage, green where it passed, red where a line failed */
+.pdetail-log { margin: 0; }
+.slog { position: relative; margin-left: 9px; padding: 0 0 16px 20px; border-left: 4px solid var(--track); }
+.slog.done { border-left-color: var(--green); }
+.slog:last-child { padding-bottom: 0; }
+.slog::before { content: ""; position: absolute; left: -10px; top: 0; width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%; border: 3px solid var(--track); background: var(--surface); }
+.slog.done::before { background: var(--green); border-color: var(--green); }
+.slog.wait::before { background: var(--red); border-color: var(--red); }
+.slog.now::before { background: var(--green); border-color: var(--green); animation: dot-pulse 1.6s ease-out infinite; }
+.slog > summary { display: flex; gap: 10px; align-items: baseline; margin: 0 0 6px; cursor: pointer; font: 800 12.5px/1.3 var(--sans); letter-spacing: .06em; text-transform: uppercase; }
+.slog > summary span { font-weight: 400; font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--muted); }
+.slog.has-problem > summary { color: var(--red); }
+.slog .log { margin: 0; padding: 8px 12px; background: var(--log); border: 1px solid var(--line); border-radius: 6px; font: 12px/1.7 var(--mono); color: var(--muted); }
+.slog .log-line { display: grid; grid-template-columns: 64px 52px 64px 96px minmax(0, 1fr); gap: 12px; }
+.slog .log-line .lt { color: var(--faint); }
+.slog .log-line .la { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slog .log-line .ls { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slog .log-line .s-wait { color: var(--red); }
+.slog .log-line .s-ok { color: var(--green); }
+.slog .log-line .lm { color: var(--text); overflow-wrap: anywhere; }
+.slog .log-line.problem .lm { color: var(--red); }
+.slog .log-line.running .lm { color: var(--blue); }
+@media (max-width: 760px) {
+  .rp { padding: 0 14px 18px; }
+  .rp .ptabs { margin: 0 -14px; padding-left: 10px; }
+  .rp-head { flex-direction: column; }
+  .rp-head .acts { margin-left: 0; }
+  .stepper { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 14px; }
+  .substeps .sub { white-space: normal; }
+  .qa li { grid-template-columns: 16px minmax(0, 1fr); }
+  .qa li .pq-a { grid-column: 2; }
+  .qa li .w { display: none; }
+  .slog .log-line { grid-template-columns: 64px minmax(0, 1fr); gap: 0 8px; }
+  .slog .log-line .la, .slog .log-line .ls, .slog .log-line .lst { display: none; }
+  .costs td.d { display: none; }
+}
 
 .timing { max-width: var(--page-max); margin-inline: auto; padding: var(--s2) var(--page-pad); color: var(--faint); font: 400 11.5px/1.4 var(--mono); text-align: right; }
 .timing [data-slow="true"] { color: var(--red); font-weight: 600; }

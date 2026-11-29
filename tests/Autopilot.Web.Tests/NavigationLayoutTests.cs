@@ -174,7 +174,7 @@ public sealed class NavigationLayoutTests
         Assert.DoesNotContain("link(key, 'inbox') }, 'Inbox'", js);
         Assert.DoesNotContain("link(key, 'runs') }, 'Runs'", js);
         Assert.Contains("liveIndicator({ every: 10", js);
-        Assert.Contains("class: 'pipeline-filters'", js);
+        Assert.Contains("class: 'filters pipeline-filters'", js);
         Assert.Matches(@"\.pipeline-filters\s*\{[^}]*flex-wrap: wrap", css);
         Assert.DoesNotMatch(@"\.pipeline-filters\s*\{[^}]*overflow", css);
         Assert.DoesNotContain("pipeline-list\"]", css);

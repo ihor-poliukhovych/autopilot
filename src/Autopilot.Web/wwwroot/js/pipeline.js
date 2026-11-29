@@ -1,5 +1,7 @@
 import { get, post } from './api.js';
-import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator } from './dom.js';
+import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, svgIcon } from './dom.js';
+import { filterChip, sortHeader } from './ui.js';
+import { tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows } from './pipeline-list.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 const link = (key, path) => `#/p/${encodeURIComponent(key)}/${path}`;
@@ -140,7 +142,7 @@ export function initialRunning(rest, key, storage = store()) {
 
 /** The 'Running now' toggle; its state shows in aria-pressed and the on class. */
 export function runningToggle(key, filters, repaint) {
-  const btn = h('button', { type: 'button', class: 'pf-running', 'data-filter': 'running' }, 'Running only');
+  const btn = h('button', { type: 'button', class: 'toggle-pill pf-running', 'data-filter': 'running' }, h('i', { 'aria-hidden': 'true' }), 'Running only');
   const sync = () => { btn.setAttribute('aria-pressed', String(!!filters.running)); btn.classList.toggle('on', !!filters.running); };
   btn.addEventListener('click', () => { filters.running = !filters.running; saveRunning(key, filters.running); sync(); repaint(); });
   sync();
@@ -217,52 +219,7 @@ export function runningLine(job, now = Date.now()) {
   return `${job.step || job.status} · ${duration(now - new Date(since))}`;
 }
 
-/** The sort select and the Sort button. Changing the select saves the choice and re-sorts; Sort re-sorts now. */
-export function sortControl(key, sort, resort) {
-  const select = h('select', { 'data-sort': 'mode', 'aria-label': 'Sort by', onchange: ev => { sort.mode = readableMode(ev.target.value); saveSort(key, sort.mode); resort(); } },
-    SORTS.map(([id, label]) => h('option', { value: id }, label)));
-  select.value = sort.mode;
-  return h('div', { class: 'pipeline-sort', role: 'group', 'aria-label': 'Sort' },
-    h('span', { class: 'muted small' }, 'Sort by'), select,
-    h('button', { type: 'button', class: 'pipeline-sort-btn', 'data-action': 'sort', onclick: () => resort() }, 'Sort'));
-}
-const readableMode = v => (SORTS.some(([id]) => id === v) ? v : 'activity');
 
-function filtersBar(key, tasks, filters, repaint) {
-  const uniq = values => [...new Set(values.filter(Boolean))].sort();
-  const cards = tasks.items.map(i => [i, cardOf(tasks, i)]);
-  const select = (name, label, values) => {
-    const el = h('select', { 'data-filter': name, onchange: ev => { filters[name] = ev.target.value; repaint(); } },
-      h('option', { value: '' }, 'All'), values.map(v => h('option', { value: v }, v)));
-    if (values.includes(filters[name])) el.value = filters[name]; else filters[name] = '';
-    return h('label', { class: 'pf' }, h('span', { class: 'muted small' }, label), el);
-  };
-  return h('div', { class: 'pipeline-filters', role: 'group', 'aria-label': 'Filters' },
-    runningToggle(key, filters, repaint),
-    select('state', 'State', uniq(tasks.items.map(i => i.state))),
-    select('assignee', 'Assignee', uniq(tasks.items.map(i => i.assignedTo))),
-    select('release', 'Release', uniq(cards.map(([, c]) => c.release))),
-    select('label', 'Label', uniq(cards.flatMap(([i, c]) => labelsOf(i, c)))));
-}
-
-/** One card: id, outside-autopilot badge and age, the wrapped title, then the dot strip and a button only when a person is due. */
-function pipelineCard(key, item, c, isSelected, onSelect, job) {
-  const r = item.lastRun;
-  const when = (r && r.finishedAt) || (item.triage && item.triage.triagedAt);
-  const target = r && c.actionDue ? link(key, `runs/${r.id}`) : (item.url || link(key, `tasks/${encodeURIComponent(item.id)}`));
-  return h('div', { class: 'card pcard' + (isSelected ? ' selected' : '') + (job ? ' is-running' : ''), 'data-id': item.id, 'aria-current': isSelected ? 'true' : null, onclick: onSelect },
-    h('div', { class: 'pcard-head' },
-      h('span', { class: 'pcard-id' }, `#${item.id}`),
-      c.outsideAutopilot ? h('span', { class: 'badge-dashed' }, 'outside autopilot') : null,
-      h('span', { class: 'pcard-age muted small' }, when ? ago(when) : '')),
-    h('div', { class: 'pcard-title', title: item.title }, item.title),
-    hasDiff(item, c) ? h('a', { class: 'pcard-diff small', 'data-action': 'card-diff', href: taskHash(key, item.id, 'diff'), onclick: ev => ev.stopPropagation() }, 'System diff') : null,
-    job ? h('div', { class: 'pcard-running small', 'data-row': 'running-step' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), ' ', runningLine(job)) : null,
-    h('div', { class: 'pcard-strip' },
-      h('ol', { class: 'dots', 'aria-label': 'Pipeline steps' }, c.dots.map(d =>
-        h('li', { class: `dot ${d.state}`, title: `${d.step}: ${d.state}` }, h('span', { class: 'sr-only' }, `${d.step}: ${d.state}`)))),
-      c.actionDue ? h('a', { class: 'btn sm primary', href: target, onclick: ev => ev.stopPropagation() }, c.actionLabel || 'Open') : null));
-}
 
 
 /** Minutes or seconds since an ISO time, for a chip that runs now. */
@@ -313,35 +270,53 @@ export function logBlock(log) {
   if (!groups.length) return null;
   return h('section', { class: 'pdetail-log', 'data-part': 'log', 'aria-label': 'Log' },
     groups.map((g, n) => {
-      const range = [g.from, g.to].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(' – ');
+      const range = [g.from, g.to].filter(Boolean).map(dayOf).filter((x, i, a) => a.indexOf(x) === i).join(' – ');
       const problem = g.lines.some(l => l.problem);
-      return h('details', { class: `log-group${problem ? ' has-problem' : ''}`, 'data-stage': g.stage, open: n === groups.length - 1 || problem },
-        h('summary', { class: 'log-heading' }, g.stage, range ? h('span', { class: 'muted small' }, ` ${range}`) : null),
-        g.lines.map(l => {
-          const parts = [[l.time, 'lt'], [l.actor, 'la'], [l.step, 'ls'], [l.state, 'lst'], [l.message, 'lm']].filter(([x]) => x).map(([x, c]) => h('span', { class: c }, x));
-          if (l.href) parts.push(h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link'));
-          return h('div', { class: `log-line mono small${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}` },
-            l.problem ? h('span', { class: 'sr-only' }, 'Problem: ') : null, parts.flatMap((p, i) => i ? [' ', p] : [p]));
-        }));
+      const last = n === groups.length - 1;
+      // The track of a stage is green when it passed, red when a line failed; the newest stage that still runs stays grey.
+      const track = problem ? 'wait' : !last || g.lines.every(l => l.state !== 'running') ? 'done' : 'now';
+      return h('details', { class: `slog log-group ${track}${problem ? ' has-problem' : ''}`, 'data-stage': g.stage, open: last || problem },
+        h('summary', { class: 'log-heading' }, g.stage, range ? h('span', {}, ` ${range}`) : null),
+        h('div', { class: 'log' }, g.lines.map(l => {
+          const state = l.problem ? 's-wait' : /^(done|passed|merged|answered|created|succeeded|ok)$/i.test(l.state || '') ? 's-ok' : '';
+          const cell = (x, c) => h('span', { class: c, title: x || null }, x || '');
+          return h('div', { class: `log-line${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}` },
+            l.problem ? h('span', { class: 'sr-only' }, 'Problem: ') : null,
+            h('span', { class: 'lt', title: l.time || null }, clockOf(l.time)), ' ', cell(l.actor, 'la'), ' ', cell(l.step, 'ls'), ' ', cell(l.state, `lst ${state}`.trim()), ' ',
+            h('span', { class: 'lm' }, l.message || '', l.href ? [' ', h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link')] : null));
+        })));
     }));
 }
 
 const fmt = n => (Number(n) || 0).toLocaleString('en-US');
+/** "29 Nov 11:50" for a time, or '' when there is none. */
+export function shortWhen(t) {
+  const d = t ? new Date(t) : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).replace(',', '') : '';
+}
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const STAMP = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d:\d\d)(:\d\d)?/;
+/** A server time ("2026-11-29 15:46:23 UTC") as the clock time for a log line ("15:46:23"); other text stays. */
+export const clockOf = t => { const m = STAMP.exec(t || ''); return m ? m[4] + (m[5] || '') : (t || ''); };
+/** A server time as a short date ("29 Nov 15:46") for the cost rows and the stage ranges; other text stays. */
+export const dayOf = t => { const m = STAMP.exec(t || ''); return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[4]}` : (t || ''); };
+/** A section heading of the detail panel (D-055): small uppercase text over a thin line, with an optional count. */
+export const secHead = (title, extra = null) => h('h4', { class: 'sec' }, title, extra ? [' ', extra] : null);
 
 /** The Cost block: the total, the token sums and one row per step. Null when nothing ran yet. */
 export function costBlock(cost) {
   if (!cost || !(cost.rows || []).length) return null;
   return h('section', { class: 'pdetail-cost', 'data-part': 'cost', 'aria-label': 'Cost' },
-    h('h3', { class: 'pdetail-sub' }, 'Cost ', h('b', { class: 'mono', 'data-row': 'cost-total' }, cost.total), ' at API prices'),
+    secHead('Cost', h('span', { class: 'c' }, h('b', { class: 'mono', 'data-row': 'cost-total' }, cost.total), ' at API prices')),
+    h('table', { class: 'costs' }, h('tbody', {},
+      cost.rows.map(r => h('tr', { 'data-row': 'cost-run' },
+        h('td', {}, r.name, ' ', h('span', { class: 'tok' },
+          `${fmt(r.inputTokens)} in · ${fmt(r.outputTokens)} out · ${fmt((r.cacheReadTokens || 0) + (r.cacheCreationTokens || 0))} cache`)),
+        h('td', { class: 'd', title: r.startedAt || null }, dayOf(r.startedAt), ' '), h('td', { class: 'n' }, r.amount))),
+      h('tr', { class: 'tot' }, h('td', {}, 'Total'), h('td', { class: 'd' }), h('td', { class: 'n' }, cost.total)))),
     h('p', { class: 'muted small' }, `${fmt(cost.inputTokens)} in · ${fmt(cost.outputTokens)} out · ${fmt(cost.cacheTokens)} cache tokens`,
-      cost.runsWithoutCost ? ` · ${cost.runsWithoutCost} run${cost.runsWithoutCost === 1 ? '' : 's'} without a cost (n/a)` : ''),
-    h('div', { class: 'table-scroll' }, h('table', { class: 'cost-table small' },
-      h('thead', {}, h('tr', {}, ['Step', 'Started', 'Amount', 'In', 'Out', 'Cache'].map(t => h('th', { scope: 'col' }, t)))),
-      h('tbody', {}, cost.rows.map(r => h('tr', { 'data-row': 'cost-run' },
-        h('td', {}, r.name, ' '), h('td', { class: 'mono' }, r.startedAt, ' '), h('td', { class: 'mono num' }, r.amount, ' '),
-        h('td', { class: 'mono num' }, fmt(r.inputTokens), ' '), h('td', { class: 'mono num' }, fmt(r.outputTokens), ' '),
-        h('td', { class: 'mono num' }, fmt((r.cacheReadTokens || 0) + (r.cacheCreationTokens || 0)))))))),
-    h('p', { class: 'muted small' }, cost.note || ''));
+      cost.runsWithoutCost ? ` · ${cost.runsWithoutCost} run${cost.runsWithoutCost === 1 ? '' : 's'} without a cost (n/a)` : '',
+      cost.note ? ` · ${cost.note}` : ''));
 }
 
 /** One background job: id, step or status, start time and latest output. Only an active job gets a Stop button. */
@@ -530,12 +505,16 @@ export function questionsBlock(questions, card) {
   // With a known history the card shows only for an open question; without one (a tracker task) the card decides.
   const showCard = list.length ? !!open : !!card;
   if (!list.length && !card) return null;
+  const answered = list.filter(q => q.answer);
   const line = q => h('li', { class: 'pq answered' },
-    h('span', { class: 'pq-q', title: q.question }, q.question), ' ', h('span', { class: 'pq-a', title: q.answer }, `→ ${q.answer}`));
+    h('span', { class: 'chk', 'aria-label': 'Answered', role: 'img' }, svgIcon('M2.5 6.5l2.5 2.5 4.5-5', 10, 12)),
+    h('span', { class: 'pq-q', title: q.question }, q.question), ' ', h('span', { class: 'pq-a', title: q.answer }, `→ ${q.answer}`),
+    h('span', { class: 'w' }, shortWhen(q.answeredAt || q.askedAt)));
+  const count = [answered.length + (showCard ? 1 : 0) ? String(answered.length + (showCard ? 1 : 0)) : null, showCard ? h('b', {}, '1 open') : null].filter(Boolean);
   return h('section', { class: 'pdetail-questions', 'data-part': 'questions', 'aria-label': 'Questions' },
-    h('ol', { class: 'pq-list' },
-      list.filter(q => q.answer).map(line),
-      showCard ? h('li', { class: 'pq open' }, card || h('p', { class: 'pq-q' }, open.question)) : null));
+    secHead('Questions', count.length ? h('span', { class: 'c' }, count.flatMap((x, i) => i ? [' · ', x] : [x])) : null),
+    answered.length ? h('ol', { class: 'pq-list qa' }, answered.map(line)) : null,
+    showCard ? h('div', { class: 'pq open qopen' }, card || h('p', { class: 'pq-q qt' }, open.question)) : null);
 }
 
 export async function questionBlock(key, item, onAnswered) {
@@ -559,25 +538,42 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   const hashOf = opts.hash === undefined ? (id, tab) => taskHash(key, id, tab) : opts.hash;
   c = c || { dots: [], stages: [] };
   const d = c.detail || { meta: [], result: '–', note: '–' };
-  const meta = d.meta.map(p => p.href ? h('a', { href: p.href, target: '_blank', rel: 'noopener' }, p.text) : p.text);
-  const joined = meta.flatMap((m, i) => i ? [' · ', m] : [m]);
+  const meta = d.meta.map(p => h('span', {}, p.href ? h('a', { href: p.href, target: '_blank', rel: 'noopener' }, p.text) : p.text));
   const { result, note } = d;
   const tabs = panelTabs(item, c, steps, jobs);
   const active = resolveTab(item, c, tabState.tab, from, steps, jobs);
-  const tab = id => h('button', { type: 'button', role: 'tab', class: `ptab${active === id ? ' active' : ''}`, 'aria-selected': String(active === id), 'data-tab': id,
-    onclick: () => { tabState.tab = id; if (hashOf) replaceHash(hashOf(item.id, id)); repaint(); } }, TAB_LABELS[id]);
+  const choose = id => { tabState.tab = id; if (hashOf) replaceHash(hashOf(item.id, id)); repaint(); };
+  const tab = id => h('button', { type: 'button', role: 'tab', class: `ptab${active === id ? ' active on' : ''}`, 'aria-selected': String(active === id), 'data-tab': id,
+    onclick: () => choose(id) }, TAB_LABELS[id]);
   const stages = liveStages(c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, state: d.state, subSteps: [] })), steps);
+  const triageAgain = h('button', { type: 'button', class: 'sm', 'data-action': 'triage-again',
+    onclick: ev => import('./tasks.js').then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }, 'Triage again');
   let body;
   if (active === 'diff') body = diffTab(key, item.lastRun);
   else if (active === 'task') body = h('div', { class: 'pdetail-task', 'data-part': 'task-tab' }, opts.taskTab || h('p', { class: 'muted' }, 'Loading the task…'));
-  return h('section', { class: 'card pdetail', 'aria-label': `Task ${item.id}`, 'data-from': from },
-    h('div', { class: 'pdetail-head' }, h('span', { class: 'pdetail-id' }, `#${item.id}`), h('h2', { class: 'pdetail-title', title: item.title }, item.title)),
-    joined.length ? h('div', { class: 'pdetail-meta mono small muted' }, joined) : null,
-    h('div', { class: 'tabs ptabs', role: 'tablist' }, tabs.map(tab)),
-    body || h('div', { class: 'pdetail-pipeline' }, questionsBlock(steps && steps.questions, question), jobsSection(key, jobsForTask(jobs, item.id), reload), runSection(key, item, reload, !!(c && c.byPool)), stepper(stages, steps && steps.models),
-        h('dl', { class: 'pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
-        costBlock(steps && steps.cost),
-        logBlock(panelLog(steps, d.log))));
+  // The tabs come first, then the head (D-055): the big task number, the title, and the actions on the right.
+  return h('section', { class: 'panel rp pdetail', 'aria-label': `Task ${item.id}`, 'data-from': from },
+    h('div', { class: 'tabs ptabs', role: 'tablist', 'aria-label': 'Task panel' }, tabs.map(tab),
+      h('div', { class: 'end' },
+        h('a', { href: hashOf ? hashOf(item.id, active) : taskHash(key, item.id, active), target: '_blank', rel: 'noopener', 'data-action': 'open-new-tab' }, 'Open in a new tab ↗'),
+        opts.onClose ? h('button', { type: 'button', class: 'xbtn', 'aria-label': 'Close the panel', 'data-action': 'close-panel', onclick: opts.onClose },
+          svgIcon('M3 3l6 6M9 3l-6 6', 14, 12)) : null)),
+    h('div', { class: 'rp-head pdetail-head' },
+      h('h2', {}, h('a', { class: 'train pdetail-id', href: taskHash(key, item.id, null) }, `#${item.id}`),
+        h('span', { class: 'title pdetail-title', title: item.title }, item.title)),
+      // The Task tab has its own Edit and Triage again (D-053), so the head offers them only on the other tabs.
+      active !== 'task' ? h('div', { class: 'acts' },
+        h('button', { type: 'button', class: 'link', 'data-action': 'edit-task', onclick: () => choose('task') }, 'Edit task'), triageAgain) : null),
+    meta.length ? h('div', { class: 'meta pdetail-meta' }, meta) : null,
+    body || h('div', { class: 'pdetail-pipeline' },
+      stepper(stages, steps && steps.models),
+      questionsBlock(steps && steps.questions, question),
+      jobsSection(key, jobsForTask(jobs, item.id), reload),
+      runSection(key, item, reload, !!(c && c.byPool)),
+      secHead('Result and notes'),
+      h('dl', { class: 'facts pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
+      costBlock(steps && steps.cost),
+      (() => { const log = logBlock(panelLog(steps, d.log)); return log ? [secHead('Log'), log] : null; })()));
 }
 
 export async function render({ view, key, rest, go }) {
@@ -600,48 +596,65 @@ export async function render({ view, key, rest, go }) {
     catch { return false; }
   };
   const sort = { mode: readSort(key) };
-  let order = null; // row order; null means "sort on the next load" (page load or the Sort button)
+  let colSort = readColumnSort(key); // { key, dir } from a column header, or null for the activity order
+  let order = null; // row order; null means "sort on the next load" (page load or a column header)
+  const picks = { state: [], step: [], next: [], label: [], owner: [] };
+  let query = '';
 
   const live = liveIndicator({ every: 10, onRefresh: () => load().then(() => live.beat(true), e => { live.beat(false); throw e; }) });
   async function load() {
-    const [tasks, runs] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`), selected ? loadSteps(selected) : null]);
+    const [tasks, runs, inbox] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`),
+      get(`${base(key)}/inbox`).catch(() => null), selected ? loadSteps(selected) : null]);
     jobs = runs.jobs;
     const running = runningOf(tasks, runs.jobs);
     filters.active = new Set(running.keys());
-    // Running rows come first and show their step: a pool task counts as running, with its slot's stage as the step.
+    // Running rows come first in the activity order: a pool task counts as running, with its slot's stage as the step.
     const activeJobs = new Map();
     for (const e of runs.jobs) {
       const j = e.job;
       if (j.isActive && (!activeJobs.has(String(j.workItemId)) || jobTime(j) > jobTime(activeJobs.get(String(j.workItemId))))) activeJobs.set(String(j.workItemId), j);
     }
     for (const [id, r] of running) if (!activeJobs.has(id)) activeJobs.set(id, { isActive: true, step: r.stage, startedAt: r.since, stepStartedAt: r.since });
-    const sortedIds = sortItems(tasks.items, sort.mode, activeJobs, tasks.cards).map(i => i.id);
+    const sortedIds = (colSort ? sortRows(tasks.items, colSort, tasks.cards, running) : sortItems(tasks.items, sort.mode, activeJobs, tasks.cards)).map(i => i.id);
     order = stableOrder(order, sortedIds);
     const resort = () => { order = null; load().catch(e => toast(e.message, true)); };
-    // The page reads itself every 10 s (D-047): the live indicator replaces the old links and the Refresh button.
-    const head = h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Pipeline'),
-      h('p', {}, 'Every open task, from backlog to a draft a person merges.')), live);
 
     if (!tasks.items.length) {
       ui = null; shown = null;
       clear(holder);
-      holder.append(head, h('div', { class: 'card' }, emptyState(
+      holder.append(h('div', { class: 'bar' }, h('div', { class: 'stats' }), live), h('div', { class: 'card' }, emptyState(
         tasks.localTasks ? 'Add a task and it appears here. Triage it, put it in the pool, and the agent turns it into a draft pull request.' : 'No open work items were found in the tracker.',
         tasks.localTasks ? { label: 'Add your first task', href: link(key, 'tasks') } : { label: 'Check the task source', href: link(key, 'settings') },
         'Nothing in the pipeline yet')));
-      return;
+      return runs;
     }
 
     const first = !ui;
+    const options = filterOptions(tasks.items, tasks.cards, running);
     if (first) {
-      ui = { list: h('div', { class: 'plist', 'data-part': 'pipeline-list' }), detail: h('div', { class: 'stack', 'data-part': 'pipeline-detail' }),
-        sortBar: sortControl(key, sort, resort), filterBar: null };
+      const chip = (name, label) => filterChip({ key: name, label, options: options[name], selected: picks[name], onChange: v => { picks[name] = v; paintList(); } });
+      const search = h('input', { type: 'search', placeholder: '#id or words in the title', 'aria-label': 'Search the tasks' });
+      search.addEventListener('input', () => { query = search.value; paintList(); });
+      ui = {
+        list: h('div', { class: 'plist', 'data-part': 'pipeline-list' }), detail: h('div', { class: 'stack', 'data-part': 'pipeline-detail' }),
+        stats: h('div', { class: 'stats', 'data-part': 'pipeline-stats' }), shown: h('span', { class: 'shown' }), search,
+        chips: { state: chip('state', 'State'), step: chip('step', 'Step'), next: chip('next', 'Next'), label: chip('label', 'Label'), owner: chip('owner', 'Owner') },
+        head: sortHeader({ columns: TABLE_COLUMNS, sort: colSort || { key: null, dir: 'asc' },
+          onSort: next => { colSort = next; saveColumnSort(key, next); resort(); } }),
+        layout: null, compact: null,
+      };
+    } else {
+      for (const name of Object.keys(ui.chips)) ui.chips[name].update(options[name]);
     }
     const { list, detail } = ui;
+    ui.stats.replaceChildren(...statsOf(tasks.items, tasks.cards, running, Array.isArray(inbox) ? inbox.length : null)
+      .map(s => h('span', { class: s.hot && s.n ? 'hot' : null }, s.label, h('b', {}, String(s.n)))));
+    const close = () => { selected = null; tabState.tab = null; replaceHash(link(key, 'pipeline')); paintList(); paintDetail(true); };
     // force: a person's action. A refresh (not forced) leaves an open diff frame alone, so it keeps its scroll.
     const paintDetail = (force = false) => {
       const sel = selected && tasks.items.find(i => String(i.id) === String(selected));
       const c = sel ? cardOf(tasks, sel) : null;
+      if (ui.layout) ui.layout.className = `app-layout ${sel ? 'pipe-split' : 'pipe-wide'}`;
       const tab = sel ? resolveTab(sel, c, tabState.tab, 'pipeline', steps.get(String(sel.id)), jobs) : null;
       if (sel) replaceHash(taskHash(key, sel.id, tab));
       if (!force && tab === 'diff' && shown && shown.id === String(sel.id) && shown.tab === 'diff' && shown.run === sel.lastRun.id) return;
@@ -669,43 +682,72 @@ export async function render({ view, key, rest, go }) {
       }
       if (sel) detail.append(detailPanel(key, sel, c, tabState, () => paintDetail(true), jobs, load, steps.get(String(sel.id)),
         question && question.id === String(sel.id) ? question.element : null,
-        { from: 'pipeline', taskTab: taskTab && taskTab.id === String(sel.id) ? taskTab.element : null }));
+        { from: 'pipeline', taskTab: taskTab && taskTab.id === String(sel.id) ? taskTab.element : null, onClose: close }));
       else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
     };
     const markSelected = () => {
-      for (const row of list.children || list.kids || []) {
-        if (!row || !row.classList || row.getAttribute === undefined && !row.attrs) continue;
+      for (const row of list.kids ? rowsOf(list) : [...list.querySelectorAll('[data-id]')]) {
         const on = String((row.dataset && row.dataset.id) || (row.attrs && row.attrs['data-id'])) === String(selected);
-        row.classList.toggle('selected', on);
+        row.classList.toggle('cur', on);
         row.setAttribute('aria-current', on ? 'true' : 'false');
       }
     };
-    const paintList = () => {
-      clear(list);
-      const byId = new Map(tasks.items.map(i => [i.id, i]));
-      const shown = order.map(id => byId.get(id)).filter(i => i && matches(i, cardOf(tasks, i), filters));
-      if (!shown.length) list.append(emptyState('No work item matches these filters.', null, 'Nothing to show'));
-      for (const item of shown) {
-        list.append(pipelineCard(key, item, cardOf(tasks, item), selected === item.id, () => {
-          // Only the new row is marked: the list is not rebuilt, so it stays where it is (D-045).
-          selected = item.id; tabState.tab = null; markSelected(); paintDetail(true);
-          requestAnimationFrame(() => { keepStickyFit(detail); placePanel(detail); });
-          loadSteps(item.id).then(ok => { if (ok && String(selected) === String(item.id)) paintDetail(true); });
-        }, activeJobs.get(String(item.id))));
-      }
+    const select = item => {
+      const id = String(item.id);
+      const wasCompact = ui.compact;
+      // From the wide table the list turns compact: the clicked task stays where it was on the screen (D-045, D-055).
+      const before = rowTop(list, id);
+      selected = item.id; tabState.tab = null;
+      if (wasCompact) markSelected(); else paintList();
+      paintDetail(true);
+      requestAnimationFrame(() => {
+        const after = rowTop(list, id);
+        if (!wasCompact && before !== null && after !== null && typeof globalThis.scrollBy === 'function') globalThis.scrollBy(0, after - before);
+        keepStickyFit(detail); placePanel(detail);
+      });
+      loadSteps(item.id).then(ok => { if (ok && String(selected) === id) paintDetail(true); });
     };
-    const filterBar = filtersBar(key, tasks, filters, paintList);
+    const paintList = () => {
+      const compact = !!selected;
+      ui.compact = compact;
+      const byId = new Map(tasks.items.map(i => [i.id, i]));
+      const f = { ...picks, running: filters.running, q: query };
+      const rows = order.map(id => byId.get(id)).filter(i => i && matchesFilters(i, cardOf(tasks, i), f, running));
+      ui.shown.textContent = `${rows.length} of ${tasks.items.length}`;
+      const now = new Date();
+      const built = rows.map(item => {
+        const id = String(item.id);
+        const opts = { running: running.get(id), selected: String(selected) === id, now, onSelect: () => select(item) };
+        return compact ? listItem(key, item, cardOf(tasks, item), opts) : tableRow(key, item, cardOf(tasks, item), opts);
+      });
+      const empty = rows.length ? null : emptyState(filters.running ? 'Nothing runs right now.' : 'No work item matches these filters.', null, 'Nothing to show');
+      list.className = compact ? 'plist panel compact' : 'plist panel';
+      clear(list);
+      list.append(compact ? h('div', { class: 'list-head' }, h('span', {}, 'Work item'), h('span', {}, 'Last')) : ui.head, ...built, ...(empty ? [empty] : []));
+    };
+    const clearAll = () => {
+      for (const name of Object.keys(picks)) { picks[name] = []; ui.chips[name].choose([]); }
+      query = ''; ui.search.value = '';
+      if (filters.running) { filters.running = false; saveRunning(key, false); }
+      paintList();
+      ui.filterBar.replaceWith(ui.filterBar = filtersRow());
+    };
+    const filtersRow = () => h('div', { class: 'filters pipeline-filters', role: 'group', 'aria-label': 'Filters' },
+      ui.chips.state, ui.chips.step, ui.chips.next, ui.chips.label, ui.chips.owner,
+      runningToggle(key, filters, paintList),
+      h('button', { type: 'button', class: 'link', 'data-action': 'clear-filters', onclick: clearAll }, 'Clear'),
+      h('label', { class: 'search' }, svgIcon('M11 11l3 3M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10z', 13, 16), ui.search), ui.shown);
     paintList();
     paintDetail();
     if (first) {
-      ui.head = head; ui.filterBar = filterBar;
+      const filterBar = filtersRow();
+      ui.filterBar = filterBar;
+      ui.layout = h('div', { class: 'app-layout', 'data-page': 'pipeline' },
+        h('div', { class: 'app-left' }, list), h('div', { class: 'app-right open' }, detail));
+      ui.layout.className = `app-layout ${selected ? 'pipe-split' : 'pipe-wide'}`;
       clear(holder);
-      holder.append(head, h('div', { class: 'pipeline-page' }, filterBar, ui.sortBar,
-        h('div', { class: 'app-layout', 'data-page': 'pipeline' },
-          h('div', { class: 'app-left' }, list), h('div', { class: 'app-right open' }, detail))));
-    } else {
-      ui.head.replaceWith(head); ui.head = head;
-      ui.filterBar.replaceWith(filterBar); ui.filterBar = filterBar;
+      holder.append(h('div', { class: 'bar', 'data-part': 'pipeline-bar' }, ui.stats, live),
+        h('div', { class: 'pipeline-page' }, filterBar, ui.layout));
     }
     keepStickyFit(detail);
     return runs;
@@ -715,6 +757,30 @@ export async function render({ view, key, rest, go }) {
   await load().then(() => live.beat(true), e => { live.beat(false); throw e; });
   live.start();
   return () => { live.stop(); dropQuestion(); };
+}
+
+/** The table's columns (D-055): the design's widths are set in app.css on .plist rows and the header. */
+export const TABLE_COLUMNS = [
+  { key: 'item', text: 'Work item' }, { key: 'next', text: 'Next' }, { key: 'steps', text: 'Autopilot steps' },
+  { key: 'cost', text: 'Cost', align: 'end' }, { key: 'last', text: 'Last', align: 'end' },
+];
+
+const colSortKey = key => `autopilot.pipeline.columns.${key}`;
+/** The column sort a person chose last for the project, or null (the activity order). A bad value gives null. */
+export function readColumnSort(key, storage = store()) {
+  try {
+    const v = JSON.parse((storage && storage.getItem(colSortKey(key))) || 'null');
+    return v && TABLE_COLUMNS.some(c => c.key === v.key) && (v.dir === 'asc' || v.dir === 'desc') ? { key: v.key, dir: v.dir } : null;
+  } catch { return null; }
+}
+export function saveColumnSort(key, value, storage = store()) {
+  try { if (storage) storage.setItem(colSortKey(key), JSON.stringify(value)); } catch { /* not remembered */ }
+}
+
+const rowsOf = list => (list.kids || []).filter(k => k && k.attrs && k.attrs['data-id'] !== undefined);
+function rowTop(list, id) {
+  const row = list.querySelector ? list.querySelector(`[data-id="${globalThis.CSS && globalThis.CSS.escape ? globalThis.CSS.escape(id) : id}"]`) : null;
+  return row && typeof row.getBoundingClientRect === 'function' ? row.getBoundingClientRect().top : null;
 }
 
 // ---- one job, live ----

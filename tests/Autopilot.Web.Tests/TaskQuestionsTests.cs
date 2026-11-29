@@ -62,7 +62,7 @@ public sealed class TaskQuestionsTests
             ] };
             const openCard = document.createElement('div'); openCard.setAttribute('data-own', 'answer-card');
             const p = detailPanel('k', { id: 7, title: 't', lastRun: { id: 'r' } }, card, { tab: 'progress' }, () => {}, [], async () => {}, steps, openCard);
-            const items = find(p, e => e.tag === 'li' && has(e, 'pq'));
+            const items = find(p, e => has(e, 'pq'));
             console.log(JSON.stringify({
               items: items.map(e => [...e.set].join(' ')),
               answered: text(items[0]),
@@ -71,7 +71,7 @@ public sealed class TaskQuestionsTests
             }));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["pq answered", "pq open"], v.GetProperty("items").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["pq answered", "pq open qopen"], v.GetProperty("items").EnumerateArray().Select(x => x.GetString()));
         Assert.Contains("Split it or not?", v.GetProperty("answered").GetString());
         Assert.Contains("→ Option A: split it.", v.GetProperty("answered").GetString());
         Assert.Equal(1, v.GetProperty("openHasCard").GetInt32());
@@ -110,7 +110,7 @@ public sealed class TaskQuestionsTests
             """);
         if (r is not { } v) return;
         Assert.Equal(["pq answered"], v.GetProperty("answered").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal(["pq open"], v.GetProperty("tracker").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["pq open qopen"], v.GetProperty("tracker").EnumerateArray().Select(x => x.GetString()));
     }
 
     [Fact]

@@ -65,6 +65,12 @@ border on hover. Add `primary` (blue fill, `--blue-hover`), `outline` (pill for 
   icon that spins while loading; a failed read shows a red dot and "Not updated since hh:mm:ss". It skips reads
   while the tab is hidden. `svgIcon(d, size)` makes the small stroke icons.
 - Autopilot mode: `.apm` switch, `.apm-badge`, `.apm-banner` (the Pool page, wraps in a narrow column).
+- Added with the Pipeline page (#571, D-055): `.bar` (a row above a list: `.stats` counts on the left, `b` for the
+  number, `.hot` makes it red; the live indicator on the right), `.filters .search` (a label with an `svgIcon` and
+  an input, pushed to the end of the filter row), `.shown` ("14 of 268", mono), `.panel` (the surface of a table,
+  a list or a detail panel) and the `i` dot inside `.toggle-pill` (grey, green when pressed). The detail panel
+  (`detailPanel` in `pipeline.js`, see `pipeline-page.md`) brings `.rp`, `.ptabs`, `.xbtn`, `.rp-head`, `h4.sec`,
+  `.qa`/`.qopen`, `.facts`, `.costs` and `.slog`.
 
 ## Tests
 
