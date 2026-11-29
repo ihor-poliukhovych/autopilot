@@ -3,6 +3,7 @@ import { h, clear, toast, badge, ago, field, emptyState, busy, ask } from './dom
 import { pipelineHref } from './pipelinelink.js';
 import { renderTree, expandedStore, findNode } from './tree.js';
 import { parseEditRoute, renderShell } from './taskedit.js';
+import { detailPanel, needsAnswer, questionBlock } from './pipeline.js';
 
 const TRACKER_NOTE = /live in its tracker/i;
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -32,7 +33,7 @@ export async function render(ctx) {
     if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) { right.append(renderShell(sel.id)); return; }
     const group = findNode(sel.tree || [], sel.id);
     if (group && group.counts) { await renderGroupPanel({ ...ctx, view: right }, group, sel.tree, select, async () => { await sel.reloadList?.(); await sel.loadDetail(); }); return; }
-    await renderDetail({ ...ctx, view: right }, sel.id, () => sel.reloadList?.());
+    await renderTaskPanel({ ...ctx, view: right }, sel, () => sel.reloadList?.());
   };
   const stop = await renderList({ ...ctx, view: left }, sel, select);
   await sel.loadDetail();
@@ -172,6 +173,7 @@ async function renderList(ctx, sel, select) {
     if (query.state) params.set('state', query.state);
     if (query.q) params.set('q', query.q);
     const [data, tree] = await Promise.all([get(`${base(key)}/tasks?${params}`), filtered ? null : get(`${base(key)}/tasks/tree`)]);
+    sel.data = data; // the detail panel takes the task's card from here, so selecting a task loads no list
     query.page = data.page;
     const keepFocus = document.activeElement === search;
     clear(holder);
@@ -477,7 +479,36 @@ function triageSection(key, task, detail, reload) {
       : h('p', { class: 'muted' }, 'Not triaged yet. Triage tells you whether the agent can do this alone or a person must decide first.'));
 }
 
-async function renderDetail(ctx, id, changed) {
+/**
+ * The selected task in the shared detail panel (D-036), opened on its Task tab. The Pipeline and System diff tabs show
+ * when the task has a run; the card comes from the list already loaded, the steps from one small read.
+ */
+async function renderTaskPanel(ctx, sel, changed) {
+  const { view, key } = ctx;
+  const id = String(sel.id);
+  const item = ((sel.data && sel.data.items) || []).find(i => String(i.id) === id) || { id, title: `Task ${id}` };
+  const card = (sel.data && sel.data.cards && sel.data.cards[id]) || null;
+  const taskBody = h('div', { class: 'stack' });
+  const state = { tab: null };
+  let steps = null;
+  let question = null;
+  const reload = async () => { await changed?.(); };
+  const paint = () => {
+    if (String(sel.id) !== id) return;
+    if (state.tab === 'progress' && !question && needsAnswer(item, card)) {
+      question = { element: null };
+      questionBlock(key, item, reload).then(q => { question = q; paint(); }).catch(e => toast(e.message, true));
+    }
+    clear(view).append(detailPanel(key, item, card, state, paint, [], reload, steps, question && question.element, { from: 'tasks', taskTab: taskBody, hash: null }));
+  };
+  paint();
+  await renderDetail({ ...ctx, view: taskBody }, id, changed, { inPanel: true });
+  try { steps = await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`); } catch { steps = null; }
+  // Repaint only when the steps show: on the Pipeline tab, or a running step that adds it. The Task tab keeps its form.
+  if (steps && ((state.tab && state.tab !== 'task') || (steps.live && !card))) paint();
+}
+
+export async function renderDetail(ctx, id, changed, { inPanel = false } = {}) {
   const { view, key } = ctx;
   const holder = h('div', { class: 'stack' });
   view.append(holder);
@@ -504,7 +535,8 @@ async function renderDetail(ctx, id, changed) {
     clear(holder);
     holder.append(
       h('div', { class: 'page-head' },
-        h('div', {}, h('h1', {}, `#${t.number} ${t.title}`),
+        // In the shared panel the number and title are its own header, so they are not repeated here.
+        h('div', {}, inPanel ? null : h('h1', {}, `#${t.number} ${t.title}`),
           h('p', {}, badge(t.state, t.closed ? '' : 'ok'), ' ', `added by ${t.author} ${ago(t.createdAt)}`)),
         h('div', { class: 'row' },
           t.closed ? null : h('button', { type: 'button', onclick: async ev => { await busy(ev.currentTarget, async () => { try { await post(`${base(key)}/tasks/${encodeURIComponent(t.number)}/start`); toast('Started.'); } catch (e) { toast(e.message, true); } }); } }, 'Start'),
