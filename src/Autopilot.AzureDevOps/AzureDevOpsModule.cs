@@ -19,6 +19,9 @@ public sealed record AzureDevOpsModuleOptions
     public Func<TimeSpan, CancellationToken, Task>? Delay { get; init; }
 
     public IGitPusher? Pusher { get; init; }
+
+    /// <summary>A client for the <c>ado pr</c> commands (tests pass a fake). Default: the module's own client.</summary>
+    public IAzureDevOpsClient? Client { get; init; }
 }
 
 /// <summary>
