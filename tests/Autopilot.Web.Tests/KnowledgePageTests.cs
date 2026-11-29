@@ -27,7 +27,7 @@ public sealed class KnowledgePageTests
     {
         var harness = Find("tests", "Autopilot.Web.Tests", "js", "kb-harness.mjs");
         var js = Find("src", "Autopilot.Web", "wwwroot", "js");
-        var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true };
+        var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = System.Text.Encoding.UTF8 };
         foreach (var arg in new[] { harness, scenario, js }) info.ArgumentList.Add(arg);
         Process process;
         try { process = Process.Start(info)!; }
@@ -158,6 +158,33 @@ public sealed class KnowledgePageTests
         Assert.Equal("#/p/demo/knowledge/docs%2Fknowledge%2Frelease-checklist.md", r.GetProperty("afterCreate").GetProperty("address").GetString());
         Assert.True(r.GetProperty("adrEditDisabled").GetBoolean(), "decision records outside docs/knowledge are read only");
         Assert.Equal(["docs/knowledge/hello-world-2.md", "docs/knowledge/new-entry.md", "true", "false"], Strings(r.GetProperty("slugs")));
+    }
+
+    [Fact]
+    public void The_search_box_shows_ranked_results_with_marked_snippets_in_place_of_the_tree_and_opens_a_result()
+    {
+        if (Run("search") is not { } r) return;
+        var shown = r.GetProperty("shown");
+        Assert.True(shown.GetProperty("treeHidden").GetBoolean());
+        Assert.False(shown.GetProperty("resultsHidden").GetBoolean());
+        Assert.Equal("2 results for “build”", shown.GetProperty("status").GetString());
+        Assert.Equal(["Build steps", "Words we use"], Strings(shown.GetProperty("titles")));
+        Assert.Equal(["Rules", "Glossary"], Strings(shown.GetProperty("kinds")));
+        Assert.Equal(["Release", "(none)"], Strings(shown.GetProperty("headings")));
+        Assert.Equal(["build", "test"], Strings(shown.GetProperty("marks")));
+        Assert.Equal("run the build then [link](a.md) test <b>x</b>", shown.GetProperty("snippetText").GetString());
+        Assert.Equal(["/projects/demo/kb/search?q=build"], Strings(shown.GetProperty("asked")));
+
+        Assert.Equal("Opened", r.GetProperty("opened").GetProperty("title").GetString());
+        Assert.Equal("#/p/demo/knowledge/docs%2Fknowledge%2Farea%2Fbuild.md", r.GetProperty("opened").GetProperty("address").GetString());
+        Assert.Equal("Nothing found for “none”.", r.GetProperty("nothing").GetString());
+        Assert.Equal("The search failed.", r.GetProperty("failed").GetString());
+        var cleared = r.GetProperty("cleared");
+        Assert.Equal("", cleared.GetProperty("value").GetString());
+        Assert.False(cleared.GetProperty("treeHidden").GetBoolean());
+        Assert.True(cleared.GetProperty("resultsHidden").GetBoolean());
+        Assert.Equal(["a ", "<MARK>b", " c ", " ", "<MARK>d"], Strings(r.GetProperty("parts")));
+        Assert.Equal(["just text"], Strings(r.GetProperty("plain")));
     }
 
     [Fact]

@@ -5,6 +5,7 @@ import { flattenEntries, groupByKind, renderKbTree } from './knowledge-tree.js';
 import { renderProposals } from './knowledge-proposals.js';
 import { renderEntry } from './knowledge-reader.js';
 import { renderEditor, isEditable } from './knowledge-editor.js';
+import { createSearch } from './knowledge-search.js';
 
 export { diffLines } from './knowledge-proposals.js';
 
@@ -35,10 +36,12 @@ export async function render(ctx) {
   const treeBox = h('div', { 'data-part': 'kb-tree' });
   const count = h('span', { class: 'muted small', 'data-part': 'kb-count' });
   const proposalsBtn = h('button', { type: 'button', class: 'sm', 'data-part': 'kb-proposals-btn', onclick: () => select(null) }, 'Proposals');
+  // While the search box holds text its results take the place of the tree; a picked result opens in the reader.
+  const search = createSearch({ key, onOpen: path => select(path), onActive: on => { treeBox.hidden = on; } });
   const newBtn = h('button', { type: 'button', class: 'sm primary', 'data-part': 'kb-new', onclick: () => startNew() }, 'New entry');
   left.append(h('section', { class: 'card kb-tree-card' },
     h('div', { class: 'kb-head' }, h('h2', {}, 'Knowledge'), count, h('span', { class: 'kb-head-actions' }, proposalsBtn, newBtn)),
-    treeBox));
+    search.box, search.results, treeBox));
 
   function paintTree() {
     count.textContent = `${page.entries.length} ${page.entries.length === 1 ? 'entry' : 'entries'}`;
@@ -131,6 +134,8 @@ export async function render(ctx) {
     paintTree();
     try { history.replaceState(null, '', path ? entryHref(key, path) : `#/p/${encodeURIComponent(key)}/knowledge`); } catch { /* no history in tests */ }
     await paintRight();
+    // In one column (phone, narrow window) the right pane sits under the tree: bring the opened entry into view.
+    if (path && globalThis.matchMedia?.('(max-width: 900px)').matches) right.scrollIntoView?.({ block: 'start' });
   }
 
   // Leaving the app or reloading with unsaved edits asks the browser to confirm.

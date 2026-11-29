@@ -328,6 +328,53 @@ switch (scenario) {
     };
     break;
   }
+  case 'search': {
+    const s = await import(url('knowledge-search.js'));
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/search': p => {
+        const q = decodeURIComponent(p.split('q=')[1]);
+        if (q === 'broken') return [500, { error: 'The search failed.' }];
+        if (q === 'none') return [200, { query: q, results: [] }];
+        return [200, { query: q, results: [
+          { path: 'docs/knowledge/area/build.md', title: 'Build steps', kind: 'rule', tags: ['build'], heading: 'Release', snippet: [{ text: 'run the ', match: false }, { text: 'build', match: true }, { text: ' then [link](a.md) ', match: false }, { text: 'test', match: true }, { text: ' <b>x</b>', match: false }], matches: 2 },
+          { path: 'docs/knowledge/glossary.md', title: 'Words we use', kind: 'glossary', tags: [], heading: 'Words we use', snippet: [{ text: 'a ', match: false }, { text: 'build', match: true }, { text: ' is', match: false }], matches: 1 },
+        ] }];
+      },
+      'GET /projects/demo/kb/entry': p => [200, { path: decodeURIComponent(p.split('path=')[1]), title: 'Opened', kind: 'rule', tags: [], sources: [], roles: [], markdown: '', linksTo: [], linkedFrom: [], version: 'v' }],
+    };
+    const view = await page();
+    const input = part(view, 'kb-search');
+    const typeQuery = async q => { input.value = q; input.fire('input'); await tick(); };
+    await typeQuery('build');
+    const hits = part(view, 'kb-hits').querySelectorAll('button');
+    const shown = {
+      treeHidden: part(view, 'kb-tree').hidden, resultsHidden: part(view, 'kb-search-results').hidden,
+      status: part(view, 'kb-search-status').textContent,
+      titles: hits.map(b => b.querySelector('.kb-hit-title').textContent),
+      kinds: hits.map(b => b.querySelector('.kb-hit-kind').textContent),
+      headings: hits.map(b => b.querySelector('.kb-hit-heading')?.textContent ?? '(none)'),
+      marks: hits[0].querySelectorAll('mark').map(m => m.textContent),
+      snippetText: hits[0].querySelector('.kb-hit-snippet').textContent,
+      asked: calls.filter(c => c.path.startsWith('/projects/demo/kb/search')).map(c => c.path),
+    };
+    hits[0].click();
+    await tick();
+    const opened = { title: part(view, 'kb-reader')?.querySelector('h1').textContent, address: addresses.at(-1) };
+    await typeQuery('none');
+    const nothing = part(view, 'kb-search-status').textContent;
+    await typeQuery('broken');
+    const failed = part(view, 'kb-search-status').textContent;
+    input.fire('keydown', { key: 'Escape' });
+    await tick();
+    result = {
+      shown, opened, nothing, failed,
+      cleared: { value: input.value, treeHidden: part(view, 'kb-tree').hidden, resultsHidden: part(view, 'kb-search-results').hidden },
+      plain: s.snippetParts('just text'),
+      parts: s.bracketParts('a [b] c [] [d]').map(x => (typeof x === 'string' ? x : `<${x.tagName}>${x.textContent}`)),
+    };
+    break;
+  }
   case 'group': {
     const entries = kbTree.flattenEntries(sampleTree.roots);
     const groups = kbTree.groupByKind([...entries, { path: 'x.md', title: 'X', kind: 'zeta', tags: [] }]);
