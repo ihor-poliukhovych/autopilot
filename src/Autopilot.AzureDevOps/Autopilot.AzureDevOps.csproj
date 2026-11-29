@@ -5,6 +5,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="ModelContextProtocol" Version="2.4.0" />
     <ProjectReference Include="..\Autopilot.Core\Autopilot.Core.csproj" />
   </ItemGroup>
 
