@@ -548,11 +548,30 @@ main:has(.tasks-layout) { max-width: none; padding-left: var(--s3); padding-righ
 .stage-name { font-size: 12px; margin: 2px 0; }
 .substeps { font-size: 11px; }
 .substeps .sub { padding: 0; }
+.substeps .sub .stime { font-size: 10.5px; }
+.substeps .sub.off { opacity: .55; font-style: italic; }
+.substeps .sub.pulse .sdot { animation: pulse 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .substeps .sub.pulse .sdot { animation: none; } }
 .pdetail table tr { height: 22px; }
 .pdetail table th, .pdetail table td { padding-top: 0; padding-bottom: 0; line-height: 21px; }
 .pdetail-log { margin-top: 8px; font-size: 11px; }
 .pdetail-log .log-heading { margin: 6px 0 2px; font-size: 12px; }
 .pdetail-log .log-line { font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
+.pdetail-sub { margin: 10px 0 4px; font-size: 12px; }
+.pdetail-question { margin: 0 0 8px; }
+.pdetail-question .card.need { box-shadow: none; border: 1px solid var(--warn); background: var(--warn-soft); }
+.pdetail-log details.log-group { border-top: 1px solid var(--border); padding: 2px 0; }
+.pdetail-log details.log-group > summary { cursor: pointer; list-style-position: inside; }
+.pdetail-log details.log-group.has-problem > summary { color: var(--bad); }
+.pdetail-log details.log-group > .log-line { padding-left: 12px; }
+.pdetail-log .log-line.problem { color: var(--bad); border-left: 2px solid var(--bad); padding-left: 4px; }
+.pdetail-log .log-line.running { color: var(--run); }
+.pdetail-cost { margin-top: 8px; font-size: 11px; }
+.pdetail-cost .row.between { align-items: baseline; }
+.pdetail-cost p { margin: 2px 0; }
+.pdetail-cost .cost-table { width: 100%; border-collapse: collapse; }
+.pdetail-cost .cost-table th { text-align: left; font-weight: 600; color: var(--muted); }
+.pdetail-cost .cost-table td.num, .pdetail-cost .cost-table th:nth-child(n+3) { text-align: right; }
 .pdetail-rows { gap: 2px 1rem; }
 
 .timing { padding: var(--s2) var(--s4); color: var(--muted, #888); font-size: .75rem; text-align: right; }

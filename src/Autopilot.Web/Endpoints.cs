@@ -93,6 +93,13 @@ internal static class Endpoints
             t.Comment(p.Get(key), number, b.Text ?? string.Empty));
         tasks.MapPost("/{number:int}/close", (string key, int number, ProjectScopes p, TaskOperations t) => new { changed = t.SetClosed(p.Get(key), number, true) });
         tasks.MapPost("/{number:int}/reopen", (string key, int number, ProjectScopes p, TaskOperations t) => new { changed = t.SetClosed(p.Get(key), number, false) });
+        tasks.MapGet("/{id}/steps", (string key, string id, ProjectScopes p) =>
+        {
+            var scope = p.Get(key);
+            var slot = new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).Slots()
+                .FirstOrDefault(s => s.WorkItemId == id && s.State == "running");
+            return PipelineRunView.For(scope.AgentRuns, id, slot);
+        });
         tasks.MapPost("/{id}/start", (string key, string id, ProjectScopes p, TaskOperations t) => t.Start(p.Get(key), id));
         tasks.MapPost("/{id}/triage", (string key, string id, ProjectScopes p, TaskOperations t) =>
             Results.Accepted(null, t.StartTriage(p.Get(key), id)));
