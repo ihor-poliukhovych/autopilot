@@ -1,5 +1,6 @@
-import { h, clear, ago } from './dom.js';
+import { h, clear } from './dom.js';
 import { canMoveTo } from './tree.js';
+import { sortHeader, statusDot } from './ui.js';
 
 /**
  * The Tasks page list as one table (task 436): columns Task, Triage, Autopilot steps, Labels and Last.
@@ -7,7 +8,24 @@ import { canMoveTo } from './tree.js';
  * With a task open the same rows show as a narrow list beside the shared panel (CSS hides the wide columns).
  */
 
-export const COLUMNS = ['Task', 'Triage', 'Autopilot steps', 'Labels', 'Last'];
+export const COLUMNS = ['Task', 'Triage', 'Autopilot steps', 'Labels', 'Updated'];
+const SORT_KEYS = ['task', 'triage', 'steps', null, 'updated'];
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const pad2 = n => String(n).padStart(2, '0');
+/** "13:02" for today, "27 Nov" for an earlier day (the Updated column). */
+export function shortWhen(iso, now = new Date()) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toDateString() === now.toDateString() ? `${pad2(d.getHours())}:${pad2(d.getMinutes())}` : `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+/** "28 Nov 12:18" (the Task tab's dates). */
+export function dayTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : `${d.getDate()} ${MONTHS[d.getMonth()]} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
 
 /** Triage of a list item as the pill text and its class: agent-ready green, needs a person amber, not triaged grey. */
 export function triagePill(item) {
@@ -43,7 +61,11 @@ export function lastOf(item) {
   return (r && (r.finishedAt || r.startedAt)) || (item && item.triage && item.triage.triagedAt) || null;
 }
 
-const labelClass = l => /^P1$/i.test(l) ? 'p1' : /^P2$/i.test(l) ? 'p2' : '';
+export const labelClass = l => /^P1$/i.test(l) ? 'p1' : /^P2$/i.test(l) ? 'p2' : '';
+const DEPENDS = /^depends-on[:-]/i;
+
+// The shared status dot (D-050) for each step: a failed step is "wait" (red), a step waiting its turn keeps an empty dot with a blue ring.
+const DOT_OF = { ok: 'ok', now: 'now', wait: 'wait', bad: 'wait' };
 
 /** Second line of a task row: the pool place, its parked mark and what it waits for. */
 function metaOf(item, node) {
@@ -65,8 +87,11 @@ function triageNote(job) {
 
 function stepsCell(s) {
   return h('div', { class: 'tt-steps' },
-    h('ol', { class: 'tt-dots', 'aria-label': 'Autopilot steps' }, s.dots.map(d =>
-      h('li', { class: `tt-dot ${d.cls}`, title: `${d.step}: ${d.state}` }, h('span', { class: 'sr-only' }, `${d.step}: ${d.state}`)))),
+    h('ol', { class: 'tt-dots', 'aria-label': 'Autopilot steps' }, s.dots.map(d => {
+      const dot = statusDot(DOT_OF[d.cls] || '', `${d.step}: ${d.state}`);
+      if (d.cls === 'cur') dot.classList.add('cur');
+      return h('li', { class: `tt-step ${d.cls}`, title: `${d.step}: ${d.state}` }, dot);
+    })),
     h('div', { class: `tt-stage ${s.tone}`, 'data-part': 'stage' }, s.stage));
 }
 
@@ -76,10 +101,16 @@ function stepsCell(s) {
  */
 export function renderTable(box, rows, opts) {
   clear(box);
-  const { cards = {}, jobs = {}, triageJobs = {}, expanded, onSelect, onMove, check, nodes = [] } = opts;
-  const head = h('div', { class: 'tt-row tt-head', role: 'row', title: onMove ? 'Drop a task here to take it out of its group' : null },
-    h('span', { class: 'tt-lead', 'aria-hidden': 'true' }),
-    COLUMNS.map((c, i) => h('span', { class: `tt-col tt-c${i}`, role: 'columnheader' }, c)));
+  const { cards = {}, jobs = {}, triageJobs = {}, expanded, onSelect, onMove, check, nodes = [], sort, onSort } = opts;
+  // The shared sortable header (D-050); its first cell is the lead column of the rows.
+  const head = sortHeader({
+    columns: [{ key: 'lead', text: '', sortable: false, cls: 'tt-lead' },
+      ...COLUMNS.map((text, i) => ({ key: SORT_KEYS[i] || `c${i}`, text, sortable: !!(SORT_KEYS[i] && onSort), align: i === 4 ? 'end' : null, cls: `tt-col tt-c${i}` }))],
+    sort: sort || { key: null, dir: 'asc' }, onSort,
+  });
+  head.classList.add('tt-row');
+  head.classList.add('tt-head');
+  if (onMove) head.title = 'Drop a task here to take it out of its group';
   if (onMove) {
     // The header row is the top level: a task dropped on it leaves its group.
     head.addEventListener('dragover', ev => { ev.preventDefault(); head.classList.add('drop'); });
@@ -128,7 +159,7 @@ export function renderTable(box, rows, opts) {
     // A group, or a closed task (the tree has it, the list of open items does not), shows its tree status instead of dots.
     const status = n => h('div', { class: 'tt-steps' }, h('div', { class: `tt-stage ${n.status === 'needs you' ? 'wait' : n.status === 'done' ? 'ok' : 'idle'}`, 'data-part': 'stage' }, n.closed && !n.counts ? 'Done · closed' : n.status));
     const steps = isGroup || (!item && node) ? status(node) : stepsCell(stepsOf(cards[id], jobs[id]));
-    const labels = (item && item.labels) || [];
+    const labels = ((item && item.labels) || []).filter(l => !DEPENDS.test(l));
     const when = isGroup ? null : lastOf(item);
 
     row.append(lead,
@@ -140,7 +171,7 @@ export function renderTable(box, rows, opts) {
         triageNote(triageJobs[id])),
       h('div', { class: 'tt-col tt-c2' }, steps),
       h('div', { class: 'tt-col tt-c3 tt-labels' }, labels.map(l => h('span', { class: `tt-label ${labelClass(l)}` }, l))),
-      h('div', { class: 'tt-col tt-c4 tt-last' }, when ? ago(when) : ''));
+      h('div', { class: 'tt-col tt-c4 tt-last', title: when || null }, shortWhen(when)));
 
     if (onMove) {
       row.addEventListener('dragstart', ev => { ev.dataTransfer?.setData('text/plain', id); row.classList.add('dragging'); });

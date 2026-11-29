@@ -85,32 +85,23 @@ public sealed class NavigationLayoutTests
     {
         var js = Wwwroot("js/inbox.js");
         Assert.Contains("/inbox`", js);
-        Assert.Contains("needs.render(", js);
+        Assert.Contains("/inbox/answered`", js);
         Assert.Contains("/pool/parked/", js);
-        Assert.Contains("'Unpark'", js);
+        Assert.Contains("'Retry'", js);
         Assert.Contains("Nothing waits for you", js);
-        Assert.Contains("class: 'app-layout'", js);
+        Assert.Contains("class: 'inbox', 'data-page': 'inbox'", js);
         Assert.DoesNotContain("content comes later", js);
         Assert.Contains("/inbox`", Wwwroot("js/app.js"));
     }
 
     [Fact]
-    public void Inbox_cards_are_left_aligned_clamped_and_select_the_first_item()
+    public void Inbox_uses_the_two_group_layout_and_highlights_the_open_question()
     {
-        var js = Wwwroot("js/inbox.js");
         var css = Wwwroot("app.css");
-        Assert.Contains("class: 'inbox-id' }, `#${item.id}`", js);
-        Assert.DoesNotContain("`#${item.id} ${item.title}`, item.kind", js);
-        Assert.Contains("class: 'inbox-title' }, item.title", js);
-        Assert.Contains("'aria-current': same(item, selected) ? 'true' : null", js);
-        Assert.Contains("selected = items[0]", js);
-        Assert.DoesNotContain("Pick an item on the left", js);
-        Assert.Contains("Nothing waits for you", js);
-        Assert.Contains(".inbox-card .inbox-title", css);
-        Assert.Contains("-webkit-line-clamp: 2", css);
-        Assert.Contains("-webkit-line-clamp: 3", css);
-        Assert.Contains(".inbox-card.selected { border-left-color: var(--blue)", css);
-        Assert.Contains("[data-part=\"inbox-detail\"].is-sticky { position: sticky", css);
+        Assert.Contains(".inbox-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr)", css);
+        Assert.Contains(".inbox .w-row.open { background: var(--q-bg)", css);
+        Assert.Contains(".inbox .w-title { font-weight: 600; min-width: 0; flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }", css);
+        Assert.DoesNotContain(".inbox-card", css);
     }
 
     [Fact]
@@ -142,7 +133,7 @@ public sealed class NavigationLayoutTests
         Assert.Contains("h('div', { class: 'app-layout tasks-layout', 'data-page': 'tasks' }, left, right)", js);
         Assert.Contains("class: 'app-left stack', 'data-part': 'task-list'", js);
         Assert.Contains("class: 'app-right open', 'data-part': 'task-detail'", js);
-        Assert.Contains("renderList({ ...ctx, view: left }", js);
+        Assert.Contains("renderList({ ...ctx, view: left, head: top }", js);
         // The right side is the shared detail panel (D-036), opened on the Task tab once a task is opened (task 436):
         // without one the table takes the page and no task is picked for the person.
         Assert.Contains("renderTaskPanel({ ...ctx, view: box }", js);
