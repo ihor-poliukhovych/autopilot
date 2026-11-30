@@ -377,12 +377,20 @@ public static partial class DoctorCommand
             || value == "1");
 
     /// <summary>Shows the names a sample task would get from the configured or default templates.</summary>
-    internal static CheckResult NamingCheck(AutopilotConfig config)
+    public static CheckResult NamingCheck(AutopilotConfig config)
     {
         var sample = new Autopilot.Core.WorkItem("42", "Add retry to the upload client", string.Empty, ["bug"]);
         var commit = Autopilot.Core.Git.NamingTemplates.Commit(config, sample, 1).Split('\n')[0];
-        return new CheckResult(CheckStatus.Ok, "naming",
-            $"sample task 42: branch \"{Autopilot.Core.Git.NamingTemplates.Branch(config, sample)}\", commit \"{commit}\", pull request title \"{Autopilot.Core.Git.NamingTemplates.PullRequestTitle(config, sample)}\"");
+        var detail = $"sample task 42: branch \"{Autopilot.Core.Git.NamingTemplates.Branch(config, sample)}\", commit \"{commit}\", pull request title \"{Autopilot.Core.Git.NamingTemplates.PullRequestTitle(config, sample)}\"";
+        var defaults = new List<string>();
+        if (string.IsNullOrWhiteSpace(config.BranchTemplate)) { defaults.Add("branchTemplate"); }
+        if (string.IsNullOrWhiteSpace(config.CommitTemplate)) { defaults.Add("commitTemplate"); }
+        if (string.IsNullOrWhiteSpace(config.PrTitleTemplate)) { defaults.Add("prTitleTemplate"); }
+        // A default was not checked against the repository's history, so it must not read as "ok".
+        return defaults.Count == 0
+            ? new CheckResult(CheckStatus.Ok, "naming", detail)
+            : new CheckResult(CheckStatus.Warn, "naming", $"{detail}; defaults, not checked against the repository: {string.Join(", ", defaults)}",
+                "Set the templates to match your history (the add-project review page proposes them), or accept the defaults.");
     }
 
     private static async Task<CheckResult> ContextCheckAsync(string projectRoot, AutopilotConfig config, GitClient? git, ResolvedBranch? baseBranch, CancellationToken ct)
