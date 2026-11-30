@@ -37,6 +37,13 @@ Questions (answered ones on one line, the open one expanded on `--q-bg`), the ba
 notes, Cost (step with its tokens, start, amount, total) and Log (one track per stage; times shown as clock times, the
 full time in the tooltip).
 
+## Stages and sub-steps
+
+Each stage shows its models short and once ("Opus 5.5", or "Sonnet 5.5 · Opus 5.5"), the roles with full ids in the
+tooltip. Sub-steps are left-aligned chips at the width of the column. A sub-step is shown once (owner, 30 Nov): its
+retries ("Gate (attempt 2)") and repeats merge into the chip of the first, with the state and time of the latest and
+the attempt as "×2", so a retry that passed turns the red chip green (`latestSubSteps` in `js/pipeline.js`).
+
 ## No Runs pages (D-056)
 
 There is no Runs list or run page. A run address (`#/p/<key>/runs/<id>`, `/run/<id>`, `/runs`) redirects: the router
