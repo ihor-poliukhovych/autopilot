@@ -42,7 +42,7 @@ public sealed class PoolRobustnessTests : IDisposable
 
     private static ImplementResult Result(string id, ImplementOutcome outcome, string message = "ok") => new(id, outcome, message, "autopilot/" + id);
 
-    private PoolRunner Runner(Func<string, Task<ImplementResult>> implement, Func<int, bool>? alive = null, TimeSpan? heartbeat = null, Func<double?>? usage = null)
+    private PoolRunner Runner(Func<string, Task<ImplementResult>> implement, Func<int, bool>? alive = null, TimeSpan? heartbeat = null, Func<double?>? usage = null, AgentRunRecorder? agentRuns = null)
     {
         var isAlive = alive ?? (_ => false);
         return new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, isAlive, () => _pid, _clock), "demo", (id, _) => implement(id),
@@ -59,6 +59,7 @@ public sealed class PoolRobustnessTests : IDisposable
                 CurrentPid = () => _pid,
                 PollInterval = TimeSpan.FromMilliseconds(20),
                 HeartbeatInterval = heartbeat ?? TimeSpan.FromMilliseconds(20),
+                AgentRuns = agentRuns,
             });
     }
 
@@ -81,6 +82,77 @@ public sealed class PoolRobustnessTests : IDisposable
         }
 
         Assert.True(condition(), "The condition did not become true in time.");
+    }
+
+    // ---------- 259: the UI's triage lock, and a pool that never crashes ----------
+
+    [Fact]
+    public async Task A_task_whose_triage_lock_a_live_process_holds_is_not_triaged_by_the_pool_and_is_parked_naming_the_holder()
+    {
+        Add("1", "2");
+        _tasks.Untriaged.Add("1");
+        var ui = new TaskRunLock(_workspace, _ => true, () => 99, _clock);
+        using var uiLock = ui.AcquireTriage("demo", "1", "web UI triage");
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)), alive: _ => true);
+
+        Assert.DoesNotContain("1", _tasks.Triaged);
+        var parked = Assert.Single(result.Parked);
+        Assert.Equal("1", parked.WorkItemId);
+        Assert.Contains("web UI triage", parked.Reason, StringComparison.Ordinal);
+        Assert.Contains("99", parked.Reason, StringComparison.Ordinal);
+        Assert.Equal(["2"], result.Done.Select(d => d.WorkItemId));
+    }
+
+    [Fact]
+    public async Task A_task_the_UI_is_triaging_that_already_has_a_stored_result_is_implemented_from_that_result()
+    {
+        Add("1");
+        var ui = new TaskRunLock(_workspace, _ => true, () => 99, _clock);
+        using var uiLock = ui.AcquireTriage("demo", "1", "web UI triage");
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)), alive: _ => true);
+
+        Assert.Empty(_tasks.Triaged);
+        Assert.Empty(result.Parked);
+        Assert.Equal("1", Assert.Single(result.Done).WorkItemId);
+    }
+
+    [Fact]
+    public async Task A_locked_worktree_error_parks_that_task_and_the_pool_goes_on_and_writes_its_report()
+    {
+        Add("1", "2", "3");
+        _tasks.Faults["2"] = new IOException("The process cannot access the file 'C:\\wt\\@triage-2' because it is being used by another process.");
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal(["1", "3"], result.Done.Select(d => d.WorkItemId).Order());
+        var parked = Assert.Single(result.Parked);
+        Assert.Equal("2", parked.WorkItemId);
+        Assert.Contains("another process", parked.Reason, StringComparison.Ordinal);
+        Assert.True(File.Exists(result.ReportPath));
+        Assert.Contains("2:", await File.ReadAllTextAsync(result.ReportPath!), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_unexpected_exception_in_the_pool_loop_still_writes_the_report()
+    {
+        Add("1");
+        var runner = new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, _ => false, () => _pid, _clock), "demo",
+            (id, _) => Task.FromResult(Result(id, ImplementOutcome.Published)),
+            new PoolRunOptions
+            {
+                Config = () => throw new InvalidOperationException("config exploded"),
+                Unattended = false,
+                Clock = _clock,
+                CurrentPid = () => _pid,
+            });
+
+        var result = await runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        Assert.Contains("config exploded", result.StoppedBecause, StringComparison.Ordinal);
+        Assert.False(result.Succeeded);
+        Assert.True(File.Exists(result.ReportPath));
     }
 
     // ---------- 229: the topic comes from triage and the master, a narrow safety net stays ----------
@@ -195,6 +267,169 @@ public sealed class PoolRobustnessTests : IDisposable
         Assert.Null(MasterGuard.SafetyNet("x", ["config/.env.production"], [PoolCategories.Paid]));
     }
 
+    // ---------- 362: the slot says what the running task does ----------
+
+    [Fact]
+    public async Task A_running_slot_carries_the_stage_and_attempt_and_keeps_the_total_start()
+    {
+        Add("1");
+        PoolSlot? seen = null;
+        var result = await RunAsync(id =>
+        {
+            seen = _state.Slots().Single();
+            return Task.FromResult(Result(id, ImplementOutcome.Published));
+        });
+
+        Assert.Single(result.Done);
+        Assert.NotNull(seen);
+        Assert.Equal("running", seen!.State);
+        Assert.Equal(PoolStages.Implementer, seen.Stage);
+        Assert.Equal(1, seen.Attempt);
+        Assert.NotNull(seen.StageSince);
+        Assert.Equal(_clock.GetUtcNow(), seen.Since);
+    }
+
+    [Fact]
+    public void Stage_columns_are_optional_old_callers_get_null_and_SetStage_keeps_Since()
+    {
+        var start = _clock.GetUtcNow();
+        _state.SetSlot("7", "running", "slot 1", start);
+        var old = Assert.Single(_state.Slots());
+        Assert.Null(old.Stage);
+        Assert.Null(old.Attempt);
+        Assert.Null(old.StageSince);
+
+        _state.SetStage("7", PoolStages.Reviewer(2), 1, start.AddMinutes(13));
+        var now = Assert.Single(_state.Slots());
+        Assert.Equal("reviewer round 2", now.Stage);
+        Assert.Equal(1, now.Attempt);
+        Assert.Equal(start.AddMinutes(13), now.StageSince);
+        Assert.Equal(start, now.Since);
+
+        _state.SetSlot("8", "running", null, start, "gate", 2, start.AddMinutes(1));
+        Assert.Equal("gate", _state.Slots().Single(s => s.WorkItemId == "8").Stage);
+    }
+
+    [Fact]
+    public async Task The_runner_writes_all_five_stages_in_order_with_the_attempt()
+    {
+        Add("1");
+        PoolRunner? runner = null;
+        var seen = new List<(string? Stage, int? Attempt)>();
+        void Note() { var s = _state.Slots().Single(); seen.Add((s.Stage, s.Attempt)); }
+
+        runner = Runner(async id =>
+        {
+            Note();
+            runner!.ReportStage(id, PoolStages.Reviewer(1));
+            Note();
+            runner.ReportStage(id, PoolStages.Gate);
+            Note();
+            // The merging stage is written by the runner after implement returns; the fake integration reads it.
+            return Result(id, ImplementOutcome.Published);
+        });
+        _tasks.Integrate = _ => { Note(); return null; };
+
+        var result = await runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        Assert.Single(result.Done);
+        Assert.Equal(
+            [(PoolStages.Implementer, (int?)1), ("reviewer round 1", 1), (PoolStages.Gate, 1), (PoolStages.Merging, 1)],
+            seen.ToArray());
+        Assert.Empty(_state.Slots());
+    }
+
+    [Fact]
+    public async Task The_merge_is_stored_as_a_run_of_the_task_under_the_pool_run_with_the_attempt()
+    {
+        Add("1");
+        var store = new AgentRunStore(_workspace, "demo");
+        var recorder = new AgentRunRecorder(store, _clock);
+        PoolRunner? runner = null;
+        runner = Runner(id =>
+        {
+            // The pipeline's own records go under the pool run too.
+            recorder.Begin(id, AgentRunRoles.Implementer, 1).End(true, null);
+            return Task.FromResult(Result(id, ImplementOutcome.Published));
+        }, agentRuns: recorder);
+        _tasks.Integrate = _ => new IntegrationResult(true, "Merged.");
+
+        await runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        var runs = store.ForTask("1");
+        Assert.Equal([AgentRunRoles.Implementer, AgentRunRoles.Merge], runs.Select(r => r.Role));
+        Assert.All(runs, r => Assert.Equal(runner.CurrentRunId, r.PipelineRunId));
+        Assert.NotNull(runner.CurrentRunId);
+        Assert.All(runs, r => Assert.Equal(1, r.Attempt));
+        Assert.True(runs[1].Succeeded);
+        Assert.Equal(0m, runs[1].CostUsd);
+    }
+
+    [Fact]
+    public async Task The_triage_stage_is_written_before_the_task_is_prepared()
+    {
+        Add("1");
+        string? during = null;
+        _tasks.Untriaged.Add("1");
+        _tasks.Retriage = _ =>
+        {
+            during ??= _state.Slots().SingleOrDefault()?.Stage;
+            return new PoolTriage(PoolTriageState.AgentReady, "Clear.");
+        };
+
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal(PoolStages.Triage, during);
+    }
+
+    [Fact]
+    public void LatestVersion_is_17_and_an_old_database_opens_with_the_new_stage_columns()
+    {
+        // The work item named migration 012, but 012 already exists; the stage columns are migration 016.
+        Assert.Equal(17, Ws.LatestVersion);
+
+        var path = Path.Combine(_temp, "old");
+        var old = new Ws(path);
+        using (var connection = old.Open())
+        {
+            Run(connection, "INSERT INTO pool_status (project_key, work_item_id, state, detail, since) VALUES ('demo', '9', 'running', 'slot 1', '2026-11-28T01:00:00.0000000+00:00')");
+            Run(connection, "ALTER TABLE pool_status DROP COLUMN stage; ALTER TABLE pool_status DROP COLUMN attempt; ALTER TABLE pool_status DROP COLUMN stage_since; DELETE FROM schema_version WHERE version >= 16; DROP TABLE kb_proposals; DROP TABLE kb_rejected_proposals;");
+        }
+
+        SqliteConnection.ClearAllPools();
+        var reopened = new Ws(path);
+        using (var connection = reopened.Open())
+        {
+            using var columns = connection.CreateCommand();
+            columns.CommandText = "SELECT name FROM pragma_table_info('pool_status')";
+            var names = new List<string>();
+            using (var reader = columns.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    names.Add(reader.GetString(0));
+                }
+            }
+
+            Assert.Contains("stage", names);
+            Assert.Contains("attempt", names);
+            Assert.Contains("stage_since", names);
+        }
+
+        var slot = Assert.Single(new PoolStateStore(reopened, "demo").Slots());
+        Assert.Equal("9", slot.WorkItemId);
+        Assert.Null(slot.Stage);
+        Assert.Null(slot.Attempt);
+        Assert.Null(slot.StageSince);
+    }
+
+    private static void Run(SqliteConnection connection, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
     // ---------- 232: paths come from triage, tasks with disjoint paths run together ----------
 
     [Fact]
@@ -230,7 +465,7 @@ public sealed class PoolRobustnessTests : IDisposable
     public async Task A_waiting_task_says_in_plain_words_which_paths_collide()
     {
         Add("1", "2");
-        _config = _config with { Concurrency = 2 };
+        _config = _config with { Concurrency = 2, Overlap = PoolOverlapModes.Strict };
         _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, ["src/Pool/**"], [], PathSource: PathSource.Triage);
         _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/Pool/**"], [], PathSource: PathSource.Triage);
         var release = new TaskCompletionSource();
@@ -246,7 +481,7 @@ public sealed class PoolRobustnessTests : IDisposable
     public async Task A_task_without_known_paths_holds_others_back_until_its_triage_gives_them()
     {
         Add("1", "2");
-        _config = _config with { Concurrency = 2 };
+        _config = _config with { Concurrency = 2, Overlap = PoolOverlapModes.Strict };
         _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, ["src/**"], [], PathSource: PathSource.Project);
         _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/b/**"], [], PathSource: PathSource.Triage);
         var started = new List<string>();

@@ -83,6 +83,64 @@ public sealed class PipelineTests
             : new GateDecision(GateOutcome.Rejected, [new GateFinding("evidence.review", "The reviewer did not approve.")]);
 
     [Fact]
+    public async Task Two_concurrent_triages_of_one_task_never_share_a_worktree_the_second_is_refused_and_the_first_completes()
+    {
+        using var repo = await CreateProjectAsync();
+        var workspaceFolder = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        try
+        {
+            var locks = new Autopilot.Core.Pool.TaskRunLock(new Autopilot.Core.Workspace.Workspace(workspaceFolder));
+            using var started = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var triageRuns = 0;
+            var runner = new FakeAgentRunner((request, _) =>
+            {
+                Interlocked.Increment(ref triageRuns);
+                started.Set();
+                Assert.True(release.Wait(TimeSpan.FromSeconds(30)));
+                return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "x" }, risk = "low" });
+            });
+            var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
+            {
+                ProjectRoot = repo.Root,
+                Config = Config,
+                WorkItems = new LocalWorkItemSource(repo.Root),
+                Runner = runner,
+                Publisher = new LocalPublisher(repo.Root),
+                Git = repo.Git,
+                Facts = new FakeFactsCollector(),
+                WorktreeRoot = repo.WorktreeRoot,
+                AcquireTriageLock = id => locks.AcquireTriage("demo", id, "triage"),
+            });
+
+            var first = Task.Run(() => pipeline.TriageAsync("001", CancellationToken.None));
+            Assert.True(started.Wait(TimeSpan.FromSeconds(30)));
+
+            var second = await pipeline.TriageAsync("001", CancellationToken.None);
+
+            var refused = Assert.Single(second);
+            Assert.False(refused.Succeeded);
+            Assert.Contains("already being worked on", refused.Error, StringComparison.Ordinal);
+            Assert.Equal(1, triageRuns);
+            Assert.NotNull(locks.TriageHolder("demo", "001"));
+
+            release.Set();
+            var firstResult = Assert.Single(await first);
+            Assert.True(firstResult.Succeeded);
+            Assert.Null(locks.TriageHolder("demo", "001"));
+
+            // The lock is released: a later triage runs again.
+            var third = Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None));
+            Assert.True(third.Succeeded);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(workspaceFolder, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
     public async Task Full_run_with_one_review_round_publishes_a_draft()
     {
         using var repo = await CreateProjectAsync();
@@ -137,6 +195,38 @@ public sealed class PipelineTests
         Assert.False(Directory.Exists(Path.Combine(repo.WorktreeRoot, "001")));
         Assert.False(Directory.Exists(Path.Combine(repo.WorktreeRoot, AutopilotPipeline.TriageWorktreeName)));
         Assert.Single((await repo.GitAsync("worktree", "list", "--porcelain")).Split('\n'), l => l.StartsWith("worktree ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Every_step_of_a_run_is_stored_with_its_role_round_tokens_and_cost()
+    {
+        using var repo = await CreateProjectAsync();
+        var workspaceFolder = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        try
+        {
+            var store = new Autopilot.Core.Runs.AgentRunStore(new Autopilot.Core.Workspace.Workspace(workspaceFolder), "demo");
+            var pipeline = CreatePipeline(repo, ScriptedRunner(), new FakeFactsCollector(), PassWhenApproved);
+            pipeline.AgentRunRecorder = new Autopilot.Core.Runs.AgentRunRecorder(store);
+
+            await pipeline.RunAsync(limit: null, CancellationToken.None);
+
+            var runs = store.ForTask("001");
+            Assert.Equal(
+                ["triage", "implementer round 1", "reviewer round 1", "implementer round 2", "reviewer round 2", "gate", "publish"],
+                runs.Select(r => r.Name));
+            Assert.All(runs, r => Assert.NotNull(r.EndedAt));
+            Assert.All(runs, r => Assert.True(r.Succeeded));
+            Assert.All(runs.Take(5), r => Assert.Equal(new TokenUsage(100, 50, 10, 5), r.Usage));
+            Assert.All(runs.Take(5), r => Assert.Equal("test-model", r.Model));
+            Assert.Equal(0m, runs[5].CostUsd);
+            Assert.Equal(TokenUsage.Zero, runs[6].Usage);
+            Assert.Equal(new TokenUsage(500, 250, 50, 25), Autopilot.Core.Runs.AgentRunStore.Total(runs).Usage);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(workspaceFolder, recursive: true); } catch (IOException) { }
+        }
     }
 
     [Fact]

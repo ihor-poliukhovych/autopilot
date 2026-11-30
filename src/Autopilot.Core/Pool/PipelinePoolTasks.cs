@@ -10,8 +10,8 @@ namespace Autopilot.Core.Pool;
 /// <summary>
 /// The real <see cref="IPoolTasks"/>: reads tasks from the project's work item source, triages through the
 /// pipeline, writes answers and bug tasks into the workspace tasks, and merges into the integration branch.
-/// Answers and bug tasks need workspace tasks; for a project whose tasks live in a tracker the pool master
-/// cannot write them, so such tasks are parked instead.
+/// Answers go into the text of a workspace task; for a task that lives in a tracker (the pool cannot edit it)
+/// they are kept as notes in the workspace and added to the task text when the pipeline reads it. Bug tasks need workspace tasks.
 /// </summary>
 public sealed class PipelinePoolTasks(
     AutopilotPipeline pipeline,
@@ -20,9 +20,11 @@ public sealed class PipelinePoolTasks(
     LocalTaskService? tasks,
     GitClient git,
     AutopilotConfig config,
-    IntegrationService? integration) : IPoolTasks
+    IntegrationService? integration,
+    PoolStateStore? state = null,
+    TimeProvider? clock = null) : IPoolTasks
 {
-    private readonly SemaphoreSlim _triageGate = new(1, 1);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _triageGates = new(StringComparer.Ordinal);
 
     public async Task<PoolTaskInfo?> DescribeAsync(string workItemId, CancellationToken ct)
     {
@@ -76,11 +78,28 @@ public sealed class PipelinePoolTasks(
             return new PoolTriage(PoolTriageState.Missing, "The text of the task changed since it was triaged.");
         }
 
+        // A needs-human answer often says "this code does not exist yet". When the integration branch has moved
+        // since that triage, the code may be there now, so the answer is not current: triage again.
+        if (record.Result.Label == TriageLabel.NeedsHuman && git is not null
+            && await triage.LoadBaseCommitAsync(workItemId, ct).ConfigureAwait(false) is { Length: > 0 } triagedAt
+            && await git.ResolveBranchAsync(integration?.CurrentBranch() ?? config.BaseBranch, ct).ConfigureAwait(false) is { } head
+            && !string.Equals(head.Commit, triagedAt, StringComparison.OrdinalIgnoreCase))
+        {
+            return new PoolTriage(PoolTriageState.Missing, "The integration branch moved since the task was triaged.");
+        }
+
         return new PoolTriage(record.Result.Label == TriageLabel.AgentReady ? PoolTriageState.AgentReady : PoolTriageState.NeedsHuman, record.Result.Reason);
     }
 
     public Task AnswerAsync(string workItemId, string text, CancellationToken ct)
     {
+        // A tracker's ids can look like workspace task numbers, so the source decides, not the number.
+        if (state is not null && items is not LocalTaskWorkItemSource)
+        {
+            state.AddNote(workItemId, text, (clock ?? TimeProvider.System).GetUtcNow());
+            return Task.CompletedTask;
+        }
+
         if (tasks is null || !LocalTaskService.TryParseNumber(workItemId, out var number) || tasks.Get(number) is not { } task)
         {
             throw new InvalidOperationException($"Task {workItemId} is not a workspace task, so the pool cannot write into it.");
@@ -93,10 +112,22 @@ public sealed class PipelinePoolTasks(
 
     public async Task<PoolTriage> RetriageAsync(string workItemId, CancellationToken ct)
     {
-        // The pipeline triages in one shared worktree; two triages at once would remove each other's.
-        await _triageGate.WaitAsync(ct).ConfigureAwait(false);
+        // Triages of different tasks may run at the same time; two triages of one task never do (a per-task gate).
+        var gate = _triageGates.GetOrAdd(workItemId, _ => new SemaphoreSlim(1, 1));
+        var waited = !gate.Wait(0);
+        if (waited)
+        {
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+        }
+
         try
         {
+            // Another triage of this task finished while we waited: use its stored result instead of triaging again.
+            if (waited && await TriageStateAsync(workItemId, ct).ConfigureAwait(false) is { State: not PoolTriageState.Missing } stored)
+            {
+                return stored;
+            }
+
             var results = await pipeline.TriageAsync(workItemId, ct).ConfigureAwait(false);
             if (results.Count == 0 || results[0].Triage is null)
             {
@@ -105,7 +136,7 @@ public sealed class PipelinePoolTasks(
         }
         finally
         {
-            _triageGate.Release();
+            gate.Release();
         }
 
         // Read the stored result back: that is what implement will see.
@@ -142,13 +173,16 @@ public sealed class PipelinePoolTasks(
         return Task.FromResult("#" + bug.Id);
     }
 
-    public async Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct)
+    public async Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null)
     {
         if (integration is null || !integration.Enabled || result.BranchName is null)
         {
             return null;
         }
 
-        return await integration.MergeAsync(result.WorkItemId, result.BranchName, ct).ConfigureAwait(false);
+        // The pipeline keeps its runs under the same data folder as the triage store: <data>/out/triage.
+        var dataFolder = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(triage.Folder)));
+        return await integration.MergeAsync(result.WorkItemId, result.BranchName, ct,
+            Path.Combine(ProjectPaths.RunFolder(git.RepositoryPath, result.WorkItemId, dataFolder), "post-merge-check.log"), merging).ConfigureAwait(false);
     }
 }

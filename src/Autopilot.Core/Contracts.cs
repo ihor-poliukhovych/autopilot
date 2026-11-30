@@ -6,7 +6,7 @@ namespace Autopilot.Core;
 // ---------- Work items ----------
 
 /// <summary>A task. Url, State and AssignedTo are filled by sources that have them (a tracker), null otherwise.</summary>
-public sealed record WorkItem(string Id, string Title, string Body, IReadOnlyList<string> Labels, string? Url = null, string? State = null, string? AssignedTo = null);
+public sealed record WorkItem(string Id, string Title, string Body, IReadOnlyList<string> Labels, string? Url = null, string? State = null, string? AssignedTo = null, string? Iteration = null);
 
 public enum TriageLabel
 {
@@ -28,6 +28,9 @@ public enum RiskLevel
 /// <paramref name="Topic"/> is what a needs-human question is about, one of <c>PoolCategories</c> (or "other");
 /// the pool master's always-ask check uses it. <paramref name="WritePaths"/> are the globs the change is expected
 /// to write; the pool uses them to run tasks with disjoint paths together. Both are null in older results.
+/// <paramref name="Slices"/> is the ordered slice plan of a big agent-ready task (2 to 6 vertical slices, run one
+/// after another on one branch), null when the task runs as one piece. <paramref name="ReviewEachSlice"/> asks
+/// for a review after every slice instead of once after the last.
 /// </summary>
 public sealed record TriageResult(
     TriageLabel Label,
@@ -37,7 +40,16 @@ public sealed record TriageResult(
     IReadOnlyList<string>? Options = null,
     int? Recommended = null,
     string? Topic = null,
-    IReadOnlyList<string>? WritePaths = null);
+    IReadOnlyList<string>? WritePaths = null,
+    IReadOnlyList<TriageSlice>? Slices = null,
+    bool ReviewEachSlice = false)
+{
+    /// <summary>How many slices the plan has; 1 for a task without a plan.</summary>
+    public int SliceCount => Slices is { Count: > 1 } s ? s.Count : 1;
+}
+
+/// <summary>One vertical slice of a slice plan: a thin end-to-end change that builds, passes its tests and adds behaviour a test proves.</summary>
+public sealed record TriageSlice(string Title, string Description);
 
 public interface IWorkItemSource
 {
@@ -99,7 +111,8 @@ public sealed record AgentRunResult(
     TokenUsage Usage,
     TimeSpan Duration,
     string? Model,
-    string? Error);
+    string? Error,
+    decimal? CostUsd = null);
 
 public interface IAgentRunner
 {
@@ -119,7 +132,8 @@ public sealed record PublishRequest(
     /// <summary>The pull request title (the commit subject). Null keeps the publisher's own wording.</summary>
     string? Title = null);
 
-public sealed record PublishResult(bool Succeeded, string Location, string? Error);
+/// <summary>The result of publishing. <paramref name="BranchName"/> is the branch published, when the publisher had to use another name than the request (null: the requested one).</summary>
+public sealed record PublishResult(bool Succeeded, string Location, string? Error, string? BranchName = null);
 
 public interface IPublisher
 {

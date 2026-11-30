@@ -42,6 +42,51 @@ public sealed class PoolUnattendedWebTests
     }
 
     [Fact]
+    public async Task A_project_without_an_override_row_gets_its_autopilot_json_defaults_with_source_project()
+    {
+        await using var ui = await WithProjectAsync();
+
+        var (_, body) = await ui.GetAsync(Pool("/status"));
+        var settings = body.GetProperty("settings");
+        var effective = settings.GetProperty("effective");
+        foreach (var name in new[] { "unattended", "concurrency", "masterEnabled", "budgetStopPercent", "integrationEnabled" })
+        {
+            Assert.Equal("project", effective.GetProperty(name).GetProperty("source").GetString());
+        }
+
+        Assert.False(effective.GetProperty("unattended").GetProperty("value").GetBoolean());
+        Assert.Equal(1, effective.GetProperty("concurrency").GetProperty("value").GetInt32());
+        Assert.Equal(80, effective.GetProperty("budgetStopPercent").GetProperty("value").GetInt32());
+        Assert.True(effective.GetProperty("integrationEnabled").GetProperty("value").GetBoolean());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, settings.GetProperty("override").ValueKind);
+    }
+
+    [Fact]
+    public async Task The_pool_override_is_saved_shown_with_its_source_and_cleared()
+    {
+        await using var ui = await WithProjectAsync();
+
+        var (saved, view) = await ui.SendAsync(HttpMethod.Put, Pool("/settings/override"), new { concurrency = 3, budgetStopPercent = 55 });
+        Assert.Equal(HttpStatusCode.OK, saved);
+        Assert.Equal(3, view.GetProperty("concurrency").GetInt32());
+        var effective = view.GetProperty("effective");
+        Assert.Equal("pool", effective.GetProperty("concurrency").GetProperty("source").GetString());
+        Assert.Equal(55, effective.GetProperty("budgetStopPercent").GetProperty("value").GetInt32());
+        Assert.Equal("project", effective.GetProperty("unattended").GetProperty("source").GetString());
+
+        var (_, status) = await ui.GetAsync(Pool("/status"));
+        Assert.Equal("pool", status.GetProperty("settings").GetProperty("effective").GetProperty("concurrency").GetProperty("source").GetString());
+
+        var (refused, _) = await ui.SendAsync(HttpMethod.Put, Pool("/settings/override"), new { concurrency = 9 });
+        Assert.Equal(HttpStatusCode.BadRequest, refused);
+
+        var (cleared, back) = await ui.SendAsync(HttpMethod.Delete, Pool("/settings/override"), null);
+        Assert.Equal(HttpStatusCode.OK, cleared);
+        Assert.Equal(1, back.GetProperty("concurrency").GetInt32());
+        Assert.Equal("project", back.GetProperty("effective").GetProperty("concurrency").GetProperty("source").GetString());
+    }
+
+    [Fact]
     public async Task Decisions_and_parked_tasks_are_listed_and_a_decision_can_be_undone()
     {
         await using var ui = await WithProjectAsync();
@@ -66,6 +111,28 @@ public sealed class PoolUnattendedWebTests
         Assert.Equal(["1", "2"], new PoolService(ui.Workspace, "demo").List().Select(e => e.WorkItemId));
         var (_, resumed) = await ui.PostAsync(Pool("/resume"));
         Assert.True(resumed.GetProperty("resumed").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Put_back_removes_the_interrupted_slot_and_queues_the_task_and_refuses_other_slots()
+    {
+        await using var ui = await WithProjectAsync();
+        var state = new PoolStateStore(ui.Workspace, "demo");
+        var now = DateTimeOffset.UtcNow;
+        state.SetSlot("5", "interrupted", "The run was interrupted.", now);
+        state.SetSlot("6", "running", null, now);
+
+        var (_, other) = await ui.PostAsync(Pool("/interrupted/6/put-back"));
+        Assert.False(other.GetProperty("putBack").GetBoolean());
+        var (_, missing) = await ui.PostAsync(Pool("/interrupted/9/put-back"));
+        Assert.False(missing.GetProperty("putBack").GetBoolean());
+        Assert.Contains(state.Slots(), s => s.WorkItemId == "6");
+        Assert.Empty(new PoolService(ui.Workspace, "demo").List());
+
+        var (_, done) = await ui.PostAsync(Pool("/interrupted/5/put-back"));
+        Assert.True(done.GetProperty("putBack").GetBoolean());
+        Assert.DoesNotContain(state.Slots(), s => s.WorkItemId == "5");
+        Assert.Equal(["5"], new PoolService(ui.Workspace, "demo").List().Select(e => e.WorkItemId));
     }
 
     [Fact]

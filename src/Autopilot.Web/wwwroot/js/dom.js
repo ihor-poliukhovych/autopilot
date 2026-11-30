@@ -45,8 +45,20 @@ export function ask({ title, body, confirm = 'Confirm', danger = false, cancel =
         h('button', { type: 'button', onclick: () => done(false) }, cancel),
         h('button', { type: 'button', class: danger ? 'danger' : 'primary', onclick: () => done(true) }, confirm)));
     dialog.addEventListener('cancel', () => resolve(false), { once: true });
+    dialog.onkeydown = ev => trapTab(dialog, ev);
     dialog.showModal();
   });
+}
+
+/** Keeps Tab and Shift+Tab inside the dialog: from the last control back to the first, and the other way round. */
+function trapTab(dialog, ev) {
+  if (ev.key !== 'Tab') return;
+  const items = [...dialog.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(el => !el.disabled && !el.hidden);
+  if (!items.length) return;
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (ev.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) { ev.preventDefault(); last.focus(); }
+  else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
 }
 
 export function ago(iso) {
@@ -73,6 +85,88 @@ export function emptyState(text, action, title) {
   return h('div', { class: 'empty' }, h('div', { class: 'icon', 'aria-hidden': 'true' }, '+'), title ? h('h2', {}, title) : null, h('p', {}, text), button);
 }
 
+/** A small stroke icon (one SVG path, currentColor), hidden from screen readers. Without SVG support (tests): a plain span. */
+export function svgIcon(d, size = 16, box = 12) {
+  if (typeof document.createElementNS !== 'function') return h('span', { class: 'icon', 'aria-hidden': 'true' });
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  for (const [k, v] of Object.entries({ width: size, height: size, viewBox: `0 0 ${box} ${box}`, 'aria-hidden': 'true' })) svg.setAttribute(k, String(v));
+  const path = document.createElementNS(ns, 'path');
+  for (const [k, v] of Object.entries({ d, fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5' })) path.setAttribute(k, v);
+  svg.append(path);
+  return svg;
+}
+
+const pad2 = n => String(n).padStart(2, '0');
+export function clock(date = new Date()) { return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`; }
+
+/**
+ * The reusable stats strip: counts on the left, "updated HH:MM:SS every 10 s" and a Refresh button on the right.
+ * `counts` is a list of [label, value]; `onRefresh` may return new counts. Returns the element with
+ * `update(counts)` to redraw the counts and `stop()` to end the 10 s timer.
+ */
+/**
+ * The live indicator (D-047), one component for every page that reads its data again by itself: "Updated hh:mm:ss ·
+ * every N s", a dot that beats on each read (red when it failed), a bar that fills toward the next read and a refresh
+ * icon that spins while it loads. start() reads every N s while the tab is visible; stop() ends that. beat(ok) marks a
+ * read; a failed read says "Not updated since hh:mm:ss". Styled by the shared base (D-050); pages only use these calls.
+ */
+export function liveIndicator({ every = 10, onRefresh } = {}) {
+  const stamp = h('b', { class: 'live-time' }, 'never');
+  const button = h('button', { type: 'button', class: 'refresh', title: 'Read again now' },
+    svgIcon('M10 6a4 4 0 1 1-1.2-2.8M10 1.5V4H7.5', 12), h('span', { class: 'sr-only' }, 'Refresh'));
+  const label = h('span', { class: 'live-label' }, 'Updated ');
+  const everyText = h('span', { class: 'every' }, ` · every ${every} s `);
+  const el = h('span', { class: 'live', 'data-part': 'live', 'data-state': 'wait', role: 'status' },
+    h('span', { class: 'live-dot', 'aria-hidden': 'true' }), h('span', {}, label, stamp), everyText,
+    button, h('span', { class: 'tick', 'aria-hidden': 'true' }));
+  let busy = null;
+  let timer = null;
+  const run = () => {
+    if (busy) return busy;
+    button.disabled = true;
+    button.classList.toggle('loading', true);
+    busy = (async () => {
+      try { await (onRefresh ? onRefresh() : null); } finally { button.disabled = false; button.classList.toggle('loading', false); busy = null; }
+    })();
+    return busy;
+  };
+  button.addEventListener('click', () => run().catch(e => toast(e.message, true)));
+  el.beat = (ok, at = new Date()) => {
+    el.setAttribute('data-state', ok ? 'ok' : 'error');
+    if (ok) stamp.textContent = clock(at);
+    label.textContent = ok ? 'Updated ' : 'Not updated since ';
+    everyText.hidden = !ok;
+    el.classList.toggle('beat', false);
+    void el.offsetWidth; // restart the beat and the tick bar
+    el.classList.toggle('beat', true);
+  };
+  el.refresh = run;
+  el.start = () => {
+    if (timer) return;
+    timer = setInterval(() => (globalThis.document && document.hidden ? undefined : run().catch(() => {})), every * 1000);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+  };
+  el.stop = () => { if (timer) clearInterval(timer); timer = null; };
+  return el;
+}
+
+export function statsStrip({ counts = [], onRefresh, every = 10000 } = {}) {
+  const left = h('div', { class: 'stats-counts' });
+  const el = h('div', { class: 'stats-strip', role: 'group', 'aria-label': 'Counts' });
+  const draw = list => { left.replaceChildren(); for (const [label, value] of list) left.append(h('span', { class: 'stat' }, h('b', {}, String(value)), ' ' + label)); };
+  const live = liveIndicator({ every: Math.round(every / 1000), onRefresh: async () => {
+    try { const next = onRefresh ? await onRefresh() : null; if (Array.isArray(next)) draw(next); live.beat(true); }
+    catch (e) { live.beat(false); throw e; }
+  } });
+  draw(counts); live.beat(true);
+  el.append(left, h('div', { class: 'stats-right' }, live));
+  if (every > 0) live.start();
+  el.update = draw;
+  el.stop = () => live.stop();
+  return el;
+}
+
 export function loading(text = 'Loading…') {
   return h('div', { class: 'loading', role: 'status' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), text);
 }
@@ -80,4 +174,12 @@ export function loading(text = 'Loading…') {
 export async function busy(button, work) {
   button.disabled = true;
   try { return await work(); } finally { button.disabled = false; }
+}
+
+// The detail panel sticks while a long list scrolls, but only when it fits the viewport; otherwise it scrolls with the page.
+export function keepStickyFit(el) {
+  const fit = () => el.classList.toggle('is-sticky', el.offsetHeight + 32 <= window.innerHeight);
+  if (!el.isConnected) return;
+  if (!el._stickyWatch && typeof ResizeObserver === 'function') { el._stickyWatch = new ResizeObserver(fit); el._stickyWatch.observe(el); }
+  fit();
 }

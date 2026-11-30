@@ -53,6 +53,9 @@ public static class CliApp
         root.Subcommands.Add(AzureDevOpsCommand.Create(projectOption, context));
         root.Subcommands.Add(TaskCommand.Create(projectOption, context));
         root.Subcommands.Add(UiCommand.Create(projectOption, context));
+        root.Subcommands.Add(KbCommand.Create(projectOption, context));
+        root.Subcommands.Add(ModelsCommand.Create(projectOption, context));
+        root.Subcommands.Add(PipelinesCommand.Create(context));
         foreach (var backend in BackendCommands.Create(projectOption, context))
         {
             root.Subcommands.Add(backend);

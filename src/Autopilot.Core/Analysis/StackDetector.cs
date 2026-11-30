@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 namespace Autopilot.Core.Analysis;
 
 /// <summary>Finds the stacks in a folder and the build and test commands, and writable paths that fit them.</summary>
@@ -7,12 +5,12 @@ internal static class StackDetector
 {
     private static readonly string[] KindOrder = ["dotnet", "node", "python", "go", "rust", "maven", "gradle"];
 
-    private static readonly string[] SourceFolders = ["src", "lib", "app", "apps", "packages", "components", "pages", "cmd", "internal", "pkg"];
+    private static readonly string[] SourceFolders = ["src", "lib", "libs", "app", "apps", "packages", "projects", "components", "pages", "cmd", "internal", "pkg"];
 
     private static readonly string[] TestFolders = ["tests", "test", "__tests__", "spec", "e2e"];
 
     /// <summary>The commands of one stack. Null means that stack has no such command.</summary>
-    private sealed record StackCommands(Detected? Build, Detected? Test);
+    private sealed record StackCommands(Detected? Build, Detected? Test, IReadOnlyList<Detected>? Checks = null);
 
     public static IReadOnlyList<DetectedStack> Detect(FolderIndex index)
     {
@@ -43,11 +41,11 @@ internal static class StackDetector
     }
 
     /// <summary>Build and test commands: those of the primary stack, with the other stacks' commands as alternatives.</summary>
-    public static (Detected? Build, Detected? Test) Commands(FolderIndex index, IReadOnlyList<DetectedStack> stacks, List<string> warnings)
+    public static (Detected? Build, Detected? Test, IReadOnlyList<Detected> Checks) Commands(FolderIndex index, IReadOnlyList<DetectedStack> stacks, List<string> warnings)
     {
         if (stacks.Count == 0)
         {
-            return (null, null);
+            return (null, null, []);
         }
 
         var all = stacks.Select(s => (Stack: s, Commands: For(index, s, warnings))).ToList();
@@ -63,14 +61,36 @@ internal static class StackDetector
             var others = all.Skip(1).Select(a => pick(a.Commands)).Where(d => d is not null).Select(d => d!.Value).Distinct().ToList();
             var confidence = mixed && chosen.Confidence == Confidence.High ? Confidence.Medium : chosen.Confidence;
             var evidence = mixed ? $"{chosen.Evidence}. This folder has more than one stack, so this is the {primary.Stack.Kind} one in {Display(primary.Stack.Path)}" : chosen.Evidence;
-            return chosen with { Evidence = evidence, Confidence = confidence, Alternatives = others };
+            return chosen with { Evidence = evidence, Confidence = confidence, Alternatives = [.. (chosen.Alternatives ?? []).Concat(others).Distinct()] };
         }
 
-        return (Finish(primary.Commands.Build, c => c.Build), Finish(primary.Commands.Test, c => c.Test));
+        return (Finish(primary.Commands.Build, c => c.Build), Finish(primary.Commands.Test, c => c.Test), primary.Commands.Checks ?? []);
     }
 
-    /// <summary>Source and test folders for every stack.</summary>
-    public static IReadOnlyList<Detected> WritablePaths(FolderIndex index, IReadOnlyList<DetectedStack> stacks)
+    /// <summary>Top folders of a Node repository that are never code the agent writes.</summary>
+    private static readonly string[] NotCodeFolders = ["node_modules", "dist", "build", "coverage", "out", "tmp"];
+
+    /// <summary>Source and test folders for every stack. For a Node repository the top folders left out are named in a warning.</summary>
+    public static IReadOnlyList<Detected> WritablePaths(FolderIndex index, IReadOnlyList<DetectedStack> stacks, List<string>? warnings = null)
+    {
+        var result = WritablePathsCore(index, stacks);
+        if (warnings is not null && stacks.Any(s => s.Kind == "node" && s.Path == "."))
+        {
+            var skipped = index.Directories
+                .Where(e => !e.Path.Contains('/', StringComparison.Ordinal) && !e.Name.StartsWith('.') && !NotCodeFolders.Contains(e.Name, StringComparer.OrdinalIgnoreCase))
+                .Where(e => !result.Any(p => p.Value.StartsWith(e.Path + "/", StringComparison.OrdinalIgnoreCase)))
+                .Select(e => e.Path + "/")
+                .ToList();
+            if (skipped.Count > 0)
+            {
+                warnings.Add($"Top folders not proposed as writable: {string.Join(", ", skipped)}. Add them in the Paths step if the agent should change code there.");
+            }
+        }
+
+        return result;
+    }
+
+    private static IReadOnlyList<Detected> WritablePathsCore(FolderIndex index, IReadOnlyList<DetectedStack> stacks)
     {
         var found = new Dictionary<string, Detected>(StringComparer.OrdinalIgnoreCase);
         void Add(string pattern, string evidence, Confidence confidence) => found.TryAdd(pattern, new Detected(pattern, evidence, confidence));
@@ -78,6 +98,18 @@ internal static class StackDetector
         foreach (var stack in stacks)
         {
             var d = stack.Path;
+            if (stack.Kind == "node" && NodeProject.Read(index, d) is { } node)
+            {
+                // Workspace folders (package.json workspaces, pnpm-workspace.yaml, lerna.json): every project lives there.
+                foreach (var (folder, glob, from) in node.WorkspaceFolders())
+                {
+                    if (index.DirectoryExists(folder))
+                    {
+                        Add($"{folder}/**", $"Workspace folder {folder}/ (\"{glob}\" in {from})", Confidence.High);
+                    }
+                }
+            }
+
             foreach (var folder in SourceFolders.Concat(TestFolders))
             {
                 if (index.DirectoryExists(Rel(d, folder)) && AppliesTo(stack.Kind, folder))
@@ -178,39 +210,91 @@ internal static class StackDetector
 
     private static StackCommands Node(FolderIndex index, string d)
     {
-        var manifest = Rel(d, "package.json");
-        string? buildScript = null;
-        string? testScript = null;
-        try
-        {
-            using var doc = JsonDocument.Parse(index.Read(manifest), new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
-            if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("scripts", out var scripts) && scripts.ValueKind == JsonValueKind.Object)
-            {
-                buildScript = scripts.TryGetProperty("build", out var b) && b.ValueKind == JsonValueKind.String ? b.GetString() : null;
-                testScript = scripts.TryGetProperty("test", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
-            }
-        }
-        catch (JsonException)
+        var node = NodeProject.Read(index, d);
+        if (node is null)
         {
             return new StackCommands(null, null);
         }
 
-        var manager = index.FileExists(Rel(d, "pnpm-lock.yaml")) || index.FileExists("pnpm-lock.yaml") ? "pnpm"
-            : index.FileExists(Rel(d, "yarn.lock")) || index.FileExists("yarn.lock") ? "yarn"
-            : "npm";
-        var hasLock = manager != "npm" || index.FileExists(Rel(d, "package-lock.json")) || index.FileExists("package-lock.json");
-        var (install, run) = manager switch
-        {
-            "pnpm" => (d == "." ? "pnpm install --frozen-lockfile" : $"pnpm --dir {d} install --frozen-lockfile", (Func<string, string>)(s => d == "." ? $"pnpm run {s}" : $"pnpm --dir {d} run {s}")),
-            "yarn" => (d == "." ? "yarn install --frozen-lockfile" : $"yarn --cwd {d} install --frozen-lockfile", s => d == "." ? $"yarn {s}" : $"yarn --cwd {d} {s}"),
-            _ => (d == "." ? (hasLock ? "npm ci" : "npm install") : $"npm {(hasLock ? "ci" : "install")} --prefix {d}", s => d == "." ? $"npm run {s}" : $"npm run {s} --prefix {d}"),
-        };
+        var manifest = Rel(d, "package.json");
+        var install = node.Install(index);
+        var installWhy = $"{node.Manager} ({node.ManagerEvidence}) installs the dependencies first because a clean checkout has none";
 
-        var why = $"{manifest} defines the \"{{0}}\" script; {manager} installs dependencies first because a clean checkout has none";
-        Detected? build = string.IsNullOrWhiteSpace(buildScript) ? null : new Detected($"{install} && {run("build")}", string.Format(System.Globalization.CultureInfo.InvariantCulture, why, "build"), Confidence.High);
-        var hasTest = !string.IsNullOrWhiteSpace(testScript) && !testScript.Contains("no test specified", StringComparison.OrdinalIgnoreCase);
-        Detected? test = hasTest ? new Detected($"{install} && {(d == "." ? manager + " test" : manager == "npm" ? $"npm test --prefix {d}" : run("test"))}", string.Format(System.Globalization.CultureInfo.InvariantCulture, why, "test"), Confidence.High) : null;
-        return new StackCommands(build, test);
+        // One target: the root script, or the workspace tool's run over every project when the script only forwards
+        // one target to the tool without a project name (it would build the default project only).
+        Detected? Target(string target, Func<string, string> runScript)
+        {
+            var script = node.Script(target);
+            var forwards = script is not null && node.ForwardsWithoutProject(script, target);
+            var toolRun = node.ToolRun(target);
+            var affected = node.ToolRun(target, affected: true);
+            if (script is not null && !forwards)
+            {
+                var alternatives = toolRun is null ? null : new List<string> { toolRun, affected! };
+                return new Detected(runScript(target), $"{manifest} defines the \"{target}\" script" + (node.Tool is null ? string.Empty : $"; {node.Tool} workspace"), Confidence.High, alternatives);
+            }
+
+            if (toolRun is null)
+            {
+                return null;
+            }
+
+            var pre = node.Script("pre" + target) is not null ? runScript("pre" + target) + " && " : string.Empty;
+            var why = forwards
+                ? $"{manifest} \"{target}\" script (\"{script}\") hands the target to {node.Tool} without a project name, which runs one project only; every project's {target} target runs instead"
+                : $"{node.Tool} workspace ({node.Tool}.json) and no \"{target}\" script in {manifest}; every project's {target} target runs";
+            if (pre.Length > 0)
+            {
+                why += $"; the \"pre{target}\" script runs first because it generates files";
+            }
+
+            var others = new List<string> { pre + affected };
+            if (script is not null)
+            {
+                others.Add(runScript(target));
+            }
+
+            return new Detected(pre + toolRun, why, Confidence.Medium, others);
+        }
+
+        var buildTarget = Target("build", node.Run);
+        var testTarget = node.Script("test") is { } testScript && testScript.Contains("no test specified", StringComparison.OrdinalIgnoreCase) ? null : Target("test", t => t == "test" ? node.RunTest() : node.Run(t));
+
+        // Lint, type check and format check: run after the build, in the same command, as a pull request check does.
+        var checks = new List<Detected>();
+        foreach (var (kind, names) in NodeProject.CheckScripts)
+        {
+            var name = names.FirstOrDefault(n => node.Script(n) is not null);
+            if (name is not null)
+            {
+                var script = node.Script(name)!;
+                var command = node.ForwardsWithoutProject(script, name) && node.ToolRun(name) is { } all ? all : node.Run(name);
+                checks.Add(new Detected(command, $"{kind}: {manifest} defines the \"{name}\" script", Confidence.High));
+            }
+            else if (kind == "lint" && node.Tool == "nx" && index.Files.Any(f => f.Parent == d && (f.Name.StartsWith("eslint.config.", StringComparison.OrdinalIgnoreCase) || f.Name.StartsWith(".eslintrc", StringComparison.OrdinalIgnoreCase))))
+            {
+                checks.Add(new Detected(node.ToolRun("lint")!, $"lint: nx workspace with an ESLint configuration in {Display(d)}", Confidence.Medium));
+            }
+        }
+
+        Detected? build = null;
+        if (buildTarget is not null)
+        {
+            var value = string.Join(" && ", new[] { install, buildTarget.Value }.Concat(checks.Select(c => c.Value)));
+            var evidence = $"{buildTarget.Evidence}; {installWhy}" + (checks.Count == 0 ? string.Empty : $"; then {string.Join(", ", checks.Select(c => c.Evidence))}");
+            build = buildTarget with { Value = value, Evidence = evidence, Alternatives = buildTarget.Alternatives?.Select(a => $"{install} && {a}").ToList() };
+        }
+
+        Detected? test = null;
+        if (testTarget is not null)
+        {
+            // The gate runs the test command right after the build in the same checkout, so the install is done once.
+            test = build is not null
+                ? testTarget with { Evidence = testTarget.Evidence + "; the build command installs the dependencies first, in the same checkout" }
+                : testTarget with { Value = $"{install} && {testTarget.Value}", Evidence = $"{testTarget.Evidence}; {installWhy}" };
+        }
+
+        return new StackCommands(build, test, checks);
     }
 
     private static StackCommands Python(FolderIndex index, string d, List<string> warnings)

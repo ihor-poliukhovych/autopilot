@@ -15,12 +15,15 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 ```json
 "pool": {
   "unattended": false,
-  "master": { "enabled": true, "model": null, "maxDecisionsPerRun": 10 },
+  "master": { "enabled": true, "model": null, "maxDecisionsPerRun": 100 },
   "onFailure": { "retries": 1, "then": "park", "pauseMinutes": 30 },
   "alwaysAsk": ["secrets", "stored-data", "contracts", "paid", "settings", "rules"],
   "budget": { "maxAgentRuns": null, "stopAtUsagePercent": 80 },
+  "retry": { "continue": true },
   "concurrency": 1,
-  "integration": { "enabled": true, "branch": null, "baseBranch": null, "finalPr": "draft" }
+  "overlap": "off",
+  "serialPaths": [],
+  "integration": { "enabled": true, "branch": null, "baseBranch": null, "finalPr": "draft", "verify": "changed" }
 }
 ```
 
@@ -28,12 +31,56 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | --- | --- |
 | `unattended` | The pool never waits for a person. `pool run --unattended` turns it on for one run. |
 | `master` | The pool master: a read-only `claude -p` run that answers needs-human questions and classifies failures. Only used when the pool is unattended. |
-| `master.maxDecisionsPerRun` | After this many answers in one run the master parks the rest. |
+| `master.maxDecisionsPerRun` | After this many answers in one run the master parks the rest (default 100; it was 10, which parked ready tasks in long runs). |
+| `master.answerHumanQuestions` | Old place of Autopilot mode; do not set it. The mode is one switch for the whole workspace, in the site header of the web UI (`pool.autopilotMode` in the workspace database, D-038). This key counts only while that switch was never set, and the pool moves it there and removes it when it starts. |
+| `master.stayHuman` | Categories that always stay with a person in Autopilot mode. Default `["secrets", "paid"]`. |
+| `selfCheckMinutes` | How often the pool checks itself while Autopilot mode is on, in minutes. Default 20, at least 5. Each check writes one `SelfCheck` pool event ("Self-check: ok/warning/problem. ..."); a problem shows as a banner on the Pool page. The check only reads. |
 | `onFailure` | A task that failed for its own reasons is tried again `retries` times with the master's notes, then parked. `pauseMinutes` is how long an infrastructure failure pauses the pool. |
+| `retry.continue` | `true` (default): a retry starts from the previous attempt's kept branch (`<prefix><id>-attempt-N`, the latest), merged with the current base, and its prompt lists the earlier reviewer and gate findings. If the merge conflicts the retry starts clean and the log says so. `false`: every attempt starts clean. |
+| `triage.concurrency` | Default 3, at least 1. While a pool run works, queued tasks without a valid stored triage are triaged in the background, in queue order, this many at a time. Each triage counts against the budget. Two triages of one task never run at once. A task still untriaged keeps the whole-project path and waits as before. |
 | `alwaysAsk` | Topics the master never decides. A question about one of them parks the task. |
 | `budget` | `maxAgentRuns` is the most agent runs (implement attempts and master calls) in a rolling 24 hours. `stopAtUsagePercent` stops the pool when the subscription usage is known and at or above it. |
 | `concurrency` | 1 to 4 agents at once. |
+| `overlap` | When a task waits for a running one because of its `Paths`: `off` (default), `serial-list` or `strict`. See "Several agents at once". |
+| `serialPaths` | The hot files of `serial-list` mode, empty by default. Use it for files that clash without a text conflict, such as numbered migrations. |
 | `integration` | See below. |
+
+## Models per agent role
+
+Each agent role can use its own model. The keys are in `autopilot.json`. You can also set them in the
+Models section of the project Settings page.
+
+| Key | Role |
+| --- | --- |
+| `roles.triage.model` | Triage, which qualifies a task. |
+| `roles.implementer.model` | The implementer, which writes the change. |
+| `roles.reviewer.model` | The reviewer, which checks the change. |
+| `pool.master.model` | The pool master. |
+
+`null` (the default, "Default" in the Settings page) means the default model of the `claude` CLI.
+Another value is either an id from the known model list or another id: at most 100 characters of
+letters, digits, `.`, `-` and `_`, with no spaces. The Settings page rejects any other value and
+names the key in the message. A change applies after pool restart. The task page shows, next to
+each stage, the model the run used (the `model` field of the run's `runs.jsonl`, or "default"
+when that field is missing).
+
+## Pool-level override of the project defaults
+
+Five settings can also be stored per project in the workspace database (table `pool_overrides`,
+migration 013): `unattended`, `concurrency`, `master.enabled`, `budget.stopAtUsagePercent` and
+`integration.enabled`. Each one is optional. A value that is set wins over `autopilot.json` for that
+project's pool only; a value that is not set (or a project with no override at all) uses the
+`autopilot.json` value. Fields resolve one by one, so an override of `concurrency` leaves the other
+four on the project's values. `autopilot.json` itself is never changed by an override.
+
+The web API shows the result. `GET /api/projects/<key>/pool/status` has, under `settings`, the effective
+values (`concurrency`, `unattended`, ...), `effective` (for each of the five: `value` and `source`,
+which is `pool` or `project`) and `override` (the stored values, `null` when there is no row).
+`PUT /api/projects/<key>/pool/settings/override` stores the override (a field left out or `null` is
+cleared) and `DELETE` on the same path removes it. Both return the settings view.
+
+Limit of this version: the web API and the resolver (`PoolSettingsResolver`) exist; the pool runner still
+reads the project's `autopilot.json` values.
 
 ## What the pool master decides
 
@@ -64,11 +111,60 @@ that cannot start). The pool pauses with the reason and a retry time. Other fail
 
 A pause blocks new runs until its retry time or until `autopilot pool resume`.
 
+A person can pause the pool too: `autopilot pool pause` (or `POST /pool/pause`). The run finishes the agent
+steps already started and starts no new task, also when the pause comes while the run is going. The status
+shows Paused with the reason "Paused by a person" and the sub-status "finishing current tasks" while tasks
+still run; once none runs, the sub-status goes away. This pause has no retry time and never expires: only
+`autopilot pool resume` (or the web resume) lifts it. Pausing twice changes nothing, and a budget or
+infrastructure pause keeps its retry time.
+
 A used-up budget is not a failure. When `maxAgentRuns` or the usage limit is reached, the pool stops,
 the task that was about to run stays queued (no failure decision, no retry used, nothing parked), and
 the Pool page shows "Budget used up, resets at ..." (the time the oldest counted run leaves the 24-hour
 window). That message is only informational: the next run checks the budget again, so a raised limit
 applies at once.
+
+## A big task runs as vertical slices (slice plans)
+
+A task that is too big for one implementer round is not split into new items, and size alone is never
+a reason for needs-human. Triage answers `agent-ready` with a slice plan instead: the `slices` field of
+its verdict, an ordered list of 2 to 6 slices, each with a `title` and a `description`, and
+`reviewEachSlice` (default `false`). The plan is stored with the task's triage.
+
+- **A slice is vertical.** It is a thin end-to-end change that builds, passes its tests and adds
+  behaviour a test proves, for example "one endpoint with its UI and test". The first slice is the
+  tracer bullet through every layer the task touches. A plan whose slice only names a layer ("Models",
+  "Add the API layer", "UI", "All tests", "Database migrations") is refused as not vertical, and so is a
+  plan of more than 6 slices. Triage then runs once more with the reason; a second refused plan fails
+  the triage. An empty plan or a single slice means no plan.
+- **One branch, one commit per slice.** The implement stage runs one implementer round per slice, in
+  order, on the task's one branch. After each round it commits the slice and runs the project's build
+  and test commands; the next slice starts only when both pass.
+- **One review, one gate, one merge.** The reviewer reads the whole change after the last slice, or
+  after each slice when `reviewEachSlice` is `true`. Then the task gets exactly one gate and one merge.
+- **A failed slice keeps the earlier ones.** When slice 3 fails (the run, its build or its tests), slices
+  1 and 2 stay committed on the kept branch, and the retry (with `retry.continue`) starts at slice 3.
+- **Shown while it runs.** The run log writes `implementer, slice 2 of 4: <title>` and the Pool page
+  shows the same on the implementer chip of the task ("Implementer 2 (slice 2 of 4: <title>)").
+- **Nothing in the tracker.** No item is created or closed in GitHub, Azure DevOps or any other tracker.
+
+### The size limit with slices
+
+The gate's size limits (`gate.maxFilesChanged`, default 6, and `gate.maxSourceLinesChanged`, default
+150; test files do not count) are for one task without a plan. A task with a plan of N slices may change
+N times as much, so a planned task is not rejected for its size. The multiplier is capped by
+`gate.maxSliceMultiplier`:
+
+```json
+"gate": { "maxFilesChanged": 6, "maxSourceLinesChanged": 150, "maxSliceMultiplier": 4 }
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `gate.maxSliceMultiplier` | The most a slice plan multiplies the two size limits by. Default 4. A task with N slices gets min(N, this) times the limits: with the defaults a 3-slice plan allows 18 files and 450 lines, and a 6-slice plan allows 24 files and 600 lines. A task without a plan keeps the plain limits. `ConfigLoader` refuses a value below 1. Set it to 1 to keep the plain limits for planned tasks too. |
+
+When the gate refuses a planned task for its size, its finding names the slice count, for example
+"(3 slices)".
 
 ## A run that died
 
@@ -100,7 +196,17 @@ are working finish first. Rules:
 
 - each agent has its own worktree and branch, and each task its own lock (a row in the workspace
   database; a lock whose process is gone is taken over);
-- two tasks that may write the same files do not run together. A task's write paths are the globs in
+- `overlap` decides when tasks wait for each other because of their paths. `off` (the default):
+  nothing waits. Before its gate each task merges the current head of the integration branch into its
+  own branch, and when that conflicts one implementer run resolves the conflicts in place, so the gate
+  checks the files that will be merged. `serial-list`: tasks wait only when both name the same hot
+  file of `serialPaths` (a concrete path, or the folder that holds the file at its own depth; a broad
+  glob such as `src/**` and any path under `tests/` never counts), for files that clash without a text
+  conflict, such as numbered migrations. `strict`: the rule in the next item. A conflict that is still
+  there at the merge into the integration branch (the implementer could not resolve it, or the branch
+  moved again) sends the task back to the queue once with the conflicting files named; a second
+  conflict uses one of the `onFailure` retries, and after the last one the task is parked;
+- in `strict` mode, two tasks that may write the same files do not run together. A task's write paths are the globs in
   a `Paths:` line of its text (`Paths: src/Billing/**, tests/Billing.Tests/**`), else the expected
   write paths triage stored for it (`writePaths`, a structured field), else the project's
   `writablePaths`, which overlaps almost everything and so serializes the task. A task that is not
@@ -115,6 +221,8 @@ are working finish first. Rules:
 - the Pool page shows who works on what, and why a task waits ("all 2 slots are busy",
   "shares files with task 4 (both change src/Pool/**)", "waits for task 3 (depends-on)").
 
+Triage treats a declared `depends-on` label as authoritative. Its input lists each declared dependency and whether it is already merged into the base branch. When the only open problem is a dependency that has not merged yet, triage asks no question and does not answer `needs-human`: it judges the task as if the dependency were merged, uses that task's text as the contract, and notes in the reason that the task waits. A dependency that is not declared with a label still becomes a question.
+
 ## The integration branch (on by default)
 
 With `integration.enabled` (the default) the pool does not send each task to the base branch:
@@ -125,7 +233,11 @@ With `integration.enabled` (the default) the pool does not send each task to the
 3. After a task passes the gate and the review, the pool merges it into the integration branch with
    a merge commit in a temporary worktree, then runs the project's build and test commands. If the
    merge conflicts or build or tests fail, the merge is undone, the task is parked and the reason is
-   shown.
+   shown. `integration.verify` sets how often that check runs: `changed` (default) skips it when the
+   merge result is exactly the tree the task's own gate already built and tested in full (the
+   integration branch had not moved since the task started, and `gate.scope` is `full`); `always`
+   checks after every merge. The check runs inside the merge lock, one merge at a time, so skipping it
+   frees the other agents sooner.
 4. When you are ready, `autopilot pool integration pr` (or the button on the Pool page) pushes the
    integration branch and opens one **draft** PR into the base branch with the `gh` program. You
    mark it ready and merge it.
@@ -158,13 +270,37 @@ need more rights for sign-in triggers) you get a note, and you can run `schedule
 The Pool page has the same: date, time, repeat, stop time, limit, a confirmation that describes
 what will happen, the next run, and a button to cancel.
 
+## Running the pool from an app container
+
+On Windows, a process started from a packaged (MSIX) app, such as the Claude desktop app, runs in an
+app container: it sees `%LOCALAPPDATA%` redirected to `...\Packages\<name>\LocalCache\Local`. The pool
+puts its worktrees under `%LOCALAPPDATA%`, but its child processes (build, tests, git) can run outside
+the redirection and look in the real folder. The build then fails with "Could not find a part of the
+path", and the check after a merge into the integration branch undoes the merge.
+
+Autopilot detects this: `%LOCALAPPDATA%` contains both `\Packages\` and `\LocalCache\Local`, or the
+process has a package identity. Then:
+
+- `autopilot doctor` prints a WARN line named `app container` with a fix (a warning does not fail doctor);
+- `autopilot pool run` prints the same warning, and it is the first entry of the run's timeline;
+- the Pool page status shows "started inside an app container: builds may fail".
+
+The fix is to start the pool outside the app:
+
+- from a normal terminal (Windows Terminal, PowerShell or cmd opened from the Start menu):
+  `autopilot pool run`;
+- or as a scheduled task: `autopilot schedule set --at HH:mm --yes` (see "Scheduled runs"), which Task
+  Scheduler starts as the current user, outside any app container.
+
+The worktree root does not change in this version.
+
 ## Command line
 
 ```
 autopilot pool run [--limit N] [--unattended] [--until HH:mm]
 autopilot pool settings [--unattended true|false] [--concurrency N] [--master true|false]
                         [--max-agent-runs N] [--stop-at-usage N] [--integration true|false]
-autopilot pool status | resume | decisions [revert <id>] | parked | unpark <id>
+autopilot pool status | pause | resume | decisions [revert <id>] | parked | unpark <id>
 autopilot pool integration [pr | new]
 autopilot schedule set | show | remove | catch-up
 ```

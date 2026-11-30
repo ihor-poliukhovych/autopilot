@@ -23,6 +23,43 @@ public sealed record AutopilotConfig
     /// </summary>
     public string CommitStyle { get; init; } = CommitStyles.Conventional;
 
+    /// <summary>
+    /// Optional branch name template with {id}, {slug}, {subject}, {type}, {title}; must contain {id}.
+    /// Unset: <see cref="BranchPrefix"/> followed by the id.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? BranchTemplate { get; init; }
+
+    /// <summary>Optional commit message template (same placeholders). Unset: <see cref="CommitStyle"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? CommitTemplate { get; init; }
+
+    /// <summary>Optional pull request title template (same placeholders). Unset: "[autopilot] {title}".</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PrTitleTemplate { get; init; }
+
+    /// <summary>
+    /// Optional template that maps a task's iteration or fix version to a release branch, for example
+    /// <c>release/release-{major}.{minor}.*</c>. Needs a wildcard (*) or a placeholder ({major}, {minor}, {patch}).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? TargetBranchTemplate { get; init; }
+
+    /// <summary>The tracker field the target branch is read from, for example "iteration". Unset: not used.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? TargetBranchField { get; init; }
+
+    /// <summary>Project-wide model for every role (a known model id). Unset: the built-in default of the role.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Model { get; init; }
+
+    /// <summary>Project-wide effort: low, medium or high. Unset: the built-in default of the role.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Effort { get; init; }
+
+    /// <summary>The pipeline strategy this project uses (a built-in id such as "simple" or "full"). Read and reported only; the runner does not use it yet.</summary>
+    public string Pipeline { get; init; } = Autopilot.Core.Pipeline.PipelineRegistry.DefaultId;
+
     public CommandsConfig Commands { get; init; } = new();
 
     /// <summary>Glob patterns (relative to the project root) the implementer may write to.</summary>
@@ -51,6 +88,12 @@ public sealed record AutopilotConfig
     /// added to the triage, implementer and reviewer prompts. The agent can never write these paths.
     /// </summary>
     public IReadOnlyList<string> Context { get; init; } = [];
+
+    /// <summary>
+    /// Which of the repository's own agent assets a run may see: "none" (default), "rules" or "rules+skills".
+    /// MCP config and settings files are never applied, whatever the value. See docs/REPO-ASSETS.md.
+    /// </summary>
+    public string RepoAssets { get; init; } = Config.RepoAssets.None;
 
     /// <summary>Who merges. Only "human" exists: the agent never merges.</summary>
     public MergeConfig Merge { get; init; } = new();
@@ -121,19 +164,64 @@ public sealed record CommandsConfig
 
 public sealed record GateConfig
 {
+    /// <summary>Files changed outside tests; test files do not count.</summary>
     public int MaxFilesChanged { get; init; } = 6;
 
     /// <summary>Added plus removed lines in files that are not tests.</summary>
     public int MaxSourceLinesChanged { get; init; } = 150;
 
-    /// <summary>Added plus removed lines in test files.</summary>
-    public int MaxTestLinesChanged { get; init; } = 300;
+    /// <summary>
+    /// The most a slice plan multiplies the two size limits by: a task with N slices may change N times the
+    /// files and lines of one task, but never more than this many times.
+    /// </summary>
+    public int MaxSliceMultiplier { get; init; } = 4;
 
     /// <summary>Glob patterns that mark a file as a test file.</summary>
     public IReadOnlyList<string> TestPaths { get; init; } = ["tests/**", "**/*Tests/**", "**/*Tests.cs", "**/*Test.cs"];
 
     /// <summary>When non-test code changed, at least one test file must change too.</summary>
     public bool RequireTestChange { get; init; } = true;
+
+    /// <summary>
+    /// "full" runs every test for a task; "affected" builds once and runs only the test projects that
+    /// reference a changed project. The pool's final PR check and the post-merge check are always full.
+    /// </summary>
+    public string Scope { get; init; } = GateScopes.Full;
+
+    /// <summary>Where the gate reads test counts from. Default: detect the format from the files found.</summary>
+    public TestReportConfig TestReport { get; init; } = new();
+}
+
+public sealed record TestReportConfig
+{
+    /// <summary>One of <see cref="TestReportKinds.All"/>.</summary>
+    public string Kind { get; init; } = TestReportKinds.Auto;
+
+    /// <summary>
+    /// Glob pattern, relative to the checkout, of the report files the test command writes
+    /// (for example <c>reports/junit.xml</c>). Empty means the usual locations for the kind.
+    /// </summary>
+    public string Path { get; init; } = string.Empty;
+}
+
+public static class TestReportKinds
+{
+    public const string Auto = "auto";
+    public const string Trx = "trx";
+    public const string Junit = "junit";
+    public const string JestJson = "jest-json";
+
+    public const string VitestJson = "vitest-json";
+
+    public static IReadOnlyList<string> All { get; } = [Auto, Trx, Junit, JestJson, VitestJson];
+}
+
+public static class GateScopes
+{
+    public const string Full = "full";
+    public const string Affected = "affected";
+
+    public static IReadOnlyList<string> All { get; } = [Full, Affected];
 }
 
 public sealed record RolesConfig

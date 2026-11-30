@@ -44,7 +44,10 @@ public sealed class IntegrationService(
     }
 
     /// <summary>The stored branch of this project, or null before the first pool run.</summary>
-    public string? CurrentBranch()
+    public string? CurrentBranch() => StoredBranch(workspace, projectKey);
+
+    /// <summary>The stored integration branch of a project, or null before the first pool run. Needs no git or config.</summary>
+    public static string? StoredBranch(Workspace.Workspace workspace, string projectKey)
     {
         using var connection = workspace.Open();
         return Db.Query(connection, r => r.GetString(0), "SELECT branch FROM pool_integration WHERE project_key = $k", ("$k", projectKey)).FirstOrDefault();
@@ -68,6 +71,7 @@ public sealed class IntegrationService(
             var baseRef = await git.ResolveBranchAsync(BaseBranch, ct).ConfigureAwait(false)
                 ?? throw new GitException($"The base branch \"{BaseBranch}\" does not exist, so the integration branch cannot be created from it.");
             await git.CreateBranchAsync(branch, baseRef.Commit, ct).ConfigureAwait(false);
+            await PushNewBranchAsync(branch, ct).ConfigureAwait(false);
         }
 
         using var connection = workspace.Open();
@@ -77,10 +81,25 @@ public sealed class IntegrationService(
     }
 
     /// <summary>
+    /// Pushes a new integration branch and sets its upstream, so the first task pull request can target it (a tracker
+    /// answers that the target branch does not exist otherwise). Best effort: with no remote, or when the push
+    /// fails, the pool goes on; the final PR step pushes again and reports a failure.
+    /// </summary>
+    private async Task PushNewBranchAsync(string branch, CancellationToken ct)
+    {
+        var remotes = await git.ListRemotesAsync(ct).ConfigureAwait(false);
+        var remote = remotes.Contains("origin", StringComparer.Ordinal) ? "origin" : remotes.FirstOrDefault();
+        if (remote is not null)
+        {
+            await GitClient.RunAsync(git.RepositoryPath, ["push", "--no-verify", "--set-upstream", remote, $"refs/heads/{branch}:refs/heads/{branch}"], ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
     /// Merges a task branch into the integration branch with a merge commit, then builds and tests the result.
     /// When the merge conflicts or the build or tests fail, the integration branch is put back as it was.
     /// </summary>
-    public async Task<IntegrationResult> MergeAsync(string workItemId, string taskBranch, CancellationToken ct)
+    public async Task<IntegrationResult> MergeAsync(string workItemId, string taskBranch, CancellationToken ct, string? checkLogPath = null, Action? merging = null)
     {
         var branch = CurrentBranch() ?? throw new GitException("There is no integration branch yet.");
         Guard(branch);
@@ -93,7 +112,8 @@ public sealed class IntegrationService(
         await _mergeGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return await MergeLockedAsync(workItemId, taskBranch, branch, ct).ConfigureAwait(false);
+            merging?.Invoke();
+            return await MergeLockedAsync(workItemId, taskBranch, branch, checkLogPath, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -101,7 +121,7 @@ public sealed class IntegrationService(
         }
     }
 
-    private async Task<IntegrationResult> MergeLockedAsync(string workItemId, string taskBranch, string branch, CancellationToken ct)
+    private async Task<IntegrationResult> MergeLockedAsync(string workItemId, string taskBranch, string branch, string? checkLogPath, CancellationToken ct)
     {
         var worktree = Path.Combine(worktreeRoot, WorktreeName);
         await RemoveAsync(worktree).ConfigureAwait(false);
@@ -109,17 +129,42 @@ public sealed class IntegrationService(
         try
         {
             var before = (await GitClient.RunAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).StandardOutput.Trim();
-            var head = await git.MergeNoFastForwardAsync(worktree, taskBranch, $"Merge task {workItemId} ({taskBranch})", ct).ConfigureAwait(false);
+            var (head, conflicts) = await git.MergeNoFastForwardWithConflictsAsync(worktree, taskBranch, $"chore: merge task {workItemId}", ct).ConfigureAwait(false);
             if (head is null)
             {
-                return new IntegrationResult(false, $"Task {workItemId} conflicts with what is already in {branch}. A person has to resolve it.");
+                var named = conflicts.Count > 0 ? $" Conflicting files: {string.Join(", ", conflicts)}." : string.Empty;
+                return new IntegrationResult(false, $"Task {workItemId} conflicts with what is already in {branch}.{named} A person has to resolve it.") { ConflictFiles = conflicts };
             }
 
-            var (ok, message) = await _verify(worktree, ct).ConfigureAwait(false);
+            var (ok, message) = await ShouldSkipVerifyAsync(worktree, head, taskBranch, ct).ConfigureAwait(false)
+                ? (true, string.Empty)
+                : await _verify(worktree, ct).ConfigureAwait(false);
             if (!ok)
             {
-                await git.ResetHardAsync(worktree, before, ct).ConfigureAwait(false);
-                return new IntegrationResult(false, $"Build or tests failed after merging task {workItemId} into {branch}; the merge was undone. {message}");
+                // A transient environment error must not undo good work: check once more on a fresh checkout of the merged result.
+                (bool Ok, string Message) retry;
+                try
+                {
+                    retry = await VerifyFreshAsync(head, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    await git.ResetHardAsync(worktree, before, CancellationToken.None).ConfigureAwait(false);
+                    throw;
+                }
+                catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
+                {
+                    // The fresh checkout could not be set up: the merge still must not stay in the branch.
+                    retry = (false, $"The retry on a fresh checkout could not run: {ex.Message}");
+                }
+
+                if (!retry.Ok)
+                {
+                    SaveCheckLog(checkLogPath, message, retry.Message);
+                    await git.ResetHardAsync(worktree, before, ct).ConfigureAwait(false);
+                    var errors = FirstErrorLines(message);
+                    return new IntegrationResult(false, $"Build or tests failed after merging task {workItemId} into {branch}; the merge was undone. {(errors.Length > 0 ? errors : message)}");
+                }
             }
 
             using var connection = workspace.Open();
@@ -132,6 +177,73 @@ public sealed class IntegrationService(
             await RemoveAsync(worktree).ConfigureAwait(false);
         }
     }
+
+    /// <summary>
+    /// True when the merge result has exactly the tree of the task branch: the integration branch had not moved since
+    /// the task started, so the task's own gate (a full build and test, see <c>gate.scope</c>) already checked it.
+    /// </summary>
+    private async Task<bool> ShouldSkipVerifyAsync(string worktree, string head, string taskBranch, CancellationToken ct)
+    {
+        if (!string.Equals(config.Pool.Integration.Verify, IntegrationVerifyModes.Changed, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(config.Gate.Scope, GateScopes.Full, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        try
+        {
+            var merged = (await GitClient.RunAsync(worktree, ["rev-parse", $"{head}^{{tree}}"], ct).ConfigureAwait(false)).StandardOutput.Trim();
+            var task = (await GitClient.RunAsync(worktree, ["rev-parse", $"refs/heads/{taskBranch}^{{tree}}"], ct).ConfigureAwait(false)).StandardOutput.Trim();
+            return merged.Length > 0 && merged == task;
+        }
+        catch (GitException)
+        {
+            return false;
+        }
+    }
+
+    private async Task<(bool Ok, string Message)> VerifyFreshAsync(string commit, CancellationToken ct)
+    {
+        var fresh = Path.Combine(worktreeRoot, WorktreeName + "-check");
+        await RemoveAsync(fresh).ConfigureAwait(false);
+        await git.AddDetachedWorktreeAsync(fresh, commit, ct).ConfigureAwait(false);
+        try
+        {
+            return await _verify(fresh, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            await RemoveAsync(fresh).ConfigureAwait(false);
+        }
+    }
+
+    private static void SaveCheckLog(string? path, string first, string retry)
+    {
+        if (path is null)
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+            File.WriteAllText(path, $"=== Check after the merge ===\n{first}\n\n=== Retry on a fresh checkout ===\n{retry}\n");
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    /// <summary>The first lines of the output that mention an error, joined for a short reason.</summary>
+    internal static string FirstErrorLines(string output) =>
+        string.Join(" | ", output.ReplaceLineEndings("\n").Split('\n')
+            .Select(l => l.Trim())
+            .Where(l => l.Contains("error", StringComparison.OrdinalIgnoreCase) && !l.Contains("Error(s)", StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.Ordinal)
+            .Take(5));
 
     public IntegrationInfo Info()
     {
@@ -166,7 +278,9 @@ public sealed class IntegrationService(
     public (string Title, string Body) FinalPrText()
     {
         var info = Info();
-        var title = $"Pool work: {info.Merges.Count} task(s) from {info.Branch}";
+        var title = info.Merges.Count == 1
+            ? $"feat(pool): merge task {info.Merges[0].WorkItemId} from {info.Branch}"
+            : $"feat(pool): merge {info.Merges.Count} tasks from {info.Branch}";
         var body = new StringBuilder()
             .AppendLine("## What and why")
             .AppendLine()
@@ -236,15 +350,18 @@ public sealed class IntegrationService(
         }
     }
 
-    private static async Task<(bool Ok, string Message)> BuildAndTestAsync(AutopilotConfig config, string path, CancellationToken ct)
+    /// <summary>
+    /// The final PR check and the post-merge check: always the configured build and test commands in
+    /// full. <c>gate.scope</c> only applies to the gate of a single task, never here.
+    /// </summary>
+    public static async Task<(bool Ok, string Message)> BuildAndTestAsync(AutopilotConfig config, string path, CancellationToken ct)
     {
         foreach (var (name, command) in new[] { ("build", config.Commands.Build), ("test", config.Commands.Test) })
         {
             var result = await ShellRunner.RunAsync(command, path, TimeSpan.FromMinutes(30), null, ct, config.PassEnvironment).ConfigureAwait(false);
             if (!result.Succeeded)
             {
-                var tail = string.Join(' ', (result.StandardOutput + result.StandardError).ReplaceLineEndings("\n").Split('\n').TakeLast(5)).Trim();
-                return (false, $"The {name} command failed (exit code {result.ExitCode}): {tail}");
+                return (false, $"The {name} command failed (exit code {result.ExitCode}).\n{result.StandardOutput}\n{result.StandardError}".Trim());
             }
         }
 

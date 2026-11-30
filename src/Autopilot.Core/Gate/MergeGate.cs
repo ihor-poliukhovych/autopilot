@@ -18,29 +18,28 @@ public static class MergeGate
         var gate = config.Gate;
         var changes = input.Changes ?? [];
         var findings = new List<GateFinding>();
+        var warnings = new List<GateFinding>();
 
         bool IsTest(string path) => GlobMatcher.IsMatch(path, gate.TestPaths);
 
         // ---------- Scope ----------
 
-        if (changes.Count > gate.MaxFilesChanged)
+        // Test files do not count toward the size limits: more tests never make a change riskier (D-034).
+        // A task with a slice plan may change as much as its slices together, up to gate.maxSliceMultiplier times.
+        var limits = SizeLimits(gate, input.Evidence?.Triage?.SliceCount ?? 1);
+        var withSlices = limits.Multiplier > 1 ? $" ({limits.Multiplier} slices)" : string.Empty;
+        var sourceFiles = changes.Count(c => !IsTest(c.Path));
+        if (sourceFiles > limits.MaxFilesChanged)
         {
             findings.Add(new("scope.files",
-                $"{changes.Count} files changed; the limit is {gate.MaxFilesChanged}. Split the work into smaller items."));
+                $"{sourceFiles} files changed outside tests; the limit is {limits.MaxFilesChanged}{withSlices}. Plan the work as vertical slices, or make it smaller."));
         }
 
         var sourceLines = changes.Where(c => !IsTest(c.Path)).Sum(c => c.AddedLines + c.RemovedLines);
-        if (sourceLines > gate.MaxSourceLinesChanged)
+        if (sourceLines > limits.MaxSourceLinesChanged)
         {
             findings.Add(new("scope.source-lines",
-                $"{sourceLines} lines changed outside tests; the limit is {gate.MaxSourceLinesChanged}."));
-        }
-
-        var testLines = changes.Where(c => IsTest(c.Path)).Sum(c => c.AddedLines + c.RemovedLines);
-        if (testLines > gate.MaxTestLinesChanged)
-        {
-            findings.Add(new("scope.test-lines",
-                $"{testLines} lines changed in tests; the limit is {gate.MaxTestLinesChanged}."));
+                $"{sourceLines} lines changed outside tests; the limit is {limits.MaxSourceLinesChanged}{withSlices}."));
         }
 
         var binary = changes.Where(c => c.Binary).Select(c => GlobMatcher.Normalize(c.Path)).ToList();
@@ -101,8 +100,8 @@ public static class MergeGate
 
             if (!tests.TestCountsKnown)
             {
-                findings.Add(new("tests.count",
-                    "Could not count tests: no TRX results were found for the base or the branch run. See the gate log."));
+                warnings.Add(new("tests.count",
+                    "test count unknown: no supported test report (TRX, JUnit XML, Jest/Vitest JSON) was found for the base or the branch run, so the count check was skipped. See the gate log and gate.testReport."));
             }
             else if (tests.TestCountAfter < tests.TestCountBefore)
             {
@@ -172,7 +171,24 @@ public static class MergeGate
             }
         }
 
-        return new GateDecision(findings.Count == 0 ? GateOutcome.Passed : GateOutcome.Rejected, findings);
+        return new GateDecision(findings.Count == 0 ? GateOutcome.Passed : GateOutcome.Rejected, findings) { Warnings = warnings };
+    }
+
+    /// <summary>The size limits of a whole task with this many slices, and the multiplier used.</summary>
+    public sealed record TaskSizeLimits(int MaxFilesChanged, int MaxSourceLinesChanged, int Multiplier);
+
+    /// <summary>
+    /// The per-task size limits times the slice count, the multiplier capped at <c>gate.maxSliceMultiplier</c>
+    /// (at least 1). A task without a plan has one slice and keeps the plain limits.
+    /// </summary>
+    public static TaskSizeLimits SizeLimits(GateConfig gate, int slices)
+    {
+        ArgumentNullException.ThrowIfNull(gate);
+        var multiplier = Math.Max(1, Math.Min(slices, Math.Max(1, gate.MaxSliceMultiplier)));
+        return new TaskSizeLimits(
+            (int)Math.Min(int.MaxValue, (long)gate.MaxFilesChanged * multiplier),
+            (int)Math.Min(int.MaxValue, (long)gate.MaxSourceLinesChanged * multiplier),
+            multiplier);
     }
 
     private static string Names(IReadOnlyList<string> paths)

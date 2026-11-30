@@ -1,0 +1,43 @@
+namespace Autopilot.Web.Tests;
+
+public sealed class CompactPipelineCssTests
+{
+    private static string Css()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var path = Path.Combine(dir.FullName, "src", "Autopilot.Web", "wwwroot", "app.css");
+            if (File.Exists(path)) return File.ReadAllText(path);
+            dir = dir.Parent;
+        }
+        throw new FileNotFoundException("app.css");
+    }
+
+    // The GoOps look of the Pipeline table and the detail panel (#571, D-055).
+    [Theory]
+    [InlineData(".plist .sort-head, .plist .prow.g { grid-template-columns: minmax(0, 1fr) 120px 236px 72px 80px; }")]
+    [InlineData(".plist .prow.cur, .plist .it.cur { background: var(--sel); box-shadow: inset 4px 0 var(--blue); }")]
+    [InlineData(".ap b { width: 20px; height: 2px;")]
+    [InlineData(".pipeline-page > .app-layout.pipe-wide > .app-right { display: none; }")]
+    [InlineData(".rp-head .train { font-weight: 800; font-size: 30px;")]
+    [InlineData(".rp .ptabs { display: flex;")]
+    [InlineData(".stepper { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));")]
+    [InlineData(".qa li { display: grid; grid-template-columns: 16px minmax(0, 1.1fr) minmax(0, 1fr) 92px;")]
+    [InlineData(".qopen { margin-top: 10px; padding: 14px 16px 16px; border: 1px solid var(--amber);")]
+    [InlineData(".costs td.d { width: 150px; text-align: right;")]
+    [InlineData(".slog .log-line { display: grid; grid-template-columns: 64px 52px 64px 96px minmax(0, 1fr);")]
+    public void Compact_pipeline_rules_are_present(string rule) =>
+        Assert.Contains(Normalize(rule), Normalize(Css()));
+
+    private static string Normalize(string s) => System.Text.RegularExpressions.Regex.Replace(s, @"\s+", " ");
+
+    [Fact]
+    public void Wide_column_is_only_set_on_wide_screens_so_phones_stay_stacked()
+    {
+        var css = Normalize(Css());
+        Assert.Contains("@media (min-width: 761px) { .pipeline-page .app-layout { --left-col: 340px; grid-template-columns: 340px minmax(0, 1fr); } }", css);
+        // No unconditional rule may set the 340px column (it would out-rank the 760px stacking rule).
+        Assert.DoesNotContain("\n.pipeline-page .app-layout", Css());
+    }
+}

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Autopilot.Core.Config;
+using Autopilot.Core.Evals;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
@@ -68,8 +69,17 @@ internal sealed class FakeTasks : IPoolTasks
 
     public List<string> LeftoversAsked { get; } = [];
 
+    /// <summary>An error the source throws when the pool touches this task (a locked worktree, for example).</summary>
+    public Dictionary<string, Exception> Faults { get; } = [];
+
     public Task<string?> ReleaseLeftoversAsync(string id, CancellationToken ct)
     {
+        if (Faults.TryGetValue(id, out var fault))
+        {
+            throw fault;
+        }
+
+
         lock (LeftoversAsked) { LeftoversAsked.Add(id); }
         return Task.FromResult(Leftovers.TryGetValue(id, out var said) ? said : null);
     }
@@ -94,8 +104,16 @@ internal sealed class FakeTasks : IPoolTasks
         return Task.CompletedTask;
     }
 
-    public Task<PoolTriage> RetriageAsync(string id, CancellationToken ct)
+    /// <summary>Runs while a triage is in progress (before its result is stored): a test makes triages slow with it.</summary>
+    public Func<string, Task>? RetriageHook { get; set; }
+
+    public async Task<PoolTriage> RetriageAsync(string id, CancellationToken ct)
     {
+        if (RetriageHook is { } hook)
+        {
+            await hook(id);
+        }
+
         var triage = Retriage(id);
         lock (Triaged)
         {
@@ -115,7 +133,7 @@ internal sealed class FakeTasks : IPoolTasks
             }
         }
 
-        return Task.FromResult(triage);
+        return triage;
     }
 
     public Task PrepareRetryAsync(string id, CancellationToken ct)
@@ -130,7 +148,11 @@ internal sealed class FakeTasks : IPoolTasks
         return Task.FromResult("#bug" + Bugs.Count);
     }
 
-    public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct) => Task.FromResult(Integrate(result));
+    public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null)
+    {
+        merging?.Invoke();
+        return Task.FromResult(Integrate(result));
+    }
 }
 
 public sealed class PoolUnattendedTests : IDisposable
@@ -451,6 +473,78 @@ public sealed class PoolUnattendedTests : IDisposable
         Assert.Null(_state.CurrentPause());
     }
 
+    // The text Claude Code printed on 29 Nov 2026, when the pool swept its queue instead of pausing (task 569).
+    private const string FiveHourLimit = "Claude Code reported an error (success, api_error): You've hit your 5-hour limit · resets 7pm (Europe/Warsaw)";
+
+    /// <summary>7pm in Warsaw on the test day: 18:00 UTC (winter time).</summary>
+    private static readonly DateTimeOffset WarsawSevenPm = new(2026, 11, 28, 18, 0, 0, TimeSpan.Zero);
+
+    private void AssertPausedForTheLimitWithTheQueueKept(params string[] queue)
+    {
+        var pause = _state.CurrentPause();
+        Assert.NotNull(pause);
+        Assert.Equal(UsageLimit.Reason, pause!.Reason);
+        Assert.True(pause.AccountProblem);
+        Assert.Equal(WarsawSevenPm, pause.RetryAt);
+        Assert.Empty(_state.Parked());
+        Assert.Equal(queue, _pool.List().Select(e => e.WorkItemId));
+    }
+
+    [Fact]
+    public async Task A_named_limit_from_the_implementer_pauses_until_its_reset_and_uses_no_retry()
+    {
+        Add("1", "2");
+        var calls = 0;
+
+        var result = await RunAsync(id => { calls++; return Task.FromResult(Result(id, ImplementOutcome.Failed, FiveHourLimit)); });
+
+        Assert.NotNull(result.StoppedBecause);
+        Assert.Equal(1, calls);
+        Assert.Empty(_master.Asked);
+        AssertPausedForTheLimitWithTheQueueKept("1", "2");
+    }
+
+    [Fact]
+    public async Task A_limit_in_triage_pauses_the_pool_instead_of_parking_the_task()
+    {
+        Add("1", "2");
+        _tasks.Untriaged.Add("1");
+        _tasks.Retriage = _ => new PoolTriage(PoolTriageState.Missing, "The triage agent failed: " + FiveHourLimit);
+        var implemented = 0;
+
+        var result = await RunAsync(id => { implemented++; return Task.FromResult(Result(id, ImplementOutcome.Published)); });
+
+        Assert.NotNull(result.StoppedBecause);
+        Assert.Equal(0, implemented);
+        AssertPausedForTheLimitWithTheQueueKept("1", "2");
+    }
+
+    [Fact]
+    public async Task A_limit_in_the_masters_answer_pauses_the_pool_instead_of_parking_the_task()
+    {
+        Add("1", "2");
+        _tasks.Questions["1"] = "Sort by name or by date?";
+        _master.Answer = _ => new MasterAnswer(false, null, string.Empty, "The master run failed or gave no structured answer.", PoolCategories.Other, false, FiveHourLimit);
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.NotNull(result.StoppedBecause);
+        Assert.Empty(_tasks.Answers);
+        AssertPausedForTheLimitWithTheQueueKept("1", "2");
+    }
+
+    [Fact]
+    public async Task A_limit_while_the_master_looks_at_a_failure_pauses_and_blames_no_task()
+    {
+        Add("1", "2");
+        _master.Classify = _ => new FailureVerdict(FailureKind.Infrastructure, string.Empty, FiveHourLimit, null);
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Failed, "The tests failed.")));
+
+        Assert.NotNull(result.StoppedBecause);
+        AssertPausedForTheLimitWithTheQueueKept("1", "2");
+    }
+
     [Fact]
     public async Task A_failed_task_is_tried_once_more_with_the_masters_notes_and_then_parked()
     {
@@ -477,6 +571,39 @@ public sealed class PoolUnattendedTests : IDisposable
         var always = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Rejected, "gate said no")));
         Assert.Empty(always.Done);
         Assert.Equal("3", Assert.Single(_state.Parked()).WorkItemId);
+    }
+
+    [Fact]
+    public async Task A_failure_counted_by_an_earlier_pool_run_uses_up_the_retry_so_a_restart_gives_no_fresh_ones()
+    {
+        Add("1");
+        _master.Classify = _ => new FailureVerdict(FailureKind.Task, "Try again.", "The gate said no.", null);
+        _state.SetFailures("1", 1, _clock.GetUtcNow()); // the pool was restarted after the first failure
+        var calls = 0;
+
+        var result = await RunAsync(id => { calls++; return Task.FromResult(Result(id, ImplementOutcome.Rejected, "gate said no")); });
+
+        Assert.Equal(1, calls);
+        Assert.Empty(result.Done);
+        Assert.Equal("1", Assert.Single(_state.Parked()).WorkItemId);
+        Assert.Empty(_tasks.Retried);
+    }
+
+    [Fact]
+    public async Task A_retry_is_counted_in_the_workspace_and_forgotten_when_the_task_is_merged_or_put_back()
+    {
+        Add("1");
+        _master.Classify = _ => new FailureVerdict(FailureKind.Task, "Try again.", "The tests failed.", null);
+        var calls = 0;
+
+        await RunAsync(id => Task.FromResult(++calls == 1 ? Result(id, ImplementOutcome.Failed, "tests failed") : Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal(2, calls);
+        Assert.Equal(0, _state.Failures("1"));
+        _state.SetFailures("2", 1, _clock.GetUtcNow());
+        _state.Park("2", null, "Gave up.", _clock.GetUtcNow());
+        Assert.True(_state.Unpark("2"));
+        Assert.Equal(0, _state.Failures("2"));
     }
 
     [Fact]
@@ -638,7 +765,7 @@ public sealed class PoolUnattendedTests : IDisposable
     public async Task With_two_agents_tasks_that_share_a_path_or_a_dependency_run_one_after_the_other()
     {
         Add("1", "2", "3");
-        _config = new PoolConfig { Concurrency = 2 };
+        _config = new PoolConfig { Concurrency = 2, Overlap = PoolOverlapModes.Strict };
         _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, ["src/shared/**"], []);
         _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/shared/Part/*.cs"], []);
         _tasks.Infos["3"] = new PoolTaskInfo("Three", string.Empty, ["docs/**"], ["2"]);
@@ -702,7 +829,7 @@ public sealed class PoolUnattendedTests : IDisposable
     public async Task The_status_names_the_task_that_holds_a_waiting_task_back()
     {
         Add("1", "2");
-        _config = new PoolConfig { Concurrency = 2 };
+        _config = new PoolConfig { Concurrency = 2, Overlap = PoolOverlapModes.Strict };
         _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, ["src/x/**"], []);
         _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/x/y.cs"], []);
         var release = new TaskCompletionSource();
@@ -805,6 +932,103 @@ public sealed class PoolUnattendedTests : IDisposable
         Assert.Single(_state.Parked());
         Assert.True(_state.Unpark("1"));
         Assert.True(_state.Resume());
+    }
+
+    [Fact]
+    public void A_person_pause_has_no_retry_time_is_idempotent_and_resume_removes_it()
+    {
+        Assert.True(_state.PauseByPerson(_clock.GetUtcNow()));
+        Assert.False(_state.PauseByPerson(_clock.GetUtcNow().AddHours(1)));
+
+        var pause = _state.CurrentPause()!;
+        Assert.Equal("Paused by a person", pause.Reason);
+        Assert.Null(pause.RetryAt);
+        Assert.Equal(_clock.GetUtcNow(), pause.CreatedAt);
+        Assert.True(PoolStateStore.IsPersonPause(pause));
+
+        _state.Pause("Budget used up. x", _clock.GetUtcNow().AddHours(2), _clock.GetUtcNow()); // does not replace a person pause
+        Assert.Equal("Paused by a person", _state.CurrentPause()!.Reason);
+
+        Assert.True(_state.Resume());
+        Assert.Null(_state.CurrentPause());
+    }
+
+    [Fact]
+    public void A_person_pause_does_not_overwrite_a_budget_pause_and_keeps_its_retry_time()
+    {
+        var retry = _clock.GetUtcNow().AddHours(3);
+        _state.Pause("Budget used up, resets at x.", retry, _clock.GetUtcNow());
+
+        Assert.False(_state.PauseByPerson(_clock.GetUtcNow()));
+
+        var pause = _state.CurrentPause()!;
+        Assert.StartsWith("Budget used up", pause.Reason, StringComparison.Ordinal);
+        Assert.Equal(retry, pause.RetryAt);
+    }
+
+    [Fact]
+    public async Task A_run_with_a_person_pause_starts_no_task_and_keeps_the_pause_and_the_queue()
+    {
+        Add("1", "2");
+        _state.PauseByPerson(_clock.GetUtcNow());
+        _clock.Advance(TimeSpan.FromDays(3)); // no expiry by time
+        var calls = 0;
+
+        var result = await RunAsync(id => { calls++; return Task.FromResult(Result(id, ImplementOutcome.Published)); });
+
+        Assert.Equal(0, calls);
+        Assert.Contains("paused by a person", result.StoppedBecause, StringComparison.Ordinal);
+        Assert.Equal("Paused by a person", _state.CurrentPause()!.Reason);
+        Assert.Equal(2, _pool.List().Count);
+    }
+
+    [Fact]
+    public async Task A_pause_set_while_the_run_goes_lets_the_started_task_finish_and_starts_no_other()
+    {
+        Add("1", "2");
+        var started = new List<string>();
+
+        var result = await RunAsync(id =>
+        {
+            started.Add(id);
+            _state.PauseByPerson(_clock.GetUtcNow()); // a person pauses while task 1 works
+            return Task.FromResult(Result(id, ImplementOutcome.Published));
+        });
+
+        Assert.Equal(["1"], started);
+        Assert.Single(result.Done); // the started task finished normally
+        Assert.Contains("paused by a person", result.StoppedBecause, StringComparison.Ordinal);
+        Assert.Equal(["2"], _pool.List().Select(e => e.WorkItemId));
+        Assert.NotNull(_state.CurrentPause());
+    }
+
+    [Fact]
+    public async Task Resume_lifts_a_person_pause_and_the_next_run_starts_tasks()
+    {
+        Add("1");
+        _state.PauseByPerson(_clock.GetUtcNow());
+        Assert.True(_state.Resume());
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Single(result.Done);
+        Assert.Null(result.StoppedBecause);
+    }
+
+    [Fact]
+    public void Pruning_deletes_parked_entries_of_tasks_that_are_not_open_any_more()
+    {
+        _state.Park("1", "paid", "Closed since.", _clock.GetUtcNow());
+        _state.Park("2", "paid", "Still open.", _clock.GetUtcNow());
+        var other = new PoolStateStore(_workspace, "other");
+        other.Park("1", null, "Other project.", _clock.GetUtcNow());
+
+        var removed = _state.PruneParked(new HashSet<string>(["2"], StringComparer.Ordinal));
+
+        Assert.Equal(["1"], removed);
+        Assert.Equal(["2"], _state.Parked().Select(p => p.WorkItemId));
+        Assert.Single(other.Parked());
+        Assert.Empty(_state.PruneParked(new HashSet<string>(["2"], StringComparer.Ordinal)));
     }
 
     [Fact]

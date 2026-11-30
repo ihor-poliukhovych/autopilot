@@ -8,8 +8,23 @@ using Autopilot.Web;
 namespace Autopilot.Cli.Commands;
 
 /// <summary>Gives the web UI the command line project's code: the doctor checks, project defaults, tracker modules.</summary>
-public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsProbe, IWorkItemSourceFactory
+public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsProbe, IWorkItemSourceFactory, IClaudeAccount
 {
+    /// <summary>The same program name the agent runs start (see <c>ClaudeCodeRunnerOptions</c>).</summary>
+    private const string ClaudeExecutable = "claude";
+
+    public async Task<ClaudeAccountView> StatusAsync(CancellationToken ct)
+    {
+        var status = await Autopilot.ClaudeCode.ClaudeAuth.StatusAsync(ClaudeExecutable, ct).ConfigureAwait(false);
+        return new ClaudeAccountView(status.LoggedIn, status.Email, status.Subscription, status.Plan, status.Problem);
+    }
+
+    public ClaudeLoginStart StartLogin()
+    {
+        var problem = Autopilot.ClaudeCode.ClaudeAuth.StartLogin(ClaudeExecutable);
+        return new ClaudeLoginStart(problem is null, Autopilot.ClaudeCode.ClaudeAuth.LoginCommand, problem);
+    }
+
     public async Task<IReadOnlyList<CheckLine>> RunAsync(SetupCheckRequest request, CancellationToken ct)
     {
         var options = new DoctorOptions
@@ -73,7 +88,8 @@ public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsP
         }
     }
 
-    private const string AdoFix = " To fix it: open the project's Settings, go to the Azure DevOps step and press Check (or run: autopilot ado check).";
+    /// <summary>Added to a preview or import error. It points to the Azure DevOps fields on the page the person is on (the wizard has no project yet).</summary>
+    private const string AdoFix = " To fix it: correct the Azure DevOps values in the task source section on this page and try again (or run: autopilot ado check).";
 
     public IWorkItemSource Create(string repositoryFolder, AutopilotConfig config, string dataFolder, LocalTaskService? tasks)
     {

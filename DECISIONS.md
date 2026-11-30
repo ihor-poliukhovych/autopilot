@@ -280,3 +280,674 @@ A person merges the one final draft PR. Turning this off is an explicit setting.
 
 Schedules take a date, a repeat, a stop time and a task limit, and a missed run is started at the next
 sign-in. Details: [docs/POOL.md](docs/POOL.md).
+
+## D-022 External systems are tools of the agent, built when someone asks (accepted, 2026-11-28)
+
+The agent never learns an external API and never calls one directly: no `az`, `gh`, `curl` or raw REST
+in its prompt or its allowed commands. Every external system (a tracker, a git host, CI, logs) is a
+connector that offers typed tools with a tier (read, write, destructive), per-project enablement, an
+audit record for every write, and one MCP server that hosts them for people, Claude Code sessions and
+agent runs.
+
+A connector is built only when someone needs it. No connector is added on speculation. When a user asks
+for an integration with a new system, it is implemented as tools on this framework, not as a one-off
+script, a direct API call from the agent, or a manual step in the UI.
+
+## D-023 Pool tasks do not wait for each other's files; conflicts are resolved before the gate (accepted, 2026-11-29)
+
+Measured on 29.11: four slots, but on average 1.9 busy. Tasks waited for each other on hot files
+(`app.css` held about 14 tasks behind one), and every task was built and tested three times: the base and
+the branch in the gate, and again after the merge into the integration branch, inside the merge lock that
+all agents share.
+
+Decision: before its gate a task merges the current head of the integration branch into its own branch.
+A conflict is resolved in place by one implementer run; when that fails the merge is undone and the
+conflict shows at the merge into the integration branch, as before. The gate then checks the files that
+will be merged, so the post-merge check is skipped when the merged tree equals the gated tree
+(`pool.integration.verify: changed`). `pool.overlap` is `off` by default and the default hot file list is
+empty; `serial-list` stays for files that clash without a text conflict, such as numbered migrations.
+The gate cache is keyed by tree, not commit, and keeps the branch's result, so the next task's base is
+not built again.
+
+Consequences: one full build per task instead of three in the common case, and the merge lock lasts
+seconds. A conflict costs one implementer run instead of a whole new attempt. An unresolvable conflict
+still parks the task. Alternative rejected: more hot files, which serialized the pool.
+
+## D-024 A task is not triaged while its dependency is still open (accepted, 2026-11-29)
+
+About 50 of 77 Inbox questions on 29.11 asked whether to wait for a dependency that had not merged
+("there is no Pipeline/Full folder"). The pool triaged queued tasks ahead of time, also the ones behind a
+depends-on.
+
+Decision: background triage skips a task while one of its dependencies is in the pool, and the Inbox hides
+the question of a task whose dependency is still open. The task is triaged again when its dependency is
+done (the stored verdict goes stale when the integration branch moves).
+
+Consequences: fewer agent runs and an Inbox with only real questions. A question that is about something
+else than the dependency waits until the dependency is done.
+
+## D-025 A big task runs as vertical slices on one branch, not as new items (accepted, 2026-11-29)
+
+Triage asked to split tasks that were "too big for one agent task", and neither triage nor the pool
+master can create items, so the same question came back after every answer. Splitting into new items is
+also wrong in general: tasks can come from an outside tracker, where the tool must not add items on its
+own, and a chain of small items costs a full triage, review and gate each and runs one after another.
+
+Decision: a big task gets a plan of 2 to 6 vertical slices and runs as one task on one branch. A slice is
+a thin end-to-end change through every layer it needs (a tracer bullet first), with its own tests, that
+builds and passes before the next slice starts. Layers (all models, then all endpoints, then the UI) are
+not slices. One review, one gate and one merge for the whole task; the gate limits take the slice count
+into account. Task 565 builds it.
+
+Consequences: no items are created in a tracker, a person is not asked to split, and each slice is
+checked by the build and tests. Splitting into items stays for work that is really independent and can
+run in parallel slots.
+
+## D-026 Front-end repositories are detected as front-end repositories (accepted, 2026-11-29)
+
+Four parts, one per task (328, 329, 327, 325), so a person adding a front-end monorepo gets settings that fit it.
+
+### Part 1: build commands follow the workspace tool, install once, and include lint and type check
+
+The add-project flow proposed `npm ci && npm run build` and `npm ci && npm test` for a front-end monorepo
+only because the two scripts existed, both with high confidence. In an nx workspace `nx build` without a
+project builds one project only, the install ran twice per check, lint and type check were missing, and a
+test command that ran no test passed like a green one.
+
+Decision: the package manager comes from the manifest's `packageManager` field, else from the lock file
+(pnpm, yarn, bun, npm). With nx, turbo or lerna, a missing root script, or one that hands a target to nx
+without a project name, becomes the tool's run over every project (`nx run-many -t build`, medium
+confidence, the "affected" variant as another choice); a `pre<target>` script still runs first. Lint, type
+check and format check scripts are appended to the build command, so the gate runs them after the build and
+the person can edit or remove them in one field. The install is part of the build command only; the test
+command runs in the same checkout after it. The doctor's test check is a warning when the output does not
+say that any test ran. .NET, Python and the other stacks are unchanged.
+
+Consequences: a lint or type check failure shows as a failed build. A separate gate step per check, with its
+own result, is a later change.
+
+### Part 2: writable and risk paths follow the workspace layout and the stack
+
+For a front-end monorepo the add-project flow proposed only `apps/**` as writable, while most shared code
+was in `libs/`, and did not say which top folders it skipped. Its risk paths had .NET patterns
+(`**/web.config`) and name patterns (`**/*Auth*.*`, `**/*Security*/**`) that also block UI components such
+as `AuthButton.tsx`, and missed the files front-end teams guard.
+
+Decision: every workspace folder (`workspaces` in `package.json`, `pnpm-workspace.yaml`, `lerna.json`)
+and the conventional `libs/` and `projects/` folders are writable; a warning lists the top folders that were
+left out. A repository without a .NET stack gets no .NET-only risk rules and the authentication and
+security convention as folders named exactly `auth` and `security`. Node risk rules cover `.npmrc`, yarn
+and pnpm settings, `nx.json`, `project.json`, `angular.json`, `turbo.json`, `lerna.json`, the root
+`tsconfig` files, ESLint and Prettier settings, lint-staged, `.husky/` and the Node version pins. Each
+proposed risk pattern says how many files it matches now. .NET repositories keep their rules.
+
+Consequences: an auth component outside an `auth` folder is no longer guarded by the convention in a
+front-end repository; the person adds a pattern when the team keeps such code elsewhere.
+
+### Part 3: detection, checks and runs use one base commit, origin when the local base is only behind
+
+The add-project flow detected from the working tree of whatever branch was checked out, while the checks
+ran on a local base branch hundreds of commits behind origin. The lock file and the rules documents were on
+origin only, so the build check failed with an npm usage text and nothing named the stale branch; the fix
+offered was a `git branch -f` command to run by hand. A base that existed only on the remote was used
+without a word, so the two cases behaved differently. Task 185 had chosen to warn and keep the local
+branch, to stay safe offline, for local-only branches and for unpushed local commits.
+
+Decision: the base commit is `origin/<base>` when the local branch is behind it and has no commit of its
+own (its commits are all in origin), else the local branch, else the remote-tracking branch. Nothing is
+fetched and the local branch is never changed. The analyzer lists and reads the files of that commit
+(`git ls-tree`, `git show`), says which ref it read, and reads the working tree only before the first
+commit with files. The doctor and the pipeline use the same commit and say when it came from origin. A
+local branch with its own commits is kept; the doctor then warns, and a failing build or test check names
+the stale base as the likely cause first and suggests pushing or merging. This supersedes the "local branch
+only, with a warning" choice of task 185 for the ancestor case; the other cases keep it.
+
+Consequences: a new commit on origin reaches the runs after a `git fetch` without updating the local
+branch. The pool's integration branch is resolved by its own code and is not affected.
+
+### Part 4: the base branch proposal lists the long-lived branches and follows the rules document
+
+The add-project flow proposed only the remote default branch, with high confidence, for a repository whose
+origin/HEAD is the release branch while the team branches from and opens pull requests into a development
+branch, as its rules document says. Nothing hinted that a second long-lived branch exists, so agent
+branches and drafts would target the wrong branch.
+
+Decision: the candidates are origin/HEAD, the long-lived names (`main`, `master`, `develop`,
+`development`, `dev`, `trunk`), the release branches and the checked-out branch, shown as the other
+choices. A rules document on the default branch (`CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, the pull
+request template, `README.md`) that names an existing branch to branch from or open pull requests into is
+the proposal, cited with high confidence. Otherwise a long-lived branch with at least 3 merges in the last
+90 days and more than twice as many as the default branch is proposed at medium confidence; else
+origin/HEAD. With more than one long-lived branch the confidence is at most medium, the evidence lists
+them with their merge counts, and the wizard asks the person to confirm.
+
+Consequences: a repository with both `main` and a quiet `develop` now asks once which one is the base.
+
+## D-027 Agent commands, test file patterns and tool checks follow the detected stack (accepted, 2026-11-29)
+
+A new project for a front-end repository got the .NET defaults in three places: the implementer could run
+only `dotnet build`, `dotnet test`, `git diff` and `git status`; the gate counted only `tests/**` and
+`*Tests.cs` files as tests, so "a source change must come with a test change" could never be met; and the
+first-run checks looked for `dotnet` but not for Node or the package manager.
+
+Decision: the analysis derives all three from the stack it detects (package.json, the `packageManager`
+field, lock files, tsconfig, tool config files, solution files). A Node project allows the package
+manager's install, run, test and exec commands, `node`, the lint and type check scripts and the tools it
+uses (tsc, eslint, vitest, jest, playwright, nx, turbo, ...), plus the read-only git commands. Its test
+files are the specs next to the code (`**/*.test.*`, `**/*.spec.*`), `__tests__`, snapshot, e2e and test
+folders; only patterns that match an existing file are kept, and when none does the analysis warns. Doctor
+checks the tools the stack needs, and compares node and the package manager with the version range from
+`engines`, `.nvmrc`, `.node-version`, the `packageManager` field or the pipeline files: a mismatch is a
+warning. It also warns when the implementer may run none of the stack's commands, and when no file matches
+the test patterns while a test change is required. The wizard and the settings page show both lists as
+editable fields, with the evidence. A folder with only .NET, or with no recognised stack, gets exactly the
+old defaults.
+
+Consequences: a front-end project can install, test, lint and type check from its first run, and its specs
+count as tests. The configured build and test command lines stay allowed on top of the list, as before.
+An install smoke test and a workspace tool version check are not part of this change.
+
+## D-028 GitHub CI builds every PR but runs the tests only by hand, for a few days (accepted, 2026-11-29)
+
+Context: the full suite takes over ten minutes per run on the GitHub runners, and it fails now and then on
+timing alone, so each PR into main waited a long time. Human asked to pause the tests there.
+
+Decision: the `windows-latest` and `ubuntu-latest` jobs still run on every PR and push to main, and they still
+build, so the required checks of main stay as they are. The test step runs only when the workflow is started
+by hand (Run workflow). Before a PR goes into main, the affected test projects run locally and must be green.
+
+Consequences: a PR into main is checked in about three minutes. A test that fails only on Linux or on a slow
+machine is not caught until someone runs the workflow by hand. Undo this by removing the `if:` on the Test
+step in `.github/workflows/build.yml`.
+
+## D-029 The gate runs failed tests once more, alone, before a failure counts (accepted, 2026-11-29)
+
+Context: with four tasks running, the machine is loaded and tests that depend on timing fail on a clean
+checkout of a good branch. The gate rejected the change, the task was retried from scratch and then parked:
+on 29 Nov tasks 455, 437, 454, 436 and 524 (six attempts) lost about an hour each this way, and the pool
+finished fewer than ten tasks that day.
+
+Decision: when the full test run of a checkout fails and its TRX files name at most 10 failed tests (and
+the summary counts no more failures than that), the gate runs only those tests once more, with a
+`--filter` on their full names. When all of them pass, the run counts as green and the gate log lists them
+as flaky. When any fails again, or a name cannot go into a filter safely, the failure stands. Builds,
+non-dotnet test commands and configured test reports are unchanged.
+
+Consequences: a change that breaks a test only now and then can pass the gate; the flaky names in the gate
+log are the trail. Fixing the flaky tests themselves stays task 524.
+
+## D-030 Steps of a task's run are stored in a table its store creates, not in a numbered migration (accepted, 2026-11-29)
+
+The Pipeline page needs the run log by stage and the cost of each agent run (tasks 451, 366, 452), and nothing
+stored them: `TokenUsage` lived only in memory and the cost the CLI reports (`total_cost_usd`) was not read. The
+owner approved a new table. A numbered migration bumps the version of the shared workspace database, and an
+older binary refuses a newer database, so a UI-only deploy with a migration stops the running pool.
+
+Decision: one row per step of a task's run in `agent_runs`: role (triage, implementer, reviewer, conflicts, gate,
+publish, merge, master), round, attempt, pool run id, start and end time, success, the four token counts, the
+cost in US dollars as the CLI reports it (null when it reports none), model and error. A step is written when it
+starts and finished when it ends, so a running step has no end time. Gate, publish and merge are the harness's
+own steps: zero tokens and cost 0. `AgentRunStore` creates the table with `CREATE TABLE IF NOT EXISTS` and the
+schema version stays as it is. A failing write never stops a run.
+
+Consequences: a UI-only deploy stays safe while an older pool runs, and the older pool simply stores no steps. A
+later numbered migration may take over the same `CREATE TABLE IF NOT EXISTS` once every binary is updated. The
+amounts are API-price equivalents, not a bill.
+
+## D-031 The Pipeline panel loads the log and cost of the selected task only (accepted, 2026-11-29)
+
+The run log by stage and the Cost block (task 366) come from the stored steps (D-030). The task list of the
+Pipeline page has one card per open task (more than a hundred), so building them into every card would read
+the steps of every task on each refresh.
+
+Decision: a separate read `GET /api/projects/{key}/tasks/{id}/steps` returns the log and the cost of one task,
+and the panel loads it for the selected task when it is picked and on each refresh. The log has one collapsible
+block per stage (Qualify, Implement, Review, Gate, Merge); consecutive steps of one stage share a block, so a
+second attempt starts new blocks and the newest stage is last and open. A failed step is marked and opens its
+block. The Cost block shows the total, the token sums and one row per step; a step whose CLI reported no cost
+reads "n/a", and the block says the amounts are API-price equivalents, not a bill. A task with no stored steps
+keeps the short log of its last run.
+
+Consequences: the list stays as fast as before; the panel costs one small read per refresh.
+
+## D-032 Stepper sub-steps come from the stored steps and the pool slot, not from a pipeline definition (accepted, 2026-11-29)
+
+Every sub-step of the Pipeline stepper was a fixed name that never left pending. Task 452 waited for the
+pipeline definitions of task 458 to know which steps exist, so it stayed at the end of the queue.
+
+Decision: the stages stay the task's lifecycle (Start, Qualify, Implement, Merge, Verify dev, Verify prod,
+Done). Their chips are our own pipeline's steps: Qualify has Triage; Implement has Implementer N, Review N,
+Conflicts, Gate and Publish; Merge has Waiting to merge and Merge into pool branch. A stored step (D-030) gives
+a chip its state (done, problem, or current while it runs) and its time; a second attempt adds chips with
+"(attempt N)". When no stored step runs (an older pool stores none), the stage the pool writes on the task's
+slot (`PoolStages`) lights its chip and the steps before it count as done; "waiting to merge" always comes from
+the slot. The chips not reached yet stay pending. For a task the pool ran, Verify dev and Verify prod show
+"Not run by the pool" dimmed. The current chip pulses, and while one is current the panel refreshes every
+4 seconds. Task 458 is not needed: when pipeline definitions exist, they can choose which chips a stage shows.
+
+Consequences: the stepper is live today, also with the running older pool. Chips for steps no executor of
+ours performs (attack, judge, wait for deployment) are gone.
+
+## D-033 A task's open question is answered in the Pipeline panel with the Inbox card (accepted, 2026-11-29)
+
+A person looking at a needs-human task on the Pipeline page had to go to the Inbox to answer it. Task 567.
+
+Decision: when the selected task waits for a person (its triage is needs-human, or its Qualify dot is a
+problem), the detail panel shows the Inbox question card (`needs.js`, `only` the task) above the stepper. It
+behaves as in the Inbox: picking an option only selects it, Save stores the answer (and, with the box ticked,
+triages the task again and puts it in the pool). The card is kept across the panel's refreshes, so a picked
+option and typed text stay. A task whose question is hidden (D-024) or gone shows no card; `needs.js` got a
+`quiet` option for that. `pipeline.js` loads `needs.js` only when a task has a question.
+
+Consequences: one question card, two places; a change to the Inbox card shows on the Pipeline page too.
+
+## D-034 Tests do not count toward the gate's size limits (accepted, 2026-11-29)
+
+Context: the gate limited a change to 6 files and 300 test lines, and the file count included test files. A
+task that added good tests was rejected for its size, or had to cut its tests to pass; more tests never make
+a change riskier.
+
+Decision: `gate.maxFilesChanged` counts only files outside `gate.testPaths`, and `gate.maxSourceLinesChanged`
+counts only lines outside them, as before. The test line limit (`gate.maxTestLinesChanged`, rule
+`scope.test-lines`) is removed from the gate, the config, the settings page and the docs. The gate report still
+shows the test files and lines as facts.
+
+Consequences: a change can carry any number of tests. An old `maxTestLinesChanged` key in a project's
+`autopilot.json` is ignored.
+
+## D-035 Tasks that reach the gate with the same base share one base run (accepted, 2026-11-29)
+
+Context: the gate builds and tests the base and the branch of each task on clean checkouts. The base result
+is cached by tree, but only once a run has finished. With four agents, two or three tasks often reach the
+gate together with the same base, and each ran the full suite on it next to the others: up to six suites at
+once on one machine. That made the gate take about twenty minutes and made timing-dependent tests fail.
+
+Decision: a base run in progress is shared inside the pool process, keyed like the cache (tree, build and
+test commands, tool version). A second task with the same base waits for that run and takes its result,
+with a line in its gate log. When the shared run fails, is stopped or has no test counts, the waiting task
+runs the base itself.
+
+Consequences: tasks with the same base start their branch run later, but the machine runs one base suite
+instead of several. Runs in different processes (two pools, or a CLI gate next to the pool) do not share.
+
+## D-036 One detail panel for the Tasks and the Pipeline page, in the look of the GoOps Autopilot Pipelines panel (accepted, 2026-11-29)
+
+The Tasks page and the Pipeline page are two lists with their own filters, but each drew its own detail on the
+right, so a task looked different depending on where it was opened. Ihor asked for one panel, and for the
+Pipeline part to keep the look of the GoOps Autopilot Pipelines panel, which he likes.
+
+Decision: the detail on the right is one component (`detailPanel` in `pipeline.js`) on both pages. It has the
+task number large, the title and the meta line, then the tabs Task, Pipeline and System diff. Task is the
+Tasks page's own detail (triage, text, comments, history). Pipeline is the stepper with live sub-steps, Result
+and Note, the question card, Cost and Log. It shows only when the task went through the pipeline: a run, a job,
+a triage or pool entry (the card is not "outside autopilot"), or stored steps. System diff shows when a diff
+page exists. Opened from Tasks the panel shows Task first; opened from Pipeline it shows Pipeline first (System
+diff while a draft waits at Merge, Task for a task with no run). Nothing else differs. On the Pipeline page the
+tab is kept in the address (`/task`, `/diff`), and a refresh leaves an open Task tab alone, so its form keeps
+what is typed. The Pipeline tab follows the GoOps panel's layout: stations on one track, green where the task
+has passed, a ring around the current one, small pills for the steps, and labelled sections "Cost ... at API
+prices" and "Log". It uses this app's colour tokens, so light and dark both work.
+
+Consequences: a change to the panel shows on both pages. The Tasks page loads no extra list for the panel: the
+card comes from its list, and the steps from one small read. A task opened by address beyond the loaded page of
+the list reads its own card (`GET /tasks/{id}/card`).
+
+## D-037 Failed attempts are counted in the workspace, and the master reads the gate's findings (accepted, 2026-11-29)
+
+Context: task 524 ran eight attempts although `pool.onFailure.retries` is 1. The pool kept the count in the
+memory of one run, so every restart, and every time the task was picked again, gave it fresh retries. The
+pool master also got only "The merge gate rejected the change (1 finding(s))", so its notes for the next
+attempt were general ("fix the flakiness properly") instead of what the reviewer had asked for.
+
+Decision: the failures that use up a retry are stored per task in the workspace (table `pool_task_failures`,
+created by the pool state store like D-030). A run starts from that count, a second merge conflict counts
+the same way, a merge clears it, and a person who puts a parked task back gives it its retries again. A
+rejection message lists each gate finding with its rule, and, when the reviewer asked for changes, the
+reviewer's findings, so the master and the parked reason name what was wrong.
+
+Consequences: a task that keeps failing is parked after its retries, whatever happens to the pool process.
+Counts made by older binaries were not stored, so tasks start from zero once.
+
+card comes from its list, and the steps from one small read.
+
+## D-038 Autopilot mode is one switch for the whole workspace, in the site header (accepted, 2026-11-29)
+
+Context: Autopilot mode (tasks 359 and 361) was the per-project key `pool.master.answerHumanQuestions`, with a
+pool-level override of the same name, and could be turned on only by editing `autopilot.json`. The owner wants
+one switch for the whole account: turning it on turns it on for every project, and it lives in the site header,
+not in one project's settings.
+
+Decision: the mode is the workspace setting `pool.autopilotMode` (table `workspace_settings`).
+`GET`/`PUT /api/autopilot-mode {enabled}` read and switch it; the response names the source and the
+`stayHuman` categories of the projects. The pool resolves `answerHumanQuestions` from it with source
+"workspace". The workspace switch wins; there is no project or pool-level override of the mode any more, and
+`stayHuman` stays per project (and in the pool override). The old project key counts only while the switch was
+never set, so nothing changes for a pool that still runs an older build. The pool moves the old key to the
+switch and removes it from `autopilot.json` when it starts (`AutopilotModeMigration`); turning the mode off in
+the UI also removes the old key from every project, so an older pool stops answering too. Nothing writes the
+old key any more.
+
+The switch is a pill in the site header, on every page. Turning it on needs `AUTOPILOT` typed exactly or the
+button held for 2 seconds; turning it off ("Back to normal") needs nothing. The Pool page shows the state: the
+"Autopilot mode" badge with Back to normal, or one line saying it is off. After a confirmed switch-on,
+`warp.js` draws light streaks for 2 seconds on a transparent canvas (theme colours, clicks pass through, a key
+or click skips it, a 0.3 s fade under prefers-reduced-motion).
+
+Consequences: one place holds the mode for every project. Until the running pool is restarted with this build
+the old key stays in `dev-autopilot`'s `autopilot.json`; the header shows the mode on (source "project") in the
+meantime. The animation is decoration only: if it fails, the mode is already saved.
+
+## D-039 The self-check of Autopilot mode is read-only and lives in the pool run (accepted, 2026-11-29)
+
+Context: in Autopilot mode nobody watches the pool, and problems (no merges for an hour, tasks failing one after
+another, idle slots) were noticed only when a person asked for a status (task 431). The person split the task:
+first the timer and the read-only checks, then the banner, the automatic actions later.
+
+Decision: `PoolSelfCheck` runs inside the pool run loop, once per `pool.selfCheckMinutes` (default 20, at least
+5, `ConfigLoader` refuses less) and only while Autopilot mode is on (the workspace switch, D-038). It is
+plain code with no model call. It checks: running or paused; idle slots and why (file overlap, dependencies,
+empty queue); time since the last merge (a warning after 1 hour, a problem after 2, only while tasks run or
+wait); tasks parked in a row since the last merge (3 is a problem); tasks parked since the last check; the
+daily agent runs and the usage cap. Each check appends one `SelfCheck` pool event whose detail is
+"Self-check: verdict. facts. Why: reason. Action: action.". The status API reads the newest one back; the Pool
+page shows a compact line in the live block, and a banner with the reason and the suggested action only for a
+problem. With no check for two intervals the line says the pool may not be running. The check changes nothing:
+re-queueing parked tasks and pausing on repeated failures stay a later task, with undo.
+
+Consequences: the running pool picks the check up only after it is restarted with this build. An old binary
+that reads a run holding a `SelfCheck` event would fail to parse it, so the pool and the UI must be updated
+together.
+
+## D-040 The Claude Code sign-in is shown and renewed from Settings, by the person in a console window (accepted, 2026-11-29)
+
+Context: every agent run uses the Claude Code sign-in of the computer (`claude` on PATH, its config folder in
+the user profile). On 29 Nov 2026 that account hit its 5-hour limit while the person had already signed in to
+another account in the desktop app; the pool kept the old one and nothing on the site showed which account it
+used.
+
+Decision: the Settings page has a "Claude Code account" group. `GET /api/claude/account` runs
+`claude auth status` with the same program the agent runs start and returns only `loggedIn`, `email`,
+`subscription`, `plan` and a problem text, never tokens or organisation ids. `POST /api/claude/login` opens
+`claude auth login` in a console window of its own (Windows only; elsewhere it returns the command to run).
+The person signs in there and in the browser; the UI never sees a password or a code. The page then reads
+the account every 3 seconds for up to 5 minutes until it changes. A sign-in form inside the page was rejected:
+it would have to pass the login link and code through the UI.
+
+Consequences: the sign-in is per computer, so the group is the same on every project. The running pool picks
+up a new sign-in on its next agent call, without a restart. Pausing the pool on a usage limit and offering the
+sign-in from that banner is task 569 (after 209).
+
+## D-041 A usage limit or a lost sign-in pauses the pool from any agent, as one Inbox item (accepted, 2026-11-29)
+
+Context: on 29 Nov 2026 the Claude Code account hit its 5-hour limit. The pause on a usage limit (task 209)
+did not start: Claude Code wrote "You've hit your 5-hour limit", and the classifier only knew the exact phrase
+"hit your limit". Triage and the pool master never checked their own errors at all. In six minutes the pool
+parked 95 tasks (failed retries, "could not be triaged", "the master did not decide", and every task that
+depended on them) and the Inbox got an item for each (task 569).
+
+Decision: `UsageLimit` matches "hit your ... limit" with up to two words in between (5-hour, weekly, Opus). The
+same pause is used whichever agent meets the error: the implementer, triage (a missing triage result whose
+error is an infrastructure error), the pool master answering a question (`MasterAnswer.Failure` carries the run
+error) and the pool master looking at a failure. The task stays in its place in the queue, no retry is used,
+and the pool waits until the reset time in the message. While the pool is paused by itself, the Inbox shows one
+"paused" item for the whole pause instead of one per task; a pause a person set is not shown there. When the
+pause is about the account (`PoolPause.AccountProblem`: usage limit or sign-in), the pause block on the Pool page
+and the Inbox item offer "Sign in with another account" (D-040).
+
+Consequences: the running pool keeps the old behaviour until it is restarted with this build. Tasks parked
+before this change stay parked; they are put back with `autopilot pool unpark`.
+
+## D-042 The Tasks page is one table, and the shared panel opens only for an opened task (accepted, 2026-11-29)
+
+Context: the Tasks page kept the task tree in a 420px column and always showed a task on the right, picking the
+first one when none was asked for. The redesign mock-up drawn for task 436 shows the Tasks page as a table across
+the page, capped at 1440px and centred, and the task panel beside a narrow list once a task is opened. The person
+had decided that the stats strip shows the existing counts in one row and replaces the "N open" text.
+
+Decision: the Tasks page is a table with the columns Task, Triage, Autopilot steps, Labels and Last
+(`tasks-table.js`). Groups are rows with a chevron, "group · N tasks" and a progress bar; their tasks sit indented
+under them, and a collapsed group hides them (the same remembered state as before). The steps column shows the
+task's seven dots from its pipeline card and one line with the current step and what waits there ("Merge · Review
+draft"); a closed task, which only the tree knows, shows "Done · closed". The page has no title: the stats strip
+(All, Needs a person, Agent-ready, Not triaged, Stale triage, with counts) is also the triage filter, the actions
+(Refresh, Group, + New task) sit on its right, and the search row is under it. Without a task in the address
+nothing is selected and the table takes the page. A click on a row (or Enter) opens the shared panel (D-036) on the
+Task tab, puts the task in the address and narrows the table to number, title, steps and age; Close goes back. Rows
+keep the checkboxes and the selection bar, and a row dropped on a group row moves there. The whole table asks for
+the list without a page size, so every open task has its triage and steps; a filter still pages the flat list. The
+colours are this app's tokens; the mock-up's own palette is not copied.
+
+Consequences: the Tasks page no longer draws the shared tree component (`tree.js` stays for Knowledge and keeps
+`expandedStore` and `canMoveTo` for the table). A task dropped on the table's header row leaves its group, as the
+tree's root did. Below 900px an open task hides the list, and Close brings it back. At 375px a row is a card with
+44px targets.
+
+## D-043 An open page reloads itself after a deploy (accepted, 2026-11-29)
+
+After a UI deploy, Ihor saw the old Pipeline panel until he reloaded without the cache. The page files already go out
+with `Cache-Control: no-cache` and an ETag, so a normal reload revalidates them. But this is a single-page app: moving
+between pages changes only the address after `#`, so an open tab never loads its modules again.
+
+Decision: `/api/state` names the build of the page files (`build`, a hash of the embedded `wwwroot`). The page
+remembers the build it started with and checks it every minute and when its tab becomes visible again. After a deploy
+it shows a banner with "Reload now" and reloads by itself at the next page change, so nothing typed is lost.
+
+Consequences: a deploy reaches an open page within a minute and one page change; the page files keep `no-cache` and
+the ETag (a test checks both).
+
+## D-044 "Running only" counts the tasks the pool runs (accepted, 2026-11-29)
+
+"Running only" on the Pipeline page showed "Nothing to show" while the pool ran four tasks: it knew only background
+jobs, and the pool runs its tasks in its own process, not as jobs.
+
+Decision: the task list returns `poolRunning`, the pool's running slots with their stage, attempt and stage start.
+The page treats those tasks as running, like a job: they pass "Running only", sort first, and their row shows the
+stage and how long it has run.
+
+Consequences: one more read of the pool slots per list read (a small table).
+
+## D-045 Opening a task never moves the list (accepted, 2026-11-29)
+
+In a long Pipeline or Tasks list, a click on a task opened its panel at the top of the right column, far above the
+row. A panel taller than the screen does not stick, so nothing seemed to happen until the person scrolled up, and the
+Pipeline page rebuilt the whole list on every click.
+
+Decision: a click marks the new row and leaves the other rows alone. The panel opens level with the view (16 px under
+the top of the screen, never above its column), and the page does not scroll. The detail column has
+`overflow-anchor: none`, so the browser does not shift the page when the panel grows or shrinks. A refresh keeps
+the offset and the scroll.
+
+Consequences: after scrolling back up, an open panel stays where it was opened until the next task is picked.
+
+## D-046 The panel lists a task's questions compactly; only the open one is expanded (accepted, 2026-11-29)
+
+The Pipeline panel showed the full answer card even for a question that was already answered and only waited for
+triage, and it showed nothing of the earlier questions of the task.
+
+Decision: the steps read returns the task's questions from its history: each needs-human triage is a question, and
+the first "Answer to the triage question" comment after it is its answer. The panel lists every answered question
+on one line (question, then the answer after an arrow). Only an open question is expanded and highlighted, with the
+Inbox answer card. A question answered but still waiting for triage shows as a line, not as a card (`openOnly` in
+`needs.js`). The Inbox is unchanged.
+
+Consequences: a tracker task has no question history here (its questions live in the tracker).
+
+## D-047 Pages that read themselves show one live indicator; the Pipeline header loses its links (accepted, 2026-11-29)
+
+The Pipeline page header had Inbox and Runs links and a Refresh button that the owner did not want, and it read the
+list again only while a run was active. The Pool page had its own "updated ... every 10 s" text and button.
+
+Decision: one shared component, `liveIndicator` in `dom.js`: "Updated hh:mm:ss · every N s", a dot that beats on
+each read (red when a read failed), a bar that fills toward the next read, and a small refresh icon that spins while
+it loads. It reads every N seconds and skips a read while the tab is hidden. The Pipeline page reads every 10 s with
+it and keeps the selection, the open tab and the scroll across reads. The Pool page's stats strip uses it too. The
+Inbox and the Tasks page do not read themselves on a timer (Tasks only while a run or triage is active), so they
+keep what they have. The coming design restyles the component; pages only call it.
+
+Consequences: the Pipeline list is read every 10 s even when nothing runs.
+
+## D-048 The Tasks page keeps the centred page width (accepted, 2026-11-29)
+
+At about 1885 px, the header and the tab bar sat in the centred 1400 px column, but the Tasks page did not: a rule
+made its main column full width. The list with an open task started at the left edge of the screen, the panel and
+its Close button went to the right edge, and the five count chips wrapped onto two lines in the 380 px list.
+
+Decision: the Tasks page uses the same centred width as the header and every other page. The table fills that width
+and no more. With a task open on a screen 1200 px or wider, the list column is 520 px, so the count chips stay on one
+line; below that it stays 380 px. This replaces the earlier "Tasks uses the full width" rule.
+
+Consequences: on a wide screen the Tasks page has side margins like the other pages.
+
+## D-049 Run pool says what a pause does: Resume and run, or wait until the reset time (accepted, 2026-11-29)
+
+Ihor pressed "Run pool" while the pool had a person pause. The started pool saw the pause and stopped at once, and
+the page said nothing.
+
+Decision: the server does not start a run that would stop at once without saying so. With a person pause, a plain run
+is refused with the reason, and the button reads "Resume and run": it lifts the pause, then starts. With a timed
+pause (a usage limit, or a tool that failed) that has not passed yet, Run is disabled. The page shows "Paused until
+hh:mm: <reason>" next to it, and the server refuses a run until then, even with resume. A timed pause whose time has
+passed does not block a run; the pool lifts it itself.
+
+Consequences: a person pause is lifted by one deliberate click on "Resume and run" (or "Resume now").
+
+## D-050 The new look: design tokens, Overpass and one shared base for every page (accepted, 2026-11-29)
+
+The owner found the Autopilot UI much worse than the reference design: warm paper colours, mixed button styles, filters on
+two lines, pages wider than the header. A Claude Design mockup was made and checked (#570 to #574).
+
+Decision: the UI takes the design's colour tokens under short names (`--page`, `--raised`, `--line`, `--blue`,
+`--link`, `--green`, `--amber-text`, `--red`, `--violet`, ...), with one change: light `--faint` is `#6f6d6b` because
+the reference `#8a8886` fails AA. The old token names are removed, not aliased. Fonts are Overpass and Overpass Mono, with a
+one-character `Sep` face first in every proportional stack because Overpass draws the middle dot with zero width.
+Buttons are four kinds (secondary by default, primary, outline pill, link-like); `ghost` is gone. Filter chips, the
+sortable header and status dots are shared helpers in `js/ui.js`; the live indicator stays in `dom.js` (D-047) and
+takes the new style. The header, the tabs and every page share one centred 1440px column (16px side padding at
+phone width). Pages adopt the helpers in parts 2-5; `docs/knowledge/ui/look-base.md` lists them.
+
+Consequences: the app serves Overpass and Overpass Mono itself (`wwwroot/fonts`, latin subset, variable weight, OFL),
+because the content policy forbids Google Fonts. Dark `--red` (the reference value) is 4.25:1 on
+`--surface`; red text stays bold or next to an icon.
+
+## D-051 "I merged it" / "I rejected it" only for single-task drafts (accepted, 2026-11-29)
+
+The panel offered "I merged it" and "I rejected it" on every task with a run. For a pool task they make no sense:
+the pool merges the task into the integration branch, and a person merges the final PR. Ihor accepted the
+recommendation to keep them for single-task drafts and hide them for pool tasks.
+
+Decision: a card says `byPool` when the pool run log names the task or the task is in the pool. For such a task the
+panel shows the run log link and the line "The pool merges this task into the integration branch; a person merges
+the final PR", without the buttons. A single-task draft keeps both buttons; they still record the person's decision
+that moves the draft past Merge and feeds "Person agrees with gate".
+
+Consequences: the Runs page's run view still has the buttons for every run.
+
+## D-052 The Inbox: two groups, one open question, the master's answers of today (accepted, 2026-11-29)
+
+The Inbox was a list of cards with a detail pane, unlike the reference design (#573, part 4 of D-050). It is the first
+page a person opens.
+
+Decision: the Inbox has two panels. "Waits for you" lists, oldest first, a pause the pool set itself (with "Sign in
+again" when the account is the problem, and "Resume now"), parked tasks with their reason and "Retry" (unpark), and
+the questions. Only one question is open: the oldest, or the one a person opened with "Answer". It is drawn on
+`--q-bg` with numbered options and the Recommended chip; a click on an option only selects it, "Save answer" saves it
+with "answer-and-continue" (the answer goes to the task as a comment, the task goes in the pool, triage runs again).
+"Answered by the master" lists what the pool master answered today, newest first, each with Undo; it reads the new
+`GET /inbox/answered`. The page reads itself every 10 s with the shared live indicator. What leaves the Inbox does not
+change: an answered question, a question of a task that waits for an open task, and a parked task whose question was
+answered (`InboxApiTests`).
+
+Consequences: the Inbox draws its own question card (`inbox.js`); the Pipeline panel keeps `needs.js`. Both store the
+same answer text ("Option A: ..."), though the Inbox shows the options as 1, 2, 3.
+
+
+## D-053 The Tasks page: shared filter chips over the loaded list, list 1 : panel 2 (accepted, 2026-11-29)
+
+The Tasks page had its own head (count buttons, Refresh, a search that asked the server for a paged flat list) and,
+with a task open, a fixed 520 px list beside the panel (D-048). The Task tab was a stack of cards with an always-open
+edit form. Part 3 of D-050 (#572) brings it to the reference design.
+
+Decision: the head spans the page above the list and the panel: the counts (still the triage filter, plus "In the
+pool"), the live indicator in place of Refresh (it reads every 5 s only while a run or a triage job is active), Group
+and "+ New task". Under it one row of the shared filter chips (State, Triage, Step, Label, Parent), "Flat list", Clear
+and the search. The page reads every open task and the tree once; the chips, the search and the sort (the shared
+header) work on that copy and send no request, and a filtered tree keeps the groups that hold a match. The page opens
+on State = Open; Clear goes back to that. With a task open the grid is `minmax(380px, 1fr) minmax(0, 2fr)` inside the
+centred width (this replaces the 520 px list of D-048; the counts no longer sit in the list), and the list is the
+compact one: id and updated, a two-line title, the step dots. The Task tab shows actions (Edit, Triage again, Close
+task, Start now, Add to pool), the facts (state and triage, labels, parent, depends on, created and updated), the
+triage reason, the description, the comments and the history. Edit opens the old form in place.
+
+Consequences: the paged `GET /tasks?pageSize=` stays in the API but the page no longer uses it. The run chip is only in
+the header. `editTaskForm` in `tasks.js` is the one hook the task-edit tasks (#371, #378-#382) replace.
+
+## D-054 The Pool page: the board layout, honest waiting groups and an estimate from the merge rate (accepted, 2026-11-29)
+
+The Pool page had a settings column on the left, a "Working now" sentence, a big hero card and a queue whose
+"Waiting for you" counted every parked task (66 at one point), though most waited for another task or for the pool.
+Its "about 38 min left" came from the average pace since the run started. Part 5 of D-050 (#574) brings it to the
+reference design and takes in #525 (percent done and an estimate) and #523 (say whom each task waits for).
+
+Decision: one function in Core, `PoolWaiting.Classify`, puts every task that waits into one of four groups with a reason
+code: waiting for you (a question, an owner-only category, retries used up, a gate finding), waiting for another task
+(depends on one that has not merged or did not finish; it names the task), waiting for a slot or for files (queued,
+busy slots, a shared hot file) and held by the pool (the master's decision limit, a pause, a triage in another
+process). The status API sends the list and the counts; the stepper's "Waiting for you" and the tile count only the
+first group, the others are chips next to Running, and the bar has one colour per group (amber only for "you"). The
+Inbox drops parked tasks that are not in the first group. `PoolEstimate` (Core, pure) gives percent done (merged of
+planned, the bar's numbers), the tasks left divided by the merge rate of the last 3 hours of this run (at least 3 merges,
+else "not enough data yet"), a range from the 1 hour and 6 hour rates, the tasks it leaves out, and when the run budget
+is reached at the agent-run rate of the last 3 hours. The finish time is whole minutes so two reads match.
+The page follows the board: a state bar with the live indicator and Pause pool, the Autopilot mode banner, six tiles,
+the progress panel, then Running now (a small four-step stepper per slot) and the queue (each row says what it waits
+for, "waits for #N" links to the task) beside the events and "Settings in effect", whose Change opens the old settings
+panel in place. It reads again every 10 s. The shell no longer draws its own "N in pool" strip.
+
+Consequences: Run pool, "Resume and run" and the timed pause (D-049), Pause, moving and removing tasks, Put back and
+the integration branch block stay as they were. Task links go to the Pipeline panel, not the Runs pages. A new park
+reason in `PoolRunner` must get a case in `PoolWaiting` or it counts as waiting for you.
+
+## D-055 The Pipeline page: one table, a compact list beside the panel, the panel with tabs on top (accepted, 2026-11-29)
+
+The Pipeline page was a column of cards in a 340 px list, with its own filter selects, a sort menu and a detail panel
+whose tabs sat under the title. Part 2 of D-050 (#571) brings the page and the shared detail panel to the reference
+design.
+
+Decision: with no task open the page is one full-width table: Work item (id, title, then owner, labels, branch and the
+System diff link), Next (the slot while it runs, else the action button), Autopilot steps (seven 12 px dots joined by
+lines, the current one pulses while it runs and is red while it waits, a label under it names the stage and what
+happens there), Cost (the sum of the task's agent runs) and Last (time since it moved). The column headers sort (the
+shared `sortHeader`, remembered per project); with no column chosen the activity order stays. Above it one bar with
+the counts (Needs you is the Inbox count) and the live indicator, then one row of the shared filter chips (State,
+Step, Next, Label, Owner), Running only, Clear and the search, with "N of M". Opening a task turns the table into the
+compact list (id and last, two-line title, the dots and the label) beside the panel, and the clicked task stays where
+it was on the screen. The panel has the tabs Task, Pipeline and System diff at the very top with "Open in a new tab"
+and a close button, then the big number, the title, Edit task and Triage again (not on the Task tab, which has its
+own), the mono meta line, and on the Pipeline tab: the steps, the questions (one line each, the open one expanded on
+the amber background), the run and the decision, Result and notes, the cost (step, start, amount, a total row) and
+the log (one track per stage, green where it passed, red where a line failed). The shared base gains `.bar`,
+`.stats`, `.filters .search`, `.shown`, `.panel` and the pill dot of `.toggle-pill`.
+
+Consequences: the sort menu, the filter selects and the card list are gone, with their CSS. A rerun over a failed
+stage pulses green instead of staying red. The server adds `cost` to each card and the slot to the running pool
+entry; nothing in the database changes.
+
+## D-056 The Runs pages are gone; a run address opens its task in the Pipeline panel (accepted, 2026-11-29)
+
+The Runs list (`#/p/<key>/runs`) and the run page (`#/p/<key>/runs/<id>`) repeated what the Pipeline panel shows
+since D-036 and D-055, and the owner asked to drop them (#571, which takes over #406).
+
+Decision: `runs.js`, its route and its CSS are removed. Any run address (`runs` or `run`, with or without an id)
+redirects: with a run id the router reads the run and opens its task in the Pipeline panel
+(`#/p/<key>/pipeline/<task id>`); without an id, or when the run cannot be read, it opens the Pipeline list. So the
+pool section's "Last run" link, notifications and old bookmarks keep working without a change. What only the Runs
+pages showed moves into the Pipeline: the gate report of the task's last run is a folded "Gate report of run #N"
+block in the panel (verdict and high risk, build and tests with the test counts and added skips, the size of the
+change, the base commit, the findings, and folded the draft text or why it was rejected, the files and the end of the
+build and test log), read from `GET /runs/<id>` when the person opens it; "Person agrees with gate" (n %) joins the
+Pipeline stats once a person has recorded a decision. The draft-PR decision buttons were already in the panel (D-051).
+
+Dropped: the run history table (the panel's log and cost cover each task), the raw diff view of a run (the System diff
+tab and the branch hold it), the Running card with Stop (the panel's job section has Stop), the "gate too lenient /
+too strict" counts and the first-pass rate and time-to-merge tiles (unused code). The `/runs` API stays: the Pipeline
+page reads its jobs and stats, and the panel reads one run.

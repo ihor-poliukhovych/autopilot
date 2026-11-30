@@ -81,6 +81,10 @@ public sealed class TestRepo : IDisposable
         var init = await ProcessRunner.RunAsync("git", ["init", "--quiet", "-b", "main"], repo.Root);
         Assert.True(init.Succeeded, init.Output);
         await repo.GitAsync("config", "core.longpaths", "true");
+
+        // A build machine has no global git identity: every commit a test makes in this repository needs one.
+        await repo.GitAsync("config", "user.name", "Autopilot Tests");
+        await repo.GitAsync("config", "user.email", "tests@localhost");
         foreach (var (path, content) in files ?? new Dictionary<string, string> { ["README.md"] = "hello\n" })
         {
             repo.Write(path, content);

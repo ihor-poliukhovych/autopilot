@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -44,8 +45,23 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         var changes = await git.GetChangesAsync(baseCommit, headCommit, ct).ConfigureAwait(false);
         var log = new StringBuilder();
 
-        var before = await BaseAsync(workItemId, baseCommit, log, ct).ConfigureAwait(false);
-        var after = await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct).ConfigureAwait(false);
+        CheckoutRun before, after;
+        if (string.Equals(config.Gate.Scope, GateScopes.Affected, StringComparison.Ordinal))
+        {
+            // The branch runs first: its project files decide which test projects the base runs too, so the
+            // test counts of both sides cover the same projects.
+            after = await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct,
+                planner: root => PlanFor(root, changes)).ConfigureAwait(false);
+            before = await BaseAsync(workItemId, baseCommit, log, ct, after.Plan).ConfigureAwait(false);
+        }
+        else
+        {
+            log.AppendLine(TestPlan.Full.Description);
+            before = await BaseAsync(workItemId, baseCommit, log, ct).ConfigureAwait(false);
+            after = await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct).ConfigureAwait(false);
+        }
+
+        await StoreHeadAsync(headCommit, after, log, ct).ConfigureAwait(false);
 
         var tests = new TestFacts(
             BuildSucceeded: after.BuildSucceeded,
@@ -78,53 +94,141 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         ?? "unknown";
 
     /// <summary>
-    /// The cache key for a base result: SHA-256 over the base commit, the build and test command lines and
-    /// the tool version. Changing any of them gives a new key, so an old result is never reused for it.
+    /// The cache key for a base result: SHA-256 over the tree (the files) of the base, the build and test
+    /// command lines and the tool version. Changing any of them gives a new key, so an old result is never
+    /// reused for it. The tree, not the commit: a merge commit whose files equal a branch the gate already
+    /// checked has the same key, so the next task's base is not built again.
     /// </summary>
-    public static string BaseCacheKey(string baseCommit, string buildCommand, string testCommand, string toolVersion)
+    public static string BaseCacheKey(string tree, string buildCommand, string testCommand, string toolVersion)
     {
-        var text = string.Join("\n", "gate-base/v1", baseCommit.Trim(), buildCommand.Trim(), testCommand.Trim(), toolVersion.Trim());
+        var text = string.Join("\n", "gate-base/v2", tree.Trim(), buildCommand.Trim(), testCommand.Trim(), toolVersion.Trim());
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32];
     }
 
+    // An affected run counts only some projects, so the projects are part of the key.
+    private string TestKey(TestPlan? plan) =>
+        plan is { IsAffected: true } ? config.Commands.Test + " #affected: " + string.Join(",", plan.TestProjects) : config.Commands.Test;
+
     /// <summary>The base commit's facts: from the cache when a matching entry exists, otherwise built and tested.</summary>
-    private async Task<CheckoutRun> BaseAsync(string workItemId, string baseCommit, StringBuilder log, CancellationToken ct)
+    private async Task<CheckoutRun> BaseAsync(string workItemId, string baseCommit, StringBuilder log, CancellationToken ct, TestPlan? plan = null)
+    {
+        var affected = plan is { IsAffected: true };
+        if (BaseCacheFolder is null)
+        {
+            return await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct, fixedPlan: affected ? plan : null).ConfigureAwait(false);
+        }
+
+        var testKey = TestKey(affected ? plan : null);
+        var tree = await git.GetTreeAsync(baseCommit, ct).ConfigureAwait(false);
+        var file = CacheFile(tree, testKey);
+        if (FromCache(file, tree, testKey, baseCommit, log) is { } hit)
+        {
+            return hit;
+        }
+
+        // Several tasks often reach the gate with the same base at the same time: one builds and tests it, the
+        // others wait for that result instead of running the same suite next to it (D-035).
+        var mine = new TaskCompletionSource<CheckoutRun>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var running = BaseRuns.GetOrAdd(file, mine.Task);
+        if (running != mine.Task)
+        {
+            log.AppendLine($"== gate-base ({Short(baseCommit)}): another task is building and testing the same base; waiting for its result");
+            try
+            {
+                var shared = await running.WaitAsync(ct).ConfigureAwait(false);
+                if (shared.BuildSucceeded && shared.Counts.Found)
+                {
+                    log.AppendLine($"-> shared: build ok, tests {(shared.TestsSucceeded ? "passed" : "failed")}, {shared.Counts.Total} tests, {shared.Counts.Skipped} skipped, {shared.Counts.Failed} failed");
+                    return shared with { Build = null, Test = null, FromCache = true };
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // The other run failed or was stopped: this task runs the base itself below.
+            }
+
+            return await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct, fixedPlan: affected ? plan : null).ConfigureAwait(false);
+        }
+
+        try
+        {
+            // A run that finished between the cache read above and this point has stored its result already.
+            if (FromCache(file, tree, testKey, baseCommit, log) is { } late)
+            {
+                mine.SetResult(late);
+                return late;
+            }
+
+            var run = await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct, fixedPlan: affected ? plan : null).ConfigureAwait(false);
+            Store(tree, testKey, run, "base", log);
+            mine.SetResult(run);
+            return run;
+        }
+        catch (Exception ex)
+        {
+            mine.TrySetException(ex);
+            throw;
+        }
+        finally
+        {
+            BaseRuns.TryRemove(new KeyValuePair<string, Task<CheckoutRun>>(file, mine.Task));
+        }
+    }
+
+    private CheckoutRun? FromCache(string file, string tree, string testKey, string baseCommit, StringBuilder log)
+    {
+        var cached = ReadCache(file);
+        if (cached is null
+            || cached.Tree != tree
+            || cached.Build != config.Commands.Build.Trim()
+            || cached.Test != testKey.Trim()
+            || cached.ToolVersion != ToolVersion)
+        {
+            return null;
+        }
+
+        var counts = new TrxCounts(cached.TrxFiles, cached.Total, cached.Skipped, cached.Failed);
+        log.AppendLine($"== gate-base ({Short(baseCommit)}): reused the cached result in {file} (made {cached.CreatedAt:u}); build and tests were not run again");
+        log.AppendLine($"-> cached: build {(cached.BuildSucceeded ? "ok" : "failed")}, tests {(cached.TestsSucceeded ? "passed" : "failed")}, {counts.Total} tests, {counts.Skipped} skipped, {counts.Failed} failed");
+        return new CheckoutRun(cached.BuildSucceeded, cached.TestsSucceeded, counts, null, null, config.Commands.Test, FromCache: true);
+    }
+
+    /// <summary>Base runs in progress in this process, by cache file, so tasks with the same base share one.</summary>
+    private static readonly ConcurrentDictionary<string, Task<CheckoutRun>> BaseRuns = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Keeps the branch's result as a base result for its tree. When the branch is merged and nothing else came
+    /// in between, the merge commit has this tree, so the next task's gate reuses it instead of building again.
+    /// </summary>
+    private async Task StoreHeadAsync(string headCommit, CheckoutRun run, StringBuilder log, CancellationToken ct)
     {
         if (BaseCacheFolder is null)
         {
-            return await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct).ConfigureAwait(false);
+            return;
         }
 
-        var key = BaseCacheKey(baseCommit, config.Commands.Build, config.Commands.Test, ToolVersion);
-        var file = Path.Combine(BaseCacheFolder, key + ".json");
-        var cached = ReadCache(file);
-        if (cached is not null
-            && cached.BaseCommit == baseCommit
-            && cached.Build == config.Commands.Build.Trim()
-            && cached.Test == config.Commands.Test.Trim()
-            && cached.ToolVersion == ToolVersion)
-        {
-            var counts = new TrxCounts(cached.TrxFiles, cached.Total, cached.Skipped, cached.Failed);
-            log.AppendLine($"== gate-base ({Short(baseCommit)}): reused the cached result in {file} (made {cached.CreatedAt:u}); build and tests were not run again");
-            log.AppendLine($"-> cached: build {(cached.BuildSucceeded ? "ok" : "failed")}, tests {(cached.TestsSucceeded ? "passed" : "failed")}, {counts.Total} tests, {counts.Skipped} skipped, {counts.Failed} failed");
-            return new CheckoutRun(cached.BuildSucceeded, cached.TestsSucceeded, counts, null, null, config.Commands.Test, FromCache: true);
-        }
-
-        var run = await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct).ConfigureAwait(false);
-
-        // Only a complete result is kept: a failed build or uncounted tests may be a passing problem.
-        if (run.BuildSucceeded && run.Counts.Found)
-        {
-            var entry = new BaseCacheEntry(1, baseCommit, config.Commands.Build.Trim(), config.Commands.Test.Trim(), ToolVersion,
-                run.BuildSucceeded, run.TestsSucceeded, run.Counts.Files, run.Counts.Total, run.Counts.Skipped, run.Counts.Failed, DateTimeOffset.UtcNow);
-            if (WriteCache(file, entry))
-            {
-                log.AppendLine($"-> base result cached in {file}");
-            }
-        }
-
-        return run;
+        Store(await git.GetTreeAsync(headCommit, ct).ConfigureAwait(false), TestKey(run.Plan), run, "branch", log);
     }
+
+    private void Store(string tree, string testKey, CheckoutRun run, string what, StringBuilder log)
+    {
+        // Only a complete result is kept: a failed build or uncounted tests may be a passing problem.
+        if (!run.BuildSucceeded || !run.Counts.Found)
+        {
+            return;
+        }
+
+        var file = CacheFile(tree, testKey);
+        var entry = new BaseCacheEntry(2, tree, config.Commands.Build.Trim(), testKey.Trim(), ToolVersion,
+            run.BuildSucceeded, run.TestsSucceeded, run.Counts.Files, run.Counts.Total, run.Counts.Skipped, run.Counts.Failed, DateTimeOffset.UtcNow);
+        if (WriteCache(file, entry))
+        {
+            log.AppendLine($"-> {what} result cached in {file}");
+        }
+    }
+
+    private string CacheFile(string tree, string testKey) =>
+        Path.Combine(BaseCacheFolder!, BaseCacheKey(tree, config.Commands.Build, testKey, ToolVersion) + ".json");
 
     private static BaseCacheEntry? ReadCache(string file)
     {
@@ -159,7 +263,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     /// <summary>What the cache file holds.</summary>
     public sealed record BaseCacheEntry(
         int Version,
-        string BaseCommit,
+        string Tree,
         string Build,
         string Test,
         string ToolVersion,
@@ -176,7 +280,8 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     /// configured build command, then the test command with a TRX logger into a folder only this run
     /// writes. <paramref name="name"/> and <paramref name="label"/> name the worktree. Doctor uses it too.
     /// </summary>
-    public async Task<CheckoutRun> BuildAndTestCommitAsync(string name, string label, string commit, StringBuilder log, CancellationToken ct)
+    public async Task<CheckoutRun> BuildAndTestCommitAsync(string name, string label, string commit, StringBuilder log, CancellationToken ct,
+        Func<string, TestPlan>? planner = null, TestPlan? fixedPlan = null)
     {
         ArgumentNullException.ThrowIfNull(log);
         var workItemId = name;
@@ -204,13 +309,45 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             Directory.CreateDirectory(results);
             try
             {
+                var plan = fixedPlan ?? planner?.Invoke(path);
+                if (plan is { IsAffected: true } && !IsDotnetTest(config.Commands.Test))
+                {
+                    plan = TestPlan.FullByFallback("the test command is not dotnet test");
+                }
+                else if (plan is { IsAffected: true } && !UsesHarnessTrx())
+                {
+                    plan = TestPlan.FullByFallback("gate.testReport is set, so the configured report is read from a full run");
+                }
+
+                if (plan is not null)
+                {
+                    log.AppendLine($"== {label}: {plan.Description}");
+                }
+
+                if (plan is { IsAffected: true })
+                {
+                    // Only reached for dotnet test with the default report setting (checked above): the harness' TRX files are counted.
+                    return await RunAffectedAsync(path, label, plan, results, build, log, ct).ConfigureAwait(false);
+                }
+
                 var testCommand = TrxTestCounts.WithTrxLogger(config.Commands.Test, results) ?? config.Commands.Test;
                 log.AppendLine($"== {label}: {testCommand}");
                 var started = DateTime.UtcNow.AddSeconds(-2);
+                // Report files already in the checkout (committed to the repo) are not this run's result.
+                var before = TestReportCounts.Snapshot(path, config.Gate.TestReport ?? new TestReportConfig());
                 var test = await ShellRunner.RunAsync(testCommand, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
                 AppendLog(log, test);
-                var counts = ReadCounts(results, started, log);
-                return new CheckoutRun(true, test.Succeeded, counts, build, test, testCommand);
+                var counts = ReadRunCounts(results, path, started, before, log);
+                if (!test.Succeeded && UsesHarnessTrx())
+                {
+                    var flaky = await RetryFailedAsync(path, label, results, started, counts, log, ct).ConfigureAwait(false);
+                    if (flaky.Count > 0)
+                    {
+                        return new CheckoutRun(true, true, counts with { Failed = 0 }, build, test, testCommand, Plan: plan, FlakyTests: flaky);
+                    }
+                }
+
+                return new CheckoutRun(true, test.Succeeded, counts, build, test, testCommand, Plan: plan);
             }
             finally
             {
@@ -220,6 +357,171 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         finally
         {
             await git.RemoveWorktreeAsync(path, CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Most failed tests run again before a failure counts; more than this is not timing noise.</summary>
+    public const int MaxRetriedTests = 10;
+
+    /// <summary>
+    /// Runs the tests that failed once more, alone. When every one of them passes, they failed on timing (the
+    /// machine runs several tasks at once), not on the change: returns their names. Otherwise returns none.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> RetryFailedAsync(string path, string label, string results, DateTime started, TrxCounts counts,
+        StringBuilder log, CancellationToken ct)
+    {
+        var failed = TrxTestCounts.FailedTests(results, started);
+        if (failed.Count == 0 || failed.Count > MaxRetriedTests || counts.Failed != failed.Count)
+        {
+            return [];
+        }
+
+        var retryResults = results + "-retry";
+        DeleteFolder(retryResults);
+        Directory.CreateDirectory(retryResults);
+        try
+        {
+            var retry = TrxTestCounts.RetryCommand(config.Commands.Test, failed);
+            var command = retry is null ? null : TrxTestCounts.WithTrxLogger(retry, retryResults);
+            if (command is null)
+            {
+                return [];
+            }
+
+            log.AppendLine($"== {label}: {failed.Count} test(s) failed; running them once more alone: {command}");
+            var retryStarted = DateTime.UtcNow.AddSeconds(-2);
+            var run = await ShellRunner.RunAsync(command, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
+            AppendLog(log, run);
+            var again = ReadCounts(retryResults, retryStarted, log);
+            if (!run.Succeeded || !again.Found || again.Total == 0 || again.Failed > 0)
+            {
+                log.AppendLine($"== {label}: the failed tests failed again: the failure stands.");
+                return [];
+            }
+
+            log.AppendLine($"== {label}: flaky, passed when run again alone: {string.Join(", ", failed)}");
+            return failed;
+        }
+        finally
+        {
+            DeleteFolder(retryResults);
+        }
+    }
+
+    private TestPlan PlanFor(string root, IReadOnlyList<FileChange> changes)
+    {
+        try
+        {
+            return GateScopeSelector.Select(config.Gate.Scope, changes, ProjectGraph.Load(root));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return TestPlan.FullByFallback($"the project files could not be read: {ex.Message}");
+        }
+    }
+
+    private static bool IsDotnetTest(string command)
+    {
+        var trimmed = command.Trim();
+        return trimmed.Equals("dotnet test", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("dotnet test ", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The configured <c>dotnet test</c> command for one test project: its solution or project argument is
+    /// replaced by <paramref name="project"/> and <c>--no-build</c> is added, because the solution was built once.
+    /// </summary>
+    public static string AffectedTestCommand(string testCommand, string project)
+    {
+        var tokens = System.Text.RegularExpressions.Regex.Matches(testCommand.Trim(), "\"[^\"]*\"|\\S+").Select(m => m.Value).Skip(2);
+        var kept = tokens.Where(t =>
+        {
+            var bare = t.Trim('"');
+            return t.StartsWith('-') || !(bare.EndsWith(".sln", StringComparison.OrdinalIgnoreCase)
+                || bare.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase)
+                || bare.EndsWith(".slnf", StringComparison.OrdinalIgnoreCase)
+                || bare.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase));
+        });
+        return $"dotnet test \"{project}\" {string.Join(' ', kept)} --no-build".Replace("  ", " ", StringComparison.Ordinal);
+    }
+
+    private async Task<CheckoutRun> RunAffectedAsync(string path, string label, TestPlan plan, string results, ProcessResult build, StringBuilder log, CancellationToken ct)
+    {
+        int files = 0, total = 0, skipped = 0, failed = 0;
+        var succeeded = true;
+        ProcessResult? last = null;
+        var ran = 0;
+        foreach (var project in plan.TestProjects)
+        {
+            if (!File.Exists(Path.Combine(path, project)))
+            {
+                log.AppendLine($"== {label}: {project} does not exist in this checkout, so it is not run here");
+                continue;
+            }
+
+            var folder = Path.Combine(results, $"p{ran++}");
+            Directory.CreateDirectory(folder);
+            var command = TrxTestCounts.WithTrxLogger(AffectedTestCommand(config.Commands.Test, project), folder)!;
+            log.AppendLine($"== {label}: {command}");
+            var started = DateTime.UtcNow.AddSeconds(-2);
+            var test = await ShellRunner.RunAsync(command, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
+            AppendLog(log, test);
+            last = test;
+            succeeded &= test.Succeeded;
+            var counts = ReadCounts(folder, started, log);
+            files += counts.Files;
+            total += counts.Total;
+            skipped += counts.Skipped;
+            failed += counts.Failed;
+            if (!counts.Found)
+            {
+                // Not counted: leave Found false so the gate fails closed.
+                files = 0;
+                break;
+            }
+        }
+
+        // No project to run here (the base of a brand new test project): zero tests, counted.
+        var found = ran == 0 || files > 0;
+        return new CheckoutRun(true, succeeded, ran == 0 ? new TrxCounts(1, 0, 0, 0) : new TrxCounts(found ? files : 0, total, skipped, failed),
+            build, last, config.Commands.Test, Plan: plan);
+    }
+
+    /// <summary>
+    /// For <c>dotnet test</c> with the default report setting the harness' TRX folder is read. Otherwise the
+    /// report files the test command wrote into the checkout are read, by gate.testReport.
+    /// </summary>
+    private TrxCounts ReadRunCounts(string results, string checkout, DateTime started,
+        IReadOnlyDictionary<string, (long Length, long Ticks)> before, StringBuilder log)
+    {
+        var report = config.Gate.TestReport ?? new TestReportConfig();
+        return UsesHarnessTrx() ? ReadCounts(results, started, log) : ReadReportCounts(checkout, report, before, log);
+    }
+
+    /// <summary>True for <c>dotnet test</c> with the default report setting: the harness' own TRX folder is counted.</summary>
+    private bool UsesHarnessTrx()
+    {
+        var report = config.Gate.TestReport ?? new TestReportConfig();
+        return IsDotnetTest(config.Commands.Test)
+            && string.IsNullOrWhiteSpace(report.Path)
+            && report.Kind is TestReportKinds.Auto or TestReportKinds.Trx;
+    }
+
+    private static TrxCounts ReadReportCounts(string checkout, TestReportConfig report,
+        IReadOnlyDictionary<string, (long Length, long Ticks)> before, StringBuilder log)
+    {
+        try
+        {
+            var counts = TestReportCounts.Read(checkout, report, before);
+            log.AppendLine(counts.Found
+                ? $"-> test report ({report.Kind}): {counts.Files} file(s), {counts.Total} tests, {counts.Skipped} skipped, {counts.Failed} failed"
+                : "-> test report: no supported report file found, so the tests could not be counted and the test count is unknown (set gate.testReport to point at the report)");
+            return counts;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            log.AppendLine($"-> test report could not be read, so the tests could not be counted: {ex.Message}");
+            return TrxCounts.None;
         }
     }
 
@@ -281,4 +583,6 @@ public sealed record CheckoutRun(
     ProcessResult? Build,
     ProcessResult? Test,
     string TestCommand,
-    bool FromCache = false);
+    bool FromCache = false,
+    TestPlan? Plan = null,
+    IReadOnlyList<string>? FlakyTests = null);

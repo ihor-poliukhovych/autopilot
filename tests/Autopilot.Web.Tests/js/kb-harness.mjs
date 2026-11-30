@@ -1,0 +1,446 @@
+// Runs the real Knowledge page modules (wwwroot/js/knowledge*.js) against a small fake DOM and a fake fetch.
+// Usage: node kb-harness.mjs <scenario> <js folder>. Prints one JSON object; KnowledgePageTests asserts on it.
+
+class FakeNode {
+  constructor() { this.parentNode = null; }
+  remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(c => c !== this); this.parentNode = null; }
+}
+class FakeText extends FakeNode {
+  constructor(text) { super(); this.text = String(text); }
+  get textContent() { return this.text; }
+}
+class FakeElement extends FakeNode {
+  constructor(tag) {
+    super();
+    this.tagName = String(tag).toUpperCase(); this.children = []; this.attrs = {}; this.listeners = {}; this.style = { cssText: '' };
+    this.className = ''; this.value = ''; this.dataset = {}; this.hidden = false; this.disabled = false; this.checked = false; this._html = '';
+    const self = this;
+    this.classList = {
+      add: c => { if (!self.hasClass(c)) self.className = (self.className + ' ' + c).trim(); },
+      remove: c => { self.className = self.className.split(/\s+/).filter(x => x && x !== c).join(' '); },
+      toggle: (c, on) => { if (on ?? !self.hasClass(c)) self.classList.add(c); else self.classList.remove(c); },
+      contains: c => self.hasClass(c),
+    };
+  }
+  hasClass(c) { return this.className.split(/\s+/).includes(c); }
+  get textContent() { return this._html ? this._html.replace(/<[^>]+>/g, '') : this.children.map(c => c.textContent).join(''); }
+  set textContent(v) { this.replaceChildren(); this._html = ''; this.append(String(v)); }
+  get innerHTML() { return this._html; }
+  set innerHTML(v) { this.replaceChildren(); this._html = String(v); }
+  setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'class') this.className = String(v); if (k.startsWith('data-')) this.dataset[k.slice(5).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = String(v); }
+  getAttribute(k) { return k === 'class' ? this.className : (this.attrs[k] ?? null); }
+  hasAttribute(k) { return k in this.attrs; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+  removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] ?? []).filter(f => f !== fn); }
+  focus() { globalThis.document.activeElement = this; }
+  append(...items) {
+    for (const item of items) {
+      if (item instanceof FakeFragment) { const moved = [...item.children]; item.children = []; for (const m of moved) this.append(m); continue; }
+      const node = item instanceof FakeNode ? item : new FakeText(item);
+      node.remove(); node.parentNode = this; this.children.push(node);
+    }
+  }
+  prepend(...items) { const old = this.children; this.children = []; this.append(...items); for (const o of old) { o.parentNode = this; this.children.push(o); } }
+  replaceChildren(...items) { for (const c of this.children) c.parentNode = null; this.children = []; this._html = ''; this.append(...items); }
+  replaceWith(node) { const p = this.parentNode; if (!p) return; const i = p.children.indexOf(this); node.remove(); p.children[i] = node; node.parentNode = p; this.parentNode = null; }
+  after(node) { const p = this.parentNode; p.children.splice(p.children.indexOf(this) + 1, 0, node); node.parentNode = p; }
+  get isConnected() { return true; }
+  get firstChild() { return this.children[0] ?? null; }
+  matches(sel) {
+    const re = /([a-zA-Z][\w-]*)|\.([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/g;
+    let m; let any = false;
+    while ((m = re.exec(sel))) {
+      any = true;
+      if (m[1] && this.tagName !== m[1].toUpperCase()) return false;
+      if (m[2] && !this.hasClass(m[2])) return false;
+      if (m[3]) { const v = this.getAttribute(m[3]); if (v === null || (m[4] !== undefined && v !== m[4])) return false; }
+    }
+    return any;
+  }
+  closest(sel) { for (let n = this; n; n = n.parentNode) if (n.matches?.(sel)) return n; return null; }
+  querySelectorAll(sel, out = []) { for (const c of this.children) if (c instanceof FakeElement) { if (c.matches(sel)) out.push(c); c.querySelectorAll(sel, out); } return out; }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
+  fire(type, extra = {}) {
+    const ev = { type, target: this, currentTarget: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...extra };
+    for (const fn of this.listeners[type] ?? []) fn(ev);
+    return ev;
+  }
+  click() { return this.fire('click'); }
+}
+class FakeFragment extends FakeElement { constructor() { super('#fragment'); } }
+
+const toasts = new FakeElement('div');
+const dialog = new FakeElement('dialog');
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; };
+globalThis.Node = FakeNode;
+globalThis.document = {
+  createElement: t => new FakeElement(t),
+  createElementNS: (_ns, t) => new FakeElement(t),
+  createDocumentFragment: () => new FakeFragment(),
+  createTextNode: t => new FakeText(t),
+  getElementById: id => (id === 'toasts' ? toasts : id === 'dialog' ? dialog : null),
+  activeElement: null,
+  hidden: false,
+};
+const store = new Map();
+globalThis.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) };
+const addresses = [];
+globalThis.history = { replaceState: (_s, _t, url) => addresses.push(url), pushState: (_s, _t, url) => addresses.push(url) };
+globalThis.location = { hash: '' };
+globalThis.addEventListener = () => {};
+globalThis.removeEventListener = () => {};
+globalThis.setTimeout = (fn) => { fn(); return 0; };
+globalThis.clearTimeout = () => {};
+
+// fake fetch: routes keyed by "METHOD path" (path without the /api prefix and without the query) -> handler(url, body)
+const calls = [];
+let routes = {};
+globalThis.fetch = async (url, options = {}) => {
+  const method = options.method || 'GET';
+  const path = url.replace(/^\/api/, '');
+  const body = options.body ? JSON.parse(options.body) : undefined;
+  calls.push({ method, path, body });
+  const handler = routes[`${method} ${path.split('?')[0]}`];
+  const [status, data] = handler ? await handler(path, body) : [404, { error: `no route ${method} ${path}` }];
+  return { ok: status >= 200 && status < 300, status, headers: { get: () => null }, text: async () => (data === undefined ? '' : JSON.stringify(data)) };
+};
+globalThis.performance ??= { now: () => 0 };
+const tick = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
+
+const [, , scenario, srcDir] = process.argv;
+const { pathToFileURL } = await import('node:url');
+const { resolve } = await import('node:path');
+const url = name => pathToFileURL(resolve(srcDir, name)).href;
+const kb = await import(url('knowledge.js'));
+const kbTree = await import(url('knowledge-tree.js'));
+
+const entry = (path, title, kind, tags = []) => ({ name: path.split('/').pop(), path, type: 'entry', kind, title, tags, children: [] });
+const folder = (path, children) => ({ name: path.split('/').pop(), path, type: 'folder', kind: null, title: null, tags: [], children });
+const sampleTree = {
+  roots: [
+    folder('docs/knowledge', [
+      entry('docs/knowledge/coding-style.md', 'Coding style', 'rule', ['code', 'style']),
+      entry('docs/knowledge/glossary.md', 'Words we use', 'glossary'),
+      folder('docs/knowledge/area', [entry('docs/knowledge/area/build.md', 'Build steps', 'rule', ['build'])]),
+      entry('docs/knowledge/scratch.md', 'Scratch', 'note'),
+    ]),
+    folder('docs/adr', [entry('docs/adr/0001-storage.md', 'Store tasks as files', 'adr')]),
+  ],
+};
+const baseRoutes = () => ({
+  'GET /projects/demo/kb/tree': () => [200, sampleTree],
+  'GET /projects/demo/kb/proposals': () => [200, []],
+});
+const rowsOf = box => box.querySelectorAll('.tree-row');
+const part = (el, name) => el.querySelector(`[data-part="${name}"]`);
+async function page(rest = []) {
+  const view = new FakeElement('main');
+  await kb.render({ view, key: 'demo', rest, project: { key: 'demo' } });
+  await tick();
+  return view;
+}
+
+let result;
+switch (scenario) {
+  case 'tree': {
+    routes = baseRoutes();
+    const view = await page();
+    const tree = part(view, 'kb-tree');
+    const rows = rowsOf(tree);
+    result = {
+      layout: view.querySelector('[data-page="knowledge"]').className,
+      count: part(view, 'kb-count').textContent,
+      rows: rows.map(r => (r.hasClass('tree-group') ? 'G:' : 'E:') + r.querySelector('.tree-title').textContent),
+      groupCounts: rows.filter(r => r.hasClass('tree-group')).map(r => r.querySelector('.tree-count').textContent),
+      tags: rows.filter(r => r.dataset.path === 'docs/knowledge/coding-style.md').map(r => r.querySelectorAll('.tree-tag').map(t => t.textContent))[0],
+      role: tree.getAttribute('role'),
+      proposalsShown: part(view, 'kb-proposals-view') !== null,
+      proposalsPressed: part(view, 'kb-proposals-btn').getAttribute('aria-pressed'),
+    };
+    break;
+  }
+  case 'select': {
+    routes = baseRoutes();
+    const view = await page();
+    const tree = part(view, 'kb-tree');
+    rowsOf(tree).find(r => r.dataset.path === 'docs/knowledge/area/build.md').click();
+    await tick();
+    const selected = rowsOf(tree).filter(r => r.hasClass('selected')).map(r => r.dataset.path);
+    const ariaSelected = rowsOf(tree).filter(r => r.getAttribute('aria-selected') === 'true').map(r => r.dataset.path);
+    // collapse the Notes group, then render a new page: the closed group is remembered
+    rowsOf(tree).find(r => r.dataset.kind === 'note').click();
+    const afterCollapse = rowsOf(tree).length;
+    const again = await page();
+    const remembered = rowsOf(part(again, 'kb-tree')).length;
+    // back to proposals
+    part(view, 'kb-proposals-btn').click();
+    await tick();
+    result = { selected, ariaSelected, address: addresses[0], afterCollapse, remembered, proposalsAddress: addresses.at(-1), noneSelected: rowsOf(tree).filter(r => r.hasClass('selected')).length };
+    break;
+  }
+  case 'route': {
+    routes = baseRoutes();
+    const view = await page([encodeURIComponent('docs/adr/0001-storage.md')].map(decodeURIComponent));
+    result = {
+      selected: rowsOf(part(view, 'kb-tree')).filter(r => r.hasClass('selected')).map(r => r.dataset.path),
+      href: kb.entryHref('demo', 'docs/adr/0001-storage.md'),
+      fromRest: [kb.pathFromRest([]), kb.pathFromRest(['proposals']), kb.pathFromRest(['docs', 'knowledge', 'a.md']), kb.pathFromRest(['docs/knowledge/a.md'])],
+    };
+    break;
+  }
+  case 'empty': {
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/tree': () => [200, { roots: [folder('docs/knowledge', [])] }] };
+    const view = await page();
+    result = { count: part(view, 'kb-count').textContent, empty: part(view, 'kb-tree').querySelector('.empty')?.textContent ?? '' };
+    break;
+  }
+  case 'reader': {
+    const reader = await import(url('knowledge-reader.js'));
+    const entries = {
+      'docs/knowledge/coding-style.md': {
+        path: 'docs/knowledge/coding-style.md', title: 'Coding style', kind: 'rule', tags: ['code', 'style'], status: 'active', updated: '2026-11-01',
+        reviewed: null, sources: ['12'], always: true, roles: [], hasFrontMatter: true, version: 'v1',
+        markdown: '# Coding style\n\nSee [build](area/build.md), [gone](nope.md) and [site](https://example.com).\n\n<b>raw</b>',
+        linksTo: [{ path: 'docs/knowledge/area/build.md', title: 'Build steps', kind: 'rule' }],
+        linkedFrom: [],
+      },
+      'docs/knowledge/area/build.md': {
+        path: 'docs/knowledge/area/build.md', title: 'Build steps', kind: 'rule', tags: ['build'], sources: [], roles: [], hasFrontMatter: true, version: 'v2',
+        markdown: 'Run the build.', linksTo: [], linkedFrom: [{ path: 'docs/knowledge/coding-style.md', title: 'Coding style', kind: 'rule' }],
+      },
+    };
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/entry': p => { const path = decodeURIComponent(p.split('path=')[1]); return entries[path] ? [200, entries[path]] : [404, { error: 'There is no knowledge entry.' }]; } };
+    const view = await page(['docs/knowledge/coding-style.md']);
+    const art = part(view, 'kb-reader');
+    const html = part(view, 'kb-body').innerHTML;
+    const first = {
+      title: art.querySelector('h1').textContent,
+      kind: art.querySelector('.badge').textContent,
+      tags: art.querySelectorAll('[data-part="kb-tag"]').map(t => t.textContent),
+      facts: art.querySelectorAll('dt').map(d => d.textContent),
+      sources: art.querySelector('.kb-sources')?.textContent,
+      linksTo: part(art, 'kb-links-to').querySelectorAll('a').map(a => a.textContent),
+      linkedFromEmpty: part(art, 'kb-linked-from').textContent,
+      proposalsGone: part(view, 'kb-proposals-view') === null,
+      escaped: html.includes('&lt;b&gt;raw&lt;/b&gt;') && !html.includes('<b>'),
+      internalLink: html.includes('href="#/p/demo/knowledge/docs%2Fknowledge%2Farea%2Fbuild.md"'),
+      missingStaysText: html.includes('[gone](nope.md)'),
+    };
+    part(art, 'kb-links-to').querySelector('a').fire('click');
+    await tick();
+    const second = { title: part(view, 'kb-reader').querySelector('h1').textContent, address: addresses.at(-1),
+      selected: rowsOf(part(view, 'kb-tree')).filter(r => r.hasClass('selected')).map(r => r.dataset.path) };
+    rowsOf(part(view, 'kb-tree')).find(r => r.dataset.path === 'docs/knowledge/glossary.md').click();
+    await tick();
+    const missing = part(view, 'kb-right').textContent;
+    result = {
+      first, second, missing,
+      resolve: [
+        reader.resolveLink('docs/knowledge/a.md', 'b.md'), reader.resolveLink('docs/knowledge/sub/a.md', '../b.md#part'),
+        reader.resolveLink('docs/knowledge/a.md', 'https://x/b.md'), reader.resolveLink('a.md', '../../b.md'),
+        reader.resolveLink('docs/knowledge/a.md', 'img.png'), reader.resolveLink('docs/knowledge/a.md', 'my%20note.md'),
+      ].map(x => x ?? '(none)'),
+      address: reader.pathOfAddress('demo', '#/p/demo/knowledge/docs%2Fknowledge%2Fa.md'),
+    };
+    break;
+  }
+  case 'editor': {
+    const ed = await import(url('knowledge-editor.js'));
+    let current = {
+      path: 'docs/knowledge/coding-style.md', title: 'Coding style', kind: 'rule', tags: ['code', 'style'], status: 'active', updated: '2026-11-01',
+      reviewed: null, sources: ['12'], always: false, roles: [], hasFrontMatter: true, version: 'v1', markdown: 'Old text.', linksTo: [], linkedFrom: [],
+    };
+    const adr = { path: 'docs/adr/0001-storage.md', title: 'Store tasks as files', kind: 'adr', tags: [], sources: [], roles: [], version: 'a1', markdown: 'x', linksTo: [], linkedFrom: [] };
+    let conflict = false;
+    const created = [];
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/entry': p => {
+        const path = decodeURIComponent(p.split('path=')[1]);
+        if (path === current.path) return [200, current];
+        if (path === adr.path) return [200, adr];
+        const made = created.find(c => c.path === path);
+        return made ? [200, made] : [404, { error: 'There is no knowledge entry.' }];
+      },
+      'PUT /projects/demo/kb/entry': (_p, b) => {
+        if (conflict) return [409, { error: 'The entry changed since it was loaded. Reload it and try again.' }];
+        current = { ...current, ...b, version: 'v2' };
+        return [200, current];
+      },
+      'POST /projects/demo/kb/entry': (_p, b) => { const e = { ...b, version: 'n1', linksTo: [], linkedFrom: [], hasFrontMatter: true }; created.push(e); return [201, e]; },
+    };
+    const view = await page(['docs/knowledge/coding-style.md']);
+    const field = name => part(view, 'kb-editor').querySelector(`[data-field="${name}"]`);
+    const type = (name, value) => { const el = field(name); el.value = value; el.fire('input'); };
+    const dialogButtons = () => dialog.querySelectorAll('button');
+    part(view, 'kb-edit').click();
+    await tick();
+    const loaded = { title: field('title').value, kind: field('kind').value, tags: field('tags').value, markdown: field('markdown').value,
+      pathReadOnly: field('path').readOnly, state: part(view, 'kb-unsaved').textContent };
+    type('title', 'Coding style rules');
+    type('markdown', 'New text.');
+    const dirtyState = part(view, 'kb-unsaved').textContent;
+    // picking another row with unsaved edits asks first; Cancel keeps the editor
+    rowsOf(part(view, 'kb-tree')).find(r => r.dataset.path === 'docs/knowledge/area/build.md').click();
+    await tick();
+    const askedOnLeave = dialog.open === true && dialog.textContent.includes('Discard the changes?');
+    dialogButtons()[0].click();
+    await tick();
+    const keptEditor = part(view, 'kb-editor') !== null && field('title').value === 'Coding style rules';
+    // a conflict keeps the text and says so
+    conflict = true;
+    part(view, 'kb-editor').fire('submit');
+    await tick();
+    const conflictText = part(view, 'kb-edit-error').textContent;
+    const conflictKept = field('markdown').value === 'New text.' && part(view, 'kb-edit-error').hidden === false;
+    conflict = false;
+    part(view, 'kb-editor').fire('submit');
+    await tick();
+    const put = calls.filter(c => c.method === 'PUT').at(-1).body;
+    const afterSave = { reader: part(view, 'kb-reader') !== null, title: part(view, 'kb-reader')?.querySelector('h1').textContent, toast: toasts.textContent };
+    // new entry: the file name follows the title; Discard with changes asks first
+    part(view, 'kb-new').click();
+    await tick();
+    const newTitle = part(view, 'kb-editor').querySelector('h1').textContent;
+    const newState = part(view, 'kb-unsaved').textContent;
+    type('title', 'Release checklist');
+    const slug = field('path').value;
+    type('tags', 'release, ops');
+    part(view, 'kb-discard').click();
+    await tick();
+    const askedOnDiscard = dialog.open === true;
+    dialogButtons()[0].click();
+    await tick();
+    part(view, 'kb-editor').fire('submit');
+    await tick();
+    const post = calls.filter(c => c.method === 'POST').at(-1).body;
+    const afterCreate = { reader: part(view, 'kb-reader')?.querySelector('h1').textContent, address: addresses.at(-1) };
+    // decision records in docs/adr are read only
+    rowsOf(part(view, 'kb-tree')).find(r => r.dataset.path === 'docs/adr/0001-storage.md').click();
+    await tick();
+    const adrEditDisabled = part(view, 'kb-edit').disabled === true;
+    result = {
+      loaded, dirtyState, askedOnLeave, keptEditor, conflictText, conflictKept, put, afterSave,
+      newTitle, newState, slug, askedOnDiscard, post, afterCreate, adrEditDisabled,
+      slugs: [ed.slugPath('Héllo, World! 2'), ed.slugPath('   '), ed.isEditable('docs/knowledge/a.md'), ed.isEditable('docs/adr/a.md')].map(String),
+    };
+    break;
+  }
+  case 'delete': {
+    const style = {
+      path: 'docs/knowledge/coding-style.md', title: 'Coding style', kind: 'rule', tags: [], sources: [], roles: [], version: 'v7', markdown: 'x', linksTo: [],
+      linkedFrom: [{ path: 'docs/knowledge/area/build.md', title: 'Build steps', kind: 'rule' }, { path: 'docs/knowledge/scratch.md', title: '', kind: 'note' }],
+    };
+    const lonely = { path: 'docs/knowledge/glossary.md', title: 'Words we use', kind: 'glossary', tags: [], sources: [], roles: [], version: 'g1', markdown: 'x', linksTo: [], linkedFrom: [] };
+    const adr = { path: 'docs/adr/0001-storage.md', title: 'Store tasks as files', kind: 'adr', tags: [], sources: [], roles: [], version: 'a1', markdown: 'x', linksTo: [], linkedFrom: [] };
+    const byPath = { [style.path]: style, [lonely.path]: lonely, [adr.path]: adr };
+    let failDelete = true;
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/entry': p => [200, byPath[decodeURIComponent(p.split('path=')[1])]],
+      'DELETE /projects/demo/kb/entry': () => (failDelete
+        ? [409, { error: 'The entry changed since it was loaded. Reload it and try again.' }]
+        : [200, { deleted: true, path: style.path }]),
+    };
+    const deletes = () => calls.filter(c => c.method === 'DELETE').map(c => c.path);
+    const treeCalls = () => calls.filter(c => c.method === 'GET' && c.path === '/projects/demo/kb/tree').length;
+    const dialogButtons = () => dialog.querySelectorAll('button');
+    // the fake setTimeout removes a toast at once, so keep a log of the ones shown
+    const shownToasts = [];
+    const appendToast = toasts.append.bind(toasts);
+    toasts.append = (...items) => { for (const t of items) shownToasts.push({ text: t.textContent, bad: t.hasClass?.('bad') === true }); appendToast(...items); };
+    const view = await page([adr.path]);
+    const adrHasDelete = part(view, 'kb-delete') !== null;
+    // an entry nothing links to says so
+    await page([lonely.path]).then(async v => { part(v, 'kb-delete').click(); await tick(); });
+    const lonelyText = dialog.textContent;
+    dialogButtons()[0].click();
+    await tick();
+    // an entry with links: the dialog names it and lists what links to it; Cancel sends nothing
+    const v2 = await page([style.path]);
+    const nextToEdit = part(v2, 'kb-delete').parentNode === part(v2, 'kb-edit').parentNode;
+    const deleteClass = part(v2, 'kb-delete').className;
+    part(v2, 'kb-delete').click();
+    await tick();
+    const asked = { open: dialog.open === true, text: dialog.textContent, links: dialog.querySelectorAll('li').map(l => l.textContent),
+      confirmClass: dialogButtons()[1].className };
+    dialogButtons()[0].click();
+    await tick();
+    const afterCancel = { deletes: deletes().length, open: part(v2, 'kb-reader')?.dataset.path };
+    // a failed DELETE shows the error and keeps the entry
+    part(v2, 'kb-delete').click();
+    await tick();
+    dialogButtons()[1].click();
+    await tick();
+    const afterFail = { deletes: deletes(), open: part(v2, 'kb-reader')?.dataset.path, toast: shownToasts.at(-1)?.text, bad: shownToasts.at(-1)?.bad };
+    // a confirmed DELETE removes it, reloads the tree and goes back to the proposals
+    failDelete = false;
+    const treesBefore = treeCalls();
+    part(v2, 'kb-delete').click();
+    await tick();
+    dialogButtons()[1].click();
+    await tick();
+    const afterDelete = { deletes: deletes(), toast: shownToasts.at(-1)?.text, treeReloaded: treeCalls() > treesBefore,
+      reader: part(v2, 'kb-reader') !== null, proposals: part(v2, 'kb-proposals-view') !== null, address: addresses.at(-1) };
+    result = { adrHasDelete, lonelyText, nextToEdit, deleteClass, asked, afterCancel, afterFail, afterDelete };
+    break;
+  }
+  case 'search': {
+    const s = await import(url('knowledge-search.js'));
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/search': p => {
+        const q = decodeURIComponent(p.split('q=')[1]);
+        if (q === 'broken') return [500, { error: 'The search failed.' }];
+        if (q === 'none') return [200, { query: q, results: [] }];
+        return [200, { query: q, results: [
+          { path: 'docs/knowledge/area/build.md', title: 'Build steps', kind: 'rule', tags: ['build'], heading: 'Release', snippet: [{ text: 'run the ', match: false }, { text: 'build', match: true }, { text: ' then [link](a.md) ', match: false }, { text: 'test', match: true }, { text: ' <b>x</b>', match: false }], matches: 2 },
+          { path: 'docs/knowledge/glossary.md', title: 'Words we use', kind: 'glossary', tags: [], heading: 'Words we use', snippet: [{ text: 'a ', match: false }, { text: 'build', match: true }, { text: ' is', match: false }], matches: 1 },
+        ] }];
+      },
+      'GET /projects/demo/kb/entry': p => [200, { path: decodeURIComponent(p.split('path=')[1]), title: 'Opened', kind: 'rule', tags: [], sources: [], roles: [], markdown: '', linksTo: [], linkedFrom: [], version: 'v' }],
+    };
+    const view = await page();
+    const input = part(view, 'kb-search');
+    const typeQuery = async q => { input.value = q; input.fire('input'); await tick(); };
+    await typeQuery('build');
+    const hits = part(view, 'kb-hits').querySelectorAll('button');
+    const shown = {
+      treeHidden: part(view, 'kb-tree').hidden, resultsHidden: part(view, 'kb-search-results').hidden,
+      status: part(view, 'kb-search-status').textContent,
+      titles: hits.map(b => b.querySelector('.kb-hit-title').textContent),
+      kinds: hits.map(b => b.querySelector('.kb-hit-kind').textContent),
+      headings: hits.map(b => b.querySelector('.kb-hit-heading')?.textContent ?? '(none)'),
+      marks: hits[0].querySelectorAll('mark').map(m => m.textContent),
+      snippetText: hits[0].querySelector('.kb-hit-snippet').textContent,
+      asked: calls.filter(c => c.path.startsWith('/projects/demo/kb/search')).map(c => c.path),
+    };
+    hits[0].click();
+    await tick();
+    const opened = { title: part(view, 'kb-reader')?.querySelector('h1').textContent, address: addresses.at(-1) };
+    await typeQuery('none');
+    const nothing = part(view, 'kb-search-status').textContent;
+    await typeQuery('broken');
+    const failed = part(view, 'kb-search-status').textContent;
+    input.fire('keydown', { key: 'Escape' });
+    await tick();
+    result = {
+      shown, opened, nothing, failed,
+      cleared: { value: input.value, treeHidden: part(view, 'kb-tree').hidden, resultsHidden: part(view, 'kb-search-results').hidden },
+      plain: s.snippetParts('just text'),
+      parts: s.bracketParts('a [b] c [] [d]').map(x => (typeof x === 'string' ? x : `<${x.tagName}>${x.textContent}`)),
+    };
+    break;
+  }
+  case 'group': {
+    const entries = kbTree.flattenEntries(sampleTree.roots);
+    const groups = kbTree.groupByKind([...entries, { path: 'x.md', title: 'X', kind: 'zeta', tags: [] }]);
+    result = { kinds: groups.map(g => g.kind), labels: groups.map(g => g.label), firstRule: groups[0].entries.map(e => e.title) };
+    break;
+  }
+  default:
+    throw new Error('unknown scenario ' + scenario);
+}
+console.log(JSON.stringify(result));

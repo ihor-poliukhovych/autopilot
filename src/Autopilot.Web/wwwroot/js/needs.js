@@ -7,11 +7,11 @@ const letter = index => String.fromCharCode(65 + index);
 // Drafts live in memory and in localStorage, per task, so a re-render or a reload never loses typed text.
 const drafts = new Map();
 const draftKey = (key, id) => `autopilot-draft:${key}:${id}`;
-function readDraft(key, id) {
+export function readDraft(key, id) {
   if (drafts.has(draftKey(key, id))) return drafts.get(draftKey(key, id));
   try { return localStorage.getItem(draftKey(key, id)) || ''; } catch { return ''; }
 }
-function writeDraft(key, id, text) {
+export function writeDraft(key, id, text) {
   drafts.set(draftKey(key, id), text);
   try { if (text) localStorage.setItem(draftKey(key, id), text); else localStorage.removeItem(draftKey(key, id)); } catch { /* the draft stays in memory only */ }
 }
@@ -30,7 +30,7 @@ export function answerText(index, option, note) {
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 /** Starts a triage and waits for its job. Only one triage runs at a time, so a busy answer waits and tries again. */
-async function triageAndWait(key, id, stopped, onState) {
+export async function triageAndWait(key, id, stopped, onState) {
   let job = null;
   for (let tries = 0; !job && tries < 150; tries++) {
     if (stopped()) return null;
@@ -50,7 +50,11 @@ async function triageAndWait(key, id, stopped, onState) {
   return job;
 }
 
-export async function render({ view, key }) {
+/**
+ * `only` shows just that one question without the page header (the Inbox and the Pipeline panel use this); `onChange`
+ * runs after a card was redrawn. `quiet` draws nothing when there is no question, instead of the empty-state card.
+ */
+export async function render({ view, key, only = null, onChange = null, quiet = false, openOnly = false }) {
   const holder = h('div');
   const list = h('div', { class: 'stack' });
   const top = h('div');
@@ -60,10 +64,21 @@ export async function render({ view, key }) {
   let batchRunning = false;
   const continueBox = h('input', { type: 'checkbox', checked: readContinue(), id: 'needs-continue', onchange: () => writeContinue(continueBox.checked) });
 
-  async function fetchItems() { return get(`${base(key)}/needs-human`); }
+  async function fetchItems() {
+    const all = await get(`${base(key)}/needs-human`);
+    // openOnly (the Pipeline panel): a question already answered and waiting for triage shows as one line there, not as a card.
+    const open = openOnly ? all.filter(i => !(i.answer && i.stale)) : all;
+    return only === null ? open : open.filter(i => i.id === only);
+  }
 
   function header(items) {
     const answered = items.filter(i => i.canAnswer && i.answer && i.stale);
+    if (only !== null) {
+      // A quiet card with nothing to answer draws nothing at all, not even this choice.
+      if (quiet && !items.length) { clear(top); return; }
+      clear(top).append(h('label', { class: 'check-row' }, continueBox, h('span', {}, 'After an answer is saved, triage the task again and put it in the pool.')));
+      return;
+    }
     clear(top).append(
       h('div', { class: 'page-head' },
         h('div', {}, h('h1', {}, 'Needs a person'),
@@ -105,6 +120,7 @@ export async function render({ view, key }) {
     if (!card) return;
     if (!item) { card.finished(); } else card.update(item);
     header(items);
+    if (onChange) onChange(items);
   }
 
   async function refresh() {
@@ -122,6 +138,7 @@ export async function render({ view, key }) {
 
   function empty(items) {
     if (items.length) return;
+    if (quiet) { clear(list); cards.clear(); return; }
     clear(list).append(h('div', { class: 'card' }, emptyState('When triage cannot decide a task alone, its question shows up here.', { label: 'Back to the pipeline', href: `#/p/${encodeURIComponent(key)}/pipeline` }, 'Nothing waits for you')));
     cards.clear();
   }
@@ -139,6 +156,8 @@ export async function render({ view, key }) {
     note.value = readDraft(key, item.id);
     const statusLine = h('p', { class: 'muted small', role: 'status' });
     let working = false;
+    // A click on an option only selects it; Save stores the selected option with the note.
+    let chosen = null;
 
     const status = text => { statusLine.textContent = text || ''; };
 
@@ -151,7 +170,7 @@ export async function render({ view, key }) {
         const path = `${base(key)}/tasks/${encodeURIComponent(item.id)}/`;
         if (continueBox.checked) {
           const result = await post(path + 'answer-and-continue', { text });
-          writeDraft(key, item.id, ''); note.value = '';
+          writeDraft(key, item.id, ''); note.value = ''; chosen = null;
           toast('Answer saved. The task is in the pool.');
           if (result.note) toast(result.note, true);
           await refreshCard(item.id);
@@ -161,7 +180,7 @@ export async function render({ view, key }) {
           return;
         }
         await post(path + 'answer', { text });
-        writeDraft(key, item.id, ''); note.value = '';
+        writeDraft(key, item.id, ''); note.value = ''; chosen = null;
         toast('Answer saved. Triage the task again to check it.');
         await refreshCard(item.id);
       } catch (e) { toast(e.message, true); }
@@ -199,7 +218,9 @@ export async function render({ view, key }) {
         order.sort((a, b) => (b.index === item.recommended) - (a.index === item.recommended));
         buttonsHost.append(h('div', { class: 'options', role: 'group', 'aria-label': 'Answers' }, order.map(o => {
           const rec = o.index === item.recommended;
-          return h('button', { type: 'button', class: 'option' + (rec ? ' recommended' : ''), disabled: working, 'data-option': letter(o.index), onclick: () => save(o.index) },
+          const picked = o.index === chosen;
+          return h('button', { type: 'button', class: 'option' + (rec ? ' recommended' : '') + (picked ? ' picked' : ''), disabled: working, 'aria-pressed': picked ? 'true' : 'false', 'data-option': letter(o.index),
+            onclick: () => { chosen = picked ? null : o.index; paintButtons(); } },
             h('span', { class: 'key', 'aria-hidden': 'true' }, letter(o.index)),
             h('span', { class: 'text' }, o.text),
             rec ? h('span', { class: 'badge info' }, 'Recommended') : null);
@@ -207,7 +228,7 @@ export async function render({ view, key }) {
       }
       put(buttonsHost, note,
         h('div', { class: 'row' },
-          h('button', { type: 'button', class: options.length ? '' : 'primary', disabled: working, onclick: () => save(null) }, continueBox.checked ? 'Save and continue' : 'Save answer'),
+          h('button', { type: 'button', class: 'primary', disabled: working, onclick: () => save(chosen) }, continueBox.checked ? 'Save and continue' : 'Save answer'),
           item.stale && !continueBox.checked ? h('button', { type: 'button', disabled: working, onclick: async () => { working = true; paintButtons(); await triageLater(); working = false; paintButtons(); } }, 'Triage again') : null,
           h('a', { class: 'btn', href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(item.id)}` }, 'Open task')));
     }

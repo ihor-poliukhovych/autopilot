@@ -80,11 +80,14 @@ internal static class PoolUnattendedCommands
             return ExitCodes.Failure;
         }
 
+        var state = new PoolStateStore(workspace, project.Key);
         Autopilot.Core.Pipeline.AutopilotPipeline pipeline;
         try
         {
             pipeline = await ProjectServices.CreatePipelineAsync(target.RepoRoot, context, ct, null, target.DataFolder, target.LocalTasks,
-                c => branch is null ? c : c with { BaseBranch = branch }).ConfigureAwait(false);
+                c => branch is null ? c : c with { BaseBranch = branch },
+                PipelineCommands.TriageLockFor(target, context),
+                w => w is LocalTaskWorkItemSource ? w : new PoolNotesWorkItemSource(w, state)).ConfigureAwait(false);
         }
         catch (ProjectSetupException ex)
         {
@@ -96,8 +99,9 @@ internal static class PoolUnattendedCommands
         var items = target.LocalTasks is { } local
             ? new LocalTaskWorkItemSource(local, triage)
             : ProjectServices.CreateModules(target.RepoRoot, config, target.DataFolder, target.LocalTasks).WorkItems;
-        var state = new PoolStateStore(workspace, project.Key);
         var settings = new ProjectSettingsService(target.RepoRoot, target.DataFolder);
+        // Autopilot mode is one workspace switch now: the old per-project key moves there (D-036).
+        AutopilotModeMigration.MoveToWorkspace(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), settings.Path);
         var current = config;
         PoolConfig ReadPool()
         {
@@ -114,8 +118,16 @@ internal static class PoolUnattendedCommands
             return current.Pool;
         }
 
+        var inAppContainer = (context.AppContainerDetector ?? Autopilot.Core.Process.AppContainer.Detect)();
+        if (inAppContainer)
+        {
+            await context.Out.WriteLineAsync("WARN  " + Autopilot.Core.Process.AppContainer.RunLogWarning).ConfigureAwait(false);
+        }
+
+        var agentRuns = new Autopilot.Core.Runs.AgentRunRecorder(new Autopilot.Core.Runs.AgentRunStore(workspace, project.Key), clock);
         var master = new ClaudePoolMaster(ProjectServices.CreateRunner(context, config), config.Pool.Master, repoRoot,
-            Path.Combine(workspace.ProjectFolder(project.Key), "pool-master"), ReadRules(settings));
+            Path.Combine(workspace.ProjectFolder(project.Key), "pool-master"), ReadRules(settings),
+            git, () => branch, worktreeRoot, agentRuns);
         var runner = new PoolRunner(new PoolService(workspace, project.Key), new Autopilot.Core.Runs.RunStore(workspace, project.Key),
             new ProjectRunLock(workspace, context.IsProcessAlive), project.Key, pipeline.ImplementAsync,
             new PoolRunOptions
@@ -123,13 +135,22 @@ internal static class PoolUnattendedCommands
                 Config = ReadPool,
                 Unattended = unattended ? true : null,
                 Master = master,
-                Tasks = new PipelinePoolTasks(pipeline, items, triage, target.LocalTasks, git, config, integration),
+                Tasks = new PipelinePoolTasks(pipeline, items, triage, target.LocalTasks, git, config, integration, state, clock),
                 State = state,
                 TaskLock = new TaskRunLock(workspace, context.IsProcessAlive),
                 IsProcessAlive = context.IsProcessAlive,
                 Clock = clock,
                 Until = stopAt,
+                Events = new PoolRunEventStore(workspace),
+                History = new PoolRunHistoryStore(workspace),
+                IntegrationBranch = () => branch,
+                FinalPrUrl = () => integration.Info().FinalPrUrl,
+                AppContainerDetector = () => inAppContainer,
+                AgentRuns = agentRuns,
             });
+
+        pipeline.StageReporter = runner.ReportStage;
+        pipeline.AgentRunRecorder = agentRuns;
 
         if (branch is not null)
         {
@@ -178,6 +199,7 @@ internal static class PoolUnattendedCommands
     {
         pool.Subcommands.Add(Settings(options, context));
         pool.Subcommands.Add(Status(options, context));
+        pool.Subcommands.Add(Pause(options, context));
         pool.Subcommands.Add(Resume(options, context));
         pool.Subcommands.Add(Decisions(options, context));
         pool.Subcommands.Add(Parked(options, context));
@@ -267,6 +289,28 @@ internal static class PoolUnattendedCommands
             }
 
             await context.Out.WriteLineAsync($"Parked: {parked.Count}. Master decisions: {state.Decisions().Count} (undone by a person: {state.RevertedCount()}).").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+        return command;
+    }
+
+    private static Command Pause(ProjectOptions options, CliContext context)
+    {
+        var command = new Command("pause", "Pause the pool: tasks already started finish, no new task starts. 'pool resume' lifts it.");
+        command.SetAction(async (parse, _) =>
+        {
+            var (project, workspace) = options.Resolve(parse).RequireRegistered();
+            var state = new PoolStateStore(workspace, project.Key);
+            if (state.PauseByPerson(DateTimeOffset.UtcNow))
+            {
+                await context.Out.WriteLineAsync("The pool is paused. Tasks already started finish; no new task starts. Run 'autopilot pool resume' to continue.").ConfigureAwait(false);
+            }
+            else
+            {
+                var pause = state.CurrentPause();
+                await context.Out.WriteLineAsync($"The pool is already paused: {pause?.Reason}. Run 'autopilot pool resume' to lift it.").ConfigureAwait(false);
+            }
+
             return ExitCodes.Ok;
         });
         return command;

@@ -16,11 +16,34 @@ public sealed record LocalTask(
     string Author,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    DateTimeOffset? ClosedAt)
+    DateTimeOffset? ClosedAt,
+    int? ParentNumber = null)
 {
     public string Id => Number.ToString(CultureInfo.InvariantCulture);
 
     public string State => Closed ? LocalTaskService.ClosedState : LocalTaskService.OpenState;
+}
+
+/// <summary>The kinds of a task group, stored as a label "kind:&lt;name&gt;".</summary>
+public static class TaskKinds
+{
+    public const string Prefix = "kind:";
+
+    public static readonly IReadOnlyList<string> All = ["epic", "feature", "sprint", "release"];
+
+    /// <summary>The kind in a label list, or null when there is no valid kind label.</summary>
+    public static string? FromLabels(IEnumerable<string> labels) =>
+        labels.Where(l => l.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase))
+            .Select(l => l[Prefix.Length..].Trim().ToLowerInvariant())
+            .FirstOrDefault(All.Contains);
+}
+
+/// <summary>A task with its children. A task with at least one child is a group.</summary>
+public sealed record TaskNode(LocalTask Task, IReadOnlyList<TaskNode> Children)
+{
+    public bool IsGroup => Children.Count > 0;
+
+    public string? Kind => TaskKinds.FromLabels(Task.Labels);
 }
 
 public sealed record TaskComment(long Id, int TaskNumber, string Author, string Body, DateTimeOffset CreatedAt, bool Synced);
@@ -63,6 +86,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         public const string Triage = "triage";
         public const string Gate = "gate";
         public const string Draft = "draft";
+        public const string Split = "split";
     }
 
     public LocalTask Add(string title, string? body = null, IEnumerable<string>? labels = null, string? author = null) =>
@@ -92,6 +116,65 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         return true;
     }
 
+    /// <summary>The version of a task: the number of its history entries. Every change adds an entry, so it grows with each change.</summary>
+    public int Version(int number)
+    {
+        using var connection = workspace.Open();
+        RequireTask(connection, number);
+        return VersionCore(connection, number);
+    }
+
+    private int VersionCore(SqliteConnection connection, int number) =>
+        Convert.ToInt32(Db.Query(connection, r => r.GetInt64(0),
+            "SELECT COUNT(*) FROM task_history WHERE project_key = $k AND task_number = $n", ("$k", projectKey), ("$n", number)).Single(), CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Saves title, text, labels, paths, parent and state in one call and returns the new version. Input is checked
+    /// first and a stale <see cref="TaskSave.ExpectedVersion"/> throws <see cref="TaskVersionConflictException"/>;
+    /// in both cases nothing is changed.
+    /// </summary>
+    public int Save(int number, TaskSave save, string? author = null)
+    {
+        var wantClosed = save.State switch
+        {
+            null => (bool?)null,
+            var s when string.Equals(s, OpenState, StringComparison.Ordinal) => false,
+            var s when string.Equals(s, ClosedState, StringComparison.Ordinal) => true,
+            var s => throw new ArgumentException($"The state must be '{OpenState}' or '{ClosedState}', not '{s}'."),
+        };
+        if (save.Title is not null)
+        {
+            RequireTitle(save.Title);
+        }
+
+        var task = Get(number) ?? throw new WorkspaceException($"There is no task {number} in project {projectKey}.");
+        if (save.ExpectedVersion is { } yours && Version(number) is var current && current != yours)
+        {
+            throw new TaskVersionConflictException(current, yours);
+        }
+
+        if (save.SetParent)
+        {
+            SetParent(number, save.ParentNumber);
+        }
+
+        var body = save.Paths is null ? save.Body : TaskPaths.Apply(save.Body ?? task.Body, save.Paths);
+        Update(number, save.Title, body, author);
+        if (save.Labels is not null)
+        {
+            var wanted = save.Labels.SelectMany(l => l.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).ToList();
+            var existing = Get(number)!.Labels;
+            ChangeLabels(number, wanted, existing.Where(c => !wanted.Contains(c, StringComparer.OrdinalIgnoreCase)));
+        }
+
+        if (wantClosed is { } closed)
+        {
+            SetState(number, closed, author);
+        }
+
+        return Version(number);
+    }
+
     public IReadOnlyList<LocalTask> List(bool includeClosed = false, string? label = null)
     {
         using var connection = workspace.Open();
@@ -100,6 +183,109 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         return label is null
             ? tasks
             : tasks.Where(t => t.Labels.Contains(label, StringComparer.OrdinalIgnoreCase)).ToList();
+    }
+
+    /// <summary>The tasks created as children of a task (see <see cref="AddChild"/>), in number order.</summary>
+    public IReadOnlyList<LocalTask> Children(int parentNumber)
+    {
+        using var connection = workspace.Open();
+        return ChildrenCore(connection, parentNumber);
+    }
+
+    /// <summary>Creates a task linked to a parent task. The parent must exist.</summary>
+    public LocalTask AddChild(int parentNumber, string title, string? body = null, IEnumerable<string>? labels = null, string? author = null)
+    {
+        using (var connection = workspace.Open())
+        {
+            RequireTask(connection, parentNumber);
+        }
+
+        return Create(RequireTitle(title), body ?? string.Empty, NormalizeLabels(labels), author ?? DefaultAuthor(), null, null, false,
+            HistoryKind.Created, $"Task created as part of #{parentNumber}.", parentNumber);
+    }
+
+    /// <summary>
+    /// Sets or clears (null) the parent of a task and returns the updated task. An unknown task or parent, the task
+    /// itself, or a descendant of the task (a cycle) is rejected and nothing changes.
+    /// </summary>
+    public LocalTask SetParent(int number, int? parentNumber)
+    {
+        using var connection = workspace.Open();
+        using var transaction = connection.BeginTransaction();
+        var task = RequireTask(connection, number);
+        if (parentNumber is { } parent)
+        {
+            RequireTask(connection, parent);
+            if (parent == number)
+            {
+                throw new WorkspaceException($"Task {number} cannot be its own parent.");
+            }
+
+            // Walk up from the new parent; reaching the task means the parent is a descendant of it.
+            var seen = new HashSet<int>();
+            for (int? at = parent; at is { } current && seen.Add(current); at = GetCore(connection, current)?.ParentNumber)
+            {
+                if (current == number)
+                {
+                    throw new WorkspaceException($"Task {parent} is a descendant of task {number}; it cannot be its parent.");
+                }
+            }
+        }
+
+        if (task.ParentNumber != parentNumber)
+        {
+            var now = DateTimeOffset.UtcNow;
+            Db.Execute(connection, "UPDATE tasks SET parent_number = $p, updated_at = $t WHERE project_key = $k AND number = $n",
+                ("$p", parentNumber), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", number));
+            AddHistory(connection, number, HistoryKind.Updated, parentNumber is null ? "Parent cleared." : $"Parent set to #{parentNumber}.", null, now);
+        }
+
+        transaction.Commit();
+        return GetCore(connection, number)!;
+    }
+
+    /// <summary>Deletes a task that has no children, with its comments and history. Used to remove a group made by automatic grouping.</summary>
+    public bool DeleteChildless(int number)
+    {
+        using var connection = workspace.Open();
+        using var transaction = connection.BeginTransaction();
+        if (GetCore(connection, number) is null || ChildrenCore(connection, number).Count > 0)
+        {
+            return false;
+        }
+
+        foreach (var table in new[] { "task_comments WHERE project_key = $k AND task_number", "task_history WHERE project_key = $k AND task_number", "tasks WHERE project_key = $k AND number" })
+        {
+            Db.Execute(connection, $"DELETE FROM {table} = $n", ("$k", projectKey), ("$n", number));
+        }
+
+        transaction.Commit();
+        return true;
+    }
+
+    /// <summary>All tasks of the project as a tree: tasks without a parent are roots, children are ordered by number.</summary>
+    public IReadOnlyList<TaskNode> Tree()
+    {
+        using var connection = workspace.Open();
+        var all = Db.Query(connection, ReadTask, $"{Select} WHERE project_key = $k ORDER BY number", ("$k", projectKey));
+        var numbers = all.Select(t => t.Number).ToHashSet();
+        var byParent = all.Where(t => t.ParentNumber is { } p && numbers.Contains(p)).ToLookup(t => t.ParentNumber!.Value);
+        TaskNode Build(LocalTask task) => new(task, byParent[task.Number].Select(Build).ToList());
+        return all.Where(t => t.ParentNumber is not { } p || !numbers.Contains(p)).Select(Build).ToList();
+    }
+
+    /// <summary>Sets the kind label ("kind:epic" and so on) and removes any other "kind:" label.</summary>
+    public IReadOnlyList<string> SetKind(int number, string kind)
+    {
+        var name = kind?.Trim().ToLowerInvariant() ?? string.Empty;
+        if (!TaskKinds.All.Contains(name))
+        {
+            throw new WorkspaceException($"A task kind must be one of: {string.Join(", ", TaskKinds.All)}.");
+        }
+
+        var task = Get(number) ?? throw new WorkspaceException($"There is no task {number} in project {projectKey}.");
+        var old = task.Labels.Where(l => l.StartsWith(TaskKinds.Prefix, StringComparison.OrdinalIgnoreCase)).ToList();
+        return ChangeLabels(number, [TaskKinds.Prefix + name], old.Where(l => !string.Equals(l, TaskKinds.Prefix + name, StringComparison.OrdinalIgnoreCase)));
     }
 
     public LocalTask? Get(int number)
@@ -263,13 +449,13 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     // ---------- internals ----------
 
     private const string Select =
-        "SELECT number, title, body, state, labels_json, external_id, external_url, author, created_at, updated_at, closed_at FROM tasks";
+        "SELECT number, title, body, state, labels_json, external_id, external_url, author, created_at, updated_at, closed_at, parent_number FROM tasks";
 
     private static LocalTask ReadTask(SqliteDataReader r) => new(
         r.GetInt32(0), r.GetString(1), r.GetString(2), r.GetString(3) == ClosedState,
         JsonSerializer.Deserialize<List<string>>(r.GetString(4)) ?? [],
         Db.StringOrNull(r, 5), Db.StringOrNull(r, 6), r.GetString(7),
-        Db.ParseStamp(r.GetString(8)), Db.ParseStamp(r.GetString(9)), Db.ParseStampOrNull(r, 10));
+        Db.ParseStamp(r.GetString(8)), Db.ParseStamp(r.GetString(9)), Db.ParseStampOrNull(r, 10), r.IsDBNull(11) ? null : r.GetInt32(11));
 
     private LocalTask? GetCore(SqliteConnection connection, int number) =>
         Db.Query(connection, ReadTask, $"{Select} WHERE project_key = $k AND number = $n", ("$k", projectKey), ("$n", number)).FirstOrDefault();
@@ -277,7 +463,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     private LocalTask RequireTask(SqliteConnection connection, int number) =>
         GetCore(connection, number) ?? throw new WorkspaceException($"There is no task {number} in project {projectKey}.");
 
-    private LocalTask Create(string title, string body, List<string> labels, string author, string? externalId, string? url, bool closed, string kind, string summary)
+    private LocalTask Create(string title, string body, List<string> labels, string author, string? externalId, string? url, bool closed, string kind, string summary, int? parentNumber = null)
     {
         using var connection = workspace.Open();
         using var transaction = connection.BeginTransaction();
@@ -285,13 +471,30 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         var number = Convert.ToInt32(max.ExecuteScalar(), CultureInfo.InvariantCulture);
         var now = DateTimeOffset.UtcNow;
         Db.Execute(connection,
-            "INSERT INTO tasks (project_key, number, title, body, state, labels_json, external_id, external_url, author, created_at, updated_at, closed_at) "
-            + "VALUES ($k, $n, $t, $b, $s, $l, $e, $u, $a, $now, $now, $c)",
+            "INSERT INTO tasks (project_key, number, title, body, state, labels_json, external_id, external_url, author, created_at, updated_at, closed_at, parent_number) "
+            + "VALUES ($k, $n, $t, $b, $s, $l, $e, $u, $a, $now, $now, $c, $p)",
             ("$k", projectKey), ("$n", number), ("$t", title), ("$b", body), ("$s", closed ? ClosedState : OpenState), ("$l", JsonSerializer.Serialize(labels)),
-            ("$e", externalId), ("$u", url), ("$a", author), ("$now", Db.Stamp(now)), ("$c", closed ? Db.Stamp(now) : null));
+            ("$e", externalId), ("$u", url), ("$a", author), ("$now", Db.Stamp(now)), ("$c", closed ? Db.Stamp(now) : null), ("$p", parentNumber));
         AddHistory(connection, number, kind, summary, null, now, synced: externalId is not null);
         transaction.Commit();
         return GetCore(connection, number)!;
+    }
+
+    private List<LocalTask> ChildrenCore(SqliteConnection connection, int parentNumber) =>
+        Db.Query(connection, ReadTask, $"{Select} WHERE project_key = $k AND parent_number = $p ORDER BY number", ("$k", projectKey), ("$p", parentNumber));
+
+    /// <summary>Closes the parent when the child that was just closed was the last open one.</summary>
+    private void CloseParentWhenDone(SqliteConnection connection, int parentNumber, int closedChild, DateTimeOffset now)
+    {
+        var parent = GetCore(connection, parentNumber);
+        if (parent is null || parent.Closed || ChildrenCore(connection, parentNumber).Any(c => !c.Closed && c.Number != closedChild))
+        {
+            return;
+        }
+
+        Db.Execute(connection, "UPDATE tasks SET state = $s, closed_at = $t, updated_at = $t WHERE project_key = $k AND number = $n",
+            ("$s", ClosedState), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", parentNumber));
+        AddHistory(connection, parentNumber, HistoryKind.Closed, "Closed automatically: all child tasks are closed.", null, now);
     }
 
     private bool SetState(int number, bool close, string? author)
@@ -308,6 +511,11 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         Db.Execute(connection, "UPDATE tasks SET state = $s, closed_at = $c, updated_at = $t WHERE project_key = $k AND number = $n",
             ("$s", close ? ClosedState : OpenState), ("$c", close ? Db.Stamp(now) : null), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", number));
         AddHistory(connection, number, close ? HistoryKind.Closed : HistoryKind.Reopened, (close ? "Closed" : "Reopened") + $" by {author ?? DefaultAuthor()}.", null, now);
+        if (close && task.ParentNumber is { } parentNumber)
+        {
+            CloseParentWhenDone(connection, parentNumber, number, now);
+        }
+
         transaction.Commit();
         return true;
     }

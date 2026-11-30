@@ -16,7 +16,8 @@ public sealed record AdoDraft
     public string ClientSecretVariable { get; init; } = "AUTOPILOT_ADO_CLIENT_SECRET";
 }
 
-public sealed record RoleDraft(string? Model, int MaxToolCalls);
+/// <summary>One role's settings. <paramref name="AllowedCommands"/> null keeps the saved list.</summary>
+public sealed record RoleDraft(string? Model, int MaxToolCalls, IReadOnlyList<string>? AllowedCommands = null);
 
 public sealed record IdentityDraft(string Name, string Email);
 
@@ -41,11 +42,22 @@ public sealed record ProjectDraft
     public RoleDraft Triage { get; init; } = new(null, 20);
     public RoleDraft Implementer { get; init; } = new(null, 60);
     public RoleDraft Reviewer { get; init; } = new(null, 30);
-    public int MaxFilesChanged { get; init; } = 6;
-    public int MaxSourceLinesChanged { get; init; } = 150;
-    public int MaxTestLinesChanged { get; init; } = 300;
+
+    /// <summary>pool.master.model. Null or empty means the claude CLI's default.</summary>
+    public string? MasterModel { get; init; }
+
+    // Doubles, so a non-whole number reaches the save check and is named, instead of failing to parse.
+    public double MaxFilesChanged { get; init; } = 6;
+    public double MaxSourceLinesChanged { get; init; } = 150;
     public bool RequireTestChange { get; init; } = true;
+
+    /// <summary>Glob patterns that mark a test file. Null keeps the saved list.</summary>
+    public IReadOnlyList<string>? TestPaths { get; init; }
+
     public string Trust { get; init; } = TrustLevels.Ask;
+
+    /// <summary>Which of the repository's own agent assets a run may see: none (the default), rules or rules+skills.</summary>
+    public string RepoAssets { get; init; } = Core.Config.RepoAssets.None;
 
     /// <summary>Always "human": the agent never merges.</summary>
     public string MergeBy => MergeConfig.Human;
@@ -79,16 +91,21 @@ public sealed record ProjectDraft
                 ClientSecretVariable = Get("clientSecretVariable", "AUTOPILOT_ADO_CLIENT_SECRET"),
             },
             Identity = new IdentityDraft(config.Identity?.Name ?? "Autopilot", config.Identity?.Email ?? "autopilot@localhost"),
-            Triage = new RoleDraft(config.Roles.Triage.Model, config.Roles.Triage.MaxToolCalls),
-            Implementer = new RoleDraft(config.Roles.Implementer.Model, config.Roles.Implementer.MaxToolCalls),
-            Reviewer = new RoleDraft(config.Roles.Reviewer.Model, config.Roles.Reviewer.MaxToolCalls),
+            Triage = new RoleDraft(config.Roles.Triage.Model, config.Roles.Triage.MaxToolCalls, config.Roles.Triage.AllowedCommands),
+            Implementer = new RoleDraft(config.Roles.Implementer.Model, config.Roles.Implementer.MaxToolCalls, config.Roles.Implementer.AllowedCommands),
+            Reviewer = new RoleDraft(config.Roles.Reviewer.Model, config.Roles.Reviewer.MaxToolCalls, config.Roles.Reviewer.AllowedCommands),
+            MasterModel = config.Pool?.Master?.Model,
             MaxFilesChanged = config.Gate.MaxFilesChanged,
             MaxSourceLinesChanged = config.Gate.MaxSourceLinesChanged,
-            MaxTestLinesChanged = config.Gate.MaxTestLinesChanged,
             RequireTestChange = config.Gate.RequireTestChange,
+            TestPaths = config.Gate.TestPaths,
             Trust = config.Trust,
+            RepoAssets = config.RepoAssets,
         };
     }
+
+    private static int ToLimit(double value) =>
+        double.IsNaN(value) ? 0 : (int)Math.Clamp(Math.Round(value), int.MinValue, int.MaxValue);
 
     /// <summary>Applies the draft onto <paramref name="current"/>; settings the draft does not cover are kept.</summary>
     public AutopilotConfig ApplyTo(AutopilotConfig current)
@@ -141,20 +158,25 @@ public sealed record ProjectDraft
             Context = Clean(Context),
             Identity = new IdentityConfig { Name = Identity.Name.Trim(), Email = Identity.Email.Trim() },
             Trust = Trust,
+            RepoAssets = RepoAssets,
             Gate = current.Gate with
             {
-                MaxFilesChanged = MaxFilesChanged,
-                MaxSourceLinesChanged = MaxSourceLinesChanged,
-                MaxTestLinesChanged = MaxTestLinesChanged,
+                MaxFilesChanged = ToLimit(MaxFilesChanged),
+                MaxSourceLinesChanged = ToLimit(MaxSourceLinesChanged),
                 RequireTestChange = RequireTestChange,
+                TestPaths = TestPaths is null ? current.Gate.TestPaths : Clean(TestPaths),
             },
             Roles = new RolesConfig
             {
-                Triage = current.Roles.Triage with { Model = Model(Triage.Model), MaxToolCalls = Triage.MaxToolCalls },
-                Implementer = current.Roles.Implementer with { Model = Model(Implementer.Model), MaxToolCalls = Implementer.MaxToolCalls },
-                Reviewer = current.Roles.Reviewer with { Model = Model(Reviewer.Model), MaxToolCalls = Reviewer.MaxToolCalls },
+                Triage = current.Roles.Triage with { Model = Model(Triage.Model), MaxToolCalls = Triage.MaxToolCalls, AllowedCommands = Triage.AllowedCommands is null ? current.Roles.Triage.AllowedCommands : Clean(Triage.AllowedCommands) },
+                Implementer = current.Roles.Implementer with { Model = Model(Implementer.Model), MaxToolCalls = Implementer.MaxToolCalls, AllowedCommands = Implementer.AllowedCommands is null ? current.Roles.Implementer.AllowedCommands : Clean(Implementer.AllowedCommands) },
+                Reviewer = current.Roles.Reviewer with { Model = Model(Reviewer.Model), MaxToolCalls = Reviewer.MaxToolCalls, AllowedCommands = Reviewer.AllowedCommands is null ? current.Roles.Reviewer.AllowedCommands : Clean(Reviewer.AllowedCommands) },
             },
             Modules = current.Modules with { WorkItems = workItems, Publisher = publisher },
+            Pool = (current.Pool ?? new PoolConfig()) with
+            {
+                Master = ((current.Pool ?? new PoolConfig()).Master ?? new PoolMasterConfig()) with { Model = Model(MasterModel) },
+            },
         };
     }
 }

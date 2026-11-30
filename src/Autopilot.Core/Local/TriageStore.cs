@@ -25,6 +25,22 @@ public sealed class TriageStore(string projectRoot, string? dataFolder = null)
         await File.WriteAllTextAsync(MarkdownPath(item.Id), ToMarkdown(item.Id, item.Title, result), ct).ConfigureAwait(false);
     }
 
+    public string BasePath(string id) => Path.Combine(Folder, ProjectPaths.SafeId(id) + ".base");
+
+    /// <summary>Remembers the base commit the code was read at when this item was triaged.</summary>
+    public async Task SaveBaseCommitAsync(string id, string commit, CancellationToken ct)
+    {
+        Directory.CreateDirectory(Folder);
+        await File.WriteAllTextAsync(BasePath(id), commit, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The base commit of the last triage, or null (no triage, or one from before this was kept).</summary>
+    public async Task<string?> LoadBaseCommitAsync(string id, CancellationToken ct)
+    {
+        var path = BasePath(id);
+        return File.Exists(path) ? (await File.ReadAllTextAsync(path, ct).ConfigureAwait(false)).Trim() : null;
+    }
+
     public async Task<TriageResult?> LoadAsync(string id, CancellationToken ct) =>
         (await LoadRecordAsync(id, ct).ConfigureAwait(false))?.Result;
 
@@ -51,7 +67,10 @@ public sealed class TriageStore(string projectRoot, string? dataFolder = null)
     public static string TextHash(WorkItem item)
     {
         ArgumentNullException.ThrowIfNull(item);
-        var text = (item.Title ?? string.Empty) + "\n" + (item.Body ?? string.Empty);
+        // Notes the pool added below the marker are not part of the text a person wrote.
+        var body = item.Body ?? string.Empty;
+        var notes = body.IndexOf(Pool.PoolNotesWorkItemSource.Marker, StringComparison.Ordinal);
+        var text = (item.Title ?? string.Empty) + "\n" + (notes >= 0 ? body[..notes] : body);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     }
 

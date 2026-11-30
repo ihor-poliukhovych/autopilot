@@ -8,6 +8,7 @@ using Autopilot.Core.Pool;
 using Autopilot.Core.Settings;
 using Autopilot.Core.Workspace;
 using Microsoft.AspNetCore.Http.Json;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 
 namespace Autopilot.Web;
@@ -61,7 +62,14 @@ public static class WebUi
         builder.Services.AddSingleton<SetupService>();
         builder.Services.AddSingleton<TaskOperations>();
         builder.Services.AddSingleton<PoolOperations>();
+        builder.Services.AddSingleton<AutopilotModeOperations>();
         builder.Services.AddSingleton<RunOperations>();
+        builder.Services.AddSingleton<KbOperations>();
+        // Until a real analyst is wired in, the onboarding analysis reports 'not available'; a host may register its own first.
+        builder.Services.TryAddSingleton<Autopilot.Core.Onboarding.IOnboardingAnalyst, NotAvailableOnboardingAnalyst>();
+        builder.Services.AddSingleton<OnboardingOperations>();
+        // Error reports go nowhere until a host registers its own sink; the default makes no network call.
+        builder.Services.TryAddSingleton<IErrorReportSink, NoOpErrorReportSink>();
 
         var app = builder.Build();
         app.Use(Timing(options));
@@ -152,6 +160,7 @@ public static class WebUi
             {
                 NotFoundException => (404, (IReadOnlyList<string>)[ex.Message]),
                 ConflictException => (409, [ex.Message]),
+                Autopilot.Core.Knowledge.KbProposalException => (409, [ex.Message]),
                 SetupRefusedException e => (400, e.Problems),
                 SettingsInvalidException e => (400, e.Problems),
                 WorkspaceException or ConfigException or ArgumentException or BadHttpRequestException or JsonException => (400, [ex.Message]),

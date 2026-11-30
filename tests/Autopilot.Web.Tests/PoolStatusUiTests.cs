@@ -1,0 +1,244 @@
+namespace Autopilot.Web.Tests;
+
+/// <summary>Reads files of the web project from the repository, found by walking up from the test folder.</summary>
+internal static class WwwrootFiles
+{
+    public static string Read(string relative) => ReadSource(Path.Combine("wwwroot", relative));
+
+    public static string ReadSource(string relative)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var path = Path.Combine(dir.FullName, "src", "Autopilot.Web", relative);
+            if (File.Exists(path)) return File.ReadAllText(path);
+            dir = dir.Parent;
+        }
+
+        throw new FileNotFoundException(relative + " not found above " + AppContext.BaseDirectory);
+    }
+
+    /// <summary>The full path of a file under wwwroot, for tools that need a path.</summary>
+    public static string FullPath(string relative)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var path = Path.Combine(dir.FullName, "src", "Autopilot.Web", "wwwroot", relative);
+            if (File.Exists(path)) return path;
+            dir = dir.Parent;
+        }
+
+        throw new FileNotFoundException(relative);
+    }
+}
+
+/// <summary>What the Pool page is made of: the source of the page, checked for the parts the design asks for.</summary>
+public sealed class PoolStatusUiTests
+{
+    private static string Wwwroot(string relative) => WwwrootFiles.Read(relative);
+
+    // Owner, 30 Nov: the five-step stepper (Planned, Running, Waiting for you, Final PR, Done) is gone; the progress
+    // starts with the percent done and the time left.
+    [Fact]
+    public void The_progress_has_no_five_step_stepper_and_leads_with_percent_and_time_left()
+    {
+        var js = Wwwroot("js/poolstatus.js");
+        Assert.DoesNotContain("export const STEPS", js);
+        Assert.DoesNotContain("export function stepper(", js);
+        var pool = Wwwroot("js/pool.js");
+        Assert.DoesNotContain("pool-steps", pool);
+        Assert.Contains("'pool-eta'", pool);
+        Assert.DoesNotContain(".pool-step", Wwwroot("app.css"));
+    }
+
+    [Fact]
+    public void Strip_queue_and_events_use_the_status_fields()
+    {
+        var status = Wwwroot("js/poolstatus.js");
+        var js = Wwwroot("js/pool.js");
+        Assert.Contains("status?.progress?.done", status);
+        Assert.Contains("status?.queue", status);
+        Assert.Contains("status?.timeline", status);
+        Assert.Contains("status?.agentRunsToday", status);
+        Assert.Contains("entry?.taskId", status);
+        Assert.Contains("rowPill(row, slot, waitOf(status, row.id))", js);
+        Assert.Contains("queueWindow(rows, showAllRows)", js);
+        Assert.Contains("eventWindow(status?.timeline, showAllEvents)", js);
+        Assert.Contains("/pool/status", js);
+        Assert.Contains("Nothing has run yet", js);
+    }
+
+    [Fact]
+    public void Status_is_read_again_by_the_existing_poll_and_an_open_menu_is_not_redrawn()
+    {
+        var js = Wwwroot("js/pool.js");
+        // #574: the live indicator reads again every 10 s (D-047), like the other self-refreshing pages.
+        Assert.Contains("EVERY_S = 10", js);
+        Assert.Contains("liveIndicator({ every: EVERY_S", js);
+        var refresh = js[js.IndexOf("async function refresh", StringComparison.Ordinal)..];
+        refresh = refresh[..refresh.IndexOf("// ----- the run confirmation", StringComparison.Ordinal)];
+        Assert.Contains("/pool/status", refresh);
+        Assert.Contains("if (menuOpen) afterMenu = redraw", refresh);
+    }
+
+    [Fact]
+    public void Queue_rows_have_one_pill_one_menu_with_the_five_actions_and_44px_targets()
+    {
+        var js = Wwwroot("js/pool.js");
+        var css = Wwwroot("app.css");
+        foreach (var label in new[] { "'Move to top'", "'Move up'", "'Move down'", "'Open task'", "'Remove from pool'" })
+        {
+            Assert.Contains(label, js);
+        }
+
+        Assert.Contains("'aria-haspopup': 'menu'", js);
+        Assert.Contains("role: 'menuitem'", js);
+        Assert.Contains("ev.key === 'Escape'", js);
+        Assert.Contains("ev.key === 'ArrowDown'", js);
+        Assert.Matches(@"\.pool-q\s*\{[^}]*height: 44px", css);
+        Assert.Matches(@"button\.pool-kebab\s*\{[^}]*width: 44px; height: 44px", css);
+    }
+
+    [Fact]
+    public void Run_dialog_uses_the_existing_start_request_with_a_trapped_focus()
+    {
+        var js = Wwwroot("js/pool.js");
+        Assert.Contains("'Confirm and run'", js);
+        Assert.Contains("/pool/run", js);
+        Assert.Contains("Nothing starts until you confirm.", js);
+        var dom = Wwwroot("js/dom.js");
+        Assert.Contains("trapTab(dialog, ev)", dom);
+        Assert.Contains("dialog.showModal()", dom);
+        Assert.Contains("'cancel'", dom);
+    }
+
+    [Fact]
+    public void Settings_open_in_place_from_Settings_in_effect_and_the_columns_follow_the_board()
+    {
+        var js = Wwwroot("js/pool.js");
+        var unattended = Wwwroot("js/poolunattended.js");
+        // #574: running now and the queue on the left, events and the settings in effect on the right; Change opens
+        // the settings editor (the same panel as before) inside the Settings in effect panel.
+        Assert.Contains("h('div', { class: 'pool-col' }, slotsPanel, queue)", js);
+        Assert.Contains("h('div', { class: 'pool-col' }, events, facts)", js);
+        Assert.Contains("put(editor, extra.element)", js);
+        Assert.Contains("'aria-controls': 'pool-editor'", js);
+        Assert.Contains("h('details', { class: 'card pool-panel', open: true", unattended);
+        Assert.Contains("place(live, finalPrCard(key, status, reload), parkedCard(key, status, reload), selfAnsweredCard(key, status, reload), decisionsCard(key, status, reload))", unattended);
+        Assert.Contains("right: live", unattended);
+    }
+
+    [Fact]
+    public void Phone_and_tablet_stack_the_columns_and_wrap_the_tiles()
+    {
+        var css = Wwwroot("app.css");
+        var phone = css[css.IndexOf("/* Pool page on a tablet and a phone", StringComparison.Ordinal)..];
+        Assert.Contains("@media (max-width: 1180px) { .pool-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .pool-cols { grid-template-columns: minmax(0, 1fr); } }", phone);
+        Assert.Contains(".pool-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }", phone);
+        Assert.Contains("grid-template-areas: \"t num\" \"subs subs\"", phone);
+    }
+
+    [Fact]
+    public void Integration_block_shows_five_newest_collapsed_and_all_when_toggled()
+    {
+        var js = Wwwroot("js/poolintegration.js");
+        Assert.Contains("COLLAPSED_COUNT = 5", js);
+        Assert.Contains("sorted.slice(0, COLLAPSED_COUNT)", js);
+        Assert.Contains("new Date(b.mergedAt) - new Date(a.mergedAt)", js);
+        Assert.Contains("sorted.length > COLLAPSED_COUNT", js);
+        Assert.Contains("`Show all ${sorted.length}`", js);
+        Assert.Contains("'Show fewer'", js);
+        Assert.Contains("tasks'} merged", js);
+        Assert.Contains("#${m.workItemId} (${m.taskBranch})", js);
+        Assert.Contains("mergesList(i.merges)", Wwwroot("js/poolunattended.js"));
+        var css = Wwwroot("app.css");
+        var block = css[css.IndexOf("/* Integration branch block", StringComparison.Ordinal)..css.IndexOf("/* Pool page on a tablet and a phone", StringComparison.Ordinal)];
+        Assert.DoesNotContain("max-height", block);
+        Assert.DoesNotContain("overflow", block);
+    }
+
+    [Fact]
+    public void Integration_block_groups_the_expanded_list_by_day()
+    {
+        var js = Wwwroot("js/poolintegration.js");
+        Assert.Contains("'Today'", js);
+        Assert.Contains("'Yesterday'", js);
+        Assert.Contains("toLocaleDateString", js);
+        Assert.Contains("groupByDay(sorted)", js);
+        Assert.Contains("getFullYear(), d.getMonth(), d.getDate()", js);
+    }
+
+    [Fact]
+    public void Integration_block_remembers_the_choice_and_defaults_to_collapsed()
+    {
+        var js = Wwwroot("js/poolintegration.js");
+        Assert.Contains("localStorage.getItem(EXPANDED_KEY) === 'true'", js);
+        Assert.Contains("localStorage.setItem(EXPANDED_KEY", js);
+        Assert.Contains("catch { return false; }", js);
+    }
+
+    [Fact]
+    public void A_unit_is_a_suffix_inside_the_number_field_wrapper()
+    {
+        var js = Wwwroot("js/poolunattended.js");
+        Assert.Contains("h('span', { class: 'pool-numbox' }, input, unit ? h('span', { class: 'pool-unit'", js);
+        Assert.Contains("n => ({ stopAtUsagePercent: n }), '%')", js);
+        Assert.DoesNotContain("pool-with-unit", js);
+    }
+
+    [Fact]
+    public void Number_fields_share_one_box_and_the_unit_is_right_aligned()
+    {
+        var css = Wwwroot("app.css");
+        Assert.Contains(".pool-numbox { display: inline-flex; align-items: center; box-sizing: border-box; width: 6rem; height: var(--h-control);", css);
+        Assert.Contains("text-align: right", css[css.IndexOf(".pool-numbox input.pool-num", StringComparison.Ordinal)..]);
+        Assert.Contains(".pool-unit {", css);
+        Assert.Contains(".pool-set { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 48px;", css);
+    }
+
+    [Fact]
+    public void The_schedule_form_is_a_two_column_grid_that_becomes_one_column_on_a_phone()
+    {
+        var css = Wwwroot("app.css");
+        Assert.Contains(".pool-sched-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));", css);
+        var phone = css[css.IndexOf("@media (max-width: 640px)", css.IndexOf(".pool-sched-grid", StringComparison.Ordinal), StringComparison.Ordinal)..];
+        Assert.Contains(".pool-sched-grid { grid-template-columns: minmax(0, 1fr); }", phone);
+        Assert.Contains(".pool-sched .field select { box-sizing: border-box; width: 100%; height: var(--h-control);", css.Replace(".pool-sched .field input:not([type=\"checkbox\"]), ", ""));
+    }
+
+    [Fact]
+    public void The_schedule_form_has_one_help_line_a_primary_and_a_secondary_button_and_marks_optional_once()
+    {
+        var js = Wwwroot("js/poolunattended.js");
+        Assert.DoesNotContain("Nothing is scheduled.", js);
+        Assert.Contains("'Review and schedule')", js);
+        Assert.Contains("class: 'primary'", js);
+        Assert.Contains("class: 'secondary', onclick: () => closeForm() }, 'Cancel')", js);
+        Assert.Contains("'Stop starting tasks at (optional)'", js);
+        Assert.Contains("'Most tasks (optional)'", js);
+        Assert.DoesNotContain("'Optional.'", js);
+        Assert.Equal(1, js.Split("It runs on this computer, as your user. Results are drafts").Length - 1);
+    }
+
+    [Fact]
+    public void The_schedule_row_says_Not_scheduled_when_unset_and_the_plan_when_set()
+    {
+        var js = Wwwroot("js/poolunattended.js");
+        Assert.Contains("export function scheduleSummaryText(schedule)", js);
+        Assert.Contains("if (!schedule.set) return 'Not scheduled';", js);
+        // 'every day 02:00' with an until of 06:00 reads 'Every day 02:00, stops starting at 06:00'.
+        Assert.Contains("when.charAt(0).toUpperCase()}${when.slice(1)}${p.until ? `, stops starting at ${p.until}` : ''}", js);
+        Assert.Contains("scheduleSummaryText(schedule)", js);
+    }
+
+    [Fact]
+    public void An_override_marker_is_drawn_only_where_the_api_sends_the_project_default()
+    {
+        var unattended = Wwwroot("js/poolunattended.js");
+        Assert.Contains("overrides(s)", unattended);
+        Assert.Contains("Project default:", unattended);
+        // The backend stores no project default for a pool setting, so it sends no `defaults` and nothing is marked.
+        Assert.DoesNotContain("Defaults", WwwrootFiles.ReadSource("Operations.cs"));
+    }
+}

@@ -1,0 +1,219 @@
+using Autopilot.Core;
+using Autopilot.Core.Local;
+using Autopilot.Core.Pool;
+using Autopilot.Core.Tasks;
+
+namespace Autopilot.Web.Tests;
+
+/// <summary>The Inbox list: needs-human questions and parked tasks together, oldest first.</summary>
+public sealed class InboxApiTests
+{
+    private const string Inbox = "/api/projects/demo/inbox";
+
+    [Fact]
+    public async Task An_empty_project_returns_an_empty_list()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        Assert.Empty(items.EnumerateArray());
+    }
+
+    [Fact]
+    public async Task A_pause_the_pool_set_itself_is_one_item_with_the_reason_and_the_reset_time()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var retryAt = DateTimeOffset.UtcNow.AddHours(2);
+        new PoolStateStore(ui.Workspace, "demo").Pause(Autopilot.Core.Evals.UsageLimit.Reason, retryAt, DateTimeOffset.UtcNow);
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        var item = Assert.Single(items.EnumerateArray());
+        Assert.Equal("paused", item.GetProperty("kind").GetString());
+        Assert.Equal("pool", item.GetProperty("id").GetString());
+        Assert.Equal(Autopilot.Core.Evals.UsageLimit.Reason, item.GetProperty("parkReason").GetString());
+        Assert.True(item.GetProperty("pause").GetProperty("accountProblem").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_pause_a_person_set_is_not_in_the_inbox()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        new PoolStateStore(ui.Workspace, "demo").Pause(PoolStateStore.PersonPauseReason, null, DateTimeOffset.UtcNow);
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        Assert.Empty(items.EnumerateArray());
+    }
+
+    [Fact]
+    public async Task An_answered_question_leaves_the_inbox_in_or_outside_the_pool()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        tasks.Add("in the pool");      // 1
+        tasks.Add("not in the pool");  // 2
+        tasks.Add("not answered");     // 3
+        var triage = new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"));
+        foreach (var n in new[] { 1, 2, 3 })
+        {
+            await triage.SaveAsync(LocalTaskWorkItemSource.ToItem(tasks.Get(n)!),
+                new TriageResult(TriageLabel.NeedsHuman, "Which order? (A) by name, (B) by date.", [], RiskLevel.Low, ["by name", "by date"], 0), CancellationToken.None);
+        }
+
+        new PoolService(ui.Workspace, "demo").Add("1");
+        await ui.PostAsync("/api/projects/demo/tasks/1/answer", new { text = "Option A: by name" });
+        await ui.PostAsync("/api/projects/demo/tasks/2/answer", new { text = "Option B: by date" });
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        Assert.Equal(["3"], items.EnumerateArray().Select(e => e.GetProperty("id").GetString()));
+    }
+
+    [Fact]
+    public async Task A_parked_task_whose_question_was_answered_leaves_the_inbox()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        tasks.Add("answered");      // 1
+        tasks.Add("not answered");  // 2
+        var triage = new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"));
+        foreach (var n in new[] { 1, 2 })
+        {
+            await triage.SaveAsync(LocalTaskWorkItemSource.ToItem(tasks.Get(n)!),
+                new TriageResult(TriageLabel.NeedsHuman, "Split it? (A) yes, (B) no.", [], RiskLevel.Low, ["yes", "no"], 0), CancellationToken.None);
+        }
+
+        var state = new PoolStateStore(ui.Workspace, "demo");
+        state.Park("1", "other", "Still not ready after the master's answer.", DateTimeOffset.UtcNow);
+        state.Park("2", "other", "Still not ready after the master's answer.", DateTimeOffset.UtcNow);
+        await ui.PostAsync("/api/projects/demo/tasks/1/answer", new { text = "Option B: no" });
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        Assert.Equal(["2"], items.EnumerateArray().Select(e => e.GetProperty("id").GetString()));
+    }
+
+    [Fact]
+    public async Task A_question_of_a_task_that_waits_for_an_open_task_is_not_shown()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        tasks.Add("base");                               // 1
+        tasks.Add("waits", labels: ["depends-on:1"]);    // 2
+        tasks.Add("waited", labels: ["depends-on:99"]);  // 3, its dependency is not open
+        var triage = new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"));
+        foreach (var n in new[] { 1, 2, 3 })
+        {
+            await triage.SaveAsync(LocalTaskWorkItemSource.ToItem(tasks.Get(n)!),
+                new TriageResult(TriageLabel.NeedsHuman, "The code it builds on does not exist yet. Wait?", [], RiskLevel.Low, ["wait", "build"], 0), CancellationToken.None);
+        }
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        Assert.Equal(["1", "3"], items.EnumerateArray().Select(e => e.GetProperty("id").GetString()).Order());
+    }
+
+    [Fact]
+    public async Task A_closed_task_drops_its_parked_entry_and_question_but_an_open_one_stays()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        for (var i = 1; i <= 3; i++)
+        {
+            await ui.PostAsync("/api/projects/demo/tasks", new { title = "Task " + i, body = "Do it." });
+        }
+
+        var triage = new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"));
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        await triage.SaveAsync(LocalTaskWorkItemSource.ToItem(tasks.Get(1)!),
+            new TriageResult(TriageLabel.NeedsHuman, "Which order? (A) by name, (B) by date.", [], RiskLevel.Low, ["by name", "by date"], 0), CancellationToken.None);
+        var state = new PoolStateStore(ui.Workspace, "demo");
+        state.Park("1", "other", "Gave up.", DateTimeOffset.UtcNow);
+        state.Park("2", "other", "Gave up.", DateTimeOffset.UtcNow);
+        state.Park("3", "other", "Gave up.", DateTimeOffset.UtcNow);
+        state.Park("99", "other", "Task was removed.", DateTimeOffset.UtcNow);
+        tasks.Close(1);
+        tasks.Close(2);
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        Assert.Equal(["3"], items.EnumerateArray().Select(e => e.GetProperty("id").GetString()));
+        Assert.Equal(["3"], state.Parked().Select(p => p.WorkItemId));
+    }
+
+    [Fact]
+    public async Task A_task_with_a_question_and_a_parked_entry_shows_one_question_row_with_the_park_reason()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        for (var i = 1; i <= 3; i++)
+        {
+            await ui.PostAsync("/api/projects/demo/tasks", new { title = "Task " + i, body = "Do it." });
+        }
+
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        var triage = new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"));
+        foreach (var n in new[] { 1, 2 })
+        {
+            await triage.SaveAsync(LocalTaskWorkItemSource.ToItem(tasks.Get(n)!),
+                new TriageResult(TriageLabel.NeedsHuman, "Which order?", [], RiskLevel.Low, ["a", "b"], 0), CancellationToken.None);
+        }
+        var state = new PoolStateStore(ui.Workspace, "demo");
+        state.Park("1", "other", "Gave up after two tries.", DateTimeOffset.UtcNow);
+        state.Park("3", "other", "Needs a decision.", DateTimeOffset.UtcNow);
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        var list = items.EnumerateArray().ToArray();
+        var ids = list.Select(e => e.GetProperty("id").GetString()).ToArray();
+        Assert.Equal(ids.Distinct(), ids);
+        Assert.Equal(["1", "2", "3"], ids.Order());
+        var byId = list.ToDictionary(e => e.GetProperty("id").GetString()!);
+        Assert.Equal("question", byId["1"].GetProperty("kind").GetString());
+        Assert.Equal("Gave up after two tries.", byId["1"].GetProperty("parkReason").GetString());
+        Assert.Equal("question", byId["2"].GetProperty("kind").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, byId["2"].GetProperty("parkReason").ValueKind);
+        Assert.Equal("parked", byId["3"].GetProperty("kind").GetString());
+        var times = list.Select(e => e.GetProperty("createdAt").GetDateTimeOffset()).ToArray();
+        Assert.Equal(times.Order(), times);
+    }
+
+    [Fact]
+    public async Task Questions_and_parked_tasks_come_in_one_list_oldest_first()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        for (var i = 1; i <= 3; i++)
+        {
+            await ui.PostAsync("/api/projects/demo/tasks", new { title = "Task " + i, body = "Do it." });
+        }
+
+        var item = LocalTaskWorkItemSource.ToItem(new LocalTaskService(ui.Workspace, "demo").Get(1)!);
+        await new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"))
+            .SaveAsync(item, new TriageResult(TriageLabel.NeedsHuman, "Which order? (A) by name, (B) by date.", [], RiskLevel.Low, ["by name", "by date"], 0), CancellationToken.None);
+        var state = new PoolStateStore(ui.Workspace, "demo");
+        state.Park("3", "paid", "It costs money.", DateTimeOffset.UtcNow.AddHours(1));
+        state.Park("2", "other", "Gave up after two tries.", DateTimeOffset.UtcNow.AddHours(-1));
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        var list = items.EnumerateArray().ToArray();
+        Assert.Equal(["parked", "question", "parked"], list.Select(e => e.GetProperty("kind").GetString()));
+        Assert.Equal(["2", "1", "3"], list.Select(e => e.GetProperty("id").GetString()));
+        Assert.Equal("Task 2", list[0].GetProperty("title").GetString());
+        Assert.Equal("Gave up after two tries.", list[0].GetProperty("parkReason").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, list[1].GetProperty("parkReason").ValueKind);
+        Assert.Equal(["by name", "by date"], list[1].GetProperty("question").GetProperty("options").EnumerateArray().Select(o => o.GetString()));
+        Assert.All(list, e => Assert.NotEqual(default, e.GetProperty("createdAt").GetDateTimeOffset()));
+        Assert.True(list[0].GetProperty("createdAt").GetDateTimeOffset() < list[1].GetProperty("createdAt").GetDateTimeOffset());
+        Assert.True(list[1].GetProperty("createdAt").GetDateTimeOffset() < list[2].GetProperty("createdAt").GetDateTimeOffset());
+    }
+}

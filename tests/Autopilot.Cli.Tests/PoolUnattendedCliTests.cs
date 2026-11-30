@@ -4,6 +4,8 @@ using Autopilot.Core.Config;
 using Autopilot.Core.Facts;
 using Autopilot.Core.Gate;
 using Autopilot.Core.Git;
+using Autopilot.Core.Local;
+using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Process;
 using Autopilot.Core.Scheduling;
@@ -48,7 +50,46 @@ public sealed class PoolUnattendedCliTests : IDisposable
     // ---------- integration branch on a real repository ----------
 
     private static AutopilotConfig Config(Func<AutopilotConfig, AutopilotConfig>? change = null) =>
-        (change ?? (c => c))(new AutopilotConfig { Commands = new CommandsConfig { Build = "echo build", Test = "echo test" } });
+        (change ?? (c => c))(new AutopilotConfig
+        {
+            Commands = new CommandsConfig { Build = "echo build", Test = "echo test" },
+            Pool = new PoolConfig { Integration = new IntegrationConfig { Verify = IntegrationVerifyModes.Always } },
+        });
+
+    private static AutopilotConfig SkippingConfig() =>
+        Config(c => c with { Pool = c.Pool with { Integration = new IntegrationConfig { Verify = IntegrationVerifyModes.Changed } } });
+
+    [Fact]
+    public async Task A_merge_that_is_exactly_the_tree_the_gate_checked_is_not_built_and_tested_again()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}\n" });
+        var calls = 0;
+        var service = Service(repo, SkippingConfig(), (_, _) => { calls++; return Task.FromResult((false, FailingOutput)); });
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default);
+        await TaskBranchAsync(repo, "autopilot/1", "src/one.cs", "class One {}\n");
+
+        var merged = await service.MergeAsync("1", "autopilot/1", default);
+
+        Assert.True(merged.Merged, merged.Message);
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task A_merge_that_differs_from_the_checked_tree_is_still_built_and_tested()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}\n" });
+        var calls = 0;
+        var service = Service(repo, SkippingConfig(), (_, _) => { calls++; return Task.FromResult((true, string.Empty)); });
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default);
+        await TaskBranchAsync(repo, "autopilot/1", "src/one.cs", "class One {}\n");
+        await TaskBranchAsync(repo, "autopilot/2", "src/two.cs", "class Two {}\n");
+        Assert.True((await service.MergeAsync("1", "autopilot/1", default)).Merged);
+        Assert.Equal(0, calls); // the first one was the checked tree
+
+        Assert.True((await service.MergeAsync("2", "autopilot/2", default)).Merged);
+
+        Assert.Equal(1, calls); // the second one brings task 1 along: nobody checked that tree
+    }
 
     private IntegrationService Service(TestRepo repo, AutopilotConfig config, Func<string, CancellationToken, Task<(bool Ok, string Message)>>? verify = null) =>
         new(new Ws(WorkspacePath), "demo", repo.Git, config, repo.WorktreeRoot, verify ?? ((_, _) => Task.FromResult((true, string.Empty))));
@@ -81,10 +122,146 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.True(merged.Merged, merged.Message);
         Assert.Contains("class One {}", await repo.GitAsync("show", $"{branch}:src/one.cs"), StringComparison.Ordinal);
         Assert.Equal(mainBefore, (await repo.GitAsync("rev-parse", "main")).Trim()); // the base branch is untouched
+        Assert.Equal("chore: merge task 1", (await repo.GitAsync("log", "-1", "--format=%s", branch!)).Trim());
         var info = service.Info();
         Assert.Equal(branch, info.Branch);
         Assert.Equal("1", Assert.Single(info.Merges).WorkItemId);
         Assert.False(Directory.Exists(Path.Combine(repo.WorktreeRoot, IntegrationService.WorktreeName)));
+    }
+
+    [Fact]
+    public async Task A_new_integration_branch_is_pushed_with_its_upstream_before_any_task_targets_it()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}\n" });
+        var bare = _temp.Combine("remote.git");
+        Directory.CreateDirectory(bare);
+        Assert.True((await GitClient.RunAsync(bare, ["init", "--bare", "--quiet"])).Succeeded);
+        await repo.GitAsync("remote", "add", "origin", bare);
+        var service = Service(repo, Config());
+
+        var branch = (await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default))!;
+
+        var remote = await GitClient.RunAsync(bare, ["rev-parse", "refs/heads/" + branch]);
+        Assert.True(remote.Succeeded, remote.StandardError);
+        Assert.Equal((await repo.GitAsync("rev-parse", branch)).Trim(), remote.StandardOutput.Trim());
+        Assert.Equal($"refs/remotes/origin/{branch}", (await repo.GitAsync("rev-parse", "--symbolic-full-name", branch + "@{upstream}")).Trim());
+        Assert.False((await GitClient.RunAsync(bare, ["rev-parse", "--verify", "--quiet", "refs/heads/main"])).Succeeded); // only that branch went
+    }
+
+    [Fact]
+    public async Task A_failed_push_of_the_integration_branch_does_not_stop_the_pool()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}\n" });
+        await repo.GitAsync("remote", "add", "origin", _temp.Combine("does-not-exist.git"));
+
+        var branch = await Service(repo, Config()).EnsureBranchAsync(DateTimeOffset.UtcNow, default);
+
+        Assert.StartsWith("integration/", branch, StringComparison.Ordinal);
+    }
+
+    private static string FailingOutput => "Build FAILED.\nsrc/One.cs(3,5): error CS1002: ; expected\nsrc/One.cs(4,1): error CS0103: name missing\n    0 Warning(s)\n    2 Error(s)";
+
+    [Fact]
+    public async Task A_failed_check_is_run_twice_saves_the_full_output_and_puts_error_lines_in_the_message()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}\n" });
+        var calls = 0;
+        var service = Service(repo, Config(), (_, _) => { calls++; return Task.FromResult((false, FailingOutput)); });
+        var branch = (await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default))!;
+        var before = (await repo.GitAsync("rev-parse", branch)).Trim();
+        await TaskBranchAsync(repo, "autopilot/1", "src/one.cs", "class One {}\n");
+        var log = _temp.Combine("runs", "1", "post-merge-check.log");
+
+        var merged = await service.MergeAsync("1", "autopilot/1", default, log);
+
+        Assert.False(merged.Merged);
+        Assert.Equal(2, calls);
+        Assert.Contains("error CS1002", merged.Message, StringComparison.Ordinal);
+        Assert.Contains("error CS0103", merged.Message, StringComparison.Ordinal);
+        Assert.True(File.Exists(log));
+        var text = File.ReadAllText(log);
+        Assert.Contains("error CS1002: ; expected", text, StringComparison.Ordinal);
+        Assert.Contains("2 Error(s)", text, StringComparison.Ordinal);
+        Assert.Equal(before, (await repo.GitAsync("rev-parse", branch)).Trim());
+        Assert.Empty(service.Info().Merges);
+    }
+
+    [Fact]
+    public async Task A_check_that_passes_on_the_retry_keeps_the_merge_and_writes_no_log()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}\n" });
+        var calls = 0;
+        var service = Service(repo, Config(), (_, _) => Task.FromResult(++calls == 1 ? (false, FailingOutput) : (true, string.Empty)));
+        var branch = (await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default))!;
+        await TaskBranchAsync(repo, "autopilot/1", "src/one.cs", "class One {}\n");
+        var log = _temp.Combine("runs", "1", "post-merge-check.log");
+
+        var merged = await service.MergeAsync("1", "autopilot/1", default, log);
+
+        Assert.True(merged.Merged, merged.Message);
+        Assert.Equal(2, calls);
+        Assert.Equal("1", Assert.Single(service.Info().Merges).WorkItemId);
+        Assert.Contains("class One {}", await repo.GitAsync("show", $"{branch}:src/one.cs"), StringComparison.Ordinal);
+        Assert.False(File.Exists(log));
+    }
+
+    [Fact]
+    public async Task A_retry_that_cannot_set_up_its_checkout_still_undoes_the_merge()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}\n" });
+        var service = Service(repo, Config(), (_, _) => Task.FromResult((false, FailingOutput)));
+        var branch = (await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default))!;
+        var before = (await repo.GitAsync("rev-parse", branch)).Trim();
+        await TaskBranchAsync(repo, "autopilot/1", "src/one.cs", "class One {}\n");
+        Directory.CreateDirectory(repo.WorktreeRoot);
+        File.WriteAllText(Path.Combine(repo.WorktreeRoot, IntegrationService.WorktreeName + "-check"), "in the way"); // the fresh checkout cannot be created
+        var log = _temp.Combine("runs", "1", "post-merge-check.log");
+
+        var merged = await service.MergeAsync("1", "autopilot/1", default, log);
+
+        Assert.False(merged.Merged);
+        Assert.Equal(before, (await repo.GitAsync("rev-parse", branch)).Trim());
+        Assert.Empty(service.Info().Merges);
+        Assert.True(File.Exists(log));
+    }
+
+    [Fact]
+    public async Task IntegrateAsync_saves_the_check_log_in_the_run_folder_of_the_data_folder()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}\n" });
+        var service = Service(repo, Config(), (_, _) => Task.FromResult((false, FailingOutput)));
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default);
+        await TaskBranchAsync(repo, "autopilot/1", "src/one.cs", "class One {}\n");
+        var data = _temp.Combine("custom-data");
+        var tasks = new PipelinePoolTasks(null!, null!, new TriageStore(repo.Root, data), null, repo.Git, Config(), service);
+
+        var result = await tasks.IntegrateAsync(new ImplementResult("1", ImplementOutcome.Published, "ok", "autopilot/1"), default);
+
+        Assert.False(result!.Merged);
+        var log = Path.Combine(ProjectPaths.RunFolder(repo.Root, "1", data), "post-merge-check.log");
+        Assert.True(File.Exists(log));
+        Assert.Contains("error CS1002", File.ReadAllText(log), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(ProjectPaths.RunFolder(repo.Root, "1"), "post-merge-check.log")));
+    }
+
+    [Fact]
+    public async Task A_passing_check_is_not_retried_and_a_conflict_is_not_checked_at_all()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}\n" });
+        var calls = 0;
+        var service = Service(repo, Config(), (_, _) => { calls++; return Task.FromResult((true, string.Empty)); });
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default);
+        await TaskBranchAsync(repo, "autopilot/1", "src/one.cs", "one\n");
+        await TaskBranchAsync(repo, "autopilot/2", "src/one.cs", "two\n");
+        var log = _temp.Combine("runs", "1", "post-merge-check.log");
+
+        Assert.True((await service.MergeAsync("1", "autopilot/1", default, log)).Merged);
+        Assert.Equal(1, calls);
+        Assert.False(File.Exists(log));
+
+        var conflict = await service.MergeAsync("2", "autopilot/2", default, log);
+        Assert.False(conflict.Merged);
+        Assert.Equal(1, calls);
     }
 
     [Fact]
@@ -119,6 +296,8 @@ public sealed class PoolUnattendedCliTests : IDisposable
 
         Assert.False(conflict.Merged);
         Assert.Contains("conflicts", conflict.Message, StringComparison.Ordinal);
+        Assert.Equal(["src/a.cs"], conflict.ConflictFiles);
+        Assert.Contains("src/a.cs", conflict.Message, StringComparison.Ordinal);
         Assert.Equal(head, (await repo.GitAsync("rev-parse", branch)).Trim());
     }
 
@@ -167,6 +346,30 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.DoesNotContain(calls, c => c.Contains("merge", StringComparison.OrdinalIgnoreCase) || c.Contains("ready", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public async Task The_final_pr_title_is_conventional_for_one_task_and_for_several_and_the_body_lists_every_branch()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var service = Service(repo, Config(c => c with { Pool = c.Pool with { Integration = new IntegrationConfig { Branch = "integration/night" } } }));
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default);
+        var pattern = new System.Text.RegularExpressions.Regex(@"^[a-z]+\([a-z-]+\): \S.*$");
+
+        await TaskBranchAsync(repo, "autopilot/7", "src/seven.cs", "class Seven {}\n");
+        await service.MergeAsync("7", "autopilot/7", default);
+        var one = service.FinalPrText();
+        Assert.Matches(pattern, one.Title);
+        Assert.StartsWith("feat(pool): ", one.Title, StringComparison.Ordinal);
+        Assert.Contains("task 7", one.Title, StringComparison.Ordinal);
+
+        await TaskBranchAsync(repo, "autopilot/8", "src/eight.cs", "class Eight {}\n");
+        await service.MergeAsync("8", "autopilot/8", default);
+        var many = service.FinalPrText();
+        Assert.Matches(pattern, many.Title);
+        Assert.Equal("feat(pool): merge 2 tasks from integration/night", many.Title);
+        Assert.Contains("`autopilot/7`", many.Body, StringComparison.Ordinal);
+        Assert.Contains("`autopilot/8`", many.Body, StringComparison.Ordinal);
+    }
+
     // ---------- command line ----------
 
     private async Task<TestRepo> AddProjectAsync()
@@ -200,6 +403,27 @@ public sealed class PoolUnattendedCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_pause_sets_a_person_pause_says_so_when_already_paused_and_resume_lifts_it()
+    {
+        using var repo = await AddProjectAsync();
+        var state = new PoolStateStore(new Ws(WorkspacePath), "demo");
+
+        var first = await Cli("pool", "pause", "--project", "demo");
+        Assert.Equal(0, first.Exit);
+        Assert.Contains("The pool is paused", first.Out, StringComparison.Ordinal);
+        Assert.Equal("Paused by a person", state.CurrentPause()!.Reason);
+        Assert.Null(state.CurrentPause()!.RetryAt);
+
+        var second = await Cli("pool", "pause", "--project", "demo");
+        Assert.Equal(0, second.Exit);
+        Assert.Contains("already paused", second.Out, StringComparison.Ordinal);
+
+        var resumed = await Cli("pool", "resume", "--project", "demo");
+        Assert.Contains("no longer paused", resumed.Out, StringComparison.Ordinal);
+        Assert.Null(state.CurrentPause());
+    }
+
+    [Fact]
     public async Task Schedule_set_takes_a_date_a_repeat_a_stop_time_and_a_limit()
     {
         using var repo = await AddProjectAsync();
@@ -224,6 +448,10 @@ public sealed class PoolUnattendedCliTests : IDisposable
 
         Assert.NotEqual(0, (await Cli("schedule", "set", "--at", "2020-01-01 02:00", "--yes", "--project", "demo")).Exit);
         Assert.NotEqual(0, (await Cli("schedule", "set", "--at", "02:00", "--repeat", "someday", "--yes", "--project", "demo")).Exit);
+
+        // The weekly plan above can really be missed when the test runs on a Monday or Friday after 03:30,
+        // so the catch-up check uses a plan whose only start is in the future.
+        Assert.Equal(0, (await Cli("schedule", "set", "--at", "2099-01-05 02:00", "--yes", "--project", "demo")).Exit);
         Assert.Contains("No scheduled run was missed", (await Cli("schedule", "catch-up", "--project", "demo")).Out, StringComparison.Ordinal);
     }
 
@@ -287,6 +515,58 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.Single(json.RootElement.GetProperty("merges").EnumerateArray());
         Assert.Contains("a + b", await repo.GitAsync("show", $"{branch}:src/a.cs"), StringComparison.Ordinal);
         Assert.Equal(mainBefore, (await repo.GitAsync("rev-parse", "main")).Trim());
+    }
+
+    [Fact]
+    public async Task The_triage_command_reads_the_current_head_of_the_integration_branch_not_the_base_branch()
+    {
+        using var repo = await AddProjectAsync();
+        await Cli("task", "add", "Use the store", "--body", "Build on the Knowledge store.", "--project", "demo");
+        var branch = (await Service(repo, Config()).EnsureBranchAsync(DateTimeOffset.UtcNow, default))!;
+        var seen = new List<bool>();
+        var runner = new FakeAgentRunner((request, _) =>
+        {
+            seen.Add(File.Exists(Path.Combine(request.WorkingDirectory, "src", "Store.cs")));
+            return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "x" }, risk = "low" });
+        });
+        Assert.Equal(0, (await PoolRunAsync(runner, "triage", "1", "--project", "demo")).Exit);
+
+        // A task is merged into the integration branch; main stays as it was.
+        await TaskBranchAsync(repo, "autopilot/414", "src/Store.cs", "class Store {}\n");
+        await repo.GitAsync("branch", "-f", branch, "autopilot/414");
+        var again = await PoolRunAsync(runner, "triage", "1", "--project", "demo");
+
+        Assert.Equal(0, again.Exit);
+        Assert.Equal([false, true], seen);
+    }
+
+    // Root cause of item 509: the triage worktree is already rebuilt from a freshly resolved commit on every run, so
+    // no refresh was missing. What was wrong is which branch the plain `triage` command (the one the web UI starts)
+    // resolved: the base branch, not the integration branch. This test also covers the crashed-run leftover.
+    [Fact]
+    public async Task A_leftover_dirty_triage_worktree_does_not_block_the_next_triage_and_is_removed_after_it()
+    {
+        using var repo = await AddProjectAsync();
+        await Cli("task", "add", "Use the store", "--body", "Build on the Knowledge store.", "--project", "demo");
+        var branch = (await Service(repo, Config()).EnsureBranchAsync(DateTimeOffset.UtcNow, default))!;
+        await TaskBranchAsync(repo, "autopilot/414", "src/Store.cs", "class Store {}\n");
+        await repo.GitAsync("branch", "-f", branch, "autopilot/414");
+
+        var leftover = _temp.Combine("worktrees", "@triage-1");
+        await repo.GitAsync("worktree", "add", "--detach", leftover, "main");
+        File.WriteAllText(Path.Combine(leftover, "dirty.txt"), "left by a crashed run");
+
+        var seen = new List<bool>();
+        var runner = new FakeAgentRunner((request, _) =>
+        {
+            seen.Add(File.Exists(Path.Combine(request.WorkingDirectory, "src", "Store.cs")));
+            return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "x" }, risk = "low" });
+        });
+        var result = await PoolRunAsync(runner, "triage", "1", "--project", "demo");
+
+        Assert.Equal(0, result.Exit);
+        Assert.Equal([true], seen);
+        Assert.False(Directory.Exists(leftover));
     }
 
     [Fact]
