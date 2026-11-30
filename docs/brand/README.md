@@ -2,7 +2,7 @@
 
 `logo.svg` is the Autopilot logo: a loop with an arrowhead around a steady centre dot. Use it as the icon in docs and the README, at 16 px or larger, on any background.
 
-It is our own design, with one accent colour (`#3b82f6`, a mid-tone blue that contrasts with both white and near-black), no scripts, no external references and no embedded images.
+It is our own design, with one accent colour (`#3b82f6`, a mid-tone blue that contrasts with both white and near-black); the centre dot uses `currentColor`, set by a `prefers-color-scheme` style to dark grey or near-white. It has no scripts, no external references and no embedded images.
 
 ## Manual checks when you change it
 
