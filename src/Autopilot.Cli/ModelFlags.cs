@@ -65,16 +65,24 @@ public sealed class ModelFlags
     }
 
     /// <summary>The implementer's model and effort with their sources, for the run record. Null when the settings cannot be read.</summary>
-    public static ResolvedRole? ResolveImplementer(ProjectTarget target, CliContext context)
+    public static ResolvedRole? ResolveImplementer(ProjectTarget target, CliContext context, string? workItemId = null)
     {
         try
         {
             var config = ConfigLoader.Load(target.RepoRoot, target.DataFolder);
-            return ModelResolver.Resolve(config, ModelRole.Implementer, cli: context.ModelSelection);
+            return ModelResolver.Resolve(config, ModelRole.Implementer, LabelsOf(target, workItemId), cli: context.ModelSelection);
         }
         catch (ConfigException)
         {
             return null;
         }
     }
+
+    /// <summary>The labels of a local task, so a <c>model:</c> or <c>effort:</c> label decides the recorded value. Empty for other sources.</summary>
+    public static IReadOnlyList<string> LabelsOf(ProjectTarget target, string? workItemId) =>
+        workItemId is not null && target.LocalTasks is { } tasks
+            && Autopilot.Core.Tasks.LocalTaskService.TryParseNumber(workItemId, out var number)
+            && tasks.Get(number) is { } task
+            ? task.Labels
+            : [];
 }

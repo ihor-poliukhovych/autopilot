@@ -93,14 +93,14 @@ public static class ProjectServices
     /// </summary>
     public static ClaudeCodeRunnerOptions RunnerOptions(CliContext context, AutopilotConfig config)
     {
-        var cli = context.ModelSelection;
-        var resolved = cli is null || cli.IsEmpty ? null : Autopilot.Core.Models.ModelResolver.Resolve(config, Autopilot.Core.Models.ModelRole.Implementer, cli: cli);
+        // Whatever the source (flag, pool, project or default), the resolved value is carried. A task label is per task, so it is not known here.
+        var resolved = Autopilot.Core.Models.ModelResolver.Resolve(config, Autopilot.Core.Models.ModelRole.Implementer, cli: context.ModelSelection);
         return new ClaudeCodeRunnerOptions
         {
             HookCommand = HookCommandLine.Build(Environment.ProcessPath, System.Reflection.Assembly.GetEntryAssembly()?.Location),
             PassEnvironment = config.PassEnvironment,
-            Model = resolved is { ModelSource: Autopilot.Core.Models.SettingSource.Cli } ? resolved.Model : null,
-            Effort = resolved is { EffortSource: Autopilot.Core.Models.SettingSource.Cli } ? resolved.Effort : null,
+            Model = resolved.Model,
+            Effort = resolved.Effort,
         };
     }
 

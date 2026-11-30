@@ -1,5 +1,10 @@
 using System.CommandLine;
 using Autopilot.Cli.Commands;
+using Autopilot.Core;
+using Autopilot.Core.Config;
+using Autopilot.Core.Facts;
+using Autopilot.Core.Gate;
+using Autopilot.Core.Process;
 using Autopilot.Core.Models;
 
 namespace Autopilot.Cli.Tests;
@@ -113,6 +118,128 @@ public sealed class ModelFlagsTests
             $"{"implementer",-12} model: m2 (project)  effort: high (default){Environment.NewLine}" +
             "WARN  a problem";
         Assert.Equal(expected, ModelsCommand.Render(roles));
+    }
+
+    [Fact]
+    public void Runner_options_carry_the_resolved_values_whatever_their_source()
+    {
+        var ids = KnownModels.Default.Ids;
+        var config = new Autopilot.Core.Config.AutopilotConfig { Model = ids[1], Effort = "high" };
+
+        var fromProject = ProjectServices.RunnerOptions(new CliContext(TextReader.Null, TextWriter.Null, TextWriter.Null), config);
+        Assert.Equal(ids[1], fromProject.Model);
+        Assert.Equal("high", fromProject.Effort);
+
+        var fromDefault = ProjectServices.RunnerOptions(new CliContext(TextReader.Null, TextWriter.Null, TextWriter.Null), new Autopilot.Core.Config.AutopilotConfig());
+        var expected = KnownModels.Default.DefaultFor(ModelRole.Implementer);
+        Assert.Equal(expected.Model, fromDefault.Model);
+        Assert.Equal(expected.Effort, fromDefault.Effort);
+
+        var withFlags = new CliContext(TextReader.Null, TextWriter.Null, TextWriter.Null) { ModelSelection = new CliModelSelection(ids[0], "low") };
+        var fromFlags = ProjectServices.RunnerOptions(withFlags, config);
+        Assert.Equal(ids[0], fromFlags.Model);
+        Assert.Equal("low", fromFlags.Effort);
+
+        var runner = Assert.IsType<Autopilot.ClaudeCode.ClaudeCodeRunner>(ProjectServices.CreateRunner(withFlags, config));
+        Assert.Equal(ids[0], runner.Options.Model);
+        Assert.Equal("low", runner.Options.Effort);
+    }
+
+    [Fact]
+    public async Task Implement_records_the_resolved_values_and_sources_in_the_run_record()
+    {
+        using var temp = new TempFolder();
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { [".gitignore"] = ".autopilot/out/\n" });
+        Autopilot.Core.Config.ConfigLoader.Save(new Autopilot.Core.Config.AutopilotConfig
+        {
+            Commands = new Autopilot.Core.Config.CommandsConfig { Build = "echo ok", Test = "echo ok" },
+            WritablePaths = ["**"],
+        }, repo.Root);
+        var workspacePath = temp.Combine("ws");
+        var ids = KnownModels.Default.Ids;
+
+        var runner = new FakeAgentRunner((request, _) => request.Role switch
+        {
+            AgentRole.Triage => FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Trivial.", acceptanceCriteria = new[] { "hello.txt exists" }, risk = "low" }),
+            AgentRole.Implementer => WriteHello(request.WorkingDirectory),
+            _ => FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() }),
+        });
+
+        async Task<int> CliAsync(params string[] args)
+        {
+            var output = new StringWriter();
+            var error = new StringWriter();
+            var exit = await CliApp.RunAsync([.. args, "--workspace", workspacePath], new CliContext(TextReader.Null, output, error)
+            {
+                DoctorChecksTools = false,
+                RunnerFactory = () => runner,
+                FactsCollectorFactory = _ => new PassingFacts(),
+                EvaluateGate = (_, _) => new GateDecision(GateOutcome.Passed, []),
+                WorktreeRoot = repo.WorktreeRoot,
+            });
+            Assert.True(exit == 0, $"{string.Join(' ', args)} exited {exit}: {output}{error}");
+            return exit;
+        }
+
+        try
+        {
+            Assert.Equal(0, await CliAsync("project", "add", "demo", "--repo", repo.Root));
+            var projectFolder = temp.Combine("ws", "projects", "demo");
+            ConfigLoader.Save(new AutopilotConfig
+            {
+                Commands = new CommandsConfig { Build = "echo ok", Test = "echo ok" },
+                WritablePaths = ["**"],
+            }, repo.Root, projectFolder);
+            Assert.Equal(0, await CliAsync("task", "add", "Say hello", "--body", "Add hello.txt.", "--label", $"model:{ids[1]}", "--label", "effort:high", "--project", "demo"));
+            Assert.Equal(0, await CliAsync("triage", "--project", "demo"));
+
+            // The label decides: no flag.
+            Assert.Equal(0, await CliAsync("implement", "1", "--project", "demo"));
+            var store = new Autopilot.Core.Runs.RunStore(new Autopilot.Core.Workspace.Workspace(workspacePath), "demo");
+            var byLabel = store.List("1").First();
+            Assert.Equal(ids[1], byLabel.Model);
+            Assert.Equal("task", byLabel.ModelSource);
+            Assert.Equal("high", byLabel.Effort);
+            Assert.Equal("task", byLabel.EffortSource);
+
+            // A flag wins over the same labels on another task (a task branch can be implemented only once).
+            Assert.Equal(0, await CliAsync("task", "add", "Say hello again", "--body", "Add hello.txt.", "--label", $"model:{ids[1]}", "--label", "effort:high", "--project", "demo"));
+            Assert.Equal(0, await CliAsync("triage", "--project", "demo"));
+            Assert.Equal(0, await CliAsync("implement", "2", "--project", "demo", "--model", ids[0], "--effort", "low"));
+            var byFlag = store.List("2").First();
+            Assert.Equal(ids[0], byFlag.Model);
+            Assert.Equal("cli", byFlag.ModelSource);
+            Assert.Equal("low", byFlag.Effort);
+            Assert.Equal("cli", byFlag.EffortSource);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        }
+
+        static AgentRunResult WriteHello(string folder)
+        {
+            File.WriteAllText(Path.Combine(folder, "hello.txt"), "hello\n");
+            return FakeAgentRunner.Answer(new { summary = "Added hello.txt.", testsThatProveIt = new[] { "none" }, doubts = Array.Empty<string>() });
+        }
+    }
+
+    [Fact]
+    public async Task Pool_run_accepts_the_flags_and_rejects_invalid_values()
+    {
+        var (_, output, _) = await RunAsync("pool", "run", "--help");
+        Assert.Contains("--model", output);
+        Assert.Contains("--effort", output);
+
+        var (exit, _, err) = await RunAsync("pool", "run", "--model", "nope");
+        Assert.Equal(ExitCodes.Usage, exit);
+        Assert.Contains(KnownModels.Default.Ids[0], err);
+    }
+
+    private sealed class PassingFacts : Autopilot.Core.Facts.IGateFactsCollector
+    {
+        public Task<Autopilot.Core.Gate.GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct) =>
+            Task.FromResult(new Autopilot.Core.Gate.GateInput([], new TestFacts(true, true, 1, 1, 0, string.Empty), evidence));
     }
 
     [Fact]

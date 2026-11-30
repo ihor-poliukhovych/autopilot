@@ -124,7 +124,7 @@ public static class PipelineCommands
         using var held = new ProjectRunLock(target.Workspace, context.IsProcessAlive).Acquire(target.Project.Key, jobId is null ? "implement" : $"job {jobId}");
         var started = DateTimeOffset.UtcNow;
         var result = await implement().ConfigureAwait(false);
-        new RunStore(target.Workspace, target.Project.Key).Record(result, started, jobId, ModelFlags.ResolveImplementer(target, context));
+        new RunStore(target.Workspace, target.Project.Key).Record(result, started, jobId, ModelFlags.ResolveImplementer(target, context, result.WorkItemId));
         return result;
     }
 
@@ -206,10 +206,9 @@ public static class PipelineCommands
                 if (target.Project is not null && target.Workspace is not null)
                 {
                     var store = new RunStore(target.Workspace, target.Project.Key);
-                    var resolved = ModelFlags.ResolveImplementer(target, ctx);
                     foreach (var implemented in summary.Implemented)
                     {
-                        store.Record(implemented, started, null, resolved);
+                        store.Record(implemented, started, null, ModelFlags.ResolveImplementer(target, ctx, implemented.WorkItemId));
                     }
                 }
 
