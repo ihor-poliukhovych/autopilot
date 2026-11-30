@@ -146,9 +146,22 @@ public sealed class GreenTestStepTests
         };
     }
 
-    /// <summary>The implementer of the fix step runs <paramref name="fix"/> in the worktree and answers with <paramref name="doubts"/>.</summary>
-    private static async Task<Setup> CreateAsync(Action<string> fix, string[]? doubts = null, FakeTestRunner? tests = null, bool saveRed = true, bool noCommands = false, bool greenOnly = false)
+    /// <summary>The real test-first stage: red-test, fix, green-test. Nothing saves the snapshot but the red-test step.</summary>
+    private static PipelineDefinition RedFixGreen(AutopilotConfig config)
     {
+        var definition = TestFirst(config);
+        return definition with
+        {
+            Stages = [definition.Stages[0], new PipelineStage("test-first", "Test first", [new PipelineStep("red-test", "Red test"), new PipelineStep("fix", "Fix"), new PipelineStep("green-test", "Green test")]), .. definition.Stages.Skip(2)],
+        };
+    }
+
+    private const string NewRedPath = "tests/NewTests.cs";
+
+    /// <summary>The implementer of the fix step runs <paramref name="fix"/> in the worktree and answers with <paramref name="doubts"/>. With <paramref name="writeRed"/> the pipeline runs the red-test step first and the snapshot comes from it.</summary>
+    private static async Task<Setup> CreateAsync(Action<string> fix, string[]? doubts = null, FakeTestRunner? tests = null, bool saveRed = true, bool noCommands = false, bool greenOnly = false, Action<string>? writeRed = null)
+    {
+        saveRed &= writeRed is null;
         var repo = new Repo();
         await repo.InitAsync(new Dictionary<string, string>
         {
@@ -170,6 +183,12 @@ public sealed class GreenTestStepTests
                 case AgentRole.Triage:
                     return ScriptedAgent.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "Add(2, 3) returns 5" }, risk = "low" });
                 case AgentRole.Implementer:
+                    if (writeRed is not null && request.Prompt.StartsWith("Write the tests for this work item first", StringComparison.Ordinal))
+                    {
+                        writeRed(request.WorkingDirectory);
+                        return ScriptedAgent.Answer(new { summary = "Wrote the red tests.", testsThatProveIt = new[] { "NewTests.Add" }, doubts = Array.Empty<string>() });
+                    }
+
                     prompts.Add(request.Prompt);
                     fix(request.WorkingDirectory);
                     return ScriptedAgent.Answer(new { summary = "Added Calc.Add.", testsThatProveIt = new[] { "CalcTests.Add" }, doubts = doubts ?? [] });
@@ -193,7 +212,7 @@ public sealed class GreenTestStepTests
             Facts = new PassingFacts(),
             WorktreeRoot = repo.WorktreeRoot,
             EvaluateGate = (input, _) => new GateDecision(GateOutcome.Passed, []),
-            ResolvePipeline = greenOnly ? GreenOnly : TestFirst,
+            ResolvePipeline = writeRed is not null ? RedFixGreen : greenOnly ? GreenOnly : TestFirst,
             RunSliceCommand = tests.RunAsync,
         })
         {
@@ -211,6 +230,58 @@ public sealed class GreenTestStepTests
     {
         var path = Path.Combine(worktree, relative);
         File.WriteAllText(path, change(File.ReadAllText(path)));
+    }
+
+    private static void WriteNewRed(string worktree) =>
+        File.WriteAllText(Path.Combine(worktree, "tests", "NewTests.cs"), RedText.Replace("CalcTests", "NewTests", StringComparison.Ordinal));
+
+    [Fact]
+    public async Task The_red_test_step_saves_the_snapshot_and_the_real_pipeline_runs_red_fix_green_to_the_gate()
+    {
+        var setup = await CreateAsync(AddCalc, writeRed: WriteNewRed);
+        using var repo = setup.Repo;
+
+        var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        var snapshot = await RedTestSnapshot.LoadAsync(ProjectPaths.RunFolder(repo.Root, "001"), CancellationToken.None);
+        Assert.NotNull(snapshot);
+        Assert.Equal([NewRedPath], snapshot.Paths);
+        var prompt = Assert.Single(setup.Prompts);
+        Assert.Contains(NewRedPath, prompt, StringComparison.Ordinal);
+        var roles = setup.Store.ForTask("001").Select(r => r.Role).ToList();
+        Assert.True(roles.IndexOf("red-test") < roles.IndexOf("fix") && roles.IndexOf("fix") < roles.IndexOf("green-test"));
+    }
+
+    [Fact]
+    public async Task A_test_weakened_after_the_red_test_step_wrote_it_is_rejected_by_the_green_gate()
+    {
+        var setup = await CreateAsync(
+            worktree =>
+            {
+                AddCalc(worktree);
+                Edit(worktree, NewRedPath, t => t.Replace("Assert.Equal(5, Calc.Add(2, 3))", "Assert.NotNull(Calc.Add(2, 3))", StringComparison.Ordinal));
+            },
+            writeRed: WriteNewRed);
+        using var repo = setup.Repo;
+
+        var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains(result.Decision!.Findings, f => f.RuleId == RedTestGuard.LoosenedRule);
+    }
+
+    [Fact]
+    public async Task The_red_test_step_that_writes_no_test_file_is_rejected()
+    {
+        var setup = await CreateAsync(AddCalc, writeRed: worktree => File.WriteAllText(Path.Combine(worktree, "src", "Other.cs"), "public class Other { }\n"));
+        using var repo = setup.Repo;
+
+        var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains("wrote no test file", result.Message, StringComparison.Ordinal);
+        Assert.Empty(setup.Prompts);
     }
 
     [Fact]

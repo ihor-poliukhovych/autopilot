@@ -4,6 +4,7 @@ using Autopilot.Core.Facts;
 using Autopilot.Core.Gate;
 using Autopilot.Core.Git;
 using Autopilot.Core.Local;
+using Autopilot.Core.Paths;
 using Autopilot.Core.Prompts;
 
 namespace Autopilot.Core.Pipeline;
@@ -52,6 +53,7 @@ public sealed partial class AutopilotPipeline
     [
         ("triage", p => new TriageStep(p)),
         ("implement", p => new ImplementStep(p)),
+        (RedTestStepId, p => new RedTestStep(p)),
         (FixStepId, p => new ImplementStep(p, fix: true)),
         (GreenTestStepId, p => new GreenTestStep(p)),
         ("review", p => new ReviewStep(p)),
@@ -61,6 +63,8 @@ public sealed partial class AutopilotPipeline
 
     /// <summary>The ids of the fix and green-test sub-steps of the test-first stage; they are also the roles of their stored steps.</summary>
     public const string FixStepId = "fix";
+
+    public const string RedTestStepId = "red-test";
 
     public const string GreenTestStepId = "green-test";
 
@@ -136,6 +140,46 @@ public sealed partial class AutopilotPipeline
             }
 
             run.Triage = triage;
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The red-test step: the agent writes the tests first and commits them. The harness takes the test files the agent
+    /// changed (by <c>gate.testPaths</c>), keeps their content as the red snapshot and saves it in the run folder, where
+    /// the fix and green-test steps read it. A run with no test file changed is rejected: there is nothing to keep fixed.
+    /// </summary>
+    private sealed class RedTestStep(AutopilotPipeline p) : IPipelineStep
+    {
+        public bool NeedsWorktree => true;
+
+        public async Task<ImplementResult?> RunAsync(StepRun run, PipelineStep definition, CancellationToken ct)
+        {
+            var id = run.Id;
+            var writable = p._config.WritablePaths;
+            p.Write($"{id}: red test (the agent writes the failing tests)");
+            var result = await p.RunAgentAsync(id, AgentRole.Implementer, run.Worktree,
+                PromptLibrary.RedTestPrompt(run.Item, run.Triage, writable, run.Context), writable, ct, recordAs: RedTestStepId, round: 1).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                return await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The red test run failed: {result.Error}").ConfigureAwait(false);
+            }
+
+            await p._git.CommitAllAsync(run.Worktree, CommitMessages.Build(p._config.CommitStyle, run.Item, 1), ct).ConfigureAwait(false);
+            var head = await p._git.GetCommitAsync(run.Branch, ct).ConfigureAwait(false);
+            var changes = await p._git.GetChangesAsync(run.BaseCommit, head, ct).ConfigureAwait(false);
+            var testPaths = p._config.Gate?.TestPaths ?? new GateConfig().TestPaths;
+            var files = changes
+                .Where(c => c.Kind != FileChangeKind.Deleted && !c.Binary && GlobMatcher.IsMatch(c.Path, testPaths))
+                .Select(c => c.Path)
+                .ToList();
+            if (files.Count == 0)
+            {
+                return await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Rejected, "The red test step wrote no test file (none matches gate.testPaths).").ConfigureAwait(false);
+            }
+
+            run.RedTests = RedTestSnapshot.Take(run.Worktree, files);
+            await run.RedTests.SaveAsync(run.RunFolder, ct).ConfigureAwait(false);
             return null;
         }
     }

@@ -279,6 +279,27 @@ public static class PromptLibrary
         return text.ToString();
     }
 
+    /// <summary>The prompt of the red-test step: write the failing tests for the acceptance criteria, no production code.</summary>
+    public static string RedTestPrompt(WorkItem item, TriageResult triage, IReadOnlyList<string> writablePaths, ProjectContext? context = null)
+    {
+        var text = new StringBuilder();
+        text.AppendLine("Write the tests for this work item first (test-first). Add or change tests only: one test per acceptance criterion, each of which fails now because the behaviour does not exist yet. Do not change production code; the next step does that. The tests must compile.");
+        text.AppendLine();
+        AppendWorkItem(text, item, triage.AcceptanceCriteria);
+        text.AppendLine("## Writable paths");
+        text.AppendLine();
+        text.AppendLine("You may create or change files only where one of these glob patterns matches (relative to the worktree root). Never under `.autopilot/`.");
+        text.AppendLine();
+        foreach (var path in writablePaths)
+        {
+            text.AppendLine($"- `{path}`");
+        }
+
+        text.AppendLine();
+        text.Append(context?.Render(AgentRole.Implementer));
+        return text.ToString();
+    }
+
     /// <summary>The section of the implementer prompt for the green step: the red tests are fixed.</summary>
     private static void AppendRedTests(StringBuilder text, IReadOnlyList<string> redTests)
     {
