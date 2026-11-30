@@ -7,6 +7,9 @@ public static class DecisionKinds
 {
     public const string Answer = "answer";
     public const string Failure = "failure";
+
+    /// <summary>Autopilot mode put a parked task back because its cause is gone (see <see cref="PoolParkedRecheck"/>).</summary>
+    public const string PutBack = "put-back";
 }
 
 /// <summary>One thing the pool master decided: the task, the question, the answer and why.</summary>
@@ -35,6 +38,9 @@ public static class PoolStages
     public const string Merging = "merging";
 
     public static string Reviewer(int round) => $"reviewer round {round}";
+
+    /// <summary>The implementer working on one slice of a slice plan: "implementer, slice 2 of 4: title".</summary>
+    public static string Slice(string label) => $"{Implementer}, {label}";
 }
 
 /// <summary>A task the running pool works on ("running") or holds back ("waiting", with the reason).</summary>
@@ -54,13 +60,24 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 {
     // ---------- decisions ----------
 
+    // The table only allows the kinds 'answer' and 'failure' (migration 006), and a new migration would stop older
+    // binaries from opening the workspace. A put-back is stored as 'failure' with this category and read back as its own kind.
+    private const string PutBackMarker = "@put-back";
+
     public PoolDecision AddDecision(string workItemId, string kind, string question, string answer, string reason, string? category, DateTimeOffset at, bool selfAnsweredForHuman = false)
     {
+        var putBack = kind == DecisionKinds.PutBack;
         using var connection = workspace.Open();
         Db.Execute(connection,
             "INSERT INTO pool_decisions (project_key, work_item_id, kind, question, answer, reason, category, created_at, self_answered_for_human) VALUES ($k, $i, $kind, $q, $a, $r, $c, $t, $s)",
-            ("$k", projectKey), ("$i", workItemId), ("$kind", kind), ("$q", question), ("$a", answer), ("$r", reason), ("$c", category), ("$t", Db.Stamp(at)),
+            ("$k", projectKey), ("$i", workItemId), ("$kind", putBack ? DecisionKinds.Failure : kind), ("$q", question), ("$a", answer), ("$r", reason),
+            ("$c", putBack ? PutBackMarker : category), ("$t", Db.Stamp(at)),
             ("$s", selfAnsweredForHuman ? 1 : null));
+        if (putBack)
+        {
+            category = null;
+        }
+
         using var id = Db.Command(connection, "SELECT last_insert_rowid()");
         return new PoolDecision(Convert.ToInt64(id.ExecuteScalar()), workItemId, kind, question, answer, reason, category, at, null, selfAnsweredForHuman);
     }
@@ -97,8 +114,13 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         return Convert.ToInt32(command.ExecuteScalar());
     }
 
-    private static PoolDecision ReadDecision(SqliteDataReader r) =>
-        new(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), Db.StringOrNull(r, 6), Db.ParseStamp(r.GetString(7)), Db.ParseStampOrNull(r, 8), !r.IsDBNull(9) && r.GetInt64(9) != 0);
+    private static PoolDecision ReadDecision(SqliteDataReader r)
+    {
+        var category = Db.StringOrNull(r, 6);
+        var putBack = category == PutBackMarker;
+        return new(r.GetInt64(0), r.GetString(1), putBack ? DecisionKinds.PutBack : r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), putBack ? null : category,
+            Db.ParseStamp(r.GetString(7)), Db.ParseStampOrNull(r, 8), !r.IsDBNull(9) && r.GetInt64(9) != 0);
+    }
 
     // ---------- pool-level overrides of the project's settings ----------
 
@@ -341,16 +363,10 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         using var connection = workspace.Open();
         var beats = Db.Query(connection, r => (Pid: r.GetInt32(0), At: Db.ParseStamp(r.GetString(1))),
             "SELECT pid, beat_at FROM pool_heartbeats WHERE project_key = $k", ("$k", projectKey));
-        bool Dead((int Pid, DateTimeOffset At) b) => b.Pid != ownPid && (now - b.At > staleAfter || !isAlive(b.Pid));
-        if (beats.Any(b => b.Pid == ownPid || !Dead(b)))
-        {
-            return [];
-        }
-
         var holder = Db.Query(connection, r => r.GetInt32(0), "SELECT pid FROM project_locks WHERE project_key = $k", ("$k", projectKey));
-        if (beats.Count == 0 && holder.Count > 0 && holder[0] != ownPid && isAlive(holder[0]))
+        if (Alive(beats, holder, now, staleAfter, isAlive, ownPid))
         {
-            return []; // someone holds the project without beating (an older build, a job): leave it alone
+            return []; // a live run beats, or someone holds the project without beating (an older build, a job): leave it alone
         }
 
         var deadPids = beats.Select(b => b.Pid).ToHashSet();
@@ -382,6 +398,31 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         }
 
         return interrupted;
+    }
+
+    /// <summary>
+    /// True while the pool run that owns this project's slots is alive, by the same rule as <see cref="ReleaseDead"/>:
+    /// a run beat within <paramref name="staleAfter"/> from a live process (or the caller is that run), or no run beats
+    /// and a live process other than the caller holds the project lock. Reads only; changes nothing.
+    /// </summary>
+    public bool IsRunAlive(DateTimeOffset now, TimeSpan staleAfter, Func<int, bool> isAlive, int ownPid)
+    {
+        using var connection = workspace.Open();
+        var beats = Db.Query(connection, r => (Pid: r.GetInt32(0), At: Db.ParseStamp(r.GetString(1))),
+            "SELECT pid, beat_at FROM pool_heartbeats WHERE project_key = $k", ("$k", projectKey));
+        var holder = Db.Query(connection, r => r.GetInt32(0), "SELECT pid FROM project_locks WHERE project_key = $k", ("$k", projectKey));
+        return Alive(beats, holder, now, staleAfter, isAlive, ownPid);
+    }
+
+    private static bool Alive(IReadOnlyList<(int Pid, DateTimeOffset At)> beats, IReadOnlyList<int> holder, DateTimeOffset now, TimeSpan staleAfter, Func<int, bool> isAlive, int ownPid)
+    {
+        bool Dead((int Pid, DateTimeOffset At) b) => b.Pid != ownPid && (now - b.At > staleAfter || !isAlive(b.Pid));
+        if (beats.Any(b => b.Pid == ownPid || !Dead(b)))
+        {
+            return true;
+        }
+
+        return beats.Count == 0 && holder.Count > 0 && holder[0] != ownPid && isAlive(holder[0]);
     }
 
     // ---------- pause ----------

@@ -91,6 +91,43 @@ public sealed class PipelineLiveStepsTests
     }
 
     [Fact]
+    // Task 565: the Pool page chip shows the slice the implementer works on.
+    public void A_slice_stage_shows_slice_k_of_n_and_its_title_on_the_implementer_chip()
+    {
+        var stage = PoolStages.Slice(Autopilot.Core.Prompts.PromptLibrary.SliceLabel(2, 4, "Filter the list by state"));
+        Assert.Equal("implementer, slice 2 of 4: Filter the list by state", stage);
+
+        // An older pool stores no step: the slot's stage alone makes the chip.
+        var slotOnly = ByStep(PipelineRunView.StagesOf([], Slot(stage, 9)));
+        Assert.Equal(["Implementer (slice 2 of 4: Filter the list by state):current", "Review 1:pending", "Gate:pending", "Publish:pending"], Chips(slotOnly["Implement"]));
+        Assert.Equal(T0.AddMinutes(9), slotOnly["Implement"].SubSteps[0].Since);
+        Assert.Equal(["Triage:done"], Chips(slotOnly["Qualify"]));
+
+        // The pool stores a running implementer round per slice: that chip names the slice too.
+        var stored = ByStep(PipelineRunView.StagesOf([
+            Run(1, AgentRunRoles.Triage, 0),
+            Run(2, AgentRunRoles.Implementer, 2, 1),
+            Run(3, AgentRunRoles.Implementer, 5, 2, ok: null),
+        ], Slot(stage, 5)));
+        Assert.Equal(["Implementer 1:done", "Implementer 2 (slice 2 of 4: Filter the list by state):current", "Review 1:pending", "Gate:pending", "Publish:pending"], Chips(stored["Implement"]));
+    }
+
+    [Theory]
+    [InlineData(1, 1, "Only slice")]
+    [InlineData(6, 6, "Show the current slice of a long slice plan on the Pool page and in the run log, with its title kept whole: (with a colon) and brackets [x] even when it is far longer than the chip")]
+    public void A_slice_stage_keeps_the_whole_title_for_one_slice_and_a_long_title(int number, int count, string title)
+    {
+        var stage = PoolStages.Slice(Autopilot.Core.Prompts.PromptLibrary.SliceLabel(number, count, title));
+
+        var slotOnly = ByStep(PipelineRunView.StagesOf([], Slot(stage, 3)));
+        Assert.Equal($"Implementer (slice {number} of {count}: {title}):current", Chips(slotOnly["Implement"])[0]);
+
+        var stored = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Implementer, 0, number, ok: null)], Slot(stage, 0)));
+        Assert.Equal($"Implementer {number} (slice {number} of {count}: {title}):current", Chips(stored["Implement"])[0]);
+        Assert.Equal("current", stored["Implement"].State);
+    }
+
+    [Fact]
     public void A_task_that_never_ran_shows_pending_chips_and_no_verify_note()
     {
         var stages = ByStep(PipelineRunView.StagesOf([], null));

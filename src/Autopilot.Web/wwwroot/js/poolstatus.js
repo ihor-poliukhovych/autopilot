@@ -158,7 +158,8 @@ export function stageLine(slot, now = new Date()) {
 /**
  * The one sentence at the top of the Pool page, in plain words. Examples:
  * "Running: 2 tasks; 5 merged; nothing needs you right now", "Paused; 1 merged; 2 tasks need you",
- * "Idle: no task is running; none merged yet; nothing needs you right now", "Finished: 5 merged; nothing needs you right now".
+ * "Idle: no task is running; none merged yet; nothing needs you right now", "Finished: 5 merged; nothing needs you right now",
+ * "Pool stopped: 4 tasks left over; none merged yet; nothing needs you right now" (the pool died and left slots behind, #575).
  */
 export function summarySentence(status) {
   const name = effectiveStatus(status);
@@ -167,8 +168,10 @@ export function summarySentence(status) {
   const needs = waitingCount(status);
   const mergedText = merged ? `${merged} merged` : 'none merged yet';
   const needsText = needs ? (needs === 1 ? '1 task needs you' : `${needs} tasks need you`) : 'nothing needs you right now';
+  const leftOver = status?.poolAlive === false ? status?.leftOver ?? 0 : 0;
   let lead;
-  if (status?.pause || name === 'Paused') lead = 'Paused';
+  if (leftOver > 0 && working === 0) lead = `Pool stopped: ${plural(leftOver, 'task')} left over`;
+  else if (status?.pause || name === 'Paused') lead = 'Paused';
   else if (working > 0) lead = `Running: ${plural(working, 'task')}`;
   else if (name === 'Done' || name === 'ReadyForPerson') lead = 'Finished';
   else lead = 'Idle: no task is running';

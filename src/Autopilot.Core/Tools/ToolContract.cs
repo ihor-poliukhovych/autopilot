@@ -52,6 +52,9 @@ public enum ToolCallStatus
     NotFound,
     Disabled,
     ConfirmationRequired,
+
+    /// <summary>The tool ran and threw. Used in audit records; the exception still reaches the caller.</summary>
+    Failed,
 }
 
 public sealed record ToolCallResult(ToolCallStatus Status, JsonNode? Output, string? Message)

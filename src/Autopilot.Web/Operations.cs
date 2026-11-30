@@ -87,7 +87,8 @@ public sealed record TaskDetailView(
     IReadOnlyList<TaskComment> Comments,
     IReadOnlyList<TaskHistoryEntry> History,
     TriageSummary? Triage,
-    JobRecord? TriageJob)
+    JobRecord? TriageJob,
+    DateTimeOffset? LastSyncedAt = null)
 {
     /// <summary>The number of history entries of the task; the editor sends it back when it saves.</summary>
     public int Version => History.Count;
@@ -165,11 +166,24 @@ public sealed class TaskOperations(WebUiOptions options)
     }
 
     /// <summary>The tasks the pool runs now (its running slots), for "Running only" on the Pipeline page (D-044).</summary>
-    public static IReadOnlyDictionary<string, PoolRunningView> PoolRunning(ProjectScope scope) =>
-        new PoolStateStore(scope.Workspace, scope.Project.Key).Slots()
+    /// Running slots left behind by a pool that died do not count (#575).
+    public static IReadOnlyDictionary<string, PoolRunningView> PoolRunning(ProjectScope scope)
+    {
+        var state = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        if (!PoolAlive(scope, state))
+        {
+            return new Dictionary<string, PoolRunningView>(StringComparer.Ordinal);
+        }
+
+        return state.Slots()
             .Where(s => s.State == "running")
             .GroupBy(s => s.WorkItemId, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => { var s = g.First(); return new PoolRunningView(s.Stage, s.Attempt, s.StageSince ?? s.Since, s.Detail); }, StringComparer.Ordinal);
+    }
+
+    /// <summary>True while the pool run that owns the project's slots is alive, by the rule of <see cref="PoolStateStore.ReleaseDead"/>.</summary>
+    public static bool PoolAlive(ProjectScope scope, PoolStateStore state) =>
+        state.IsRunAlive(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, scope.Options.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
 
     /// <summary>
     /// One task with its Pipeline card, for the shared detail panel when the task is not in the page of the list the
@@ -204,10 +218,15 @@ public sealed class TaskOperations(WebUiOptions options)
 
     public async Task<TaskDetailView> DetailAsync(ProjectScope scope, int number, CancellationToken ct)
     {
-        var detail = Local(scope).Show(number) ?? throw new NotFoundException($"There is no task {number}.");
+        // A tracker project's tasks are the ones imported into the workspace; they are read here, not changed.
+        var tracker = scope.Project.TaskSource != ProjectRegistry.LocalSource;
+        var source = tracker ? new LocalTaskService(scope.Workspace, scope.Project.Key) : Local(scope);
+        var detail = source.Show(number) ?? throw new NotFoundException($"There is no task {number}.");
         var triage = await WorkItemListService.SummarizeAsync(scope.Triage, LocalTaskWorkItemSource.ToItem(detail.Task), ct).ConfigureAwait(false);
         var job = scope.Jobs.List().FirstOrDefault(j => j.Kind == JobKinds.Triage && j.WorkItemId == detail.Task.Id);
-        return new TaskDetailView(detail.Task, detail.Comments, detail.History, triage, job);
+        // Only a tracker project has a last sync time; a local project has no tracker to read from.
+        var lastSynced = tracker ? source.LastSyncedAt() : null;
+        return new TaskDetailView(detail.Task, detail.Comments, detail.History, triage, job, lastSynced);
     }
 
     public LocalTask Add(ProjectScope scope, string title, string? body, IEnumerable<string>? labels) =>
@@ -578,6 +597,12 @@ public sealed record PoolStatusView(
     /// <summary>The self-check of Autopilot mode; null while the mode is off.</summary>
     public PoolSelfCheckView? SelfCheck { get; init; }
 
+    /// <summary>True while a pool run is alive (a fresh heartbeat from a live process, or a live run lock holder).</summary>
+    public bool PoolAlive { get; init; } = true;
+
+    /// <summary>Tasks a pool that is not alive left behind in its slots (running or interrupted); 0 while the pool is alive.</summary>
+    public int LeftOver { get; init; }
+
     /// <summary>The status of the latest pool run (Planned when there is none).</summary>
     public string Status { get; init; } = nameof(PoolRunStatus.Planned);
 
@@ -909,7 +934,11 @@ public sealed class PoolOperations(WebUiOptions options)
         var parked = state.Parked();
         var queue = QueueOf(scope, state, parked, entries);
 
-        var slotList = state.Slots();
+        // #575: running slots left behind by a pool that died are not running; the page says they were left over.
+        var alive = TaskOperations.PoolAlive(scope, state);
+        var allSlots = state.Slots();
+        var leftOver = alive ? 0 : allSlots.Count(s => s.State is "running" or "interrupted");
+        var slotList = allSlots.Where(s => alive || s.State != "running").ToList();
         var currentPause = state.CurrentPause();
         var personPause = PersonPauseStatus(currentPause, slotList);
         var now = DateTimeOffset.UtcNow;
@@ -969,6 +998,8 @@ public sealed class PoolOperations(WebUiOptions options)
             Waiting = [.. waiting.Select(PoolWaitView.Of)],
             WaitCounts = waitCounts,
             Estimate = estimate,
+            PoolAlive = alive,
+            LeftOver = leftOver,
         };
     }
 
@@ -1002,7 +1033,9 @@ public sealed class PoolOperations(WebUiOptions options)
         var runMerges = (runId is null ? [] : events.Read(runId)).Where(e => e.Event == PoolRunEvent.TaskMerged).ToList();
         var merges = which == PoolTaskList.ScopeAll ? events.OfKind(PoolRunEvent.TaskMerged) : runMerges;
 
-        var slots = state.Slots();
+        // #575: running slots left behind by a pool that died are not running.
+        var alive = TaskOperations.PoolAlive(scope, state);
+        var slots = state.Slots().Where(s => alive || s.State != "running").ToList();
         var slotById = slots.GroupBy(s => s.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
         var queue = QueueOf(scope, state, state.Parked(), entries).Select(q => slotById.GetValueOrDefault(q.Id) switch
         {

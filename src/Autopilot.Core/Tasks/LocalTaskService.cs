@@ -298,6 +298,20 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     public static bool TryParseNumber(string? text, out int number) =>
         int.TryParse(text?.TrimStart('#'), NumberStyles.None, CultureInfo.InvariantCulture, out number) && number > 0;
 
+    /// <summary>Stores when the tasks of the project were last read from its tracker (projects.last_synced_at).</summary>
+    public void MarkTrackerRead(DateTimeOffset at)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, "UPDATE projects SET last_synced_at = $t WHERE key = $k", ("$t", Db.Stamp(at)), ("$k", projectKey));
+    }
+
+    /// <summary>When the tasks of the project were last read from its tracker; null before the first successful read.</summary>
+    public DateTimeOffset? LastSyncedAt()
+    {
+        using var connection = workspace.Open();
+        return Db.Query(connection, r => Db.ParseStampOrNull(r, 0), "SELECT last_synced_at FROM projects WHERE key = $k", ("$k", projectKey)).FirstOrDefault();
+    }
+
     public LocalTask? FindByExternalId(string externalId)
     {
         using var connection = workspace.Open();
