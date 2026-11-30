@@ -235,6 +235,47 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         Db.Execute(connection, "DELETE FROM pool_task_failures WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
     }
 
+    // ---------- agent failures (the agent could not run) ----------
+
+    private const string CreateAgentFailures = """
+        CREATE TABLE IF NOT EXISTS pool_agent_failures (
+            project_key  TEXT NOT NULL,
+            work_item_id TEXT NOT NULL,
+            reason       TEXT NOT NULL,
+            at           TEXT NOT NULL,
+            PRIMARY KEY (project_key, work_item_id)
+        );
+        """;
+
+    /// <summary>Records that the agent of a task ended in an error (not signed in, claude missing, exit code), with the first useful line of it.</summary>
+    public void SetAgentFailure(string workItemId, string reason, DateTimeOffset at)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateAgentFailures);
+        Db.Execute(connection,
+            "INSERT INTO pool_agent_failures (project_key, work_item_id, reason, at) VALUES ($k, $i, $r, $t) " +
+            "ON CONFLICT (project_key, work_item_id) DO UPDATE SET reason = excluded.reason, at = excluded.at",
+            ("$k", projectKey), ("$i", workItemId), ("$r", reason), ("$t", Db.Stamp(at)));
+    }
+
+    /// <summary>Forgets the agent failure of a task: it is tried again, or it was merged.</summary>
+    public void ClearAgentFailure(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateAgentFailures);
+        Db.Execute(connection, "DELETE FROM pool_agent_failures WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
+    }
+
+    /// <summary>The reason the agent of each task could not run, by task id.</summary>
+    public IReadOnlyDictionary<string, string> AgentFailures()
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateAgentFailures);
+        return Db.Query(connection, r => (Id: r.GetString(0), Reason: r.GetString(1)),
+            "SELECT work_item_id, reason FROM pool_agent_failures WHERE project_key = $k", ("$k", projectKey))
+            .ToDictionary(x => x.Id, x => x.Reason, StringComparer.Ordinal);
+    }
+
     // ---------- parked ----------
 
     public void Park(string workItemId, string? category, string reason, DateTimeOffset at)

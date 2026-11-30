@@ -800,6 +800,8 @@ a.pool-chip { text-decoration: underline; }
 .pool-notices[hidden] { display: none; }
 .pool-pause { display: flex; gap: var(--s3); align-items: center; justify-content: space-between; flex-wrap: wrap; border: 1px solid var(--amber); border-radius: var(--radius-panel); padding: 8px 8px 8px 12px; background: var(--amber-soft); font-size: 13px; }
 .pool-pause p { margin: 0; }
+.pool-agent-failed { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; border: 1px solid var(--red); border-radius: var(--radius-panel); padding: 8px 12px; background: var(--red-soft); font-size: 13px; }
+.pool-agent-failed p { margin: 0; flex: 1 1 240px; font-weight: 600; overflow-wrap: anywhere; }
 .pool-page .autopilot-off, .pool-page .pool-selfcheck { margin: 0; font-size: 12.5px; color: var(--muted); }
 
 /* number tiles */

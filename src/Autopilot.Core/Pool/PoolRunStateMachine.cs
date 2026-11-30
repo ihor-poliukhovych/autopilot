@@ -104,6 +104,9 @@ public enum PoolRunEvent
 
     /// <summary>One self-check of Autopilot mode; its detail starts with "Self-check:".</summary>
     SelfCheck,
+
+    /// <summary>The agent of a task ended in an error and did no work; the detail is the first useful line of it.</summary>
+    AgentFailed,
 }
 
 /// <summary>The result of a transition: allowed with the new state, or refused with a reason.</summary>
