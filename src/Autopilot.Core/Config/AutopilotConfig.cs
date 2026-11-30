@@ -60,6 +60,18 @@ public sealed record AutopilotConfig
     /// <summary>The pipeline strategy this project uses (a built-in id such as "simple" or "full"). Read and reported only; the runner does not use it yet.</summary>
     public string Pipeline { get; init; } = Autopilot.Core.Pipeline.PipelineRegistry.DefaultId;
 
+    /// <summary>
+    /// <c>pipeline.testFirst</c>: run a red-test agent step (failing tests only, in the test paths) before the
+    /// implementer. Unset (null) means <see cref="TestFirst"/> decides: on when the project has a test command and a test path.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonPropertyName("pipeline.testFirst")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PipelineTestFirst { get; init; }
+
+    /// <summary>Whether the implement pipeline runs the red-test step: the setting, else on when there is a test command and a test path.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool TestFirst => PipelineTestFirst ?? (!string.IsNullOrWhiteSpace(Commands?.Test) && Gate?.TestPaths is { Count: > 0 });
+
     public CommandsConfig Commands { get; init; } = new();
 
     /// <summary>Glob patterns (relative to the project root) the implementer may write to.</summary>
@@ -230,11 +242,15 @@ public sealed record RolesConfig
     public RoleConfig Implementer { get; init; } = RoleConfig.ImplementerDefault;
     public RoleConfig Reviewer { get; init; } = RoleConfig.ReviewerDefault;
 
+    /// <summary>The test-first step's agent: writes failing tests only, in the test paths.</summary>
+    public RoleConfig RedTest { get; init; } = RoleConfig.RedTestDefault;
+
     public RoleConfig For(AgentRole role) => role switch
     {
         AgentRole.Triage => Triage,
         AgentRole.Implementer => Implementer,
         AgentRole.Reviewer => Reviewer,
+        AgentRole.RedTest => RedTest,
         _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
     };
 }
@@ -269,6 +285,13 @@ public sealed record RoleConfig
         AllowedCommands = ["dotnet build", "dotnet test", "git diff", "git status"],
     };
 
+    public static RoleConfig RedTestDefault { get; } = new()
+    {
+        MaxToolCalls = 40,
+        AllowedTools = ["Read", "Grep", "Glob", "Edit", "Write", "Bash"],
+        AllowedCommands = ["dotnet build", "dotnet test", "git diff", "git status"],
+    };
+
     public static RoleConfig ReviewerDefault { get; } = new()
     {
         MaxToolCalls = 30,
@@ -282,6 +305,7 @@ public enum AgentRole
     Triage,
     Implementer,
     Reviewer,
+    RedTest,
 }
 
 public sealed record ModulesConfig
