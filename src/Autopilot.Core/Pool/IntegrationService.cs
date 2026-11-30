@@ -129,10 +129,17 @@ public sealed class IntegrationService(
     {
         var worktree = Path.Combine(worktreeRoot, WorktreeName);
         await RemoveAsync(worktree).ConfigureAwait(false);
-        await git.AddBranchWorktreeAsync(worktree, branch, ct).ConfigureAwait(false);
+        if (await git.WorktreesOfBranchAsync(branch, ct).ConfigureAwait(false) is [var checkout, ..])
+        {
+            throw new GitException($"The integration branch {branch} is checked out in {checkout}. Switch that folder to another branch, then try again.");
+        }
+
+        // The merge is made and checked on a detached checkout, and the branch moves only after the check passed:
+        // a pool that is stopped or killed in between leaves the integration branch as it was.
+        var before = await git.GetCommitAsync(branch, ct).ConfigureAwait(false);
+        await git.AddDetachedWorktreeAsync(worktree, before, ct).ConfigureAwait(false);
         try
         {
-            var before = (await GitClient.RunAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).StandardOutput.Trim();
             var (head, conflicts) = await git.MergeNoFastForwardWithConflictsAsync(worktree, taskBranch, $"chore: merge task {workItemId}", ct).ConfigureAwait(false);
             if (head is null)
             {
@@ -151,35 +158,46 @@ public sealed class IntegrationService(
                 {
                     retry = await VerifyFreshAsync(head, ct).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException)
-                {
-                    await git.ResetHardAsync(worktree, before, CancellationToken.None).ConfigureAwait(false);
-                    throw;
-                }
                 catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
                 {
-                    // The fresh checkout could not be set up: the merge still must not stay in the branch.
+                    // The fresh checkout could not be set up: the merge still must not reach the branch.
                     retry = (false, $"The retry on a fresh checkout could not run: {ex.Message}");
                 }
 
                 if (!retry.Ok)
                 {
                     SaveCheckLog(checkLogPath, message, retry.Message);
-                    await git.ResetHardAsync(worktree, before, ct).ConfigureAwait(false);
                     var errors = FirstErrorLines(message);
                     return new IntegrationResult(false, $"Build or tests failed after merging task {workItemId} into {branch}; the merge was undone. {(errors.Length > 0 ? errors : message)}");
                 }
             }
 
-            using var connection = workspace.Open();
-            Db.Execute(connection, "INSERT INTO pool_integration_merges (project_key, branch, work_item_id, task_branch, commit_sha, merged_at) VALUES ($k, $b, $i, $t, $c, $at)",
-                ("$k", projectKey), ("$b", branch), ("$i", workItemId), ("$t", taskBranch), ("$c", head), ("$at", Db.Stamp(DateTimeOffset.UtcNow)));
+            // Moves only from the commit the merge was made on: a branch that moved meanwhile is not overwritten.
+            await git.MoveBranchAsync(branch, head, before, ct).ConfigureAwait(false);
+            RecordMerge(branch, workItemId, taskBranch, head);
             return new IntegrationResult(true, $"Merged into {branch}.");
         }
         finally
         {
             await RemoveAsync(worktree).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Records a merge the branch already holds but a stopped pool did not record. Does nothing when it is recorded.</summary>
+    public async Task RecordEarlierMergeAsync(string workItemId, string taskBranch, CancellationToken ct)
+    {
+        var branch = CurrentBranch() ?? throw new GitException("There is no integration branch yet.");
+        if (!Info().Merges.Any(m => m.WorkItemId == workItemId && m.TaskBranch == taskBranch))
+        {
+            RecordMerge(branch, workItemId, taskBranch, await git.GetCommitAsync(branch, ct).ConfigureAwait(false));
+        }
+    }
+
+    private void RecordMerge(string branch, string workItemId, string taskBranch, string head)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, "INSERT INTO pool_integration_merges (project_key, branch, work_item_id, task_branch, commit_sha, merged_at) VALUES ($k, $b, $i, $t, $c, $at)",
+            ("$k", projectKey), ("$b", branch), ("$i", workItemId), ("$t", taskBranch), ("$c", head), ("$at", Db.Stamp(DateTimeOffset.UtcNow)));
     }
 
     /// <summary>

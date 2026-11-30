@@ -268,52 +268,133 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         var runFolder = ProjectPaths.RunFolder(_projectRoot, id, options.DataFolder);
         Directory.CreateDirectory(runFolder);
+        // How far an earlier run that did not finish got. It counts only for the same task text, and only when a retry continues.
+        var textHash = TriageStore.TextHash(item);
+        var saved = _config.Pool.Retry.Continue ? await RunCheckpoint.LoadAsync(runFolder, ct).ConfigureAwait(false) : null;
+        if (saved?.TextHash != textHash)
+        {
+            saved = null;
+        }
+
         var previousFindings = ReadPreviousFindings(Path.Combine(runFolder, "REJECTED.md"));
+        if (previousFindings.Count == 0 && saved is not null)
+        {
+            previousFindings = [.. saved.Findings];
+        }
+
         DeleteIfExists(Path.Combine(runFolder, "REJECTED.md"));
         DeleteIfExists(Path.Combine(runFolder, "PULL_REQUEST.md"));
         await File.WriteAllTextAsync(Path.Combine(runFolder, BaseFileName), $"{_config.BaseBranch} {baseCommit}", ct).ConfigureAwait(false);
 
         var worktree = Path.Combine(options.WorktreeRoot, id);
         await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
-        var retry = await CreateWorktreeAsync(id, branch, baseCommit, worktree, previousFindings, ct).ConfigureAwait(false);
+        (var retry, saved) = await CreateWorktreeAsync(id, branch, baseCommit, worktree, previousFindings, saved, ct).ConfigureAwait(false);
+        var checkpoint = new RunCheckpoint(textHash) { Findings = previousFindings, Session = saved?.Session };
+        if (retry is not null && saved?.ImplementedHead is { } finished
+            && await _git.GetCommitAsync($"{branch}-attempt-{retry.Attempt}", ct).ConfigureAwait(false) == finished)
+        {
+            // The change on the kept branch is the finished one: the implementer, and a finished review, are not run again.
+            checkpoint = checkpoint with
+            {
+                Session = null,
+                ImplementedHead = await _git.GetCommitAsync(branch, ct).ConfigureAwait(false),
+                SelfReview = saved.SelfReview,
+                ReviewRound = saved.ReviewRound,
+                Review = saved.Review,
+            };
+            run.Resumed = checkpoint;
+        }
+
+        await checkpoint.SaveAsync(runFolder, ct).ConfigureAwait(false);
         run.Branch = branch;
         run.BaseCommit = baseCommit;
         run.Worktree = worktree;
         run.RunFolder = runFolder;
         run.Context = context;
         run.Retry = retry;
+        var keepWorktree = false;
         try
         {
             foreach (var (step, definition) in steps.Skip(before.Count))
             {
                 if (await step.RunAsync(run, definition, ct).ConfigureAwait(false) is { } result)
                 {
+                    // A rejected change was judged: the next attempt works on the findings. Without a review nothing
+                    // judged it, so the finished steps stay finished.
+                    if (result.Outcome == ImplementOutcome.Rejected && !run.ReviewerFailed)
+                    {
+                        RunCheckpoint.Delete(runFolder);
+                    }
+
                     return result;
                 }
             }
 
             return new ImplementResult(id, ImplementOutcome.Failed, "The pipeline ended without a result: it has no publish step.", branch, runFolder);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException)
         {
+            // Stopped from outside (Ctrl+C, a cancelled job): what the agent had not committed is kept.
+            keepWorktree = !await TrySaveUnfinishedAsync(id, worktree).ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            keepWorktree = !await TrySaveUnfinishedAsync(id, worktree).ConfigureAwait(false);
             await WriteRejectedAsync(runFolder, item, branch, $"The run stopped with an error: {ex.Message}", [], null).ConfigureAwait(false);
             return new ImplementResult(id, ImplementOutcome.Failed, ex.Message, branch, runFolder);
         }
         finally
         {
-            await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
+            if (!keepWorktree)
+            {
+                await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
+            }
         }
+    }
+
+    // Commits what the agent had not committed. False when that failed: then the worktree must stay, and the pool's
+    // cleanup of leftovers tries again before it removes it.
+    private async Task<bool> TrySaveUnfinishedAsync(string id, string worktree)
+    {
+        try
+        {
+            if (await _git.SaveUnfinishedWorkAsync(worktree, CommitMessages.Unfinished(_config.CommitStyle, id), CancellationToken.None).ConfigureAwait(false) is not null)
+            {
+                Write($"{id}: the unfinished work was committed on the task branch");
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
+        {
+            Write($"{id}: the unfinished work could not be committed, the folder {worktree} is kept: {ex.Message}");
+            return false;
+        }
+    }
+
+    private async Task MarkImplementedAsync(string branch, string runFolder, SelfReview? selfReview, int reviewRound, CancellationToken ct)
+    {
+        var head = await _git.GetCommitAsync(branch, ct).ConfigureAwait(false);
+        await RunCheckpoint.UpdateAsync(runFolder,
+            c => c with { Session = null, ImplementedHead = head, SelfReview = selfReview, ReviewRound = reviewRound, Review = null }, ct).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Creates the worktree and the attempt branch. A retry (pool.retry.continue, a kept attempt branch)
     /// starts from the latest kept branch merged with the base; a conflict falls back to a clean start.
-    /// Returns what the prompt needs when the retry continued, else null.
+    /// Returns what the prompt needs when the retry continued (else null), and the checkpoint of the unfinished
+    /// run, which a clean start drops.
     /// </summary>
-    private async Task<PromptLibrary.RetryContinuation?> CreateWorktreeAsync(
-        string id, string branch, string baseCommit, string worktree, IReadOnlyList<string> findings, CancellationToken ct)
+    private async Task<(PromptLibrary.RetryContinuation? Retry, RunCheckpoint? Saved)> CreateWorktreeAsync(
+        string id, string branch, string baseCommit, string worktree, IReadOnlyList<string> findings, RunCheckpoint? saved, CancellationToken ct)
     {
-        if (_config.Pool.Retry.Continue)
+        if (saved is { RedTestUnfinished: true })
+        {
+            // Half-written red tests must not pass for the red tests: the red-test step runs again on a clean start.
+            saved = null;
+        }
+        else if (_config.Pool.Retry.Continue)
         {
             var attempt = 0;
             while (await _git.BranchExistsAsync($"{branch}-attempt-{attempt + 1}", ct).ConfigureAwait(false))
@@ -329,18 +410,20 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 if (merged is not null)
                 {
                     Write($"{id}: continued from attempt {attempt} ({kept}), merged with {_config.BaseBranch}");
-                    return new PromptLibrary.RetryContinuation(attempt, findings);
+                    return (new PromptLibrary.RetryContinuation(attempt, findings, Interrupted: saved is not null), saved);
                 }
 
                 Write($"{id}: could not continue from attempt {attempt} ({kept}): merging {_config.BaseBranch} conflicts. Starting clean instead.");
                 await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
                 await _git.DeleteBranchAsync(branch, ct).ConfigureAwait(false);
+                saved = null;
             }
         }
 
+        // Without a kept branch the unfinished run had committed nothing; its conversation can still be resumed.
         Write($"{id}: creating worktree on {branch} from {_config.BaseBranch}");
         await _git.AddWorktreeAsync(worktree, branch, baseCommit, ct).ConfigureAwait(false);
-        return null;
+        return (null, saved);
     }
 
     // The bullet lines under "## Findings" and "## Reviewer findings" of a rejected run's REJECTED.md.
@@ -508,7 +591,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             Write($"{id}: implementer, {step.Label}");
             var run = await RunAgentAsync(id, AgentRole.Implementer, worktree,
                 PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, context: context, retry: number == first ? retry : null, slice: step),
-                writable, ct, round: number, images: item.Images).ConfigureAwait(false);
+                writable, ct, round: number, session: $"slice {number}/{plan.Count}", images: item.Images).ConfigureAwait(false);
             if (!run.Succeeded)
             {
                 await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct).ConfigureAwait(false);
@@ -528,9 +611,15 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             }
 
             var commit = await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: true), ct).ConfigureAwait(false);
-            if (commit is null && !(number == first && retry is not null))
+            if (commit is null)
             {
-                return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Rejected, "the implementer made no changes").ConfigureAwait(false), null, 0);
+                if (!(number == first && retry is not null))
+                {
+                    return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Rejected, "the implementer made no changes").ConfigureAwait(false), null, 0);
+                }
+
+                // The kept branch already held the whole slice: the marker still has to be on the branch, or the next run does the slice again.
+                await _git.CommitAllOrEmptyAsync(worktree, SliceCommitMessage(item, step, done: true), ct).ConfigureAwait(false);
             }
 
             Write($"{id}: {step.Label} committed, build and tests pass");
@@ -736,7 +825,48 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     private async Task<AgentRunResult> RunAgentAsync(
         string id, AgentRole role, string workingDirectory, string prompt, IReadOnlyList<string> writablePaths, CancellationToken ct,
-        string? recordAs = null, int? round = null, Func<Task<string?>>? postCheck = null, IReadOnlyList<WorkItemImage>? images = null)
+        string? recordAs = null, int? round = null, Func<Task<string?>>? postCheck = null, string? session = null, IReadOnlyList<WorkItemImage>? images = null)
+    {
+        var runFolder = ProjectPaths.RunFolder(_projectRoot, id, options.DataFolder);
+        if (session is null || _config.Pool.Retry is not { Continue: true, ResumeSession: true })
+        {
+            return await RunAgentOnceAsync(id, role, workingDirectory, prompt, writablePaths, ct, recordAs, round, postCheck, null, false, images).ConfigureAwait(false);
+        }
+
+        // The id is stored before the agent starts, so it is known however the run ends.
+        var pending = (await RunCheckpoint.LoadAsync(runFolder, ct).ConfigureAwait(false))?.Session;
+        var resume = pending?.Step == session;
+        var sessionId = resume ? pending!.Id : Guid.NewGuid().ToString();
+        await RunCheckpoint.UpdateAsync(runFolder, c => c with { Session = new AgentSession(session, sessionId) }, ct).ConfigureAwait(false);
+        if (resume)
+        {
+            Write($"{id}: resuming the interrupted {role.ToString().ToLowerInvariant()} session");
+        }
+
+        var result = await RunAgentOnceAsync(id, role, workingDirectory, resume ? PromptLibrary.ResumedPrompt(prompt) : prompt,
+            writablePaths, ct, recordAs, round, postCheck, sessionId, resume, images).ConfigureAwait(false);
+
+        // A conversation that cannot be resumed (never written, deleted) fails before its first turn: start a new one.
+        // A usage limit or a lost sign-in fails that way too, and then the conversation is kept for later.
+        if (resume && !result.Succeeded && result.Turns == 0 && Evals.InfrastructureErrors.Classify(result.Error) is null)
+        {
+            Write($"{id}: the session could not be resumed, starting a new one: {result.Error}");
+            sessionId = Guid.NewGuid().ToString();
+            await RunCheckpoint.UpdateAsync(runFolder, c => c with { Session = new AgentSession(session, sessionId) }, ct).ConfigureAwait(false);
+            result = await RunAgentOnceAsync(id, role, workingDirectory, prompt, writablePaths, ct, recordAs, round, postCheck, sessionId, false, images).ConfigureAwait(false);
+        }
+
+        if (result.Succeeded)
+        {
+            await RunCheckpoint.UpdateAsync(runFolder, c => c with { Session = null }, ct).ConfigureAwait(false);
+        }
+
+        return result;
+    }
+
+    private async Task<AgentRunResult> RunAgentOnceAsync(
+        string id, AgentRole role, string workingDirectory, string prompt, IReadOnlyList<string> writablePaths, CancellationToken ct,
+        string? recordAs, int? round, Func<Task<string?>>? postCheck, string? sessionId, bool resumeSession, IReadOnlyList<WorkItemImage>? images)
     {
         var runFolder = ProjectPaths.RunFolder(_projectRoot, id, options.DataFolder);
         var number = NextRunNumber(runFolder);
@@ -787,6 +917,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             configuredCommands,
             model,
             effort,
+            sessionId,
+            resumeSession,
             images?.Select(i => i.Path).Distinct(StringComparer.Ordinal).ToList());
 
         AgentRunResult result;

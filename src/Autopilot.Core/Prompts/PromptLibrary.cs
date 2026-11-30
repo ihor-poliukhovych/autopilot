@@ -110,8 +110,21 @@ public static class PromptLibrary
         text.AppendLine();
     }
 
-    /// <summary>A retry that continues from the previous attempt: which attempt, and what its reviewer and gate found.</summary>
-    public sealed record RetryContinuation(int Attempt, IReadOnlyList<string> Findings);
+    /// <summary>
+    /// A retry that continues from the previous attempt: which attempt, and what its reviewer and gate found.
+    /// <paramref name="Interrupted"/> says the attempt did not finish, so nothing judged its change.
+    /// </summary>
+    public sealed record RetryContinuation(int Attempt, IReadOnlyList<string> Findings, bool Interrupted = false);
+
+    /// <summary>
+    /// The prompt of a resumed session: that it was interrupted and may find other files than it remembers, then the
+    /// step as it stands now (its findings may have changed since the conversation began).
+    /// </summary>
+    public static string ResumedPrompt(string prompt) =>
+        "Your earlier run at this step was interrupted, and this continues the same conversation. The files may differ from what you remember: " +
+        "edits you had not finished were committed as they were, the base branch may have been merged in, and some edits may be missing. " +
+        "Read the files you rely on again, do not redo what is already done, finish the step and give the final answer in the required form.\n\n" +
+        "## The step as it stands now\n\n" + prompt;
 
     /// <summary>A merge of the moved base branch into the task branch that stopped on conflicts in these files.</summary>
     public sealed record MergeConflicts(string BaseBranch, IReadOnlyList<string> Files);
@@ -169,7 +182,12 @@ public static class PromptLibrary
             }
 
             text.AppendLine();
-            if (retry is not null)
+            if (retry is { Interrupted: true, Findings.Count: 0 })
+            {
+                text.AppendLine($"An earlier run (attempt {retry.Attempt}) was interrupted at this slice; what it did so far is committed here. Check it against the slice and finish it; do not rewrite what works.");
+                text.AppendLine();
+            }
+            else if (retry is not null)
             {
                 text.AppendLine($"An earlier attempt (attempt {retry.Attempt}) stopped at this slice; what it did is committed here. Fix exactly the points below and do not rewrite what works.");
                 text.AppendLine();
@@ -214,6 +232,11 @@ public static class PromptLibrary
                 text.AppendLine($"- `{file}`");
             }
 
+            text.AppendLine();
+        }
+        else if (retry is { Interrupted: true, Findings.Count: 0 })
+        {
+            text.AppendLine($"An earlier run (attempt {retry.Attempt}) at this item was interrupted before it finished. What it did so far is committed in this worktree (merged with the current base). Check it against the acceptance criteria and finish it; do not rewrite what works. Then answer with a self-review of the whole change.");
             text.AppendLine();
         }
         else if (retry is not null)

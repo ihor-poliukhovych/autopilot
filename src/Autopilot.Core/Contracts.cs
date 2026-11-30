@@ -100,6 +100,13 @@ public sealed record AgentRunRequest(
     /// <summary>The resolved effort for this run. Null: the runner's own choice.</summary>
     string? Effort = null,
     /// <summary>
+    /// The id (a UUID) under which the agent keeps this conversation on disk, so a run that is interrupted can be
+    /// resumed. Null keeps nothing.
+    /// </summary>
+    string? SessionId = null,
+    /// <summary>True continues the stored conversation of <see cref="SessionId"/>; false starts it under that id.</summary>
+    bool ResumeSession = false,
+    /// <summary>
     /// Files outside the worktree the agent may open with the Read tool, and nothing else: the images of the work
     /// item. The pipeline fills it; null or empty means no file outside the worktree.
     /// </summary>
