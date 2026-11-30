@@ -182,13 +182,10 @@ public sealed class GreenTestStepTests
             {
                 case AgentRole.Triage:
                     return ScriptedAgent.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "Add(2, 3) returns 5" }, risk = "low" });
+                case AgentRole.RedTest:
+                    writeRed?.Invoke(request.WorkingDirectory);
+                    return ScriptedAgent.Answer(new { summary = "Wrote the red tests.", testsThatProveIt = new[] { "NewTests.Add" }, doubts = Array.Empty<string>() });
                 case AgentRole.Implementer:
-                    if (writeRed is not null && request.Prompt.StartsWith("Write the tests for this work item first", StringComparison.Ordinal))
-                    {
-                        writeRed(request.WorkingDirectory);
-                        return ScriptedAgent.Answer(new { summary = "Wrote the red tests.", testsThatProveIt = new[] { "NewTests.Add" }, doubts = Array.Empty<string>() });
-                    }
-
                     prompts.Add(request.Prompt);
                     fix(request.WorkingDirectory);
                     return ScriptedAgent.Answer(new { summary = "Added Calc.Add.", testsThatProveIt = new[] { "CalcTests.Add" }, doubts = doubts ?? [] });
@@ -272,16 +269,18 @@ public sealed class GreenTestStepTests
     }
 
     [Fact]
-    public async Task The_red_test_step_that_writes_no_test_file_is_rejected()
+    public async Task The_red_test_step_that_writes_no_test_leaves_an_empty_snapshot_and_the_fix_has_nothing_to_keep_fixed()
     {
-        var setup = await CreateAsync(AddCalc, writeRed: worktree => File.WriteAllText(Path.Combine(worktree, "src", "Other.cs"), "public class Other { }\n"));
+        var setup = await CreateAsync(AddCalc, writeRed: _ => { });
         using var repo = setup.Repo;
 
         var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
 
-        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
-        Assert.Contains("wrote no test file", result.Message, StringComparison.Ordinal);
-        Assert.Empty(setup.Prompts);
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        var snapshot = await RedTestSnapshot.LoadAsync(ProjectPaths.RunFolder(repo.Root, "001"), CancellationToken.None);
+        Assert.NotNull(snapshot);
+        Assert.Equal(0, snapshot.Count);
+        Assert.DoesNotContain("Red tests are fixed", Assert.Single(setup.Prompts), StringComparison.Ordinal);
     }
 
     [Fact]

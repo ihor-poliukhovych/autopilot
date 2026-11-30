@@ -316,6 +316,10 @@ public sealed class AzureDevOpsPullRequestCommandTests : IDisposable
 
         public Task<AdoWorkItemChange> LinkWorkItemToPullRequestAsync(int workItemId, string projectId, string repositoryId, int pullRequestId, CancellationToken ct) => throw new NotSupportedException();
 
+        public Task<int> UpdateWorkItemAsync(int workItemId, int? expectedRev, IReadOnlyList<WorkItemPatchOp> ops, bool validateOnly, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task AddCommentAsync(int workItemId, string htmlText, CancellationToken ct) => throw new NotSupportedException();
+
         public Task<IReadOnlyList<AdoWorkItem>> GetWorkItemsAsync(IReadOnlyList<int> ids, CancellationToken ct) => throw new NotSupportedException();
 
         public Task<IReadOnlyList<int>> QueryWorkItemIdsAsync(string wiql, int top, CancellationToken ct) => throw new NotSupportedException();

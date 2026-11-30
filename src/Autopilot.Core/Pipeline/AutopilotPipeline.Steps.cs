@@ -52,8 +52,8 @@ public sealed partial class AutopilotPipeline
     private static readonly (string Id, Func<AutopilotPipeline, IPipelineStep> Create)[] StepClasses =
     [
         ("triage", p => new TriageStep(p)),
+        (RedTestPlan.StepId, p => new RedTestStep(p)),
         ("implement", p => new ImplementStep(p)),
-        (RedTestStepId, p => new RedTestStep(p)),
         (FixStepId, p => new ImplementStep(p, fix: true)),
         (GreenTestStepId, p => new GreenTestStep(p)),
         ("review", p => new ReviewStep(p)),
@@ -63,8 +63,6 @@ public sealed partial class AutopilotPipeline
 
     /// <summary>The ids of the fix and green-test sub-steps of the test-first stage; they are also the roles of their stored steps.</summary>
     public const string FixStepId = "fix";
-
-    public const string RedTestStepId = "red-test";
 
     public const string GreenTestStepId = "green-test";
 
@@ -145,9 +143,11 @@ public sealed partial class AutopilotPipeline
     }
 
     /// <summary>
-    /// The red-test step: the agent writes the tests first and commits them. The harness takes the test files the agent
-    /// changed (by <c>gate.testPaths</c>), keeps their content as the red snapshot and saves it in the run folder, where
-    /// the fix and green-test steps read it. A run with no test file changed is rejected: there is nothing to keep fixed.
+    /// Test first, step 1: before the implementer, an agent that may write only inside the test paths turns each acceptance
+    /// criterion into a test. The step is stored as the sub-step "Red Test" of Implement. It is skipped, with the reason stored,
+    /// when there is nothing to test (see <see cref="RedTestPlan.SkipReason"/>); a write outside the test paths fails it.
+    /// The harness then keeps the content of the test files the step wrote as the red snapshot in the run folder, where the
+    /// fix and green-test steps read it (an empty snapshot when the step wrote or needed no test: nothing to keep fixed).
     /// </summary>
     private sealed class RedTestStep(AutopilotPipeline p) : IPipelineStep
     {
@@ -156,28 +156,58 @@ public sealed partial class AutopilotPipeline
         public async Task<ImplementResult?> RunAsync(StepRun run, PipelineStep definition, CancellationToken ct)
         {
             var id = run.Id;
-            var writable = p._config.WritablePaths;
-            p.Write($"{id}: red test (the agent writes the failing tests)");
-            var result = await p.RunAgentAsync(id, AgentRole.Implementer, run.Worktree,
-                PromptLibrary.RedTestPrompt(run.Item, run.Triage, writable, run.Context), writable, ct, recordAs: RedTestStepId, round: 1).ConfigureAwait(false);
-            if (!result.Succeeded)
+            var skip = RedTestPlan.SkipReason(p._config, run.Triage, run.Retry is not null);
+            if (skip is not null)
             {
-                return await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The red test run failed: {result.Error}").ConfigureAwait(false);
+                p.Write($"{id}: red test skipped: {skip}");
+                var skipped = p.AgentRunRecorder?.Begin(id, Runs.AgentRunRoles.RedTest);
+                skipped?.Skip(skip);
+
+                // No red tests; an earlier attempt's snapshot (a retry) stays, otherwise an empty one tells the later steps so.
+                if (!File.Exists(Path.Combine(run.RunFolder, RedTestSnapshot.FileName)))
+                {
+                    await new RedTestSnapshot([]).SaveAsync(run.RunFolder, ct).ConfigureAwait(false);
+                }
+
+                return null;
             }
 
-            await p._git.CommitAllAsync(run.Worktree, CommitMessages.Build(p._config.CommitStyle, run.Item, 1), ct).ConfigureAwait(false);
+            var testPaths = RedTestPlan.TestPaths(p._config);
+            p.Write($"{id}: red test");
+            var result = await p.RunAgentAsync(id, AgentRole.RedTest, run.Worktree,
+                PromptLibrary.RedTestPrompt(run.Item, run.Triage, testPaths, p._config.Commands, run.Context), testPaths, ct,
+                Runs.AgentRunRoles.RedTest, postCheck: async () =>
+                {
+                    var outside = RedTestPlan.OutsideTestPaths(await AutopilotPipeline.ChangedFilesAsync(run.Worktree, ct).ConfigureAwait(false), testPaths);
+                    if (outside.Count == 0)
+                    {
+                        return null;
+                    }
+
+                    // The files are put back as they were at the last commit, so the branch holds no production change from this step.
+                    await AutopilotPipeline.RevertFilesAsync(run.Worktree, outside, ct).ConfigureAwait(false);
+                    return $"The red-test step wrote outside the test paths: {string.Join(", ", outside)}. It may only write tests. Those files were reverted.";
+                }).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                return await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The red-test step failed: {result.Error}").ConfigureAwait(false);
+            }
+
+            var message = string.Equals(p._config.CommitStyle, CommitStyles.Plain, StringComparison.Ordinal)
+                ? $"{id}: failing tests for {run.Item.Title}"
+                : $"test: failing tests for {run.Item.Title}\n\nRefs: #{id}";
+            if (await p._git.CommitAllAsync(run.Worktree, message, ct).ConfigureAwait(false) is null)
+            {
+                p.Write($"{id}: the red-test step wrote no test, going on to the implementer");
+            }
+
+            // The red snapshot: the test files this step wrote, as they are now. The green step compares them after the fix.
             var head = await p._git.GetCommitAsync(run.Branch, ct).ConfigureAwait(false);
             var changes = await p._git.GetChangesAsync(run.BaseCommit, head, ct).ConfigureAwait(false);
-            var testPaths = p._config.Gate?.TestPaths ?? new GateConfig().TestPaths;
             var files = changes
                 .Where(c => c.Kind != FileChangeKind.Deleted && !c.Binary && GlobMatcher.IsMatch(c.Path, testPaths))
                 .Select(c => c.Path)
                 .ToList();
-            if (files.Count == 0)
-            {
-                return await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Rejected, "The red test step wrote no test file (none matches gate.testPaths).").ConfigureAwait(false);
-            }
-
             run.RedTests = RedTestSnapshot.Take(run.Worktree, files);
             await run.RedTests.SaveAsync(run.RunFolder, ct).ConfigureAwait(false);
             return null;
