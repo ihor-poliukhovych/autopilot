@@ -350,6 +350,12 @@ td.actions { white-space: nowrap; text-align: right; }
 .wizard .evidence > summary, .wizard .evidence-row, .wizard .check-row, .wizard .radio-line { min-height: var(--h-control); }
 .wizard-summary { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-4) var(--sp-16); margin: 0; }
 .wizard-summary dd { margin: 0; word-break: break-word; }
+/* wizard view link, step count and the summary's list of open steps: theme tokens only, so light and dark both work */
+.wizard .view-link { margin-top: var(--sp-4); }
+.wizard .step-count { margin: 0 0 var(--sp-4); font-size: var(--fs-sm); }
+.wizard .steps li[aria-current="step"] { font-weight: 600; }
+.wizard .summary-todo { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-4); }
+.wizard .summary-todo li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); min-height: var(--h-control); }
 @media (max-width: 640px) {
   .wizard button, .wizard input:not([type="checkbox"]):not([type="radio"]), .wizard select, .wizard .steps li { min-height: var(--h-touch); }
   .wizard .steps li { display: flex; align-items: center; }
