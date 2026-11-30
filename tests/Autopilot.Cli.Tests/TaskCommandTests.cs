@@ -145,6 +145,83 @@ public sealed class TaskCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Add_with_at_and_at_file_creates_the_task_with_acceptance_tests()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "A", "--body", "Story.", "--at", "one", "--at", "two", "--project", "demo")).Exit);
+        var task = Tasks().Get(1)!;
+        Assert.Equal(["one", "two"], task.AcceptanceTests);
+        Assert.Equal("Story.", task.UserStory);
+
+        var file = _temp.Combine("at.txt");
+        await File.WriteAllTextAsync(file, "alpha\n\nbeta\n");
+        Assert.Equal(0, (await RunAsync("task", "add", "B", "--at-file", file, "--project", "demo")).Exit);
+        Assert.Equal(["alpha", "beta"], Tasks().Get(2)!.AcceptanceTests);
+        Assert.NotEqual(0, (await RunAsync("task", "add", "C", "--at-file", _temp.Combine("none.txt"), "--project", "demo")).Exit);
+    }
+
+    [Fact]
+    public async Task Update_at_and_at_file_replace_the_whole_list_and_keep_the_description()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "T", "--body", "Story.\n\n## Acceptance tests\n\n- old", "--project", "demo")).Exit);
+
+        var result = await RunAsync("task", "update", "1", "--at", "new one", "--at", "new two", "--by", "codegate", "--json", "--project", "demo");
+        Assert.Equal(0, result.Exit);
+        using var json = JsonDocument.Parse(result.Out);
+        var at = json.RootElement.GetProperty("acceptanceTests");
+        Assert.Equal(2, at.GetArrayLength());
+        Assert.Equal(2, at[1].GetProperty("number").GetInt32());
+        Assert.Equal("new two", at[1].GetProperty("text").GetString());
+        Assert.Equal("open", at[1].GetProperty("status").GetString());
+        Assert.Equal("Story.", json.RootElement.GetProperty("description").GetString());
+        var line = Assert.Single(Tasks().Show(1)!.History, h => h.Summary.StartsWith("Updated by codegate", StringComparison.Ordinal));
+        Assert.Contains("acceptance tests", line.Summary);
+
+        var file = _temp.Combine("at.txt");
+        await File.WriteAllTextAsync(file, "from file a\nfrom file b\n");
+        Assert.Equal(0, (await RunAsync("task", "update", "1", "--at-file", file, "--project", "demo")).Exit);
+        Assert.Equal(["from file a", "from file b"], Tasks().Get(1)!.AcceptanceTests);
+        Assert.Equal("T", Tasks().Get(1)!.Title);
+    }
+
+    [Fact]
+    public async Task Update_add_at_remove_at_and_clear_at_change_the_list()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "T", "--at", "a", "--at", "b", "--at", "c", "--project", "demo")).Exit);
+
+        Assert.Equal(0, (await RunAsync("task", "update", "1", "--add-at", "d", "--project", "demo")).Exit);
+        Assert.Equal(["a", "b", "c", "d"], Tasks().Get(1)!.AcceptanceTests);
+
+        Assert.Equal(0, (await RunAsync("task", "update", "1", "--remove-at", "2", "--project", "demo")).Exit);
+        Assert.Equal(["a", "c", "d"], Tasks().Get(1)!.AcceptanceTests);
+        Assert.Contains(Tasks().Show(1)!.History, h => h.Summary.Contains("acceptance test 2 removed", StringComparison.Ordinal));
+
+        Assert.Equal(0, (await RunAsync("task", "update", "1", "--clear-at", "--project", "demo")).Exit);
+        Assert.Empty(Tasks().Get(1)!.AcceptanceTests);
+    }
+
+    [Fact]
+    public async Task Update_with_a_bad_at_number_fails_and_changes_nothing()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "T", "--at", "a", "--at", "b", "--project", "demo")).Exit);
+        var before = Tasks().Show(1)!.History.Count;
+
+        foreach (var bad in new[] { "0", "3", "-1", "x" })
+        {
+            var result = await RunAsync("task", "update", "1", "--remove-at", bad, "--project", "demo");
+            Assert.NotEqual(0, result.Exit);
+        }
+
+        var both = await RunAsync("task", "update", "1", "--at", "z", "--clear-at", "--project", "demo");
+        Assert.NotEqual(0, both.Exit);
+        Assert.Equal(["a", "b"], Tasks().Get(1)!.AcceptanceTests);
+        Assert.Equal(before, Tasks().Show(1)!.History.Count);
+    }
+
+    [Fact]
     public async Task Update_refuses_a_task_that_a_live_pool_run_works_on_and_changes_nothing()
     {
         using var repo = await AddProjectAsync();

@@ -131,7 +131,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     /// exist, is closed or merged, or is being worked on by a live pool run. Leaves a history line naming
     /// <paramref name="by"/> (default: the CLI user) and what changed. Returns the task after the change.
     /// </summary>
-    public LocalTask UpdateTask(int number, string? title, string? by = null, string? description = null)
+    public LocalTask UpdateTask(int number, string? title, string? by = null, string? description = null, AcceptanceTestsChange? at = null)
     {
         var who = string.IsNullOrWhiteSpace(by) ? DefaultAuthor() : by.Trim();
         using var connection = workspace.Open();
@@ -166,12 +166,26 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         {
             // Only the story changes; the AT section stays as it is.
             var (story, items) = AcceptanceTestsSection.Parse(task.Body);
-            var newStory = description.Trim();            if (newStory != story)
+            var newStory = description.Trim();
+            if (newStory != story)
             {
                 var newBody = AcceptanceTestsSection.Compose(newStory, items);
                 Db.Execute(connection, "UPDATE tasks SET body = $body, updated_at = $t WHERE project_key = $k AND number = $n",
                     ("$body", newBody), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", number));
                 changes.Add("description changed");
+                task = RequireTask(connection, number);
+            }
+        }
+
+        if (at is not null && !at.IsEmpty)
+        {
+            var (atStory, current) = AcceptanceTestsSection.Parse(task.Body);
+            var (list, what) = at.Apply(current);
+            if (!list.SequenceEqual(current))
+            {
+                Db.Execute(connection, "UPDATE tasks SET body = $body, updated_at = $t WHERE project_key = $k AND number = $n",
+                    ("$body", AcceptanceTestsSection.Compose(atStory, list)), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", number));
+                changes.Add(what);
             }
         }
 
