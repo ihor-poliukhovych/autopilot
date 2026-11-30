@@ -173,15 +173,45 @@ public enum ReviewVerdict
     RequestChanges,
 }
 
-public sealed record ReviewResult(ReviewVerdict Verdict, IReadOnlyList<string> Findings);
+/// <summary>The reviewer's verdict. <paramref name="AcceptanceTestResults"/> is its confirmed or corrected status per acceptance test (null: none given).</summary>
+public sealed record ReviewResult(ReviewVerdict Verdict, IReadOnlyList<string> Findings, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null);
 
-public sealed record SelfReview(string Summary, IReadOnlyList<string> TestsThatProveIt, IReadOnlyList<string> Doubts);
+/// <summary>The implementer's self-review. <paramref name="AcceptanceTestResults"/> is its status per acceptance test (null: none given).</summary>
+public sealed record SelfReview(string Summary, IReadOnlyList<string> TestsThatProveIt, IReadOnlyList<string> Doubts, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null);
+
+/// <summary>Result of one acceptance test (AT): covered by a passing test, covered by a failing test, to be checked by a person, or not addressed.</summary>
+public enum AtStatus
+{
+    Passed,
+    Failed,
+    Manual,
+    NotCovered,
+}
+
+/// <summary>
+/// The result of one acceptance test. <paramref name="Detail"/> is the test name for passed and failed, and the reason
+/// for manual; it may be empty for not-covered.
+/// </summary>
+public sealed record AtResult(string AcceptanceTest, AtStatus Status, string? Detail = null)
+{
+    /// <summary>The status as plain text: passed, failed, manual or not-covered.</summary>
+    public static string StatusText(AtStatus status) => status switch
+    {
+        AtStatus.Passed => "passed",
+        AtStatus.Failed => "failed",
+        AtStatus.Manual => "manual",
+        _ => "not-covered",
+    };
+}
 
 public sealed record Evidence(
     string WorkItemId,
     TriageResult? Triage,
     SelfReview? SelfReview,
-    ReviewResult? Review);
+    ReviewResult? Review,
+    /// <summary>One result per acceptance test. Null or empty for a task without acceptance tests.</summary>
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<AtResult>? AcceptanceTestResults = null);
 
 // ---------- Diagnostics ----------
 

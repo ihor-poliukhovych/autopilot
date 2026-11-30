@@ -444,7 +444,16 @@ public sealed partial class AutopilotPipeline
             var headCommit = await p._git.GetCommitAsync(branch, ct).ConfigureAwait(false);
             // The base branch may have been merged in just now: the finished change is on this head.
             await RunCheckpoint.UpdateAsync(run.RunFolder, c => c.ImplementedHead is null ? c : c with { ImplementedHead = headCommit }, ct).ConfigureAwait(false);
-            var evidence = new Evidence(id, run.Triage, run.SelfReview, run.Review);
+            var acceptanceTests = run.Triage.AcceptanceTests is { Count: > 0 } given ? given : Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(run.Item.Body).Items;
+            IReadOnlyList<AtResult>? atResults = null;
+            if (acceptanceTests.Count > 0)
+            {
+                // The reviewer's status wins; a passed or failed whose test is in neither the diff nor the repo becomes not-covered.
+                var atDiff = await p._git.GetDiffAsync(baseCommit, branch, ct).ConfigureAwait(false);
+                atResults = Autopilot.Core.Tasks.AtVerifier.Resolve(acceptanceTests, run.SelfReview, run.Review, atDiff, Autopilot.Core.Tasks.AtVerifier.RepoLookup(run.Worktree));
+            }
+
+            var evidence = new Evidence(id, run.Triage, run.SelfReview, run.Review, atResults);
             GateInput input;
             GateDecision decision;
             try

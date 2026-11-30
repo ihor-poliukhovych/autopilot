@@ -54,6 +54,214 @@ public sealed class TaskCommandTests : IDisposable
         Assert.Contains("2", (await RunAsync("task", "list", "--project", "demo")).Out);
     }
 
+    private Autopilot.Core.Tasks.LocalTaskService Tasks() => new(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")), "demo");
+
+    [Fact]
+    public async Task Update_title_changes_only_the_title_writes_a_history_line_and_prints_json()
+    {
+        using var repo = await AddProjectAsync();
+        var body = "The story.\n\n## Acceptance tests\n\n- first\n- second";
+        Assert.Equal(0, (await RunAsync("task", "add", "Old title", "--body", body, "--project", "demo")).Exit);
+
+        var result = await RunAsync("task", "update", "1", "--title", "New title", "--by", "codegate", "--json", "--project", "demo");
+        Assert.Equal(0, result.Exit);
+        using var json = JsonDocument.Parse(result.Out);
+        var root = json.RootElement;
+        Assert.Equal(1, root.GetProperty("id").GetInt32());
+        Assert.Equal("New title", root.GetProperty("title").GetString());
+        Assert.Equal("The story.", root.GetProperty("description").GetString());
+        var at = root.GetProperty("acceptanceTests");
+        Assert.Equal(2, at.GetArrayLength());
+        Assert.Equal(1, at[0].GetProperty("number").GetInt32());
+        Assert.Equal("first", at[0].GetProperty("text").GetString());
+        Assert.Equal("open", at[0].GetProperty("status").GetString());
+
+        var task = Tasks().Get(1)!;
+        Assert.Equal(body, task.Body);
+        var line = Assert.Single(Tasks().Show(1)!.History, h => h.Summary.StartsWith("Updated by codegate", StringComparison.Ordinal));
+        Assert.Contains("New title", line.Summary);
+    }
+
+    [Fact]
+    public async Task Update_description_keeps_title_and_acceptance_tests_and_names_the_description_in_history()
+    {
+        using var repo = await AddProjectAsync();
+        var body = "Old story.\n\n## Acceptance tests\n\n- first\n- second";
+        Assert.Equal(0, (await RunAsync("task", "add", "Title", "--body", body, "--project", "demo")).Exit);
+
+        var result = await RunAsync("task", "update", "1", "--description", "New story.", "--by", "codegate", "--json", "--project", "demo");
+        Assert.Equal(0, result.Exit);
+        using var json = JsonDocument.Parse(result.Out);
+        Assert.Equal("Title",json.RootElement.GetProperty("title").GetString());
+        Assert.Equal("New story.", json.RootElement.GetProperty("description").GetString());
+        Assert.Equal(2, json.RootElement.GetProperty("acceptanceTests").GetArrayLength());
+
+        var task = Tasks().Get(1)!;
+        Assert.Equal(["first", "second"], task.AcceptanceTests);
+        Assert.Equal("New story.", task.UserStory);
+        var line = Assert.Single(Tasks().Show(1)!.History, h => h.Summary.StartsWith("Updated by codegate", StringComparison.Ordinal));
+        Assert.Contains("description", line.Summary);
+        Assert.DoesNotContain("title", line.Summary);
+    }
+
+    [Fact]
+    public async Task Update_description_file_replaces_only_the_description()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "Title", "--body", "Old.\n\n## Acceptance tests\n\n- keep me", "--project", "demo")).Exit);
+        var file = _temp.Combine("story.md");
+        await File.WriteAllTextAsync(file, "From a file.\n\nSecond paragraph.\n");
+
+        Assert.Equal(0, (await RunAsync("task", "update", "1", "--description-file", file, "--project", "demo")).Exit);
+        var task = Tasks().Get(1)!;
+        Assert.Equal("From a file.\n\nSecond paragraph.", task.UserStory);
+        Assert.Equal(["keep me"], task.AcceptanceTests);
+        Assert.Equal("Title", task.Title);
+
+        var missing = await RunAsync("task", "update", "1", "--description-file", _temp.Combine("nope.md"), "--project", "demo");
+        Assert.NotEqual(0, missing.Exit);
+        Assert.Equal("From a file.\n\nSecond paragraph.", Tasks().Get(1)!.UserStory);
+    }
+
+    [Fact]
+    public async Task Update_uses_the_cli_user_when_by_is_not_given()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "A", "--project", "demo")).Exit);
+        Assert.Equal(0, (await RunAsync("task", "update", "1", "--title", "B", "--project", "demo")).Exit);
+        Assert.Contains(Tasks().Show(1)!.History, h => h.Summary.StartsWith($"Updated by {Autopilot.Core.Tasks.LocalTaskService.DefaultAuthor()}", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Update_with_an_unknown_id_fails_and_a_missing_change_is_a_usage_error()
+    {
+        using var repo = await AddProjectAsync();
+        var missing = await RunAsync("task", "update", "99", "--title", "X", "--project", "demo");
+        Assert.NotEqual(0, missing.Exit);
+        Assert.Contains("no task 99", missing.Err);
+
+        Assert.Equal(0, (await RunAsync("task", "add", "A", "--project", "demo")).Exit);
+        Assert.NotEqual(0, (await RunAsync("task", "update", "1", "--project", "demo")).Exit);
+    }
+
+    [Fact]
+    public async Task Add_with_at_and_at_file_creates_the_task_with_acceptance_tests()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "A", "--body", "Story.", "--at", "one", "--at", "two", "--project", "demo")).Exit);
+        var task = Tasks().Get(1)!;
+        Assert.Equal(["one", "two"], task.AcceptanceTests);
+        Assert.Equal("Story.", task.UserStory);
+
+        var file = _temp.Combine("at.txt");
+        await File.WriteAllTextAsync(file, "alpha\n\nbeta\n");
+        Assert.Equal(0, (await RunAsync("task", "add", "B", "--at-file", file, "--project", "demo")).Exit);
+        Assert.Equal(["alpha", "beta"], Tasks().Get(2)!.AcceptanceTests);
+        Assert.NotEqual(0, (await RunAsync("task", "add", "C", "--at-file", _temp.Combine("none.txt"), "--project", "demo")).Exit);
+    }
+
+    [Fact]
+    public async Task Update_at_and_at_file_replace_the_whole_list_and_keep_the_description()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "T", "--body", "Story.\n\n## Acceptance tests\n\n- old", "--project", "demo")).Exit);
+
+        var result = await RunAsync("task", "update", "1", "--at", "new one", "--at", "new two", "--by", "codegate", "--json", "--project", "demo");
+        Assert.Equal(0, result.Exit);
+        using var json = JsonDocument.Parse(result.Out);
+        var at = json.RootElement.GetProperty("acceptanceTests");
+        Assert.Equal(2, at.GetArrayLength());
+        Assert.Equal(2, at[1].GetProperty("number").GetInt32());
+        Assert.Equal("new two", at[1].GetProperty("text").GetString());
+        Assert.Equal("open", at[1].GetProperty("status").GetString());
+        Assert.Equal("Story.", json.RootElement.GetProperty("description").GetString());
+        var line = Assert.Single(Tasks().Show(1)!.History, h => h.Summary.StartsWith("Updated by codegate", StringComparison.Ordinal));
+        Assert.Contains("acceptance tests", line.Summary);
+
+        var file = _temp.Combine("at.txt");
+        await File.WriteAllTextAsync(file, "from file a\nfrom file b\n");
+        Assert.Equal(0, (await RunAsync("task", "update", "1", "--at-file", file, "--project", "demo")).Exit);
+        Assert.Equal(["from file a", "from file b"], Tasks().Get(1)!.AcceptanceTests);
+        Assert.Equal("T", Tasks().Get(1)!.Title);
+    }
+
+    [Fact]
+    public async Task Update_add_at_remove_at_and_clear_at_change_the_list()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "T", "--at", "a", "--at", "b", "--at", "c", "--project", "demo")).Exit);
+
+        Assert.Equal(0, (await RunAsync("task", "update", "1", "--add-at", "d", "--project", "demo")).Exit);
+        Assert.Equal(["a", "b", "c", "d"], Tasks().Get(1)!.AcceptanceTests);
+
+        Assert.Equal(0, (await RunAsync("task", "update", "1", "--remove-at", "2", "--project", "demo")).Exit);
+        Assert.Equal(["a", "c", "d"], Tasks().Get(1)!.AcceptanceTests);
+        Assert.Contains(Tasks().Show(1)!.History, h => h.Summary.Contains("acceptance test 2 removed", StringComparison.Ordinal));
+
+        Assert.Equal(0, (await RunAsync("task", "update", "1", "--clear-at", "--project", "demo")).Exit);
+        Assert.Empty(Tasks().Get(1)!.AcceptanceTests);
+    }
+
+    [Fact]
+    public async Task Update_with_a_bad_at_number_fails_and_changes_nothing()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "T", "--at", "a", "--at", "b", "--project", "demo")).Exit);
+        var before = Tasks().Show(1)!.History.Count;
+
+        foreach (var bad in new[] { "0", "3", "-1", "x" })
+        {
+            var result = await RunAsync("task", "update", "1", "--remove-at", bad, "--project", "demo");
+            Assert.NotEqual(0, result.Exit);
+        }
+
+        var both = await RunAsync("task", "update", "1", "--at", "z", "--clear-at", "--project", "demo");
+        Assert.NotEqual(0, both.Exit);
+        Assert.Equal(["a", "b"], Tasks().Get(1)!.AcceptanceTests);
+        Assert.Equal(before, Tasks().Show(1)!.History.Count);
+    }
+
+    [Fact]
+    public async Task Update_refuses_a_task_that_a_live_pool_run_works_on_and_changes_nothing()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "Busy", "--project", "demo")).Exit);
+        var state = new Autopilot.Core.Pool.PoolStateStore(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")), "demo");
+        state.SetSlot("1", "running", null, DateTimeOffset.UtcNow, "implementer", 1);
+        state.Beat(Environment.ProcessId, DateTimeOffset.UtcNow);
+
+        var result = await RunAsync("task", "update", "1", "--title", "Changed", "--project", "demo");
+        Assert.NotEqual(0, result.Exit);
+        Assert.Contains("being worked on", result.Err);
+        Assert.Equal("Busy", Tasks().Get(1)!.Title);
+        Assert.DoesNotContain(Tasks().Show(1)!.History, h => h.Summary.StartsWith("Updated", StringComparison.Ordinal));
+
+        // A slot that is only waiting does not block the change.
+        state.SetSlot("1", "waiting", "for a slot", DateTimeOffset.UtcNow);
+        Assert.Equal(0, (await RunAsync("task", "update", "1", "--title", "Changed", "--project", "demo")).Exit);
+    }
+
+    [Fact]
+    public async Task Update_refuses_a_closed_or_merged_task()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "One", "--project", "demo")).Exit);
+        Assert.Equal(0, (await RunAsync("task", "add", "Two", "--project", "demo")).Exit);
+        Assert.Equal(0, (await RunAsync("task", "close", "1", "--project", "demo")).Exit);
+        new Autopilot.Core.Pool.PoolRunEventStore(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")))
+            .Append("run-1", Autopilot.Core.Pool.PoolRunEvent.TaskMerged, DateTimeOffset.UtcNow, "2");
+
+        foreach (var id in new[] { "1", "2" })
+        {
+            var result = await RunAsync("task", "update", id, "--title", "Changed", "--project", "demo");
+            Assert.NotEqual(0, result.Exit);
+            Assert.Contains("closed or merged", result.Err);
+        }
+
+        Assert.Equal("One", Tasks().Get(1)!.Title);
+        Assert.Equal("Two", Tasks().Get(2)!.Title);
+    }
+
     [Fact]
     public async Task Show_prints_the_acceptance_tests_as_a_separate_list()
     {
@@ -70,6 +278,46 @@ public sealed class TaskCommandTests : IDisposable
         var plain = (await RunAsync("task", "show", "2", "--project", "demo")).Out;
         Assert.Contains("Plain text", plain);
         Assert.DoesNotContain("Acceptance tests:", plain);
+    }
+
+    [Fact]
+    public async Task Show_prints_each_status_with_the_test_name_or_the_manual_reason()
+    {
+        using var repo = await AddProjectAsync();
+        var body = "Story.\n\n## Acceptance tests\n\n- one\n- two\n- three\n- four";
+        Assert.Equal(0, (await RunAsync("task", "add", "With AT", "--body", body, "--project", "demo")).Exit);
+        var before = (await RunAsync("task", "show", "1", "--project", "demo")).Out;
+        Assert.DoesNotContain("Acceptance test results:", before);
+
+        var folder = Path.Combine(_temp.Combine("ws"), "projects", "demo", "out", "runs", "1");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "evidence.json"), """
+            {"workItemId":"1","acceptanceTestResults":[
+              {"acceptanceTest":"one","status":"Passed","detail":"One_works"},
+              {"acceptanceTest":"two","status":"Failed","detail":"Two_works"},
+              {"acceptanceTest":"three","status":"Manual","detail":"needs the live system"},
+              {"acceptanceTest":"four","status":"NotCovered"}]}
+            """);
+
+        var show = (await RunAsync("task", "show", "1", "--project", "demo")).Out;
+        Assert.Contains("Acceptance test results:", show);
+        Assert.Contains("  - [passed] one (test: One_works)", show);
+        Assert.Contains("  - [failed] two (test: Two_works)", show);
+        Assert.Contains("  - [manual] three (reason: needs the live system)", show);
+        Assert.Contains("  - [not-covered] four", show);
+    }
+
+    [Fact]
+    public async Task Show_of_a_task_without_acceptance_tests_is_unchanged_even_with_a_stored_run()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "Plain", "--body", "Plain text", "--project", "demo")).Exit);
+        var folder = Path.Combine(_temp.Combine("ws"), "projects", "demo", "out", "runs", "1");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "evidence.json"), """{"workItemId":"1"}""");
+
+        var show = (await RunAsync("task", "show", "1", "--project", "demo")).Out;
+        Assert.DoesNotContain("Acceptance test", show);
     }
 
     [Fact]
