@@ -1576,6 +1576,31 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
   .inbox .qfoot .sp { margin-left: 0; width: 100%; }
 }
 
+/* ===== Needs you page (task 610): one line per task, the reason collapsed behind a chevron */
+.home-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.home-list .w-row { padding: 8px 14px; border-top: 1px solid var(--line-soft); }
+.home-list .w-row:first-child { border-top: 0; }
+.home-list .w-line { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto auto auto auto; gap: 10px; align-items: center; font-size: 13px; min-width: 0; }
+.home-list .w-task { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.home-list .w-id { font-family: var(--mono); font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.home-list .w-title { font-weight: 600; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.home-list .w-reason.bad { background: var(--red-soft); color: var(--red); }
+.home-list .w-reason.warn { background: var(--amber-soft); color: var(--amber-text); }
+.home-list .age { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.home-list .w-actions { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
+.home-list .w-chevron { min-height: 24px; width: 24px; padding: 0; border: 0; background: transparent; color: var(--muted); }
+.home-list .w-detail { margin: 6px 0 4px 34px; font-size: 12.5px; color: var(--muted); }
+.home-list [hidden] { display: none; }
+.home-list .w-summary { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.home-list .w-full { white-space: pre-wrap; overflow-wrap: anywhere; }
+.home-list .w-detail code { font-family: var(--mono); font-size: 12px; color: var(--text); }
+@media (max-width: 640px) {
+  .home-list .w-line { grid-template-columns: 24px minmax(0, 1fr) auto; }
+  .home-list .w-task { grid-column: 2 / -1; }
+  .home-list .w-actions { grid-column: 1 / -1; justify-content: flex-start; }
+  .home-list .w-detail { margin-left: 0; }
+}
+
 /* Settings page (settings.js): stats strip, a 340px left column with one 36px row per group and the Save panel,
    group header bands on the right. Every rule is scoped to .settings-page; 44px touch sizes are in the touch block. */
 .settings-page .settings-stats { height: auto; min-height: 34px; flex-wrap: wrap; justify-content: flex-start; gap: var(--sp-4) var(--sp-16); padding: var(--sp-6) var(--sp-12); }

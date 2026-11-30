@@ -91,10 +91,17 @@ const home = await import(pathToFileURL(resolve(srcDir, 'home.js')).href);
 const names = { a: 'Alpha', b: 'Beta', c: 'Gamma' };
 const state = { projects: Object.entries(names).map(([key, displayName]) => ({ key, displayName })) };
 const iso = '2026-11-30T08:00:00Z';
+const text = (r, part) => r.querySelector(`[data-part="${part}"]`)?.textContent ?? null;
 const summary = view => view.querySelectorAll('.w-row').map(r => ({
-  kind: r.dataset.kind, project: r.querySelector('[data-part="project"]').textContent, id: r.dataset.id,
+  kind: r.dataset.kind, project: text(r, 'project'), id: r.dataset.id,
+  title: text(r, 'title'), task: text(r, 'task'), reason: text(r, 'reason'), age: text(r, 'age'),
   action: r.querySelector('[data-action]').dataset.action, href: r.querySelector('[data-action]').getAttribute('href'),
-  buttons: r.querySelectorAll('button').length + r.querySelectorAll('a').length,
+  actions: r.querySelector('[data-part="actions"]').querySelectorAll('[data-action]').map(a => a.dataset.action),
+  openHref: r.querySelector('[data-action="open"]')?.getAttribute('href') ?? null,
+  detailHidden: r.querySelector('[data-part="detail"]')?.hidden ?? null,
+  fullHidden: r.querySelector('[data-part="full"]')?.hidden ?? null,
+  summaryHidden: r.querySelector('[data-part="summary"]')?.hidden ?? null,
+  code: r.querySelectorAll('code').map(c => c.textContent),
 }));
 
 let result;
@@ -130,6 +137,28 @@ switch (scenario) {
       empty: view.querySelector('.empty') !== null,
       posts: calls.filter(c => c.startsWith('POST')),
     };
+    break;
+  }
+  case 'reasons': {
+    const long = 'Gate rejected the change: see `Autopilot.Core/Gate.cs` and README.md for the findings.\nLine two of the reviewer notes.\nLine three.';
+    const parked = [
+      [1, 'Gate rejected after review changes: reviewer asked for more'],
+      [2, 'Slice 2 failed: the test command failed'],
+      [3, 'Build or tests failed after merge, the merge was undone'],
+      [4, 'Triage is stale because the integration branch moved'],
+      [5, 'something nobody planned for'],
+      [6, long],
+    ].map(([id, parkReason]) => ({ kind: 'parked', id, title: `Task number ${id}`, parkReason, createdAt: iso }));
+    routes = Object.fromEntries(Object.keys(names).flatMap(k => [
+      [`GET /projects/${k}/inbox`, () => [200, k === 'a' ? parked : []]], [`GET /projects/${k}/inbox/answered`, () => [200, []]]]));
+    const view = await open();
+    const before = summary(view);
+    const last = view.querySelectorAll('.w-row')[5];
+    last.querySelector('[data-part="chevron"]').click();
+    const afterChevron = summary(view)[5];
+    last.querySelector('[data-part="more"]').click();
+    const afterMore = summary(view)[5];
+    result = { before, afterChevron, afterMore, projectChips: view.querySelectorAll('.w-project').length };
     break;
   }
   case 'empty': {

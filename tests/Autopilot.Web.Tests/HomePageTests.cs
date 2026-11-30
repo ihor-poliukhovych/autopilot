@@ -29,18 +29,76 @@ public sealed class HomePageTests
         }
     }
 
+    private static string Field(JsonElement e, string n) => e.GetProperty(n).GetString()!;
+    private static string[] Actions(JsonElement e) => e.GetProperty("actions").EnumerateArray().Select(a => a.GetString()!).ToArray();
+
+    [Fact]
+    public void A_row_keeps_the_task_title_apart_from_the_project_reason_and_age()
+    {
+        if (Run("mixed") is not { } r) return;
+        var parked = r.GetProperty("rows").EnumerateArray().Last();
+        Assert.Equal("Stuck task", Field(parked, "title"));
+        Assert.Equal("#12 Stuck task", Field(parked, "task"));
+        Assert.Equal("Beta", Field(parked, "project"));
+        Assert.Equal("Gate rejected", Field(parked, "reason"));
+        Assert.DoesNotContain("Beta", Field(parked, "task"));
+        Assert.False(string.IsNullOrEmpty(Field(parked, "age")));
+        Assert.DoesNotContain(Field(parked, "age"), Field(parked, "task"));
+    }
+
+    [Fact]
+    public void The_project_chip_shows_only_when_more_than_one_project_has_items()
+    {
+        if (Run("reasons") is not { } r) return;
+        Assert.Equal(0, r.GetProperty("projectChips").GetInt32());
+        Assert.All(r.GetProperty("before").EnumerateArray(), x => Assert.Equal(JsonValueKind.Null, x.GetProperty("project").ValueKind));
+    }
+
+    [Fact]
+    public void Reason_chips_come_from_the_park_reason_with_a_fallback()
+    {
+        if (Run("reasons") is not { } r) return;
+        var chips = r.GetProperty("before").EnumerateArray().Select(x => Field(x, "reason")).ToArray();
+        Assert.Equal(["Gate rejected", "Slice failed", "Merge undone", "Triage stale", "Parked", "Gate rejected"], chips);
+
+        if (Run("mixed") is not { } m) return;
+        var kinds = m.GetProperty("rows").EnumerateArray().Select(x => Field(x, "reason")).ToArray();
+        Assert.Equal(["Paused", "Needs an answer", "Gate rejected"], kinds);
+    }
+
+    [Fact]
+    public void The_reason_is_collapsed_then_a_two_line_summary_then_the_full_text_with_code_in_monospace()
+    {
+        if (Run("reasons") is not { } r) return;
+        var before = r.GetProperty("before").EnumerateArray().Last();
+        Assert.True(before.GetProperty("detailHidden").GetBoolean());
+
+        var open = r.GetProperty("afterChevron");
+        Assert.False(open.GetProperty("detailHidden").GetBoolean());
+        Assert.False(open.GetProperty("summaryHidden").GetBoolean());
+        Assert.True(open.GetProperty("fullHidden").GetBoolean());
+        Assert.Contains("Autopilot.Core/Gate.cs", open.GetProperty("code").EnumerateArray().Select(c => c.GetString()));
+        Assert.Contains("README.md", open.GetProperty("code").EnumerateArray().Select(c => c.GetString()));
+
+        var full = r.GetProperty("afterMore");
+        Assert.False(full.GetProperty("fullHidden").GetBoolean());
+        Assert.True(full.GetProperty("summaryHidden").GetBoolean());
+    }
+
     [Fact]
     public void Mixed_projects_give_one_row_per_item_with_one_right_action_and_a_failed_project_gets_an_error_line()
     {
         if (Run("mixed") is not { } r) return;
         var rows = r.GetProperty("rows").EnumerateArray().ToArray();
         Assert.Equal(3, rows.Length);
-        string Field(JsonElement e, string n) => e.GetProperty(n).GetString()!;
         Assert.Equal(["Alpha", "Alpha", "Beta"], rows.Select(x => Field(x, "project")));
         Assert.Equal(["paused", "question", "parked"], rows.Select(x => Field(x, "kind")));
         Assert.Equal(["resume", "answer", "retry"], rows.Select(x => Field(x, "action")));
         Assert.Equal("#/p/a/inbox", Field(rows[1], "href"));
-        Assert.All(rows, x => Assert.Equal(1, x.GetProperty("buttons").GetInt32()));
+        Assert.Equal(["resume"], Actions(rows[0]));
+        Assert.Equal(["answer"], Actions(rows[1]));
+        Assert.Equal(["retry", "open"], Actions(rows[2]));
+        Assert.Equal("#/p/b/tasks/12", Field(rows[2], "openHref"));
 
         var posts = r.GetProperty("posts").EnumerateArray().Select(x => x.GetString()).ToArray();
         Assert.Contains("POST /projects/a/pool/resume", posts);
