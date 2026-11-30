@@ -273,6 +273,34 @@ public static class PromptLibrary
         return text.ToString();
     }
 
+    /// <summary>The user prompt of the red-test step: the acceptance criteria, the test paths (the only place it may write) and the commands.</summary>
+    public static string RedTestPrompt(WorkItem item, TriageResult triage, IReadOnlyList<string> testPaths, CommandsConfig commands, ProjectContext? context = null)
+    {
+        var text = new StringBuilder();
+        text.AppendLine("Write the failing tests for this work item. Do not implement it.");
+        text.AppendLine();
+        AppendWorkItem(text, item, triage.AcceptanceCriteria);
+        text.AppendLine("## Test paths");
+        text.AppendLine();
+        text.AppendLine("You may create or change files only where one of these glob patterns matches (relative to the worktree root). Every other write is denied and fails the step. Never under `.autopilot/`.");
+        text.AppendLine();
+        foreach (var path in testPaths)
+        {
+            text.AppendLine($"- `{path}`");
+        }
+
+        text.AppendLine();
+        text.AppendLine("## Commands");
+        text.AppendLine();
+        text.AppendLine($"- Build: `{commands.Build}`");
+        text.AppendLine($"- Test: `{commands.Test}`");
+        text.AppendLine();
+        text.AppendLine("The build must pass. The new tests must fail because the behaviour is missing, not because of a typing or compile error.");
+        text.AppendLine();
+        text.Append(context?.Render(AgentRole.RedTest));
+        return text.ToString();
+    }
+
     public static string ReviewerPrompt(WorkItem item, TriageResult triage, string diff, ProjectContext? context = null, string depth = "standard")
     {
         var text = new StringBuilder();
@@ -338,6 +366,7 @@ public static class PromptLibrary
         AgentRole.Triage => "triage",
         AgentRole.Implementer => "implementer",
         AgentRole.Reviewer => "reviewer",
+        AgentRole.RedTest => "red-test",
         _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
     };
 

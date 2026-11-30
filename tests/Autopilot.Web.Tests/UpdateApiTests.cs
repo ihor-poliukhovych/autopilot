@@ -1,0 +1,213 @@
+using System.Net;
+using System.Text.Json;
+using Autopilot.Core.Pool;
+using Autopilot.Core.Updates;
+
+namespace Autopilot.Web.Tests;
+
+/// <summary>The Update button's endpoints against a fake commits feed and a fake git and dotnet.</summary>
+public sealed class UpdateApiTests : IDisposable
+{
+    private const string HeadUrl = "https://feed.test/commits/main";
+    private const string Head = "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432";
+
+    private readonly string _clone = Path.Combine(Path.GetTempPath(), "autopilot-clone-" + Guid.NewGuid().ToString("N")[..8]);
+
+    public UpdateApiTests() => Directory.CreateDirectory(Path.Combine(_clone, ".git"));
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_clone))
+        {
+            Directory.Delete(_clone, recursive: true);
+        }
+    }
+
+    private sealed class Feed : HttpMessageHandler
+    {
+        public List<string> Requests { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var url = request.RequestUri!.ToString();
+            Requests.Add(url);
+            var json = url == HeadUrl
+                ? "{\"sha\":\"" + Head + "\",\"commit\":{\"message\":\"fix: third\"}}"
+                : "{\"status\":\"ahead\",\"ahead_by\":2,\"commits\":[{\"sha\":\"1111111aaaa\",\"commit\":{\"message\":\"feat: first\"}},{\"sha\":\"" + Head + "\",\"commit\":{\"message\":\"fix: third\"}}]}";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) });
+        }
+    }
+
+    private sealed class Runner : IUpdateRunner
+    {
+        public List<string[]> Calls { get; } = [];
+
+        public Task<RunOutcome> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory, CancellationToken ct)
+        {
+            string[] call = [file, .. arguments];
+            Calls.Add(call);
+            return Task.FromResult(call switch
+            {
+                ["git", "status", ..] => new RunOutcome(0, string.Empty),
+                ["git", "rev-parse", ..] => new RunOutcome(0, "main\n"),
+                ["git", "rev-list", ..] => new RunOutcome(0, "55\n"),
+                _ => new RunOutcome(0, "ok"),
+            });
+        }
+    }
+
+    private UpdateOptions Options(Feed feed, Runner runner, HashSet<int>? alive = null, string? commit = "abc1234") => new()
+    {
+        Current = new AppVersion("0.9.0", commit),
+        Feed = new CommitFeedOptions { HeadUrl = HeadUrl, CompareUrl = "https://feed.test/compare/{base}...{head}", CompareWebUrl = "https://feed.test/web/{base}...{head}" },
+        Http = new HttpClient(feed),
+        Runner = runner,
+        IsProcessAlive = pid => alive?.Contains(pid) ?? false,
+        ToolsFolder = Path.Combine(_clone, "tools"),
+        ProcessPath = Path.Combine(_clone, "tools", "autopilot"),
+        BuiltFrom = _clone,
+        RunsInPlace = true,
+    };
+
+    [Fact]
+    public async Task The_page_reads_the_version_and_how_far_it_is_behind_main()
+    {
+        var feed = new Feed();
+        await using var ui = new UiFixture(updates: Options(feed, new Runner()));
+
+        var (status, body) = await ui.GetAsync("/api/update");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("0.9.0 (abc1234)", body.GetProperty("current").GetProperty("display").GetString());
+        var latest = body.GetProperty("latest");
+        Assert.Equal(2, latest.GetProperty("behind").GetInt32());
+        Assert.Equal("9f8e7d6", latest.GetProperty("head").GetString());
+        Assert.Equal(["fix: third", "feat: first"], latest.GetProperty("commits").EnumerateArray().Select(c => c.GetProperty("subject").GetString()));
+        Assert.Equal(_clone, body.GetProperty("clone").GetString());
+        Assert.Equal("built", body.GetProperty("cloneSource").GetString());
+        Assert.True(body.GetProperty("checkEnabled").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Opening_more_pages_does_not_ask_again_the_same_day()
+    {
+        var feed = new Feed();
+        await using var ui = new UiFixture(updates: Options(feed, new Runner()));
+
+        await ui.GetAsync("/api/update");
+        var asked = feed.Requests.Count;
+        await ui.GetAsync("/api/update");
+        await ui.GetAsync("/api/update");
+
+        Assert.Equal(asked, feed.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Turning_the_check_off_sends_nothing_and_the_button_still_works()
+    {
+        var feed = new Feed();
+        await using var ui = new UiFixture(updates: Options(feed, new Runner()));
+
+        var (saved, off) = await ui.SendAsync(HttpMethod.Put, "/api/update/settings", new { checkEnabled = false });
+        var (_, quiet) = await ui.GetAsync("/api/update");
+
+        Assert.Equal(HttpStatusCode.OK, saved);
+        Assert.False(off.GetProperty("checkEnabled").GetBoolean());
+        Assert.False(quiet.GetProperty("checkEnabled").GetBoolean());
+        Assert.Empty(feed.Requests);
+
+        var (_, pressed) = await ui.PostAsync("/api/update/check");
+        Assert.NotEmpty(feed.Requests);
+        Assert.Equal(2, pressed.GetProperty("latest").GetProperty("behind").GetInt32());
+    }
+
+    [Fact]
+    public async Task The_clone_can_be_chosen_and_forgotten()
+    {
+        await using var ui = new UiFixture(updates: Options(new Feed(), new Runner()));
+        var other = Path.Combine(_clone, "other");
+
+        var (_, chosen) = await ui.SendAsync(HttpMethod.Put, "/api/update/settings", new { setClone = true, clonePath = other });
+        Assert.Equal(other, chosen.GetProperty("clone").GetString());
+        Assert.Equal("chosen", chosen.GetProperty("cloneSource").GetString());
+
+        var (_, forgotten) = await ui.SendAsync(HttpMethod.Put, "/api/update/settings", new { setClone = true, clonePath = "" });
+        Assert.Equal("built", forgotten.GetProperty("cloneSource").GetString());
+    }
+
+    [Fact]
+    public async Task Update_without_anything_newer_is_refused()
+    {
+        await using var ui = new UiFixture(updates: Options(new Feed(), new Runner(), commit: null));
+
+        var (status, body) = await ui.PostAsync("/api/update/start");
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Contains("nothing newer", body.GetProperty("error").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Update_is_refused_while_the_pool_runs_and_names_the_project()
+    {
+        var runner = new Runner();
+        var alive = new HashSet<int> { 4321 };
+        await using var ui = new UiFixture(updates: Options(new Feed(), runner, alive));
+        await ui.CreateProjectAsync("shop");
+        await ui.GetAsync("/api/update");
+        new PoolStateStore(ui.Workspace, "shop").Beat(4321, DateTimeOffset.UtcNow);
+
+        var (status, body) = await ui.PostAsync("/api/update/start");
+        var (_, view) = await ui.GetAsync("/api/update");
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Contains("shop", body.GetProperty("error").GetString(), StringComparison.Ordinal);
+        Assert.Contains("pool is running", body.GetProperty("error").GetString(), StringComparison.Ordinal);
+        Assert.Empty(runner.Calls);
+        Assert.Equal("shop", view.GetProperty("busy")[0].GetProperty("key").GetString());
+    }
+
+    [Fact]
+    public async Task Update_pulls_packs_installs_and_restarts_the_ui()
+    {
+        var runner = new Runner();
+        await using var ui = new UiFixture(updates: Options(new Feed(), runner));
+        await ui.GetAsync("/api/update");
+
+        var (status, started) = await ui.PostAsync("/api/update/start");
+        Assert.Equal(HttpStatusCode.Accepted, status);
+        Assert.Equal("9f8e7d6", started.GetProperty("head").GetString());
+
+        JsonElement progress = default;
+        for (var i = 0; i < 100; i++)
+        {
+            await Task.Delay(50);
+            (_, progress) = await ui.GetAsync("/api/update/progress");
+            if (!progress.GetProperty("running").GetBoolean() && progress.GetProperty("result").ValueKind == JsonValueKind.String)
+            {
+                break;
+            }
+        }
+
+        Assert.Equal("updated", progress.GetProperty("result").GetString());
+        Assert.Contains(runner.Calls, c => c is ["git", "pull", "--ff-only", "origin", "main"]);
+        Assert.Contains(runner.Calls, c => c is ["dotnet", "pack", ..]);
+        Assert.Contains(runner.Calls, c => c is ["dotnet", "tool", "update", "--global", "Autopilot", "--version", "0.9.0-main.55", ..]);
+        var restart = Assert.Single(ui.Launcher.Launched);
+        Assert.Contains("restart", restart.Arguments);
+    }
+
+    [Fact]
+    public async Task The_page_shows_the_version_and_the_banner_slot()
+    {
+        await using var ui = new UiFixture(updates: Options(new Feed(), new Runner()));
+
+        var html = await ui.Client.GetStringAsync("/");
+        var js = await ui.Client.GetStringAsync("/js/update.js");
+
+        Assert.Contains("id=\"app-version\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"update-banner\"", html, StringComparison.Ordinal);
+        Assert.Contains("'/update/start'", js, StringComparison.Ordinal);
+        Assert.Contains("Check for updates", js, StringComparison.Ordinal);
+        Assert.Contains("behind main", js, StringComparison.Ordinal);
+    }
+}

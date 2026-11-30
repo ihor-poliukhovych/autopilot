@@ -20,6 +20,9 @@ public static class AgentRunRoles
     public const string Merge = "merge";
     public const string Master = "master";
 
+    /// <summary>The test-first step that writes the failing tests before the implementer (sub-step "Red Test" of Implement).</summary>
+    public const string RedTest = "red-test";
+
     /// <summary>True for a step that runs no agent and so has no tokens and no cost.</summary>
     public static bool IsHarnessStep(string role) => role is Gate or Publish or Merge;
 }
@@ -41,6 +44,9 @@ public sealed record AgentRunRecord(
     string? Error)
 {
     public bool Running => EndedAt is null;
+
+    /// <summary>A step that did not run: it ended with no result, and <see cref="Error"/> holds the reason.</summary>
+    public bool Skipped => EndedAt is not null && Succeeded is null;
 
     /// <summary>The role with its round, for example "reviewer round 2".</summary>
     public string Name => Round is { } round ? $"{Role} round {round}" : Role;
@@ -112,6 +118,15 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
             ("$m", model), ("$err", error), ("$id", id), ("$k", projectKey));
     }
 
+    /// <summary>Stores a step as skipped: it ends with no result (succeeded stays null) and the reason in the error column.</summary>
+    public void Skip(long id, DateTimeOffset at, string reason)
+    {
+        using var connection = Open();
+        Db.Execute(connection,
+            "UPDATE agent_runs SET ended_at = $e, succeeded = NULL, error = $err WHERE id = $id AND project_key = $k",
+            ("$e", Db.Stamp(at)), ("$err", reason), ("$id", id), ("$k", projectKey));
+    }
+
     /// <summary>The steps of a task, oldest first.</summary>
     public IReadOnlyList<AgentRunRecord> ForTask(string taskId)
     {
@@ -148,7 +163,7 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
                 totals.Runs + 1,
                 totals.Usage.Add(run.Usage),
                 totals.CostUsd + (run.CostUsd ?? 0m),
-                totals.RunsWithoutCost + (run is { CostUsd: null, Running: false } ? 1 : 0));
+                totals.RunsWithoutCost + (run is { CostUsd: null, Running: false, Skipped: false } ? 1 : 0));
         }
 
         return totals;
@@ -219,6 +234,22 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
         }
     }
 
+    private void Skip(long id, string reason)
+    {
+        if (id == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            store.Skip(id, _clock.GetUtcNow(), reason);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+        }
+    }
+
     /// <summary>A started step. Ending it twice keeps the first end.</summary>
     public sealed class Scope
     {
@@ -239,6 +270,13 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
             ArgumentNullException.ThrowIfNull(result);
             var id = Interlocked.Exchange(ref _id, 0);
             _recorder.Finish(id, result.Succeeded, result.Usage, result.CostUsd, result.Model, result.Error);
+        }
+
+        /// <summary>Ends a step that did not run, with the reason: no tokens, no result.</summary>
+        public void Skip(string reason)
+        {
+            var id = Interlocked.Exchange(ref _id, 0);
+            _recorder.Skip(id, reason);
         }
 
         /// <summary>Ends a harness step (gate, publish, merge): no tokens, cost 0.</summary>
