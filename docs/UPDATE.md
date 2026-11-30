@@ -28,6 +28,8 @@ A build made without git (a source archive) has no commit; it cannot compare its
   version**. Nothing is sent after that, except when you press *Check for updates* or run
   `autopilot update`. It is a workspace setting (`update.check`) and applies to every project.
 - The finding is kept in the workspace (`update.latest`, `update.checkedAt`); nothing is written to a repository.
+- A finding holds the commit it was compared with. Another build (after an update or a rebuild) never shows it:
+  the page drops it and checks again at once.
 
 ## The banner
 
