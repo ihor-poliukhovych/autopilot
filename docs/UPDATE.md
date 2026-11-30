@@ -28,6 +28,8 @@ A build made without git (a source archive) has no commit; it cannot compare its
   version**. Nothing is sent after that, except when you press *Check for updates* or run
   `autopilot update`. It is a workspace setting (`update.check`) and applies to every project.
 - The finding is kept in the workspace (`update.latest`, `update.checkedAt`); nothing is written to a repository.
+- A finding holds the commit it was compared with. Another build (after an update or a rebuild) never shows it:
+  the page drops it and checks again at once.
 
 ## The banner
 
@@ -40,7 +42,8 @@ commits, newest first, and shows an **Update** button. The `×` hides it until t
 1. **Warns while work runs.** If any project has a run, a job or a pool that still beats,
    nothing is changed yet. The warning names the project and offers **Pause the pool** (it stops starting
    new tasks; work already running is not stopped) and **Continue anyway**, which updates in spite of the
-   running work: running tasks may be interrupted, and if they keep the program files locked the install
+   running work: running tasks may be interrupted (a pool continues their saved work later, see
+   [POOL.md](POOL.md#restarting-the-pool-or-the-site)), and if they keep the program files locked the install
    fails. `autopilot update` on the command line still refuses while work runs.
 2. **Finds the clone** the build came from. The path of the clone is embedded when the tool is built
    (`AutopilotSourceRoot` in the assembly). You can choose another clone in Settings (or

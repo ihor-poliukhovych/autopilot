@@ -6,6 +6,15 @@ export class ApiError extends Error {
 export async function api(method, path, body, signal) {
   const options = { method, headers: { 'X-Autopilot-Request': '1' }, credentials: 'same-origin', signal };
   if (body !== undefined) { options.headers['Content-Type'] = 'application/json'; options.body = JSON.stringify(body); }
+  return request(method, path, options);
+}
+
+/** Sends a file's bytes as the request body (an image of a description). */
+export const upload = (path, file) => request('POST', path, {
+  method: 'POST', headers: { 'X-Autopilot-Request': '1', 'Content-Type': file.type || 'application/octet-stream' }, credentials: 'same-origin', body: file,
+});
+
+async function request(method, path, options) {
   let response;
   const started = performance.now();
   try { response = await fetch('/api' + path, options); }

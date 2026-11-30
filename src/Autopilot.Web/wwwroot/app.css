@@ -350,6 +350,12 @@ td.actions { white-space: nowrap; text-align: right; }
 .wizard .evidence > summary, .wizard .evidence-row, .wizard .check-row, .wizard .radio-line { min-height: var(--h-control); }
 .wizard-summary { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-4) var(--sp-16); margin: 0; }
 .wizard-summary dd { margin: 0; word-break: break-word; }
+/* wizard view link, step count and the summary's list of open steps: theme tokens only, so light and dark both work */
+.wizard .view-link { margin-top: var(--sp-4); }
+.wizard .step-count { margin: 0 0 var(--sp-4); font-size: var(--fs-sm); }
+.wizard .steps li[aria-current="step"] { font-weight: 600; }
+.wizard .summary-todo { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-4); }
+.wizard .summary-todo li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); min-height: var(--h-control); }
 @media (max-width: 640px) {
   .wizard button, .wizard input:not([type="checkbox"]):not([type="radio"]), .wizard select, .wizard .steps li { min-height: var(--h-touch); }
   .wizard .steps li { display: flex; align-items: center; }
@@ -536,6 +542,17 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .te-preview p, .te-preview ul, .te-preview ol { margin: 0 0 var(--s2); }
 .te-preview pre { max-height: none; }
 .te-preview a { color: var(--blue); }
+/* Images of task descriptions (attachments.js): they never get wider than their column. */
+.te-preview img, .desc-image img { max-width: 100%; max-height: 420px; height: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.desc-image { display: block; width: fit-content; max-width: 100%; margin: var(--s2) 0; }
+.desc-image img { display: block; }
+.img-add { display: flex; flex-direction: column; gap: var(--s2); }
+.img-add[hidden] { display: none; }
+.img-thumbs { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.img-thumbs[hidden] { display: none; }
+.img-thumbs .desc-image { margin: 0; }
+.img-thumbs .desc-image img { max-height: 96px; max-width: 160px; }
+textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 @media (max-width: 600px) { .te-mode { min-height: var(--h-touch); min-width: var(--h-touch); } }
 @media (max-width: 900px) {
   .split, .tasks-layout.split { grid-template-columns: minmax(0, 1fr); }
