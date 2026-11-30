@@ -73,7 +73,7 @@ internal static class Endpoints
         api.MapGet("/update", (UpdateOperations o, CancellationToken ct) => o.StatusAsync(false, ct));
         api.MapPost("/update/check", (UpdateOperations o, CancellationToken ct) => o.StatusAsync(true, ct));
         api.MapPut("/update/settings", (UpdateSettingsBody b, UpdateOperations o) => o.SaveSettings(b));
-        api.MapPost("/update/start", (UpdateOperations o) => Results.Accepted(null, o.Start()));
+        api.MapPost("/update/start", (UpdateStartBody b, UpdateOperations o) => Results.Accepted(null, o.Start(b.Force is true)));
         api.MapGet("/update/progress", (UpdateOperations o) => o.Progress());
 
         // ----- feedback: builds the prefilled GitHub new-issue address; nothing is sent from here -----

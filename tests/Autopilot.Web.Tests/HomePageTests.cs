@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace Autopilot.Web.Tests;
 
 /// <summary>
-/// The workspace home (#/, "Needs you"): runs wwwroot/js/home.js in Node against a fake DOM and fake fetch
+/// The workspace's "Needs you" list (#/needs): runs wwwroot/js/home.js in Node against a fake DOM and fake fetch
 /// (tests/Autopilot.Web.Tests/js/home-harness.mjs). Without Node the checks cannot run and each test returns.
 /// </summary>
 public sealed class HomePageTests
