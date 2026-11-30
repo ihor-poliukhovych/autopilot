@@ -32,6 +32,19 @@ public sealed class DetachedProcessLauncher : IJobLauncher
     }
 }
 
+/// <summary>
+/// Kills one process and leaves the processes it started running. For stopping the web UI: the pool runs and jobs
+/// started from it are its child processes, and a restart of the UI must not stop their work.
+/// </summary>
+public sealed class SingleProcessKiller : IProcessKiller
+{
+    public void Kill(int pid)
+    {
+        using var process = System.Diagnostics.Process.GetProcessById(pid);
+        process.Kill(entireProcessTree: false);
+    }
+}
+
 /// <summary>Kills one process and the processes it started.</summary>
 public sealed class ProcessTreeKiller : IProcessKiller
 {

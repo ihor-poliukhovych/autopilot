@@ -1,0 +1,90 @@
+using System.Text.Json;
+
+namespace Autopilot.Core.Pipeline;
+
+/// <summary>An implementer run that has not finished: the step it works on and the id its session can be resumed with.</summary>
+public sealed record AgentSession(string Step, string Id);
+
+/// <summary>
+/// How far the run of a task got, kept in its run folder so that a run after a restart goes on from there
+/// (<c>pool.retry.continue</c>). It is written while the run goes, because a killed process writes nothing at the
+/// end. It is removed when the run reaches a verdict about the change (rejected, or published and through the
+/// merge step), so it only ever describes unfinished work. It counts only for the task text it was made for.
+/// </summary>
+/// <param name="TextHash">The hash of the task text the run works on (see <c>TriageStore.TextHash</c>).</param>
+public sealed record RunCheckpoint(string TextHash)
+{
+    public const string FileName = "checkpoint.json";
+
+    /// <summary>The findings of the attempt this run continues, so a second restart does not lose them.</summary>
+    public IReadOnlyList<string> Findings { get; init; } = [];
+
+    /// <summary>The implementer run that is not finished. Null when none is.</summary>
+    public AgentSession? Session { get; init; }
+
+    /// <summary>True while the red-test step works: its half-written tests are not continued.</summary>
+    public bool RedTestUnfinished { get; init; }
+
+    /// <summary>The branch head with the finished change of the implementer. Null while it is not finished.</summary>
+    public string? ImplementedHead { get; init; }
+
+    public SelfReview? SelfReview { get; init; }
+
+    /// <summary>The number of the next review round.</summary>
+    public int ReviewRound { get; init; } = 1;
+
+    /// <summary>The verdict of the finished review of <see cref="ImplementedHead"/>. Null while the review is not finished.</summary>
+    public ReviewResult? Review { get; init; }
+
+    /// <summary>The head that passed the gate. When the integration branch holds it, the task was merged.</summary>
+    public string? GatedHead { get; init; }
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
+    /// <summary>The stored checkpoint, or null when there is none or it cannot be read (the run then starts the step over).</summary>
+    public static async Task<RunCheckpoint?> LoadAsync(string runFolder, CancellationToken ct = default)
+    {
+        var path = Path.Combine(runFolder, FileName);
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            var read = JsonSerializer.Deserialize<RunCheckpoint>(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false), Json);
+            return read is { TextHash: not null, Findings: not null } ? read : null;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Writes the file in one move, so a kill leaves the old or the new content, never half of one.</summary>
+    public async Task SaveAsync(string runFolder, CancellationToken ct = default)
+    {
+        Directory.CreateDirectory(runFolder);
+        var path = Path.Combine(runFolder, FileName);
+        await File.WriteAllTextAsync(path + ".tmp", JsonSerializer.Serialize(this, Json), ct).ConfigureAwait(false);
+        File.Move(path + ".tmp", path, overwrite: true);
+    }
+
+    /// <summary>Changes the stored checkpoint. Does nothing when there is none.</summary>
+    public static async Task UpdateAsync(string runFolder, Func<RunCheckpoint, RunCheckpoint> change, CancellationToken ct = default)
+    {
+        if (await LoadAsync(runFolder, ct).ConfigureAwait(false) is { } stored)
+        {
+            await change(stored).SaveAsync(runFolder, ct).ConfigureAwait(false);
+        }
+    }
+
+    public static void Delete(string runFolder)
+    {
+        var path = Path.Combine(runFolder, FileName);
+        if (File.Exists(path))
+        {
+            File.Delete(path);
+        }
+    }
+}

@@ -419,7 +419,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         {
             var seen = lastBeat ?? slot.Since;
             Db.Execute(connection, "UPDATE pool_status SET state = 'interrupted', detail = $d WHERE project_key = $k AND work_item_id = $i",
-                ("$d", $"The run was interrupted: no sign of life since {seen.ToLocalTime():HH:mm}. The task is still in the pool and starts again with the next run."),
+                ("$d", $"The run was interrupted: no sign of life since {seen.ToLocalTime():HH:mm}. The task is still in the pool; the next run continues from the work saved so far."),
                 ("$k", projectKey), ("$i", slot.Id));
             interrupted.Add(slot.Id);
         }
