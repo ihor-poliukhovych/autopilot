@@ -212,19 +212,38 @@ public static class TaskCommand
     {
         var id = IdArgument();
         var title = new Option<string?>("--title") { Description = "The new title." };
+        var description = new Option<string?>("--description") { Description = "The new description (the user story, without the acceptance tests section). The acceptance tests stay." };
+        var descriptionFile = new Option<string?>("--description-file") { Description = "Read the new description from this file." };
         var by = new Option<string?>("--by") { Description = "Who makes the change, for the history line. Default: the CLI user." };
         var json = JsonOption();
-        var command = new Command("update", "Change the title of an existing task that is waiting or parked. Refused for a missing, merged or running task.") { id, title, by, json };
+        var command = new Command("update", "Change the title or description of an existing task that is waiting or parked. Refused for a missing, merged or running task.") { id, title, description, descriptionFile, by, json };
         command.SetAction(async (parse, _) =>
         {
             var number = Number(parse.GetRequiredValue(id));
             var newTitle = parse.GetValue(title);
-            if (newTitle is null)
+            var newDescription = parse.GetValue(description);
+            var file = parse.GetValue(descriptionFile);
+            if (newDescription is not null && file is not null)
             {
-                throw new UsageException("Give something to change, such as --title.");
+                throw new UsageException("Give --description or --description-file, not both.");
             }
 
-            var task = Service(options, parse).UpdateTask(number, newTitle, parse.GetValue(by));
+            if (file is not null)
+            {
+                if (!File.Exists(file))
+                {
+                    throw new UsageException($"The description file {file} does not exist.");
+                }
+
+                newDescription = await File.ReadAllTextAsync(file).ConfigureAwait(false);
+            }
+
+            if (newTitle is null && newDescription is null)
+            {
+                throw new UsageException("Give something to change, such as --title or --description.");
+            }
+
+            var task = Service(options, parse).UpdateTask(number, newTitle, parse.GetValue(by), newDescription);
             if (parse.GetValue(json))
             {
                 var shown = new

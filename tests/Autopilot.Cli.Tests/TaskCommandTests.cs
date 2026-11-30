@@ -83,6 +83,47 @@ public sealed class TaskCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Update_description_keeps_title_and_acceptance_tests_and_names_the_description_in_history()
+    {
+        using var repo = await AddProjectAsync();
+        var body = "Old story.\n\n## Acceptance tests\n\n- first\n- second";
+        Assert.Equal(0, (await RunAsync("task", "add", "Title", "--body", body, "--project", "demo")).Exit);
+
+        var result = await RunAsync("task", "update", "1", "--description", "New story.", "--by", "codegate", "--json", "--project", "demo");
+        Assert.Equal(0, result.Exit);
+        using var json = JsonDocument.Parse(result.Out);
+        Assert.Equal("Title",json.RootElement.GetProperty("title").GetString());
+        Assert.Equal("New story.", json.RootElement.GetProperty("description").GetString());
+        Assert.Equal(2, json.RootElement.GetProperty("acceptanceTests").GetArrayLength());
+
+        var task = Tasks().Get(1)!;
+        Assert.Equal(["first", "second"], task.AcceptanceTests);
+        Assert.Equal("New story.", task.UserStory);
+        var line = Assert.Single(Tasks().Show(1)!.History, h => h.Summary.StartsWith("Updated by codegate", StringComparison.Ordinal));
+        Assert.Contains("description", line.Summary);
+        Assert.DoesNotContain("title", line.Summary);
+    }
+
+    [Fact]
+    public async Task Update_description_file_replaces_only_the_description()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "Title", "--body", "Old.\n\n## Acceptance tests\n\n- keep me", "--project", "demo")).Exit);
+        var file = _temp.Combine("story.md");
+        await File.WriteAllTextAsync(file, "From a file.\n\nSecond paragraph.\n");
+
+        Assert.Equal(0, (await RunAsync("task", "update", "1", "--description-file", file, "--project", "demo")).Exit);
+        var task = Tasks().Get(1)!;
+        Assert.Equal("From a file.\n\nSecond paragraph.", task.UserStory);
+        Assert.Equal(["keep me"], task.AcceptanceTests);
+        Assert.Equal("Title", task.Title);
+
+        var missing = await RunAsync("task", "update", "1", "--description-file", _temp.Combine("nope.md"), "--project", "demo");
+        Assert.NotEqual(0, missing.Exit);
+        Assert.Equal("From a file.\n\nSecond paragraph.", Tasks().Get(1)!.UserStory);
+    }
+
+    [Fact]
     public async Task Update_uses_the_cli_user_when_by_is_not_given()
     {
         using var repo = await AddProjectAsync();

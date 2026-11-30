@@ -131,7 +131,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     /// exist, is closed or merged, or is being worked on by a live pool run. Leaves a history line naming
     /// <paramref name="by"/> (default: the CLI user) and what changed. Returns the task after the change.
     /// </summary>
-    public LocalTask UpdateTask(int number, string? title, string? by = null)
+    public LocalTask UpdateTask(int number, string? title, string? by = null, string? description = null)
     {
         var who = string.IsNullOrWhiteSpace(by) ? DefaultAuthor() : by.Trim();
         using var connection = workspace.Open();
@@ -159,6 +159,19 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
                 Db.Execute(connection, "UPDATE tasks SET title = $title, updated_at = $t WHERE project_key = $k AND number = $n",
                     ("$title", newTitle), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", number));
                 changes.Add($"title changed from \"{task.Title}\" to \"{newTitle}\"");
+            }
+        }
+
+        if (description is not null)
+        {
+            // Only the story changes; the AT section stays as it is.
+            var (story, items) = AcceptanceTestsSection.Parse(task.Body);
+            var newStory = description.Trim();            if (newStory != story)
+            {
+                var newBody = AcceptanceTestsSection.Compose(newStory, items);
+                Db.Execute(connection, "UPDATE tasks SET body = $body, updated_at = $t WHERE project_key = $k AND number = $n",
+                    ("$body", newBody), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", number));
+                changes.Add("description changed");
             }
         }
 
