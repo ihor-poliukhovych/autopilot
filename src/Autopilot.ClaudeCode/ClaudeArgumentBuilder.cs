@@ -32,10 +32,17 @@ public static class ClaudeArgumentBuilder
 
         var args = new List<string> { "-p", "--output-format", "json" };
 
-        if (!string.IsNullOrWhiteSpace(request.RoleConfig.Model))
+        string? model = !string.IsNullOrWhiteSpace(options.Model) ? options.Model : request.RoleConfig.Model;
+        if (!string.IsNullOrWhiteSpace(model))
         {
             args.Add("--model");
-            args.Add(request.RoleConfig.Model);
+            args.Add(model);
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.Effort))
+        {
+            args.Add("--effort");
+            args.Add(options.Effort);
         }
 
         if (!string.IsNullOrEmpty(request.SystemPrompt))

@@ -85,11 +85,24 @@ public static class ProjectServices
 
     /// <summary>The agent runner: the one the context gives (tests), otherwise Claude Code headless.</summary>
     public static IAgentRunner CreateRunner(CliContext context, AutopilotConfig config) =>
-        context.RunnerFactory?.Invoke() ?? new ClaudeCodeRunner(new ClaudeCodeRunnerOptions
+        context.RunnerFactory?.Invoke() ?? new ClaudeCodeRunner(RunnerOptions(context, config));
+
+    /// <summary>
+    /// The runner options. <c>--model</c> and <c>--effort</c>, when given, are carried as the resolved model and
+    /// effort; without them the role's own model is used and Claude Code picks the effort.
+    /// </summary>
+    public static ClaudeCodeRunnerOptions RunnerOptions(CliContext context, AutopilotConfig config)
+    {
+        var cli = context.ModelSelection;
+        var resolved = cli is null || cli.IsEmpty ? null : Autopilot.Core.Models.ModelResolver.Resolve(config, Autopilot.Core.Models.ModelRole.Implementer, cli: cli);
+        return new ClaudeCodeRunnerOptions
         {
             HookCommand = HookCommandLine.Build(Environment.ProcessPath, System.Reflection.Assembly.GetEntryAssembly()?.Location),
             PassEnvironment = config.PassEnvironment,
-        });
+            Model = resolved is { ModelSource: Autopilot.Core.Models.SettingSource.Cli } ? resolved.Model : null,
+            Effort = resolved is { EffortSource: Autopilot.Core.Models.SettingSource.Cli } ? resolved.Effort : null,
+        };
+    }
 
     /// <summary>
     /// Picks the work item source and the publisher from the config. The local bundle is always

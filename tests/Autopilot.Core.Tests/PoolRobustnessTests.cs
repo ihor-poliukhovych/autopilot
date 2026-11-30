@@ -386,7 +386,7 @@ public sealed class PoolRobustnessTests : IDisposable
     public void LatestVersion_is_19_and_an_old_database_opens_with_the_new_stage_columns()
     {
         // The work item named migration 012, but 012 already exists; the stage columns are migration 016.
-        Assert.Equal(19, Ws.LatestVersion);
+        Assert.Equal(20, Ws.LatestVersion);
 
         var path = Path.Combine(_temp, "old");
         var old = new Ws(path);

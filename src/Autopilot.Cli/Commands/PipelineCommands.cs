@@ -17,19 +17,22 @@ public static class PipelineCommands
         var id = new Argument<string?>("id") { Description = "One work item id. Default: every open item.", Arity = ArgumentArity.ZeroOrOne };
         var source = SourceOption();
         var job = new Option<string?>("--job") { Description = "Used by the web UI: the job this process reports to.", Hidden = true };
+        var flags = new ModelFlags();
         var command = new Command("triage", "Sort work items into agent-ready and needs-human.") { id, source, job };
+        flags.AddTo(command);
         command.SetAction(async (parse, ct) =>
         {
+            var ctx = flags.Apply(parse, context);
             var target = projectOption.Resolve(parse);
             if (parse.GetValue(job) is { } jobId)
             {
-                return await TriageAsJobAsync(target, parse.GetValue(id), jobId, parse.GetValue(source), context, ct).ConfigureAwait(false);
+                return await TriageAsJobAsync(target, parse.GetValue(id), jobId, parse.GetValue(source), ctx, ct).ConfigureAwait(false);
             }
 
-            return await WithPipelineAsync(target, parse.GetValue(source), context, ct, async pipeline =>
+            return await WithPipelineAsync(target, parse.GetValue(source), ctx, ct, async pipeline =>
             {
                 var results = await pipeline.TriageAsync(parse.GetValue(id), ct).ConfigureAwait(false);
-                await PrintTriageAsync(context.Out, results).ConfigureAwait(false);
+                await PrintTriageAsync(ctx.Out, results).ConfigureAwait(false);
                 return results.Any(r => !r.Succeeded) ? ExitCodes.Failure : ExitCodes.Ok;
             }, onIntegrationBranch: true).ConfigureAwait(false);
         });
@@ -83,24 +86,27 @@ public static class PipelineCommands
         var detach = new Option<bool>("--detach") { Description = "Start the run in the background and print the job id (see 'autopilot job')." };
         var job = new Option<string?>("--job") { Description = "Used by --detach: the job this process reports to.", Hidden = true };
         var command = new Command("implement", "Implement one agent-ready item: worktree, implementer, reviewer, merge gate, draft. Exit code 0 only when a draft was published.") { id, source, detach, job };
+        var flags = new ModelFlags();
+        flags.AddTo(command);
         command.SetAction(async (parse, ct) =>
         {
+            var ctx = flags.Apply(parse, context);
             var target = projectOption.Resolve(parse);
             var itemId = parse.GetRequiredValue(id);
             if (parse.GetValue(detach))
             {
-                return await StartDetachedAsync(target, itemId, context).ConfigureAwait(false);
+                return await StartDetachedAsync(target, itemId, ctx).ConfigureAwait(false);
             }
 
             if (parse.GetValue(job) is { } jobId)
             {
-                return await RunAsJobAsync(target, itemId, jobId, parse.GetValue(source), context, ct).ConfigureAwait(false);
+                return await RunAsJobAsync(target, itemId, jobId, parse.GetValue(source), ctx, ct).ConfigureAwait(false);
             }
 
-            return await WithPipelineAsync(target, parse.GetValue(source), context, ct, async pipeline =>
+            return await WithPipelineAsync(target, parse.GetValue(source), ctx, ct, async pipeline =>
             {
-                var result = await RecordedAsync(target, context, null, () => pipeline.ImplementAsync(itemId, ct)).ConfigureAwait(false);
-                await PrintImplementAsync(context.Out, result).ConfigureAwait(false);
+                var result = await RecordedAsync(target, ctx, null, () => pipeline.ImplementAsync(itemId, ct)).ConfigureAwait(false);
+                await PrintImplementAsync(ctx.Out, result).ConfigureAwait(false);
                 return result.Outcome == ImplementOutcome.Published ? ExitCodes.Ok : ExitCodes.Failure;
             }).ConfigureAwait(false);
         });
@@ -118,7 +124,7 @@ public static class PipelineCommands
         using var held = new ProjectRunLock(target.Workspace, context.IsProcessAlive).Acquire(target.Project.Key, jobId is null ? "implement" : $"job {jobId}");
         var started = DateTimeOffset.UtcNow;
         var result = await implement().ConfigureAwait(false);
-        new RunStore(target.Workspace, target.Project.Key).Record(result, started, jobId);
+        new RunStore(target.Workspace, target.Project.Key).Record(result, started, jobId, ModelFlags.ResolveImplementer(target, context));
         return result;
     }
 
@@ -135,7 +141,7 @@ public static class PipelineCommands
             itemId,
             context.JobLauncher ?? new DetachedProcessLauncher(),
             file,
-            jobId => [.. leading, "implement", itemId, "--job", jobId, "--project", project.Key, "--workspace", workspace.Root],
+            jobId => [.. leading, "implement", itemId, "--job", jobId, "--project", project.Key, "--workspace", workspace.Root, .. ModelFlags.ToArguments(context.ModelSelection)],
             Directory.GetCurrentDirectory());
         await context.Out.WriteLineAsync($"Started job {job.Id} for {itemId}. Follow it with 'autopilot job show {job.Id} --log --project {project.Key}'.").ConfigureAwait(false);
         return ExitCodes.Ok;
@@ -181,8 +187,11 @@ public static class PipelineCommands
         var limit = new Option<int?>("--limit") { Description = "Implement at most this many items." };
         var source = SourceOption();
         var command = new Command("run", "Triage every open item, then implement the agent-ready ones. Exit code 1 when something broke.") { limit, source };
+        var flags = new ModelFlags();
+        flags.AddTo(command);
         command.SetAction((parse, ct) =>
         {
+            var ctx = flags.Apply(parse, context);
             var max = parse.GetValue(limit);
             if (max is <= 0)
             {
@@ -190,29 +199,30 @@ public static class PipelineCommands
             }
 
             var target = projectOption.Resolve(parse);
-            return WithPipelineAsync(target, parse.GetValue(source), context, ct, async pipeline =>
+            return WithPipelineAsync(target, parse.GetValue(source), ctx, ct, async pipeline =>
             {
                 var started = DateTimeOffset.UtcNow;
                 var summary = await pipeline.RunAsync(max, ct).ConfigureAwait(false);
                 if (target.Project is not null && target.Workspace is not null)
                 {
                     var store = new RunStore(target.Workspace, target.Project.Key);
+                    var resolved = ModelFlags.ResolveImplementer(target, ctx);
                     foreach (var implemented in summary.Implemented)
                     {
-                        store.Record(implemented, started);
+                        store.Record(implemented, started, null, resolved);
                     }
                 }
 
-                await PrintTriageAsync(context.Out, summary.Triage).ConfigureAwait(false);
+                await PrintTriageAsync(ctx.Out, summary.Triage).ConfigureAwait(false);
                 foreach (var result in summary.Implemented)
                 {
-                    await context.Out.WriteLineAsync().ConfigureAwait(false);
-                    await PrintImplementAsync(context.Out, result).ConfigureAwait(false);
+                    await ctx.Out.WriteLineAsync().ConfigureAwait(false);
+                    await PrintImplementAsync(ctx.Out, result).ConfigureAwait(false);
                 }
 
                 foreach (var skipped in summary.Skipped)
                 {
-                    await context.Out.WriteLineAsync($"Skipped {skipped}").ConfigureAwait(false);
+                    await ctx.Out.WriteLineAsync($"Skipped {skipped}").ConfigureAwait(false);
                 }
 
                 var broke = summary.Triage.Any(t => !t.Succeeded) || summary.Implemented.Any(i => i.Outcome == ImplementOutcome.Failed);
