@@ -634,6 +634,8 @@ public sealed class PoolRunner(
 
                     Notify(doneId, outcome.Bucket switch
                     {
+                        // Merged, but the gate left notes (warnings or a high-risk finding) a person should look at.
+                        BucketDone when outcome.Result!.Decision is { } d && (d.HighRisk || d.Warnings.Count > 0) => WebhookEvents.DoneNeedsCheck,
                         BucketDone => WebhookEvents.Done,
                         BucketNeedsHuman or BucketParked => WebhookEvents.NeedsHuman,
                         _ => WebhookEvents.Failed,
