@@ -1101,6 +1101,18 @@ public sealed class PoolUnattendedTests : IDisposable
     }
 
     [Fact]
+    public async Task A_start_from_before_the_schedule_was_set_is_not_missed()
+    {
+        var service = NewSchedule(new FakeSchedulerForTests());
+        // 01:00 now; the daily 00:30 start today happened before the schedule existed.
+        await service.SetAsync(service.Plan(new ScheduleRequest("00:30", Until: "06:00"), "autopilot"), CancellationToken.None);
+        Assert.Null(await service.MissedAsync(CancellationToken.None));
+
+        _clock.Advance(TimeSpan.FromDays(1)); // 01:00 the next day; the 00:30 start was due and did not run
+        Assert.NotNull(await service.MissedAsync(CancellationToken.None));
+    }
+
+    [Fact]
     public async Task A_repeating_schedule_finds_the_next_start_and_the_last_missed_one()
     {
         var scheduler = new FakeSchedulerForTests();
