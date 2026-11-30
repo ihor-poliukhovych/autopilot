@@ -19,6 +19,9 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
     /// <summary>Gate facts collector. Null means <see cref="GateFactsCollector"/>.</summary>
     public Func<AutopilotConfig, IGateFactsCollector>? FactsCollectorFactory { get; init; }
 
+    /// <summary>Runs <c>gh</c> for <c>pool integration review</c> and <c>merge</c>. Null means the real program.</summary>
+    public Func<string, IReadOnlyList<string>, CancellationToken, Task<Core.Process.ProcessResult>>? IntegrationRun { get; init; }
+
     /// <summary>Folder for worktrees. Null means the per-user default outside the project.</summary>
     public string? WorktreeRoot { get; init; }
 
