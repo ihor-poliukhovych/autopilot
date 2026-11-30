@@ -123,6 +123,56 @@ public sealed class ClaudeKnowledgeKeeperTests : IDisposable
         Assert.Equal(["7"], only.SourceTaskIds);
     }
 
+    private const string AdrText =
+        "# 0013. Default pool concurrency is four\n\n## Status\n\nproposed\n\n## Date\n\n2026-11-30\n\n## Context\n\nTwo was too slow.\n\n" +
+        "## Decision\n\nThe default of pool.concurrency is 4.\n\n## Consequences\n\nGood: faster.\n\nBad: more load.\n\n" +
+        "## Alternatives considered\n\nKeep 2: too slow.\n";
+
+    private static string AdrAnswer(string content) =>
+        JsonSerializer.Serialize(new
+        {
+            proposals = new[] { new { kind = "new-entry", path = "docs/adr/0013-default-pool-concurrency.md", content, reason = "default changed", sources = new[] { "7" } } },
+        });
+
+    [Fact]
+    public async Task A_task_that_changed_a_default_gives_an_adr_proposal_that_is_written_only_on_accept()
+    {
+        var repo = Path.Combine(_temp, "repo");
+        Directory.CreateDirectory(Path.Combine(repo, "docs", "adr"));
+        var agent = new FakeAgent(AdrAnswer(AdrText));
+        var keeper = new ClaudeKnowledgeKeeper(agent, repo, Path.Combine(_temp, "runs"));
+        var store = new KbProposalStore(new Ws(Path.Combine(_temp, "ws")), "demo");
+        var task = new KbFinishedTask(new FinishedTask("7", "Raise the default concurrency", "") { Text = "pool.concurrency default goes from 2 to 4", ChangedPaths = ["src/PoolSettings.cs"] }, T0.AddDays(1));
+        var run = new KbMaintenanceRun(new FakeSource(task), keeper, store, new InMemoryKbLastRunMarker(), new CountingAgentRunBudget(1));
+
+        await run.RunAsync();
+
+        Assert.Contains("docs/adr/template.md", agent.Requests[0].SystemPrompt);
+        var proposal = Assert.Single(store.List(KbProposalStatus.Pending));
+        Assert.Equal(KbProposalKind.NewEntry, proposal.Kind);
+        Assert.Equal("docs/adr/0013-default-pool-concurrency.md", proposal.TargetPath);
+        Assert.Equal(["7"], proposal.SourceTaskIds);
+        var file = Path.Combine(repo, "docs", "adr", "0013-default-pool-concurrency.md");
+        Assert.False(File.Exists(file));
+
+        KbProposalApplier.Accept(store, repo, proposal.Id, new DateOnly(2026, 11, 30));
+
+        var written = File.ReadAllText(file);
+        Assert.StartsWith("# 0013. Default pool concurrency is four", written);
+        Assert.Contains("## Alternatives considered", written);
+        Assert.DoesNotContain("---", written);
+    }
+
+    [Fact]
+    public void An_adr_that_does_not_follow_the_template_or_changes_an_adr_is_dropped()
+    {
+        using var noSections = JsonDocument.Parse(AdrAnswer("# 0013. Title\n\njust text"));
+        using var change = JsonDocument.Parse("""{"proposals":[{"kind":"change-entry","path":"docs/adr/0001-x.md","content":"@@ -1 +1 @@\n-a\n+b","sources":["7"]}]}""");
+
+        Assert.Empty(ClaudeKnowledgeKeeper.Parse(noSections.RootElement, ["7"]));
+        Assert.Empty(ClaudeKnowledgeKeeper.Parse(change.RootElement, ["7"]));
+    }
+
     [Fact]
     public async Task A_failed_agent_run_throws_and_stores_nothing()
     {

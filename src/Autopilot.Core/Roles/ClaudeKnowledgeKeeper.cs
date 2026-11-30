@@ -22,6 +22,12 @@ public sealed class ClaudeKnowledgeKeeper(IAgentRunner runner, string workingDir
         - "change-entry": an entry is now wrong or incomplete. path is that entry, content is a unified diff against it.
         - "mark-stale": an entry may no longer be true after a task. path is that entry, content is the evidence, one or two sentences.
 
+        Also propose an ADR when a merged task made a decision that the code does not show: a default changed, a rule was added,
+        an option was rejected. An ADR is a "new-entry" whose path is docs/adr/NNNN-short-title.md (NNNN is the next free number
+        among the ADRs you were given). Its content follows docs/adr/template.md exactly, with these sections in this order:
+        "# NNNN. Title", "## Status" (proposed), "## Date" (YYYY-MM-DD), "## Context", "## Decision", "## Consequences"
+        (Good: and Bad:), "## Alternatives considered". Never propose a change to an existing ADR.
+
         Rules:
         - Every proposal names at least one source task id, taken from the tasks you were given. Never invent an id.
         - Prefer no proposal over a weak one. An empty list is a good answer when the tasks changed nothing worth keeping.
@@ -150,6 +156,11 @@ public sealed class ClaudeKnowledgeKeeper(IAgentRunner runner, string workingDir
                 continue;
             }
 
+            if (KbProposalApplier.IsAdrPath(path) && (kind != KbProposalKind.NewEntry || !FollowsAdrTemplate(Text(item, "content"))))
+            {
+                continue;
+            }
+
             try
             {
                 result.Add(new KbProposal(kind.Value, path, Text(item, "content"), sources, Text(item, "reason")));
@@ -161,6 +172,32 @@ public sealed class ClaudeKnowledgeKeeper(IAgentRunner runner, string workingDir
         }
 
         return result;
+    }
+
+    private static readonly string[] AdrSections = ["## Status", "## Date", "## Context", "## Decision", "## Consequences", "## Alternatives considered"];
+
+    /// <summary>True when the text has the title line and every section of docs/adr/template.md, in order.</summary>
+    public static bool FollowsAdrTemplate(string content)
+    {
+        var lines = content.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Select(l => l.TrimEnd()).ToList();
+        var at = lines.FindIndex(l => l.StartsWith("# ", StringComparison.Ordinal));
+        if (at < 0)
+        {
+            return false;
+        }
+
+        foreach (var section in AdrSections)
+        {
+            var next = lines.FindIndex(at + 1, l => l == section);
+            if (next < 0)
+            {
+                return false;
+            }
+
+            at = next;
+        }
+
+        return true;
     }
 
     private static bool IsProjectRelative(string path) =>
