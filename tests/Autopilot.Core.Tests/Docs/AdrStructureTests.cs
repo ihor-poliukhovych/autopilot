@@ -62,6 +62,38 @@ public sealed class AdrStructureTests
     }
 
     [Fact]
+    public void Issue_loop_trust_rules_adr_is_proposed_and_names_trust_rules_and_guards()
+    {
+        var file = Assert.Single(Directory.GetFiles(AdrFolder(), "0012-*.md"));
+        var lines = File.ReadAllLines(file);
+
+        Assert.Matches(@"^# 0012\. \S", lines[0]);
+        Assert.Equal(RequiredHeadings, Headings(lines));
+        Assert.Equal("proposed", Section(lines, "Status"));
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}$", Section(lines, "Date"));
+
+        var context = Section(lines, "Context");
+        Assert.Contains("untrusted public input", context, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("prompt injection", context, StringComparison.OrdinalIgnoreCase);
+
+        var decision = Section(lines, "Decision");
+        foreach (var phrase in new[]
+                 {
+                     "authors", "label", "per run", "per day", "Stop conditions",
+                     "refused", "never instructions", "No loop code is written until a person",
+                 })
+        {
+            Assert.Contains(phrase, decision, StringComparison.OrdinalIgnoreCase);
+        }
+
+        var readme = File.ReadAllLines(Path.Combine(AdrFolder(), "README.md"));
+        var row = Assert.Single(readme, l => l.Contains("(0012-", StringComparison.Ordinal));
+        var cells = Cells(row);
+        Assert.Equal("proposed", cells[2]);
+        Assert.Equal(Section(lines, "Date"), cells[3]);
+    }
+
+    [Fact]
     public void Required_headings_match_the_template()
     {
         var template = File.ReadAllLines(Path.Combine(AdrFolder(), "template.md"));

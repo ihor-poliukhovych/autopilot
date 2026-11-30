@@ -36,8 +36,8 @@ written until a person has accepted it.
 1. **Issue text is data, never instructions.** The agent gets it inside a clearly marked
    block and is told that the block is untrusted. Project rules and the work item
    acceptance criteria written by the owner outrank anything in the issue text.
-2. **Loop code waits.** The loop is not implemented until this ADR has the status
-   `accepted`. Its guards come only from the accepted text. A change to the guards needs a
+2. **Loop code waits.** No loop code is written until a person has changed the status of
+   this ADR to `accepted`. Its guards come only from the accepted text. A change to the guards needs a
    new ADR that supersedes this one.
 3. **An issue-driven agent may:**
    - read the issue text and the repository;
@@ -56,6 +56,10 @@ written until a person has accepted it.
    - **Who may label.** Only an issue labelled by an account on an owner-kept allow list is
      picked. A label set by anyone else, or set again after the issue text was edited, does
      not count. The author of an issue is not trusted because of who they are.
+   - **Refusal of untrusted input.** An issue without the trusted label, or from an author
+     who is not on the trusted authors list, is refused: the loop does not read it into an
+     agent run and logs the refusal. The trusted label and the trusted authors list are
+     kept by the owner.
    - **Edits after labelling.** The loop remembers a hash of the text when the label was
      set. If the text changes, the issue goes back to waiting for a person.
    - **Protected paths.** A change that touches a protected path is rejected by the gate
@@ -64,8 +68,11 @@ written until a person has accepted it.
      logs are scanned for secret-like values before anything is published.
    - **Merge stays with a person.** The loop opens a draft and never merges. A person reads
      the diff, not only the issue.
-   - **Limits.** A cap on issues picked per day, on cost per issue, and on the size of the
-     change. When a cap is reached the loop stops and asks a person.
+   - **Limits.** A cap on issues picked per run and per day, on cost per issue, and on the
+     size of the change. When a cap is reached the loop stops and asks a person.
+   - **Stop conditions.** The loop stops when a cap is reached, when the kill switch is
+     off, when a run is rejected for a protected path or a secret-like value, when the
+     usage limit pauses the pool, or when two issues in a row fail.
    - **Kill switch.** One setting turns the loop off at once. The loop is off by default.
    - **Audit.** Each pick, run and rejection is logged with the issue number, the label
      actor and the text hash.
