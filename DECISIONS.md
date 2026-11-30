@@ -1002,3 +1002,29 @@ Consequences: the running pool and UI get this only after they are restarted wit
 done the old way (pause first). A resumed agent may find fewer edits than it remembers; its prompt says to read the
 files again. If only the pool process is killed, its `claude` processes may live on for a while; nothing stops them
 yet.
+
+## D-060 Images in task descriptions are files in the project's workspace folder (accepted, 2026-11-30)
+
+A task description often needs a screenshot or a sketch: text alone does not say what a screen should look like.
+
+Decision: a person adds an image to a description of a local task by paste, drag and drop or a file picker in the UI
+(or `autopilot task add --image <file>`). The bytes are stored as `projects/<key>/attachments/<name>` in the
+workspace, and the description refers to them as `![text](attachment:<name>)`. The server makes the name from a hash
+of the content and the extension of the detected type, so a name never holds a path and the same image is stored once.
+Only PNG, JPEG, GIF and WebP are taken, told apart by their first bytes (no SVG: it can hold scripts), up to 5 MB.
+
+- The upload (`POST /api/projects/<key>/attachments`, the bytes as the body) is a change like any other, so
+  `SessionGuard` wants the page's header and Origin, and the session when a key is required. A tracker project
+  refuses it. The image is served with `nosniff`, same-origin and its own `default-src 'none'; sandbox` policy.
+- Only `attachment:` references are shown as images. A remote image is never loaded: the preview shows it as a link,
+  the plain description as the written text. The page's content policy stays `default-src 'self'`.
+- The agents get the list of image files in their prompts. The PreToolUse hook denies reads outside the worktree, so
+  the run's policy lists the images of the work item (and of the unmerged dependencies triage reads), and the hook
+  lets the `Read` tool open exactly those files. No folder, no other tool and no write is allowed by this.
+
+Why not in the database: the agent needs a file to open. Why not copied into the worktree: the copy would show up in
+`git status` and could be committed.
+
+Limits: an image that no description refers to any more is not deleted; comments do not take images; the pool master
+sees the text only; a draft or pull request description that quotes a task shows the `attachment:` reference, not the
+picture.

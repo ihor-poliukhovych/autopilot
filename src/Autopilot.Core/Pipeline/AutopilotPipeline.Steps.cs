@@ -184,7 +184,7 @@ public sealed partial class AutopilotPipeline
             p.Write($"{id}: red test");
             var result = await p.RunAgentAsync(id, AgentRole.RedTest, run.Worktree,
                 PromptLibrary.RedTestPrompt(run.Item, run.Triage, testPaths, p._config.Commands, run.Context), testPaths, ct,
-                Runs.AgentRunRoles.RedTest, postCheck: async () =>
+                Runs.AgentRunRoles.RedTest, images: run.Item.Images, postCheck: async () =>
                 {
                     var outside = RedTestPlan.OutsideTestPaths(await AutopilotPipeline.ChangedFilesAsync(run.Worktree, ct).ConfigureAwait(false), testPaths);
                     if (outside.Count == 0)
@@ -276,7 +276,7 @@ public sealed partial class AutopilotPipeline
             p.Write($"{id}: implementer");
             var implement = await p.RunAgentAsync(id, AgentRole.Implementer, run.Worktree,
                 PromptLibrary.ImplementerPrompt(item, triage, writable, p._config.Commands, context: run.Context, retry: run.Retry, redTests: redTests),
-                writable, ct, recordAs: fix ? FixStepId : null, round: 1, session: fix ? FixStepId : "implement").ConfigureAwait(false);
+                writable, ct, recordAs: fix ? FixStepId : null, round: 1, session: fix ? FixStepId : "implement", images: item.Images).ConfigureAwait(false);
             if (!implement.Succeeded)
             {
                 // A usage limit or a lost sign-in ends a run in the middle of its work: the next run goes on from it.
@@ -390,7 +390,7 @@ public sealed partial class AutopilotPipeline
             {
                 p.Write($"{id}: reviewer asked for changes, implementer round {reviewRound + 1}");
                 var fix = await p.RunAgentAsync(id, AgentRole.Implementer, run.Worktree,
-                    PromptLibrary.ImplementerPrompt(run.Item, run.Triage, writable, p._config.Commands, review.Findings, run.Context), writable, ct, round: reviewRound + 1).ConfigureAwait(false);
+                    PromptLibrary.ImplementerPrompt(run.Item, run.Triage, writable, p._config.Commands, review.Findings, run.Context), writable, ct, round: reviewRound + 1, images: run.Item.Images).ConfigureAwait(false);
                 if (!fix.Succeeded)
                 {
                     if (Evals.InfrastructureErrors.Classify(fix.Error) is null)

@@ -6,7 +6,14 @@ namespace Autopilot.Core;
 // ---------- Work items ----------
 
 /// <summary>A task. Url, State and AssignedTo are filled by sources that have them (a tracker), null otherwise.</summary>
-public sealed record WorkItem(string Id, string Title, string Body, IReadOnlyList<string> Labels, string? Url = null, string? State = null, string? AssignedTo = null, string? Iteration = null);
+public sealed record WorkItem(string Id, string Title, string Body, IReadOnlyList<string> Labels, string? Url = null, string? State = null, string? AssignedTo = null, string? Iteration = null)
+{
+    /// <summary>The stored images the description refers to (see <see cref="Tasks.TaskAttachments"/>); null or empty: none.</summary>
+    public IReadOnlyList<WorkItemImage>? Images { get; init; }
+}
+
+/// <summary>An image of a description: the name the text uses after <c>attachment:</c> and the file on this computer.</summary>
+public sealed record WorkItemImage(string Name, string Path);
 
 public enum TriageLabel
 {
@@ -98,7 +105,12 @@ public sealed record AgentRunRequest(
     /// </summary>
     string? SessionId = null,
     /// <summary>True continues the stored conversation of <see cref="SessionId"/>; false starts it under that id.</summary>
-    bool ResumeSession = false);
+    bool ResumeSession = false,
+    /// <summary>
+    /// Files outside the worktree the agent may open with the Read tool, and nothing else: the images of the work
+    /// item. The pipeline fills it; null or empty means no file outside the worktree.
+    /// </summary>
+    IReadOnlyList<string>? ReadableFiles = null);
 
 /// <summary>A stdio MCP server: the program and its arguments, one argv entry each.</summary>
 public sealed record McpServerSpec(string Command, IReadOnlyList<string> Args);
