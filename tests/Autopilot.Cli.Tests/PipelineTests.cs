@@ -310,6 +310,46 @@ public sealed class PipelineTests
     }
 
     [Fact]
+    public async Task Choosing_the_full_pipeline_is_refused_with_a_message_before_any_work_starts()
+    {
+        using var repo = await CreateProjectAsync();
+        var runner = ScriptedRunner();
+        var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
+        {
+            ProjectRoot = repo.Root,
+            Config = Config with { Pipeline = PipelineRegistry.Full },
+            WorkItems = new LocalWorkItemSource(repo.Root),
+            Runner = runner,
+            Publisher = new LocalPublisher(repo.Root),
+            Git = repo.Git,
+            Facts = new FakeFactsCollector(),
+            WorktreeRoot = repo.WorktreeRoot,
+            EvaluateGate = PassWhenApproved,
+        });
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Failed, result.Outcome);
+        Assert.Contains("\"full\"", result.Message);
+        Assert.Contains("not implemented yet", result.Message);
+        Assert.Empty(runner.Requests);
+        Assert.False(await repo.Git.BranchExistsAsync("autopilot/001"));
+    }
+
+    [Fact]
+    public void A_definition_with_an_unknown_step_id_is_rejected_naming_the_step_and_the_pipeline()
+    {
+        var custom = new PipelineDefinition("custom", "Custom", "x", [new("a", "A", [new("triage", "Triage"), new("teleport", "Teleport")])]);
+
+        var ex = Assert.Throws<PipelineDefinitionException>(() => AutopilotPipeline.ValidateDefinition(custom));
+
+        Assert.Contains("\"teleport\"", ex.Message);
+        Assert.Contains("\"custom\"", ex.Message);
+        // The built-in simple pipeline only uses implemented steps; "full" is not checked unless it is chosen.
+        AutopilotPipeline.ValidateDefinition(PipelineRegistry.Get(PipelineRegistry.Simple));
+    }
+
+    [Fact]
     public async Task Existing_branch_is_not_overwritten_and_run_skips_it()
     {
         using var repo = await CreateProjectAsync();
