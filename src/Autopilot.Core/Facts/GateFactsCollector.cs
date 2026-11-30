@@ -340,7 +340,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
                 var counts = ReadRunCounts(results, path, started, before, log);
                 if (!test.Succeeded && UsesHarnessTrx())
                 {
-                    var flaky = await RetryFailedAsync(path, label, results, started, counts, log, ct).ConfigureAwait(false);
+                    var flaky = await RetryFailedAsync(label, results, started, counts, log, InCheckout(path), ct).ConfigureAwait(false);
                     if (flaky.Count > 0)
                     {
                         return new CheckoutRun(true, true, counts with { Failed = 0 }, build, test, testCommand, Plan: plan, FlakyTests: flaky);
@@ -367,8 +367,8 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     /// Runs the tests that failed once more, alone. When every one of them passes, they failed on timing (the
     /// machine runs several tasks at once), not on the change: returns their names. Otherwise returns none.
     /// </summary>
-    private async Task<IReadOnlyList<string>> RetryFailedAsync(string path, string label, string results, DateTime started, TrxCounts counts,
-        StringBuilder log, CancellationToken ct)
+    private async Task<IReadOnlyList<string>> RetryFailedAsync(string label, string results, DateTime started, TrxCounts counts,
+        StringBuilder log, Func<string, CancellationToken, Task<ProcessResult>> shell, CancellationToken ct)
     {
         var failed = TrxTestCounts.FailedTests(results, started);
         if (failed.Count == 0 || failed.Count > MaxRetriedTests || counts.Failed != failed.Count)
@@ -390,7 +390,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 
             log.AppendLine($"== {label}: {failed.Count} test(s) failed; running them once more alone: {command}");
             var retryStarted = DateTime.UtcNow.AddSeconds(-2);
-            var run = await ShellRunner.RunAsync(command, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
+            var run = await shell(command, ct).ConfigureAwait(false);
             AppendLog(log, run);
             var again = ReadCounts(retryResults, retryStarted, log);
             if (!run.Succeeded || !again.Found || again.Total == 0 || again.Failed > 0)
@@ -407,6 +407,45 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             DeleteFolder(retryResults);
         }
     }
+
+    /// <summary>
+    /// Runs the configured test command in a folder an agent worked in (the checks after a slice and after a fix),
+    /// with the gate's rule for tests that fail on timing (D-029): when at most <see cref="MaxRetriedTests"/> failed,
+    /// they are run once more alone, and the run passes when all of them do. <paramref name="shell"/> runs a command
+    /// line there; null runs it in the shell.
+    /// </summary>
+    public async Task<TestCommandRun> RunTestsAsync(string workItemId, string label, string path,
+        Func<string, CancellationToken, Task<ProcessResult>>? shell, CancellationToken ct)
+    {
+        shell ??= InCheckout(path);
+        var log = new StringBuilder();
+        var results = Path.Combine(worktreeRoot, InternalName(workItemId, "check-trx-" + Guid.NewGuid().ToString("N")[..8]));
+        Directory.CreateDirectory(results);
+        try
+        {
+            var plain = config.Commands.Test.Trim();
+            var command = (UsesHarnessTrx() ? TrxTestCounts.WithTrxLogger(plain, results) : null) ?? plain;
+            log.AppendLine($"== {label}: {command}");
+            var started = DateTime.UtcNow.AddSeconds(-2);
+            var run = await shell(command, ct).ConfigureAwait(false);
+            AppendLog(log, run);
+            IReadOnlyList<string> flaky = [];
+            if (!run.Succeeded && !run.TimedOut && UsesHarnessTrx())
+            {
+                flaky = await RetryFailedAsync(label, results, started, ReadCounts(results, started, log), log, shell, ct).ConfigureAwait(false);
+            }
+
+            return new TestCommandRun(run.Succeeded || flaky.Count > 0, log.ToString(), flaky);
+        }
+        finally
+        {
+            DeleteFolder(results);
+            DeleteFolder(results + "-retry");
+        }
+    }
+
+    private Func<string, CancellationToken, Task<ProcessResult>> InCheckout(string path) =>
+        (command, ct) => ShellRunner.RunAsync(command, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment);
 
     private TestPlan PlanFor(string root, IReadOnlyList<FileChange> changes)
     {
@@ -571,6 +610,9 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 
 
 }
+
+/// <summary>The test command of an agent's folder: its result, the whole output, and the tests that only passed when run again alone.</summary>
+public sealed record TestCommandRun(bool Succeeded, string Output, IReadOnlyList<string> FlakyTests);
 
 /// <summary>
 /// Build and test of one commit on a clean checkout. <see cref="Build"/> and <see cref="Test"/> hold the

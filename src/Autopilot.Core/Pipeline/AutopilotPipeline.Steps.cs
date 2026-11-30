@@ -330,9 +330,7 @@ public sealed partial class AutopilotPipeline
                         continue;
                     }
 
-                    var result = p.Options.RunSliceCommand is { } runCommand
-                        ? await runCommand(command.Trim(), run.Worktree, ct).ConfigureAwait(false)
-                        : await p.RunShellAsync(command.Trim(), run.Worktree, ct).ConfigureAwait(false);
+                    var result = await p.RunCheckAsync(id, "green test", name, command.Trim(), run.Worktree, Path.Combine(run.RunFolder, $"green-test-{name}"), ct).ConfigureAwait(false);
                     if (!result.Succeeded)
                     {
                         var file = $"green-test-{name}.txt";

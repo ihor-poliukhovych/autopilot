@@ -1028,3 +1028,18 @@ Why not in the database: the agent needs a file to open. Why not copied into the
 Limits: an image that no description refers to any more is not deleted; comments do not take images; the pool master
 sees the text only; a draft or pull request description that quotes a task shows the `attachment:` reference, not the
 picture.
+
+## D-061 The tests after a slice and after a fix get the gate's rerun of failed tests (accepted, 2026-11-30)
+
+Context: D-029 reruns failed tests only in the gate. The checks after a slice ran the test command once. On 30 Nov,
+with four full suites running side by side, tasks 591, 592, 599, 602, 604 and 605 were parked after slice test runs
+in which one to four of several thousand tests had failed; where the log names them they were different tests.
+
+Decision: the test command of the slice checks and of the green-test step runs through the same code as the gate's
+(`GateFactsCollector.RunTestsAsync`): a TRX logger into a folder outside the worktree and, when at most 10 failed
+tests are named, one run of only those tests. When all pass, the check passes, the run log names them and their
+output is kept next to the run (`*-test-flaky.txt`). Builds, other test commands and configured test reports are
+unchanged.
+
+Consequences: the same as D-029, a change that breaks a test only now and then can pass a slice; the gate still
+builds and tests the whole change afterwards. The flaky tests themselves are not fixed by this.

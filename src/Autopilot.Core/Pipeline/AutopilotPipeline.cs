@@ -671,9 +671,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             }
 
             Write($"{id}: {step.Label}: {name} ({command.Trim()})");
-            var result = options.RunSliceCommand is { } run
-                ? await run(command.Trim(), worktree, ct).ConfigureAwait(false)
-                : await RunShellAsync(command.Trim(), worktree, ct).ConfigureAwait(false);
+            var result = await RunCheckAsync(id, step.Label, name, command.Trim(), worktree, Path.Combine(runFolder, $"slice-{step.Number}-{name}"), ct).ConfigureAwait(false);
             if (!result.Succeeded)
             {
                 var file = $"slice-{step.Number}-{name}.txt";
@@ -684,6 +682,35 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         return null;
     }
+
+    // One build or test command of the checks after a slice or a fix. The test command gets the gate's rule for flaky
+    // tests (D-029): few failed tests are run once more alone. What was flaky is logged and kept in <outputBase>-flaky.txt.
+    private async Task<SliceCommandResult> RunCheckAsync(string id, string label, string name, string command, string worktree, string outputBase, CancellationToken ct)
+    {
+        if (name != "test")
+        {
+            return await RunCommandAsync(command, worktree, ct).ConfigureAwait(false);
+        }
+
+        Func<string, CancellationToken, Task<Process.ProcessResult>>? shell = options.RunSliceCommand is null
+            ? null
+            : async (line, token) =>
+            {
+                var ran = await RunCommandAsync(line, worktree, token).ConfigureAwait(false);
+                return new Process.ProcessResult(ran.Succeeded ? 0 : 1, ran.Output, string.Empty, ran.Output, false, TimeSpan.Zero);
+            };
+        var tests = await new GateFactsCollector(_git, _config, options.WorktreeRoot).RunTestsAsync(id, label, worktree, shell, ct).ConfigureAwait(false);
+        if (tests.FlakyTests.Count > 0)
+        {
+            Write($"{id}: {label}: flaky, passed when run again alone: {string.Join(", ", tests.FlakyTests)}");
+            await File.WriteAllTextAsync(outputBase + "-flaky.txt", tests.Output, ct).ConfigureAwait(false);
+        }
+
+        return new SliceCommandResult(tests.Succeeded, tests.Output);
+    }
+
+    private Task<SliceCommandResult> RunCommandAsync(string command, string worktree, CancellationToken ct) =>
+        options.RunSliceCommand is { } run ? run(command, worktree, ct) : RunShellAsync(command, worktree, ct);
 
     private async Task<SliceCommandResult> RunShellAsync(string command, string worktree, CancellationToken ct)
     {

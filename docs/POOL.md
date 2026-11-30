@@ -140,7 +140,9 @@ its verdict, an ordered list of 2 to 6 slices, each with a `title` and a `descri
   the triage. An empty plan or a single slice means no plan.
 - **One branch, one commit per slice.** The implement stage runs one implementer round per slice, in
   order, on the task's one branch. After each round it commits the slice and runs the project's build
-  and test commands; the next slice starts only when both pass.
+  and test commands; the next slice starts only when both pass. A `dotnet test` run that fails on 10 tests
+  or fewer runs those tests once more, alone, as the gate does; when they pass, the check passes and the run
+  log names them as flaky (D-061). The check after a fix (the green-test step) does the same.
 - **One review, one gate, one merge.** The reviewer reads the whole change after the last slice, or
   after each slice when `reviewEachSlice` is `true`. Then the task gets exactly one gate and one merge.
 - **A failed slice keeps the earlier ones.** When slice 3 fails (the run, its build or its tests), slices

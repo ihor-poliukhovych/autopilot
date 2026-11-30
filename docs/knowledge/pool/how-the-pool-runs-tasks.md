@@ -44,6 +44,9 @@ When the merge gate's full test run fails on 10 tests or fewer, it runs just tho
 If they pass, the branch is green and the gate log names them as flaky. Under the load of four agents,
 tests that depend on timing failed on good branches and parked them (D-029).
 
+The tests after each slice and in the green-test step follow the same rule (D-061). The run log names the
+flaky tests, and `slice-N-test-flaky.txt` (or `green-test-test-flaky.txt`) in the run folder keeps the output.
+
 ## Tests do not count toward the size limits
 
 The gate's limits on files and lines count only files outside the test paths. A change can add any number of
