@@ -951,3 +951,13 @@ Dropped: the run history table (the panel's log and cost cover each task), the r
 tab and the branch hold it), the Running card with Stop (the panel's job section has Stop), the "gate too lenient /
 too strict" counts and the first-pass rate and time-to-merge tiles (unused code). The `/runs` API stays: the Pipeline
 page reads its jobs and stats, and the panel reads one run.
+
+## D-057 Projects is the home page again; Update warns about running work and lets the person continue (accepted, 2026-11-30)
+
+The owner did not want the "Needs you" list as the first page, and could not update while the pool ran although they
+wanted to decide that themselves.
+
+Decision: `#/` opens the Projects page. The "Needs you" list keeps its behaviour at `#/needs`, linked from the
+Projects page. In the UI, **Update** while work runs shows a warning with **Pause the pool** and **Continue anyway**;
+the second sends `force: true` to `POST /api/update/start`, and the update log records that the person continued
+although work ran. Without that flag the server still refuses, and the command line `autopilot update` keeps refusing.

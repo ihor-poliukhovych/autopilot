@@ -15,7 +15,7 @@ public sealed class NotFoundRouteTests
         import { parseRoute, projectPage } from './routes.js';
         import { runPoolButton } from './poolrun.js';
         const tabs = ['inbox', 'tasks', 'pipeline', 'pool', 'knowledge', 'settings', 'runs', 'run', 'needs', 'doctor', 'health', 'foo', 'constructor', '__proto__', 'toString'];
-        const hashes = ['', '#', '#/', '#/projects', '#/new', '#/foo', '#/foo/bar', '#/p/my%20key', '#/p/my%20key/doctor', '#/p/k/runs', '#/p/k/run/7', '#/p/k/pipeline/running'];
+        const hashes = ['', '#', '#/', '#/projects', '#/needs', '#/new', '#/foo', '#/foo/bar', '#/p/my%20key', '#/p/my%20key/doctor', '#/p/k/runs', '#/p/k/run/7', '#/p/k/pipeline/running'];
         console.log(JSON.stringify({
           pages: Object.fromEntries(tabs.map(t => [t, projectPage(t)])),
           routes: Object.fromEntries(hashes.map(x => [x, parseRoute(x)])),
@@ -123,8 +123,8 @@ public sealed class NotFoundRouteTests
     public void Known_top_level_addresses_keep_working_and_unknown_ones_are_not_found()
     {
         if (RunNode() is not { } r) return;
-        foreach (var hash in new[] { "", "#", "#/" }) Assert.Equal("home", Name(r, hash));
-        Assert.Equal("projects", Name(r, "#/projects"));
+        foreach (var hash in new[] { "", "#", "#/", "#/projects" }) Assert.Equal("projects", Name(r, hash));
+        Assert.Equal("needs", Name(r, "#/needs"));
         Assert.Equal("new", Name(r, "#/new"));
         Assert.Equal("not-found", Name(r, "#/foo"));
         Assert.Equal("#/foo", r.GetProperty("routes").GetProperty("#/foo").GetProperty("path").GetString());

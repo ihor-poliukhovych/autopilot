@@ -3,6 +3,9 @@ using Microsoft.Extensions.Hosting;
 
 namespace Autopilot.Web;
 
+/// <summary><c>Force</c> starts the update although work runs: the person saw the warning and chose to continue.</summary>
+public sealed record UpdateStartBody(bool? Force = null);
+
 public sealed record UpdateSettingsBody(bool? CheckEnabled, string? ClonePath = null, bool? SetClone = null);
 
 /// <summary>
@@ -38,8 +41,8 @@ public sealed class UpdateOperations(WebUiOptions options, IHostApplicationLifet
         return View(_service.Snapshot());
     }
 
-    /// <summary>Starts the update in the background. Refuses at once while work runs or when there is nothing newer.</summary>
-    public object Start()
+    /// <summary>Starts the update in the background. Refuses at once when there is nothing newer, and while work runs unless <paramref name="force"/>.</summary>
+    public object Start(bool force = false)
     {
         var status = _service.Snapshot();
         if (status.Latest is not { } release)
@@ -47,7 +50,7 @@ public sealed class UpdateOperations(WebUiOptions options, IHostApplicationLifet
             throw new ConflictException("There is nothing newer on main to install. Press \"Check for updates\" first.");
         }
 
-        if (UpdateGuard.Sentence(Busy()) is { } busy)
+        if (!force && UpdateGuard.Sentence(Busy()) is { } busy)
         {
             throw new ConflictException(busy);
         }
@@ -69,7 +72,7 @@ public sealed class UpdateOperations(WebUiOptions options, IHostApplicationLifet
             {
                 var (file, arguments) = (options.Program.File, options.Program.Arguments);
                 var restart = new UpdateRestart(file, [.. arguments, "ui", "--no-open", "--workspace", options.Workspace.Root]);
-                var result = await _service.ApplyAsync(release, null, restart, CancellationToken.None).ConfigureAwait(false);
+                var result = await _service.ApplyAsync(release, null, restart, force, CancellationToken.None).ConfigureAwait(false);
                 lock (_gate)
                 {
                     _last = result;
