@@ -55,7 +55,82 @@ public static class KbCommand
             return ExitCodes.Ok;
         });
 
-        return new Command("kb", "Search the project knowledge base.") { index, search, ProposalsCommand(projectOption, context), MigrateContextCommand(projectOption, context) };
+        return new Command("kb", "Search the project knowledge base.") { index, search, ProposalsCommand(projectOption, context), MigrateContextCommand(projectOption, context), KeeperCommand(projectOption, context) };
+    }
+
+    private static Command KeeperCommand(ProjectOptions projectOption, CliContext context)
+    {
+        var run = new Command("keeper", "Run the knowledge keeper now: it reads the tasks merged since its last run and stores proposals. It never writes knowledge base files.");
+        run.SetAction(async (parse, ct) =>
+        {
+            var target = projectOption.Resolve(parse);
+            var (project, workspace) = target.RequireRegistered();
+            var config = Autopilot.Core.Config.ConfigLoader.Load(target.RepoRoot, target.DataFolder);
+            var tasks = target.LocalTasks;
+            Autopilot.Core.Roles.FinishedTask Describe(string id)
+            {
+                var title = "Task " + id;
+                var text = "";
+                if (tasks is not null && Autopilot.Core.Tasks.LocalTaskService.TryParseNumber(id, out var number) && tasks.Get(number) is { } task)
+                {
+                    title = task.Title;
+                    text = task.Body;
+                }
+
+                var (stat, paths) = MergedDiff(target.RepoRoot, id);
+                return new Autopilot.Core.Roles.FinishedTask(id, title, "")
+                {
+                    Text = text,
+                    DiffSummary = stat,
+                    ChangedPaths = paths,
+                };
+            }
+
+            var keeper = new Autopilot.Core.Roles.ClaudeKnowledgeKeeper(
+                ProjectServices.CreateRunner(context, config), target.RepoRoot, Path.Combine(workspace.ProjectFolder(project.Key), "kb-keeper"));
+            var maintenance = new KbMaintenanceRun(
+                new PoolMergedTaskSource(new Autopilot.Core.Pool.PoolRunEventStore(workspace), Describe),
+                keeper,
+                new KbProposalStore(workspace, project.Key),
+                new WorkspaceKbLastRunMarker(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key),
+                new CountingAgentRunBudget(1),
+                () => KnowledgeScanner.Scan(target.RepoRoot).Entries);
+            var result = await maintenance.RunAsync(ct).ConfigureAwait(false);
+            await context.Out.WriteLineAsync(result.Skipped
+                ? result.Reason
+                : $"Read {result.TasksRead} merged task(s); stored {result.Added} proposal(s), {result.Dropped} already known. No file was changed.").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+        return run;
+    }
+
+    /// <summary>The stat and the changed paths of the pool's merge commit for a task ("merge task N"); empty when git finds none.</summary>
+    private static (string Stat, IReadOnlyList<string> Paths) MergedDiff(string repoRoot, string taskId)
+    {
+        string Git(params string[] args)
+        {
+            try
+            {
+                var info = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = repoRoot, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+                foreach (var a in args) info.ArgumentList.Add(a);
+                using var process = System.Diagnostics.Process.Start(info);
+                if (process is null) return "";
+                var output = process.StandardOutput.ReadToEnd();
+                process.WaitForExit();
+                return process.ExitCode == 0 ? output : "";
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+            {
+                return "";
+            }
+        }
+
+        var grep = "^chore: merge task " + System.Text.RegularExpressions.Regex.Escape(taskId.TrimStart('#')) + "$";
+        var commit = Git("log", "-1", "--format=%H", "--grep=" + grep, "-E").Trim();
+        if (commit.Length == 0) return ("", []);
+        var stat = Git("diff", "--stat", commit + "^1", commit).Trim();
+        var paths = Git("diff", "--name-only", commit + "^1", commit).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return (stat, paths);
     }
 
     private static Command MigrateContextCommand(ProjectOptions projectOption, CliContext context)
