@@ -33,13 +33,17 @@ export const CLOSE_QUESTION = {
  * With a `saver` (taskedit-save.js) Save of an existing task runs `saver.run()`: while it runs the button shows a
  * spinner and 'Saving...' and the title is read only; after a failure the indicator says 'Not saved' and Save
  * reads 'Try again'. A save request while one is running is ignored.
- * Returns the element with `refresh()`, `setState(state)`, `requestSave()` and `mode` ({ isNew, number, state }).
+ * `multiline` (phone layout) makes the title a 2-line textarea instead of an input.
+ * Returns the element with `refresh()`, `setState(state)`, `requestSave()`, `mode` ({ isNew, number, state }) and
+ * `parts` (the number, pill, unsaved note, title, error and button elements, so the phone layout can place them).
  */
 export function editHeader({ store, number, state = 'open', readOnly = false, onSave, isNew = false, onCreate,
-  onCreated, onTriage, onAddToPool, onClose, onReopen, confirm = ask, saver = null } = {}) {
+  onCreated, onTriage, onAddToPool, onClose, onReopen, confirm = ask, saver = null, multiline = false } = {}) {
   const mode = { isNew: !!isNew, number, state: isNew ? 'draft' : state };
   const pill = h('span', { class: 'te-pill', 'data-part': 'te-state' });
-  const title = h('input', { class: 'te-title', type: 'text', 'aria-label': 'Title', 'data-part': 'te-title', value: store.get('title') ?? '' });
+  const title = multiline
+    ? h('textarea', { class: 'te-title te-title-multi', rows: '2', 'aria-label': 'Title', 'data-part': 'te-title', value: store.get('title') ?? '' })
+    : h('input', { class: 'te-title', type: 'text', 'aria-label': 'Title', 'data-part': 'te-title', value: store.get('title') ?? '' });
   if (readOnly) { title.readOnly = true; title.setAttribute('readonly', ''); }
   const numberEl = h('span', { class: 'te-number', 'data-part': 'te-number' });
   const note = h('span', { class: 'te-unsaved', 'data-part': 'te-unsaved', role: 'status' });
@@ -95,6 +99,7 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
     h('span', { class: 'te-actions' }, triage, pool, close, discard, save), error);
 
   el.mode = mode;
+  el.parts = { number: numberEl, pill, note, title, error, triage, pool, close, discard, save };
   el.setState = s => {
     const key = String(s || 'open').toLowerCase();
     mode.state = STATES[key] ? key : 'open';

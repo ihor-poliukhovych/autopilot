@@ -25,7 +25,7 @@ export function section({ label, summary = '', open = false, changed = false, bo
     content.hidden = !show;
     return show;
   };
-  el.setChanged = value => { dot.hidden = !value; };
+  el.setChanged = value => { dot.hidden = !value; el.isChanged = !!value; };
   el.setSummary = text => { sum.textContent = text; };
   // A disabled section stays collapsed and its header does not open it.
   el.setDisabled = value => {
