@@ -6,10 +6,11 @@ namespace Autopilot.Core.Pool;
 /// <summary>
 /// Cleans up after a run that died (process killed, crash, reboot): the task branch it created and the
 /// worktree that has it checked out. Only the pool calls it, and only after it holds the task's lock, so no
-/// live run owns the task. Work is never thrown away: a branch whose commits are all in the base branch is
-/// deleted, any other is renamed to <c>&lt;branch&gt;-attempt-N</c> so a person can still look at it.
+/// live run owns the task. Work is never thrown away: edits the dead run had not committed are committed first;
+/// then a branch whose commits are all in the base branch is deleted, and any other is renamed to
+/// <c>&lt;branch&gt;-attempt-N</c>, from which the next run continues.
 /// </summary>
-public sealed class RunLeftovers(GitClient git, string branchPrefix, Func<IReadOnlyList<string>> baseBranches)
+public sealed class RunLeftovers(GitClient git, string branchPrefix, Func<IReadOnlyList<string>> baseBranches, string? commitStyle = null)
 {
     /// <summary>Returns a sentence about what was done, or null when nothing was left over.</summary>
     public async Task<string?> ReleaseAsync(string workItemId, CancellationToken ct)
@@ -20,8 +21,12 @@ public sealed class RunLeftovers(GitClient git, string branchPrefix, Func<IReadO
             return null;
         }
 
+        var saved = false;
         foreach (var worktree in await git.WorktreesOfBranchAsync(branch, ct).ConfigureAwait(false))
         {
+            // When the edits cannot be committed this throws and the folder stays, so nothing is lost.
+            await git.RemoveStaleIndexLockAsync(worktree, ct).ConfigureAwait(false);
+            saved |= await git.SaveUnfinishedWorkAsync(worktree, CommitMessages.Unfinished(commitStyle, workItemId), ct).ConfigureAwait(false) is not null;
             await git.RemoveWorktreeAsync(worktree, ct).ConfigureAwait(false);
         }
 
@@ -41,7 +46,8 @@ public sealed class RunLeftovers(GitClient git, string branchPrefix, Func<IReadO
             if (!await git.BranchExistsAsync(kept, ct).ConfigureAwait(false))
             {
                 await git.RenameBranchAsync(branch, kept, ct).ConfigureAwait(false);
-                return $"Kept the branch {branch} left over from an earlier run as {kept} and started the task on a new one.";
+                var edits = saved ? " (with the edits it had not committed)" : string.Empty;
+                return $"Kept the branch {branch} left over from an earlier run as {kept}{edits}.";
             }
         }
     }

@@ -91,7 +91,14 @@ public sealed record AgentRunRequest(
     /// <summary>The resolved model for this run (flag, task label, pool, project or default). Null: the runner's own choice.</summary>
     string? Model = null,
     /// <summary>The resolved effort for this run. Null: the runner's own choice.</summary>
-    string? Effort = null);
+    string? Effort = null,
+    /// <summary>
+    /// The id (a UUID) under which the agent keeps this conversation on disk, so a run that is interrupted can be
+    /// resumed. Null keeps nothing.
+    /// </summary>
+    string? SessionId = null,
+    /// <summary>True continues the stored conversation of <see cref="SessionId"/>; false starts it under that id.</summary>
+    bool ResumeSession = false);
 
 /// <summary>A stdio MCP server: the program and its arguments, one argv entry each.</summary>
 public sealed record McpServerSpec(string Command, IReadOnlyList<string> Args);
