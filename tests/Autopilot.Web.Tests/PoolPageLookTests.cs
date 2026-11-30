@@ -36,11 +36,9 @@ public sealed class PoolPageLookTests
     [Fact]
     public void Waiting_for_you_counts_only_the_tasks_that_need_a_person()
     {
-        var steps = Eval($"m.stepper({Waiting})");
-        if (steps is null) return;
-        var node = steps.Value.EnumerateArray().Single(s => s.GetProperty("name").GetString() == "Waiting for you");
-        Assert.Equal(2, node.GetProperty("count").GetInt32());
-        Assert.Equal(2, Eval($"m.waitingCount({Waiting})")!.Value.GetInt32());
+        var count = Eval($"m.waitingCount({Waiting})");
+        if (count is null) return;
+        Assert.Equal(2, count.Value.GetInt32());
     }
 
     [Fact]

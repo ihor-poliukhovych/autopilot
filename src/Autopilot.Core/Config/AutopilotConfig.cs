@@ -170,6 +170,12 @@ public sealed record GateConfig
     /// <summary>Added plus removed lines in files that are not tests.</summary>
     public int MaxSourceLinesChanged { get; init; } = 150;
 
+    /// <summary>
+    /// The most a slice plan multiplies the two size limits by: a task with N slices may change N times the
+    /// files and lines of one task, but never more than this many times.
+    /// </summary>
+    public int MaxSliceMultiplier { get; init; } = 4;
+
     /// <summary>Glob patterns that mark a file as a test file.</summary>
     public IReadOnlyList<string> TestPaths { get; init; } = ["tests/**", "**/*Tests/**", "**/*Tests.cs", "**/*Test.cs"];
 
@@ -224,11 +230,15 @@ public sealed record RolesConfig
     public RoleConfig Implementer { get; init; } = RoleConfig.ImplementerDefault;
     public RoleConfig Reviewer { get; init; } = RoleConfig.ReviewerDefault;
 
+    /// <summary>The test-first step's agent: writes failing tests only, in the test paths.</summary>
+    public RoleConfig RedTest { get; init; } = RoleConfig.RedTestDefault;
+
     public RoleConfig For(AgentRole role) => role switch
     {
         AgentRole.Triage => Triage,
         AgentRole.Implementer => Implementer,
         AgentRole.Reviewer => Reviewer,
+        AgentRole.RedTest => RedTest,
         _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
     };
 }
@@ -263,6 +273,13 @@ public sealed record RoleConfig
         AllowedCommands = ["dotnet build", "dotnet test", "git diff", "git status"],
     };
 
+    public static RoleConfig RedTestDefault { get; } = new()
+    {
+        MaxToolCalls = 40,
+        AllowedTools = ["Read", "Grep", "Glob", "Edit", "Write", "Bash"],
+        AllowedCommands = ["dotnet build", "dotnet test", "git diff", "git status"],
+    };
+
     public static RoleConfig ReviewerDefault { get; } = new()
     {
         MaxToolCalls = 30,
@@ -276,6 +293,7 @@ public enum AgentRole
     Triage,
     Implementer,
     Reviewer,
+    RedTest,
 }
 
 public sealed record ModulesConfig

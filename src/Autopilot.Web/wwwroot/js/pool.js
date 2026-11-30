@@ -3,14 +3,15 @@ import { h, clear, put, toast, emptyState, ask, liveIndicator } from './dom.js';
 import { statusDot } from './ui.js';
 import { pipelineHref, pipelineTaskHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
+import { modelPanel } from './modelpanel.js';
 import { selfCheckLine, selfCheckBanner } from './poolselfcheck.js';
 import { runPoolButton } from './poolrun.js';
 import { signInButton } from './claudeaccount.js';
 import { poolBanner } from './settingsautopilot.js';
 import {
-  STEPS, stepper, statePill, subChips, progressSegments, rowPill, queueWindow, eventView, eventWindow,
+  statePill, subChips, progressSegments, rowPill, queueWindow, eventView, eventWindow,
   readinessCounts, waitingPlace, estimateAgentRuns, startedAt, EVENT_CAP, workingSlots, doneCounts,
-  interruptedText, putBack, summarySentence, waitChips, waitLine, waitOf, estimateLines, slotSteps, elapsedText,
+  interruptedText, agentFailureText, putBack, summarySentence, waitChips, waitLine, waitOf, estimateLines, slotSteps, elapsedText,
 } from './poolstatus.js';
 
 // The Pool page in the GoOps look (#574, D-054): the state bar with the live indicator and Pause pool, the Autopilot
@@ -20,7 +21,6 @@ import {
 const base = key => `/projects/${encodeURIComponent(key)}`;
 const EVERY_S = 10;
 
-export { STEPS };
 
 const SVG = 'http://www.w3.org/2000/svg';
 function svg(attrs, ...shapes) {
@@ -108,14 +108,6 @@ function withTaskLink(key, text, id) {
   return [text.slice(0, at), h('a', { href: pipelineTaskHref(key, id) }, mark), text.slice(at + mark.length)];
 }
 
-function stepperView(status) {
-  return h('ol', { class: 'pool-steps', 'aria-label': 'Pool status' }, stepper(status).map(step => h('li', {
-    class: 'pool-step ' + step.state, title: step.count ? `Waiting for you: ${waitingPlace(status)}` : null, 'aria-current': step.state === 'current' ? 'step' : null,
-  }, h('span', { class: 'pool-node', 'aria-hidden': 'true' }),
-  h('span', { class: 'pool-step-name' }, step.name, step.count ? h('i', {}, step.count) : null),
-  step.state === 'done' ? h('span', { class: 'sr-only' }, ' (done)') : null)));
-}
-
 /** The small stepper of one running task: Implement, Review, Gate, Merge, and the stage name. */
 function slotStepper(slot) {
   const s = slotSteps(slot.stage);
@@ -185,7 +177,12 @@ export async function render({ view, key }) {
 
     clear(notices);
     const problem = selfCheckBanner(status);
+    const failureText = status?.busy ? null : agentFailureText(status);
     put(notices,
+      failureText ? h('div', { class: 'pool-agent-failed', role: 'alert', 'data-part': 'pool-agent-failed' },
+        h('p', {}, failureText),
+        status.agentFailure.signIn ? h('a', { class: 'btn outline sm', href: `#/p/${encodeURIComponent(key)}/settings` }, 'Settings → Claude Code account') : null,
+        status.agentFailure.signIn ? signInButton('sm') : null) : null,
       status?.pause ? h('div', { class: 'pool-pause', role: 'status' },
         h('p', {}, h('b', {}, 'Paused. '), status.pause.reason, status.pause.retryAt ? ` It can start again after ${new Date(status.pause.retryAt).toLocaleString()}.` : ''),
         h('button', { type: 'button', class: 'sm', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now'),
@@ -219,7 +216,7 @@ export async function render({ view, key }) {
       tile('Agent runs today', String(status?.agentRunsToday ?? 0), s.maxAgentRuns ? `of ${s.maxAgentRuns} allowed` : 'no daily limit'));
   }
 
-  // ----- progress: the five steps, chips next to Running, one bar segment per group, the waiting line and the estimate -----
+  // ----- progress: percent and time left, chips next to Running, one bar segment per group, the waiting line and the estimate -----
   function progressView() {
     clear(progress);
     const seg = progressSegments(status);
@@ -230,9 +227,10 @@ export async function render({ view, key }) {
     const done = doneCounts(status);
     const line = waitLine(status);
     put(progress,
-      panelHead('Progress', null, est ? h('b', { class: 'pool-pct' }, est.percent) : null),
+      panelHead('Progress', null, null),
       h('div', { class: 'pool-progress-body' },
-        stepperView(status),
+        // Owner, 30 Nov: the five-step stepper is gone; the progress leads with the percent done and the time left.
+        est ? h('div', { class: 'pool-eta' }, h('b', { class: 'pool-eta-pct' }, est.percent), h('span', {}, ` done · ${est.main}`), est.range ? h('span', { class: 'muted' }, ` (${est.range})`) : null) : null,
         h('div', { class: 'pool-chips' }, h('span', { class: 'pool-lead' }, lead),
           // The waiting chips of #523 replace the run's own "waiting for a slot" count.
           chips.filter(c => !(status?.waitCounts && c.text.endsWith('waiting for a slot'))).map(c => h('span', { class: (CHIP_OF[c.tone] ?? 'chip') + ' sm', title: c.title ?? null }, c.tone === 'run' ? h('span', { class: 'dot', 'aria-hidden': 'true' }) : null, c.text)),
@@ -242,7 +240,7 @@ export async function render({ view, key }) {
             : [bar(seg.done, 'done'), bar(seg.running, 'running'), bar(seg.you, 'you'), bar(seg.other, 'other'), bar(seg.slot, 'slot'), bar(seg.pool, 'pool')]),
         h('div', { class: 'pool-stat' },
           h('span', {}, h('b', {}, `${done.total} done`), ` (${done.inRun} in this run)`, line ? ` · ${line}` : ''),
-          est ? h('span', { class: 'pool-estimate' }, h('b', {}, est.main), est.range ? ` · ${est.range}` : '', est.excluded ? ` · ${est.excluded}` : '') : null),
+          est?.excluded ? h('span', { class: 'pool-estimate' }, est.excluded) : null),
         est?.budget || est?.rate ? h('p', { class: 'pool-budget' }, [est.rate, est.budget].filter(Boolean).join(' · ')) : null));
   }
 
@@ -435,6 +433,7 @@ export async function render({ view, key }) {
     clear(holder);
     clear(editor);
     put(editor, extra.element);
+    put(editor, modelPanel({ url: `${base(key)}/pool/models`, level: 'pool' }));
     clear(extraRight);
     put(extraRight, extra.right);
     live.beat(true);

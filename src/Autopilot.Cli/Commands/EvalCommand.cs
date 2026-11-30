@@ -22,8 +22,10 @@ public static class EvalCommand
             runsOption,
             keepOption,
         };
+        var flags = new ModelFlags();
+        flags.AddTo(command);
         command.SetAction((parse, ct) => RunAsync(
-            projectOption.Resolve(parse), parse.GetValue(caseOption), parse.GetValue(runsOption), parse.GetValue(keepOption), context, ct));
+            projectOption.Resolve(parse), parse.GetValue(caseOption), parse.GetValue(runsOption), parse.GetValue(keepOption), flags.Apply(parse, context), ct));
         return command;
     }
 

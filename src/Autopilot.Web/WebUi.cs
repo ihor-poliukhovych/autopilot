@@ -62,6 +62,7 @@ public static class WebUi
         builder.Services.AddSingleton<SetupService>();
         builder.Services.AddSingleton<TaskOperations>();
         builder.Services.AddSingleton<PoolOperations>();
+        builder.Services.AddSingleton<ModelOperations>();
         builder.Services.AddSingleton<AutopilotModeOperations>();
         builder.Services.AddSingleton<RunOperations>();
         builder.Services.AddSingleton<KbOperations>();
@@ -70,6 +71,7 @@ public static class WebUi
         builder.Services.AddSingleton<OnboardingOperations>();
         // Error reports go nowhere until a host registers its own sink; the default makes no network call.
         builder.Services.TryAddSingleton<IErrorReportSink, NoOpErrorReportSink>();
+        builder.Services.AddSingleton<UpdateOperations>();
 
         var app = builder.Build();
         app.Use(Timing(options));
@@ -181,5 +183,5 @@ public static class WebUi
         }
     }
 
-    internal static string Version => typeof(WebUi).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.1.0";
+    internal static string Version => Autopilot.Core.Updates.AppVersion.Current().Display;
 }

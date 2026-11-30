@@ -171,6 +171,8 @@ public static class PipelineSteps
     public static IReadOnlyList<PipelineDot> Dots(PipelineInput i)
     {
         var labels = i.Labels ?? [];
+        // A run that ended as "not ready" or "not found" made no draft (the agent could not run, or the item has no triage).
+        var hasRun = i.HasRun && !string.Equals(i.RunOutcome, "notready", StringComparison.OrdinalIgnoreCase) && !string.Equals(i.RunOutcome, "notfound", StringComparison.OrdinalIgnoreCase);
         bool Has(string l) => labels.Any(x => string.Equals(x.Trim(), l, StringComparison.OrdinalIgnoreCase));
         var prod = Has(VerifiedProd);
         var dev = Has(VerifiedDev) || prod;
@@ -181,19 +183,19 @@ public static class PipelineSteps
         var rejectedByPerson = string.Equals(i.HumanDecision, "rejected", StringComparison.OrdinalIgnoreCase) && !merged;
         var gateRejected = string.Equals(i.GateVerdict, "rejected", StringComparison.OrdinalIgnoreCase);
         var failed = string.Equals(i.RunOutcome, "failed", StringComparison.OrdinalIgnoreCase);
-        var draft = i.HasRun && !gateRejected && !failed && !merged && !rejectedByPerson;
+        var draft = hasRun && !gateRejected && !failed && !merged && !rejectedByPerson;
 
-        var started = !string.IsNullOrEmpty(i.TriageLabel) || i.HasRun || i.InPool || i.JobActive || merged;
+        var started = !string.IsNullOrEmpty(i.TriageLabel) || hasRun || i.InPool || i.JobActive || merged;
         var start = started ? DotState.Done : DotState.Current;
-        var qualify = needsHuman && !i.HasRun && !merged ? DotState.Problem
-            : ready || i.HasRun || merged ? DotState.Done
+        var qualify = needsHuman && !hasRun && !merged ? DotState.Problem
+            : ready || hasRun || merged ? DotState.Done
             : started ? DotState.Current : DotState.Pending;
 
         string implement;
         if (merged) implement = DotState.Done;
         else if (i.JobActive) implement = DotState.Current;
         else if (gateRejected || failed || rejectedByPerson) implement = DotState.Problem;
-        else if (i.HasRun) implement = DotState.Done;
+        else if (hasRun) implement = DotState.Done;
         else if (ready) implement = DotState.Current;
         else implement = DotState.Pending;
 

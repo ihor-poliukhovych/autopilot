@@ -123,7 +123,8 @@ public sealed class NotFoundRouteTests
     public void Known_top_level_addresses_keep_working_and_unknown_ones_are_not_found()
     {
         if (RunNode() is not { } r) return;
-        foreach (var hash in new[] { "", "#", "#/", "#/projects" }) Assert.Equal("projects", Name(r, hash));
+        foreach (var hash in new[] { "", "#", "#/" }) Assert.Equal("home", Name(r, hash));
+        Assert.Equal("projects", Name(r, "#/projects"));
         Assert.Equal("new", Name(r, "#/new"));
         Assert.Equal("not-found", Name(r, "#/foo"));
         Assert.Equal("#/foo", r.GetProperty("routes").GetProperty("#/foo").GetProperty("path").GetString());

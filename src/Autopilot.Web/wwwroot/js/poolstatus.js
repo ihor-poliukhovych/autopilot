@@ -1,9 +1,6 @@
 // What the Pool page says about a pool run, worked out from the pool status the API sends.
 // Pure functions: no DOM, no network, no clock unless one is passed in. The page and the tests share them.
 
-/** The five steps of the stepper, in order. */
-export const STEPS = ['Planned', 'Running', 'Waiting for you', 'Final PR', 'Done'];
-
 /** Rows the queue shows before "Show N more". */
 export const QUEUE_CAP = 5;
 
@@ -13,7 +10,7 @@ export const EVENT_CAP = 6;
 /** A rough guess for the estimate: implement attempts plus a master call or a retry per task. */
 export const AGENT_RUNS_PER_TASK = 2;
 
-// Which step each backend run status sits on. Queued is still planning; the review of the whole run
+// The words for each backend run status (the lead of the chips line). Queued is still planning; the review of the whole run
 // (verify, attack, judge, fix) is the Final PR step; a run that needs a person waits for you.
 const STEP_OF = {
   Planned: 'Planned', Queued: 'Planned',
@@ -161,7 +158,8 @@ export function stageLine(slot, now = new Date()) {
 /**
  * The one sentence at the top of the Pool page, in plain words. Examples:
  * "Running: 2 tasks; 5 merged; nothing needs you right now", "Paused; 1 merged; 2 tasks need you",
- * "Idle: no task is running; none merged yet; nothing needs you right now", "Finished: 5 merged; nothing needs you right now".
+ * "Idle: no task is running; none merged yet; nothing needs you right now", "Finished: 5 merged; nothing needs you right now",
+ * "Pool stopped: 4 tasks left over; none merged yet; nothing needs you right now" (the pool died and left slots behind, #575).
  */
 export function summarySentence(status) {
   const name = effectiveStatus(status);
@@ -170,35 +168,15 @@ export function summarySentence(status) {
   const needs = waitingCount(status);
   const mergedText = merged ? `${merged} merged` : 'none merged yet';
   const needsText = needs ? (needs === 1 ? '1 task needs you' : `${needs} tasks need you`) : 'nothing needs you right now';
+  const leftOver = status?.poolAlive === false ? status?.leftOver ?? 0 : 0;
   let lead;
-  if (status?.pause || name === 'Paused') lead = 'Paused';
+  if (leftOver > 0 && working === 0) lead = `Pool stopped: ${plural(leftOver, 'task')} left over`;
+  else if (status?.pause || name === 'Paused') lead = 'Paused';
   else if (working > 0) lead = `Running: ${plural(working, 'task')}`;
   else if (name === 'Done' || name === 'ReadyForPerson') lead = 'Finished';
   else lead = 'Idle: no task is running';
   const middle = lead === 'Finished' && !merged ? [] : [mergedText];
   return [lead, ...middle, needsText].join('; ');
-}
-
-/**
- * The stepper: five steps, each done, current or to do. "Waiting for you" is amber and carries a count
- * only when something waits for the person. Failed and Cancelled mark no current step.
- */
-export function stepper(status) {
-  const name = effectiveStatus(status);
-  const current = STEP_OF[name] ?? null;
-  const at = current ? STEPS.indexOf(current) : -1;
-  const waiting = waitingCount(status);
-  // A failed or cancelled run did at least get planned.
-  const passed = current ? at : name === 'Failed' || name === 'Cancelled' ? 1 : 0;
-  return STEPS.map((step, index) => {
-    const isCurrent = step === current;
-    const needs = step === 'Waiting for you' && waiting > 0;
-    return {
-      name: step,
-      state: isCurrent ? (name === 'Done' ? 'done' : 'current') : needs ? 'need' : index < passed || name === 'Done' ? 'done' : 'todo',
-      count: needs ? waiting : null,
-    };
-  });
 }
 
 /** The state pill next to the title. `busy` is true while a run holds the project. */
@@ -464,6 +442,7 @@ const EVENT_TEXT = {
   PersonApproved: () => ['You approved the run', 'ok'],
   PersonRejected: () => ['You sent the run back', 'run'],
   Fail: () => ['The run failed', 'bad'],
+  AgentFailed: t => [`${t}: the agent failed`, 'bad'],
   Cancel: () => ['The run was cancelled', 'idle'],
   Retry: () => ['The run was retried', 'run'],
   TaskMerged: t => [`${t} merged into the integration branch`, 'ok'],
@@ -477,7 +456,7 @@ export function eventView(entry) {
   const task = entry?.taskId ? '#' + entry.taskId : 'A task';
   const [text, tone] = (EVENT_TEXT[entry?.event] ?? (() => [entry?.event ?? '', 'idle']))(task);
   const detail = entry?.detail && entry.detail !== 'merged' ? entry.detail : '';
-  return { text: detail && (entry.event === 'TaskParked' || entry.event === 'TaskMerged' || entry.event === 'SlotGranted') ? `${text}: ${detail}` : text, tone };
+  return { text: detail && (entry.event === 'TaskParked' || entry.event === 'TaskMerged' || entry.event === 'SlotGranted' || entry.event === 'AgentFailed' || entry.event === 'Fail') ? `${text}: ${detail}` : text, tone };
 }
 
 /** The event list: newest first, capped unless `all`. Returns the rows and how many are left out. */
@@ -498,4 +477,12 @@ export function overrides(settings) {
     if (settings[key] !== undefined && settings[key] !== value) changed[key] = value;
   }
   return changed;
+}
+
+/** The red banner text when the agent could not run: "The agent could not start: <reason>. Fix it and Run pool again". Null when it could. */
+export function agentFailureText(status) {
+  const f = status?.agentFailure;
+  if (!f) return null;
+  const reason = String(f.reason || 'the agent ended with an error').trim().replace(/[.\s]+$/, '');
+  return `The agent could not start: ${reason}. Fix it and Run pool again`;
 }

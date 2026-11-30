@@ -1,0 +1,195 @@
+using Autopilot.Core.Config;
+using Autopilot.Core.Git;
+using Autopilot.Core.Pool;
+using Autopilot.Core.Process;
+using Microsoft.Data.Sqlite;
+using Ws = Autopilot.Core.Workspace.Workspace;
+
+namespace Autopilot.Cli.Tests;
+
+/// <summary>The final merge is bound to the head commit the person reviewed; a commit after the review blocks it.</summary>
+public sealed class IntegrationMergeGuardTests : IDisposable
+{
+    private readonly TempFolder _temp = new();
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        _temp.Dispose();
+    }
+
+    private string WorkspacePath => _temp.Combine("ws");
+
+    private static AutopilotConfig Config() => new()
+    {
+        Commands = new CommandsConfig { Build = "echo build", Test = "echo test" },
+        Pool = new PoolConfig { Integration = new IntegrationConfig { Branch = "integration/night", Verify = IntegrationVerifyModes.Always } },
+    };
+
+    private IntegrationService Service(TestRepo repo) =>
+        new(new Ws(WorkspacePath), "demo", repo.Git, Config(), repo.WorktreeRoot, (_, _) => Task.FromResult((true, string.Empty)));
+
+    private static async Task TaskBranchAsync(TestRepo repo, string name, string file, string content)
+    {
+        await repo.GitAsync("checkout", "-q", "-b", name, "main");
+        repo.Write(file, content);
+        await repo.Git.CommitAllAsync(repo.Root, "task " + name);
+        await repo.GitAsync("checkout", "-q", "main");
+    }
+
+    /// <summary>A fake git/gh: the PR head is the integration branch tip (as if pushed), and every call is recorded.</summary>
+    private static Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessResult>> Fake(TestRepo repo, List<IReadOnlyList<string>> calls, int mergeExit = 0) =>
+        async (file, args, _) =>
+        {
+            calls.Add([file, .. args]);
+            if (file == "gh" && args[0] == "pr" && args[1] == "view")
+            {
+                var tip = (await repo.GitAsync("rev-parse", "refs/heads/integration/night")).Trim();
+                return new ProcessResult(0, tip + "\n", string.Empty, string.Empty, false, TimeSpan.Zero);
+            }
+
+            if (file == "gh" && args[0] == "pr" && args[1] == "merge")
+            {
+                return new ProcessResult(mergeExit, string.Empty, mergeExit == 0 ? string.Empty : "head moved", string.Empty, false, TimeSpan.Zero);
+            }
+
+            return new ProcessResult(0, "https://example.test/pr/9\n", string.Empty, string.Empty, false, TimeSpan.Zero);
+        };
+
+    private static bool IsGhMerge(IReadOnlyList<string> call) => call.Count > 2 && call[0] == "gh" && call[1] == "pr" && call[2] == "merge";
+
+    private async Task<(IntegrationService Service, List<IReadOnlyList<string>> Calls, Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessResult>> Run)> OpenedFinalPrAsync(TestRepo repo)
+    {
+        var service = Service(repo);
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default);
+        await TaskBranchAsync(repo, "autopilot/7", "src/seven.cs", "class Seven {}\n");
+        Assert.True((await service.MergeAsync("7", "autopilot/7", default)).Merged);
+        var calls = new List<IReadOnlyList<string>>();
+        var run = Fake(repo, calls);
+        await service.OpenFinalPrAsync(run, default);
+        return (service, calls, run);
+    }
+
+    [Fact]
+    public async Task Review_records_and_returns_the_current_head_of_the_integration_branch()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var (service, _, run) = await OpenedFinalPrAsync(repo);
+        Assert.Null(service.ReviewedHead());
+
+        var sha = await service.RecordReviewAsync(run, default);
+
+        Assert.Equal((await repo.GitAsync("rev-parse", "integration/night")).Trim(), sha);
+        Assert.Equal(sha, service.ReviewedHead());
+    }
+
+    [Fact]
+    public async Task Merge_without_a_recorded_review_is_refused_with_a_clear_message()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var (service, calls, run) = await OpenedFinalPrAsync(repo);
+
+        var result = await service.MergeFinalPrAsync(run, default);
+
+        Assert.False(result.Merged);
+        Assert.Contains("No reviewed commit is recorded", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(calls, IsGhMerge);
+    }
+
+    [Fact]
+    public async Task A_commit_pushed_after_approval_blocks_the_merge_and_gh_merge_is_never_called()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var (service, calls, run) = await OpenedFinalPrAsync(repo);
+        var reviewed = await service.RecordReviewAsync(run, default);
+
+        // The branch keeps growing after the person looked.
+        await TaskBranchAsync(repo, "autopilot/8", "src/eight.cs", "class Eight {}\n");
+        Assert.True((await service.MergeAsync("8", "autopilot/8", default)).Merged);
+        Assert.NotEqual(reviewed, (await repo.GitAsync("rev-parse", "integration/night")).Trim());
+
+        var result = await service.MergeFinalPrAsync(run, default);
+
+        Assert.False(result.Merged);
+        Assert.Contains("changed since you reviewed it", result.Message, StringComparison.Ordinal);
+        Assert.Contains("Review the new commits again", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(calls, IsGhMerge);
+    }
+
+    [Fact]
+    public async Task With_no_new_commit_gh_pr_merge_is_bound_to_the_recorded_sha()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var (service, calls, run) = await OpenedFinalPrAsync(repo);
+        var reviewed = await service.RecordReviewAsync(run, default);
+
+        var result = await service.MergeFinalPrAsync(run, default);
+
+        Assert.True(result.Merged, result.Message);
+        var merge = Assert.Single(calls, IsGhMerge);
+        Assert.Contains("https://example.test/pr/9", merge);
+        var at = merge.ToList().IndexOf("--match-head-commit");
+        Assert.True(at > 0, string.Join(' ', merge));
+        Assert.Equal(reviewed, merge[at + 1]);
+    }
+
+    [Fact]
+    public async Task When_gh_refuses_because_the_head_moved_the_merge_is_reported_as_refused()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var (service, _, run) = await OpenedFinalPrAsync(repo);
+        await service.RecordReviewAsync(run, default);
+
+        var result = await service.MergeFinalPrAsync(Fake(repo, [], mergeExit: 1), default);
+
+        Assert.False(result.Merged);
+        Assert.Contains("head moved", result.Message, StringComparison.Ordinal);
+    }
+
+    // ---------- command line ----------
+
+    private async Task<(int Exit, string Out, string Err)> CliAsync(Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessResult>> run, params string[] args)
+    {
+        var output = new StringWriter();
+        var error = new StringWriter();
+        var context = new CliContext(TextReader.Null, output, error) { DoctorChecksTools = false, IntegrationRun = run, IsProcessAlive = _ => true };
+        var exit = await CliApp.RunAsync([.. args, "--workspace", WorkspacePath], context);
+        return (exit, output.ToString(), error.ToString());
+    }
+
+    [Fact]
+    public async Task The_cli_review_prints_the_sha_and_merge_fails_after_a_new_commit()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { [".gitignore"] = ".autopilot/out/\n" });
+        Assert.Equal(0, (await CliAsync(Fake(repo, []), "project", "add", "demo", "--repo", repo.Root)).Exit);
+        var (service, calls, run) = await OpenedFinalPrAsync(repo);
+
+        var review = await CliAsync(run, "pool", "integration", "review", "--project", "demo");
+        Assert.True(review.Exit == 0, review.Err);
+        var reviewed = (await repo.GitAsync("rev-parse", "integration/night")).Trim();
+        Assert.Contains(reviewed, review.Out, StringComparison.Ordinal);
+        Assert.Equal(reviewed, service.ReviewedHead());
+
+        await TaskBranchAsync(repo, "autopilot/8", "src/eight.cs", "class Eight {}\n");
+        Assert.True((await service.MergeAsync("8", "autopilot/8", default)).Merged);
+
+        var merge = await CliAsync(run, "pool", "integration", "merge", "--project", "demo");
+        Assert.NotEqual(0, merge.Exit);
+        Assert.Contains("changed since you reviewed it", merge.Err, StringComparison.Ordinal);
+        Assert.DoesNotContain(calls, IsGhMerge);
+    }
+
+    [Fact]
+    public async Task The_cli_merge_succeeds_at_the_reviewed_commit()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { [".gitignore"] = ".autopilot/out/\n" });
+        Assert.Equal(0, (await CliAsync(Fake(repo, []), "project", "add", "demo", "--repo", repo.Root)).Exit);
+        var (_, calls, run) = await OpenedFinalPrAsync(repo);
+        Assert.Equal(0, (await CliAsync(run, "pool", "integration", "review", "--project", "demo")).Exit);
+
+        var merge = await CliAsync(run, "pool", "integration", "merge", "--project", "demo");
+
+        Assert.True(merge.Exit == 0, merge.Err);
+        Assert.Single(calls, IsGhMerge);
+    }
+}

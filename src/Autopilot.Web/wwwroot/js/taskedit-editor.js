@@ -1,4 +1,5 @@
 import { h } from './dom.js';
+import { HelperBar, ReadStrip } from './taskedit-lines.js';
 
 /** Escapes &, <, >, " and ' so the text can never become live HTML. */
 export function escapeHtml(text) {
@@ -66,9 +67,10 @@ export function renderMarkdown(source) {
 /**
  * Markdown text editor: a textarea that grows with its text and a Write / Preview switch.
  * Edits go to the change store entry 'text'. In read-only mode (tracker projects) the textarea cannot be edited,
- * the preview still works. No helper bar.
+ * the preview still works. No helper bar unless `helper` is given: { getPanel, onFocusPaths } adds the helper bar
+ * and the 'Read from the text' strip (taskedit-lines.js); `getPanel()` returns the side-panel chips to compare with.
  */
-export function TextEditor({ store, readOnly = false, value } = {}) {
+export function TextEditor({ store, readOnly = false, value, helper } = {}) {
   const initial = value ?? (store ? store.get('text') : '') ?? '';
   const area = h('textarea', { class: 'te-textarea mono', rows: 28, spellcheck: 'false', 'aria-label': 'Task text' });
   area.value = String(initial);
@@ -91,7 +93,25 @@ export function TextEditor({ store, readOnly = false, value } = {}) {
   const write = tab('Write', 'write');
   const view = tab('Preview', 'preview');
   const bar = h('div', { class: 'te-modes', role: 'tablist' }, write, view);
-  const el = h('div', { class: 'te-editor' }, bar, area, preview);
+  let helperBar = null;
+  let readStrip = null;
+  if (helper) {
+    helperBar = HelperBar({
+      readOnly,
+      onFocusPaths: helper.onFocusPaths,
+      getText: () => area.value,
+      getCursor: () => (Number.isInteger(area.selectionStart) ? area.selectionStart : area.value.length),
+      apply: (text, cursor, changed) => {
+        if (changed) { area.value = text; grow(); if (store) store.set('text', text); readStrip.update(text); }
+        if (typeof area.focus === 'function') area.focus();
+        if (typeof area.setSelectionRange === 'function') area.setSelectionRange(cursor, cursor);
+        else { area.selectionStart = cursor; area.selectionEnd = cursor; }
+      },
+    });
+    readStrip = ReadStrip({ getPanel: helper.getPanel });
+    readStrip.update(area.value);
+  }
+  const el = h('div', { class: 'te-editor' }, bar, helperBar, area, preview, readStrip);
 
   let mode = 'write';
   function show(next) {
@@ -109,6 +129,7 @@ export function TextEditor({ store, readOnly = false, value } = {}) {
     if (readOnly) { area.value = String((store ? store.get('text') : initial) ?? ''); return; }
     grow();
     if (store && !readOnly) store.set('text', area.value);
+    readStrip?.update(area.value);
   });
   if (store) {
     store.subscribe(() => {
@@ -118,15 +139,20 @@ export function TextEditor({ store, readOnly = false, value } = {}) {
         grow();
         if (mode === 'preview') preview.innerHTML = renderMarkdown(v);
       }
+      // Chips may have changed too, so the strip is redrawn on every store change.
+      readStrip?.update(area.value);
     });
   }
 
+  el.helperBar = helperBar;
+  el.readStrip = readStrip;
+  el.refreshRead = () => readStrip?.update(area.value);
   el.textarea = area;
   el.preview = preview;
   el.show = show;
   el.getMode = () => mode;
   el.getText = () => area.value;
-  el.setText = text => { area.value = String(text ?? ''); grow(); if (mode === 'preview') preview.innerHTML = renderMarkdown(area.value); };
+  el.setText = text => { area.value = String(text ?? ''); grow(); if (mode === 'preview') preview.innerHTML = renderMarkdown(area.value); readStrip?.update(area.value); };
   show('write');
   return el;
 }

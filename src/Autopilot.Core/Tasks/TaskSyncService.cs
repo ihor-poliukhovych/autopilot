@@ -21,6 +21,7 @@ public sealed class TaskSyncService(LocalTaskService tasks, IWorkItemTracker tra
             }
         }
 
+        tasks.MarkTrackerRead(DateTimeOffset.UtcNow);
         return new SyncImportReport(created, updated, unchanged);
     }
 
