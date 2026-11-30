@@ -88,16 +88,15 @@ public sealed class TaskTreeApiTests
         var dir = AppContext.BaseDirectory;
         var root = dir[..dir.IndexOf("tests", StringComparison.Ordinal)];
         var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"))
-            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tree.js"));
+            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks-table.js"));
         var css = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "app.css"));
         Assert.Contains("/tasks/tree", js);
-        Assert.Contains("'TREE'", js);
-        Assert.Contains("tree-chevron", js);
+        Assert.Contains("class: 'tt-twist', 'aria-expanded': String(open)", js); // the table's group chevron (task 436)
         Assert.Contains("`${c.done} of ${total} done`", js);
         Assert.Contains("expanded.set(node.id", js);
-        Assert.Contains("node.status", js);
+        Assert.Contains("n.status === 'needs you'", js); // a group row shows its tree status
         Assert.Matches(@"\.tasks-layout\s*\{\s*--left-col:\s*420px", css);
-        Assert.Matches(@"\.tree-progress-fill\s*\{[^}]*var\(--ok\)", css);
+        Assert.Matches(@"\.tree-progress-fill\s*\{[^}]*var\(--green\)", css);
         var treeCss = string.Join("\n", css.Split('\n').Where(l => l.Contains(".tree-") || l.Contains(".task-tree")));
         Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,6}\b", treeCss);
     }
@@ -108,10 +107,10 @@ public sealed class TaskTreeApiTests
         var dir = AppContext.BaseDirectory;
         var root = dir[..dir.IndexOf("tests", StringComparison.Ordinal)];
         var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"))
-            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tree.js"));
+            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks-table.js"));
         var css = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "app.css"));
         Assert.Contains("type: 'checkbox', class: 'tree-check'", js);
-        Assert.Contains("ev.stopPropagation(); bulk.toggle", js);
+        Assert.Contains("ev.stopPropagation(); if (ev.currentTarget.checked) selected.add(String(node.id))", js);
         Assert.Contains("`${selected.size} selected`", js);
         Assert.Contains("'Move to group...'", js);
         Assert.Contains("'Add to the pool'", js);
@@ -121,9 +120,9 @@ public sealed class TaskTreeApiTests
         Assert.Contains("/pool`, { id: String(id) }", js);
         Assert.DoesNotContain("{ id: Number(id) }", js);
         Assert.Contains("groups.map(g => h('option'", js);
-        Assert.Contains("draggable: 'true'", js);
-        Assert.Contains("ondrop:", js);
-        Assert.Contains("onMove(id, node.id)", js);
+        Assert.Contains("draggable: onMove ? 'true' : null", js);
+        Assert.Contains("row.addEventListener('drop'", js);
+        Assert.Contains("onMove(moved, node.id)", js);
         Assert.Contains("[hidden]", css);
     }
 

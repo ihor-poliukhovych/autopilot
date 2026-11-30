@@ -1,0 +1,78 @@
+---
+title: The new look, shared base (tokens, fonts, buttons, chips, header)
+kind: feature
+tags: [ui, design, tokens, css, components, header]
+status: current
+updated: 2026-11-29
+sources: [570, 344]
+roles: [implementer, reviewer]
+---
+# The new look: the shared base
+
+Part 1 of the UI redesign (#570, D-050). Every page builds on this base; the page layouts are parts 2-5
+(#571 Pipeline and its detail panel, #572 Tasks, #573 Inbox, #574 Pool). The design is the Claude Design canvas
+"Autopilot UI" (boards Pipeline, Detail, Tasks, Inbox, Pool and Components, each dark and light); the look copies
+the reference dashboard the owner likes. Use these classes and helpers; do not add a second copy on a page.
+
+## Tokens and fonts (`app.css`, top)
+
+- Colours: the design's tokens, `--page --surface --raised --log --line --line-soft --text --muted --faint
+  --blue --blue-hover --link --green --amber --amber-text --red --violet --unlit --track --q-bg --sel`, light first,
+  dark in the `prefers-color-scheme` block and `:root[data-theme="dark"]` (keep the two dark blocks equal). Values
+  and contrast: `docs/ui-tokens.md`. Light `--faint` is `#6f6d6b` (the reference `#8a8886` fails AA).
+- Tints: `--blue-soft --green-soft --amber-soft --red-soft` are `color-mix` of the colour, so they follow the theme.
+- Blue text uses `--link`, a blue fill or border `--blue`. Text on a blue or violet fill is `var(--surface)`.
+- Fonts: `var(--sans)` = `Sep, Overpass, "Segoe UI", system-ui, sans-serif`, `var(--mono)` = `"Overpass Mono", ...`.
+  `Sep` is a one-character face for U+00B7: Overpass draws the middle dot with zero width ("Implement ·Gate").
+  Never write a proportional stack by hand; use `var(--sans)`. Body is 14px/1.5 with tabular numbers.
+- Overpass and Overpass Mono are served by the app from `wwwroot/fonts` (latin subset, one variable-weight woff2
+  per family, licence `fonts/OFL.txt`); an installed copy is used first. The content policy (`default-src 'self'`)
+  and `SecurityTests` forbid linking Google Fonts, so keep them local.
+- Old names are gone (`--bg --surface-2 --border --accent --ok --warn --bad --run --code-bg` and their `-soft`);
+  a test fails if one comes back.
+
+## Layout
+
+- One centred column: `--page-max` 1440px and `--page-pad` 24px (16px at 640px and below). `.topbar`, `.tabs`,
+  `main` and the footer use both; no page widens `main` (the Tasks page included).
+- Header (`index.html`): ring brand, then on the right Project select, the run chip (`#status-chip`), the Autopilot
+  mode switch (`.apm`, role=switch), the theme icons (`.theme-icons`, auto / light / dark with `aria-pressed`,
+  stored in `localStorage` `autopilot-theme`) and Feedback (`feedback.js` replaces `#feedback-slot`). At phone width
+  the controls take their own full-width row. There is no user name yet (the state API has none).
+- Tabs: 600 weight, `8px 14px 10px`, 3px blue underline on the current one, 2px line under the row, red count badge.
+
+## Buttons
+
+`button` (and `.btn`) is the secondary button: 32px, radius 6, 600 13px, `--raised` with a `--line` border, blue
+border on hover. Add `primary` (blue fill, `--blue-hover`), `outline` (pill for a row's next action, usually with
+`sm`), `link` / `.lnk` (12.5px 600 link-like action) or `danger` (red text). `sm` is 26px (44px on touch) with a
+32px hit area. Focus: 2px blue outline, offset 2. Disabled: `--raised`, `--faint` text, no opacity. `ghost` is gone.
+
+## Shared components (`js/ui.js`, `js/dom.js`)
+
+- `filterChip({ key, label, options: [{ value, text, count }], selected, allText, onChange })`: a 28px `.dd-btn`
+  (uppercase `.dd-label` + value: All, one value, or "2 of 5"), `.set` when it narrows the list, and a 230px
+  `.dd-menu` of checkboxes with mono counts; the first box is "all". Returns the element with `value()`,
+  `choose(values)` and `update(options)`. One menu is open at a time; Escape or a click outside closes it.
+  Put chips in a `.filters` row; "Running only" is `button.toggle-pill` with `aria-pressed`.
+- `sortHeader({ columns: [{ key, text, align: 'end', sortable }], sort: { key, dir }, onSort })`: the `.sort-head`
+  row (raised, 11.5px 800 uppercase), `aria-sort` on each cell, ▲/▼ on the sorted one; a second click flips.
+  The page sets `grid-template-columns` to match its rows. `setSort(sort)` redraws.
+- `statusDot(state, label)` and `setDot(el, state)`: `.dot` 12px with `ok` (done), `now` (agent works, pulses
+  1.6 s), `wait` (waits for you or failed, soft red ring), `human` (asks a person), `skip` (dashed), none (not
+  reached). `setDot` flashes the dot once (`.flash`) only when the state really changes.
+- `liveIndicator({ every, onRefresh })` (D-047): the 30px `.live` pill, beating dot, tick bar, 24px round refresh
+  icon that spins while loading; a failed read shows a red dot and "Not updated since hh:mm:ss". It skips reads
+  while the tab is hidden. `svgIcon(d, size)` makes the small stroke icons.
+- Autopilot mode: `.apm` switch, `.apm-badge`, `.apm-banner` (the Pool page, wraps in a narrow column).
+- Added with the Pipeline page (#571, D-055): `.bar` (a row above a list: `.stats` counts on the left, `b` for the
+  number, `.hot` makes it red; the live indicator on the right), `.filters .search` (a label with an `svgIcon` and
+  an input, pushed to the end of the filter row), `.shown` ("14 of 268", mono), `.panel` (the surface of a table,
+  a list or a detail panel) and the `i` dot inside `.toggle-pill` (grey, green when pressed). The detail panel
+  (`detailPanel` in `pipeline.js`, see `pipeline-page.md`) brings `.rp`, `.ptabs`, `.xbtn`, `.rp-head`, `h4.sec`,
+  `.qa`/`.qopen`, `.facts`, `.costs` and `.slog`.
+
+## Tests
+
+`LookBaseTests` (components, header, fonts, buttons, column), `PaletteTests` (token values and contrast),
+`LiveIndicatorTests`, `NavigationLayoutTests` (column, phone header).

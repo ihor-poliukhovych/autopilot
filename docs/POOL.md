@@ -45,6 +45,25 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | `serialPaths` | The hot files of `serial-list` mode, empty by default. Use it for files that clash without a text conflict, such as numbered migrations. |
 | `integration` | See below. |
 
+## Models per agent role
+
+Each agent role can use its own model. The keys are in `autopilot.json`. You can also set them in the
+Models section of the project Settings page.
+
+| Key | Role |
+| --- | --- |
+| `roles.triage.model` | Triage, which qualifies a task. |
+| `roles.implementer.model` | The implementer, which writes the change. |
+| `roles.reviewer.model` | The reviewer, which checks the change. |
+| `pool.master.model` | The pool master. |
+
+`null` (the default, "Default" in the Settings page) means the default model of the `claude` CLI.
+Another value is either an id from the known model list or another id: at most 100 characters of
+letters, digits, `.`, `-` and `_`, with no spaces. The Settings page rejects any other value and
+names the key in the message. A change applies after pool restart. The task page shows, next to
+each stage, the model the run used (the `model` field of the run's `runs.jsonl`, or "default"
+when that field is missing).
+
 ## Pool-level override of the project defaults
 
 Five settings can also be stored per project in the workspace database (table `pool_overrides`,
@@ -104,6 +123,48 @@ the task that was about to run stays queued (no failure decision, no retry used,
 the Pool page shows "Budget used up, resets at ..." (the time the oldest counted run leaves the 24-hour
 window). That message is only informational: the next run checks the budget again, so a raised limit
 applies at once.
+
+## A big task runs as vertical slices (slice plans)
+
+A task that is too big for one implementer round is not split into new items, and size alone is never
+a reason for needs-human. Triage answers `agent-ready` with a slice plan instead: the `slices` field of
+its verdict, an ordered list of 2 to 6 slices, each with a `title` and a `description`, and
+`reviewEachSlice` (default `false`). The plan is stored with the task's triage.
+
+- **A slice is vertical.** It is a thin end-to-end change that builds, passes its tests and adds
+  behaviour a test proves, for example "one endpoint with its UI and test". The first slice is the
+  tracer bullet through every layer the task touches. A plan whose slice only names a layer ("Models",
+  "Add the API layer", "UI", "All tests", "Database migrations") is refused as not vertical, and so is a
+  plan of more than 6 slices. Triage then runs once more with the reason; a second refused plan fails
+  the triage. An empty plan or a single slice means no plan.
+- **One branch, one commit per slice.** The implement stage runs one implementer round per slice, in
+  order, on the task's one branch. After each round it commits the slice and runs the project's build
+  and test commands; the next slice starts only when both pass.
+- **One review, one gate, one merge.** The reviewer reads the whole change after the last slice, or
+  after each slice when `reviewEachSlice` is `true`. Then the task gets exactly one gate and one merge.
+- **A failed slice keeps the earlier ones.** When slice 3 fails (the run, its build or its tests), slices
+  1 and 2 stay committed on the kept branch, and the retry (with `retry.continue`) starts at slice 3.
+- **Shown while it runs.** The run log writes `implementer, slice 2 of 4: <title>` and the Pool page
+  shows the same on the implementer chip of the task ("Implementer 2 (slice 2 of 4: <title>)").
+- **Nothing in the tracker.** No item is created or closed in GitHub, Azure DevOps or any other tracker.
+
+### The size limit with slices
+
+The gate's size limits (`gate.maxFilesChanged`, default 6, and `gate.maxSourceLinesChanged`, default
+150; test files do not count) are for one task without a plan. A task with a plan of N slices may change
+N times as much, so a planned task is not rejected for its size. The multiplier is capped by
+`gate.maxSliceMultiplier`:
+
+```json
+"gate": { "maxFilesChanged": 6, "maxSourceLinesChanged": 150, "maxSliceMultiplier": 4 }
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `gate.maxSliceMultiplier` | The most a slice plan multiplies the two size limits by. Default 4. A task with N slices gets min(N, this) times the limits: with the defaults a 3-slice plan allows 18 files and 450 lines, and a 6-slice plan allows 24 files and 600 lines. A task without a plan keeps the plain limits. `ConfigLoader` refuses a value below 1. Set it to 1 to keep the plain limits for planned tasks too. |
+
+When the gate refuses a planned task for its size, its finding names the slice count, for example
+"(3 slices)".
 
 ## A run that died
 

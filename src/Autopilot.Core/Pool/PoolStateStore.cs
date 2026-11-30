@@ -35,12 +35,19 @@ public static class PoolStages
     public const string Merging = "merging";
 
     public static string Reviewer(int round) => $"reviewer round {round}";
+
+    /// <summary>The implementer working on one slice of a slice plan: "implementer, slice 2 of 4: title".</summary>
+    public static string Slice(string label) => $"{Implementer}, {label}";
 }
 
 /// <summary>A task the running pool works on ("running") or holds back ("waiting", with the reason).</summary>
 public sealed record PoolSlot(string WorkItemId, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null);
 
-public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeOffset CreatedAt);
+public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeOffset CreatedAt)
+{
+    /// <summary>The pause is about the Claude Code account (usage limit, sign-in): the UI offers to sign in with another account.</summary>
+    public bool AccountProblem => Evals.InfrastructureErrors.IsAccountProblem(Reason);
+}
 
 /// <summary>
 /// What the unattended pool remembers in the workspace database: the master's decisions, parked tasks,
@@ -337,16 +344,10 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         using var connection = workspace.Open();
         var beats = Db.Query(connection, r => (Pid: r.GetInt32(0), At: Db.ParseStamp(r.GetString(1))),
             "SELECT pid, beat_at FROM pool_heartbeats WHERE project_key = $k", ("$k", projectKey));
-        bool Dead((int Pid, DateTimeOffset At) b) => b.Pid != ownPid && (now - b.At > staleAfter || !isAlive(b.Pid));
-        if (beats.Any(b => b.Pid == ownPid || !Dead(b)))
-        {
-            return [];
-        }
-
         var holder = Db.Query(connection, r => r.GetInt32(0), "SELECT pid FROM project_locks WHERE project_key = $k", ("$k", projectKey));
-        if (beats.Count == 0 && holder.Count > 0 && holder[0] != ownPid && isAlive(holder[0]))
+        if (Alive(beats, holder, now, staleAfter, isAlive, ownPid))
         {
-            return []; // someone holds the project without beating (an older build, a job): leave it alone
+            return []; // a live run beats, or someone holds the project without beating (an older build, a job): leave it alone
         }
 
         var deadPids = beats.Select(b => b.Pid).ToHashSet();
@@ -378,6 +379,31 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         }
 
         return interrupted;
+    }
+
+    /// <summary>
+    /// True while the pool run that owns this project's slots is alive, by the same rule as <see cref="ReleaseDead"/>:
+    /// a run beat within <paramref name="staleAfter"/> from a live process (or the caller is that run), or no run beats
+    /// and a live process other than the caller holds the project lock. Reads only; changes nothing.
+    /// </summary>
+    public bool IsRunAlive(DateTimeOffset now, TimeSpan staleAfter, Func<int, bool> isAlive, int ownPid)
+    {
+        using var connection = workspace.Open();
+        var beats = Db.Query(connection, r => (Pid: r.GetInt32(0), At: Db.ParseStamp(r.GetString(1))),
+            "SELECT pid, beat_at FROM pool_heartbeats WHERE project_key = $k", ("$k", projectKey));
+        var holder = Db.Query(connection, r => r.GetInt32(0), "SELECT pid FROM project_locks WHERE project_key = $k", ("$k", projectKey));
+        return Alive(beats, holder, now, staleAfter, isAlive, ownPid);
+    }
+
+    private static bool Alive(IReadOnlyList<(int Pid, DateTimeOffset At)> beats, IReadOnlyList<int> holder, DateTimeOffset now, TimeSpan staleAfter, Func<int, bool> isAlive, int ownPid)
+    {
+        bool Dead((int Pid, DateTimeOffset At) b) => b.Pid != ownPid && (now - b.At > staleAfter || !isAlive(b.Pid));
+        if (beats.Any(b => b.Pid == ownPid || !Dead(b)))
+        {
+            return true;
+        }
+
+        return beats.Count == 0 && holder.Count > 0 && holder[0] != ownPid && isAlive(holder[0]);
     }
 
     // ---------- pause ----------
@@ -450,6 +476,14 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     }
 
     /// <summary>Agent runs started in the 24 hours before <paramref name="now"/>.</summary>
+    /// <summary>When the agent runs since <paramref name="since"/> started, oldest first (the budget estimate reads the rate).</summary>
+    public IReadOnlyList<DateTimeOffset> AgentRunTimes(DateTimeOffset since)
+    {
+        using var connection = workspace.Open();
+        var rows = Db.Query(connection, r => r.GetString(0), "SELECT started_at FROM pool_agent_runs WHERE project_key = $k", ("$k", projectKey));
+        return [.. rows.Select(Db.ParseStamp).Where(t => t > since).Order()];
+    }
+
     public int AgentRunsInLastDay(DateTimeOffset now)
     {
         using var connection = workspace.Open();
