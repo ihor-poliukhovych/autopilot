@@ -167,6 +167,34 @@ public sealed class UpdateApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Update_starts_while_the_pool_runs_when_the_person_chose_to_continue()
+    {
+        var runner = new Runner();
+        var alive = new HashSet<int> { 4321 };
+        await using var ui = new UiFixture(updates: Options(new Feed(), runner, alive));
+        await ui.CreateProjectAsync("shop");
+        await ui.GetAsync("/api/update");
+        new PoolStateStore(ui.Workspace, "shop").Beat(4321, DateTimeOffset.UtcNow);
+
+        var (status, _) = await ui.PostAsync("/api/update/start", new { force = true });
+
+        Assert.Equal(HttpStatusCode.Accepted, status);
+        JsonElement progress = default;
+        for (var i = 0; i < 100; i++)
+        {
+            await Task.Delay(50);
+            (_, progress) = await ui.GetAsync("/api/update/progress");
+            if (!progress.GetProperty("running").GetBoolean() && progress.GetProperty("result").ValueKind == JsonValueKind.String)
+            {
+                break;
+            }
+        }
+
+        Assert.Equal("updated", progress.GetProperty("result").GetString());
+        Assert.Contains(progress.GetProperty("lines").EnumerateArray(), l => l.GetString()!.StartsWith("Continuing although work runs", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Update_pulls_packs_installs_and_restarts_the_ui()
     {
         var runner = new Runner();
@@ -207,6 +235,7 @@ public sealed class UpdateApiTests : IDisposable
         Assert.Contains("id=\"app-version\"", html, StringComparison.Ordinal);
         Assert.Contains("id=\"update-host\"", html, StringComparison.Ordinal);
         Assert.Contains("'/update/start'", js, StringComparison.Ordinal);
+        Assert.Contains("Continue anyway", js, StringComparison.Ordinal);
         Assert.Contains("Check for updates", js, StringComparison.Ordinal);
         Assert.Contains("behind main", js, StringComparison.Ordinal);
     }

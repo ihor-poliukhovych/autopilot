@@ -2,7 +2,7 @@ import { get, post } from './api.js';
 import { h, clear, toast, emptyState } from './dom.js';
 import { waited } from './inbox.js';
 
-// The workspace home (#/): what waits for a person in every project, one action per item. It reads each project's
+// The Needs-you list of the workspace (#/needs): what waits for a person in every project, one action per item. It reads each project's
 // own inbox (GET /projects/{key}/inbox), so it shows exactly what the Inbox tab shows. Master decisions answered
 // today (inbox/answered) are a count with a link to that project's Inbox, so they can be reviewed.
 
