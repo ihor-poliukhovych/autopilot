@@ -673,7 +673,9 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .stepper .stage-model { margin-top: 4px; max-width: 100%; font-size: 11px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Sub-steps sit left-aligned under their stage, one chip per line at the width of the column (owner, 30 Nov). */
 .substeps { display: flex; flex-direction: column; align-items: stretch; align-self: stretch; gap: 4px; list-style: none; margin: 0; padding: 10px 6px 0; }
-.substeps .sub { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 8px 2px 5px; border-radius: 999px; background: var(--raised); font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A narrow column wraps the chip text instead of cutting the name; the dot stays on the first line. */
+.substeps .sub { position: relative; display: block; max-width: 100%; padding: 2px 8px 2px 19px; border-radius: 10px; background: var(--raised); font-size: 11.5px; line-height: 1.4; color: var(--muted); overflow-wrap: break-word; }
+.substeps .sdot { position: absolute; left: 5px; top: 6px; }
 .substeps .sdot { flex: none; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--unlit); background: var(--surface); box-sizing: border-box; }
 .substeps .sub.done { color: var(--text); }
 .substeps .sub.done .sdot { background: var(--green); border-color: var(--green); }
@@ -683,9 +685,8 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .substeps .sub.problem .sdot { background: var(--red); border-color: var(--red); }
 .substeps .sub.off { background: none; border: 1px dashed var(--track); font-style: italic; }
 .substeps .sub.pulse .sdot { animation: dot-pulse 1.6s ease-out infinite; }
-.substeps .sname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .substeps .sretry { font-style: normal; opacity: .75; }
-.substeps .stime { flex: none; margin-left: auto; font-size: 10.5px; }
+.substeps .stime { font-size: 10.5px; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .substeps .sub.pulse .sdot, .stepper .stage.current .node { animation: none; } }
 /* questions: one line per answered question, the open one expanded in amber */
 .qa { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
@@ -747,7 +748,6 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
   .rp-head { flex-direction: column; }
   .rp-head .acts { margin-left: 0; }
   .stepper { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 14px; }
-  .substeps .sub { white-space: normal; }
   .qa li { grid-template-columns: 16px minmax(0, 1fr); }
   .qa li .pq-a { grid-column: 2; }
   .qa li .w { display: none; }
