@@ -1,5 +1,5 @@
 import { get, post } from './api.js';
-import { h, clear, toast, busy } from './dom.js';
+import { h, put, clear, toast, busy } from './dom.js';
 import { signInButton, signInGuide } from './claudeaccount.js';
 
 // The banner under the site header while a pool is paused because of the Claude Code account (D-063): the account,
@@ -48,9 +48,9 @@ export function pauseBannerView({ entry, onPage = true, now = () => new Date(), 
     over = isOver;
     clear(when);
     const time = h('b', { 'data-part': 'pause-reset' }, resetTime(pause.retryAt));
-    if (isOver) when.append('The limit reset at ', time, '.');
-    else when.append('Resets at ', time, ', in ', countdown, '.');
-    when.append(' ', pause.restartScheduled
+    if (isOver) put(when, 'The limit reset at ', time, '.');
+    else put(when, 'Resets at ', time, ', in ', countdown, '.');
+    put(when, ' ', pause.restartScheduled
       ? 'A pool start is scheduled for then.'
       : 'No pool start is scheduled: start it with Run pool.');
   };
@@ -58,10 +58,12 @@ export function pauseBannerView({ entry, onPage = true, now = () => new Date(), 
   update(now());
 
   const guide = h('div', { class: 'pause-guide' });
+  guide.hidden = true;
   const resume = h('button', { type: 'button', class: 'sm', 'data-action': 'resume-now' }, 'Resume now');
   resume.addEventListener('click', () => busy(resume, async () => { if (onResume) await onResume(); }));
   const signIn = signInButton('sm primary', 'Sign in with another account', start => {
     clear(guide);
+    guide.hidden = false;
     const check = h('button', { type: 'button', class: 'sm', 'data-action': 'check-account' }, 'Check again');
     check.addEventListener('click', () => busy(check, async () => { if (onCheck) await onCheck(); }));
     guide.append(signInGuide(start), check);

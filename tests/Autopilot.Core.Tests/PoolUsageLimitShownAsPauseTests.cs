@@ -51,7 +51,7 @@ public sealed class PoolUsageLimitShownAsPauseTests : IDisposable
         new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, _ => false, () => 1, _clock), "demo", (id, _) => implement(id),
             new PoolRunOptions
             {
-                Config = () => new PoolConfig(),
+                Config = () => new PoolConfig { Unattended = true },
                 State = _state,
                 Events = _events,
                 History = _history,
@@ -118,7 +118,7 @@ public sealed class PoolUsageLimitShownAsPauseTests : IDisposable
         var events = Events();
         Assert.DoesNotContain(events, e => e.Event is PoolRunEvent.AgentFailed or PoolRunEvent.Fail or PoolRunEvent.WorkFinished);
         Assert.Equal(PoolRunState.Running(PoolRunSubStatus.PausedInfrastructure), PoolRunStatusFolder.Fold(events).State);
-        Assert.Equal(PoolRunEnd.Paused, Assert.Single(_history.List("demo")).End);
+        Assert.Equal(PoolRunEnd.Paused, Assert.Single(_history.List("demo")).EndState);
     }
 
     [Fact]

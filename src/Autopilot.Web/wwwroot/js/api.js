@@ -32,7 +32,8 @@ async function request(method, path, options) {
 // The footer shows how long the last call took in the browser and on the server, so a slow page can be seen.
 function showTiming(method, path, response, total) {
   const line = document.getElementById('timing');
-  if (!line) return;
+  // The header banner asks for the pauses in the background; the footer keeps the timing of the page's own calls.
+  if (!line || path === '/pauses') return;
   const server = /dur=([\d.]+)/.exec(response.headers.get('Server-Timing') || '');
   line.textContent = `${method} ${path.split('?')[0]}: ${Math.round(total)} ms` + (server ? ` (server ${Math.round(Number(server[1]))} ms)` : '');
   if (total > 1000) line.dataset.slow = 'true'; else delete line.dataset.slow;

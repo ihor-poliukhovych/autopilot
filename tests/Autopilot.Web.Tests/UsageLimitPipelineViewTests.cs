@@ -64,7 +64,7 @@ public sealed class UsageLimitPipelineViewTests
     public void The_card_of_a_stopped_run_has_a_paused_implement_dot_and_asks_nobody()
     {
         var run = new RunRecord(1, "demo", "1", null, At, At.AddMinutes(1), "failed", null, false, false, null, null, null, Limit);
-        var item = new WorkItemListEntry("1", "T", "open", null, null, [], null, run, InPool: false);
+        var item = new WorkItemListEntry("1", "T", null, "open", null, null, run, false, null, []);
 
         var card = PipelineSteps.CardOf(item, false);
 

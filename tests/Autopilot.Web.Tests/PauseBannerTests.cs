@@ -124,8 +124,8 @@ public sealed class PauseBannerTests
             await banner.refresh(); await flush();
             clock = new Date(2026, 10, 29, 19, 0, 1); banner.tick();
             const over = part('pause-when');
-            api.state.pauses = [limit({ restartScheduled: true })];
             clock = new Date(2026, 10, 29, 16, 22, 0);
+            api.state.pauses = [limit({ restartScheduled: true })];
             await banner.refresh(); await flush();
             const scheduled = part('pause-when');
             await banner.setPage(null);
