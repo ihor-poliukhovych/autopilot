@@ -173,6 +173,33 @@ export const TRUST_LEVELS = [
   ['high', 'High', 'Later: only high-risk results need close review. Not active yet; the setting is stored.'],
 ];
 
+/** Example build and test commands per detected stack kind (the `kind` of an analysis stack). */
+const COMMAND_EXAMPLES = {
+  dotnet: ['dotnet build', 'dotnet test'],
+  node: ['npm run build', 'npm test'],
+  python: ['python -m compileall -q src', 'python -m pytest'],
+  go: ['go build ./...', 'go test ./...'],
+  rust: ['cargo build', 'cargo test'],
+  maven: ['mvn -B compile', 'mvn -B test'],
+  gradle: ['./gradlew build -x test', './gradlew test'],
+};
+
+/**
+ * The hints under the Build and Test command fields. With an analysis they give examples for the first detected
+ * stack that has some; without one (the settings page) they are stack-agnostic.
+ */
+export function commandHints(analysis) {
+  const kind = ((analysis && analysis.stacks) || []).map(s => String(s.kind).toLowerCase()).find(k => COMMAND_EXAMPLES[k]);
+  if (kind) {
+    const [build, test] = COMMAND_EXAMPLES[kind];
+    return { build: `For example: ${build}`, test: `For example: ${test}` };
+  }
+  return {
+    build: 'The command that builds the project, as you would type it in the repository folder (often the one your CI runs).',
+    test: 'The command that runs the tests, as you would type it in the repository folder (often the one your CI runs).',
+  };
+}
+
 export const STEPS = [
   {
     id: 1, title: 'Folder', purpose: 'Where the repository is, and the branch the agent starts from. Nothing is written to the repository.',
@@ -190,10 +217,11 @@ export const STEPS = [
   },
   {
     id: 2, title: 'Build and test', purpose: 'The commands that must pass on the base branch. The check runs them on a clean copy of that branch, exactly like the merge gate, so it can take a while.',
-    build(draft) {
+    build(draft, ctx = {}) {
+      const hints = commandHints(ctx.analysis);
       return h('div', { class: 'form-grid' },
-        field('Build command', text(draft, 'buildCommand', { mono: true }), 'For example: dotnet build'),
-        field('Test command', text(draft, 'testCommand', { mono: true }), 'For example: dotnet test'));
+        field('Build command', text(draft, 'buildCommand', { mono: true }), hints.build),
+        field('Test command', text(draft, 'testCommand', { mono: true }), hints.test));
     },
   },
   {

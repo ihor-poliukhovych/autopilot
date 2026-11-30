@@ -87,7 +87,11 @@ public sealed record AgentRunRequest(
     /// The configured build and test command lines the hook allows exactly as written (see
     /// <see cref="Policy.ToolPolicy.ConfiguredCommands"/>). The pipeline sets them for the implementer only.
     /// </summary>
-    IReadOnlyList<string>? ConfiguredCommands = null);
+    IReadOnlyList<string>? ConfiguredCommands = null,
+    /// <summary>The resolved model for this run (flag, task label, pool, project or default). Null: the runner's own choice.</summary>
+    string? Model = null,
+    /// <summary>The resolved effort for this run. Null: the runner's own choice.</summary>
+    string? Effort = null);
 
 /// <summary>A stdio MCP server: the program and its arguments, one argv entry each.</summary>
 public sealed record McpServerSpec(string Command, IReadOnlyList<string> Args);

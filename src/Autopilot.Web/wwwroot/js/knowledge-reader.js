@@ -74,7 +74,7 @@ export function renderEntry({ entry, key, known, onOpen, actions = [] }) {
     if (path) { ev.preventDefault(); onOpen(path); }
   });
 
-  return h('article', { class: 'card kb-entry', 'data-part': 'kb-reader', 'data-path': entry.path },
+  return h('article', { class: 'card kb-entry', 'data-part': 'kb-reader', 'data-path': entry.path, 'aria-label': `Entry: ${entry.title || entry.path}` },
     h('header', { class: 'kb-entry-head' },
       h('div', { class: 'kb-entry-title' },
         h('h1', {}, entry.title),

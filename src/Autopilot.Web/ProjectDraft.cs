@@ -54,6 +54,15 @@ public sealed record ProjectDraft
     /// <summary>Glob patterns that mark a test file. Null keeps the saved list.</summary>
     public IReadOnlyList<string>? TestPaths { get; init; }
 
+    /// <summary>Branch name template (needs {id}). Null or empty means the default, branchPrefix + {id}.</summary>
+    public string? BranchTemplate { get; init; }
+
+    /// <summary>Commit message template. Null or empty means the commit style.</summary>
+    public string? CommitTemplate { get; init; }
+
+    /// <summary>Pull request title template. Null or empty means "[autopilot] {title}".</summary>
+    public string? PrTitleTemplate { get; init; }
+
     public string Trust { get; init; } = TrustLevels.Ask;
 
     /// <summary>Which of the repository's own agent assets a run may see: none (the default), rules or rules+skills.</summary>
@@ -99,6 +108,9 @@ public sealed record ProjectDraft
             MaxSourceLinesChanged = config.Gate.MaxSourceLinesChanged,
             RequireTestChange = config.Gate.RequireTestChange,
             TestPaths = config.Gate.TestPaths,
+            BranchTemplate = config.BranchTemplate,
+            CommitTemplate = config.CommitTemplate,
+            PrTitleTemplate = config.PrTitleTemplate,
             Trust = config.Trust,
             RepoAssets = config.RepoAssets,
         };
@@ -111,6 +123,7 @@ public sealed record ProjectDraft
     public AutopilotConfig ApplyTo(AutopilotConfig current)
     {
         static string? Model(string? m) => string.IsNullOrWhiteSpace(m) ? null : m.Trim();
+        static string? Template(string? t) => string.IsNullOrWhiteSpace(t) ? null : t.Trim();
         static IReadOnlyList<string> Clean(IEnumerable<string> lines) =>
             [.. lines.Select(l => l.Trim()).Where(l => l.Length > 0).Distinct(StringComparer.Ordinal)];
 
@@ -157,6 +170,9 @@ public sealed record ProjectDraft
             RiskPaths = Clean(RiskPaths),
             Context = Clean(Context),
             Identity = new IdentityConfig { Name = Identity.Name.Trim(), Email = Identity.Email.Trim() },
+            BranchTemplate = Template(BranchTemplate),
+            CommitTemplate = Template(CommitTemplate),
+            PrTitleTemplate = Template(PrTitleTemplate),
             Trust = Trust,
             RepoAssets = RepoAssets,
             Gate = current.Gate with

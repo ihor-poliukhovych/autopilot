@@ -3,6 +3,7 @@ import { h, clear, toast, busy, badge, field, ask } from './dom.js';
 import { connectAzureDevOps } from './connect.js';
 import { repoAssetsBlock } from './repoassets.js';
 import { STEPS, runChecks, analyzeFolder, renderChecks, evidenceBox, needsBox, identityFields } from './setupform.js';
+import { namingBlock } from './naming.js';
 import { leaveGuard } from './taskedit-guard.js';
 import { wizardDrafts } from './wizard-draft.js';
 
@@ -17,6 +18,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
   let draft = null;
   let analysis = null;
   let contextWarning = '';
+  let naming = null; // the Naming section's detected values and evidence from the analysis
   let mode = 'folder';
   let step = 1;
   let folderText = '';
@@ -32,7 +34,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
 
   const persist = () => {
     if (!draft || created || mode === 'folder') return;
-    drafts.save(folderText, { draft, analysis, contextWarning, mode, step, passed: [...passed], checks: [...last.entries()] });
+    drafts.save(folderText, { draft, analysis, contextWarning, naming, mode, step, passed: [...passed], checks: [...last.entries()] });
   };
   // Every edit of a field saves the draft again (the field handlers update the draft first, the event then bubbles here).
   for (const type of ['input', 'change', 'click']) holder.addEventListener(type, persist);
@@ -61,6 +63,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     draft = record.draft;
     analysis = record.analysis ?? null;
     contextWarning = record.contextWarning || '';
+    naming = record.naming ?? null;
     passed.clear();
     for (const id of record.passed || []) passed.add(id);
     last.clear();
@@ -142,6 +145,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
         draft = found.draft;
         analysis = found.analysis;
         contextWarning = found.contextWarning;
+        naming = found.naming ?? null;
         // Local tasks stay the default; a detected Azure DevOps remote is offered as the labelled alternative, its values kept in the draft.
         draft.taskSource = 'local';
         passed.clear();
@@ -208,7 +212,9 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     // The edit count at which the newest run passed (-1: none); creating is set while Create runs the checks and POST /projects.
     let passedAt = -1;
     let creating = false;
-    const ready = () => passedAt === edits;
+    // Invalid naming templates block creating the project; the message sits in the Naming section.
+    let namingOk = true;
+    const ready = () => passedAt === edits && namingOk;
     const check = async () => {
       const at = edits;
       running = true;
@@ -254,6 +260,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     };
     const sourceBody = h('div', { class: 'stack' },
       connectAzureDevOps(draft, { analysis, wizard: true, onSourceChange }), sourceResults);
+    const namingBody = namingBlock(draft, naming, { onValidity: ok => { namingOk = ok; create.disabled = creating || !ready(); } });
 
     holder.append(
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Review the project'),
@@ -262,6 +269,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       section('Project', 'The repository, the branch the agent starts from, and the name of the project.', 'folder', identityFields(draft)),
       section('Build and test', 'The commands that must pass on the base branch. The checks below run them on a clean copy of that branch, like the merge gate, so this can take a few minutes.', 'commands', build(2)),
       section('Paths', 'Where the agent may write, which changes always need a close look, and the rule documents the agent reads on every run.', 'paths', build(3)),
+      section('Naming', 'How branches, commits and pull request titles are named. Proposed from the history of the repository; change a template if the proposal is wrong. An empty field uses the default.', null, namingBody),
       section('Repository assets', 'The repository\'s own agent files that were found, and which of them the agent may see. Everything is off by default.', null, repoAssetsBlock(draft, { folder: draft.repositoryFolder })),
       section('Task source', 'Where the work comes from. Secrets are never typed here: only the names of environment variables that hold them.', 'source', sourceBody),
       section('Agent', 'Who the agent commits as, the commands each role may run (detected from the stack), and the limits the gate enforces.', 'agent', build(5)),
@@ -287,7 +295,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       earlier.delete(6);
       results.append(earlierNote(), h('p', {}, prior.passed ? badge('All checks passed', 'ok') : badge('Something needs fixing', 'bad')), renderChecks(prior));
       passedAt = prior.passed ? edits : -1;
-      create.disabled = !prior.passed;
+      create.disabled = !prior.passed || !namingOk;
     } else {
       busy(recheck, check);
     }

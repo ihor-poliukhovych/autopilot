@@ -17,7 +17,7 @@ namespace Autopilot.Web;
 /// Detected context documents are not in the draft; the form shows them as checkboxes, off by default, next to
 /// <paramref name="ContextWarning"/>.
 /// </summary>
-public sealed record AnalyzeResult(ProjectDraft Draft, ProjectAnalysis Analysis, string ContextWarning = AnalyzeResult.RepositoryInstructionsWarning)
+public sealed record AnalyzeResult(ProjectDraft Draft, ProjectAnalysis Analysis, string ContextWarning = AnalyzeResult.RepositoryInstructionsWarning, NamingView? Naming = null)
 {
     /// <summary>Shown next to the context checkboxes: a ticked file reaches every agent run.</summary>
     public const string RepositoryInstructionsWarning = "Every agent run will receive the text of the files you tick here. " + RepoAssets.PromptInjectionWarning;
@@ -94,10 +94,20 @@ public sealed partial class SetupService(WebUiOptions options)
     /// </summary>
     public async Task<AnalyzeResult> AnalyzeAsync(string folder, CancellationToken ct)
     {
-        var analysis = await ProjectAnalyzer.AnalyzeAsync(FullFolder(folder), ct).ConfigureAwait(false);
-        var config = AnalysisApplier.ToConfig(analysis);
+        var detection = await ProjectProposal.DetectAsync(FullFolder(folder), ct).ConfigureAwait(false);
+        var analysis = detection.Analysis;
+        // The naming templates the history proposes are part of the draft; the review page shows them with their evidence.
+        var config = ProjectProposal.WithConventions(AnalysisApplier.ToConfig(analysis), detection.Conventions);
         var draft = ProjectDraft.FromConfig(config, analysis.Key.Value, analysis.DisplayName.Value, analysis.Folder, analysis.TaskSource.Value);
-        return new AnalyzeResult(draft, analysis);
+        var naming = NamingViews.Build(detection.Conventions, draft.BranchTemplate, draft.CommitTemplate, draft.PrTitleTemplate);
+        return new AnalyzeResult(draft, analysis, Naming: naming);
+    }
+
+    /// <summary>The live examples and problems of three templates, built from the sample task. Needs no folder.</summary>
+    public static NamingPreview NamingPreviewOf(NamingBody body)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        return NamingViews.Preview(body.BranchTemplate, body.CommitTemplate, body.PrTitleTemplate);
     }
 
     /// <summary>The detected conventions of a folder, as Core reports them. Only maps; no detection happens here.</summary>
@@ -237,6 +247,7 @@ public sealed partial class SetupService(WebUiOptions options)
         var config = draft.ApplyTo(new AutopilotConfig());
         problems.AddRange(ModelProblems(config));
         problems.AddRange(ConfigLoader.Validate(config));
+        problems.AddRange(LegalBranchProblems(config));
         problems.AddRange(registry.Validate(new NewProject(draft.Key, folder, NameOf(draft), draft.BaseBranch.Trim(), draft.TaskSource)));
         if (problems.Count > 0)
         {
@@ -264,6 +275,7 @@ public sealed partial class SetupService(WebUiOptions options)
         var config = draft.ApplyTo(current);
         problems.AddRange(ModelProblems(config));
         problems.AddRange(ConfigLoader.Validate(config));
+        problems.AddRange(LegalBranchProblems(config));
         if (draft.TaskSource is not (ProjectRegistry.LocalSource or ProjectRegistry.AzureDevOpsSource))
         {
             problems.Add($"The task source must be \"{ProjectRegistry.LocalSource}\" or \"{ProjectRegistry.AzureDevOpsSource}\".");
@@ -300,6 +312,13 @@ public sealed partial class SetupService(WebUiOptions options)
         var values = new[] { config.Roles?.Triage?.Model, config.Roles?.Implementer?.Model, config.Roles?.Reviewer?.Model, config.Pool?.Master?.Model };
         return [.. ModelIds.Keys.Zip(values).Select(p => ModelIds.Problem(p.First, p.Second)).OfType<string>()];
     }
+
+    /// <summary>
+    /// The branch name problem that <see cref="ConfigLoader.Validate"/> does not report: a template whose sample branch git
+    /// would refuse. The placeholder and {id} problems come from <see cref="NamingTemplates.Validate"/> there.
+    /// </summary>
+    public static IReadOnlyList<string> LegalBranchProblems(AutopilotConfig config) =>
+        [.. NamingViews.Problems(config).Where(p => p.Contains("which git refuses", StringComparison.Ordinal))];
 
     /// <summary>Allowed range of each gate limit when it is saved: files 1 to 200, lines 10 to 5000, whole numbers.</summary>
     public static readonly IReadOnlyList<(string Field, int Min, int Max)> GateLimitRanges =
@@ -571,8 +590,9 @@ public sealed partial class SetupService(WebUiOptions options)
         && names.Any(n => name.Equals(n, StringComparison.Ordinal) || (n == "azure devops" && name.StartsWith("azure devops", StringComparison.Ordinal)));
 
     /// <summary>Doctor's fixes name files and commands; the page speaks in terms of its own fields.</summary>
-    private static string? PlainFix(CheckLine line)
+    public static string? PlainFix(CheckLine line)
     {
+        ArgumentNullException.ThrowIfNull(line);
         if (line.Status is not (CheckLine.Fail or CheckLine.Warn) || line.Fix is null)
         {
             return line.Fix;
@@ -581,6 +601,9 @@ public sealed partial class SetupService(WebUiOptions options)
         return line.Name switch
         {
             "git repository" => "Choose the folder that has the .git folder inside (the top of the repository), and make sure it is committed.",
+            // A warning means the branch exists, but only as a remote-tracking branch; doctor's fix is the command that creates the local one.
+            "base branch" when line.Status == CheckLine.Warn =>
+                $"Nothing is wrong with the name: the branch exists only as a remote copy, and that copy is used. To work from a local branch, create it from the remote copy with '{line.Fix}'.",
             "base branch" => "Use the name of a branch that exists in that repository, for example main. If it only exists on the server, run 'git fetch' first.",
             "writable paths" => "Change the writable paths above so that each one points at a folder or file that exists in the repository.",
             "context" => "Commit the listed context files to the base branch, or remove them from the context list.",

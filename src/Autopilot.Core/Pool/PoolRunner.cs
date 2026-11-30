@@ -102,6 +102,9 @@ public sealed class PoolRunOptions
     /// stores the merge into the integration branch; the pipeline and the master store their own steps. Null stores nothing.
     /// </summary>
     public AgentRunRecorder? AgentRuns { get; init; }
+
+    /// <summary>The implementer's resolved model and effort for a task (flag, labels, settings), stored in its run record. Null stores none.</summary>
+    public Func<string, Models.ResolvedRole?>? ResolveModels { get; init; }
 }
 
 /// <summary>
@@ -543,7 +546,7 @@ public sealed class PoolRunner(
                     notReached.Add($"{doneId}: {outcome.Message}");
                     break;
                 default:
-                    runs.Record(outcome.Result!, doneStarted);
+                    runs.Record(outcome.Result!, doneStarted, null, _options.ResolveModels?.Invoke(doneId));
                     pool.Remove(doneId);
                     switch (outcome.Bucket)
                     {

@@ -81,7 +81,7 @@ export function renderKbTree(box, opts) {
     const open = holdsSelected || expanded.get(g.kind);
     const toggle = () => { expanded.set(g.kind, !open); repaint(); };
     box.append(h('div', {
-      class: 'tree-row tree-group', role: 'treeitem', tabindex: '0', 'aria-expanded': String(open), 'data-kind': g.kind, style: '--depth:0',
+      class: 'tree-row tree-group', role: 'treeitem', tabindex: '0', 'aria-level': '1', 'aria-expanded': String(open), 'data-kind': g.kind, style: '--depth:0',
       onclick: toggle,
       onkeydown: ev => {
         if (ev.target !== ev.currentTarget) return;
@@ -96,7 +96,8 @@ export function renderKbTree(box, opts) {
     for (const e of g.entries) {
       const selected = e.path === opts.selected;
       box.append(h('div', {
-        class: 'tree-row tree-entry' + (selected ? ' selected' : ''), role: 'treeitem', tabindex: '0', 'aria-selected': String(selected),
+        class: 'tree-row tree-entry' + (selected ? ' selected' : ''), role: 'treeitem', tabindex: '0', 'aria-level': '2', 'aria-selected': String(selected),
+        'aria-current': selected ? 'page' : null,
         'data-path': e.path, title: e.path, style: '--depth:1',
         onclick: () => onSelect(e.path),
         onkeydown: ev => { if (ev.target === ev.currentTarget && ev.key === 'Enter') onSelect(e.path); },

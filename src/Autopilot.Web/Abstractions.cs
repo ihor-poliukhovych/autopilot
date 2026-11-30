@@ -49,7 +49,7 @@ public sealed record ClaudeAccountView(bool LoggedIn, string? Email, string? Sub
 }
 
 /// <summary>The answer to "sign in again": whether the sign-in window opened, the command to run by hand, and why not.</summary>
-public sealed record ClaudeLoginStart(bool Started, string Command, string? Problem);
+public sealed record ClaudeLoginStart(bool Started, string Command, string? Problem, string? Url = null, string? Hint = null);
 
 /// <summary>Reads the Claude Code sign-in and opens a new sign-in. The command line project supplies it.</summary>
 public interface IClaudeAccount

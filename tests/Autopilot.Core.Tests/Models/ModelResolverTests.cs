@@ -40,6 +40,60 @@ public sealed class ModelResolverTests
     }
 
     [Fact]
+    public void Cli_flags_beat_task_labels_pool_and_project()
+    {
+        var cli = new CliModelSelection("haiku", "low");
+        var r = ModelResolver.Resolve(Config("opus", "high", "sonnet", "medium"), ModelRole.Implementer, ["model:sonnet", "effort:high"], cli: cli);
+        Assert.Equal(("haiku", SettingSource.Cli, "low", SettingSource.Cli), (r.Model, r.ModelSource, r.Effort, r.EffortSource));
+        Assert.Empty(r.Problems);
+    }
+
+    [Fact]
+    public void Cli_flag_for_one_setting_leaves_the_other_to_the_task_label()
+    {
+        var r = ModelResolver.Resolve(Config(), ModelRole.Implementer, ["model:sonnet", "effort:high"], cli: new CliModelSelection(null, "low"));
+        Assert.Equal(("sonnet", SettingSource.Task, "low", SettingSource.Cli), (r.Model, r.ModelSource, r.Effort, r.EffortSource));
+    }
+
+    [Fact]
+    public void Cli_source_is_named_cli()
+    {
+        Assert.Equal("cli", ModelResolver.SourceName(SettingSource.Cli));
+        Assert.Equal(["task", "pool", "project", "default"],
+            new[] { SettingSource.Task, SettingSource.Pool, SettingSource.Project, SettingSource.Default }.Select(ModelResolver.SourceName));
+    }
+
+    [Fact]
+    public void Parse_accepts_valid_values_trimmed_and_lower_case_effort()
+    {
+        var parsed = CliModelSelection.Parse(" opus ", " HIGH ");
+        Assert.Equal(new CliModelSelection("opus", "high"), parsed);
+        Assert.Equal(CliModelSelection.None, CliModelSelection.Parse(null, null));
+    }
+
+    [Fact]
+    public void Parse_rejects_an_unknown_model_and_lists_the_valid_ones()
+    {
+        var ex = Assert.Throws<ArgumentException>(() => CliModelSelection.Parse("gpt-9", null));
+        Assert.Contains("--model", ex.Message);
+        foreach (var id in KnownModels.Default.Ids)
+        {
+            Assert.Contains(id, ex.Message);
+        }
+    }
+
+    [Fact]
+    public void Parse_rejects_an_invalid_effort_and_lists_the_valid_ones()
+    {
+        var ex = Assert.Throws<ArgumentException>(() => CliModelSelection.Parse(null, "extreme"));
+        Assert.Contains("--effort", ex.Message);
+        foreach (var level in EffortLevels.All)
+        {
+            Assert.Contains(level, ex.Message);
+        }
+    }
+
+    [Fact]
     public void Task_labels_beat_pool()
     {
         var r = ModelResolver.Resolve(Config("opus", "high", "haiku", "low"), ModelRole.Triage, ["model:sonnet", "effort:medium"]);

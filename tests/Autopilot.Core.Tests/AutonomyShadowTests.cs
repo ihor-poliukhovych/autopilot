@@ -66,7 +66,7 @@ public sealed class AutonomyShadowTests : IDisposable
         using (var connection = upgraded.Open())
         {
             using var command = connection.CreateCommand();
-            command.CommandText = "DROP TABLE IF EXISTS pool_overrides; ALTER TABLE pool_decisions DROP COLUMN self_answered_for_human; DROP TABLE shadow_records; ALTER TABLE pool_status DROP COLUMN stage; ALTER TABLE pool_status DROP COLUMN attempt; ALTER TABLE pool_status DROP COLUMN stage_since; ALTER TABLE pool_integration DROP COLUMN reviewed_head_sha; ALTER TABLE projects DROP COLUMN last_synced_at; DELETE FROM schema_version WHERE version >= 12;";
+            command.CommandText = "DROP TABLE IF EXISTS pool_overrides; ALTER TABLE pool_decisions DROP COLUMN self_answered_for_human; DROP TABLE shadow_records; ALTER TABLE pool_status DROP COLUMN stage; ALTER TABLE pool_status DROP COLUMN attempt; ALTER TABLE pool_status DROP COLUMN stage_since; ALTER TABLE pool_integration DROP COLUMN reviewed_head_sha; ALTER TABLE projects DROP COLUMN last_synced_at; ALTER TABLE runs DROP COLUMN model; ALTER TABLE runs DROP COLUMN model_source; ALTER TABLE runs DROP COLUMN effort; ALTER TABLE runs DROP COLUMN effort_source; DELETE FROM schema_version WHERE version >= 12;";
             command.ExecuteNonQuery();
             Assert.Equal(11L, Scalar(connection, "SELECT MAX(version) FROM schema_version"));
         }

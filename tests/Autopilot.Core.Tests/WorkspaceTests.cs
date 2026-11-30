@@ -82,7 +82,8 @@ public sealed class WorkspaceTests : IDisposable
         + "ALTER TABLE schedules DROP COLUMN unattended; ALTER TABLE schedules DROP COLUMN last_started_at; "
         + "ALTER TABLE tasks DROP COLUMN parent_number; "
         + "ALTER TABLE pool_overrides DROP COLUMN answer_human_questions; ALTER TABLE pool_overrides DROP COLUMN stay_human; "
-        + "ALTER TABLE projects DROP COLUMN last_synced_at; ";
+        + "ALTER TABLE projects DROP COLUMN last_synced_at; "
+        + "ALTER TABLE runs DROP COLUMN model; ALTER TABLE runs DROP COLUMN model_source; ALTER TABLE runs DROP COLUMN effort; ALTER TABLE runs DROP COLUMN effort_source; ";
 
     [Fact]
     public void A_database_at_workspace_settings_upgrades_to_the_unattended_pool_tables()
