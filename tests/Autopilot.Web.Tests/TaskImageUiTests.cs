@@ -175,7 +175,7 @@ public sealed class TaskImageUiTests
     {
         var tasks = File.ReadAllText(WwwrootFiles.FullPath("js/tasks.js"));
         Assert.Contains("descriptionNodes(description, key)", tasks, StringComparison.Ordinal);
-        Assert.Contains("descriptionNodes(t.body, key)", tasks, StringComparison.Ordinal);
+        Assert.Contains("descriptionNodes(story, key)", tasks, StringComparison.Ordinal);
         // The three description forms: new task, new task in a group, edit.
         Assert.Equal(3, System.Text.RegularExpressions.Regex.Count(tasks, @"imageInput\(body, "));
         Assert.Equal(3, System.Text.RegularExpressions.Regex.Count(tasks, @"await images\??\.settled\(\)"));
