@@ -22,6 +22,16 @@ public sealed class KbToolConnector(
 
     public string Name => "kb";
 
+    /// <summary>
+    /// The connector for a project, with the project's <c>repoAssets</c> setting, so kb_read finds the repository's
+    /// own skills by name when the project opted in to them. Hosts that offer the kb tools to agents use this.
+    /// </summary>
+    public static KbToolConnector ForProject(string projectRoot, Config.AutopilotConfig config, string indexDbPath, KbProposalStore proposals, string sourceTaskId)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        return new KbToolConnector(projectRoot, kbPath: null, indexDbPath, proposals, sourceTaskId, DefaultMaxReadChars, config.RepoAssets ?? Config.RepoAssets.None);
+    }
+
     public void Register(ToolRegistry registry)
     {
         registry.Add(new ToolDefinition(
@@ -102,6 +112,10 @@ public sealed class KbToolConnector(
         if (string.IsNullOrWhiteSpace(path)) return Error("kb_read needs a path or a skill name.");
         var root = Path.GetFullPath(projectRoot);
 
+        // A path is looked up exactly as before; only when that finds nothing is the value tried as a skill name.
+        var byPath = ReadPath(root, path, Str(input, "heading"), out var found);
+        if (found) return byPath;
+
         // A skill's name (its title) loads the whole skill file.
         if (FindSkill(root, path.Trim()) is { } skill)
         {
@@ -117,6 +131,13 @@ public sealed class KbToolConnector(
         if (!LooksLikePath(path))
             return Error($"No skill named '{path}' and no knowledge base file at that path. Use kb_list to find names and paths.");
 
+        return byPath;
+    }
+
+    /// <summary>The entry at a knowledge base path; <paramref name="found"/> is false when there is no entry there.</summary>
+    private JsonNode ReadPath(string root, string path, string? heading, out bool found)
+    {
+        found = false;
         var relative = KnowledgeScanner.Normalize(path);
         var kbRel = KnowledgeScanner.Normalize(string.IsNullOrWhiteSpace(kbPath) ? KnowledgeScanner.DefaultKbPath : kbPath);
         var resolved = KnowledgeScanner.Resolve(root, relative);
@@ -131,11 +152,12 @@ public sealed class KbToolConnector(
         if (entry is null || !File.Exists(full))
             return Error($"No knowledge base file at '{path}'. Use kb_list or kb_search to find paths.");
 
+        found = true;
         string text;
         try { text = File.ReadAllText(full); }
         catch (IOException ex) { return Error($"Cannot read '{path}': {ex.Message}"); }
 
-        return Content(entry.Path, text, Str(input, "heading"));
+        return Content(entry.Path, text, heading);
     }
 
     private JsonNode Content(string entryPath, string text, string? heading)

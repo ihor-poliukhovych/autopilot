@@ -86,11 +86,11 @@ public static class KbPromptSection
         var text = new StringBuilder();
         text.AppendLine(SkillsHeading);
         text.AppendLine();
-        text.AppendLine("These skills are not loaded. When one applies to your work, load it with kb_read, passing its name (the title below) as the path, and follow it.");
+        text.AppendLine("These skills are not loaded. When one applies to your work, load it with kb_read, passing its name (the title below) as the path, and follow it. If you have no kb_read tool, read the file shown in brackets instead.");
         text.AppendLine();
         foreach (var skill in skills)
         {
-            text.AppendLine($"- {skill.Title}: {Description(skill)}");
+            text.AppendLine($"- {skill.Title}: {Description(skill)} ({skill.Path})");
         }
 
         text.AppendLine();
