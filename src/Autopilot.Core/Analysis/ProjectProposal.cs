@@ -107,10 +107,10 @@ public static class ProjectProposal
                     config = config with { BaseBranch = value };
                     break;
                 case "commands.build":
-                    config = config with { Commands = new CommandsConfig { Build = value, Test = config.Commands.Test } };
+                    config = config with { Commands = config.Commands with { Build = value } };
                     break;
                 case "commands.test":
-                    config = config with { Commands = new CommandsConfig { Build = config.Commands.Build, Test = value } };
+                    config = config with { Commands = config.Commands with { Test = value } };
                     break;
                 default:
                     problems.Add($"--set key \"{key}\" is not known. Keys: {string.Join(", ", SettableKeys)}.");

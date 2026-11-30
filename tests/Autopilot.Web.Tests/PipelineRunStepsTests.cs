@@ -34,7 +34,7 @@ public sealed class PipelineRunStepsTests
         Assert.Equal("implementer round 1", line.Actor);
         Assert.Equal("attempt 1", line.Step);
         Assert.Equal("done", line.State);
-        Assert.Equal("5 min · 1,130 tokens · $0.0100", line.Message);
+        Assert.Equal("5 min · 1,130 tokens · $0.01", line.Message);
         Assert.False(line.Problem);
         Assert.Equal(["gate", "publish"], log[3].Lines.Select(l => l.Actor));
     }
@@ -71,7 +71,7 @@ public sealed class PipelineRunStepsTests
             Run(3, AgentRunRoles.Gate, 5),
         ]);
 
-        Assert.Equal("$0.2500", cost.Total);
+        Assert.Equal("$0.25", cost.Total);
         Assert.Equal(0.25m, cost.CostUsd);
         Assert.Equal(200, cost.InputTokens);
         Assert.Equal(40, cost.OutputTokens);
@@ -79,7 +79,7 @@ public sealed class PipelineRunStepsTests
         Assert.Equal(1, cost.RunsWithoutCost);
         Assert.Contains("not a bill", cost.Note, StringComparison.Ordinal);
         Assert.Equal(["triage", "implementer round 1", "gate"], cost.Rows.Select(r => r.Name));
-        Assert.Equal(["$0.2500", "n/a", "$0.0000"], cost.Rows.Select(r => r.Amount));
+        Assert.Equal(["$0.25", "n/a", "$0.00"], cost.Rows.Select(r => r.Amount));
         Assert.Equal("2026-11-29 10:02:00 UTC", cost.Rows[1].StartedAt);
 
         var none = PipelineRunView.CostOf([]);
@@ -101,7 +101,7 @@ public sealed class PipelineRunStepsTests
 
         var group = Assert.Single(body.GetProperty("log").EnumerateArray());
         Assert.Equal("Qualify", group.GetProperty("stage").GetString());
-        Assert.Equal("$0.5000", body.GetProperty("cost").GetProperty("total").GetString());
+        Assert.Equal("$0.50", body.GetProperty("cost").GetProperty("total").GetString());
         Assert.Single(body.GetProperty("cost").GetProperty("rows").EnumerateArray());
 
         var (_, empty) = await ui.GetAsync("/api/projects/demo/tasks/99/steps");

@@ -170,6 +170,21 @@ public class ClaudeArgumentBuilderTests
         Assert.DoesNotContain("--bare", args);
     }
 
+    [Theory]
+    [InlineData(false, "--session-id", "--resume")]
+    [InlineData(true, "--resume", "--session-id")]
+    public void A_session_id_is_kept_on_disk_and_resumed_only_when_asked(bool resume, string flag, string absent)
+    {
+        var request = TestData.Request() with { SessionId = "0f8fad5b-d9cb-469f-a165-70867728950e", ResumeSession = resume };
+        var args = ClaudeArgumentBuilder.Build(request, Files, TestData.Options());
+
+        Assert.Equal(request.SessionId, ValueOf(args, flag));
+        Assert.DoesNotContain(absent, args);
+        Assert.DoesNotContain("--no-session-persistence", args);
+        Assert.Equal(Files.SettingsFile, ValueOf(args, "--settings"));
+        Assert.Equal("dontAsk", ValueOf(args, "--permission-mode"));
+    }
+
     [Fact]
     public void Schema_is_passed_when_present()
     {

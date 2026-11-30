@@ -44,6 +44,9 @@ When the merge gate's full test run fails on 10 tests or fewer, it runs just tho
 If they pass, the branch is green and the gate log names them as flaky. Under the load of four agents,
 tests that depend on timing failed on good branches and parked them (D-029).
 
+The tests after each slice and in the green-test step follow the same rule (D-061). The run log names the
+flaky tests, and `slice-N-test-flaky.txt` (or `green-test-test-flaky.txt`) in the run folder keeps the output.
+
 ## Tests do not count toward the size limits
 
 The gate's limits on files and lines count only files outside the test paths. A change can add any number of
@@ -71,8 +74,7 @@ starts. With a usage-limit pause, Run is disabled until the reset time, with "Pa
 - **`.git/config`.** All worktrees share it. On Windows each new worktree needs `core.longpaths`; Autopilot
   writes it only when it is not on yet, because four runs writing it every time raced for `.git/config.lock`
   and a task failed before it started (bug #578).
-- **The integration branch.** Only the pool moves it. After a merge the pool builds and tests the result for
-  up to 20 minutes and undoes the merge if that fails. Merging main into the local branch, or setting it
-  with `git update-ref`, during that window can bring an undone merge back: the task then shows as parked
-  with "the merge was undone" while its commit is in the branch (tasks 519 and 308 on 29 Nov). Pause the
-  pool, or wait for the "merged" line in the pool log, before you move the branch by hand.
+- **The integration branch.** Only the pool moves it. It merges and checks on a detached checkout and moves
+  the branch only after the check passed (D-059). A branch moved by hand during the check is not
+  overwritten: that task ends as interrupted. While a folder has the branch checked out, the pool refuses to
+  merge.
