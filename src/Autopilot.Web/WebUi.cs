@@ -64,6 +64,7 @@ public static class WebUi
         builder.Services.AddSingleton<AutopilotModeOperations>();
         builder.Services.AddSingleton<RunOperations>();
         builder.Services.AddSingleton<KbOperations>();
+        builder.Services.AddSingleton<UpdateOperations>();
 
         var app = builder.Build();
         app.Use(Timing(options));
@@ -175,5 +176,5 @@ public static class WebUi
         }
     }
 
-    internal static string Version => typeof(WebUi).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.1.0";
+    internal static string Version => Autopilot.Core.Updates.AppVersion.Current().Display;
 }

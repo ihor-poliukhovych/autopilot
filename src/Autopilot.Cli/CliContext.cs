@@ -70,6 +70,9 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
     /// <summary>A client for the <c>ado pr</c> commands (tests pass a fake). Null means the real client of the module.</summary>
     public Autopilot.AzureDevOps.IAzureDevOpsClient? AzureDevOpsClient { get; init; }
 
+    /// <summary>Test seams for <c>update</c> (fake release feed, runner, tool folder). Null means the real ones.</summary>
+    public Core.Updates.UpdateOptions? Updates { get; init; }
+
     public static CliContext FromConsole() => new(Console.In, Console.Out, Console.Error);
 }
 

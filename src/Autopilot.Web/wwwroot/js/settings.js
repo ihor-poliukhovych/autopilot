@@ -4,6 +4,7 @@ import { h, clear, toast, busy, badge, field } from './dom.js';
 import { connectAzureDevOps } from './connect.js';
 import { importPanel } from './importpanel.js';
 import { repoAssetsBlock } from './repoassets.js';
+import { updateBlock } from './update.js';
 import { STEPS, TRUST_LEVELS, trustField, runChecks, gateLimitProblems } from './setupform.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -20,6 +21,7 @@ export const SETTINGS_GROUPS = [
   { id: 'agent', title: 'Agent and paths', steps: [3, 5] },
   { id: 'claude', title: 'Claude Code account', steps: [] },
   { id: 'repo-assets', title: 'Repository assets', steps: [] },
+  { id: 'updates', title: 'Autopilot version', steps: [] },
   { id: 'context', title: 'Context documents', steps: [] },
 ];
 
@@ -46,6 +48,7 @@ function groupValue(id, draft) {
     case 'agent': return `trust ${trustLabel(draft.trust).toLowerCase()}`;
     case 'repo-assets': return draft.repoAssets || 'none';
     case 'claude': return 'this computer';
+    case 'updates': return 'updates';
     default: return `${(draft.context || []).length} paths`;
   }
 }
@@ -79,6 +82,7 @@ export async function render({ view, key, refreshState }) {
     draft.taskSource === 'local' ? connectAzureDevOps(draft) : h('div', { class: 'stack' }, h('p', { class: 'muted small' }, 'Change it in the section "Task source" below.'), importPanel(key))));
 
   bands.claude.body.append(claudeAccountBlock());
+  bands.updates.body.append(updateBlock());
 
   bands['repo-assets'].body.append(h('section', { class: 'card stack' },
     h('div', { class: 'purpose' }, 'The repository\'s own agent files that were found, and which of them the agent may see. Nothing changes until you press Save.'),

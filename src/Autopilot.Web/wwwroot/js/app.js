@@ -13,8 +13,10 @@ import * as wizard from './wizard.js';
 import { pipelineHref, isOldRunsList } from './pipelinelink.js';
 import { headerSwitch, refreshMode } from './settingsautopilot.js';
 import { parseRoute, projectPage } from './routes.js';
+import { updateBanner } from './update.js';
 import './feedback.js';
 headerSwitch();
+updateBanner(document.getElementById('update-banner'));
 
 const TABS = [
   ['inbox', 'Inbox', inbox], ['tasks', 'Tasks', tasks], ['pipeline', 'Pipeline', pipeline], ['pool', 'Pool', pool],
