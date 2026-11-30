@@ -148,6 +148,52 @@ public sealed class PipelineLiveStepsTests
         Assert.Contains(chips, c => c.StartsWith("Not run by the pool", StringComparison.Ordinal) && c.EndsWith("sub off", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void A_stage_shows_short_model_names_once_and_the_roles_in_the_tooltip()
+    {
+        var r = RunNode("""
+            const { stageModelText, stageModelTitle } = await import('./pipeline.js');
+            const same = [{ stage: 'Implement', role: 'implementer', model: 'claude-opus-5-5' }, { stage: 'Implement', role: 'reviewer', model: 'claude-opus-5-5' }];
+            const mixed = [{ stage: 'Implement', role: 'implementer', model: 'claude-sonnet-5-5' }, { stage: 'Implement', role: 'reviewer', model: 'claude-opus-5-5' }, { stage: 'Qualify', role: 'triage', model: null }];
+            console.log(JSON.stringify({ same: stageModelText(same, 'Implement'), mixed: stageModelText(mixed, 'Implement'), dflt: stageModelText(mixed, 'Qualify'),
+              title: stageModelTitle(mixed, 'Implement'), none: stageModelText(mixed, 'Merge') }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal("Opus 5.5", v.GetProperty("same").GetString());
+        Assert.Equal("Sonnet 5.5 · Opus 5.5", v.GetProperty("mixed").GetString());
+        Assert.Equal("default model", v.GetProperty("dflt").GetString());
+        Assert.Equal("implementer: claude-sonnet-5-5 · reviewer: claude-opus-5-5", v.GetProperty("title").GetString());
+        Assert.Equal("", v.GetProperty("none").GetString());
+    }
+
+    [Fact]
+    // Owner, 30 Nov: a sub-step is shown once; a retry that passed turns the red chip green.
+    public void A_retried_sub_step_is_one_chip_with_the_latest_state_and_the_attempt_mark()
+    {
+        var r = RunNode("""
+            const { detailPanel } = await import('./pipeline.js');
+            const card = { detail: { meta: [], result: '-', note: '-' }, dots: [], stages: [{ step: 'Implement', state: 'pending', subSteps: [] }] };
+            const steps = { live: true, log: [], cost: { total: 'n/a', rows: [] }, stages: [{ step: 'Implement', state: 'current', subSteps: [
+              { name: 'Implementer 1', state: 'done', time: '5 min' }, { name: 'Gate', state: 'problem', time: '2 min' },
+              { name: 'Implementer 1 (attempt 2)', state: 'done', time: '14 min' }, { name: 'Review 1 (attempt 2)', state: 'problem', time: '26 s' },
+              { name: 'Review 1 (attempt 2)', state: 'done', time: '43 s' }, { name: 'Gate (attempt 2)', state: 'done', time: '3 min' }, { name: 'Publish', state: 'pending' }] }] };
+            const panel = detailPanel('k', { id: 7, title: 't' }, card, { tab: 'progress' }, () => {}, [], async () => {}, steps);
+            const chips = find(panel, e => e.tag === 'li' && has(e, 'sub'));
+            console.log(JSON.stringify(chips.map(c => ({ text: text(c), cls: [...c.set].join(' '), title: c.attrs.title }))));
+            """);
+        if (r is not { } v) return;
+        var chips = v.EnumerateArray().Select(c => (Text: c.GetProperty("text").GetString()!, Cls: c.GetProperty("cls").GetString()!, Title: c.GetProperty("title").GetString()!)).ToArray();
+        Assert.Equal(4, chips.Length);
+        Assert.StartsWith("Implementer 1 ×2 14 min", chips[0].Text, StringComparison.Ordinal);
+        Assert.Contains("done", chips[0].Cls, StringComparison.Ordinal);
+        Assert.Equal("Implementer 1 (attempt 2) 14 min", chips[0].Title);
+        Assert.StartsWith("Gate ×2 3 min", chips[1].Text, StringComparison.Ordinal);
+        Assert.Contains("done", chips[1].Cls, StringComparison.Ordinal);
+        Assert.StartsWith("Review 1 ×2 43 s", chips[2].Text, StringComparison.Ordinal);
+        Assert.Contains("done", chips[2].Cls, StringComparison.Ordinal);
+        Assert.StartsWith("Publish", chips[3].Text, StringComparison.Ordinal);
+    }
+
     internal static JsonElement? RunNode(string body, string? api = null)
     {
         var work = Path.Combine(Path.GetTempPath(), "autopilot-live-" + Guid.NewGuid().ToString("N"));

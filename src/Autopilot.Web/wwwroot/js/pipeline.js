@@ -202,8 +202,20 @@ export function liveStages(stages, steps) {
 
 const CHIP_LABEL = { off: 'not run', current: 'running', problem: 'problem', done: 'done', pending: 'pending' };
 
-/** The models a stage's runs used, from runs.jsonl ("implementer: claude-sonnet-5-5 · reviewer: default"); empty when none ran. */
+/** A model id as people say it: "claude-opus-5-5" becomes "Opus 5.5"; other ids stay as they are, none is "default model". */
+export function shortModel(id) {
+  if (!id) return 'default model';
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d+))?/i.exec(id);
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? '.' + m[3] : ''}` : id;
+}
+
+/** The models a stage's runs used, short and each once ("Opus 5.5" or "Sonnet 5.5 · Opus 5.5"); empty when none ran. */
 export function stageModelText(models, stage) {
+  return [...new Set((models || []).filter(m => m.stage === stage).map(m => shortModel(m.model)))].join(' · ');
+}
+
+/** The tooltip of the model line: each role with its full model id ("implementer: claude-sonnet-5-5 · reviewer: default"). */
+export function stageModelTitle(models, stage) {
   return (models || []).filter(m => m.stage === stage).map(m => `${m.role}: ${m.model || 'default'}`).join(' · ');
 }
 
@@ -212,14 +224,33 @@ function stepper(stages, models) {
     h('li', { class: `stage ${s.state}`, 'data-stage': s.step },
       h('span', { class: 'node', title: `${s.step}: ${s.state}` }, h('span', { class: 'sr-only' }, `${s.step}: ${s.state}`)),
       h('div', { class: 'stage-name' }, s.step),
-      stageModelText(models, s.step) ? h('div', { class: 'stage-model muted small mono', 'data-part': 'stage-model' }, stageModelText(models, s.step)) : null,
-      (s.subSteps || []).length ? h('ul', { class: 'substeps' }, s.subSteps.map(x => {
+      stageModelText(models, s.step) ? h('div', { class: 'stage-model muted small', 'data-part': 'stage-model', title: stageModelTitle(models, s.step) }, stageModelText(models, s.step)) : null,
+      (s.subSteps || []).length ? h('ul', { class: 'substeps' }, latestSubSteps(s.subSteps).map(x => {
         const state = x.state || 'pending';
         const time = x.time || (state === 'current' && x.since ? elapsed(x.since) : '');
-        return h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}` }, h('span', { class: 'sdot', 'aria-hidden': 'true' }), h('span', {}, x.name),
+        return h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}`, title: `${x.name}${time ? ' ' + time : ''}` },
+          h('span', { class: 'sdot', 'aria-hidden': 'true' }),
+          h('span', { class: 'sname' }, x.base, x.attempt > 1 ? h('i', { class: 'sretry' }, ` ×${x.attempt}`) : null),
           time ? h('span', { class: 'stime muted' }, ` ${time}`) : null,
           h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[state] || state})`));
       })) : null)));
+}
+
+/**
+ * Each sub-step once (owner, 30 Nov): "Gate", "Gate (attempt 2)" and a second "Review 1 (attempt 2)" are one chip in
+ * the place of the first, with the state and time of the latest, so a retry that passed turns the red chip green.
+ * The chip shows the attempt as "×2", as on the Pool page; the full name of the latest is its tooltip.
+ */
+export function latestSubSteps(subSteps) {
+  const byBase = new Map();
+  for (const x of subSteps || []) {
+    const m = /^(.*?)\s*\(attempt (\d+)\)$/.exec(x.name || '');
+    const base = m ? m[1] : x.name;
+    const attempt = m ? Number(m[2]) : 1;
+    const seen = byBase.get(base);
+    byBase.set(base, { ...x, base, attempt: Math.max(attempt, seen ? seen.attempt : 1) });
+  }
+  return [...byBase.values()];
 }
 
 /**
