@@ -71,12 +71,12 @@ public sealed class ModelOperations
         {
             if (value is not null)
             {
-                roles[name] = new JsonObject { ["model"] = Value(value) };
+                roles[name] = new JsonObject { ["model"] = ModelValue(value) };
             }
         }
 
         if (roles.Count > 0) { change["roles"] = roles; }
-        if (body.Master is not null) { change["pool"] = new JsonObject { ["master"] = new JsonObject { ["model"] = Value(body.Master) } }; }
+        if (body.Master is not null) { change["pool"] = new JsonObject { ["master"] = new JsonObject { ["model"] = ModelValue(body.Master) } }; }
         if (change.Count > 0) { scope.Settings.Save(change); }
         return Project(scope);
     }
@@ -99,7 +99,7 @@ public sealed class ModelOperations
         var current = tasks.Get(number)?.Labels ?? throw new NotFoundException($"There is no task {number}.");
         var remove = new List<string>();
         var add = new List<string>();
-        Replace(TaskOverrides.ModelPrefix, body.Model, null);
+        Replace(TaskOverrides.ModelPrefix, body.Model, CanonicalModel);
         Replace(TaskOverrides.EffortPrefix, body.Effort, v => v.ToLowerInvariant());
         tasks.ChangeLabels(number, add, remove);
         return ForTask(scope, number);
@@ -164,11 +164,17 @@ public sealed class ModelOperations
 
     private static JsonNode? Value(string? value) => string.IsNullOrWhiteSpace(value) ? null : JsonValue.Create(value.Trim());
 
+    /// <summary>A known model is stored with the id exactly as the known list spells it; IsKnown ignores case.</summary>
+    private static string CanonicalModel(string value) =>
+        KnownModels.Default.Ids.FirstOrDefault(id => string.Equals(id, value.Trim(), StringComparison.OrdinalIgnoreCase)) ?? value.Trim();
+
+    private static JsonNode? ModelValue(string? value) => string.IsNullOrWhiteSpace(value) ? null : JsonValue.Create(CanonicalModel(value));
+
     private static void Set(JsonObject target, string key, string? value, bool lower = false)
     {
         if (value is not null)
         {
-            target[key] = Value(lower ? value.ToLowerInvariant() : value);
+            target[key] = lower ? Value(value.ToLowerInvariant()) : ModelValue(value);
         }
     }
 
