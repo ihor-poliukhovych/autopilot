@@ -46,6 +46,19 @@ public sealed class FakeAzureDevOpsClient : IAzureDevOpsClient
         int workItemId, string projectId, string repositoryId, int pullRequestId, CancellationToken ct) =>
         Answer(nameof(LinkWorkItemToPullRequestAsync), LinkWorkItemResult, workItemId, projectId, repositoryId, pullRequestId);
 
+    /// <summary>The revision <see cref="UpdateWorkItemAsync"/> returns.</summary>
+    public int UpdateWorkItemResult { get; set; } = 1;
+
+    public Task<int> UpdateWorkItemAsync(
+        int workItemId, int? expectedRev, IReadOnlyList<WorkItemPatchOp> ops, bool validateOnly, CancellationToken ct) =>
+        Answer<int>(nameof(UpdateWorkItemAsync), UpdateWorkItemResult, workItemId, expectedRev, ops, validateOnly);
+
+    public Task AddCommentAsync(int workItemId, string htmlText, CancellationToken ct)
+    {
+        Calls.Add(new FakeCall(nameof(AddCommentAsync), [workItemId, htmlText]));
+        return Task.CompletedTask;
+    }
+
     public Task<IReadOnlyList<AdoWorkItem>> GetWorkItemsAsync(IReadOnlyList<int> ids, CancellationToken ct) =>
         Answer(nameof(GetWorkItemsAsync), WorkItems, ids);
 

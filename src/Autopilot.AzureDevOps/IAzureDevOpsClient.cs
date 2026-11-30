@@ -11,6 +11,11 @@ public interface IAzureDevOpsClient
     Task<AdoWorkItemChange> LinkWorkItemToPullRequestAsync(
         int workItemId, string projectId, string repositoryId, int pullRequestId, CancellationToken ct);
 
+    Task<int> UpdateWorkItemAsync(
+        int workItemId, int? expectedRev, IReadOnlyList<WorkItemPatchOp> ops, bool validateOnly, CancellationToken ct);
+
+    Task AddCommentAsync(int workItemId, string htmlText, CancellationToken ct);
+
     Task<IReadOnlyList<AdoWorkItem>> GetWorkItemsAsync(IReadOnlyList<int> ids, CancellationToken ct);
 
     Task<IReadOnlyList<int>> QueryWorkItemIdsAsync(string wiql, int top, CancellationToken ct);
