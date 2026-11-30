@@ -187,6 +187,11 @@ public static class ConfigLoader
             problems.Add($"commitStyle is \"{config.CommitStyle}\". Use one of: {string.Join(", ", CommitStyles.All)}.");
         }
 
+        if (Autopilot.Core.Pipeline.PipelineRegistry.Find(config.Pipeline) is null)
+        {
+            problems.Add($"pipeline is \"{config.Pipeline}\". Use one of: {string.Join(", ", Autopilot.Core.Pipeline.PipelineRegistry.Ids)}, or remove it to use \"{Autopilot.Core.Pipeline.PipelineRegistry.DefaultId}\".");
+        }
+
         problems.AddRange(Autopilot.Core.Git.NamingTemplates.Validate("branchTemplate", config.BranchTemplate, requireId: true));
         problems.AddRange(Autopilot.Core.Git.NamingTemplates.Validate("commitTemplate", config.CommitTemplate, requireId: false));
         problems.AddRange(Autopilot.Core.Git.NamingTemplates.Validate("prTitleTemplate", config.PrTitleTemplate, requireId: false));
@@ -210,6 +215,7 @@ public static class ConfigLoader
         {
             AddIfNotPositive(problems, "gate.maxFilesChanged", config.Gate.MaxFilesChanged);
             AddIfNotPositive(problems, "gate.maxSourceLinesChanged", config.Gate.MaxSourceLinesChanged);
+            AddIfNotPositive(problems, "gate.maxSliceMultiplier", config.Gate.MaxSliceMultiplier);
             if (!GateScopes.All.Contains(config.Gate.Scope ?? string.Empty, StringComparer.Ordinal))
             {
                 problems.Add($"gate.scope is \"{config.Gate.Scope}\". Use one of: {string.Join(", ", GateScopes.All)}.");

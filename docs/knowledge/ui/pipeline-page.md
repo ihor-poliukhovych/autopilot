@@ -1,0 +1,58 @@
+---
+title: The Pipeline page and the task detail panel
+kind: feature
+tags: [ui, pipeline, table, detail-panel, steps, cost, log]
+status: current
+updated: 2026-11-29
+sources: [571, 570, 406, 366, 451, 452]
+roles: [implementer, reviewer]
+---
+# The Pipeline page and the task detail panel
+
+Part 2 of the new look (#571, D-055), built on the shared base (`look-base.md`). Code: `js/pipeline-list.js` (the
+table row, the compact list item, the mini stepper and its label, the stats, the filter options, the column sort),
+`js/pipeline.js` (the page and `detailPanel`, which the Tasks page uses too), the `#571` blocks in `app.css`.
+
+## The page
+
+- **Bar**: the counts (Work items, Running, Needs you from the Inbox, Drafts to review, Not started, Stale triage)
+  and the live indicator (reads every 10 s).
+- **Filters**: the shared chips State, Step, Next, Label and Owner, Running only, Clear, the search (#id or title
+  words) and "N of M". All filters work on the loaded list; nothing is sent to the server.
+- **Table** (no task open): Work item, Next, Autopilot steps, Cost, Last. The header sorts by column and the choice is
+  kept per project (`autopilot.pipeline.columns.<key>`); with no choice the activity order applies. A refresh keeps the
+  row order; only a page load or a header click sorts again.
+- **Compact list** (a task open): 340 px beside the panel; the clicked task keeps its place on the screen.
+
+The dot states: done green, the current one pulses green while an agent runs it (also over a failed stage being
+retried), red while it waits for a person, otherwise empty. The label under the dots: "Implement · Gate" while it
+runs, "Qualify · Answer the question", "Merge · Review the draft", "Done", "Not started".
+
+## The detail panel
+
+Tabs at the very top (Task, Pipeline, System diff when a diff page exists), "Open in a new tab" and × (the Pipeline
+page closes the panel and goes back to the table). Then the big number, the title, Edit task and Triage again (left
+out on the Task tab, which has its own), and the meta line. The Pipeline tab, in order: the steps with their sub-steps,
+Questions (answered ones on one line, the open one expanded on `--q-bg`), the background jobs and the run, Result and
+notes, Cost (step with its tokens, start, amount, total) and Log (one track per stage; times shown as clock times, the
+full time in the tooltip).
+
+## Stages and sub-steps
+
+Each stage shows its models short and once ("Opus 5.5", or "Sonnet 5.5 · Opus 5.5"), the roles with full ids in the
+tooltip. Sub-steps are left-aligned chips at the width of the column. A sub-step is shown once (owner, 30 Nov): its
+retries ("Gate (attempt 2)") and repeats merge into the chip of the first, with the state and time of the latest and
+the attempt as "×2", so a retry that passed turns the red chip green (`latestSubSteps` in `js/pipeline.js`).
+
+## No Runs pages (D-056)
+
+There is no Runs list or run page. A run address (`#/p/<key>/runs/<id>`, `/run/<id>`, `/runs`) redirects: the router
+reads the run and opens its task in the panel, or the Pipeline list without an id. The panel's run section folds the
+gate report of the last run ("Gate report of run #N"), read from `GET /runs/<id>` when opened: verdict, build and
+tests, size, base, findings, the draft text or the rejection reason, files, the end of the build and test log. The
+stats bar adds "Person agrees with gate" once a person has recorded a decision.
+
+## Server data
+
+`PipelineCard.Cost` is the sum of `agent_runs.cost_usd` for the task (`AgentRunStore.CostByTask`), shown as `$7.85`
+or `$12` from $10. `PoolRunningView.Slot` names the pool slot shown in the Next column.

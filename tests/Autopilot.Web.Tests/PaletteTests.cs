@@ -113,9 +113,6 @@ public sealed class PaletteTests
         var css = Css();
         Assert.Matches(@"\.app-layout\s*\{[^}]*gap: var\(--gutter\)", css);
         Assert.Matches(@"\.split\s*\{[^}]*gap: var\(--gutter\)", css);
-        Assert.Matches(@"\.pool-main\s*\{[^}]*gap: var\(--gutter\)", css);
-        Assert.Matches(@"\.pool-right\s*\{[^}]*gap: var\(--gutter\)", css);
-        Assert.Matches(@"\.pool-live\s*\{[^}]*gap: var\(--gutter\)", css);
     }
 
     [Fact]

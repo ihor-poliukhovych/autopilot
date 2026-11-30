@@ -860,3 +860,94 @@ answered (`InboxApiTests`).
 Consequences: the Inbox draws its own question card (`inbox.js`); the Pipeline panel keeps `needs.js`. Both store the
 same answer text ("Option A: ..."), though the Inbox shows the options as 1, 2, 3.
 
+
+## D-053 The Tasks page: shared filter chips over the loaded list, list 1 : panel 2 (accepted, 2026-11-29)
+
+The Tasks page had its own head (count buttons, Refresh, a search that asked the server for a paged flat list) and,
+with a task open, a fixed 520 px list beside the panel (D-048). The Task tab was a stack of cards with an always-open
+edit form. Part 3 of D-050 (#572) brings it to the reference design.
+
+Decision: the head spans the page above the list and the panel: the counts (still the triage filter, plus "In the
+pool"), the live indicator in place of Refresh (it reads every 5 s only while a run or a triage job is active), Group
+and "+ New task". Under it one row of the shared filter chips (State, Triage, Step, Label, Parent), "Flat list", Clear
+and the search. The page reads every open task and the tree once; the chips, the search and the sort (the shared
+header) work on that copy and send no request, and a filtered tree keeps the groups that hold a match. The page opens
+on State = Open; Clear goes back to that. With a task open the grid is `minmax(380px, 1fr) minmax(0, 2fr)` inside the
+centred width (this replaces the 520 px list of D-048; the counts no longer sit in the list), and the list is the
+compact one: id and updated, a two-line title, the step dots. The Task tab shows actions (Edit, Triage again, Close
+task, Start now, Add to pool), the facts (state and triage, labels, parent, depends on, created and updated), the
+triage reason, the description, the comments and the history. Edit opens the old form in place.
+
+Consequences: the paged `GET /tasks?pageSize=` stays in the API but the page no longer uses it. The run chip is only in
+the header. `editTaskForm` in `tasks.js` is the one hook the task-edit tasks (#371, #378-#382) replace.
+
+## D-054 The Pool page: the board layout, honest waiting groups and an estimate from the merge rate (accepted, 2026-11-29)
+
+The Pool page had a settings column on the left, a "Working now" sentence, a big hero card and a queue whose
+"Waiting for you" counted every parked task (66 at one point), though most waited for another task or for the pool.
+Its "about 38 min left" came from the average pace since the run started. Part 5 of D-050 (#574) brings it to the
+reference design and takes in #525 (percent done and an estimate) and #523 (say whom each task waits for).
+
+Decision: one function in Core, `PoolWaiting.Classify`, puts every task that waits into one of four groups with a reason
+code: waiting for you (a question, an owner-only category, retries used up, a gate finding), waiting for another task
+(depends on one that has not merged or did not finish; it names the task), waiting for a slot or for files (queued,
+busy slots, a shared hot file) and held by the pool (the master's decision limit, a pause, a triage in another
+process). The status API sends the list and the counts; the stepper's "Waiting for you" and the tile count only the
+first group, the others are chips next to Running, and the bar has one colour per group (amber only for "you"). The
+Inbox drops parked tasks that are not in the first group. `PoolEstimate` (Core, pure) gives percent done (merged of
+planned, the bar's numbers), the tasks left divided by the merge rate of the last 3 hours of this run (at least 3 merges,
+else "not enough data yet"), a range from the 1 hour and 6 hour rates, the tasks it leaves out, and when the run budget
+is reached at the agent-run rate of the last 3 hours. The finish time is whole minutes so two reads match.
+The page follows the board: a state bar with the live indicator and Pause pool, the Autopilot mode banner, six tiles,
+the progress panel, then Running now (a small four-step stepper per slot) and the queue (each row says what it waits
+for, "waits for #N" links to the task) beside the events and "Settings in effect", whose Change opens the old settings
+panel in place. It reads again every 10 s. The shell no longer draws its own "N in pool" strip.
+
+Consequences: Run pool, "Resume and run" and the timed pause (D-049), Pause, moving and removing tasks, Put back and
+the integration branch block stay as they were. Task links go to the Pipeline panel, not the Runs pages. A new park
+reason in `PoolRunner` must get a case in `PoolWaiting` or it counts as waiting for you.
+
+## D-055 The Pipeline page: one table, a compact list beside the panel, the panel with tabs on top (accepted, 2026-11-29)
+
+The Pipeline page was a column of cards in a 340 px list, with its own filter selects, a sort menu and a detail panel
+whose tabs sat under the title. Part 2 of D-050 (#571) brings the page and the shared detail panel to the reference
+design.
+
+Decision: with no task open the page is one full-width table: Work item (id, title, then owner, labels, branch and the
+System diff link), Next (the slot while it runs, else the action button), Autopilot steps (seven 12 px dots joined by
+lines, the current one pulses while it runs and is red while it waits, a label under it names the stage and what
+happens there), Cost (the sum of the task's agent runs) and Last (time since it moved). The column headers sort (the
+shared `sortHeader`, remembered per project); with no column chosen the activity order stays. Above it one bar with
+the counts (Needs you is the Inbox count) and the live indicator, then one row of the shared filter chips (State,
+Step, Next, Label, Owner), Running only, Clear and the search, with "N of M". Opening a task turns the table into the
+compact list (id and last, two-line title, the dots and the label) beside the panel, and the clicked task stays where
+it was on the screen. The panel has the tabs Task, Pipeline and System diff at the very top with "Open in a new tab"
+and a close button, then the big number, the title, Edit task and Triage again (not on the Task tab, which has its
+own), the mono meta line, and on the Pipeline tab: the steps, the questions (one line each, the open one expanded on
+the amber background), the run and the decision, Result and notes, the cost (step, start, amount, a total row) and
+the log (one track per stage, green where it passed, red where a line failed). The shared base gains `.bar`,
+`.stats`, `.filters .search`, `.shown`, `.panel` and the pill dot of `.toggle-pill`.
+
+Consequences: the sort menu, the filter selects and the card list are gone, with their CSS. A rerun over a failed
+stage pulses green instead of staying red. The server adds `cost` to each card and the slot to the running pool
+entry; nothing in the database changes.
+
+## D-056 The Runs pages are gone; a run address opens its task in the Pipeline panel (accepted, 2026-11-29)
+
+The Runs list (`#/p/<key>/runs`) and the run page (`#/p/<key>/runs/<id>`) repeated what the Pipeline panel shows
+since D-036 and D-055, and the owner asked to drop them (#571, which takes over #406).
+
+Decision: `runs.js`, its route and its CSS are removed. Any run address (`runs` or `run`, with or without an id)
+redirects: with a run id the router reads the run and opens its task in the Pipeline panel
+(`#/p/<key>/pipeline/<task id>`); without an id, or when the run cannot be read, it opens the Pipeline list. So the
+pool section's "Last run" link, notifications and old bookmarks keep working without a change. What only the Runs
+pages showed moves into the Pipeline: the gate report of the task's last run is a folded "Gate report of run #N"
+block in the panel (verdict and high risk, build and tests with the test counts and added skips, the size of the
+change, the base commit, the findings, and folded the draft text or why it was rejected, the files and the end of the
+build and test log), read from `GET /runs/<id>` when the person opens it; "Person agrees with gate" (n %) joins the
+Pipeline stats once a person has recorded a decision. The draft-PR decision buttons were already in the panel (D-051).
+
+Dropped: the run history table (the panel's log and cost cover each task), the raw diff view of a run (the System diff
+tab and the branch hold it), the Running card with Stop (the panel's job section has Stop), the "gate too lenient /
+too strict" counts and the first-pass rate and time-to-merge tiles (unused code). The `/runs` API stays: the Pipeline
+page reads its jobs and stats, and the panel reads one run.

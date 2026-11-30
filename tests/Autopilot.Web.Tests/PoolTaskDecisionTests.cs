@@ -58,7 +58,7 @@ public sealed class PoolTaskDecisionTests
             const pooled = detailPanel('k', item({}), card({ byPool: true }), { tab: 'progress' }, () => {}, [], async () => {});
             const queued = detailPanel('k', item({ inPool: true }), card({}), { tab: 'progress' }, () => {}, [], async () => {});
             console.log(JSON.stringify({ single: buttons(single), pooled: buttons(pooled), queued: buttons(queued),
-              runLog: find(pooled, e => e.attrs['data-action'] === 'run-log').length, note: text(pooled).includes('final PR') }));
+              runLog: find(pooled, e => e.attrs['data-action'] === 'gate-report').length, note: text(pooled).includes('final PR') }));
             """);
         if (r is not { } v) return;
         Assert.Equal(["decide-merged", "decide-rejected"], v.GetProperty("single").EnumerateArray().Select(x => x.GetString()));

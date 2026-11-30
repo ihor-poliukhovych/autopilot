@@ -1,16 +1,15 @@
 import { get, ApiError } from './api.js';
-import { h, clear, toast, loading, statsStrip } from './dom.js';
+import { h, clear, toast, loading } from './dom.js';
 import * as projects from './projects.js';
 import * as inbox from './inbox.js';
 import * as pipeline from './pipeline.js';
 import * as tasks from './tasks.js';
 import * as pool from './pool.js';
-import * as runs from './runs.js';
 import * as needs from './needs.js';
 import * as knowledge from './knowledge.js';
 import * as settings from './settings.js';
 import * as wizard from './wizard.js';
-import { pipelineHref, isOldRunsList } from './pipelinelink.js';
+import { pipelineHref, isOldRuns, runRedirect } from './pipelinelink.js';
 import { headerSwitch, refreshMode } from './settingsautopilot.js';
 import { parseRoute, projectPage } from './routes.js';
 import { watchBuild } from './build.js';
@@ -22,7 +21,7 @@ const TABS = [
   ['knowledge', 'Knowledge', knowledge], ['settings', 'Settings', settings],
 ];
 // Old addresses keep working; they sit under the Inbox tab.
-const LEGACY = { runs: runs, run: runs, needs: needs };
+const LEGACY = { needs: needs };
 // Pages drawn in the shared two-column layout.
 const view = document.getElementById('view');
 const tabs = document.getElementById('tabs');
@@ -98,7 +97,12 @@ async function route() {
   const mine = ++generation;
   if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
   const r = parse();
-  if (r.name === 'project' && isOldRunsList(r.tab, r.rest)) { location.replace(`#/p/${encodeURIComponent(r.key)}/pipeline`); return; }
+  // The Runs pages are gone (D-056): a run address opens the run's task in the Pipeline panel.
+  if (r.name === 'project' && isOldRuns(r.tab)) {
+    const to = await runRedirect(r.key, r.rest, id => get(`/projects/${encodeURIComponent(r.key)}/runs/${encodeURIComponent(id)}`));
+    if (mine === generation) location.replace(to);
+    return;
+  }
   // Each route draws into its own stage; only the newest route may put its stage on the page.
   const stage = h('div');
   const tabBar = h('div', { class: 'tabs-inner', style: 'display:contents' });
@@ -127,21 +131,8 @@ async function route() {
         renderTabs(tabBar, r, current);
         clear(tabs).append(tabBar);
         document.title = `${project.displayName} · Autopilot`;
-        // Each page draws its own columns; the shell reserves none.
-        let strip = null;
-        let target = stage;
-        if (page === 'pool') {
-          // The shared stats strip, shown on the Pool view first; the pool page keeps its own content below it.
-          const poolCounts = async () => {
-            const items = await get(`/projects/${encodeURIComponent(r.key)}/pool`);
-            return [['in pool', items.length]];
-          };
-          strip = statsStrip({ counts: await poolCounts().catch(() => []), onRefresh: poolCounts });
-          target = h('div');
-          stage.append(strip, target);
-        }
-        const inner = await screen.render({ view: target, project, key: r.key, rest: r.rest, state, go, refreshState }) || null;
-        stop = strip ? () => { strip.stop(); if (inner) inner(); } : inner;
+        // Each page draws its own columns and its own live indicator (the Pool page in its state bar, #574); the shell reserves none.
+        stop = await screen.render({ view: stage, project, key: r.key, rest: r.rest, state, go, refreshState }) || null;
       }
     } else if (r.name === 'new') {
       stop = await wizard.render({ view: stage, mode: 'new', state, go, refreshState }) || null;

@@ -91,7 +91,7 @@ public sealed class LiveIndicatorTests
             const pm = await import('./pipeline.js');
             const view = document.createElement('div');
             const stop = await pm.render({ view, key: 'k', rest: [], go: () => {} });
-            const rows = () => find(view, e => e.attrs['data-id'] !== undefined && has(e, 'pcard'));
+            const rows = () => find(view, e => e.attrs['data-id'] !== undefined && (has(e, 'prow') || has(e, 'it')));
             const clicked = rows()[1].attrs['data-id'];
             rows()[1].listeners.click();
             await new Promise(r => setTimeout(r, 10));
@@ -103,7 +103,7 @@ public sealed class LiveIndicatorTests
               links: find(view, e => e.tag === 'a' && /\/(inbox|runs)$/.test(e.attrs.href || '')).map(e => e.attrs.href),
               textButtons: find(view, e => e.tag === 'button' && text(e) === 'Refresh' && !has(e, 'refresh')).length,
               timer: !!timer, reads: api.reads - readsBefore,
-              clicked, selected: rows().filter(e => has(e, 'selected')).map(e => e.attrs['data-id']),
+              clicked, selected: rows().filter(e => has(e, 'cur')).map(e => e.attrs['data-id']),
             };
             stop();
             result.stopped = !timer.live;

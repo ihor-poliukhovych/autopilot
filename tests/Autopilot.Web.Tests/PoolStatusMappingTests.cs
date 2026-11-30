@@ -48,6 +48,17 @@ public sealed class PoolStatusMappingTests
     }
 
     [Fact]
+    public void A_pool_that_died_with_tasks_left_over_says_it_stopped_not_running()
+    {
+        var dead = Eval("m.summarySentence({ status: 'Running', poolAlive: false, leftOver: 4, slots: [{ id: '1', state: 'interrupted' }], parked: [], integration: { merges: [] } })");
+        var live = Eval("m.summarySentence({ status: 'Running', poolAlive: true, leftOver: 0, slots: [{ id: '1', state: 'running' }, { id: '2', state: 'running' }], parked: [], integration: { merges: [] } })");
+        if (dead is null || live is null) return;
+        Assert.StartsWith("Pool stopped: 4 tasks left over;", dead.Value.GetString());
+        Assert.DoesNotContain("Running:", dead.Value.GetString());
+        Assert.StartsWith("Running: 2 tasks;", live.Value.GetString());
+    }
+
+    [Fact]
     public void Put_back_posts_to_the_endpoint_and_reloads_the_page()
     {
         var result = Eval("""
@@ -64,44 +75,6 @@ public sealed class PoolStatusMappingTests
         Assert.Contains("putBack(key, row.id", pool, StringComparison.Ordinal);
         Assert.Contains("'Put back'", pool, StringComparison.Ordinal);
         Assert.Contains("interrupted ? h('button'", pool, StringComparison.Ordinal);
-    }
-
-    private static string States(JsonElement steps) => string.Join(",", steps.EnumerateArray().Select(s => s.GetProperty("state").GetString()));
-
-    [Theory]
-    [InlineData("Planned", "None", "current,todo,todo,todo,todo")]
-    [InlineData("Queued", "None", "current,todo,todo,todo,todo")]
-    [InlineData("Running", "Working", "done,current,todo,todo,todo")]
-    [InlineData("Running", "WaitingForSlot", "done,current,todo,todo,todo")]
-    [InlineData("Running", "PausedBudget", "done,current,todo,todo,todo")]
-    [InlineData("Running", "ParkedTasksWaiting", "done,current,todo,todo,todo")]
-    [InlineData("Reviewing", "Attack", "done,done,done,current,todo")]
-    [InlineData("ReadyForPerson", "None", "done,done,done,current,todo")]
-    [InlineData("NeedsPerson", "None", "done,done,current,todo,todo")]
-    [InlineData("Done", "None", "done,done,done,done,done")]
-    [InlineData("Failed", "None", "done,todo,todo,todo,todo")]
-    [InlineData("Cancelled", "None", "done,todo,todo,todo,todo")]
-    [InlineData("Paused", "finishing current tasks", "done,current,todo,todo,todo")]
-    [InlineData("Paused", "None", "done,current,todo,todo,todo")]
-    public void Each_backend_state_lands_on_one_of_the_five_steps(string status, string sub, string expected)
-    {
-        var steps = Eval($"m.stepper({{ status: '{status}', subStatus: '{sub}', parked: [], queue: [], slots: [] }})");
-        if (steps is null) return;
-        Assert.Equal(expected, States(steps.Value));
-        Assert.Equal(["Planned", "Running", "Waiting for you", "Final PR", "Done"], steps.Value.EnumerateArray().Select(s => s.GetProperty("name").GetString()!));
-    }
-
-    [Fact]
-    public void Waiting_for_you_is_amber_with_a_count_only_when_something_waits()
-    {
-        var some = Eval("m.stepper({ status: 'Running', subStatus: 'Working', parked: [{}, {}] })");
-        var none = Eval("m.stepper({ status: 'Running', subStatus: 'Working', parked: [] })");
-        if (some is null || none is null) return;
-        var waiting = some.Value.EnumerateArray().ElementAt(2);
-        Assert.Equal("need", waiting.GetProperty("state").GetString());
-        Assert.Equal(2, waiting.GetProperty("count").GetInt32());
-        Assert.Equal(JsonValueKind.Null, none.Value.EnumerateArray().ElementAt(2).GetProperty("count").ValueKind);
-        Assert.Equal("todo", none.Value.EnumerateArray().ElementAt(2).GetProperty("state").GetString());
     }
 
     [Fact]
@@ -230,11 +203,12 @@ public sealed class PoolStatusMappingTests
     }
 
     [Fact]
-    public void A_working_run_offers_Pause_next_to_Follow_the_run()
+    public void A_working_run_offers_Pause_pool()
     {
         var js = WwwrootFiles.Read("js/pool.js");
         Assert.Contains("post(`${base(key)}/pool/pause`)", js);
-        Assert.Contains("[status?.pause ? null : pause, h('a', { class: 'btn', href: pipelineHref(key, true) }, 'Follow the run')]", js);
+        Assert.Contains("? [status?.pause ? null : pause]", js);
+        Assert.Contains("'Pause pool')", js);
     }
 
     [Fact]
@@ -274,16 +248,14 @@ public sealed class PoolStatusMappingTests
     }
 
     [Fact]
-    public void The_stepper_chips_and_estimate_use_the_same_effective_state_as_the_pill()
+    public void The_chips_and_estimate_use_the_same_effective_state_as_the_pill()
     {
         // A CLI run: status still Planned, but the project is busy. Everything must read it as Running.
         var status = "{ status: 'Planned', busy: true, progress: { done: 0, total: 0, parked: 0 }, parked: [], slots: [], queue: [{ readiness: 'ready' }], agentRunsToday: 0 }";
         var effective = Eval($"m.effectiveStatus({status})");
-        var steps = Eval($"m.stepper({status})");
         var chips = Eval($"m.subChips({status}).chips.map(c => c.text)");
         var right = Eval($"m.statLine({status}).right.join('')");
         Assert.Equal("Running", effective!.Value.GetString());
-        Assert.Equal("done,current,todo,todo,todo", States(steps!.Value));
         Assert.Equal(["working"], chips!.Value.EnumerateArray().Select(c => c.GetString()!));
         Assert.StartsWith("agent runs used:", right!.Value.GetString());
     }

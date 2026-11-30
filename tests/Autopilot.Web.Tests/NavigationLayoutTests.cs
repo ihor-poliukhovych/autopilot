@@ -45,14 +45,16 @@ public sealed class NavigationLayoutTests
     }
 
     [Fact]
-    public void Stats_strip_helper_is_exported_and_shown_on_the_pool_view()
+    public void Stats_strip_helper_is_exported_and_the_pool_view_has_its_own_live_indicator()
     {
         var dom = Wwwroot("js/dom.js");
         Assert.Contains("export function statsStrip(", dom);
         Assert.Contains("'Refresh'", dom);
         Assert.Contains("export function liveIndicator(", dom);
         Assert.Contains("const live = liveIndicator({", dom);
-        Assert.Contains("statsStrip({", Wwwroot("js/app.js"));
+        // #574: the Pool page shows the live indicator in its own state bar; the shell adds no "N in pool" strip.
+        Assert.DoesNotContain("statsStrip({", Wwwroot("js/app.js"));
+        Assert.Contains("liveIndicator({ every: EVERY_S", Wwwroot("js/pool.js"));
     }
 
     [Fact]
@@ -72,12 +74,12 @@ public sealed class NavigationLayoutTests
     }
 
     [Fact]
-    public void Old_runs_run_and_needs_addresses_still_route_to_their_pages()
+    public void The_old_needs_address_still_routes_to_its_page_and_run_addresses_redirect()
     {
         var js = Wwwroot("js/app.js");
-        Assert.Contains("const LEGACY = { runs: runs, run: runs, needs: needs }", js);
+        Assert.Contains("const LEGACY = { needs: needs }", js);
         Assert.Contains("const page = projectPage(r.tab);", js);
-        Assert.Contains("if (tab === 'run') return 'runs';", Wwwroot("js/routes.js"));
+        Assert.Contains("isOldRuns(r.tab)", js); // D-056: the Runs pages are gone
     }
 
     [Fact]
@@ -121,7 +123,7 @@ public sealed class NavigationLayoutTests
         Assert.DoesNotContain("class: 'app-layout'", js);
         Assert.DoesNotContain("class: 'app-left'", js);
         Assert.Contains("view: stage", js);
-        Assert.Contains("class: 'app-layout pool-layout'", Wwwroot("js/pool.js"));
+        Assert.Contains("class: 'pool-page'", Wwwroot("js/pool.js"));
         Assert.Contains("class: 'app-layout tasks-layout'", Wwwroot("js/tasks.js"));
     }
 
@@ -133,7 +135,7 @@ public sealed class NavigationLayoutTests
         Assert.Contains("h('div', { class: 'app-layout tasks-layout', 'data-page': 'tasks' }, left, right)", js);
         Assert.Contains("class: 'app-left stack', 'data-part': 'task-list'", js);
         Assert.Contains("class: 'app-right open', 'data-part': 'task-detail'", js);
-        Assert.Contains("renderList({ ...ctx, view: left }", js);
+        Assert.Contains("renderList({ ...ctx, view: left, head: top }", js);
         // The right side is the shared detail panel (D-036), opened on the Task tab once a task is opened (task 436):
         // without one the table takes the page and no task is picked for the person.
         Assert.Contains("renderTaskPanel({ ...ctx, view: box }", js);
@@ -172,7 +174,7 @@ public sealed class NavigationLayoutTests
         Assert.DoesNotContain("link(key, 'inbox') }, 'Inbox'", js);
         Assert.DoesNotContain("link(key, 'runs') }, 'Runs'", js);
         Assert.Contains("liveIndicator({ every: 10", js);
-        Assert.Contains("class: 'pipeline-filters'", js);
+        Assert.Contains("class: 'filters pipeline-filters'", js);
         Assert.Matches(@"\.pipeline-filters\s*\{[^}]*flex-wrap: wrap", css);
         Assert.DoesNotMatch(@"\.pipeline-filters\s*\{[^}]*overflow", css);
         Assert.DoesNotContain("pipeline-list\"]", css);

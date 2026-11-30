@@ -1,10 +1,10 @@
 // Shared components of the new look (D-050): filter chips, the sortable table header and status dots.
 // The classes are styled in app.css; docs/knowledge/ui/look-base.md lists them. Pages build with these, not their own copies.
-import { h } from './dom.js';
+import { h, append } from './dom.js';
 
 let openChip = null;
 const closeOpen = () => { if (openChip) openChip.close(); };
-if (typeof document.addEventListener === 'function') {
+if (typeof globalThis.document?.addEventListener === 'function') {
   document.addEventListener('click', ev => { if (openChip && !openChip.contains(ev.target)) closeOpen(); });
   document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && openChip) { const btn = openChip.button; closeOpen(); btn.focus(); } });
 }
@@ -66,7 +66,7 @@ export function filterChip({ key, label, options = [], selected = [], allText = 
 /**
  * The sortable table header: one cell per column (role=columnheader with aria-sort), a button in each sortable one.
  * A click on the sorted column flips the direction; another column sorts ascending. The arrow marks the sorted column.
- * columns: [{ key, text, align: 'end', sortable: false }]; sort: { key, dir: 'asc' | 'desc' }; onSort({ key, dir }).
+ * columns: [{ key, text, align: 'end', sortable: false, cls: 'extra classes' }]; sort: { key, dir: 'asc' | 'desc' }; onSort({ key, dir }).
  * The page sets grid-template-columns on .sort-head to match its rows. Returns the element with setSort(sort).
  */
 export function sortHeader({ columns = [], sort = { key: null, dir: 'asc' }, onSort } = {}) {
@@ -74,8 +74,8 @@ export function sortHeader({ columns = [], sort = { key: null, dir: 'asc' }, onS
   const el = h('div', { class: 'sort-head', role: 'row' });
   const cells = columns.map(c => {
     const arrow = h('span', { class: 'sort-arrow', 'aria-hidden': 'true' });
-    const cell = h('span', { role: 'columnheader', class: c.align === 'end' ? 'end' : null });
-    if (c.sortable === false) cell.append(c.text);
+    const cell = h('span', { role: 'columnheader', class: [c.align === 'end' ? 'end' : null, c.cls].filter(Boolean).join(' ') || null });
+    if (c.sortable === false) append(cell, [c.text]);
     else {
       const btn = h('button', { type: 'button', 'data-sort': c.key }, c.text, arrow);
       btn.addEventListener('click', () => {
@@ -105,9 +105,8 @@ export const DOT_STATES = ['ok', 'now', 'wait', 'human', 'skip'];
 
 /** A 12px status dot with an accessible label. */
 export function statusDot(state = '', label = '') {
-  const el = h('span', { class: 'dot', role: label ? 'img' : null, 'aria-label': label || null, 'aria-hidden': label ? null : 'true' });
-  if (state) el.classList.add(state);
-  el.dataset.state = state;
+  const el = h('span', { class: state ? `dot ${state}` : 'dot', 'data-state': state, role: label ? 'img' : null, 'aria-label': label || null, 'aria-hidden': label ? null : 'true' });
+  if (el.dataset) el.dataset.state = state;
   return el;
 }
 

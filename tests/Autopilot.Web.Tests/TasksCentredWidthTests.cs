@@ -33,9 +33,10 @@ public sealed class TasksCentredWidthTests
     }
 
     [Fact]
-    public void With_a_task_open_on_a_wide_screen_the_list_column_fits_the_count_chips_on_one_line()
+    public void With_a_task_open_the_list_takes_one_part_and_never_less_than_380px()
     {
-        // The five count chips need about 510 px; a 380 px column wrapped them onto two lines.
-        Assert.Matches(@"@media \(min-width: 1200px\) \{ \.tasks-layout\.has-detail \{ --left-col: 520px; \} \}", Css());
+        // #572: the count chips sit above the list and the panel, so the list no longer needs 520 px for them;
+        // it takes a third of the centred width (about 470 px at 1440) and never less than 380 px.
+        Assert.Matches(@"\.tasks-layout\.has-detail \{ grid-template-columns: minmax\(380px, 1fr\) minmax\(0, 2fr\);", Css());
     }
 }

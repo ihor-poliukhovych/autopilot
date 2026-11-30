@@ -2,7 +2,20 @@ using Autopilot.Core.Workspace;
 
 namespace Autopilot.Web;
 
-public sealed record TaskBody(string? Title, string? Body, string[]? Labels);
+public sealed record TaskBody(string? Title, string? Body, string[]? Labels)
+{
+    /// <summary>Write paths, stored in the text's "Paths:" line. Null leaves them; an empty list removes the line.</summary>
+    public string[]? Paths { get; init; }
+
+    /// <summary>Parent task number; 0 clears the parent; null leaves it.</summary>
+    public int? Parent { get; init; }
+
+    /// <summary>"open" or "closed"; null leaves it.</summary>
+    public string? State { get; init; }
+
+    /// <summary>The version the editor loaded. When it differs from the stored one the save is refused with 409.</summary>
+    public int? Version { get; init; }
+}
 
 public sealed record TextBody(string? Text);
 
@@ -58,6 +71,9 @@ internal static class Endpoints
 
         // ----- feedback: builds the prefilled GitHub new-issue address; nothing is sent from here -----
         api.MapPost("/feedback", (FeedbackBody b) => Feedback.Build(b, WebUi.Version, Feedback.OperatingSystem, Feedback.LocalNames()));
+        // Error-report mode: the preview only redacts; the confirm redacts again and hands the text to IErrorReportSink.
+        api.MapPost("/feedback/error-report/preview", (ErrorReportPreviewBody b) => ErrorReport.Preview(b));
+        api.MapPost("/feedback/error-report/confirm", (ErrorReportConfirmBody b, IErrorReportSink sink, CancellationToken ct) => ErrorReport.ConfirmAsync(b, sink, ct));
 
         // ----- projects and the wizard -----
         api.MapGet("/projects", (WebUiOptions o) => new ProjectRegistry(o.Workspace).List().Select(Summary));
@@ -82,6 +98,22 @@ internal static class Endpoints
         project.MapPost("/setup/check",(string key, StepBody b, ProjectScopes p, SetupService s, CancellationToken ct) =>
             s.CheckAsync(b.Step, b.Draft with { Key = key, RepositoryFolder = p.Get(key).Project.RepositoryFolder }, ct));
 
+        // ----- onboarding analysis: estimate, start (only with an explicit confirm; runs in the background) and state -----
+        api.MapGet("/onboarding/estimate", () => OnboardingOperations.Estimate());
+        project.MapGet("/onboarding/estimate", (string key, ProjectScopes p) =>
+        {
+            p.Get(key);
+            return OnboardingOperations.Estimate();
+        });
+        project.MapGet("/onboarding/state", (string key, ProjectScopes p, OnboardingOperations o) => o.State(p.Get(key)));
+        project.MapPost("/onboarding/start", (string key, OnboardingStartBody? b, ProjectScopes p, OnboardingOperations o) =>
+        {
+            var state = o.Start(p.Get(key), b);
+            return state.State == OnboardingOperations.Running
+                ? Results.Accepted($"/api/projects/{key}/onboarding/state", state)
+                : Results.Ok(state);
+        });
+
         project.MapPost("/azure-devops/import", (string key, ImportBody b, ProjectScopes p, SetupService s, CancellationToken ct) =>
             s.ImportAsync(p.Get(key), b.DryRun, b.Limit, ct));
 
@@ -98,10 +130,19 @@ internal static class Endpoints
         tasks.MapPost("/{number:int}/parent", (string key, int number, ParentBody b, ProjectScopes p, TaskOperations t) =>
             t.SetParent(p.Get(key), number, b.ParentId));
         tasks.MapGet("/{number:int}", (string key, int number, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.DetailAsync(p.Get(key), number, ct));
-        tasks.MapPut("/{number:int}", (string key, int number, TaskBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
+        tasks.MapPut("/{number:int}", async (string key, int number, TaskBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
         {
-            t.Update(p.Get(key), number, b.Title, b.Body, b.Labels);
-            return t.DetailAsync(p.Get(key), number, ct);
+            try
+            {
+                t.Save(p.Get(key), number, b);
+            }
+            catch (Autopilot.Core.Tasks.TaskVersionConflictException e)
+            {
+                var reason = $"The task changed since you loaded it: {e.Message}.";
+                return Results.Json(new { error = reason, problems = new[] { reason }, version = e.CurrentVersion, reason = e.Message }, statusCode: 409);
+            }
+
+            return Results.Ok(await t.DetailAsync(p.Get(key), number, ct));
         });
         tasks.MapPost("/{number:int}/comments", (string key, int number, TextBody b, ProjectScopes p, TaskOperations t) =>
             t.Comment(p.Get(key), number, b.Text ?? string.Empty));
