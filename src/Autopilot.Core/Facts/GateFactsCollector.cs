@@ -294,6 +294,18 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         await git.AddDetachedWorktreeAsync(path, commit, ct).ConfigureAwait(false);
         try
         {
+            if (!string.IsNullOrWhiteSpace(config.Commands.Setup))
+            {
+                log.AppendLine($"== {label} setup: {config.Commands.Setup}");
+                var setup = await ShellRunner.RunAsync(config.Commands.Setup, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
+                AppendLog(log, setup);
+                if (!setup.Succeeded)
+                {
+                    log.AppendLine($"Setup failed: the setup command \"{config.Commands.Setup}\" did not succeed, so build and test were not run. Fix the setup command (commands.setup) or the output above.");
+                    return new CheckoutRun(false, false, TrxCounts.None, setup, null, config.Commands.Test);
+                }
+            }
+
             log.AppendLine($"== {label} ({commit[..Math.Min(12, commit.Length)]}): {config.Commands.Build}");
             var build = await ShellRunner.RunAsync(config.Commands.Build, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
             AppendLog(log, build);
