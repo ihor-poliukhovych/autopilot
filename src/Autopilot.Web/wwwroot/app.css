@@ -304,10 +304,10 @@ td.actions { white-space: nowrap; text-align: right; }
 .banner.bad { background: var(--red-soft); border-color: var(--red); }
 .banner.info { background: var(--sel); border-color: var(--blue); }
 .banner ul { margin: .3rem 0 0 1.1rem; padding: 0; }
-.banner.ok { background: var(--ok-soft); border-color: var(--ok); }
+.banner.ok { background: var(--green-soft); border-color: var(--green); }
 
 /* update banner: quiet strip under the tabs; the Update button and its log */
-.update-banner { margin: var(--s2) var(--s4) 0; padding: var(--s2) var(--s3); background: var(--accent-soft); border: 1px solid var(--accent); border-radius: var(--radius-sm); font-size: var(--fs-sm); }
+.update-banner { margin: var(--s2) var(--s4) 0; padding: var(--s2) var(--s3); background: var(--blue-soft); border: 1px solid var(--blue); border-radius: var(--radius-sm); font-size: var(--fs-sm); }
 .update-banner[hidden] { display: none; }
 .update-row { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
 .update-progress { margin-top: var(--s2); }
