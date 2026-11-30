@@ -21,8 +21,8 @@ public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsP
 
     public ClaudeLoginStart StartLogin()
     {
-        var problem = Autopilot.ClaudeCode.ClaudeAuth.StartLogin(ClaudeExecutable);
-        return new ClaudeLoginStart(problem is null, Autopilot.ClaudeCode.ClaudeAuth.LoginCommand, problem);
+        var login = Autopilot.ClaudeCode.ClaudeAuth.StartLogin(ClaudeExecutable);
+        return new ClaudeLoginStart(login.Started, Autopilot.ClaudeCode.ClaudeAuth.LoginCommand, login.Problem, login.Url, login.Hint);
     }
 
     public async Task<IReadOnlyList<CheckLine>> RunAsync(SetupCheckRequest request, CancellationToken ct)
