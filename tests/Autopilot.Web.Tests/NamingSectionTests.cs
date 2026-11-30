@@ -183,12 +183,13 @@ public sealed class NamingSectionTests
         Assert.Equal("default", analyzed.GetProperty("naming").GetProperty("parts")[0].GetProperty("marker").GetString());
 
         var edited = JsonNode.Parse(draft.GetRawText())!.AsObject();
+        edited["writablePaths"] = new JsonArray("src/**");
         edited["branchTemplate"] = "feature/{id}-{slug}";
         edited["commitTemplate"] = "{type}: {subject} #{id}";
         edited["prTitleTemplate"] = "{title} #{id}";
-        var (created, _) = await ui.PostAsync("/api/projects", edited);
+        var (created, createdBody) = await ui.PostAsync("/api/projects", edited);
 
-        Assert.Equal(HttpStatusCode.Created, created);
+        Assert.True(created == HttpStatusCode.Created, createdBody.GetRawText());
         var config = ConfigLoader.Load(folder, ui.Workspace.ProjectFolder(edited["key"]!.GetValue<string>()));
         Assert.Equal("feature/{id}-{slug}", config.BranchTemplate);
         Assert.Equal("{type}: {subject} #{id}", config.CommitTemplate);

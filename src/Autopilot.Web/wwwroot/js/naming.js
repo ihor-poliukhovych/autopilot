@@ -73,8 +73,14 @@ export function namingBlock(draft, naming, { onValidity = () => {}, preview = bo
     }
   };
 
-  // Initial values come with the analysis; no round trip is needed to show them.
-  for (const part of naming.parts) show(part.setting, markerOf(draft[part.setting], part.detectedValue), { example: part.example, problems: part.problems });
-  onValidity(naming.valid);
+  // The draft may have been restored with edited templates, so the analysis' example, problems and validity can be
+  // stale: show the markers now and re-check the draft's actual values with the server.
+  // The analysis' own example is only used for a part the draft left empty; the refresh replaces everything anyway.
+  for (const part of naming.parts) {
+    const untouched = !String(draft[part.setting] ?? '').trim();
+    show(part.setting, markerOf(draft[part.setting], part.detectedValue), untouched ? { example: part.example, problems: part.problems } : null);
+  }
+  onValidity(naming.parts.every(p => !String(draft[p.setting] ?? '').trim()) ? naming.valid : true);
+  refresh();
   return box;
 }
