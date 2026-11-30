@@ -73,8 +73,9 @@ export function addPathsLine(text, cursor) {
 
 /**
  * The '+ depends-on' and '+ slice-of' helpers: adds the label `prefix` to the Labels line (cursor after it, so
- * the id can be typed), or inserts 'Labels: <prefix>' at the cursor when there is no Labels line. When a label
- * with that prefix is already there, the text stays the same and the cursor goes to that label.
+ * the id can be typed), or inserts 'Labels: <prefix>' at the cursor when there is no Labels line. Finished labels
+ * with that prefix (such as 'depends-on:370') do not block a new one, so a task can have several. Only when a
+ * bare, unfinished prefix label is already there does the text stay the same; the cursor then goes after it.
  */
 export function addLabelPrefix(text, cursor, prefix) {
   const src = String(text ?? '');
@@ -82,10 +83,14 @@ export function addLabelPrefix(text, cursor, prefix) {
   if (!m) return placeLine(src, cursor, `Labels: ${prefix}`);
   const end = m.index + m[0].length;
   const bodyStart = end - m[1].length;
-  const existing = parseLabelsLine(src).find(l => l.startsWith(prefix));
-  if (existing) {
-    const offset = m[1].indexOf(existing);
-    return { text: src, cursor: bodyStart + offset + existing.length };
+  if (parseLabelsLine(src).includes(prefix)) {
+    // A bare, unfinished prefix label is already there: move the cursor right after it, add nothing.
+    let pos = 0;
+    for (const part of m[1].split(',')) {
+      const lead = part.length - part.trimStart().length;
+      if (part.trim() === prefix) return { text: src, cursor: bodyStart + pos + lead + prefix.length };
+      pos += part.length + 1;
+    }
   }
   const kept = m[1].replace(/[\s,]+$/, '');
   const line = src.slice(m.index, m.index + 'Labels:'.length) + ' ' + (kept ? `${kept}, ` : '') + prefix;

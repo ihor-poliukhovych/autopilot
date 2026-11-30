@@ -150,12 +150,15 @@ public sealed class TaskEditLinesTests
             const once = m.addLabelPrefix('# T\nbody', 3, 'depends-on:');
             const twice = m.addLabelPrefix(once.text, 0, 'depends-on:');
             const there = m.addLabelPrefix('Labels: ui, depends-on:370, pool', 0, 'depends-on:');
+            const again = m.addLabelPrefix(there.text, 0, 'depends-on:');
+            const bare = m.addLabelPrefix('Labels: depends-on:370, depends-on:, ui', 0, 'depends-on:');
             const slice = m.addLabelPrefix('Labels: slice-of-4', 0, 'slice-of-');
+            const sliceAgain = m.addLabelPrefix(slice.text, 0, 'slice-of-');
             console.log(JSON.stringify([twice.text === once.text, twice.text.split('\n').filter(l => l.startsWith('Labels')).length,
-              there.text, there.cursor, slice.text]));
+              there, again.text === there.text, again.cursor, bare, slice.text, sliceAgain.text === slice.text]));
             """);
         if (r is null) return;
-        Assert.Equal("""[true,1,"Labels: ui, depends-on:370, pool",26,"Labels: slice-of-4"]""", Json(r));
+        Assert.Equal("""[true,1,{"text":"Labels: ui, depends-on:370, pool, depends-on:","cursor":45},true,45,{"text":"Labels: depends-on:370, depends-on:, ui","cursor":35},"Labels: slice-of-4, slice-of-",true]""", Json(r));
     }
 
     [Fact]
