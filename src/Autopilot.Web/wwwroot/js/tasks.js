@@ -4,7 +4,8 @@ import { filterChip } from './ui.js';
 import { modelPanel } from './modelpanel.js';
 import { defaultFilter, isChanged, isFiltered, taskEntries, matches, chipOptions, pruneTree, sortNodes, plainLabels, dependsOn } from './tasks-filter.js';
 import { expandedStore, findNode } from './tree.js';
-import { parseEditRoute, renderShell } from './taskedit.js';
+import { parseEditRoute, renderShell, isTrackerTask } from './taskedit.js';
+import { createChangeStore } from './taskedit-store.js';
 import { taskActions } from './taskedit-actions.js';
 import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel } from './pipeline.js';
 import { renderTable, treeRows, triagePill, labelClass, dayTime } from './tasks-table.js';
@@ -43,7 +44,11 @@ export async function render(ctx) {
     if (!sel.id) return;
     right.append(h('div', { class: 'tt-close-row' },
       h('button', { type: 'button', class: 'link tt-close', 'data-action': 'close-task', 'aria-label': 'Close the task and show the whole table', onclick: () => select(null) }, 'Close')));
-    if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) { right.append(renderShell(sel.id, { actions: taskActions(ctx.key) })); return; }
+    if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) {
+      const tracker = await trackerShellOptions(ctx.key, sel.id);
+      right.append(tracker ? renderShell(sel.id, { actions: taskActions(ctx.key), ...tracker }) : renderShell(sel.id, { actions: taskActions(ctx.key) }));
+      return;
+    }
     const group = findNode(sel.tree || [], sel.id);
     const box = h('div', { class: 'stack' });
     right.append(box);
@@ -54,6 +59,25 @@ export async function render(ctx) {
   const stop = await renderList({ ...ctx, view: left, head: top }, sel, select);
   await sel.loadDetail();
   return stop;
+}
+
+/**
+ * Options that make the edit page read only for a tracker task (ExternalId or ExternalUrl set): the loaded values,
+ * the tracker link, the last sync time and the version. Null for a local task (or when the task cannot be read).
+ */
+async function trackerShellOptions(key, id) {
+  let detail;
+  try { detail = await get(`${base(key)}/tasks/${encodeURIComponent(id)}`); }
+  catch (e) { toast(e.message, true); return null; }
+  const task = detail?.task;
+  if (!isTrackerTask(task)) return null;
+  const store = createChangeStore({
+    title: { label: 'Title', value: task.title ?? '' },
+    text: { label: 'Text', value: task.body ?? '' },
+    labels: { label: 'Labels', value: Array.isArray(task.labels) ? task.labels : [] },
+  });
+  return { readOnly: true, store, version: detail.version ?? null, externalUrl: task.externalUrl || null, lastSyncedAt: detail.lastSyncedAt ?? null,
+    state: task.state === 'closed' || task.closed ? 'closed' : 'open' };
 }
 
 function descendantIds(node, out = new Set()) {

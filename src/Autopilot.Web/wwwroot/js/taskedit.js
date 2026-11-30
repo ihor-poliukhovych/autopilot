@@ -22,6 +22,19 @@ export function isSaveKey(ev) {
   return !!ev && (ev.ctrlKey || ev.metaKey) && !ev.altKey && String(ev.key || '').toLowerCase() === 's';
 }
 
+/** The sync line of the tracker banner: 'Last synced 2026-11-30 14:05' (local time), or 'Not synced yet' without a time. */
+export function syncText(at) {
+  const d = at ? new Date(at) : null;
+  if (!d || Number.isNaN(d.getTime())) return 'Not synced yet';
+  const p = n => String(n).padStart(2, '0');
+  return `Last synced ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** True for a task that comes from a tracker (ExternalId or ExternalUrl set); the edit page is read only for its title, text and labels. */
+export function isTrackerTask(task) {
+  return !!task && !!(task.externalId || task.externalUrl);
+}
+
 /**
  * Shell of the task edit page: header, text editor, side panel and History / Comments strip. No network:
  * `actions` ({ create, save, close, reopen }, see taskedit-actions.js) does the requests.
@@ -34,16 +47,19 @@ export function isSaveKey(ev) {
  */
 export function renderShell(id, { store, state = 'open', readOnly = false, onSave, history = [], comments = [], project, postComment,
   isNew = false, actions = {}, onCreated, onTriage, onAddToPool, confirm, version = null, onReload,
-  clipboard = globalThis.navigator?.clipboard } = {}) {
+  clipboard = globalThis.navigator?.clipboard, externalUrl = null, lastSyncedAt = null, openLink } = {}) {
   const changes = store || createChangeStore({ title: { label: 'Title', value: '' }, text: { label: 'Text', value: '' } });
-  const panel = sidePanel({ isNew });
+  // Tracker projects: labels show as chips only (no remove button, no add input).
+  const panel = sidePanel(readOnly && Array.isArray(changes.get('labels'))
+    ? { isNew, readOnly, labels: changes.get('labels') }
+    : { isNew });
   const page = h('div', { class: 'te-page', 'data-part': 'task-edit', 'data-task': isNew ? 'new' : String(id), 'aria-busy': 'false' });
   let head = null;
   const saver = store && actions.save
     ? createSaveFlow({ store: changes, readOnly, version, getState: () => head?.mode.state, send: body => actions.save(head.mode.number, body) })
     : null;
   head = editHeader({
-    store: changes, number: isNew ? null : id, state, readOnly, onSave, isNew, onTriage, onAddToPool, confirm, saver,
+    store: changes, number: isNew ? null : id, state, readOnly, onSave, isNew, onTriage, onAddToPool, confirm, saver, externalUrl, openLink,
     onCreate: actions.create && (() => actions.create({ title: changes.get('title'), text: changes.get('text'), labels: changes.get('labels') })),
     onCreated: task => {
       panel.setNew(false);
@@ -90,11 +106,19 @@ export function renderShell(id, { store, state = 'open', readOnly = false, onSav
       reload),
     copied);
   banner.hidden = true;
+  if (readOnly) editor.textarea.className += ' te-locked';
   const columns = h('div', { class: 'te-columns', 'data-part': 'te-columns' },
-    h('div', { class: 'te-text', 'data-part': 'te-text' }, editor),
+    h('div', { class: 'te-text', 'data-part': 'te-text' }, editor,
+      readOnly ? h('span', { class: 'te-lock', 'data-part': 'te-text-lock', title: 'Edited in the tracker', 'aria-hidden': 'true' }) : null),
     h('aside', { class: 'te-side', 'data-part': 'te-side' }, panel));
+  const tracker = readOnly
+    ? h('div', { class: 'te-tracker-banner', 'data-part': 'te-tracker-banner', role: 'note' },
+      'Title, text and labels are edited in the tracker. ',
+      h('span', { class: 'te-tracker-sync', 'data-part': 'te-tracker-sync' }, syncText(lastSyncedAt)))
+    : null;
   page.append(
     header,
+    ...(tracker ? [tracker] : []),
     progress,
     banner,
     columns,

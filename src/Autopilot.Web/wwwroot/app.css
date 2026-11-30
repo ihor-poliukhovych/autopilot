@@ -502,6 +502,18 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
   .te-actions button { min-height: var(--h-touch); min-width: var(--h-touch); }
   .te-banner-btn { min-height: var(--h-touch); }
 }
+/* Tracker projects (read only): info banner, dashed fields with a lock, link as the primary action. */
+.te-tracker-banner { padding: var(--sp-8) var(--sp-12); font-size: var(--fs-body); color: var(--text); background: var(--blue-soft); border: 1px solid var(--blue); border-left-width: 4px; border-radius: var(--radius-panel); overflow-wrap: anywhere; }
+.te-tracker-sync { color: var(--muted); }
+.te-title[readonly], .te-textarea[readonly].te-locked { border: 1px dashed var(--faint); }
+.te-title[readonly] { padding-left: var(--s2); }
+.te-lock { position: relative; flex: none; width: 12px; height: 9px; margin-top: 5px; border-radius: 2px; background: var(--muted); }
+.te-lock::before { content: ""; position: absolute; left: 2px; top: -6px; width: 4px; height: 5px; border: 2px solid var(--muted); border-bottom: 0; border-radius: 4px 4px 0 0; }
+.te-text { position: relative; }
+.te-text > .te-lock { position: absolute; top: 14px; right: 14px; }
+.te-open-tracker { display: inline-flex; align-items: center; height: var(--h-control); padding: 0 var(--s3); border-radius: var(--radius-control); background: var(--blue); color: var(--surface); font-weight: 600; text-decoration: none; white-space: nowrap; }
+.te-open-tracker:hover { background: var(--blue-hover); }
+@media (max-width: 600px) { .te-open-tracker { min-height: var(--h-touch); min-width: var(--h-touch); } }
 .te-columns { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: var(--s3); align-items: start; }
 .te-text, .te-side, .te-strip { min-width: 0; }
 .te-editor { display: grid; gap: var(--s2); }

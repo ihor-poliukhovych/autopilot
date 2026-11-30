@@ -154,7 +154,7 @@ public sealed class TaskEditSaveTests
         var r = Run("const d = later(); const bodies = []; const store = mkStore(); store.set('paths', ['src/Other/**']);"
             + "const p = T.renderShell(12, { store, readOnly: true, version: 3, actions: { save: (n, body) => { bodies.push(body); return d.p; } } });"
             + "const ro = () => [p.header.find('te-title').readOnly, p.editor.textarea.readOnly];"
-            + "const before = ro(); const run = p.header.find('te-save').click(); await tick(); const during = ro(); d.done({ version: 4 }); await run;"
+            + "const before = ro(); const run = p.header.requestSave(); await tick(); const during = ro(); d.done({ version: 4 }); await run;"
             + "console.log(JSON.stringify([before, during, ro(), bodies, store.get('title'), store.get('text')]));");
         if (r is null) return;
         Assert.Equal("[[true,true],[true,true],[true,true],[{\"paths\":[\"src/Other/**\"],\"parent\":4,\"state\":\"open\",\"version\":3}],\"Sample task\",\"Sample text\"]",
