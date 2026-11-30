@@ -837,7 +837,13 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .logview-text { margin: 0; padding: 8px 12px; max-height: 360px; background: var(--log); color: var(--text); font: 12px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .logview-text.nowrap { white-space: pre; overflow-wrap: normal; }
 .logview > .link { margin: 6px 10px; }
+.slog .log-line .open-log.prominent { color: var(--red); border-color: var(--red); font-weight: 700; }
+.pdetail-job .open-log.prominent { color: var(--red); border-color: var(--red); font-weight: 700; }
+.logview-files { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line-soft); }
+.logview-files button[aria-pressed="true"] { border-color: var(--link); color: var(--link); }
+.pdetail-empty { margin: 12px 0; color: var(--muted); }
 @media (max-width: 640px) { .logview-bar button { min-height: 44px; } }
+@media (max-width: 640px) { .logview-files button { min-height: 44px; } }
 @media (max-width: 760px) {
   .rp { padding: 0 14px 18px; }
   .rp .ptabs { margin: 0 -14px; padding-left: 10px; }

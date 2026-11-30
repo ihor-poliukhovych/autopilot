@@ -22,19 +22,41 @@ export function logViewer({ key, taskId, dir, title, time }) {
     show();
   };
 
-  more.onclick = () => load(start).catch(fail);
+  more.addEventListener('click', () => load(start).catch(fail));
   const wrap = h('button', { type: 'button', class: 'sm', 'data-action': 'log-wrap', 'aria-pressed': 'true',
     onclick: () => { const on = wrap.getAttribute('aria-pressed') !== 'true'; wrap.setAttribute('aria-pressed', String(on)); pre.classList.toggle('nowrap', !on); } }, 'Wrap');
   const copy = h('button', { type: 'button', class: 'sm', 'data-action': 'log-copy',
     onclick: () => copyText(text, copy) }, 'Copy');
+  const copyAll = h('button', { type: 'button', class: 'sm', 'data-action': 'log-copy-all',
+    onclick: () => copyText(`Step: ${title || 'step'}\nTask: ${taskId}\nTime: ${time || ''}\n\n${text}`, copyAll) }, 'Copy all');
   const download = h('button', { type: 'button', class: 'sm', 'data-action': 'log-download',
     onclick: () => downloadText(text, name.replace(/\.json$/i, '.txt')) }, 'Download');
+  const files = h('div', { class: 'logview-files', 'data-part': 'log-files', role: 'group', 'aria-label': 'Files of this step', hidden: true });
 
   const root = h('div', { class: 'logview', 'data-part': 'log-viewer', role: 'region', 'aria-label': `Log of ${title || 'step'}`, 'data-task': taskId, 'data-time': time || '' },
-    h('div', { class: 'logview-bar' }, h('strong', {}, title || 'Log'), note, h('span', { class: 'grow' }), wrap, copy, download), pre, more);
+    h('div', { class: 'logview-bar' }, h('strong', {}, title || 'Log'), note, h('span', { class: 'grow' }), wrap, copy, copyAll, download), files, pre, more);
+
+  const fileButtons = [];
+  // The buttons that switch between the files of the step; shown only when there is more than one.
+  const choose = async p => {
+    path = p; text = ''; start = 0;
+    for (const [fp, b] of fileButtons) b.setAttribute('aria-pressed', String(fp === p));
+    pre.textContent = 'Loading…';
+    await load(null);
+  };
+  const drawFiles = list => {
+    if (!list || list.length < 2) return;
+    files.hidden = false;
+    for (const f of list) {
+      const b = h('button', { type: 'button', class: 'sm', 'data-action': 'log-file', 'data-path': f.path, 'aria-pressed': String(f.path === path),
+        onclick: () => choose(f.path).catch(fail) }, f.name);
+      fileButtons.push([f.path, b]);
+      files.append(b);
+    }
+  };
 
   get(`${base(key)}/logs/files?dir=${encodeURIComponent(dir)}`)
-    .then(f => { if (!f.defaultPath) throw new Error('This step has no log.'); path = f.defaultPath; return load(null); })
+    .then(f => { if (!f.defaultPath) throw new Error('This step has no log.'); path = f.defaultPath; drawFiles(f.files); return load(null); })
     .catch(fail);
   return root;
 }
