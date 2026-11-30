@@ -92,6 +92,71 @@ public sealed class PipelineNextBannerTests
         Assert.Equal(0, v.GetProperty("pool").GetArrayLength());
     }
 
+    private const string StateInfo = """
+        const state = (item, jobs = [], opts = {}) => {
+          const p = detailPanel('k', item, card(), { tab: 'progress' }, () => {}, jobs, async () => {}, null, null, { from: 'pipeline', ...opts });
+          return {
+            banner: find(p, e => e.attrs['data-part'] === 'next-banner').map(e => text(e)),
+            kind: find(p, e => e.attrs['data-part'] === 'next-banner').map(e => e.attrs['data-state']),
+            runPool: find(p, e => e.attrs['data-action'] === 'run-pool').map(e => ({ text: text(e), href: e.attrs.href })),
+            edit: find(p, e => e.attrs['data-action'] === 'edit-task' && String(e.attrs.class || '').includes('primary')).map(text),
+            starts: find(p, e => ['implement-now', 'add-to-pool', 'triage-this'].includes(e.attrs['data-action'])).length,
+            reasons: find(p, e => e.attrs['data-part'] === 'stage-reason').map(text),
+          };
+        };
+        """;
+
+    [Fact]
+    public void A_task_in_the_pool_while_the_pool_is_stopped_links_Run_pool_to_the_confirm_dialog()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + StateInfo + """
+            const item = { id: 1, title: 'One', lastRun: { id: 'r' }, triage: { label: 'agent-ready' }, inPool: true };
+            console.log(JSON.stringify({ stopped: state(item, [], { pool: 'stopped' }), paused: state(item, [], { pool: 'paused' }), running: state(item, [], { pool: 'running' }) }));
+            """);
+        if (r is not { } v) return;
+        var stopped = v.GetProperty("stopped");
+        Assert.Contains("The pool is stopped. Run pool", stopped.GetProperty("banner")[0].GetString());
+        var link = Assert.Single(stopped.GetProperty("runPool").EnumerateArray());
+        Assert.Equal("Run pool", link.GetProperty("text").GetString());
+        Assert.Equal("#/p/k/pool/run", link.GetProperty("href").GetString());
+        Assert.Equal(["The pool is stopped"], stopped.GetProperty("reasons").EnumerateArray().Select(x => x.GetString()));
+        Assert.Contains("The pool is paused. Run pool", v.GetProperty("paused").GetProperty("banner")[0].GetString());
+        Assert.Equal(0, v.GetProperty("running").GetProperty("banner").GetArrayLength());
+    }
+
+    [Fact]
+    public void A_needs_human_task_says_what_is_missing_and_offers_Edit_task()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + StateInfo + """
+            console.log(JSON.stringify(state({ id: 1, title: 'One', lastRun: { id: 'r' }, triage: { label: 'needs-human', reason: 'which database to use' } })));
+            """);
+        if (r is not { } v) return;
+        Assert.Contains("Missing: which database to use", v.GetProperty("banner")[0].GetString());
+        Assert.Equal(["Edit task"], v.GetProperty("edit").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, v.GetProperty("starts").GetInt32());
+    }
+
+    [Fact]
+    public void A_running_task_shows_the_step_and_since_when_and_no_start_button()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + StateInfo + """
+            const ready = { id: 1, title: 'One', lastRun: { id: 'r' }, triage: { label: 'agent-ready' } };
+            const job = [{ job: { id: 'j1', workItemId: '1', kind: 'implement', isActive: true, status: 'running', step: 'Review 1', stepStartedAt: '2026-11-30T10:05:00Z' } }];
+            console.log(JSON.stringify({ job: state(ready, job), slot: state({ ...ready, inPool: true }, [], { pool: 'stopped', running: { stage: 'Gate', since: '2026-11-30T10:05:00Z', pool: true } }) }));
+            """);
+        if (r is not { } v) return;
+        foreach (var name in new[] { "job", "slot" })
+        {
+            var s = v.GetProperty(name);
+            Assert.Equal(["running"], s.GetProperty("kind").EnumerateArray().Select(x => x.GetString()));
+            Assert.Contains("since", s.GetProperty("banner")[0].GetString());
+            Assert.Equal(0, s.GetProperty("starts").GetInt32());
+            Assert.Equal(0, s.GetProperty("runPool").GetArrayLength());
+        }
+        Assert.Contains("Review 1", v.GetProperty("job").GetProperty("banner")[0].GetString());
+        Assert.Contains("Gate", v.GetProperty("slot").GetProperty("banner")[0].GetString());
+    }
+
     [Fact]
     public void An_agent_ready_task_already_in_the_pool_offers_no_Implement_now()
     {

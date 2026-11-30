@@ -6,7 +6,7 @@ import { defaultFilter, isChanged, isFiltered, taskEntries, matches, chipOptions
 import { expandedStore, findNode } from './tree.js';
 import { parseEditRoute, renderShell } from './taskedit.js';
 import { taskActions } from './taskedit-actions.js';
-import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel } from './pipeline.js';
+import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel, runningOf, poolStateOf } from './pipeline.js';
 import { descriptionNodes, imageInput } from './attachments.js';
 import { parseAcceptance, composeBody, acceptanceField, acceptanceBlock } from './acceptance.js';
 import { renderTable, treeRows, triagePill, labelClass, dayTime } from './tasks-table.js';
@@ -500,6 +500,8 @@ async function renderTaskPanel(ctx, sel, changed) {
   const state = { tab: null };
   let steps = null;
   let question = null;
+  let pool = null;
+  const running = runningOf(sel.data, []).get(id) || null;
   const reload = async () => { await changed?.(); };
   const paint = () => {
     if (String(sel.id) !== id) return;
@@ -507,9 +509,10 @@ async function renderTaskPanel(ctx, sel, changed) {
       question = { element: null };
       questionBlock(key, item, reload).then(q => { question = q; paint(); }).catch(e => toast(e.message, true));
     }
-    clear(view).append(detailPanel(key, item, card, state, paint, [], reload, steps, question && question.element, { from: 'tasks', taskTab: taskBody, hash: null }));
+    clear(view).append(detailPanel(key, item, card, state, paint, [], reload, steps, question && question.element, { from: 'tasks', pool, running, taskTab: taskBody, hash: null }));
   };
   paint();
+  get(`${base(key)}/pool/status`).then(s => { pool = poolStateOf(s); if (item.inPool && pool && pool !== 'running') paint(); }).catch(() => {});
   await renderDetail({ ...ctx, view: taskBody }, id, changed, { inPanel: true, titles: treeTitles(sel.tree), open: sel.open });
   try { steps = await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`); } catch { steps = null; }
   // Repaint only when the steps show: on the Pipeline tab, or a running step that adds it. The Task tab keeps its form.
