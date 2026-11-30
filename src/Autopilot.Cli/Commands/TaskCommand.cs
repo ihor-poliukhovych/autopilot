@@ -156,6 +156,21 @@ public static class TaskCommand
                 }
             }
 
+            if (t.AcceptanceTests.Count > 0)
+            {
+                var target = options.Resolve(parse);
+                var results = AtResultReader.Read(target.RepoRoot, t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture), target.DataFolder);
+                if (results.Count > 0)
+                {
+                    await Print(context, string.Empty).ConfigureAwait(false);
+                    await Print(context, "Acceptance test results:").ConfigureAwait(false);
+                    foreach (var line in AtResultReader.Lines(results))
+                    {
+                        await Print(context, line).ConfigureAwait(false);
+                    }
+                }
+            }
+
             if (references.Count > 0)
             {
                 await Print(context, string.Empty).ConfigureAwait(false);
