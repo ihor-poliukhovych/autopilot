@@ -24,7 +24,12 @@ public sealed record ToolPolicy(
     /// trimming), even with quotes or options such as <c>-p:Name=Value</c> that the normal argument rules
     /// deny, and with extra trailing arguments that pass the normal rules. Null or empty: none.
     /// </summary>
-    IReadOnlyList<string>? ConfiguredCommands = null);
+    IReadOnlyList<string>? ConfiguredCommands = null,
+    /// <summary>
+    /// Absolute paths of single files outside the worktree that the Read tool may open (the images of the work
+    /// item). No other tool and no other path gets this exception. Null or empty: none.
+    /// </summary>
+    IReadOnlyList<string>? ReadableFiles = null);
 
 /// <summary>A tool call as Claude Code sends it to a PreToolUse hook.</summary>
 public sealed record ToolCall(string ToolName, JsonElement ToolInput);

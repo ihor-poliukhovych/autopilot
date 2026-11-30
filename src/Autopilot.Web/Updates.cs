@@ -6,6 +6,9 @@ namespace Autopilot.Web;
 /// <summary><c>Force</c> starts the update although work runs: the person saw the warning and chose to continue.</summary>
 public sealed record UpdateStartBody(bool? Force = null);
 
+/// <summary><c>Now</c> also stops the tasks already running ("Pause now").</summary>
+public sealed record PoolPauseBody(bool? Now = null);
+
 public sealed record UpdateSettingsBody(bool? CheckEnabled, string? ClonePath = null, bool? SetClone = null);
 
 /// <summary>

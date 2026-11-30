@@ -39,6 +39,9 @@ public sealed record ProjectAnalysis
 
     public Detected? Test { get; init; }
 
+    /// <summary>The proposed commands.setup (Python venv plus pip install, Node frozen install); null for .NET and the rest.</summary>
+    public Detected? Setup { get; init; }
+
     /// <summary>
     /// Lint, type check and format check commands found next to the build. They are already part of
     /// <see cref="Build"/> (run after it, in the same command); listed here so a person sees each one and its evidence.

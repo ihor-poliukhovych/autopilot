@@ -6,7 +6,14 @@ namespace Autopilot.Core;
 // ---------- Work items ----------
 
 /// <summary>A task. Url, State and AssignedTo are filled by sources that have them (a tracker), null otherwise.</summary>
-public sealed record WorkItem(string Id, string Title, string Body, IReadOnlyList<string> Labels, string? Url = null, string? State = null, string? AssignedTo = null, string? Iteration = null);
+public sealed record WorkItem(string Id, string Title, string Body, IReadOnlyList<string> Labels, string? Url = null, string? State = null, string? AssignedTo = null, string? Iteration = null)
+{
+    /// <summary>The stored images the description refers to (see <see cref="Tasks.TaskAttachments"/>); null or empty: none.</summary>
+    public IReadOnlyList<WorkItemImage>? Images { get; init; }
+}
+
+/// <summary>An image of a description: the name the text uses after <c>attachment:</c> and the file on this computer.</summary>
+public sealed record WorkItemImage(string Name, string Path);
 
 public enum TriageLabel
 {
@@ -30,7 +37,8 @@ public enum RiskLevel
 /// to write; the pool uses them to run tasks with disjoint paths together. Both are null in older results.
 /// <paramref name="Slices"/> is the ordered slice plan of a big agent-ready task (2 to 6 vertical slices, run one
 /// after another on one branch), null when the task runs as one piece. <paramref name="ReviewEachSlice"/> asks
-/// for a review after every slice instead of once after the last.
+/// for a review after every slice instead of once after the last. <paramref name="AcceptanceTests"/> are the person's
+/// own acceptance tests, passed through unchanged; <paramref name="AcceptanceCriteria"/> are always triage's own.
 /// </summary>
 public sealed record TriageResult(
     TriageLabel Label,
@@ -42,7 +50,8 @@ public sealed record TriageResult(
     string? Topic = null,
     IReadOnlyList<string>? WritePaths = null,
     IReadOnlyList<TriageSlice>? Slices = null,
-    bool ReviewEachSlice = false)
+    bool ReviewEachSlice = false,
+    IReadOnlyList<string>? AcceptanceTests = null)
 {
     /// <summary>How many slices the plan has; 1 for a task without a plan.</summary>
     public int SliceCount => Slices is { Count: > 1 } s ? s.Count : 1;
@@ -91,7 +100,19 @@ public sealed record AgentRunRequest(
     /// <summary>The resolved model for this run (flag, task label, pool, project or default). Null: the runner's own choice.</summary>
     string? Model = null,
     /// <summary>The resolved effort for this run. Null: the runner's own choice.</summary>
-    string? Effort = null);
+    string? Effort = null,
+    /// <summary>
+    /// The id (a UUID) under which the agent keeps this conversation on disk, so a run that is interrupted can be
+    /// resumed. Null keeps nothing.
+    /// </summary>
+    string? SessionId = null,
+    /// <summary>True continues the stored conversation of <see cref="SessionId"/>; false starts it under that id.</summary>
+    bool ResumeSession = false,
+    /// <summary>
+    /// Files outside the worktree the agent may open with the Read tool, and nothing else: the images of the work
+    /// item. The pipeline fills it; null or empty means no file outside the worktree.
+    /// </summary>
+    IReadOnlyList<string>? ReadableFiles = null);
 
 /// <summary>A stdio MCP server: the program and its arguments, one argv entry each.</summary>
 public sealed record McpServerSpec(string Command, IReadOnlyList<string> Args);
@@ -152,15 +173,45 @@ public enum ReviewVerdict
     RequestChanges,
 }
 
-public sealed record ReviewResult(ReviewVerdict Verdict, IReadOnlyList<string> Findings);
+/// <summary>The reviewer's verdict. <paramref name="AcceptanceTestResults"/> is its confirmed or corrected status per acceptance test (null: none given).</summary>
+public sealed record ReviewResult(ReviewVerdict Verdict, IReadOnlyList<string> Findings, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null);
 
-public sealed record SelfReview(string Summary, IReadOnlyList<string> TestsThatProveIt, IReadOnlyList<string> Doubts);
+/// <summary>The implementer's self-review. <paramref name="AcceptanceTestResults"/> is its status per acceptance test (null: none given).</summary>
+public sealed record SelfReview(string Summary, IReadOnlyList<string> TestsThatProveIt, IReadOnlyList<string> Doubts, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null);
+
+/// <summary>Result of one acceptance test (AT): covered by a passing test, covered by a failing test, to be checked by a person, or not addressed.</summary>
+public enum AtStatus
+{
+    Passed,
+    Failed,
+    Manual,
+    NotCovered,
+}
+
+/// <summary>
+/// The result of one acceptance test. <paramref name="Detail"/> is the test name for passed and failed, and the reason
+/// for manual; it may be empty for not-covered.
+/// </summary>
+public sealed record AtResult(string AcceptanceTest, AtStatus Status, string? Detail = null)
+{
+    /// <summary>The status as plain text: passed, failed, manual or not-covered.</summary>
+    public static string StatusText(AtStatus status) => status switch
+    {
+        AtStatus.Passed => "passed",
+        AtStatus.Failed => "failed",
+        AtStatus.Manual => "manual",
+        _ => "not-covered",
+    };
+}
 
 public sealed record Evidence(
     string WorkItemId,
     TriageResult? Triage,
     SelfReview? SelfReview,
-    ReviewResult? Review);
+    ReviewResult? Review,
+    /// <summary>One result per acceptance test. Null or empty for a task without acceptance tests.</summary>
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<AtResult>? AcceptanceTestResults = null);
 
 // ---------- Diagnostics ----------
 

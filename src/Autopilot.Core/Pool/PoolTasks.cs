@@ -85,6 +85,12 @@ public interface IPoolTasks
     /// </summary>
     Task<string?> ReleaseLeftoversAsync(string workItemId, CancellationToken ct) => Task.FromResult<string?>(null);
 
+    /// <summary>
+    /// Asked first for each task, under its lock: the result of a run that was stopped after its change had reached the
+    /// integration branch, so the task is done and no agent runs. Null when there is none.
+    /// </summary>
+    Task<Pipeline.ImplementResult?> FinishedEarlierAsync(string workItemId, CancellationToken ct) => Task.FromResult<Pipeline.ImplementResult?>(null);
+
     /// <summary>Creates a bug task and returns its id.</summary>
     Task<string> CreateBugAsync(string title, string body, CancellationToken ct);
 

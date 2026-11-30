@@ -55,6 +55,84 @@ public sealed class TaskCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Show_prints_the_acceptance_tests_as_a_separate_list()
+    {
+        using var repo = await AddProjectAsync();
+        var body = "The story.\n\n## Acceptance tests\n\n- given A, when B, then C\n- second";
+        Assert.Equal(0, (await RunAsync("task", "add", "With AT", "--body", body, "--project", "demo")).Exit);
+        Assert.Equal(0, (await RunAsync("task", "add", "Without", "--body", "Plain text", "--project", "demo")).Exit);
+
+        var show = (await RunAsync("task", "show", "1", "--project", "demo")).Out;
+        Assert.Contains("The story.", show);
+        Assert.Contains("Acceptance tests:\n  - given A, when B, then C\n  - second".Replace("\n", Environment.NewLine), show);
+        Assert.DoesNotContain("## Acceptance tests", show);
+
+        var plain = (await RunAsync("task", "show", "2", "--project", "demo")).Out;
+        Assert.Contains("Plain text", plain);
+        Assert.DoesNotContain("Acceptance tests:", plain);
+    }
+
+    [Fact]
+    public async Task Show_prints_each_status_with_the_test_name_or_the_manual_reason()
+    {
+        using var repo = await AddProjectAsync();
+        var body = "Story.\n\n## Acceptance tests\n\n- one\n- two\n- three\n- four";
+        Assert.Equal(0, (await RunAsync("task", "add", "With AT", "--body", body, "--project", "demo")).Exit);
+        var before = (await RunAsync("task", "show", "1", "--project", "demo")).Out;
+        Assert.DoesNotContain("Acceptance test results:", before);
+
+        var folder = Path.Combine(_temp.Combine("ws"), "projects", "demo", "out", "runs", "1");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "evidence.json"), """
+            {"workItemId":"1","acceptanceTestResults":[
+              {"acceptanceTest":"one","status":"Passed","detail":"One_works"},
+              {"acceptanceTest":"two","status":"Failed","detail":"Two_works"},
+              {"acceptanceTest":"three","status":"Manual","detail":"needs the live system"},
+              {"acceptanceTest":"four","status":"NotCovered"}]}
+            """);
+
+        var show = (await RunAsync("task", "show", "1", "--project", "demo")).Out;
+        Assert.Contains("Acceptance test results:", show);
+        Assert.Contains("  - [passed] one (test: One_works)", show);
+        Assert.Contains("  - [failed] two (test: Two_works)", show);
+        Assert.Contains("  - [manual] three (reason: needs the live system)", show);
+        Assert.Contains("  - [not-covered] four", show);
+    }
+
+    [Fact]
+    public async Task Show_of_a_task_without_acceptance_tests_is_unchanged_even_with_a_stored_run()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "Plain", "--body", "Plain text", "--project", "demo")).Exit);
+        var folder = Path.Combine(_temp.Combine("ws"), "projects", "demo", "out", "runs", "1");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "evidence.json"), """{"workItemId":"1"}""");
+
+        var show = (await RunAsync("task", "show", "1", "--project", "demo")).Out;
+        Assert.DoesNotContain("Acceptance test", show);
+    }
+
+    [Fact]
+    public async Task Add_takes_the_acceptance_tests_section_from_a_body_file_and_show_keeps_it_apart_from_the_story()
+    {
+        using var repo = await AddProjectAsync();
+        var file = _temp.Combine("body.md");
+        File.WriteAllText(file, "As Yen I want X.\n\n## Acceptance tests\n\n- given A, when B, then C\n- given D, when E, then F\n");
+        Assert.Equal(0, (await RunAsync("task", "add", "From file", "--body-file", file, "--project", "demo")).Exit);
+
+        var show = (await RunAsync("task", "show", "1", "--project", "demo")).Out;
+        var storyAt = show.IndexOf("As Yen I want X.", StringComparison.Ordinal);
+        var listAt = show.IndexOf("Acceptance tests:", StringComparison.Ordinal);
+        Assert.True(storyAt >= 0 && listAt > storyAt, "the story comes first, then the AT list");
+        Assert.DoesNotContain("## Acceptance tests", show);
+        Assert.DoesNotContain("Acceptance criteria from triage", show);
+        Assert.Contains("  - given D, when E, then F", show);
+
+        using var json = JsonDocument.Parse((await RunAsync("task", "show", "1", "--json", "--project", "demo")).Out);
+        Assert.Contains("## Acceptance tests", json.RootElement.GetProperty("task").GetProperty("body").GetString());
+    }
+
+    [Fact]
     public async Task Errors_are_readable()
     {
         using var repo = await AddProjectAsync();

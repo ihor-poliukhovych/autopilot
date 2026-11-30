@@ -232,6 +232,9 @@ public sealed class TaskOperations(WebUiOptions options)
     public LocalTask Add(ProjectScope scope, string title, string? body, IEnumerable<string>? labels) =>
         Local(scope).Add(title, body, labels, Author());
 
+    /// <summary>The image store of a project whose tasks are edited here; a tracker project is refused like any change.</summary>
+    public TaskAttachments EditableAttachments(ProjectScope scope) => Local(scope).Attachments;
+
     public void Update(ProjectScope scope, int number, string? title, string? body, IEnumerable<string>? labels)
     {
         var tasks = Local(scope);
@@ -396,7 +399,7 @@ public sealed class TaskOperations(WebUiOptions options)
             .Where(p => PoolWaiting.Classify(p.WorkItemId, "parked", p, null, null, false).Group == PoolWaitGroup.You)
             .Select(p => new InboxItem(InboxKinds.Parked, p.WorkItemId, titles.GetValueOrDefault(p.WorkItemId, p.WorkItemId), p.ParkedAt, p.Reason, null));
         // A pause the pool set itself is one item for the whole pause; a pause a person set needs nobody.
-        var pause = store.CurrentPause() is { } current && !PoolStateStore.IsPersonPause(current)
+        var pause = await PoolRestarts.MarkAsync(scope, store.CurrentPause(), ct).ConfigureAwait(false) is { } current && !PoolStateStore.IsPersonPause(current)
             ? new[] { new InboxItem(InboxKinds.Paused, InboxKinds.PausedId, "The pool is paused", current.CreatedAt, current.Reason, null, current) }
             : [];
         return [.. pause.Concat(questions.Concat(parked).OrderBy(i => i.CreatedAt))];
@@ -580,6 +583,28 @@ public sealed record PoolOverrideBody(bool? Unattended, int? Concurrency, bool? 
 /// <param name="Attempt">The attempt number; null when unknown.</param>
 /// <param name="StageSince">When the stage began; null when unknown.</param>
 public sealed record PoolSlotView(string Id, string Title, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null);
+
+/// <summary>Tells the UI whether a usage limit pause has a start scheduled, so it promises a restart only then.</summary>
+internal static class PoolRestarts
+{
+    public static async Task<PoolPause?> MarkAsync(ProjectScope scope, PoolPause? pause, CancellationToken ct)
+    {
+        if (pause is not { Reason: Autopilot.Core.Evals.UsageLimit.Reason })
+        {
+            return pause;
+        }
+
+        try
+        {
+            return pause with { RestartScheduled = await scope.Schedule.Create().ResumeInstalledAsync(ct).ConfigureAwait(false) };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The scheduler could not be asked: the UI then promises nothing.
+            return pause;
+        }
+    }
+}
 
 /// <summary>Why the agent of a pool run could not run (the banner of the Pool page).</summary>
 public sealed record PoolAgentFailureView(string? TaskId, string Reason, bool SignIn);
@@ -945,7 +970,7 @@ public sealed class PoolOperations(WebUiOptions options)
         var allSlots = state.Slots();
         var leftOver = alive ? 0 : allSlots.Count(s => s.State is "running" or "interrupted");
         var slotList = allSlots.Where(s => alive || s.State != "running").ToList();
-        var currentPause = state.CurrentPause();
+        var currentPause = await PoolRestarts.MarkAsync(scope, state.CurrentPause(), ct).ConfigureAwait(false);
         var personPause = PersonPauseStatus(currentPause, slotList);
         var now = DateTimeOffset.UtcNow;
 
@@ -1229,10 +1254,13 @@ public sealed class PoolOperations(WebUiOptions options)
         return true;
     }
 
-    /// <summary>Pauses the pool at a person's request. Idempotent; returns the same status as the other pool endpoints.</summary>
-    public Task<PoolStatusView> PauseAsync(ProjectScope scope, CancellationToken ct)
+    /// <summary>
+    /// Pauses the pool at a person's request; with <paramref name="now"/> the running tasks are stopped too.
+    /// Idempotent; returns the same status as the other pool endpoints.
+    /// </summary>
+    public Task<PoolStatusView> PauseAsync(ProjectScope scope, bool now, CancellationToken ct)
     {
-        new PoolStateStore(scope.Workspace, scope.Project.Key).PauseByPerson(DateTimeOffset.UtcNow);
+        new PoolStateStore(scope.Workspace, scope.Project.Key).PauseByPerson(DateTimeOffset.UtcNow, now);
         return StatusAsync(scope, ct);
     }
 

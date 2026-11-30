@@ -337,6 +337,11 @@ td.actions { white-space: nowrap; text-align: right; }
 .check.skip { border-left: 4px solid var(--track); }
 .check .name { font-weight: 600; }
 .check .detail { grid-column: 2; white-space: pre-wrap; word-break: break-word; font-size: .88rem; }
+.check .detail .explain { font-weight: 600; margin-top: .2rem; }
+.check .output-block { margin-top: .4rem; }
+.check .output-block summary { cursor: pointer; font-weight: 600; }
+.check .output-block .row { display: flex; gap: var(--s2); align-items: center; margin-top: .3rem; }
+.check .output-block pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 22rem; }
 .check .fix { grid-column: 2; font-size: .88rem; }
 .check .fix b { color: var(--red); }
 .steps { display: flex; gap: .35rem; margin: 0 0 var(--s4); padding: 0; list-style: none; flex-wrap: wrap; }
@@ -548,6 +553,17 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .te-preview p, .te-preview ul, .te-preview ol { margin: 0 0 var(--s2); }
 .te-preview pre { max-height: none; }
 .te-preview a { color: var(--blue); }
+/* Images of task descriptions (attachments.js): they never get wider than their column. */
+.te-preview img, .desc-image img { max-width: 100%; max-height: 420px; height: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.desc-image { display: block; width: fit-content; max-width: 100%; margin: var(--s2) 0; }
+.desc-image img { display: block; }
+.img-add { display: flex; flex-direction: column; gap: var(--s2); }
+.img-add[hidden] { display: none; }
+.img-thumbs { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.img-thumbs[hidden] { display: none; }
+.img-thumbs .desc-image { margin: 0; }
+.img-thumbs .desc-image img { max-height: 96px; max-width: 160px; }
+textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 @media (max-width: 600px) { .te-mode { min-height: var(--h-touch); min-width: var(--h-touch); } }
 @media (max-width: 900px) {
   .split, .tasks-layout.split { grid-template-columns: minmax(0, 1fr); }
@@ -1311,6 +1327,14 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .task-when { color: var(--muted); font-weight: 400; }
 .task-body { font-size: 13.5px; line-height: 1.6; padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: var(--radius-panel); background: var(--raised); overflow-wrap: anywhere; }
 .task-nobody { margin: 0; }
+/* Acceptance tests (task 601): the AT list under the user story and the criteria from triage. Tokens only. */
+.at-block { margin: 0; }
+.at-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-soft); border-radius: var(--radius-panel); background: var(--raised); }
+.at-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-4) var(--sp-8); padding: var(--sp-8) var(--sp-12); font-size: var(--fs-body); line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.at-row + .at-row { border-top: 1px solid var(--line-soft); }
+.at-tag { margin-left: auto; padding: 0 var(--sp-6); border: 1px solid var(--line); border-radius: var(--radius-pill); font: 600 var(--fs-label)/18px var(--sans); color: var(--muted); white-space: nowrap; }
+.at-empty { margin: 0; }
+@media (max-width: 640px) { .at-tag { margin-left: 0; } }
 .task-edit { margin: 12px 0; }
 .task-sec { margin: 20px 0 8px; padding-top: 12px; border-top: 1px solid var(--line-soft); font: 800 11px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 .cmt { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; margin: 0 0 10px; font-size: 13px; }

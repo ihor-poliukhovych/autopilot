@@ -154,10 +154,12 @@ export async function render({ view, key }) {
     const i = status?.integration;
     const branch = i?.enabled ? (i.branch ?? `new branch from ${i.baseBranch}`) : `no integration branch, PRs go to ${i?.baseBranch ?? 'the base branch'}`;
     const run = runPoolButton(items.length, status?.pause);
-    // While a run works and nobody paused it, Pause stops new tasks; the started ones finish. Resume is in the pause block.
+    // While a run works, "Pause pool" stops new tasks and lets the started ones finish; "Pause now" stops those too.
+    // Resume is in the pause block.
     const pause = h('button', { type: 'button', onclick: async () => { try { await post(`${base(key)}/pool/pause`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Pause pool');
+    const pauseNow = h('button', { type: 'button', title: 'Stops the running agents at once. Their work is saved and the next run goes on from it.', onclick: async () => { try { await post(`${base(key)}/pool/pause`, { now: true }); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Pause now');
     const action = status?.busy
-      ? [status?.pause ? null : pause]
+      ? [status?.pause ? null : pause, status?.pause?.stopsRunning ? null : pauseNow]
       : [run.hint ? h('span', { class: 'hint pool-run-hint', id: run.hint.id }, run.hint.text) : null,
         h('button', { ...run.attrs, onclick: () => runPool(run.resume) }, run.label)];
     const sub = p.tone === 'run' && chips[0] ? ` · ${chips[0].text}` : '';
@@ -184,7 +186,9 @@ export async function render({ view, key }) {
         status.agentFailure.signIn ? h('a', { class: 'btn outline sm', href: `#/p/${encodeURIComponent(key)}/settings` }, 'Settings → Claude Code account') : null,
         status.agentFailure.signIn ? signInButton('sm') : null) : null,
       status?.pause ? h('div', { class: 'pool-pause', role: 'status' },
-        h('p', {}, h('b', {}, 'Paused. '), status.pause.reason, status.pause.retryAt ? ` It can start again after ${new Date(status.pause.retryAt).toLocaleString()}.` : ''),
+        h('p', {}, h('b', {}, 'Paused. '), status.pause.reason, status.pause.retryAt ? (status.pause.restartScheduled
+          ? ` A start is scheduled after ${new Date(status.pause.retryAt).toLocaleString()}.`
+          : ` It can start again after ${new Date(status.pause.retryAt).toLocaleString()}.`) : ''),
         h('button', { type: 'button', class: 'sm', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now'),
         status.pause.accountProblem ? signInButton('sm') : null) : null,
       problem ? h('div', { class: 'pool-selfcheck-problem', role: 'alert', 'data-part': 'pool-selfcheck-problem' },
