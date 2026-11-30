@@ -254,10 +254,28 @@ export function latestSubSteps(subSteps) {
 }
 
 /**
+ * The "Open log" link of a step: only for a step with a log folder (`line.logDir`), null otherwise (task 604). It opens
+ * the viewer (logviewer.js, loaded on the first click) under the step's row; a second click closes it.
+ */
+export function openLogLink(line, ctx, row) {
+  if (!line || !line.logDir || !ctx || !ctx.key) return null;
+  let viewer = null;
+  const button = h('button', { type: 'button', class: 'link sm open-log', 'data-action': 'open-log', 'aria-expanded': 'false',
+    onclick: async () => {
+      if (viewer) { viewer.remove(); viewer = null; button.setAttribute('aria-expanded', 'false'); return; }
+      const { logViewer } = await import('./logviewer.js');
+      viewer = logViewer({ key: ctx.key, taskId: ctx.taskId, dir: line.logDir, title: `${line.actor || 'Step'}${line.step ? ' (' + line.step + ')' : ''}`, time: line.time });
+      row().after(viewer);
+      button.setAttribute('aria-expanded', 'true');
+    } }, 'Open log');
+  return button;
+}
+
+/**
  * The log by stage: one collapsible block per stage (name and time range in the summary, then monospace lines).
  * The newest stage is last and open; a block with a failed line opens too. Null when there is no data.
  */
-export function logBlock(log) {
+export function logBlock(log, ctx) {
   const groups = (log || []).filter(g => g.lines && g.lines.length);
   if (!groups.length) return null;
   return h('section', { class: 'pdetail-log', 'data-part': 'log', 'aria-label': 'Log' },
@@ -272,10 +290,13 @@ export function logBlock(log) {
         h('div', { class: 'log' }, g.lines.map(l => {
           const state = l.problem ? 's-wait' : /^(done|passed|merged|answered|created|succeeded|ok)$/i.test(l.state || '') ? 's-ok' : '';
           const cell = (x, c) => h('span', { class: c, title: x || null }, x || '');
-          return h('div', { class: `log-line${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}` },
+          let row = null;
+          const openLog = openLogLink(l, ctx, () => row);
+          row = h('div', { class: `log-line${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}` },
             l.problem ? h('span', { class: 'sr-only' }, 'Problem: ') : null,
             h('span', { class: 'lt', title: l.time || null }, clockOf(l.time)), ' ', cell(l.actor, 'la'), ' ', cell(l.step, 'ls'), ' ', cell(l.state, `lst ${state}`.trim()), ' ',
-            h('span', { class: 'lm' }, l.message || '', l.href ? [' ', h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link')] : null));
+            h('span', { class: 'lm' }, l.message || '', l.href ? [' ', h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link')] : null, openLog ? [' ', openLog] : null));
+          return row;
         })));
     }));
 }
@@ -620,7 +641,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
       secHead('Result and notes'),
       h('dl', { class: 'facts pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
       costBlock(steps && steps.cost),
-      (() => { const log = logBlock(panelLog(steps, d.log)); return log ? [secHead('Log'), log] : null; })()));
+      (() => { const log = logBlock(panelLog(steps, d.log), { key, taskId: item.id }); return log ? [secHead('Log'), log] : null; })()));
 }
 
 export async function render({ view, key, rest, go }) {

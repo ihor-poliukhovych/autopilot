@@ -37,7 +37,7 @@ public sealed record PipelineMetaPart(string Text, string? Href = null);
 public sealed record PipelineDetail(IReadOnlyList<PipelineMetaPart> Meta, string Result, string Note, IReadOnlyList<PipelineLogGroup>? Log = null);
 
 /// <summary>One log line. A field with no data is null; a link is set only when one is known.</summary>
-public sealed record PipelineLogLine(string? Time, string? Actor, string? Step, string? State, string? Message, string? Href = null, bool Problem = false);
+public sealed record PipelineLogLine(string? Time, string? Actor, string? Step, string? State, string? Message, string? Href = null, bool Problem = false, string? LogDir = null);
 
 /// <summary>The log lines of one stage with the stage's time range (null parts when unknown).</summary>
 public sealed record PipelineLogGroup(string Stage, string? From, string? To, IReadOnlyList<PipelineLogLine> Lines);

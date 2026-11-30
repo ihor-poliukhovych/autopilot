@@ -174,7 +174,10 @@ internal static class Endpoints
             var runsLog = Autopilot.Core.Local.ProjectPaths.IsValidId(id)
                 ? Path.Combine(Autopilot.Core.Local.ProjectPaths.RunFolder(scope.Project.RepositoryFolder, id, scope.DataFolder), "runs.jsonl")
                 : null;
-            return PipelineRunView.For(scope.AgentRuns, id, slot, runsLog) with { Questions = TaskQuestions.For(scope, id) };
+            var runFolder = Autopilot.Core.Local.ProjectPaths.IsValidId(id)
+                ? Autopilot.Core.Local.ProjectPaths.RunFolder(scope.Project.RepositoryFolder, id, scope.DataFolder)
+                : null;
+            return PipelineRunView.For(scope.AgentRuns, id, slot, runsLog, runFolder) with { Questions = TaskQuestions.For(scope, id) };
         });
         tasks.MapPost("/{id}/start", (string key, string id, ProjectScopes p, TaskOperations t) => t.Start(p.Get(key), id));
         tasks.MapPost("/{id}/triage", (string key, string id, ProjectScopes p, TaskOperations t) =>

@@ -43,7 +43,7 @@ public static class PipelineRunView
     /// Steps in time order; consecutive steps of one stage make one group, so a second attempt starts new groups and the
     /// newest stage is last. A step that ended without success is a problem line; a running step has no end yet.
     /// </summary>
-    public static IReadOnlyList<PipelineLogGroup> LogOf(IReadOnlyList<AgentRunRecord> runs)
+    public static IReadOnlyList<PipelineLogGroup> LogOf(IReadOnlyList<AgentRunRecord> runs, IReadOnlyDictionary<long, string>? logDirs = null)
     {
         var groups = new List<(string Stage, List<AgentRunRecord> Runs)>();
         foreach (var run in runs.OrderBy(r => r.StartedAt).ThenBy(r => r.Id))
@@ -60,7 +60,7 @@ public static class PipelineRunView
         return groups.Select(g =>
         {
             var to = g.Runs.Any(r => r.Running) ? null : g.Runs.Max(r => r.EndedAt);
-            return new PipelineLogGroup(g.Stage, Stamp(g.Runs[0].StartedAt), to is { } end ? Stamp(end) : null, g.Runs.Select(Line).ToList());
+            return new PipelineLogGroup(g.Stage, Stamp(g.Runs[0].StartedAt), to is { } end ? Stamp(end) : null, g.Runs.Select(r => Line(r, logDirs is not null && logDirs.TryGetValue(r.Id, out var dir) ? dir : null)).ToList());
         }).ToList();
     }
 
@@ -82,11 +82,12 @@ public static class PipelineRunView
     }
 
     /// <summary>The log, the cost and the live chips of a task, from the store and the task's pool slot (null when none runs).</summary>
-    public static PipelineRunSteps For(AgentRunStore store, string taskId, Autopilot.Core.Pool.PoolSlot? slot = null, string? runsLog = null)
+    public static PipelineRunSteps For(AgentRunStore store, string taskId, Autopilot.Core.Pool.PoolSlot? slot = null, string? runsLog = null, string? runFolder = null)
     {
         var runs = store.ForTask(taskId);
         var stages = PipelineLiveSteps.StagesOf(runs, slot);
-        return new PipelineRunSteps(LogOf(runs), CostOf(runs), stages, PipelineLiveSteps.IsLive(stages), runsLog is null ? [] : ModelsOf(runsLog));
+        var logDirs = runFolder is null ? null : StepLogs.Map(runFolder, taskId, runs);
+        return new PipelineRunSteps(LogOf(runs, logDirs), CostOf(runs), stages, PipelineLiveSteps.IsLive(stages), runsLog is null ? [] : ModelsOf(runsLog));
     }
 
     public const string DefaultModel = "default";
@@ -154,7 +155,7 @@ public static class PipelineRunView
 
     public static string Amount(decimal? cost) => cost is { } c ? "$" + c.ToString("0.0000", CultureInfo.InvariantCulture) : "n/a";
 
-    private static PipelineLogLine Line(AgentRunRecord run)
+    private static PipelineLogLine Line(AgentRunRecord run, string? logDir)
     {
         var state = run.Running ? "running" : run.Succeeded == true ? "done" : "failed";
         var parts = new List<string>();
@@ -176,7 +177,7 @@ public static class PipelineRunView
         }
 
         return new PipelineLogLine(Stamp(run.StartedAt), run.Name, run.Attempt is { } a ? $"attempt {a}" : null, state,
-            parts.Count > 0 ? string.Join(" · ", parts) : null, Problem: state == "failed");
+            parts.Count > 0 ? string.Join(" · ", parts) : null, Problem: state == "failed", LogDir: logDir);
     }
 
     private static string Duration(TimeSpan span) =>

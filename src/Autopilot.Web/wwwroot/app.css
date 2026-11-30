@@ -813,6 +813,15 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .slog .log-line .lm { color: var(--text); overflow-wrap: anywhere; }
 .slog .log-line.problem .lm { color: var(--red); }
 .slog .log-line.running .lm { color: var(--blue); }
+/* Open log link and in-page viewer (task 604) */
+.slog .log-line .open-log { color: var(--link); }
+.logview { margin: 6px 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.logview-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line-soft); font: 600 12.5px var(--sans); color: var(--text); }
+.logview-bar .grow { flex: 1 1 auto; }
+.logview-text { margin: 0; padding: 8px 12px; max-height: 360px; overflow: auto; background: var(--log); color: var(--text); font: 12px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.logview-text.nowrap { white-space: pre; overflow-wrap: normal; }
+.logview > .link { margin: 6px 10px; }
+@media (max-width: 640px) { .logview-bar button { min-height: 44px; } }
 @media (max-width: 760px) {
   .rp { padding: 0 14px 18px; }
   .rp .ptabs { margin: 0 -14px; padding-left: 10px; }
