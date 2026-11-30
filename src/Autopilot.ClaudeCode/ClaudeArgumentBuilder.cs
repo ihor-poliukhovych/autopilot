@@ -104,7 +104,18 @@ public static class ClaudeArgumentBuilder
         args.Add(files.McpConfigFile);
         args.AddRange(options.McpConfigFiles);
 
-        args.Add("--no-session-persistence");
+        // A run without a session id keeps nothing on disk. With one, Claude Code stores the conversation under that
+        // id, and a later run with --resume continues it, also after the first process was killed (checked on
+        // Claude Code 2.1.332). The policy hook and every limit above apply to a resumed run as to a new one.
+        if (string.IsNullOrWhiteSpace(request.SessionId))
+        {
+            args.Add("--no-session-persistence");
+        }
+        else
+        {
+            args.Add(request.ResumeSession ? "--resume" : "--session-id");
+            args.Add(request.SessionId);
+        }
 
         if (options.MaxTurns is int maxTurns)
         {

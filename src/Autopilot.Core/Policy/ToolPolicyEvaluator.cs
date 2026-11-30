@@ -97,6 +97,11 @@ public static class ToolPolicyEvaluator
         var input = call.ToolInput;
         var hasObject = input.ValueKind == JsonValueKind.Object;
 
+        if (tool == "Read" && hasObject && IsReadableFile(input, policy.ReadableFiles))
+        {
+            return PolicyDecision.Allow("Read of an image of the work item");
+        }
+
         // Every path argument, whatever the tool, must stay inside the worktree.
         var relativePaths = new Dictionary<string, string>(StringComparer.Ordinal);
         if (hasObject)
@@ -167,6 +172,33 @@ public static class ToolPolicyEvaluator
         return relativePaths.Count > 0
             ? PolicyDecision.Allow($"{tool} inside the worktree")
             : PolicyDecision.Allow($"{tool} is allowed for the {policy.Role} role");
+    }
+
+    /// <summary>
+    /// True when the call names exactly one of the listed files: a full path that resolves to the same file, with no
+    /// other path field, and the file is not a link. A folder, a neighbour file or a relative path does not match.
+    /// </summary>
+    private static bool IsReadableFile(JsonElement input, IReadOnlyList<string>? readable)
+    {
+        if (readable is not { Count: > 0 }
+            || !input.TryGetProperty("file_path", out var value) || value.ValueKind != JsonValueKind.String
+            || PathFields.Any(f => f != "file_path" && input.TryGetProperty(f, out _)))
+        {
+            return false;
+        }
+
+        var raw = value.GetString()!;
+        if (raw.Contains('\0') || raw.Replace('\\', '/').StartsWith("//", StringComparison.Ordinal) || !Path.IsPathFullyQualified(raw))
+        {
+            return false;
+        }
+
+        var full = Path.GetFullPath(raw);
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        return readable.Any(file => Path.IsPathFullyQualified(file) && full.Equals(Path.GetFullPath(file), comparison))
+            && new FileInfo(full).LinkTarget is null;
     }
 
     private static PolicyDecision EvaluateBash(JsonElement input, ToolPolicy policy)

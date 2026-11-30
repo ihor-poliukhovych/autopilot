@@ -22,6 +22,12 @@ public sealed record LocalTask(
     public string Id => Number.ToString(CultureInfo.InvariantCulture);
 
     public string State => Closed ? LocalTaskService.ClosedState : LocalTaskService.OpenState;
+
+    /// <summary>The acceptance tests a person wrote in the "## Acceptance tests" section of the body, in order.</summary>
+    public IReadOnlyList<string> AcceptanceTests => AcceptanceTestsSection.Parse(Body).Items;
+
+    /// <summary>The body without the acceptance tests section.</summary>
+    public string UserStory => AcceptanceTestsSection.Parse(Body).Story;
 }
 
 /// <summary>The kinds of a task group, stored as a label "kind:&lt;name&gt;".</summary>
@@ -88,6 +94,9 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         public const string Draft = "draft";
         public const string Split = "split";
     }
+
+    /// <summary>The images of this project's task descriptions.</summary>
+    public TaskAttachments Attachments => TaskAttachments.For(workspace, projectKey);
 
     public LocalTask Add(string title, string? body = null, IEnumerable<string>? labels = null, string? author = null) =>
         Create(RequireTitle(title), body ?? string.Empty, NormalizeLabels(labels), author ?? DefaultAuthor(), null, null, false, HistoryKind.Created, "Task created.");

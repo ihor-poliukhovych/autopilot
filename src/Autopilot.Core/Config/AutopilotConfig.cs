@@ -161,6 +161,9 @@ public static class TrustLevels
 
 public sealed record CommandsConfig
 {
+    /// <summary>Optional. Prepares a clean checkout (install dependencies); runs before build and test.</summary>
+    public string? Setup { get; init; }
+
     public string Build { get; init; } = "dotnet build";
     public string Test { get; init; } = "dotnet test";
 }

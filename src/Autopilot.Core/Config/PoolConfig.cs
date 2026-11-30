@@ -85,6 +85,12 @@ public sealed record PoolRetryConfig
     /// current base, and its prompt carries the earlier findings. False starts every attempt clean.
     /// </summary>
     public bool Continue { get; init; } = true;
+
+    /// <summary>
+    /// When true (the default, and only with <see cref="Continue"/>) Claude Code keeps the conversation of an
+    /// implementer run on disk, and a run that was interrupted is resumed. False keeps no conversation.
+    /// </summary>
+    public bool ResumeSession { get; init; } = true;
 }
 
 public sealed record PoolMasterConfig
