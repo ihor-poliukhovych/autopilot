@@ -142,7 +142,7 @@ async function route() {
     } else if (r.name === 'not-found') {
       document.title = 'Not found · Autopilot';
       stage.append(notFound(r.path, '#/projects', 'Go to Projects'));
-    } else if (r.name === 'home') {
+    } else if (r.name === 'needs') {
       document.title = 'Needs you · Autopilot';
       await refreshState();
       stop = await home.render({ view: stage, state, go }) || null;

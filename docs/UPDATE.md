@@ -37,9 +37,11 @@ commits, newest first, and shows an **Update** button. The `×` hides it until t
 
 ## What Update does
 
-1. **Refuses while work runs.** If any project has a run, a job or a pool that still beats,
-   nothing is changed. The message names the project; **Pause the pool** stops it from starting new
-   tasks (work already running is not stopped; wait for it, then update).
+1. **Warns while work runs.** If any project has a run, a job or a pool that still beats,
+   nothing is changed yet. The warning names the project and offers **Pause the pool** (it stops starting
+   new tasks; work already running is not stopped) and **Continue anyway**, which updates in spite of the
+   running work: running tasks may be interrupted, and if they keep the program files locked the install
+   fails. `autopilot update` on the command line still refuses while work runs.
 2. **Finds the clone** the build came from. The path of the clone is embedded when the tool is built
    (`AutopilotSourceRoot` in the assembly). You can choose another clone in Settings (or
    `autopilot update --clone <folder>`); that choice is remembered in the workspace and wins.
