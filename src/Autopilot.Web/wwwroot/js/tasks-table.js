@@ -1,6 +1,7 @@
 import { h, clear } from './dom.js';
 import { canMoveTo } from './tree.js';
 import { sortHeader, statusDot } from './ui.js';
+import { ringOf, treeTaskRow } from './task-row.js';
 
 /**
  * The Tasks page list as one table (task 436): columns Task, Triage, Autopilot steps, Labels and Last.
@@ -101,7 +102,7 @@ function stepsCell(s) {
  */
 export function renderTable(box, rows, opts) {
   clear(box);
-  const { cards = {}, jobs = {}, triageJobs = {}, expanded, onSelect, onMove, check, nodes = [], sort, onSort } = opts;
+  const { narrow = false, cards = {}, jobs = {}, triageJobs = {}, expanded, onSelect, onMove, check, nodes = [], sort, onSort } = opts;
   // The shared sortable header (D-050); its first cell is the lead column of the rows.
   const head = sortHeader({
     columns: [{ key: 'lead', text: '', sortable: false, cls: 'tt-lead' },
@@ -123,17 +124,46 @@ export function renderTable(box, rows, opts) {
   }
   box.append(head);
 
+  // A row is dragged onto a group row to move into it.
+  const wireDrag = (row, id, node) => {
+    row.addEventListener('dragstart', ev => { ev.dataTransfer?.setData('text/plain', id); row.classList.add('dragging'); });
+    row.addEventListener('dragend', () => row.classList.remove('dragging'));
+    if (node) {
+      row.addEventListener('dragover', ev => { ev.preventDefault(); row.classList.add('drop'); });
+      row.addEventListener('dragleave', () => row.classList.remove('drop'));
+      row.addEventListener('drop', ev => {
+        ev.preventDefault(); row.classList.remove('drop');
+        const moved = ev.dataTransfer?.getData('text/plain');
+        if (moved && moved !== id && canMoveTo(nodes, moved, node.id)) onMove(moved, node.id);
+      });
+    }
+  };
+
   for (const { node, item, depth } of rows) {
     const id = String(node ? node.id : item.id);
     const isGroup = !!(node && node.counts);
     const open = isGroup && expanded ? expanded.get(node.id) : true;
     const title = node ? node.title : item.title;
-    const row = h('div', {
+    const onclick = () => onSelect(id);
+    const onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onSelect(id); } };
+    let row;
+    if (narrow) {
+      // The narrow list beside the panel: the shared one-line tree row with the status ring (task 586).
+      const c = isGroup ? node.counts : null;
+      row = treeTaskRow({
+        id, title, depth, onclick, onkeydown, closed: !!(node && node.closed),
+        group: isGroup ? { open, openCount: c.inProgress + c.needsYou + c.notStarted, onToggle: () => { expanded.set(node.id, !open); opts.onRepaint?.(); } } : null,
+        ring: isGroup || (!item && node) ? null : ringOf(cards[id], jobs[id]),
+        attrs: { draggable: onMove ? 'true' : null },
+      });
+      if (onMove) wireDrag(row, id, isGroup ? node : null);
+      box.append(row);
+      continue;
+    }
+    row = h('div', {
       class: `tt-row tt-item${isGroup ? ' tt-group' : ''}${depth ? ' tt-kid' : ''}${node && node.closed ? ' tt-closed' : ''}`,
       role: 'row', tabindex: '0', 'data-id': id, draggable: onMove ? 'true' : null,
-      style: depth ? `--depth:${depth}` : null,
-      onclick: () => onSelect(id),
-      onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onSelect(id); } },
+      style: depth ? `--depth:${depth}` : null, onclick, onkeydown,
     });
 
     const lead = h('span', { class: 'tt-lead' }, check ? h('label', { class: 'tt-hit', onclick: ev => ev.stopPropagation() }, check(node || item)) : null,
@@ -173,19 +203,7 @@ export function renderTable(box, rows, opts) {
       h('div', { class: 'tt-col tt-c3 tt-labels' }, labels.map(l => h('span', { class: `tt-label ${labelClass(l)}` }, l))),
       h('div', { class: 'tt-col tt-c4 tt-last', title: when || null }, shortWhen(when)));
 
-    if (onMove) {
-      row.addEventListener('dragstart', ev => { ev.dataTransfer?.setData('text/plain', id); row.classList.add('dragging'); });
-      row.addEventListener('dragend', () => row.classList.remove('dragging'));
-      if (isGroup) {
-        row.addEventListener('dragover', ev => { ev.preventDefault(); row.classList.add('drop'); });
-        row.addEventListener('dragleave', () => row.classList.remove('drop'));
-        row.addEventListener('drop', ev => {
-          ev.preventDefault(); row.classList.remove('drop');
-          const moved = ev.dataTransfer?.getData('text/plain');
-          if (moved && moved !== id && canMoveTo(nodes, moved, node.id)) onMove(moved, node.id);
-        });
-      }
-    }
+    if (onMove) wireDrag(row, id, isGroup ? node : null);
     box.append(row);
   }
 }
