@@ -847,6 +847,37 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         return files;
     }
 
+    /// <summary>
+    /// Puts the given worktree files back as they are at HEAD: a tracked file is restored (also its index entry), a file HEAD does not
+    /// have is deleted. The paths are relative to the worktree root.
+    /// </summary>
+    private static async Task RevertFilesAsync(string worktree, IReadOnlyList<string> files, CancellationToken ct)
+    {
+        var root = Path.GetFullPath(worktree);
+        foreach (var file in files)
+        {
+            var full = Path.GetFullPath(Path.Combine(root, file));
+            if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var inHead = await Process.ProcessRunner.RunAsync("git", ["cat-file", "-e", $"HEAD:{file.Replace('\\', '/')}"], worktree, ct: ct).ConfigureAwait(false);
+            if (inHead.Succeeded)
+            {
+                await Process.ProcessRunner.RunAsync("git", ["checkout", "HEAD", "--", file], worktree, ct: ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await Process.ProcessRunner.RunAsync("git", ["rm", "--cached", "--ignore-unmatch", "-q", "--", file], worktree, ct: ct).ConfigureAwait(false);
+                if (File.Exists(full))
+                {
+                    File.Delete(full);
+                }
+            }
+        }
+    }
+
     /// <summary>The configured build and test command lines, trimmed, without empty or repeated ones.</summary>
     public static IReadOnlyList<string> ConfiguredCommands(AutopilotConfig config)
     {

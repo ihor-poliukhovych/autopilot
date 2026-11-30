@@ -197,7 +197,7 @@ public sealed class PipelineDiagnosticsTests
     private static AutopilotPipeline Pipeline(string root, string worktrees, IAgentRunner runner, McpServerSpec? server) => new(new AutopilotPipelineOptions
     {
         ProjectRoot = root,
-        Config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo b", Test = "echo t" } },
+        Config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo b", Test = "echo t" }, PipelineTestFirst = false },
         WorkItems = new LocalWorkItemSource(root),
         Runner = runner,
         Publisher = new LocalPublisher(root),

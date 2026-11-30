@@ -32,7 +32,7 @@ public static class RedTestPlan
             return "the project has no test path";
         }
 
-        if (triage.WritePaths is { } expected && !TouchesCodeOrTests(expected, config))
+        if (triage.WritePaths is { Count: > 0 } expected && !TouchesCodeOrTests(expected, config))
         {
             return "the task changes no code or test path";
         }

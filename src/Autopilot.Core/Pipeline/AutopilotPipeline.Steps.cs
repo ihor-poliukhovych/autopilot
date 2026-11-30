@@ -166,9 +166,14 @@ public sealed partial class AutopilotPipeline
                 Runs.AgentRunRoles.RedTest, postCheck: async () =>
                 {
                     var outside = RedTestPlan.OutsideTestPaths(await AutopilotPipeline.ChangedFilesAsync(run.Worktree, ct).ConfigureAwait(false), testPaths);
-                    return outside.Count == 0
-                        ? null
-                        : $"The red-test step wrote outside the test paths: {string.Join(", ", outside)}. It may only write tests.";
+                    if (outside.Count == 0)
+                    {
+                        return null;
+                    }
+
+                    // The files are put back as they were at the last commit, so the branch holds no production change from this step.
+                    await AutopilotPipeline.RevertFilesAsync(run.Worktree, outside, ct).ConfigureAwait(false);
+                    return $"The red-test step wrote outside the test paths: {string.Join(", ", outside)}. It may only write tests. Those files were reverted.";
                 }).ConfigureAwait(false);
             if (!result.Succeeded)
             {
