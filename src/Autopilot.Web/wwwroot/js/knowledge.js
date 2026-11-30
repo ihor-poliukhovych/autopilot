@@ -45,7 +45,9 @@ export async function render(ctx) {
 
   function showList() {
     setScreen('list');
-    const row = page.selected && [...treeBox.querySelectorAll('.tree-row')].find(r => r.dataset.path === page.selected);
+    // The tree is hidden while the search box has text; then the opened entry is its hit, or else the search box.
+    const inScope = treeBox.hidden ? search.results.querySelectorAll('.kb-hit') : treeBox.querySelectorAll('.tree-row');
+    const row = page.selected && [...inScope].find(r => r.dataset.path === page.selected);
     (row || search.input).focus?.();
   }
   function showEntry() {

@@ -1315,7 +1315,10 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
   .kb-layout .kb-back { display: inline-flex; align-items: center; gap: var(--sp-6); min-height: var(--h-touch); margin-bottom: var(--sp-8); padding: 0 var(--sp-12); }
   .kb-layout .tree-row, .kb-layout button, .kb-layout .kb-search-input, .kb-layout .kb-hit { min-height: var(--h-touch); }
   .kb-layout .tree-row { height: auto; }
+  /* Standalone links (link lists, source ids) and chips get the full hit area. Links inside the rendered
+     markdown keep the text flow and get the hit area from vertical padding instead. */
   .kb-layout a, .kb-layout .kb-tag { display: inline-flex; align-items: center; min-height: var(--h-touch); }
+  .kb-layout .kb-body a { display: inline; min-height: 0; padding: var(--sp-12) 0; }
   .kb-layout .kb-tag { padding: 0 var(--sp-10); }
   .kb-head { flex-wrap: wrap; }
 }

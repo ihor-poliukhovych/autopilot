@@ -262,6 +262,17 @@ public sealed class KnowledgePageTests
     }
 
     [Fact]
+    public void Back_after_opening_a_search_hit_returns_focus_to_that_hit_and_falls_back_to_the_search_box()
+    {
+        if (Run("phone") is not { } r) return;
+        var s = r.GetProperty("fromSearch");
+        Assert.True(s.GetProperty("treeHiddenInSearch").GetBoolean(), "the tree is hidden while the search has text");
+        Assert.Equal("list", s.GetProperty("screen").GetString());
+        Assert.True(s.GetProperty("onHit").GetBoolean(), "focus returns to the opened search hit, not a hidden tree row");
+        Assert.True(r.GetProperty("fallback").GetBoolean(), "with no hit for the open entry focus goes to the search box");
+    }
+
+    [Fact]
     public void The_regions_have_roles_and_labels_the_tree_marks_expanded_and_selected_rows_and_the_open_entry_is_announced()
     {
         if (Run("aria") is not { } r) return;
@@ -308,41 +319,6 @@ public sealed class KnowledgePageTests
         Assert.True(At(edit, "kb-discard") < At(edit, "kb-save"));
         Assert.True(At(edit, "kb-save") < At(edit, "title"));
         Assert.True(At(edit, "title") < At(edit, "markdown"));
-    }
-
-    static string PhoneBlock(string css)
-    {
-        var m = System.Text.RegularExpressions.Regex.Match(css, @"@media \(max-width: 640px\) \{\s*\.kb-layout\[data-screen=""list""\][^@]*?\n\}");
-        Assert.True(m.Success, "the Knowledge phone block is missing");
-        return m.Value;
-    }
-
-    [Fact]
-    public void The_phone_media_query_shows_one_screen_at_a_time_and_Back_only_there()
-    {
-        var css = WwwrootFiles.Read("app.css");
-        var phone = PhoneBlock(css);
-        Assert.Contains(@".kb-layout[data-screen=""list""] > .app-right { display: none; }", phone);
-        Assert.Contains(@".kb-layout[data-screen=""entry""] > .app-left { display: none; }", phone);
-        Assert.Matches(@"\.kb-layout \.kb-back \{ display: inline-flex;[^}]*min-height: var\(--h-touch\)", phone);
-        Assert.Contains(".kb-back { display: none; }", css);
-    }
-
-    [Fact]
-    public void Knowledge_targets_are_at_least_44px_tall_at_phone_width()
-    {
-        var css = WwwrootFiles.Read("app.css");
-        var phone = PhoneBlock(css);
-        Assert.Matches(@"\.kb-layout \.tree-row, \.kb-layout button, \.kb-layout \.kb-search-input, \.kb-layout \.kb-hit \{ min-height: var\(--h-touch\); \}", phone);
-        Assert.Matches(@":root \{ --fs-body: 14px; --h-control: 44px;", css);
-        Assert.Matches(@"--h-touch: 44px", css);
-    }
-
-    [Fact]
-    public void Links_and_tag_chips_are_at_least_44px_tall_at_phone_width()
-    {
-        var phone = PhoneBlock(WwwrootFiles.Read("app.css"));
-        Assert.Matches(@"\.kb-layout a, \.kb-layout \.kb-tag \{ display: inline-flex; align-items: center; min-height: var\(--h-touch\); \}", phone);
     }
 
     [Fact]

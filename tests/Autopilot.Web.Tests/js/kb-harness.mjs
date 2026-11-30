@@ -458,7 +458,29 @@ switch (scenario) {
     await tick();
     const newEntry = screen();
     const routed = (await page(['docs/knowledge/area/build.md'])).querySelector('[data-page="knowledge"]').getAttribute('data-screen');
-    result = { first, backInRight, backLabel: back.getAttribute('aria-label'), opened, afterBack, proposals, newEntry, routed };
+    // Opened from a search hit: the tree is hidden, so Back returns focus to that hit, not to a hidden tree row.
+    routes['GET /projects/demo/kb/search'] = () => [200, { query: 'build', results: [{ path: 'docs/knowledge/area/build.md', title: 'Build steps', kind: 'rule', tags: [], heading: 'Build steps', snippet: [{ text: 'build', match: true }], matches: 1 }] }];
+    const sview = await page();
+    const sback = part(sview, 'kb-back');
+    const sinput = part(sview, 'kb-search');
+    sinput.value = 'build';
+    sinput.fire('input');
+    await tick();
+    const hit = part(sview, 'kb-hits').querySelectorAll('.kb-hit')[0];
+    const treeHiddenInSearch = part(sview, 'kb-tree').hidden === true;
+    hit.click();
+    await tick();
+    sback.click();
+    await tick();
+    const fromSearch = { treeHiddenInSearch, onHit: document.activeElement === hit, screen: sview.querySelector('[data-page="knowledge"]').getAttribute('data-screen') };
+    // No visible match for the open entry (a different query): focus falls back to the search box.
+    sinput.value = 'other';
+    routes['GET /projects/demo/kb/search'] = () => [200, { query: 'other', results: [] }];
+    sinput.fire('input');
+    await tick();
+    sback.click();
+    const fallback = document.activeElement === sinput;
+    result = { first, backInRight, backLabel: back.getAttribute('aria-label'), opened, afterBack, proposals, newEntry, routed, fromSearch, fallback };
     break;
   }
   case 'announce': {
