@@ -117,7 +117,7 @@ function slotStepper(slot) {
     h('span', { class: 'lab' }, s.label, slot.attempt > 1 ? h('i', {}, ` ×${slot.attempt}`) : null));
 }
 
-export async function render({ view, key }) {
+export async function render({ view, key, rest = [] }) {
   const holder = h('div', { class: 'pool-page' });
   const top = h('div', { class: 'pool-top', 'data-part': 'pool-status' });
   const notices = h('div', { class: 'pool-notices' });
@@ -450,6 +450,11 @@ export async function render({ view, key }) {
   }
 
   await load();
+  // #/p/<key>/pool/run (the Pipeline tab's "Run pool") opens the confirm dialog at once, unless the Run button is disabled.
+  if (rest[0] === 'run') {
+    const run = runPoolButton(items.length, status?.pause);
+    if (!run.attrs.disabled) runPool(run.resume).catch(e => toast(e.message, true));
+  }
   live.start();
   return () => { stopped = true; live.stop(); menuOpen = false; afterMenu = null; };
 }
