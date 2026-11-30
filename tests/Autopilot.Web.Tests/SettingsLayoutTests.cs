@@ -89,7 +89,7 @@ public sealed class SettingsLayoutTests
         Assert.Contains("class: 'stats-strip settings-stats'", js);
         Assert.Contains("class: 'app-layout settings-layout'", js);
         Assert.Contains("class: 'settings-page', 'data-page': 'settings'", js);
-        foreach (var title in new[] { "'Merging'", "'Task source'", "'Context documents'" })
+        foreach (var title in new[] { "'Merging'", "'Task source'", "'Naming'", "'Context documents'" })
             Assert.Contains("title: " + title, js);
         // Every wizard step (1 to 5) sits in exactly one group.
         var steps = Regex.Matches(js, @"steps: \[([\d, ]*)\]").SelectMany(m => m.Groups[1].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Select(int.Parse).OrderBy(i => i);
