@@ -169,6 +169,19 @@ internal static class PoolUnattendedCommands
         }
 
         await context.Out.WriteLineAsync($"Report: {result.ReportPath}").ConfigureAwait(false);
+        if (result.Done.Count > 0)
+        {
+            // The knowledge keeper reads what this run merged. It only stores proposals, and its trouble never changes the pool's exit code.
+            try
+            {
+                await KbCommand.RunKeeperAsync(target, context, Autopilot.Core.Knowledge.KbKeeperTriggers.AfterPoolRun, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                await context.Error.WriteLineAsync("Knowledge keeper did not run: " + ex.Message).ConfigureAwait(false);
+            }
+        }
+
         if (onlyOn is not null && (await schedule.ShowAsync(ct).ConfigureAwait(false))?.Plan.Repeat == ScheduleRepeats.None)
         {
             await schedule.RemoveAsync(ct).ConfigureAwait(false);

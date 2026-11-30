@@ -615,6 +615,11 @@ public sealed class PoolUnattendedCliTests : IDisposable
 
     private static bool IsMasterRun(AgentRunRequest request) => request.OutputJsonSchema?.Contains("reversible", StringComparison.Ordinal) == true;
 
+    /// <summary>The knowledge keeper runs after a pool run that merged tasks. It is not a pool step, so these tests answer it with no proposals and do not count it.</summary>
+    private static bool IsKeeperRun(AgentRunRequest request) => request.OutputJsonSchema?.Contains("\"proposals\"", StringComparison.Ordinal) == true;
+
+    private static AgentRunResult KeeperAnswer() => FakeAgentRunner.Answer(new { proposals = Array.Empty<object>() });
+
     private static AgentRunResult MasterAnswer() =>
         FakeAgentRunner.Answer(new { decide = true, option = 1, answer = "Sort by name.", reason = "It is the recommended option.", category = "other", reversible = true });
 
@@ -670,6 +675,7 @@ public sealed class PoolUnattendedCliTests : IDisposable
         await Cli("pool", "add", "1", "--project", "demo");
         var runner = new FakeAgentRunner((request, _) => IsMasterRun(request)
             ? throw new InvalidOperationException("The master must not be asked.")
+            : IsKeeperRun(request) ? KeeperAnswer()
             : request.Role switch
             {
                 AgentRole.Triage => FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "Add works" }, risk = "low" }),
@@ -681,7 +687,7 @@ public sealed class PoolUnattendedCliTests : IDisposable
 
         Assert.Equal(0, run.Exit);
         Assert.Contains("Done 1", run.Out, StringComparison.Ordinal);
-        Assert.Single(runner.Requests, r => r.Role == AgentRole.Triage && !IsMasterRun(r));
+        Assert.Single(runner.Requests, r => r.Role == AgentRole.Triage && !IsMasterRun(r) && !IsKeeperRun(r));
         Assert.Contains("Agent runs used: 2.", Report(), StringComparison.Ordinal); // triage, implement
     }
 

@@ -60,10 +60,26 @@ public static class KbCommand
 
     private static Command KeeperCommand(ProjectOptions projectOption, CliContext context)
     {
-        var run = new Command("keeper", "Run the knowledge keeper now: it reads the tasks merged since its last run and stores proposals. It never writes knowledge base files.");
+        var trigger = new Option<string>("--trigger")
+        {
+            Description = "What started this run: manual, pool-run or daily. Recorded with the outcome.",
+            DefaultValueFactory = _ => KbKeeperTriggers.Manual,
+            Hidden = true,
+        };
+        var run = new Command("keeper", "Run the knowledge keeper now: it reads the tasks merged since its last run and stores proposals. It skips when nothing was merged and stops when the pool's agent run budget is used up. It never writes knowledge base files.") { trigger };
         run.SetAction(async (parse, ct) =>
         {
             var target = projectOption.Resolve(parse);
+            await RunKeeperAsync(target, context, parse.GetValue(trigger) ?? KbKeeperTriggers.Manual, ct).ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+        return run;
+    }
+
+    /// <summary>One keeper run for a trigger. It reads merged tasks, spends one agent run of the pool's budget, stores proposals and records the outcome with its reason. No knowledge base file is written.</summary>
+    internal static async Task<KbKeeperRunRecord> RunKeeperAsync(ProjectTarget target, CliContext context, string trigger, CancellationToken ct)
+    {
+        {
             var (project, workspace) = target.RequireRegistered();
             var config = Autopilot.Core.Config.ConfigLoader.Load(target.RepoRoot, target.DataFolder);
             var tasks = target.LocalTasks;
@@ -93,15 +109,13 @@ public static class KbCommand
                 keeper,
                 new KbProposalStore(workspace, project.Key),
                 new WorkspaceKbLastRunMarker(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key),
-                new CountingAgentRunBudget(1),
+                new PoolAgentRunBudget(new Autopilot.Core.Pool.PoolStateStore(workspace, project.Key), config.Pool.Budget.MaxAgentRuns, TimeProvider.System),
                 () => KnowledgeScanner.Scan(target.RepoRoot).Entries);
-            var result = await maintenance.RunAsync(ct).ConfigureAwait(false);
-            await context.Out.WriteLineAsync(result.Skipped
-                ? result.Reason
-                : $"Read {result.TasksRead} merged task(s); stored {result.Added} proposal(s), {result.Dropped} already known. No file was changed.").ConfigureAwait(false);
-            return ExitCodes.Ok;
-        });
-        return run;
+            var record = await new KbKeeperTrigger(maintenance, new WorkspaceKbKeeperRunLog(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key))
+                .RunAsync(trigger, ct).ConfigureAwait(false);
+            await context.Out.WriteLineAsync("Knowledge keeper: " + KbKeeperTrigger.Describe(record)).ConfigureAwait(false);
+            return record;
+        }
     }
 
     /// <summary>The stat and the changed paths of the pool's merge commit for a task ("merge task N"); empty when git finds none.</summary>
