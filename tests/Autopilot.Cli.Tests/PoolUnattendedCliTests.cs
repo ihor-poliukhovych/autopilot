@@ -647,6 +647,11 @@ public sealed class PoolUnattendedCliTests : IDisposable
                 return MasterAnswer();
             }
 
+            if (IsKeeperRun(request))
+            {
+                return KeeperAnswer();
+            }
+
             return request.Role switch
             {
                 AgentRole.Triage when Interlocked.Increment(ref triaged) == 1 => FakeAgentRunner.Answer(new { label = "needs-human", reason = "Which order? Option 1: by name (recommended). Option 2: by date.", acceptanceCriteria = Array.Empty<string>(), risk = "low" }),
@@ -708,6 +713,11 @@ public sealed class PoolUnattendedCliTests : IDisposable
                 return MasterAnswer();
             }
 
+            if (IsKeeperRun(request))
+            {
+                return KeeperAnswer();
+            }
+
             var marker = request.Prompt.Contains("ONE", StringComparison.Ordinal) ? "ONE" : "TWO";
             return request.Role switch
             {
@@ -723,7 +733,7 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.True(run.Exit == 0, run.Out + run.Err);
         Assert.Contains("Done 2", run.Out, StringComparison.Ordinal);
         Assert.Contains("parked 0", run.Out, StringComparison.Ordinal);
-        Assert.Equal(3, runner.Requests.Count(r => r.Role == AgentRole.Triage && !IsMasterRun(r)));
+        Assert.Equal(3, runner.Requests.Count(r => r.Role == AgentRole.Triage && !IsMasterRun(r) && !IsKeeperRun(r)));
         Assert.Contains("Answer: option 1 (pool master)", (await Cli("task", "show", "1", "--project", "demo")).Out, StringComparison.Ordinal);
         Assert.Contains("Agent runs used: 6.", Report(), StringComparison.Ordinal); // task 1: 4, task 2: 2
     }

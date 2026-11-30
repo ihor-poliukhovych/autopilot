@@ -195,7 +195,10 @@ public sealed class TaskPoolRunTests
 
         var (_, shown) = await ui.PostAsync("/api/projects/demo/pool/schedule", new { at = "02:30", limit = 3, confirmed = true });
         Assert.True(shown.GetProperty("installedInOs").GetBoolean());
-        var job = Assert.Single(ui.Scheduler.Jobs.Values);
+        Assert.Equal(2, ui.Scheduler.Jobs.Count);
+        var keeper = ui.Scheduler.Jobs["autopilot-demo-keeper"];
+        Assert.EndsWith("kb keeper --trigger daily", keeper.Command, StringComparison.Ordinal);
+        var job = Assert.Single(ui.Scheduler.Jobs.Values, j => j.Name == "autopilot-demo");
         Assert.EndsWith("pool run --limit 3", job.Command, StringComparison.Ordinal);
         Assert.Contains("--project demo", job.Command, StringComparison.Ordinal);
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(job.Command, "pool run"));
