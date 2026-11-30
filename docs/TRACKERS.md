@@ -37,6 +37,52 @@ database keeps reading those files until `task import-files` moves them.
 `import-files` matches a file by its id (`001-fix.md` is `file:001`), so running it again
 updates the task instead of creating a duplicate.
 
+## Changing a task from an outside tool (`task update`)
+
+An outside tool (for example the product owner's CodeGate, through its own Claude) can change the
+title, the description and the acceptance tests (AT) of a task it created. Only the parts you give
+change; the rest stays. The description is the user story without the `## Acceptance tests` section.
+
+```powershell
+autopilot task update 12 --title "Export orders as CSV" --project demo
+autopilot task update 12 --description "As a clerk I want ..." --project demo   # or --description-file story.md
+autopilot task update 12 --at "Header row is present" --at "Dates are ISO 8601" --project demo   # replaces the whole list
+autopilot task update 12 --at-file at.txt --project demo     # one AT per line, replaces the whole list
+autopilot task update 12 --add-at "Empty export gives only the header" --project demo
+autopilot task update 12 --remove-at 2 --project demo         # by number, as shown by --json or task show
+autopilot task update 12 --clear-at --project demo
+autopilot task add "Export orders" --body "As a clerk I want ..." --at "Header row is present" --at-file at.txt --project demo
+```
+
+A script can create, change and check a task in one go. `--by` names who made the change in the
+history (default: the CLI user), and `--json` prints the updated task:
+
+```powershell
+autopilot task update 12 --add-at "Totals match the screen" --by codegate --json --project demo
+```
+
+```json
+{
+  "id": 12,
+  "title": "Export orders as CSV",
+  "description": "As a clerk I want ...",
+  "acceptanceTests": [
+    { "number": 1, "text": "Header row is present", "status": "open" },
+    { "number": 2, "text": "Totals match the screen", "status": "open" }
+  ]
+}
+```
+
+Rules:
+
+- An unknown id, a closed or merged task, a task a pool run works on right now, or a bad AT number
+  gives a clear message and a non-zero exit code, and nothing changes. Waiting and parked tasks are
+  accepted.
+- Every update adds a history line: `Updated by <who>: <what changed>.`
+- A task already in the pool reads its title, description and AT from the task each time a step
+  starts, so its next step (triage, implementer, reviewer) uses the new text. A step that is running
+  keeps the text it started with, which is why a running task is refused.
+
 ## The tracker interface
 
 `IWorkItemTracker` (in `Autopilot.Core.Tasks`) is the whole contract. It has two methods:
