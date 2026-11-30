@@ -73,6 +73,7 @@ const [, , scenario, dir] = process.argv;
 const tasks = await import(new URL('tasks.js', 'file:///' + dir.replace(/\\/g, '/') + '/').href);
 
 const calls = [];
+const sent = [];
 const state = { busy: false, triage: {} };
 const item = id => ({ id, title: `Task ${id}`, triage: null, lastRun: null, inPool: false });
 // The 'look-*' scenarios (#572) use a richer project: a group with two tasks, two loose tasks and a closed one.
@@ -100,9 +101,9 @@ globalThis.__api = {
         status: { busy: false, owner: 'x' }, triageJobs: {}, activeJobs: {}, localTasks: true, legacyTaskFiles: false, cards: {} };
     }
     if (state.rich && path.endsWith('/tasks/2')) {
-      return { task: { id: '2', number: 2, title: 'Tracker adapter', body: 'Split of 178, part 3.', labels: ['P1', 'ui', 'depends-on:1'], state: 'open', closed: false,
+      return { task: { id: '2', number: 2, title: 'Tracker adapter', body: state.body ?? 'Split of 178, part 3.', labels: ['P1', 'ui', 'depends-on:1'], state: 'open', closed: false,
         author: 'ipoli', createdAt: '2026-11-28T12:18:00Z', updatedAt: at, parentNumber: 10 },
-        triage: { label: 'needs-human', risk: 'high', reason: 'Which tool first?', stale: false, triagedAt: at }, triageJob: null,
+        triage: { label: 'needs-human', risk: 'high', reason: 'Which tool first?', stale: false, triagedAt: at, acceptanceCriteria: state.criteria }, triageJob: null,
         comments: [{ author: 'ipoli', body: 'Split first.', createdAt: at }], history: [{ summary: 'Task created.', createdAt: at }] };
     }
     if (path.endsWith('/tasks/tree')) return [{ id: 1, title: 'Task 1', status: 'not started', children: [] }, { id: 2, title: 'Task 2', status: 'not started', children: [] }];
@@ -117,8 +118,8 @@ globalThis.__api = {
     if (m) return { task: { id: Number(m[1]), number: Number(m[1]), title: `Task ${m[1]}`, body: '', labels: [], state: 'open', closed: false, author: 'me', createdAt: null }, triage: null, triageJob: null, comments: [], history: [] };
     throw new Error('unexpected ' + path);
   },
-  post: async path => { calls.push('POST ' + path.replace('/projects/k', '')); return {}; },
-  put: async path => { calls.push('PUT ' + path.replace('/projects/k', '')); return {}; },
+  post: async (path, b) => { calls.push('POST ' + path.replace('/projects/k', '')); sent.push({ path, body: b }); return {}; },
+  put: async (path, b) => { calls.push('PUT ' + path.replace('/projects/k', '')); sent.push({ path, body: b }); return {}; },
 };
 
 const lists = () => calls.filter(c => c.startsWith('GET /tasks?') || c === 'GET /tasks').length;
@@ -272,6 +273,68 @@ switch (scenario) {
     const formText = form ? form.textContent : '';
     stop();
     result = { dts, dds, buttons, body, comments, formBefore, formText };
+    break;
+  }
+  case 'at-page': {
+    // #601: the AT show as their own list under the story, the triage criteria in another list marked "from triage".
+    state.rich = true;
+    state.body = 'As a user I want X.\n\n## Acceptance tests\n\n- given a, when b, then c\n- given d, when e, then f\n';
+    state.criteria = ['It builds', 'It has tests'];
+    const { view, stop } = await mount(['2']);
+    const part = p => walk(view).filter(e => e.getAttribute('data-part') === p);
+    const rows = p => part(p).flatMap(l => walk(l).filter(e => e.hasClass('at-row')).map(r => r.textContent));
+    result = { story: part('task-body')[0]?.textContent, at: rows('at-list').filter(t => !t.includes('from triage')), triage: rows('triage-criteria'),
+      empty: part('at-empty').length, tags: walk(view).filter(e => e.hasClass('at-tag')).map(e => e.textContent) };
+    stop();
+    break;
+  }
+  case 'at-empty': {
+    state.rich = true;
+    const { view, stop } = await mount(['2']);
+    const part = p => walk(view).filter(e => e.getAttribute('data-part') === p);
+    result = { empty: part('at-empty').map(e => e.textContent), lists: part('at-list').length, triage: part('triage-criteria').length, story: part('task-body')[0]?.textContent };
+    stop();
+    break;
+  }
+  case 'at-edit': {
+    state.rich = true;
+    state.body = 'Story text.\n\n## Acceptance tests\n\n- given a, when b, then c\n';
+    const { view, stop } = await mount(['2']);
+    walk(view).find(e => e.getAttribute('data-action') === 'edit-task').fire('click'); await settle();
+    const form = view.querySelectorAll('.task-edit')[0];
+    const part = p => walk(form).find(e => e.getAttribute('data-part') === p);
+    const textareas = walk(form).filter(e => e.tagName === 'textarea');
+    const loaded = { story: textareas[0].value, at: part('at-input').value, label: part('at-field').textContent, hint: part('at-input').getAttribute('placeholder') };
+    part('at-input').value = '  given 1, when 2, then 3 \n\n\ngiven 4, when 5, then 6\n';
+    form.fire('submit'); await settle();
+    const withAt = sent.at(-1).body.body;
+    part('at-input').value = '\n  \n';
+    form.fire('submit'); await settle();
+    const without = sent.at(-1).body.body;
+    stop();
+    result = { loaded, withAt, without };
+    break;
+  }
+  case 'at-new': {
+    const { view, stop } = await mount([]);
+    view.querySelectorAll('.tb-new')[0].fire('click'); await settle();
+    const form = walk(view).find(e => e.tagName === 'form' && e.hasClass('card'));
+    const part = p => walk(form).find(e => e.getAttribute('data-part') === p);
+    const fields = { label: part('at-field').textContent, hint: part('at-input').getAttribute('placeholder') };
+    const inputs = walk(form);
+    inputs.find(e => e.tagName === 'input' && e.getAttribute('maxlength')).value = 'T';
+    walk(form).filter(e => e.tagName === 'textarea')[0].value = 'The story';
+    part('at-input').value = 'given a, when b, then c\n\ngiven d, when e, then f';
+    form.fire('submit'); await settle();
+    const withAt = sent.at(-1).body.body;
+    const view2 = (await mount([])).view;
+    view2.querySelectorAll('.tb-new')[0].fire('click'); await settle();
+    const form2 = walk(view2).find(e => e.tagName === 'form' && e.hasClass('card'));
+    walk(form2).filter(e => e.tagName === 'textarea')[0].value = 'The story';
+    form2.fire('submit'); await settle();
+    const without = sent.at(-1).body.body;
+    stop();
+    result = { fields, withAt, without };
     break;
   }
   default: throw new Error('unknown scenario ' + scenario);
