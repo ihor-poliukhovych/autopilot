@@ -54,6 +54,96 @@ public sealed class TaskCommandTests : IDisposable
         Assert.Contains("2", (await RunAsync("task", "list", "--project", "demo")).Out);
     }
 
+    private Autopilot.Core.Tasks.LocalTaskService Tasks() => new(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")), "demo");
+
+    [Fact]
+    public async Task Update_title_changes_only_the_title_writes_a_history_line_and_prints_json()
+    {
+        using var repo = await AddProjectAsync();
+        var body = "The story.\n\n## Acceptance tests\n\n- first\n- second";
+        Assert.Equal(0, (await RunAsync("task", "add", "Old title", "--body", body, "--project", "demo")).Exit);
+
+        var result = await RunAsync("task", "update", "1", "--title", "New title", "--by", "codegate", "--json", "--project", "demo");
+        Assert.Equal(0, result.Exit);
+        using var json = JsonDocument.Parse(result.Out);
+        var root = json.RootElement;
+        Assert.Equal(1, root.GetProperty("id").GetInt32());
+        Assert.Equal("New title", root.GetProperty("title").GetString());
+        Assert.Equal("The story.", root.GetProperty("description").GetString());
+        var at = root.GetProperty("acceptanceTests");
+        Assert.Equal(2, at.GetArrayLength());
+        Assert.Equal(1, at[0].GetProperty("number").GetInt32());
+        Assert.Equal("first", at[0].GetProperty("text").GetString());
+        Assert.Equal("open", at[0].GetProperty("status").GetString());
+
+        var task = Tasks().Get(1)!;
+        Assert.Equal(body, task.Body);
+        var line = Assert.Single(Tasks().Show(1)!.History, h => h.Summary.StartsWith("Updated by codegate", StringComparison.Ordinal));
+        Assert.Contains("New title", line.Summary);
+    }
+
+    [Fact]
+    public async Task Update_uses_the_cli_user_when_by_is_not_given()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "A", "--project", "demo")).Exit);
+        Assert.Equal(0, (await RunAsync("task", "update", "1", "--title", "B", "--project", "demo")).Exit);
+        Assert.Contains(Tasks().Show(1)!.History, h => h.Summary.StartsWith($"Updated by {Autopilot.Core.Tasks.LocalTaskService.DefaultAuthor()}", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Update_with_an_unknown_id_fails_and_a_missing_change_is_a_usage_error()
+    {
+        using var repo = await AddProjectAsync();
+        var missing = await RunAsync("task", "update", "99", "--title", "X", "--project", "demo");
+        Assert.NotEqual(0, missing.Exit);
+        Assert.Contains("no task 99", missing.Err);
+
+        Assert.Equal(0, (await RunAsync("task", "add", "A", "--project", "demo")).Exit);
+        Assert.NotEqual(0, (await RunAsync("task", "update", "1", "--project", "demo")).Exit);
+    }
+
+    [Fact]
+    public async Task Update_refuses_a_task_that_a_live_pool_run_works_on_and_changes_nothing()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "Busy", "--project", "demo")).Exit);
+        var state = new Autopilot.Core.Pool.PoolStateStore(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")), "demo");
+        state.SetSlot("1", "running", null, DateTimeOffset.UtcNow, "implementer", 1);
+        state.Beat(Environment.ProcessId, DateTimeOffset.UtcNow);
+
+        var result = await RunAsync("task", "update", "1", "--title", "Changed", "--project", "demo");
+        Assert.NotEqual(0, result.Exit);
+        Assert.Contains("being worked on", result.Err);
+        Assert.Equal("Busy", Tasks().Get(1)!.Title);
+        Assert.DoesNotContain(Tasks().Show(1)!.History, h => h.Summary.StartsWith("Updated", StringComparison.Ordinal));
+
+        // A slot that is only waiting does not block the change.
+        state.SetSlot("1", "waiting", "for a slot", DateTimeOffset.UtcNow);
+        Assert.Equal(0, (await RunAsync("task", "update", "1", "--title", "Changed", "--project", "demo")).Exit);
+    }
+
+    [Fact]
+    public async Task Update_refuses_a_closed_or_merged_task()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "One", "--project", "demo")).Exit);
+        Assert.Equal(0, (await RunAsync("task", "add", "Two", "--project", "demo")).Exit);
+        Assert.Equal(0, (await RunAsync("task", "close", "1", "--project", "demo")).Exit);
+        new Autopilot.Core.Pool.PoolRunEventStore(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")))
+            .Append("run-1", Autopilot.Core.Pool.PoolRunEvent.TaskMerged, DateTimeOffset.UtcNow, "2");
+
+        foreach (var id in new[] { "1", "2" })
+        {
+            var result = await RunAsync("task", "update", id, "--title", "Changed", "--project", "demo");
+            Assert.NotEqual(0, result.Exit);
+            Assert.Contains("closed or merged", result.Err);
+        }
+
+        Assert.Equal("One", Tasks().Get(1)!.Title);
+        Assert.Equal("Two", Tasks().Get(2)!.Title);
+    }
+
     [Fact]
     public async Task Show_prints_the_acceptance_tests_as_a_separate_list()
     {

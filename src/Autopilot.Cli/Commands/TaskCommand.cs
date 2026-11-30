@@ -19,6 +19,7 @@ public static class TaskCommand
         CreateList(options, context),
         CreateShow(options, context),
         CreateComment(options, context),
+        CreateUpdate(options, context),
         CreateState(options, context, "close", "Close a task.", close: true),
         CreateState(options, context, "reopen", "Reopen a closed task.", close: false),
         CreateLabel(options, context),
@@ -202,6 +203,44 @@ public static class TaskCommand
             var number = Number(parse.GetRequiredValue(id));
             Service(options, parse).Comment(number, parse.GetRequiredValue(text));
             await Print(context, $"Commented on task {number}.").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+        return command;
+    }
+
+    private static Command CreateUpdate(ProjectOptions options, CliContext context)
+    {
+        var id = IdArgument();
+        var title = new Option<string?>("--title") { Description = "The new title." };
+        var by = new Option<string?>("--by") { Description = "Who makes the change, for the history line. Default: the CLI user." };
+        var json = JsonOption();
+        var command = new Command("update", "Change the title of an existing task that is waiting or parked. Refused for a missing, merged or running task.") { id, title, by, json };
+        command.SetAction(async (parse, _) =>
+        {
+            var number = Number(parse.GetRequiredValue(id));
+            var newTitle = parse.GetValue(title);
+            if (newTitle is null)
+            {
+                throw new UsageException("Give something to change, such as --title.");
+            }
+
+            var task = Service(options, parse).UpdateTask(number, newTitle, parse.GetValue(by));
+            if (parse.GetValue(json))
+            {
+                var shown = new
+                {
+                    id = task.Number,
+                    title = task.Title,
+                    description = task.UserStory,
+                    acceptanceTests = task.AcceptanceTests.Select((text, i) => new { number = i + 1, text, status = "open" }),
+                };
+                await Print(context, JsonSerializer.Serialize(shown, Json)).ConfigureAwait(false);
+            }
+            else
+            {
+                await Print(context, $"Updated task {task.Number}: {task.Title}").ConfigureAwait(false);
+            }
+
             return ExitCodes.Ok;
         });
         return command;

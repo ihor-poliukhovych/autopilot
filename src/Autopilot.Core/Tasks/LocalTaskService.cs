@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Autopilot.Core.Pool;
 using Autopilot.Core.Workspace;
 using Microsoft.Data.Sqlite;
 
@@ -123,6 +124,51 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         AddHistory(connection, number, HistoryKind.Updated, $"Text changed by {author ?? DefaultAuthor()}.", null, now);
         transaction.Commit();
         return true;
+    }
+
+    /// <summary>
+    /// Changes the title of an existing task for an outside tool. Refuses (and changes nothing) a task that does not
+    /// exist, is closed or merged, or is being worked on by a live pool run. Leaves a history line naming
+    /// <paramref name="by"/> (default: the CLI user) and what changed. Returns the task after the change.
+    /// </summary>
+    public LocalTask UpdateTask(int number, string? title, string? by = null)
+    {
+        var who = string.IsNullOrWhiteSpace(by) ? DefaultAuthor() : by.Trim();
+        using var connection = workspace.Open();
+        using var transaction = connection.BeginTransaction();
+        var task = RequireTask(connection, number);
+        if (task.Closed || new PoolRunEventStore(workspace).MergedTaskIds().Contains(task.Id, StringComparer.Ordinal))
+        {
+            throw new WorkspaceException($"Task {number} is closed or merged; it cannot be changed.");
+        }
+
+        var state = new PoolStateStore(workspace, projectKey);
+        if (state.Slots().Any(s => s.State == "running" && s.WorkItemId == task.Id)
+            && state.IsRunAlive(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, ProjectRunLock.IsAlive, Environment.ProcessId))
+        {
+            throw new WorkspaceException($"Task {number} is being worked on right now; it cannot be changed until the run ends.");
+        }
+
+        var changes = new List<string>();
+        var now = DateTimeOffset.UtcNow;
+        if (title is not null)
+        {
+            var newTitle = RequireTitle(title);
+            if (newTitle != task.Title)
+            {
+                Db.Execute(connection, "UPDATE tasks SET title = $title, updated_at = $t WHERE project_key = $k AND number = $n",
+                    ("$title", newTitle), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", number));
+                changes.Add($"title changed from \"{task.Title}\" to \"{newTitle}\"");
+            }
+        }
+
+        if (changes.Count > 0)
+        {
+            AddHistory(connection, number, HistoryKind.Updated, $"Updated by {who}: {string.Join("; ", changes)}.", null, now);
+        }
+
+        transaction.Commit();
+        return GetCore(connection, number)!;
     }
 
     /// <summary>The version of a task: the number of its history entries. Every change adds an entry, so it grows with each change.</summary>
