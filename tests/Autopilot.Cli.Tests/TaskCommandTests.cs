@@ -73,6 +73,26 @@ public sealed class TaskCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Add_takes_the_acceptance_tests_section_from_a_body_file_and_show_keeps_it_apart_from_the_story()
+    {
+        using var repo = await AddProjectAsync();
+        var file = _temp.Combine("body.md");
+        File.WriteAllText(file, "As Yen I want X.\n\n## Acceptance tests\n\n- given A, when B, then C\n- given D, when E, then F\n");
+        Assert.Equal(0, (await RunAsync("task", "add", "From file", "--body-file", file, "--project", "demo")).Exit);
+
+        var show = (await RunAsync("task", "show", "1", "--project", "demo")).Out;
+        var storyAt = show.IndexOf("As Yen I want X.", StringComparison.Ordinal);
+        var listAt = show.IndexOf("Acceptance tests:", StringComparison.Ordinal);
+        Assert.True(storyAt >= 0 && listAt > storyAt, "the story comes first, then the AT list");
+        Assert.DoesNotContain("## Acceptance tests", show);
+        Assert.DoesNotContain("Acceptance criteria from triage", show);
+        Assert.Contains("  - given D, when E, then F", show);
+
+        using var json = JsonDocument.Parse((await RunAsync("task", "show", "1", "--json", "--project", "demo")).Out);
+        Assert.Contains("## Acceptance tests", json.RootElement.GetProperty("task").GetProperty("body").GetString());
+    }
+
+    [Fact]
     public async Task Errors_are_readable()
     {
         using var repo = await AddProjectAsync();
