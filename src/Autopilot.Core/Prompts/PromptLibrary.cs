@@ -32,7 +32,7 @@ public static class PromptLibrary
     }
 
     /// <summary>A task this work item declares with a <c>depends-on:N</c> label, and whether it is already in the base branch.</summary>
-    public sealed record TriageDependency(string Id, bool Merged, string? Title = null, string? Body = null);
+    public sealed record TriageDependency(string Id, bool Merged, string? Title = null, string? Body = null, IReadOnlyList<WorkItemImage>? Images = null);
 
     /// <summary>The rule triage applies to a declared dependency that has not merged yet.</summary>
     public const string DependencyRule =
@@ -65,6 +65,7 @@ public static class PromptLibrary
             text.AppendLine();
             text.AppendLine(dependency.Body);
             text.AppendLine();
+            AppendImages(text, dependency.Images, $"### Images of task {dependency.Id}");
         }
     }
 
@@ -109,8 +110,21 @@ public static class PromptLibrary
         text.AppendLine();
     }
 
-    /// <summary>A retry that continues from the previous attempt: which attempt, and what its reviewer and gate found.</summary>
-    public sealed record RetryContinuation(int Attempt, IReadOnlyList<string> Findings);
+    /// <summary>
+    /// A retry that continues from the previous attempt: which attempt, and what its reviewer and gate found.
+    /// <paramref name="Interrupted"/> says the attempt did not finish, so nothing judged its change.
+    /// </summary>
+    public sealed record RetryContinuation(int Attempt, IReadOnlyList<string> Findings, bool Interrupted = false);
+
+    /// <summary>
+    /// The prompt of a resumed session: that it was interrupted and may find other files than it remembers, then the
+    /// step as it stands now (its findings may have changed since the conversation began).
+    /// </summary>
+    public static string ResumedPrompt(string prompt) =>
+        "Your earlier run at this step was interrupted, and this continues the same conversation. The files may differ from what you remember: " +
+        "edits you had not finished were committed as they were, the base branch may have been merged in, and some edits may be missing. " +
+        "Read the files you rely on again, do not redo what is already done, finish the step and give the final answer in the required form.\n\n" +
+        "## The step as it stands now\n\n" + prompt;
 
     /// <summary>A merge of the moved base branch into the task branch that stopped on conflicts in these files.</summary>
     public sealed record MergeConflicts(string BaseBranch, IReadOnlyList<string> Files);
@@ -168,7 +182,12 @@ public static class PromptLibrary
             }
 
             text.AppendLine();
-            if (retry is not null)
+            if (retry is { Interrupted: true, Findings.Count: 0 })
+            {
+                text.AppendLine($"An earlier run (attempt {retry.Attempt}) was interrupted at this slice; what it did so far is committed here. Check it against the slice and finish it; do not rewrite what works.");
+                text.AppendLine();
+            }
+            else if (retry is not null)
             {
                 text.AppendLine($"An earlier attempt (attempt {retry.Attempt}) stopped at this slice; what it did is committed here. Fix exactly the points below and do not rewrite what works.");
                 text.AppendLine();
@@ -213,6 +232,11 @@ public static class PromptLibrary
                 text.AppendLine($"- `{file}`");
             }
 
+            text.AppendLine();
+        }
+        else if (retry is { Interrupted: true, Findings.Count: 0 })
+        {
+            text.AppendLine($"An earlier run (attempt {retry.Attempt}) at this item was interrupted before it finished. What it did so far is committed in this worktree (merged with the current base). Check it against the acceptance criteria and finish it; do not rewrite what works. Then answer with a self-review of the whole change.");
             text.AppendLine();
         }
         else if (retry is not null)
@@ -360,6 +384,7 @@ public static class PromptLibrary
         text.AppendLine();
         text.AppendLine(string.IsNullOrWhiteSpace(item.Body) ? "(no description)" : item.Body.Trim());
         text.AppendLine();
+        AppendImages(text, item.Images, "## Images of this work item");
         if (item.Labels.Count > 0)
         {
             text.AppendLine($"Labels: {string.Join(", ", item.Labels)}");
@@ -382,6 +407,29 @@ public static class PromptLibrary
 
             text.AppendLine();
         }
+    }
+
+    /// <summary>The rule for the images of a description, above the list of their files.</summary>
+    public const string ImageRule =
+        "These images are part of the description. Open each file with the Read tool (it shows you the picture) before you decide anything. The files are outside the worktree: only read them, and do not copy them into the repository.";
+
+    private static void AppendImages(StringBuilder text, IReadOnlyList<WorkItemImage>? images, string heading)
+    {
+        if (images is not { Count: > 0 })
+        {
+            return;
+        }
+
+        text.AppendLine(heading);
+        text.AppendLine();
+        text.AppendLine(ImageRule);
+        text.AppendLine();
+        foreach (var image in images)
+        {
+            text.AppendLine($"- `attachment:{image.Name}` is the file `{image.Path}`");
+        }
+
+        text.AppendLine();
     }
 
     private static string ResourceBase(AgentRole role) => role switch

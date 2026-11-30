@@ -951,3 +951,80 @@ Dropped: the run history table (the panel's log and cost cover each task), the r
 tab and the branch hold it), the Running card with Stop (the panel's job section has Stop), the "gate too lenient /
 too strict" counts and the first-pass rate and time-to-merge tiles (unused code). The `/runs` API stays: the Pipeline
 page reads its jobs and stats, and the panel reads one run.
+
+## D-057 Projects is the home page again; Update warns about running work and lets the person continue (accepted, 2026-11-30)
+
+The owner did not want the "Needs you" list as the first page, and could not update while the pool ran although they
+wanted to decide that themselves.
+
+Decision: `#/` opens the Projects page. The "Needs you" list keeps its behaviour at `#/needs`, linked from the
+Projects page. In the UI, **Update** while work runs shows a warning with **Pause the pool** and **Continue anyway**;
+the second sends `force: true` to `POST /api/update/start`, and the update log records that the person continued
+although work ran. Without that flag the server still refuses, and the command line `autopilot update` keeps refusing.
+
+## D-058 A stored update finding belongs to the build that made it (accepted, 2026-11-30)
+
+The header offered "Update · 4" with a commit older than the running build: the stored finding was dropped only when
+the build equalled its head, so any other newer build still showed it for up to a day.
+
+Decision: the finding stores the commit it was compared with. A build with another commit does not show it; the next
+page load drops it and checks again (if the daily check is on). Offline, that is one attempt, then the daily rhythm.
+Findings stored before this change have no such commit and are checked again once.
+
+## D-059 A restart continues the work: saved edits, finished steps and the implementer's session (accepted, 2026-11-30)
+
+Context: after a restart most tasks started again. Commits survived as `<branch>-attempt-N` and slices went on, but
+uncommitted edits were deleted (on Ctrl+C, on a failed implementer run, and by the cleanup after a killed pool),
+the implementer and the reviewer ran again even when both had finished, and no run could be resumed because every
+`claude -p` had `--no-session-persistence`. Two defects added to it: a pool stopped during the check after a merge
+left the unchecked merge on the integration branch, and `autopilot ui restart` killed the whole process tree of the
+UI, with a pool started by "Run pool" and its agents.
+
+Decision:
+- Uncommitted edits are committed on the task branch ("chore: save unfinished work") before the worktree of an
+  unfinished run goes. The commit skips the repository's hooks, a merge in progress is aborted first, and when the
+  commit fails after a stop or a dead run the folder stays.
+- The run folder keeps a checkpoint (`checkpoint.json`) while a run is unfinished: the finished implementer change
+  (by branch head), the finished review, the head that passed the gate, and the implementer session in progress.
+  A run on the same head skips the finished steps; the gate always runs again. A rejection, the end of the merge
+  step and a changed task text drop it. A run whose reviewer gave no verdict keeps it.
+- Implementer runs (one per task, or one per slice) keep their Claude Code session and are resumed with `--resume`.
+  The owner chose this knowing the cost: the conversations, with the code the agent read, are stored by Claude Code on
+  this machine (`~/.claude/projects`). `pool.retry.resumeSession: false` switches it off. Triage, reviewer, red
+  test, fix rounds, conflict runs and the pool master keep nothing, as before.
+- The integration merge is made and checked on a detached checkout; the branch moves (`git update-ref` with the old
+  value) only after the check passed. A task whose gated head is already on the branch is done without an agent.
+- `autopilot ui restart` kills the UI process only. The helper script of an update still kills the UI's process
+  tree, because a surviving pool could hold the program files and fail the install; a pool stopped that way now
+  continues like any killed pool.
+
+Consequences: the running pool and UI get this only after they are restarted with this build, so that one restart is
+done the old way (pause first). A resumed agent may find fewer edits than it remembers; its prompt says to read the
+files again. If only the pool process is killed, its `claude` processes may live on for a while; nothing stops them
+yet.
+
+## D-060 Images in task descriptions are files in the project's workspace folder (accepted, 2026-11-30)
+
+A task description often needs a screenshot or a sketch: text alone does not say what a screen should look like.
+
+Decision: a person adds an image to a description of a local task by paste, drag and drop or a file picker in the UI
+(or `autopilot task add --image <file>`). The bytes are stored as `projects/<key>/attachments/<name>` in the
+workspace, and the description refers to them as `![text](attachment:<name>)`. The server makes the name from a hash
+of the content and the extension of the detected type, so a name never holds a path and the same image is stored once.
+Only PNG, JPEG, GIF and WebP are taken, told apart by their first bytes (no SVG: it can hold scripts), up to 5 MB.
+
+- The upload (`POST /api/projects/<key>/attachments`, the bytes as the body) is a change like any other, so
+  `SessionGuard` wants the page's header and Origin, and the session when a key is required. A tracker project
+  refuses it. The image is served with `nosniff`, same-origin and its own `default-src 'none'; sandbox` policy.
+- Only `attachment:` references are shown as images. A remote image is never loaded: the preview shows it as a link,
+  the plain description as the written text. The page's content policy stays `default-src 'self'`.
+- The agents get the list of image files in their prompts. The PreToolUse hook denies reads outside the worktree, so
+  the run's policy lists the images of the work item (and of the unmerged dependencies triage reads), and the hook
+  lets the `Read` tool open exactly those files. No folder, no other tool and no write is allowed by this.
+
+Why not in the database: the agent needs a file to open. Why not copied into the worktree: the copy would show up in
+`git status` and could be committed.
+
+Limits: an image that no description refers to any more is not deleted; comments do not take images; the pool master
+sees the text only; a draft or pull request description that quotes a task shows the `attachment:` reference, not the
+picture.

@@ -115,6 +115,7 @@ const D = await import(new URL('wizard-draft.js', base).href);
 const calls = [];
 const starts = [];  // the bodies of POST /projects/demo/onboarding/start
 let checkRound = 0;
+let failStep = null;  // the step number whose check fails
 let holdChecks = false;  // when set, each check call waits until release() answers it
 let holdProjects = false;  // when set, POST /projects waits until release() answers it
 const held = [];
@@ -140,6 +141,7 @@ globalThis.__api = {
       };
     }
     if (path === '/wizard/check' && holdChecks) await new Promise(r => held.push(r));
+    if (path === '/wizard/check' && body.step === failStep) { checkRound++; return { passed: false, checks: [{ name: 'Broken check', status: 'fail', detail: 'nope', fix: 'fix it' }] }; }
     if (path === '/wizard/check') { checkRound++; return { passed: true, checks: [{ name: `Round ${checkRound}`, status: 'ok' }] }; }
     if (path === '/projects' && holdProjects) await new Promise(r => held.push(r));
     if (path === '/projects') return {};
@@ -167,6 +169,8 @@ const mount = async () => {
   return view;
 };
 const analyze = async (view, folder) => { type(folderInput(view), folder); await click(button(view, 'Analyze the folder')); };
+const toReview = view => click(button(view, 'Show everything on one page'));
+const toSteps = view => click(button(view, 'Go through the settings step by step'));
 const saved = folder => { const v = store.get(D.draftKey(folder)); return v ? JSON.parse(v) : null; };
 
 let result;
@@ -175,6 +179,8 @@ switch (scenario) {
     let view = await mount();
     const offerAtFirst = !!button(view, 'Continue where you left off');
     await analyze(view, 'C:\\code\\Demo\\');
+    const firstMode = saved('c:/code/demo')?.mode;
+    await toReview(view);
     const first = saved('c:/code/demo');
     type(fieldInput(view, 'Display name'), 'Edited name');
     const afterEdit = saved('C:/Code/Demo')?.draft?.displayName;
@@ -193,7 +199,7 @@ switch (scenario) {
     // Create runs the checks again first, then POST /projects; the saved draft and the guard are gone.
     await click(button(view, 'Add this project'));
     result = {
-      offerAtFirst, first: first && { mode: first.mode, folder: first.folder, displayName: first.draft.displayName, hasAnalysis: !!first.analysis, checkSteps: first.checks.map(c => c[0]) },
+      offerAtFirst, firstMode, first: first && { mode: first.mode, folder: first.folder, displayName: first.draft.displayName, hasAnalysis: !!first.analysis, checkSteps: first.checks.map(c => c[0]) },
       afterEdit, before, restored,
       afterCreate: { checks: count('POST /wizard/check'), projects: count('POST /projects'), order: calls.slice(-2), saved: saved('c:/code/demo'), last: store.get(D.LAST_FOLDER) ?? null, listeners: listeners(), goes },
     };
@@ -253,6 +259,7 @@ switch (scenario) {
     failWrites = true;
     let view = await mount();
     await analyze(view, 'C:\\code\\demo');
+    await toReview(view);
     const review = !!button(view, 'Add this project');
     type(fieldInput(view, 'Display name'), 'In memory');
     stop(); stop = null;
@@ -267,6 +274,7 @@ switch (scenario) {
     // The first full run passes; a field edit then marks the shown results out of date and disables Create.
     const view = await mount();
     await analyze(view, 'C:\\code\\demo');
+    await toReview(view);
     const create = () => button(view, 'Add this project');
     const text = () => view.textContent;
     const afterRun = { outdated: text().includes('Out of date'), createEnabled: !create().disabled, round: text().includes('Round 1') };
@@ -307,7 +315,6 @@ switch (scenario) {
   case 'summary-running': {
     const view = await mount();
     await analyze(view, 'C:\\code\\demo');
-    await click(button(view, 'Advanced: go through the settings step by step'));
     for (let i = 0; i < 4; i++) await click(button(view, 'Check and continue'));
     holdChecks = true;
     const toSummary = fire(button(view, 'Check and go to the summary'), 'click');
@@ -333,8 +340,8 @@ switch (scenario) {
     // Create passes its checks and POST /projects is held: Create (and Run the checks again) stay disabled, a second press does nothing.
     const view = await mount();
     await analyze(view, 'C:\\code\\demo');
+    if (scenario === 'review-create-posting') await toReview(view);
     if (scenario === 'summary-create-posting') {
-      await click(button(view, 'Advanced: go through the settings step by step'));
       for (let i = 0; i < 4; i++) await click(button(view, 'Check and continue'));
       await click(button(view, 'Check and go to the summary'));
     }
@@ -364,8 +371,8 @@ switch (scenario) {
     // The estimate is shown above Create; only a ticked confirm box starts the analysis, after the project exists.
     const view = await mount();
     await analyze(view, 'C:\\code\\demo');
+    if (scenario !== 'summary-analysis-confirm') await toReview(view);
     if (scenario === 'summary-analysis-confirm') {
-      await click(button(view, 'Advanced: go through the settings step by step'));
       for (let i = 0; i < 4; i++) await click(button(view, 'Check and continue'));
       await click(button(view, 'Check and go to the summary'));
     }
@@ -381,6 +388,86 @@ switch (scenario) {
     o.order = calls.filter(c => c.startsWith('POST /projects'));
     o.goes = goes;
     result = o;
+    break;
+  }
+  case 'views': {
+    // Default step by step; switching keeps the draft and the results; the summary links to a failing step; new drafts open in the stored view.
+    const view = await mount();
+    await analyze(view, 'C:\\code\\demo');
+    const li = () => all(view).filter(e => e.tagName === 'li' && e.parentNode?.className === 'steps').map(e => e.textContent);
+    const o = {
+      defaultSteps: { stepCount: view.textContent.includes('Step 1 of 6'), strip: li(), link: !!button(view, 'Show everything on one page'), addButton: !!button(view, 'Add this project'), stored: store.get('autopilot.wizard.view') ?? null, checks: count('POST /wizard/check') },
+    };
+    // the check result renders right below the step's fields, before the buttons
+    await click(button(view, 'Check this step'));
+    const live = all(view).find(e => e.attrs['aria-live'] === 'polite');
+    const sibling = live.parentNode.children[live.parentNode.children.indexOf(live) + 1];
+    o.resultBelowFields = { hasResult: live.textContent.includes('Round 1'), nextIsButtons: sibling?.className === 'row' };
+    type(fieldInput(view, 'Display name'), 'Kept name');
+    await toReview(view);
+    o.review = { displayName: fieldInput(view, 'Display name')?.value, backLink: !!button(view, 'Go through the settings step by step'), stored: store.get('autopilot.wizard.view') };
+    await toSteps(view);
+    o.back = { displayName: fieldInput(view, 'Display name')?.value, lastResult: view.textContent.includes('Last check passed') && view.textContent.includes('Round 1'), stored: store.get('autopilot.wizard.view') };
+    await click(button(view, 'Check and continue'));
+    o.back.passedStrip = all(view).some(e => e.tagName === 'li' && e.className === 'done');
+    // a failing check blocks "Check and continue" and shows next to the fields
+    failStep = 2;
+    await click(button(view, 'Check and continue'));
+    await click(button(view, 'Check and continue'));
+    o.failing = { stillStep2: view.textContent.includes('Step 2 of 6'), shown: view.textContent.includes('Broken check') && view.textContent.includes('Something needs fixing') };
+    stop();
+    result = o;
+    break;
+  }
+  case 'views-summary': {
+    // A restored draft whose step 3 last failed: the summary lists it with a link to that step and no Add button.
+    let view = await mount();
+    await analyze(view, 'C:\\code\\demo');
+    for (let i = 0; i < 5; i++) await click(button(view, i < 4 ? 'Check and continue' : 'Check and go to the summary'));
+    const allPass = { addEnabled: !button(view, 'Add this project').disabled, todo: all(view).some(e => e.attrs['data-part'] === 'summary-todo') };
+    stop(); stop = null;
+    const key = D.draftKey('c:/code/demo');
+    const record = JSON.parse(store.get(key));
+    record.checks = record.checks.map(([id, r]) => (id === 3 ? [id, { passed: false, checks: [{ name: 'Broken check', status: 'fail', detail: 'nope', fix: 'fix it' }] }] : [id, r]));
+    record.passed = record.passed.filter(id => id !== 3);
+    record.step = 6;
+    store.set(key, JSON.stringify(record));
+    view = await mount();
+    await click(button(view, 'Continue where you left off'));
+    const todo = all(view).find(e => e.attrs['data-part'] === 'summary-todo');
+    const links = todo ? all(todo).filter(e => e.tagName === 'button').map(e => e.textContent) : [];
+    const o = { allPass, links, addButton: !!button(view, 'Add this project'), reason: view.textContent.includes('Last check failed') };
+    await click(all(todo).find(e => e.tagName === 'button'));
+    o.jumped = { onStep3: view.textContent.includes('Step 3 of 6'), failureShown: view.textContent.includes('Broken check') };
+    stop();
+    result = o;
+    break;
+  }
+  case 'views-new-draft': {
+    // The stored view (review) is used by a new draft; with storage that throws, and with nothing stored, it is step by step.
+    const view = await mount();
+    await analyze(view, 'C:\\code\\demo');
+    const first = !!button(view, 'Show everything on one page');
+    await toReview(view);
+    const pending = fire(button(view, 'Choose another folder'), 'click');
+    await settle();
+    await click(button(elements.dialog, 'Start again'));
+    await Promise.all(pending); await settle();
+    await analyze(view, 'C:\\code\\other');
+    const inReview = !!button(view, 'Go through the settings step by step') && !!button(view, 'Add this project');
+    store.delete('autopilot.wizard.view');
+    const p2 = fire(button(view, 'Choose another folder'), 'click');
+    await settle();
+    await click(button(elements.dialog, 'Start again'));
+    await Promise.all(p2); await settle();
+    await analyze(view, 'C:\\code\\third');
+    const noneStored = !!button(view, 'Show everything on one page');
+    // a throwing localStorage: no error, step by step
+    Object.defineProperty(globalThis, 'localStorage', { get() { throw new Error('SecurityError'); }, configurable: true });
+    await toReview(view);
+    const switched = !!button(view, 'Go through the settings step by step');
+    stop();
+    result = { first, inReview, noneStored, switched };
     break;
   }
   default: throw new Error('unknown scenario ' + scenario);

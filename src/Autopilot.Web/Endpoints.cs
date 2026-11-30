@@ -73,7 +73,7 @@ internal static class Endpoints
         api.MapGet("/update", (UpdateOperations o, CancellationToken ct) => o.StatusAsync(false, ct));
         api.MapPost("/update/check", (UpdateOperations o, CancellationToken ct) => o.StatusAsync(true, ct));
         api.MapPut("/update/settings", (UpdateSettingsBody b, UpdateOperations o) => o.SaveSettings(b));
-        api.MapPost("/update/start", (UpdateOperations o) => Results.Accepted(null, o.Start()));
+        api.MapPost("/update/start", (UpdateStartBody b, UpdateOperations o) => Results.Accepted(null, o.Start(b.Force is true)));
         api.MapGet("/update/progress", (UpdateOperations o) => o.Progress());
 
         // ----- feedback: builds the prefilled GitHub new-issue address; nothing is sent from here -----
@@ -133,6 +133,12 @@ internal static class Endpoints
 
         project.MapPost("/azure-devops/import", (string key, ImportBody b, ProjectScopes p, SetupService s, CancellationToken ct) =>
             s.ImportAsync(p.Get(key), b.DryRun, b.Limit, ct));
+
+        // ----- images of task descriptions -----
+        project.MapPost("/attachments", (string key, HttpRequest request, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
+            AttachmentEndpoints.UploadAsync(p.Get(key), request, t, ct));
+        project.MapGet("/attachments/{name}", (string key, string name, HttpContext context, ProjectScopes p) =>
+            AttachmentEndpoints.Serve(p.Get(key), name, context));
 
         // ----- tasks -----
         var tasks = project.MapGroup("/tasks");

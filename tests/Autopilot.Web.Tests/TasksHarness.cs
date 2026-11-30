@@ -10,7 +10,7 @@ namespace Autopilot.Web.Tests;
 /// </summary>
 internal static class TasksHarness
 {
-    private const string FakeApi = "export const get = (p) => globalThis.__api.get(p);\nexport const post = (p, b) => globalThis.__api.post(p, b);\nexport const put = (p, b) => globalThis.__api.put(p, b);\n";
+    private const string FakeApi = "export const get = (p) => globalThis.__api.get(p);\nexport const post = (p, b) => globalThis.__api.post(p, b);\nexport const put = (p, b) => globalThis.__api.put(p, b);\nexport const upload = (p, f) => globalThis.__api.post(p, f);\n";
 
     private static string Find(params string[] relative)
     {

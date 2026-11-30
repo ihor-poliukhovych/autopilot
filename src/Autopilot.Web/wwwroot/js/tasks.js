@@ -7,6 +7,7 @@ import { expandedStore, findNode } from './tree.js';
 import { parseEditRoute, renderShell } from './taskedit.js';
 import { taskActions } from './taskedit-actions.js';
 import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel } from './pipeline.js';
+import { descriptionNodes, imageInput } from './attachments.js';
 import { renderTable, treeRows, triagePill, labelClass, dayTime } from './tasks-table.js';
 
 const TRACKER_NOTE = /live in its tracker/i;
@@ -43,7 +44,7 @@ export async function render(ctx) {
     if (!sel.id) return;
     right.append(h('div', { class: 'tt-close-row' },
       h('button', { type: 'button', class: 'link tt-close', 'data-action': 'close-task', 'aria-label': 'Close the task and show the whole table', onclick: () => select(null) }, 'Close')));
-    if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) { right.append(renderShell(sel.id, { actions: taskActions(ctx.key), onBack: () => select(null) })); return; }
+    if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) { right.append(renderShell(sel.id, { actions: taskActions(ctx.key), imageProject: ctx.key, onBack: () => select(null) })); return; }
     const group = findNode(sel.tree || [], sel.id);
     const box = h('div', { class: 'stack' });
     right.append(box);
@@ -93,11 +94,13 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
     clear(form);
     const title = h('input', { type: 'text', maxlength: 300, required: true });
     const body = withBody ? h('textarea', { rows: 4, placeholder: 'What should change, and how will you know it works?' }) : null;
+    const images = body ? imageInput(body, { key }) : null;
     const f = h('form', { class: 'card stack' },
-      h('h3', {}, heading), field('Title', title), body ? field('Description', body) : null,
+      h('h3', {}, heading), field('Title', title), body ? field('Description', body) : null, images,
       h('div', { class: 'row' }, h('button', { class: 'primary', type: 'submit' }, 'Add'), h('button', { type: 'button', onclick: () => clear(form) }, 'Cancel')));
     f.addEventListener('submit', async ev => {
       ev.preventDefault();
+      await images?.settled();
       try { await done(title.value, body ? body.value : ''); toast('Added.'); } catch (e) { toast(e.message, true); }
     });
     form.append(f);
@@ -127,7 +130,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
       h('div', { class: 'row' }, h('span', { class: 'chip tree-kind' }, group.kind || 'group'), h('span', { class: 'inbox-id' }, `#${group.id}`)),
       h('h1', {}, group.title))),
     h('div', { class: 'card stack' },
-      h('p', { class: 'prewrap group-description' }, description || 'No description.'),
+      h('p', { class: 'prewrap group-description' }, description ? descriptionNodes(description, key) : 'No description.'),
       h('div', { class: 'row' },
         h('span', { class: 'tree-progress group-progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(c.done) },
           h('span', { class: 'tree-progress-fill', style: `width:${total ? Math.round(100 * c.done / total) : 0}%` })),
@@ -431,16 +434,19 @@ function showAddForm(ctx, holder, reload) {
   const title = h('input', { type: 'text', maxlength: 300, required: true });
   const body = h('textarea', { rows: 6, placeholder: 'What should change, and how will you know it works?' });
   const labels = h('input', { type: 'text', placeholder: 'optional, comma separated' });
+  const images = imageInput(body, { key: ctx.key });
   const form = h('form', { class: 'card stack' },
     h('h2', {}, 'New task'),
     field('Title', title),
     field('Description', body, 'The agent reads this text. Say what done looks like: it makes triage and the gate far more reliable.'),
+    images,
     field('Labels', labels),
     h('div', { class: 'row' },
       h('button', { class: 'primary', type: 'submit' }, 'Add task'),
       h('button', { type: 'button', onclick: () => form.remove() }, 'Cancel')));
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
+    await images.settled();
     try {
       await post(`${base(ctx.key)}/tasks`, { title: title.value, body: body.value, labels: labels.value.split(',').map(s => s.trim()).filter(Boolean) });
       toast('Task added.');
@@ -522,11 +528,13 @@ export function editTaskForm({ key, task, onSaved, onCancel }) {
   const title = h('input', { type: 'text', value: task.title, maxlength: 300 });
   const body = h('textarea', { rows: 10 }); body.value = task.body || '';
   const labels = h('input', { type: 'text', value: task.labels.join(', ') });
+  const images = imageInput(body, { key });
   const form = h('form', { class: 'stack task-edit', 'data-part': 'task-edit-form' },
-    field('Title', title), field('Description', body), field('Labels', labels, 'Comma separated. depends-on:N makes the task wait for task N.'),
+    field('Title', title), field('Description', body), images, field('Labels', labels, 'Comma separated. depends-on:N makes the task wait for task N.'),
     h('div', { class: 'row' }, h('button', { class: 'primary', type: 'submit' }, 'Save changes'), h('button', { type: 'button', onclick: onCancel }, 'Cancel')));
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
+    await images.settled();
     try {
       await put(`${base(key)}/tasks/${task.number}`, { title: title.value, body: body.value, labels: labels.value.split(',').map(s => s.trim()).filter(Boolean) });
       toast('Saved. Triage is now stale: triage again.');
@@ -593,7 +601,7 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
       modelPanel({ url: `${base(key)}/tasks/${t.number}/models`, level: 'task', onSaved: () => load() }),
       editing
         ? editTaskForm({ key, task: t, onSaved: async () => { editing = false; await load(); }, onCancel: () => { editing = false; load(); } })
-        : (t.body ? h('div', { class: 'task-body prewrap', 'data-part': 'task-body' }, t.body) : h('p', { class: 'muted task-nobody' }, 'No description.')),
+        : (t.body ? h('div', { class: 'task-body prewrap', 'data-part': 'task-body' }, descriptionNodes(t.body, key)) : h('p', { class: 'muted task-nobody' }, 'No description.')),
       h('section', { class: 'task-comments', 'data-part': 'task-comments' },
         h('h3', { class: 'task-sec' }, `Comments · ${detail.comments.length}`),
         detail.comments.map(c => h('div', { class: 'cmt' }, h('span', { class: 'cwho' }, c.author), h('span', { class: 'when' }, dayTime(c.createdAt)), h('p', { class: 'prewrap' }, c.body))),

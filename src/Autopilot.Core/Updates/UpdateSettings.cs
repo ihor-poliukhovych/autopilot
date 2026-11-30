@@ -58,6 +58,13 @@ public sealed class UpdateSettings(WorkspaceSettings settings)
         }
     }
 
+    /// <summary>Drops the finding and the time of the last check, so the daily check is due again.</summary>
+    public void Forget()
+    {
+        settings.Remove(LatestName);
+        settings.Remove(CheckedAtName);
+    }
+
     /// <summary>Stores the time of this check. A check that could not answer keeps the older finding.</summary>
     public void Record(UpdateCheck check, DateTimeOffset now)
     {
