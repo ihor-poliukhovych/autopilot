@@ -281,6 +281,7 @@ public static partial class DoctorCommand
             }
 
             await Report(NamingCheck(config)).ConfigureAwait(false);
+            await Report(RawApiCommandsCheck(config)).ConfigureAwait(false);
         }
 
         // Build and tests.
@@ -433,6 +434,58 @@ public static partial class DoctorCommand
             ? new CheckResult(CheckStatus.Ok, "naming", detail)
             : new CheckResult(CheckStatus.Warn, "naming", $"{detail}; defaults, not checked against the repository: {string.Join(", ", defaults)}",
                 "Set the templates to match your history (the add-project review page proposes them), or accept the defaults.");
+    }
+
+    /// <summary>Name of the doctor line about raw API commands in the roles' allowedCommands.</summary>
+    public const string RawApiCheckName = "raw api commands";
+
+    /// <summary>Commands that call an API directly; agents must use the registry tools instead.</summary>
+    public static IReadOnlyList<string> RawApiCommands { get; } =
+        ["az", "gh", "curl", "wget", "Invoke-RestMethod", "irm", "Invoke-WebRequest", "iwr"];
+
+    /// <summary>
+    /// Warns when roles.triage, roles.implementer or roles.reviewer may run a command that calls an API directly
+    /// (az, gh, curl, wget, Invoke-RestMethod, irm, Invoke-WebRequest, iwr), naming each role and entry.
+    /// </summary>
+    public static CheckResult RawApiCommandsCheck(AutopilotConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var roles = new (string Name, RoleConfig Role)[]
+        {
+            ("roles.triage", config.Roles.Triage),
+            ("roles.implementer", config.Roles.Implementer),
+            ("roles.reviewer", config.Roles.Reviewer),
+        };
+        var offending = roles
+            .SelectMany(r => r.Role.AllowedCommands.Where(IsRawApiCommand).Select(entry => $"{r.Name}: \"{entry}\""))
+            .ToList();
+        return offending.Count == 0
+            ? new CheckResult(CheckStatus.Ok, RawApiCheckName, "no role may run az, gh, curl, wget or a PowerShell web request")
+            : new CheckResult(CheckStatus.Warn, RawApiCheckName,
+                $"allowedCommands let agents call an API directly: {string.Join(", ", offending)}",
+                "Remove these commands from allowedCommands in .autopilot/autopilot.json; agents must use the registry tools, never call an API themselves.");
+    }
+
+    /// <summary>
+    /// True when the command's program is a raw API command: ignoring case, a path in front and a trailing .exe,
+    /// for example "curl", "CURL.EXE", "gh pr list" or "C:\tools\curl.exe -s".
+    /// </summary>
+    public static bool IsRawApiCommand(string? entry)
+    {
+        var trimmed = (entry ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            return false;
+        }
+
+        var program = trimmed.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries)[0].Trim('"', '\'');
+        program = program[(program.LastIndexOfAny(['/', '\\']) + 1)..];
+        if (program.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            program = program[..^4];
+        }
+
+        return RawApiCommands.Contains(program, StringComparer.OrdinalIgnoreCase);
     }
 
     private static async Task<CheckResult> ContextCheckAsync(string projectRoot, AutopilotConfig config, GitClient? git, ResolvedBranch? baseBranch, CancellationToken ct)
