@@ -161,6 +161,74 @@ public sealed class KbContextMigrationTests : IDisposable
         Assert.Single(KnowledgeScanner.Scan(_root).Entries, e => e.Origin == "docs/agent-rules.md");
     }
 
+    [Theory]
+    [InlineData("docs/a.b.md", "docs/a-b.md", "docs/knowledge/context/docs-a-b.md")]
+    [InlineData("docs/rules", "docs/rules.md", "docs/knowledge/context/docs-rules.md")]
+    [InlineData("docs/Rules.md", "docs/rules", "docs/knowledge/context/docs-rules.md")]
+    public void Two_context_files_with_the_same_slug_both_keep_their_content(string first, string second, string slugPath)
+    {
+        Write(first, "FIRST " + first + "\n");
+        Write(second, "SECOND " + second + "\n");
+        File.WriteAllText(SettingsPath, $$"""{ "context": ["{{first}}", "{{second}}"] }""");
+        var writes = new List<string>();
+
+        var result = KbContextMigration.Run(_root, _data, dryRun: false, (path, text) =>
+        {
+            writes.Add(Path.GetFullPath(path).ToLowerInvariant());
+            File.WriteAllText(path, text);
+        });
+
+        Assert.True(result.Succeeded, string.Join("; ", result.Problems));
+        Assert.True(result.SettingRemoved);
+        Assert.Equal(2, writes.Count);
+        Assert.Equal(2, writes.Distinct().Count());
+
+        var a = Migrated(first);
+        var b = Migrated(second);
+        Assert.Equal(slugPath, a.Path);
+        Assert.Equal(slugPath[..^3] + "-2.md", b.Path);
+        Assert.EndsWith("FIRST " + first + "\n", File.ReadAllText(Path.Combine(_root, a.Path)), StringComparison.Ordinal);
+        Assert.EndsWith("SECOND " + second + "\n", File.ReadAllText(Path.Combine(_root, b.Path)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_colliding_file_is_finished_on_a_rerun_after_a_failed_write()
+    {
+        Write("docs/a.b.md", "FIRST\n");
+        Write("docs/a-b.md", "SECOND\n");
+        File.WriteAllText(SettingsPath, """{ "context": ["docs/a.b.md", "docs/a-b.md"] }""");
+        var calls = 0;
+
+        var failed = KbContextMigration.Run(_root, _data, dryRun: false, (path, text) =>
+        {
+            if (++calls == 2) throw new IOException("disk full");
+            File.WriteAllText(path, text);
+        });
+        Assert.False(failed.SettingRemoved);
+
+        var again = KbContextMigration.Run(_root, _data, dryRun: false);
+
+        Assert.True(again.Succeeded, string.Join("; ", again.Problems));
+        Assert.True(again.SettingRemoved);
+        Assert.EndsWith("FIRST\n", File.ReadAllText(Path.Combine(_root, Migrated("docs/a.b.md").Path)), StringComparison.Ordinal);
+        Assert.EndsWith("SECOND\n", File.ReadAllText(Path.Combine(_root, Migrated("docs/a-b.md").Path)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_suffixed_slug_skips_an_unrelated_file_already_on_disk()
+    {
+        Write("docs/a.b.md", "FIRST\n");
+        Write("docs/a-b.md", "SECOND\n");
+        Write("docs/knowledge/context/docs-a-b-2.md", "---\ntitle: Mine\nkind: note\n---\nMINE\n");
+        File.WriteAllText(SettingsPath, """{ "context": ["docs/a.b.md", "docs/a-b.md"] }""");
+
+        var result = KbContextMigration.Run(_root, _data, dryRun: false);
+
+        Assert.True(result.Succeeded, string.Join("; ", result.Problems));
+        Assert.Equal("docs/knowledge/context/docs-a-b-3.md", Migrated("docs/a-b.md").Path);
+        Assert.Contains("MINE", File.ReadAllText(Path.Combine(_root, "docs", "knowledge", "context", "docs-a-b-2.md")));
+    }
+
     [Fact]
     public void An_existing_unrelated_entry_file_is_never_overwritten()
     {

@@ -69,7 +69,20 @@ public static class KbContextMigration
 
         var existing = KnowledgeScanner.Scan(root).Entries;
         var plan = new List<(KbContextMigrationStep Step, string Text)>();
-        foreach (var file in files.Distinct(StringComparer.Ordinal))
+        var unique = files.Distinct(StringComparer.Ordinal).ToList();
+
+        // Entry paths this run already uses: entries migrated earlier from these files, and targets planned below.
+        // Case is ignored because the file system may be case-insensitive (Windows).
+        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in unique)
+        {
+            if (MigratedEntry(existing, file) is { } done)
+            {
+                taken.Add(done.Path);
+            }
+        }
+
+        foreach (var file in unique)
         {
             var text = File.ReadAllText(Path.Combine(root, file));
             if (text.Contains('\0', StringComparison.Ordinal))
@@ -78,18 +91,28 @@ public static class KbContextMigration
                 continue;
             }
 
-            if (existing.FirstOrDefault(e => string.Equals(e.Origin, file, StringComparison.OrdinalIgnoreCase)) is { } done)
+            if (MigratedEntry(existing, file) is { } done)
             {
                 steps.Add(new KbContextMigrationStep(file, done.Path, AlreadyMigrated: true));
                 continue;
             }
 
             var target = EntryPath(file);
-            if (File.Exists(Path.Combine(root, target)))
+            if (!taken.Contains(target) && File.Exists(Path.Combine(root, target)))
             {
                 problems.Add($"{target} already exists and was not migrated from {file}; it is not overwritten. Move it, or set its origin to {file}.");
                 continue;
             }
+
+            // Two context files can share a slug (docs/a.b.md and docs/a-b.md, docs/rules and docs/rules.md):
+            // the later one gets a -2, -3 ... suffix, skipping any path that is taken or already on disk.
+            var stem = target[..^3];
+            for (var n = 2; taken.Contains(target) || File.Exists(Path.Combine(root, target)); n++)
+            {
+                target = $"{stem}-{n}.md";
+            }
+
+            taken.Add(target);
 
             var step = new KbContextMigrationStep(file, target, AlreadyMigrated: false);
             steps.Add(step);
@@ -119,6 +142,9 @@ public static class KbContextMigration
         settings.RemoveKey("context");
         return new KbContextMigrationResult(steps, true, dryRun, problems);
     }
+
+    private static KbEntry? MigratedEntry(IEnumerable<KbEntry> existing, string file) =>
+        existing.FirstOrDefault(e => string.Equals(e.Origin, file, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The entry path for a context file: docs/agent-rules.md becomes docs/knowledge/context/docs-agent-rules.md.</summary>
     public static string EntryPath(string origin)
