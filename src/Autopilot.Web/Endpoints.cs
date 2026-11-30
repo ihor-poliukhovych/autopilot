@@ -134,6 +134,12 @@ internal static class Endpoints
         project.MapPost("/azure-devops/import", (string key, ImportBody b, ProjectScopes p, SetupService s, CancellationToken ct) =>
             s.ImportAsync(p.Get(key), b.DryRun, b.Limit, ct));
 
+        // ----- images of task descriptions -----
+        project.MapPost("/attachments", (string key, HttpRequest request, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
+            AttachmentEndpoints.UploadAsync(p.Get(key), request, t, ct));
+        project.MapGet("/attachments/{name}", (string key, string name, HttpContext context, ProjectScopes p) =>
+            AttachmentEndpoints.Serve(p.Get(key), name, context));
+
         // ----- tasks -----
         var tasks = project.MapGroup("/tasks");
         tasks.MapGet("/", (string key, string? state, string? q, int? page, int? pageSize, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
@@ -234,7 +240,7 @@ internal static class Endpoints
         pool.MapPost("/decisions/{id:long}/revert", (string key, long id, ProjectScopes p, PoolOperations o) => new { reverted = o.RevertDecision(p.Get(key), id) });
         pool.MapPost("/parked/{id}/unpark", (string key, string id, ProjectScopes p, PoolOperations o) => new { unparked = o.Unpark(p.Get(key), id) });
         pool.MapPost("/interrupted/{id}/put-back", (string key, string id, ProjectScopes p, PoolOperations o) => new { putBack = o.PutBack(p.Get(key), id) });
-        pool.MapPost("/pause", (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.PauseAsync(p.Get(key), ct));
+        pool.MapPost("/pause", (string key, PoolPauseBody? b, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.PauseAsync(p.Get(key), b?.Now is true, ct));
         pool.MapPost("/resume", (string key, ProjectScopes p, PoolOperations o) => new { resumed = o.Resume(p.Get(key)) });
         pool.MapPost("/integration/pr", async (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
             new { url = await o.OpenFinalPrAsync(p.Get(key), ct).ConfigureAwait(false) });

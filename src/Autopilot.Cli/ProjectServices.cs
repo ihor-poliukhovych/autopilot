@@ -75,7 +75,7 @@ public static class ProjectServices
             Runner = CreateRunner(context, config),
             ModelSelection = context.ModelSelection,
             Git = git,
-            Facts = context.FactsCollectorFactory?.Invoke(config) ?? new GateFactsCollector(git, config, worktreeRoot) { BaseCacheFolder = ProjectPaths.GateBaseCacheFolder(projectRoot, dataFolder) },
+            Facts = context.FactsCollectorFactory?.Invoke(config) ?? new GateFactsCollector(git, config, worktreeRoot) { BaseCacheFolder = ProjectPaths.GateBaseCacheFolder(projectRoot, dataFolder), SetupCacheFolder = ProjectPaths.SetupCacheFolder(projectRoot, dataFolder) },
             WorktreeRoot = worktreeRoot,
             EvaluateGate = context.EvaluateGate ?? MergeGate.Evaluate,
             Log = context.Out,

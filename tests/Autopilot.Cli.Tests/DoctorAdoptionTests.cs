@@ -54,6 +54,35 @@ public sealed class DoctorAdoptionTests
     }
 
     [Fact]
+    public async Task Wizard_check_runs_setup_before_build_on_a_clean_checkout()
+    {
+        using var repo = await RepoAsync();
+        // The build only passes when setup ran first in the same clean checkout.
+        Save(repo, new AutopilotConfig { Commands = new CommandsConfig { Setup = "echo ready> setup-ran.txt", Build = Shell.PrintFile("setup-ran.txt"), Test = "echo Passed!  - Failed: 0, Passed: 1, Skipped: 0, Total: 1" } });
+
+        var results = await RunAsync(repo);
+
+        Assert.Equal(CheckStatus.Ok, Check(results, "build command").Status);
+        Assert.DoesNotContain(results, r => r.Name == "setup command");
+    }
+
+    [Fact]
+    public async Task Wizard_check_stops_at_a_failing_setup_and_names_the_setup_command()
+    {
+        using var repo = await RepoAsync();
+        Save(repo, new AutopilotConfig { Commands = new CommandsConfig { Setup = "echo SETUP-OUTPUT && exit 1", Build = "echo BUILD-RAN", Test = "echo TEST-RAN" } });
+
+        var results = await RunAsync(repo);
+
+        var setup = Check(results, "setup command");
+        Assert.Equal(CheckStatus.Fail, setup.Status);
+        Assert.Contains("echo SETUP-OUTPUT && exit 1", setup.Detail, StringComparison.Ordinal);
+        Assert.Contains("SETUP-OUTPUT", setup.Detail, StringComparison.Ordinal);
+        Assert.Equal(CheckStatus.Skip, Check(results, "build command").Status);
+        Assert.Equal(CheckStatus.Skip, Check(results, "test command").Status);
+    }
+
+    [Fact]
     public async Task A_test_command_that_reports_no_tests_is_a_warning()
     {
         using var repo = await RepoAsync();

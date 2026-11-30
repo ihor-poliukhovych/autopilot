@@ -116,6 +116,7 @@ const calls = [];
 const starts = [];  // the bodies of POST /projects/demo/onboarding/start
 let checkRound = 0;
 let failStep = null;  // the step number whose check fails
+let failDetail = 'nope';  // the detail text of the failing check
 let holdChecks = false;  // when set, each check call waits until release() answers it
 let holdProjects = false;  // when set, POST /projects waits until release() answers it
 const held = [];
@@ -141,7 +142,7 @@ globalThis.__api = {
       };
     }
     if (path === '/wizard/check' && holdChecks) await new Promise(r => held.push(r));
-    if (path === '/wizard/check' && body.step === failStep) { checkRound++; return { passed: false, checks: [{ name: 'Broken check', status: 'fail', detail: 'nope', fix: 'fix it' }] }; }
+    if (path === '/wizard/check' && body.step === failStep) { checkRound++; return { passed: false, checks: [{ name: 'Broken check', status: 'fail', detail: failDetail, fix: 'fix it' }] }; }
     if (path === '/wizard/check') { checkRound++; return { passed: true, checks: [{ name: `Round ${checkRound}`, status: 'ok' }] }; }
     if (path === '/projects' && holdProjects) await new Promise(r => held.push(r));
     if (path === '/projects') return {};
@@ -468,6 +469,41 @@ switch (scenario) {
     const switched = !!button(view, 'Go through the settings step by step');
     stop();
     result = { first, inReview, noneStored, switched };
+    break;
+  }
+  case 'check-output':
+  case 'check-output-no-clipboard': {
+    // A failing check with a long detail: headline and explanation show at once, the full output is in a closed block with a Copy button.
+    const copied = [];
+    const clipboard = scenario === 'check-output' ? { writeText: async t => { copied.push(t); } } : undefined;
+    Object.defineProperty(globalThis, 'navigator', { value: { clipboard }, configurable: true, writable: true });
+    failStep = 2;
+    failDetail = [
+      'python -m pytest failed (exit code 3) on a clean checkout',
+      '        | INTERNALERROR> ModuleNotFoundError: No module named \'requests\'',
+      '        | second output line',
+      '        > pytest exit code 3: internal error',
+      '        > dependencies are probably not installed, add a setup command',
+      '        Full log: C:\\logs\\test.log',
+    ].join('\n');
+    const view = await mount();
+    await analyze(view, 'C:\\code\\demo');
+    await click(button(view, 'Check and continue'));
+    await click(button(view, 'Check and continue'));
+    const part = name => all(view).filter(e => e.attrs['data-part'] === name);
+    const block = part('check-output')[0];
+    const copyButton = part('copy-output')[0];
+    const before = part('copy-status')[0]?.textContent;
+    if (copyButton) await click(copyButton);
+    result = {
+      headline: part('check-headline')[0]?.textContent,
+      explanations: part('check-explanation').map(e => e.textContent),
+      blockTag: block?.tagName, blockOpen: block ? !!block.attrs.open : null,
+      summary: block?.children[0]?.textContent,
+      outputText: part('output-text')[0]?.textContent,
+      copyLabel: copyButton?.textContent, statusBefore: before, statusAfter: part('copy-status')[0]?.textContent, copied,
+    };
+    stop();
     break;
   }
   default: throw new Error('unknown scenario ' + scenario);

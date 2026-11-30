@@ -31,6 +31,8 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
     }
 
     /// <summary>Heading of the triage agent's acceptance criteria, kept apart from the work item's own text.</summary>
+    public const string AcceptanceTestsHeading = "Acceptance tests";
+
     public const string AcceptanceCriteriaHeading = "Acceptance criteria from triage";
 
     public static string PullRequestText(PublishRequest request)
@@ -51,6 +53,20 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
         text.AppendLine();
         text.AppendLine(string.IsNullOrWhiteSpace(item.Body) ? "(no description)" : item.Body);
         text.AppendLine();
+        if (evidence.Triage is { AcceptanceTests.Count: > 0 } given)
+        {
+            text.AppendLine($"## {AcceptanceTestsHeading}");
+            text.AppendLine();
+            text.AppendLine("Written by a person; kept as given.");
+            text.AppendLine();
+            foreach (var test in given.AcceptanceTests)
+            {
+                text.AppendLine($"- {test}");
+            }
+
+            text.AppendLine();
+        }
+
         if (evidence.Triage is { AcceptanceCriteria.Count: > 0 } triage)
         {
             text.AppendLine($"## {AcceptanceCriteriaHeading}");

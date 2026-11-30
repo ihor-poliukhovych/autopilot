@@ -58,7 +58,7 @@ export async function render({ view, state }) {
       try { await post(`${base(key)}${path}`); toast(done); await load(); } catch (e) { toast(e.message, true); }
     };
     let action;
-    if (item.kind === 'paused') action = h('button', { type: 'button', class: 'outline sm', 'data-action': 'resume', onclick: () => act('/pool/resume', 'The pool goes on.') }, 'Resume');
+    if (item.kind === 'paused') action = h('button', { type: 'button', class: 'outline sm', 'data-action': 'resume', onclick: () => act('/pool/resume', 'Pause lifted. If no pool run is working, start it with Run pool.') }, 'Resume');
     else if (item.kind === 'parked') action = h('button', { type: 'button', class: 'outline sm', 'data-action': 'retry', onclick: () => act(`/pool/parked/${encodeURIComponent(item.id)}/unpark`, `#${item.id} is back in the pool.`) }, 'Retry');
     else action = h('a', { class: 'btn outline sm', 'data-action': 'answer', href: `#/p/${encodeURIComponent(key)}/inbox` }, 'Answer');
     const why = item.kind === 'question' ? (item.question?.question || '').split(/\r?\n/).find(l => l.trim()) || item.parkReason : item.parkReason;

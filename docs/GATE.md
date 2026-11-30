@@ -39,11 +39,58 @@ that the branch grew.
   version, so changing any of them makes a new key. The gate log says when it reused a
   cached result. Only a complete result (build passed, tests counted) is cached; delete
   the folder to force a fresh run.
+- An optional setup step (`commands.setup`, see below) runs on each clean checkout before build and test.
 - Test counts from report files: TRX that `dotnet test` writes into a folder the gate owns, JUnit XML, or Jest/Vitest JSON.
   Summary text in the output is ignored, so a test that prints a fake summary changes
   nothing.
 - The evidence chain: the work item, the stored triage result (and a hash of the work
   item text it was made for), the implementer's self-review, the reviewer's verdict.
+
+## Setup command for clean checkouts (`commands.setup`)
+
+A clean checkout has no installed dependencies and no virtual environment, so a build or a
+test run can crash before it tests anything (for example pytest ending with exit code 3
+because `conftest.py` imports a package that is not installed). `commands.setup` is an
+optional command that prepares the checkout. It is absent by default and an existing config
+without it behaves exactly as before.
+
+```json
+"commands": {
+  "setup": "python -m venv .venv && .venv/bin/python -m pip install -e .[test]",
+  "build": "...",
+  "test": ".venv/bin/python -m pytest"
+}
+```
+
+- **Where it runs:** on every clean checkout, before build and test, in the gate (base and
+  branch), in the wizard check and in the pool post-merge check.
+- **Failure:** a failing setup stops the run before build and test. The message names the
+  setup command and shows its output ("Setup failed: the setup command ... did not succeed,
+  so build and test were not run"); build and test are reported as skipped.
+- **Cache:** a successful setup is remembered under `.autopilot/out/cache/setup/`, keyed by a
+  hash of the setup command and of the lock files and manifests in the checkout
+  (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `poetry.lock`, `uv.lock`,
+  `requirements.txt`, `pyproject.toml`, `go.sum`, `Cargo.lock` and similar). An unchanged key
+  skips setup, but only while the checkout still holds the result: the cache records the
+  install folders the setup left inside the checkout (`.venv`, `venv`, `node_modules`, at the
+  root or one folder down) and skips only when they all exist. A new checkout (the gate's
+  worktrees are deleted after use) therefore always runs setup again. A changed or missing lock
+  file gives a new key, so setup runs again. A failed setup is never cached.
+- **Windows:** the virtual environment's interpreter is `.venv\Scripts\python`, not
+  `.venv/bin/python`. Detection proposes the one for the machine it runs on; use
+  `python -m pip` through that interpreter rather than a `pip` path.
+- **Detection:** the add-project analysis proposes it: Python with `requirements.txt` or
+  `pyproject.toml` gets a venv plus `pip install`, and its proposed build and test commands
+  run with the venv's interpreter (`.venv/bin/python -m pytest`), Node with a lock file gets `npm ci` (or the
+  manager's frozen install), .NET gets none because restore is part of build.
+
+## What the wizard shows when a command fails
+
+The check explains known exit codes in words (pytest 2 interrupted, 3 internal error, 4 usage
+error, 5 no tests collected; `dotnet test` failures). When the output looks like an import or
+module-not-found error it adds "dependencies are probably not installed, add a setup
+command". The explanation and the first line show at once; the full command output is in an
+expandable "Full output" block with a **Copy output** button, so it is never cut to one line.
 
 ## Rules
 

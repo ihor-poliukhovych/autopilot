@@ -32,12 +32,17 @@ public sealed class PipelineDesignServerTests
     }
 
     [Theory]
-    [InlineData(0.004, "$0.00")]
+    [InlineData(0.0, "$0.00")]
+    [InlineData(0.004, "<$0.01")]
     [InlineData(1.0, "$1.00")]
-    [InlineData(7.854, "$7.85")]
-    [InlineData(17.4, "$17")]
-    public void Money_reads_like_the_GoOps_list(double amount, string expected) =>
-        Assert.Equal(expected, PipelineRunView.Money((decimal)amount));
+    [InlineData(7.85, "$7.85")]
+    [InlineData(10.0, "$10.00")]
+    [InlineData(12.4, "$12.40")]
+    public void FormatCost_shows_dollars_with_two_decimals(double amount, string expected) =>
+        Assert.Equal(expected, PipelineRunView.FormatCost((decimal)amount));
+
+    [Fact]
+    public void FormatCost_of_no_cost_is_na() => Assert.Equal("n/a", PipelineRunView.FormatCost(null));
 
     [Fact]
     public async Task A_running_pool_task_names_its_slot()

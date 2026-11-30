@@ -360,12 +360,46 @@ export function trustField(draft) {
   return box;
 }
 
-export function renderChecks(result) {
+/** A check's detail as trimmed, non-empty lines. */
+const detailLines = detail => String(detail || '').split('\n').map(l => l.trim()).filter(Boolean);
+
+/**
+ * The detail of a check. One line stays a plain line. A longer one (a failed command with its output) shows the
+ * first line and the explanations ("> ..." lines) at once, and the whole text in an expandable block with a Copy
+ * button, so the output is never cut to one line. `clipboard` is injectable for tests.
+ */
+export function outputBlock(detail, { clipboard } = {}) {
+  const lines = detailLines(detail);
+  if (lines.length <= 1) return h('div', { class: 'detail' }, lines.join('\n'));
+  const full = lines.join('\n');
+  const explained = lines.filter(l => l.startsWith('>')).map(l => l.replace(/^>\s*/, ''));
+  const status = h('span', { class: 'muted small', 'data-part': 'copy-status', role: 'status' }, '');
+  const copy = h('button', { type: 'button', class: 'sm', 'data-part': 'copy-output' }, 'Copy output');
+  copy.addEventListener('click', async () => {
+    const target = clipboard ?? globalThis.navigator?.clipboard;
+    try {
+      if (!target) throw new Error('no clipboard');
+      await target.writeText(full);
+      status.textContent = 'Copied';
+    } catch {
+      status.textContent = 'Copy failed, select the text and copy it by hand';
+    }
+  });
+  return h('div', { class: 'detail' },
+    h('div', { 'data-part': 'check-headline' }, lines[0]),
+    ...explained.map(e => h('div', { class: 'explain', 'data-part': 'check-explanation' }, e)),
+    h('details', { class: 'output-block', 'data-part': 'check-output' },
+      h('summary', {}, `Full output (${lines.length} lines)`),
+      h('div', { class: 'row' }, copy, status),
+      h('pre', { class: 'mono output-text', 'data-part': 'output-text' }, full)));
+}
+
+export function renderChecks(result, options = {}) {
   const box = h('div', {});
   for (const c of result.checks) {
     box.append(h('div', { class: `check ${c.status}` },
       h('span', { class: 'name' }, c.name), h('span', {}, badge(c.status, c.status === 'ok' ? 'ok' : c.status === 'fail' ? 'bad' : c.status === 'warn' ? 'warn' : '')),
-      c.detail ? h('div', { class: 'detail' }, c.detail.split('\n').map(l => l.trim()).filter(Boolean).join('\n')) : null,
+      c.detail ? outputBlock(c.detail, options) : null,
       c.fix && c.status !== 'ok' ? h('div', { class: 'fix' }, h('b', {}, 'How to fix: '), c.fix) : null));
   }
   if (!result.checks.length) box.append(h('p', { class: 'muted' }, 'No checks for this step.'));

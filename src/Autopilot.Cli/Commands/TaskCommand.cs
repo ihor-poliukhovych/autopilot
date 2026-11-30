@@ -46,8 +46,9 @@ public static class TaskCommand
         var body = new Option<string?>("--body") { Description = "Description in markdown." };
         var bodyFile = new Option<string?>("--body-file") { Description = "Read the description from a file ('-' reads standard input)." };
         var label = new Option<string[]>("--label") { Description = "A label. Repeat or separate with commas.", AllowMultipleArgumentsPerToken = true };
+        var image = new Option<string[]>("--image") { Description = $"An image file ({TaskAttachments.AllowedTypesText}) to keep with the task and add to the end of the description. Repeat for more." };
         var json = JsonOption();
-        var command = new Command("add", "Create a task.") { title, body, bodyFile, label, json };
+        var command = new Command("add", "Create a task.") { title, body, bodyFile, label, image, json };
         command.SetAction(async (parse, ct) =>
         {
             var service = Service(options, parse);
@@ -63,7 +64,16 @@ public static class TaskCommand
                 text = file == "-" ? await context.In.ReadToEndAsync(ct).ConfigureAwait(false) : await File.ReadAllTextAsync(file, ct).ConfigureAwait(false);
             }
 
-            var task = service.Add(parse.GetRequiredValue(title), text?.Trim(), parse.GetValue(label));
+            text = text?.Trim();
+            var images = parse.GetValue(image) ?? [];
+            if (images.Length > 0)
+            {
+                // Every file is stored before the task is created, so a refused image leaves no half-made task.
+                var lines = images.Select(path => TaskAttachments.Markdown(Path.GetFileNameWithoutExtension(path), service.Attachments.SaveFile(path))).ToList();
+                text = string.Join("\n\n", new[] { text }.Where(t => !string.IsNullOrEmpty(t)).Concat(lines));
+            }
+
+            var task = service.Add(parse.GetRequiredValue(title), text, parse.GetValue(label));
             await Print(context, parse.GetValue(json) ? JsonSerializer.Serialize(task, Json) : $"Created task {task.Number}: {task.Title}").ConfigureAwait(false);
             return ExitCodes.Ok;
         });
@@ -110,10 +120,14 @@ public static class TaskCommand
         command.SetAction(async (parse, _) =>
         {
             var number = Number(parse.GetRequiredValue(id));
-            var detail = Service(options, parse).Show(number) ?? throw new UsageException($"There is no task {number}.");
+            var service = Service(options, parse);
+            var detail = service.Show(number) ?? throw new UsageException($"There is no task {number}.");
+            var references = TaskAttachments.ReferencedNames(detail.Task.Body)
+                .Select(name => (Name: name, Path: service.Attachments.Find(name))).ToList();
             if (parse.GetValue(json))
             {
-                await Print(context, JsonSerializer.Serialize(detail, Json)).ConfigureAwait(false);
+                var shown = new { detail.Task, detail.Comments, detail.History, Images = references.Select(r => new { r.Name, r.Path }) };
+                await Print(context, JsonSerializer.Serialize(shown, Json)).ConfigureAwait(false);
                 return ExitCodes.Ok;
             }
 
@@ -125,10 +139,31 @@ public static class TaskCommand
                 await Print(context, $"External: {t.ExternalId} {t.ExternalUrl}").ConfigureAwait(false);
             }
 
-            if (t.Body.Length > 0)
+            var story = t.UserStory;
+            if (story.Length > 0)
             {
                 await Print(context, string.Empty).ConfigureAwait(false);
-                await Print(context, t.Body).ConfigureAwait(false);
+                await Print(context, story).ConfigureAwait(false);
+            }
+
+            if (t.AcceptanceTests.Count > 0)
+            {
+                await Print(context, string.Empty).ConfigureAwait(false);
+                await Print(context, "Acceptance tests:").ConfigureAwait(false);
+                foreach (var at in t.AcceptanceTests)
+                {
+                    await Print(context, $"  - {at}").ConfigureAwait(false);
+                }
+            }
+
+            if (references.Count > 0)
+            {
+                await Print(context, string.Empty).ConfigureAwait(false);
+                await Print(context, "Images:").ConfigureAwait(false);
+                foreach (var (name, path) in references)
+                {
+                    await Print(context, $"  {TaskAttachments.Scheme}{name} -> {path ?? "(the file is missing)"}").ConfigureAwait(false);
+                }
             }
 
             if (detail.Comments.Count > 0)
