@@ -68,9 +68,14 @@ export function commentsPanel({ comments = [], postComment, now = () => new Date
   return el;
 }
 
+/** The function that posts a comment: `postComment` when given, else the API. */
+export function commentPoster({ project, number, postComment } = {}) {
+  return postComment || (text => post(`/projects/${encodeURIComponent(project)}/tasks/${number}/comments`, { text }));
+}
+
 /** The History / Comments tabs strip. Only the active panel is visible. */
 export function tabsStrip({ history = [], comments = [], project, number, postComment, initial = 'History' } = {}) {
-  const poster = postComment || (text => post(`/projects/${encodeURIComponent(project)}/tasks/${number}/comments`, { text }));
+  const poster = commentPoster({ project, number, postComment });
   const panels = { History: historyPanel(history), Comments: commentsPanel({ comments, postComment: poster }) };
   const buttons = {};
   const bar = h('div', { class: 'te-tabs', role: 'tablist', 'aria-label': 'History and comments' });

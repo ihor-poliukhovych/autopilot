@@ -1,4 +1,6 @@
 import { h } from './dom.js';
+import { attachmentName, attachmentUrl, imageInput } from './attachments.js';
+import { HelperBar, ReadStrip } from './taskedit-lines.js';
 
 /** Escapes &, <, >, " and ' so the text can never become live HTML. */
 export function escapeHtml(text) {
@@ -10,12 +12,18 @@ export function escapeHtml(text) {
 // Only these link targets become anchors. Everything else (javascript:, data:, ...) stays plain text.
 const SAFE_URL = /^(https?:\/\/|mailto:|\/(?!\/)|#)/i;
 
-function inline(s) {
+function inline(s, project) {
   // Code spans and link tags are held back as placeholders (NUL is stripped from the source, so they cannot collide),
   // so emphasis only ever touches visible text, never a URL or code.
   const held = [];
   const hold = html => `\u0000${held.push(html) - 1}\u0000`;
   s = s.replace(/`([^`\n]+)`/g, (_, c) => hold(`<code>${c}</code>`));
+  // Only an image stored in the project is loaded. A remote one is a link the person may open; it is never fetched here.
+  s = s.replace(/!\[([^\]\n]*)\]\(([^)\s]+)\)/g, (m, alt, url) => {
+    const name = project ? attachmentName(url) : null;
+    if (name) return hold(`<img src="${attachmentUrl(project, name)}" alt="${alt || 'image'}" loading="lazy">`);
+    return /^https?:\/\//i.test(url) ? hold(`<a href="${url}" rel="noopener noreferrer" target="_blank">${alt || 'image'}</a>`) : m;
+  });
   s = s.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (m, label, url) =>
     SAFE_URL.test(url) ? `${hold(`<a href="${url}" rel="noopener noreferrer" target="_blank">`)}${label}</a>` : m);
   s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
@@ -28,15 +36,16 @@ function inline(s) {
 /**
  * Markdown to HTML. All HTML in the input is escaped first, markdown is applied to the escaped text after that,
  * so the result only holds tags this function writes itself. Supports headings, bold, italic, inline code,
- * code blocks, lists, links (http, https, mailto, relative) and paragraphs.
+ * code blocks, lists, links (http, https, mailto, relative), paragraphs and, with `project`, the images stored in
+ * that project (![text](attachment:name)).
  */
-export function renderMarkdown(source) {
+export function renderMarkdown(source, { project } = {}) {
   const lines = escapeHtml(String(source ?? '').replace(/\u0000/g, '').replace(/\r\n?/g, '\n')).split('\n');
   const out = [];
   let para = [];
   let list = null;
-  const flushPara = () => { if (para.length) out.push(`<p>${inline(para.join('\n'))}</p>`); para = []; };
-  const flushList = () => { if (list) out.push(`<${list.tag}>${list.items.map(i => `<li>${inline(i)}</li>`).join('')}</${list.tag}>`); list = null; };
+  const flushPara = () => { if (para.length) out.push(`<p>${inline(para.join('\n'), project)}</p>`); para = []; };
+  const flushList = () => { if (list) out.push(`<${list.tag}>${list.items.map(i => `<li>${inline(i, project)}</li>`).join('')}</${list.tag}>`); list = null; };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (/^\s*```/.test(line)) {
@@ -49,7 +58,7 @@ export function renderMarkdown(source) {
     }
     const head = /^(#{1,6})\s+(.*)$/.exec(line);
     const item = /^\s*([-*+]|\d+\.)\s+(.*)$/.exec(line);
-    if (head) { flushPara(); flushList(); out.push(`<h${head[1].length}>${inline(head[2])}</h${head[1].length}>`); }
+    if (head) { flushPara(); flushList(); out.push(`<h${head[1].length}>${inline(head[2], project)}</h${head[1].length}>`); }
     else if (item) {
       flushPara();
       const tag = /\d/.test(item[1]) ? 'ol' : 'ul';
@@ -66,9 +75,11 @@ export function renderMarkdown(source) {
 /**
  * Markdown text editor: a textarea that grows with its text and a Write / Preview switch.
  * Edits go to the change store entry 'text'. In read-only mode (tracker projects) the textarea cannot be edited,
- * the preview still works. No helper bar.
+ * the preview still works. No helper bar unless `helper` is given: { getPanel, onFocusPaths } adds the helper bar
+ * and the 'Read from the text' strip (taskedit-lines.js); `getPanel()` returns the side-panel chips to compare with.
+ * With `project` (its key) the preview shows the project's images and, unless read only, the text area takes new ones.
  */
-export function TextEditor({ store, readOnly = false, value } = {}) {
+export function TextEditor({ store, readOnly = false, value, helper, project } = {}) {
   const initial = value ?? (store ? store.get('text') : '') ?? '';
   const area = h('textarea', { class: 'te-textarea mono', rows: 28, spellcheck: 'false', 'aria-label': 'Task text' });
   area.value = String(initial);
@@ -91,13 +102,34 @@ export function TextEditor({ store, readOnly = false, value } = {}) {
   const write = tab('Write', 'write');
   const view = tab('Preview', 'preview');
   const bar = h('div', { class: 'te-modes', role: 'tablist' }, write, view);
-  const el = h('div', { class: 'te-editor' }, bar, area, preview);
+  let helperBar = null;
+  let readStrip = null;
+  if (helper) {
+    helperBar = HelperBar({
+      readOnly,
+      onFocusPaths: helper.onFocusPaths,
+      getText: () => area.value,
+      getCursor: () => (Number.isInteger(area.selectionStart) ? area.selectionStart : area.value.length),
+      apply: (text, cursor, changed) => {
+        if (changed) { area.value = text; grow(); if (store) store.set('text', text); readStrip.update(text); }
+        if (typeof area.focus === 'function') area.focus();
+        if (typeof area.setSelectionRange === 'function') area.setSelectionRange(cursor, cursor);
+        else { area.selectionStart = cursor; area.selectionEnd = cursor; }
+      },
+    });
+    readStrip = ReadStrip({ getPanel: helper.getPanel });
+    readStrip.update(area.value);
+  }
+  const images = project && !readOnly ? imageInput(area, { key: project }) : null;
+  const render = text => renderMarkdown(text, { project });
+  const el = h('div', { class: 'te-editor' }, bar, helperBar, area, preview, images, readStrip);
 
   let mode = 'write';
   function show(next) {
     mode = next;
     const previewing = next === 'preview';
-    if (previewing) preview.innerHTML = renderMarkdown(area.value);
+    if (previewing) preview.innerHTML = render(area.value);
+    if (images) images.hidden = previewing;
     area.hidden = previewing;
     preview.hidden = !previewing;
     write.setAttribute('aria-selected', String(!previewing));
@@ -109,6 +141,7 @@ export function TextEditor({ store, readOnly = false, value } = {}) {
     if (readOnly) { area.value = String((store ? store.get('text') : initial) ?? ''); return; }
     grow();
     if (store && !readOnly) store.set('text', area.value);
+    readStrip?.update(area.value);
   });
   if (store) {
     store.subscribe(() => {
@@ -116,17 +149,24 @@ export function TextEditor({ store, readOnly = false, value } = {}) {
       if (typeof v === 'string' && v !== area.value) {
         area.value = v;
         grow();
-        if (mode === 'preview') preview.innerHTML = renderMarkdown(v);
+        if (mode === 'preview') preview.innerHTML = render(v);
+        images?.refresh();
       }
+      // Chips may have changed too, so the strip is redrawn on every store change.
+      readStrip?.update(area.value);
     });
   }
 
+  el.helperBar = helperBar;
+  el.images = images;
+  el.readStrip = readStrip;
+  el.refreshRead = () => readStrip?.update(area.value);
   el.textarea = area;
   el.preview = preview;
   el.show = show;
   el.getMode = () => mode;
   el.getText = () => area.value;
-  el.setText = text => { area.value = String(text ?? ''); grow(); if (mode === 'preview') preview.innerHTML = renderMarkdown(area.value); };
+  el.setText = text => { area.value = String(text ?? ''); grow(); if (mode === 'preview') preview.innerHTML = render(area.value); images?.refresh(); readStrip?.update(area.value); };
   show('write');
   return el;
 }

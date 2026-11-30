@@ -7,13 +7,15 @@ export const TAB_IDS = ['inbox', 'tasks', 'pipeline', 'pool', 'knowledge', 'sett
 export const LEGACY_IDS = ['needs'];
 
 /**
- * Turns a location hash into a route: { name: 'projects' | 'new' | 'project' | 'not-found', ... }.
- * '#/', '#/projects' and '#/new' are the known top-level addresses; anything else is not found.
+ * Turns a location hash into a route: { name: 'needs' | 'projects' | 'new' | 'project' | 'not-found', ... }.
+ * '#/' and '#/projects' (the Projects page, the home), '#/needs' (the Needs-you list) and '#/new' are the known
+ * top-level addresses; anything else is not found.
  */
 export function parseRoute(hash) {
   const parts = String(hash ?? '').replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   if (parts[0] === 'p' && parts[1]) return { name: 'project', key: parts[1], tab: parts[2] || 'inbox', rest: parts.slice(3) };
   if (parts[0] === 'new') return { name: 'new' };
+  if (parts[0] === 'needs' && parts.length === 1) return { name: 'needs' };
   if (parts.length === 0 || parts[0] === 'projects' || (parts[0] === 'p' && parts.length === 1)) return { name: 'projects' };
   return { name: 'not-found', path: '#/' + parts.join('/') };
 }

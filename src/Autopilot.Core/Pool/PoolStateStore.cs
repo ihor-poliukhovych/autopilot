@@ -7,6 +7,9 @@ public static class DecisionKinds
 {
     public const string Answer = "answer";
     public const string Failure = "failure";
+
+    /// <summary>Autopilot mode put a parked task back because its cause is gone (see <see cref="PoolParkedRecheck"/>).</summary>
+    public const string PutBack = "put-back";
 }
 
 /// <summary>One thing the pool master decided: the task, the question, the answer and why.</summary>
@@ -45,6 +48,12 @@ public sealed record PoolSlot(string WorkItemId, string State, string? Detail, D
 
 public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeOffset CreatedAt)
 {
+    /// <summary>"Pause now": the running tasks are stopped too.</summary>
+    public bool StopsRunning => PoolStateStore.StopsRunningTasks(this);
+
+    /// <summary>A start is installed in the operating system's scheduler for the end of this pause. Filled in for the UI.</summary>
+    public bool RestartScheduled { get; init; }
+
     /// <summary>The pause is about the Claude Code account (usage limit, sign-in): the UI offers to sign in with another account.</summary>
     public bool AccountProblem => Evals.InfrastructureErrors.IsAccountProblem(Reason);
 }
@@ -57,13 +66,24 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 {
     // ---------- decisions ----------
 
+    // The table only allows the kinds 'answer' and 'failure' (migration 006), and a new migration would stop older
+    // binaries from opening the workspace. A put-back is stored as 'failure' with this category and read back as its own kind.
+    private const string PutBackMarker = "@put-back";
+
     public PoolDecision AddDecision(string workItemId, string kind, string question, string answer, string reason, string? category, DateTimeOffset at, bool selfAnsweredForHuman = false)
     {
+        var putBack = kind == DecisionKinds.PutBack;
         using var connection = workspace.Open();
         Db.Execute(connection,
             "INSERT INTO pool_decisions (project_key, work_item_id, kind, question, answer, reason, category, created_at, self_answered_for_human) VALUES ($k, $i, $kind, $q, $a, $r, $c, $t, $s)",
-            ("$k", projectKey), ("$i", workItemId), ("$kind", kind), ("$q", question), ("$a", answer), ("$r", reason), ("$c", category), ("$t", Db.Stamp(at)),
+            ("$k", projectKey), ("$i", workItemId), ("$kind", putBack ? DecisionKinds.Failure : kind), ("$q", question), ("$a", answer), ("$r", reason),
+            ("$c", putBack ? PutBackMarker : category), ("$t", Db.Stamp(at)),
             ("$s", selfAnsweredForHuman ? 1 : null));
+        if (putBack)
+        {
+            category = null;
+        }
+
         using var id = Db.Command(connection, "SELECT last_insert_rowid()");
         return new PoolDecision(Convert.ToInt64(id.ExecuteScalar()), workItemId, kind, question, answer, reason, category, at, null, selfAnsweredForHuman);
     }
@@ -100,8 +120,13 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         return Convert.ToInt32(command.ExecuteScalar());
     }
 
-    private static PoolDecision ReadDecision(SqliteDataReader r) =>
-        new(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), Db.StringOrNull(r, 6), Db.ParseStamp(r.GetString(7)), Db.ParseStampOrNull(r, 8), !r.IsDBNull(9) && r.GetInt64(9) != 0);
+    private static PoolDecision ReadDecision(SqliteDataReader r)
+    {
+        var category = Db.StringOrNull(r, 6);
+        var putBack = category == PutBackMarker;
+        return new(r.GetInt64(0), r.GetString(1), putBack ? DecisionKinds.PutBack : r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), putBack ? null : category,
+            Db.ParseStamp(r.GetString(7)), Db.ParseStampOrNull(r, 8), !r.IsDBNull(9) && r.GetInt64(9) != 0);
+    }
 
     // ---------- pool-level overrides of the project's settings ----------
 
@@ -214,6 +239,47 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         using var connection = workspace.Open();
         Db.Execute(connection, CreateFailures);
         Db.Execute(connection, "DELETE FROM pool_task_failures WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
+    }
+
+    // ---------- agent failures (the agent could not run) ----------
+
+    private const string CreateAgentFailures = """
+        CREATE TABLE IF NOT EXISTS pool_agent_failures (
+            project_key  TEXT NOT NULL,
+            work_item_id TEXT NOT NULL,
+            reason       TEXT NOT NULL,
+            at           TEXT NOT NULL,
+            PRIMARY KEY (project_key, work_item_id)
+        );
+        """;
+
+    /// <summary>Records that the agent of a task ended in an error (not signed in, claude missing, exit code), with the first useful line of it.</summary>
+    public void SetAgentFailure(string workItemId, string reason, DateTimeOffset at)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateAgentFailures);
+        Db.Execute(connection,
+            "INSERT INTO pool_agent_failures (project_key, work_item_id, reason, at) VALUES ($k, $i, $r, $t) " +
+            "ON CONFLICT (project_key, work_item_id) DO UPDATE SET reason = excluded.reason, at = excluded.at",
+            ("$k", projectKey), ("$i", workItemId), ("$r", reason), ("$t", Db.Stamp(at)));
+    }
+
+    /// <summary>Forgets the agent failure of a task: it is tried again, or it was merged.</summary>
+    public void ClearAgentFailure(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateAgentFailures);
+        Db.Execute(connection, "DELETE FROM pool_agent_failures WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
+    }
+
+    /// <summary>The reason the agent of each task could not run, by task id.</summary>
+    public IReadOnlyDictionary<string, string> AgentFailures()
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateAgentFailures);
+        return Db.Query(connection, r => (Id: r.GetString(0), Reason: r.GetString(1)),
+            "SELECT work_item_id, reason FROM pool_agent_failures WHERE project_key = $k", ("$k", projectKey))
+            .ToDictionary(x => x.Id, x => x.Reason, StringComparer.Ordinal);
     }
 
     // ---------- parked ----------
@@ -359,7 +425,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         {
             var seen = lastBeat ?? slot.Since;
             Db.Execute(connection, "UPDATE pool_status SET state = 'interrupted', detail = $d WHERE project_key = $k AND work_item_id = $i",
-                ("$d", $"The run was interrupted: no sign of life since {seen.ToLocalTime():HH:mm}. The task is still in the pool and starts again with the next run."),
+                ("$d", $"The run was interrupted: no sign of life since {seen.ToLocalTime():HH:mm}. The task is still in the pool; the next run continues from the work saved so far."),
                 ("$k", projectKey), ("$i", slot.Id));
             interrupted.Add(slot.Id);
         }
@@ -411,18 +477,27 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     /// <summary>The reason of a pause a person asked for. Such a pause has no retry time and never expires.</summary>
     public const string PersonPauseReason = "Paused by a person";
 
+    /// <summary>The reason of a person pause that also stops the tasks already running ("Pause now").</summary>
+    public const string PersonPauseNowReason = "Paused by a person, running tasks stopped";
+
     /// <summary>The sub-status shown while a person pause waits for the tasks that already started.</summary>
     public const string FinishingCurrentTasks = "finishing current tasks";
 
     /// <summary>
-    /// Records a pause a person asked for. Does nothing when the pool is already paused: a budget or infrastructure
-    /// pause keeps its retry time, a person pause stays as it is. Returns true when the pause was newly set.
+    /// Records a pause a person asked for. With <paramref name="now"/> the tasks already running are stopped too,
+    /// and it takes the place of any other pause. Without it, it takes the place of a usage limit pause only (so the
+    /// start scheduled for the reset does nothing); a budget or other infrastructure pause keeps its retry time, and
+    /// a person pause stays as it is. Returns true when the pause was newly set or changed.
     /// </summary>
-    public bool PauseByPerson(DateTimeOffset at)
+    public bool PauseByPerson(DateTimeOffset at, bool now = false)
     {
         using var connection = workspace.Open();
-        return Db.Execute(connection, "INSERT OR IGNORE INTO pool_pause (project_key, reason, retry_at, created_at) VALUES ($k, $r, NULL, $t)",
-            ("$k", projectKey), ("$r", PersonPauseReason), ("$t", Db.Stamp(at))) > 0;
+        return Db.Execute(connection,
+            "INSERT INTO pool_pause (project_key, reason, retry_at, created_at) VALUES ($k, $r, NULL, $t) "
+            + "ON CONFLICT(project_key) DO UPDATE SET reason = $r, retry_at = NULL, created_at = $t "
+            + "WHERE pool_pause.reason = $limit OR ($now = 1 AND pool_pause.reason <> $r)",
+            ("$k", projectKey), ("$r", now ? PersonPauseNowReason : PersonPauseReason), ("$t", Db.Stamp(at)),
+            ("$limit", Evals.UsageLimit.Reason), ("$now", now ? 1 : 0)) > 0;
     }
 
     public void Pause(string reason, DateTimeOffset? retryAt, DateTimeOffset at)
@@ -439,7 +514,11 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     }
 
     public static bool IsPersonPause(PoolPause pause) =>
-        pause.RetryAt is null && string.Equals(pause.Reason, PersonPauseReason, StringComparison.Ordinal);
+        pause.RetryAt is null && (string.Equals(pause.Reason, PersonPauseReason, StringComparison.Ordinal) || StopsRunningTasks(pause));
+
+    /// <summary>True for "Pause now": a running pool stops its agents instead of letting the started tasks finish.</summary>
+    public static bool StopsRunningTasks(PoolPause pause) =>
+        pause.RetryAt is null && string.Equals(pause.Reason, PersonPauseNowReason, StringComparison.Ordinal);
 
     public PoolPause? CurrentPause()
     {

@@ -9,7 +9,7 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="#/projects" aria-label="Autopilot home"><span class="brand-ring" aria-hidden="true"></span><span>Autopilot</span></a>
+    <a class="brand" href="#/" aria-label="Autopilot home"><span class="brand-ring" aria-hidden="true"></span><span>Autopilot</span></a>
     <div class="topbar-end">
       <label class="switcher"><span>Project</span>
         <select id="project-switch" aria-label="Project"></select>
@@ -22,11 +22,12 @@
         <button type="button" data-theme-choice="dark" aria-pressed="false" aria-label="Dark theme" title="Dark theme"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 9.5A5.5 5.5 0 0 1 6.5 3 5.5 5.5 0 1 0 13 9.5z" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
       </div>
       <span id="feedback-slot"></span>
+      <div id="update-host" class="update-host" hidden></div>
     </div>
   </header>
   <nav id="tabs" class="tabs" aria-label="Sections"></nav>
   <main id="view" tabindex="-1"></main>
-  <footer class="timing"><span id="timing" role="status"></span></footer>
+  <footer class="timing"><span id="app-version"></span><span id="timing" role="status"></span></footer>
   <dialog id="dialog"></dialog>
   <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
   <script type="module" src="js/app.js"></script>

@@ -23,6 +23,9 @@ public sealed class WebUiOptions
     /// <summary>The Claude Code sign-in of this computer. Null means the UI cannot read or renew it.</summary>
     public IClaudeAccount? ClaudeAccount { get; init; }
 
+    /// <summary>Test seams of the Update button (fake release feed, runner, tool folder). Null means the real ones.</summary>
+    public Autopilot.Core.Updates.UpdateOptions? Updates { get; init; }
+
     public IJobLauncher Launcher { get; init; } = new DetachedProcessLauncher();
 
     public IProcessKiller Killer { get; init; } = new ProcessTreeKiller();

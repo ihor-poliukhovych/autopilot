@@ -43,6 +43,46 @@ public class ClaudeArgumentBuilderTests
     }
 
     [Fact]
+    public void Options_model_and_effort_are_passed()
+    {
+        var args = Build(options: TestData.Options() with { Model = "opus", Effort = "high" });
+        Assert.Equal("opus", ValueOf(args, "--model"));
+        Assert.Equal("high", ValueOf(args, "--effort"));
+    }
+
+    [Fact]
+    public void Options_model_overrides_the_role_model()
+    {
+        var args = Build(RoleConfig.ImplementerDefault with { Model = "haiku" }, options: TestData.Options() with { Model = "opus" });
+        Assert.Equal("opus", ValueOf(args, "--model"));
+        Assert.Equal(1, args.Count(a => a == "--model"));
+    }
+
+    [Fact]
+    public void Request_model_and_effort_win_over_the_options()
+    {
+        var request = TestData.Request() with { Model = "sonnet", Effort = "low" };
+        var args = ClaudeArgumentBuilder.Build(request, Files, TestData.Options() with { Model = "opus", Effort = "high" });
+        Assert.Equal("sonnet", ValueOf(args, "--model"));
+        Assert.Equal("low", ValueOf(args, "--effort"));
+    }
+
+    [Fact]
+    public void Options_model_and_effort_do_not_reach_other_roles()
+    {
+        var request = TestData.Request(RoleConfig.ReviewerDefault with { Model = "haiku" }) with { Role = AgentRole.Reviewer };
+        var args = ClaudeArgumentBuilder.Build(request, Files, TestData.Options() with { Model = "opus", Effort = "high" });
+        Assert.Equal("haiku", ValueOf(args, "--model"));
+        Assert.DoesNotContain("--effort", args);
+    }
+
+    [Fact]
+    public void Effort_is_left_out_when_not_set()
+    {
+        Assert.DoesNotContain("--effort", Build());
+    }
+
+    [Fact]
     public void System_prompt_goes_through_a_file()
     {
         var args = Build();
@@ -128,6 +168,21 @@ public class ClaudeArgumentBuilderTests
         Assert.Contains("--no-session-persistence", args);
         Assert.DoesNotContain("--dangerously-skip-permissions", args);
         Assert.DoesNotContain("--bare", args);
+    }
+
+    [Theory]
+    [InlineData(false, "--session-id", "--resume")]
+    [InlineData(true, "--resume", "--session-id")]
+    public void A_session_id_is_kept_on_disk_and_resumed_only_when_asked(bool resume, string flag, string absent)
+    {
+        var request = TestData.Request() with { SessionId = "0f8fad5b-d9cb-469f-a165-70867728950e", ResumeSession = resume };
+        var args = ClaudeArgumentBuilder.Build(request, Files, TestData.Options());
+
+        Assert.Equal(request.SessionId, ValueOf(args, flag));
+        Assert.DoesNotContain(absent, args);
+        Assert.DoesNotContain("--no-session-persistence", args);
+        Assert.Equal(Files.SettingsFile, ValueOf(args, "--settings"));
+        Assert.Equal("dontAsk", ValueOf(args, "--permission-mode"));
     }
 
     [Fact]

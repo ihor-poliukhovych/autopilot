@@ -23,6 +23,9 @@ public static class ProjectPaths
     /// <summary>Cached build and test facts of base commits, one JSON file per key.</summary>
     public static string GateBaseCacheFolder(string projectRoot, string? dataFolder = null) => Path.Combine(OutFolder(projectRoot, dataFolder), "cache", "gate-base");
 
+    /// <summary>Marker files of setup runs that succeeded, one per lock file hash and setup command.</summary>
+    public static string SetupCacheFolder(string projectRoot, string? dataFolder = null) => Path.Combine(OutFolder(projectRoot, dataFolder), "cache", "setup");
+
     public static string RunFolder(string projectRoot, string workItemId, string? dataFolder = null) =>
         Path.Combine(OutFolder(projectRoot, dataFolder), "runs", SafeId(workItemId));
 

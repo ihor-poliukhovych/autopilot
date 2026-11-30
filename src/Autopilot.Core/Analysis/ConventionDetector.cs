@@ -4,7 +4,9 @@ using System.Text.RegularExpressions;
 namespace Autopilot.Core.Analysis;
 
 /// <summary>One inferred convention: the value, how sure we are (0 to 1), the share of samples that follow it and up to 3 example lines.</summary>
-public sealed record ConventionFinding(string Value, double Confidence, IReadOnlyList<string> Examples, double? Share = null);
+/// <param name="Matched">How many samples follow the value, when it was counted.</param>
+/// <param name="Total">How many samples were looked at, when it was counted.</param>
+public sealed record ConventionFinding(string Value, double Confidence, IReadOnlyList<string> Examples, double? Share = null, int? Matched = null, int? Total = null);
 
 /// <summary>Everything the detector reads. All lists may be empty.</summary>
 /// <param name="Branches">Remote branch names without the remote prefix.</param>
@@ -131,7 +133,7 @@ public static class ConventionDetector
         var groups = topics.GroupBy(BranchShape).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal).ToList();
         var top = groups[0];
         var share = (double)top.Count() / topics.Count;
-        return new(top.Key, Math.Round(share * Math.Min(1.0, topics.Count / 5.0), 2), top.Take(3).ToList(), Math.Round(share, 2));
+        return new(top.Key, Math.Round(share * Math.Min(1.0, topics.Count / 5.0), 2), top.Take(3).ToList(), Math.Round(share, 2), top.Count(), topics.Count);
     }
 
     /// <summary>task/task-12 becomes task/task-&lt;id&gt;; feature/12-add-x becomes feature/&lt;id&gt;-&lt;slug&gt;; fix/login becomes fix/&lt;slug&gt;.</summary>
@@ -148,6 +150,12 @@ public static class ConventionDetector
         return slash >= 0 ? branch[..(slash + 1)] + "<slug>" : "<slug>";
     }
 
+    /// <summary>The commit pattern one subject follows: <see cref="CommitIdSubject"/>, <see cref="CommitConventional"/> or plain.</summary>
+    public static string ShapeOf(string subject) =>
+        Hash.IsMatch(subject.Trim()) ? CommitIdSubject
+        : Conventional.IsMatch(subject.Trim()) ? CommitConventional
+        : DefaultCommitPattern;
+
     private static ConventionFinding CommitPattern(List<string> subjects)
     {
         var hash = subjects.Where(s => Hash.IsMatch(s)).ToList();
@@ -157,7 +165,7 @@ public static class ConventionDetector
             : conv.Count > 0 && conv.Count >= plain ? (CommitConventional, conv)
             : (DefaultCommitPattern, subjects.Where(s => !Hash.IsMatch(s) && !Conventional.IsMatch(s)).ToList());
         var share = subjects.Count == 0 ? 0 : (double)matched.Count / subjects.Count;
-        return new(value, Math.Round(share * Math.Min(1.0, subjects.Count / 5.0), 2), matched.Take(3).ToList(), Math.Round(share, 2));
+        return new(value, Math.Round(share * Math.Min(1.0, subjects.Count / 5.0), 2), matched.Take(3).ToList(), Math.Round(share, 2), matched.Count, subjects.Count);
     }
 
     private static (ConventionFinding Pattern, ConventionFinding Tracker) TaskId(

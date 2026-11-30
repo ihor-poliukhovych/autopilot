@@ -11,6 +11,18 @@ public sealed class ToolRegistry
 {
     private readonly Dictionary<string, ToolDefinition> _tools = new(StringComparer.Ordinal);
     private readonly Dictionary<string, bool> _overrides = new(StringComparer.Ordinal);
+    private readonly IToolAuditSink? _audit;
+    private readonly TimeProvider _time;
+
+    public ToolRegistry() : this(null) { }
+
+    /// <param name="audit">Receives a record for every write and destructive tool call, refused ones included.</param>
+    /// <param name="time">The clock for audit timestamps; the system clock when null.</param>
+    public ToolRegistry(IToolAuditSink? audit, TimeProvider? time = null)
+    {
+        _audit = audit;
+        _time = time ?? TimeProvider.System;
+    }
 
     public void Add(ToolDefinition tool)
     {
@@ -65,11 +77,40 @@ public sealed class ToolRegistry
         string name, JsonNode? input, bool confirmed = false, CancellationToken ct = default)
     {
         var (tool, refusal) = Lookup(name);
-        if (tool is null) return refusal!;
+        if (tool is null)
+        {
+            // A disabled write tool is still audited; an unknown name has no tier, so it is not.
+            if (_tools.TryGetValue(name, out var known)) Audit(known, refusal!.Status, refusal.Message);
+            return refusal!;
+        }
+
         if (tool.Tier == ToolTier.Destructive && !confirmed)
-            return new ToolCallResult(ToolCallStatus.ConfirmationRequired, null,
+        {
+            var needsConfirmation = new ToolCallResult(ToolCallStatus.ConfirmationRequired, null,
                 $"Tool '{name}' is destructive and needs an explicit confirmation for this call.");
-        var output = await tool.Handler(input, ct).ConfigureAwait(false);
+            Audit(tool, needsConfirmation.Status, needsConfirmation.Message);
+            return needsConfirmation;
+        }
+
+        JsonNode? output;
+        try
+        {
+            output = await tool.Handler(input, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Audit(tool, ToolCallStatus.Failed, ex.Message);
+            throw;
+        }
+
+        Audit(tool, ToolCallStatus.Ok, null);
         return new ToolCallResult(ToolCallStatus.Ok, output, null);
+    }
+
+    /// <summary>Writes an audit record for write and destructive tools; read tools are not audited.</summary>
+    private void Audit(ToolDefinition tool, ToolCallStatus status, string? message)
+    {
+        if (_audit is null || tool.Tier == ToolTier.Read) return;
+        _audit.Record(new ToolAuditEntry(tool.Name, tool.Tier, _time.GetUtcNow(), status, message));
     }
 }

@@ -51,6 +51,7 @@ public static class FrontMatter
             Sources = List("sources").Select(s => s.TrimStart('#')).Where(s => s.Length > 0).ToList(),
             Always = always,
             Roles = List("roles"),
+            Origin = Scalar("origin")?.Replace('\\', '/').Trim('/'),
             Body = body,
             HasFrontMatter = hasFm,
             Issues = issues,

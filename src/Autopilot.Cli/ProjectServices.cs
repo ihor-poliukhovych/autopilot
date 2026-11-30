@@ -73,8 +73,9 @@ public static class ProjectServices
             WorkItems = wrapItems?.Invoke(workItems) ?? workItems,
             Publisher = publisher,
             Runner = CreateRunner(context, config),
+            ModelSelection = context.ModelSelection,
             Git = git,
-            Facts = context.FactsCollectorFactory?.Invoke(config) ?? new GateFactsCollector(git, config, worktreeRoot) { BaseCacheFolder = ProjectPaths.GateBaseCacheFolder(projectRoot, dataFolder) },
+            Facts = context.FactsCollectorFactory?.Invoke(config) ?? new GateFactsCollector(git, config, worktreeRoot) { BaseCacheFolder = ProjectPaths.GateBaseCacheFolder(projectRoot, dataFolder), SetupCacheFolder = ProjectPaths.SetupCacheFolder(projectRoot, dataFolder) },
             WorktreeRoot = worktreeRoot,
             EvaluateGate = context.EvaluateGate ?? MergeGate.Evaluate,
             Log = context.Out,
@@ -85,11 +86,24 @@ public static class ProjectServices
 
     /// <summary>The agent runner: the one the context gives (tests), otherwise Claude Code headless.</summary>
     public static IAgentRunner CreateRunner(CliContext context, AutopilotConfig config) =>
-        context.RunnerFactory?.Invoke() ?? new ClaudeCodeRunner(new ClaudeCodeRunnerOptions
+        context.RunnerFactory?.Invoke() ?? new ClaudeCodeRunner(RunnerOptions(context, config));
+
+    /// <summary>
+    /// The runner options: the implementer's resolved model and effort (flag, pool, project or default). The runner
+    /// applies them to implementer runs only; the pipeline adds the task's labels per run in the request.
+    /// </summary>
+    public static ClaudeCodeRunnerOptions RunnerOptions(CliContext context, AutopilotConfig config)
+    {
+        // Whatever the source (flag, pool, project or default), the resolved value is carried. A task label is per task, so it is not known here.
+        var resolved = Autopilot.Core.Models.ModelResolver.Resolve(config, Autopilot.Core.Models.ModelRole.Implementer, cli: context.ModelSelection);
+        return new ClaudeCodeRunnerOptions
         {
             HookCommand = HookCommandLine.Build(Environment.ProcessPath, System.Reflection.Assembly.GetEntryAssembly()?.Location),
             PassEnvironment = config.PassEnvironment,
-        });
+            Model = resolved.Model,
+            Effort = resolved.Effort,
+        };
+    }
 
     /// <summary>
     /// Picks the work item source and the publisher from the config. The local bundle is always

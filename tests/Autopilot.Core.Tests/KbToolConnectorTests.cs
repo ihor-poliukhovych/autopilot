@@ -140,6 +140,88 @@ public sealed class KbToolConnectorTests : IDisposable
         Assert.Contains("No knowledge base file", output["error"]!.GetValue<string>());
     }
 
+    private void WriteSkills()
+    {
+        var project = Path.Combine(_temp, "project");
+        File.WriteAllText(Path.Combine(project, "docs", "knowledge", "release.md"),
+            "---\ntitle: Release the app\nkind: skill\n---\n# Release the app\nShips a release.\n\nFULL-SKILL-STEPS run the script.\n");
+        var asset = Path.Combine(project, ".claude", "skills", "deploy", "SKILL.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(asset)!);
+        File.WriteAllText(asset, "---\nname: deploy-app\ndescription: Deploys the app\n---\nFULL-ASSET-STEPS deploy carefully.\n");
+    }
+
+    private ToolRegistry ProjectRegistry(string repoAssets)
+    {
+        var registry = new ToolRegistry();
+        registry.AddConnector(KbToolConnector.ForProject(Path.Combine(_temp, "project"), new AutopilotConfig { RepoAssets = repoAssets },
+            Path.Combine(_temp, "idx2", "kb.db"), _store, "302"));
+        return registry;
+    }
+
+    private static async Task<JsonNode> Call(ToolRegistry registry, string tool, string json)
+    {
+        var result = await registry.InvokeAsync(tool, JsonNode.Parse(json));
+        Assert.True(result.Succeeded, result.Message);
+        return result.Output!;
+    }
+
+    [Theory]
+    [InlineData("""{"path":"Release the app"}""")]
+    [InlineData("""{"name":"Release the app"}""")]
+    [InlineData("""{"path":"release THE app"}""")]
+    public async Task Read_loads_a_knowledge_base_skill_by_its_name(string json)
+    {
+        WriteSkills();
+        var output = await Call("kb_read", json);
+        Assert.Null(output["error"]);
+        Assert.Equal("docs/knowledge/release.md", output["path"]!.GetValue<string>());
+        Assert.Contains("FULL-SKILL-STEPS", output["content"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Read_loads_a_repository_asset_skill_by_name_from_its_source_file_when_the_project_opted_in()
+    {
+        WriteSkills();
+        var output = await Call(ProjectRegistry(RepoAssets.RulesAndSkills), "kb_read", """{"name":"deploy-app"}""");
+        Assert.Null(output["error"]);
+        Assert.Equal(".claude/skills/deploy/SKILL.md", output["path"]!.GetValue<string>());
+        Assert.Contains("FULL-ASSET-STEPS", output["content"]!.GetValue<string>());
+
+        var notOptedIn = await Call(ProjectRegistry(RepoAssets.None), "kb_read", """{"name":"deploy-app"}""");
+        Assert.Contains("No skill named 'deploy-app'", notOptedIn["error"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Read_of_an_unknown_skill_name_is_a_clear_error()
+    {
+        WriteSkills();
+        var output = await Call("kb_read", """{"name":"no-such-skill"}""");
+        Assert.Contains("No skill named 'no-such-skill'", output["error"]!.GetValue<string>());
+        Assert.Null(output["content"]);
+        Assert.Contains("needs a path or a skill name", (await Call("kb_read", "{}"))["error"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Read_by_path_works_as_before_when_skills_exist()
+    {
+        WriteSkills();
+        foreach (var registry in new[] { _registry, ProjectRegistry(RepoAssets.RulesAndSkills) })
+        {
+            var full = await Call(registry, "kb_read", """{"path":"docs/knowledge/naming.md"}""");
+            Assert.Equal("docs/knowledge/naming.md", full["path"]!.GetValue<string>());
+            Assert.Contains("PascalCase", full["content"]!.GetValue<string>());
+            var backslash = await Call(registry, "kb_read", """{"path":"docs\\knowledge\\naming.md"}""");
+            Assert.Contains("PascalCase", backslash["content"]!.GetValue<string>());
+            var section = (await Call(registry, "kb_read", """{"path":"docs/knowledge/naming.md","heading":"Tests"}"""))["content"]!.GetValue<string>();
+            Assert.Contains("underscores", section);
+            Assert.DoesNotContain("PascalCase", section);
+            var skillByPath = await Call(registry, "kb_read", """{"path":"docs/knowledge/release.md"}""");
+            Assert.Contains("FULL-SKILL-STEPS", skillByPath["content"]!.GetValue<string>());
+            Assert.Contains("No knowledge base file", (await Call(registry, "kb_read", """{"path":"docs/knowledge/missing.md"}"""))["error"]!.GetValue<string>());
+            Assert.Contains("escapes", (await Call(registry, "kb_read", """{"path":"../secret.txt"}"""))["error"]!.GetValue<string>());
+        }
+    }
+
     [Fact]
     public async Task Propose_stores_a_pending_proposal_and_leaves_files_unchanged()
     {

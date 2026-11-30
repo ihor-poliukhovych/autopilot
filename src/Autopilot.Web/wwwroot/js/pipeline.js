@@ -219,11 +219,82 @@ export function stageModelTitle(models, stage) {
   return (models || []).filter(m => m.stage === stage).map(m => `${m.role}: ${m.model || 'default'}`).join(' · ');
 }
 
-function stepper(stages, models) {
-  return h('ol', { class: 'stepper', 'aria-label': 'Pipeline stages' }, stages.map(s =>
+/**
+ * What the Pipeline tab says is next (#605). Slice 1 knows one state: the task was never triaged and nothing runs on it.
+ * Returns { state, text, reason } or null (later slices add the other states).
+ */
+export function nextState(item, jobs = [], ctx = {}) {
+  if (!item || item.closed || (item.state && String(item.state).toLowerCase() === 'closed')) return null;
+  const running = jobsForTask(jobs, item.id).map(e => e.job).find(j => j && j.isActive);
+  // An implement job or a pool slot working on the task: which step and since when; no start button.
+  const pooled = ctx.running && ctx.running.pool ? ctx.running : null;
+  if ((running && running.kind !== 'triage') || pooled) {
+    const step = (running && (running.step || running.status)) || (pooled && pooled.stage) || 'running';
+    const since = (running && (running.stepStartedAt || running.startedAt || running.createdAt)) || (pooled && pooled.since) || null;
+    return { state: 'running', text: `Running now: ${step}${since ? `, since ${shortWhen(since)}` : ''}.`, reason: null, step, since };
+  }
+  if (!item.triage) return running ? null : { state: 'not-triaged', text: 'This task has not been triaged yet. Triage decides whether an agent can do it.', reason: 'Waiting for triage' };
+  if (item.triage.label === 'needs-human') {
+    const why = item.triage.reason || item.triage.question;
+    return { state: 'needs-human', text: `This task needs a person before an agent can do it. ${why ? `Missing: ${why}` : 'Triage found something missing: open the task to see what.'}`, reason: null };
+  }
+  if (item.triage.label === 'agent-ready' && !item.inPool) {
+    // Another job (triage) only disables the button.
+    return { state: 'agent-ready', text: 'This task is triaged and ready for an agent. It is not in the pool.', reason: 'Not in the pool',
+      disabled: running ? `A ${running.kind || 'background'} job is running on this task.` : null };
+  }
+  if (item.inPool && (ctx.pool === 'stopped' || ctx.pool === 'paused')) {
+    return { state: 'pool-stopped', text: ctx.pool === 'paused' ? 'The pool is paused.' : 'The pool is stopped.', reason: ctx.pool === 'paused' ? 'The pool is paused' : 'The pool is stopped' };
+  }
+  return null;
+}
+
+/** 'running', 'paused' or 'stopped' from the pool status API; null when it is unknown (no banner is guessed from nothing). */
+export function poolStateOf(status) {
+  if (!status) return null;
+  if (status.pause) return 'paused';
+  return (status.status === 'Running' || status.busy === true) ? 'running' : 'stopped';
+}
+
+/**
+ * The banner above the steps, shared by the task panel and the task page (one panel, D-036): plain words for the state and
+ * one primary button for the next action. Null when no state applies.
+ */
+export function nextBanner(key, item, jobs, reload, ctx = {}) {
+  const next = nextState(item, jobs, ctx);
+  if (!next) return null;
+  let acts;
+  let lead = next.text;
+  if (next.state === 'running') {
+    acts = [];
+  } else if (next.state === 'needs-human') {
+    acts = [h('button', { type: 'button', class: 'primary', 'data-action': 'edit-task', onclick: () => ctx.edit && ctx.edit() }, 'Edit task')];
+  } else if (next.state === 'pool-stopped') {
+    // "Run pool" opens the confirm dialog of the Pool page (pool.js reads the /run address).
+    lead = [`${next.text} `, h('a', { class: 'btn primary', 'data-action': 'run-pool', href: link(key, 'pool/run') }, 'Run pool')];
+    acts = [];
+  } else if (next.state === 'agent-ready') {
+    acts = [
+      h('button', { type: 'button', class: 'primary', 'data-action': 'implement-now', disabled: !!next.disabled, title: next.disabled || '',
+        onclick: ev => import('./tasks.js').then(m => m.startImplement(ev.currentTarget, key, item.id, reload)) }, 'Implement now'),
+      h('button', { type: 'button', class: 'link', 'data-action': 'add-to-pool',
+        onclick: ev => import('./tasks.js').then(m => m.addToPool(ev.currentTarget, key, item.id, reload)) }, 'Add to the pool')];
+    if (next.disabled) acts.push(h('span', { class: 'next-why muted small', 'data-part': 'disabled-reason' }, next.disabled));
+  } else {
+    acts = [h('button', { type: 'button', class: 'primary', 'data-action': 'triage-this',
+      onclick: ev => import('./tasks.js').then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }, 'Triage this task')];
+  }
+  return h('div', { class: `next-banner ${next.state}`, 'data-part': 'next-banner', 'data-state': next.state, role: 'status' },
+    h('p', { class: 'next-text' }, lead), acts.length ? h('div', { class: 'next-acts' }, acts) : null);
+}
+
+function stepper(stages, models, reason = null) {
+  const first = reason ? stages.findIndex(s => s.state !== 'done' && s.state !== 'current' && s.state !== 'problem') : -1;
+  return h('ol', { class: 'stepper', 'aria-label': 'Pipeline stages' }, stages.map((s, n) =>
     h('li', { class: `stage ${s.state}`, 'data-stage': s.step },
       h('span', { class: 'node', title: `${s.step}: ${s.state}` }, h('span', { class: 'sr-only' }, `${s.step}: ${s.state}`)),
       h('div', { class: 'stage-name' }, s.step),
+      n === first ? h('div', { class: 'stage-reason muted small', 'data-part': 'stage-reason' }, reason) : null,
       stageModelText(models, s.step) ? h('div', { class: 'stage-model muted small', 'data-part': 'stage-model', title: stageModelTitle(models, s.step) }, stageModelText(models, s.step)) : null,
       (s.subSteps || []).length ? h('ul', { class: 'substeps' }, latestSubSteps(s.subSteps).map(x => {
         const state = x.state || 'pending';
@@ -254,10 +325,29 @@ export function latestSubSteps(subSteps) {
 }
 
 /**
+ * The "Open log" link of a step: only for a step with a log folder (`line.logDir`), null otherwise (task 604). It opens
+ * the viewer (logviewer.js, loaded on the first click) under the step's row; a second click closes it.
+ */
+export function openLogLink(line, ctx, row) {
+  if (!line || !line.logDir || !ctx || !ctx.key) return null;
+  let viewer = null;
+  // A failed or stopped step gets a visible outline button next to its reason; the others a quiet link.
+  const button = h('button', { type: 'button', class: line.problem ? 'outline sm open-log prominent' : 'link sm open-log', 'data-action': 'open-log', 'aria-expanded': 'false',
+    onclick: async () => {
+      if (viewer) { viewer.remove(); viewer = null; button.setAttribute('aria-expanded', 'false'); return; }
+      const { logViewer } = await import('./logviewer.js');
+      viewer = logViewer({ key: ctx.key, taskId: ctx.taskId, dir: line.logDir, title: `${line.actor || 'Step'}${line.step ? ' (' + line.step + ')' : ''}`, time: line.time });
+      row().after(viewer);
+      button.setAttribute('aria-expanded', 'true');
+    } }, 'Open log');
+  return button;
+}
+
+/**
  * The log by stage: one collapsible block per stage (name and time range in the summary, then monospace lines).
  * The newest stage is last and open; a block with a failed line opens too. Null when there is no data.
  */
-export function logBlock(log) {
+export function logBlock(log, ctx) {
   const groups = (log || []).filter(g => g.lines && g.lines.length);
   if (!groups.length) return null;
   return h('section', { class: 'pdetail-log', 'data-part': 'log', 'aria-label': 'Log' },
@@ -272,10 +362,13 @@ export function logBlock(log) {
         h('div', { class: 'log' }, g.lines.map(l => {
           const state = l.problem ? 's-wait' : /^(done|passed|merged|answered|created|succeeded|ok)$/i.test(l.state || '') ? 's-ok' : '';
           const cell = (x, c) => h('span', { class: c, title: x || null }, x || '');
-          return h('div', { class: `log-line${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}` },
+          let row = null;
+          const openLog = openLogLink(l, ctx, () => row);
+          row = h('div', { class: `log-line${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}` },
             l.problem ? h('span', { class: 'sr-only' }, 'Problem: ') : null,
             h('span', { class: 'lt', title: l.time || null }, clockOf(l.time)), ' ', cell(l.actor, 'la'), ' ', cell(l.step, 'ls'), ' ', cell(l.state, `lst ${state}`.trim()), ' ',
-            h('span', { class: 'lm' }, l.message || '', l.href ? [' ', h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link')] : null));
+            h('span', { class: 'lm' }, l.message || '', l.href ? [' ', h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link')] : null, openLog ? [' ', openLog] : null));
+          return row;
         })));
     }));
 }
@@ -311,17 +404,35 @@ export function costBlock(cost) {
       cost.note ? ` · ${cost.note}` : ''));
 }
 
+/**
+ * The empty state of the Pipeline tab: one line for a task with no step, no run, no job and no cost yet; null otherwise.
+ */
+export function pipelineEmpty(item, steps, jobs) {
+  const hasLog = ((steps && steps.log) || []).some(g => g.lines && g.lines.length);
+  const hasCost = !!(steps && steps.cost && (steps.cost.rows || []).length);
+  if (hasLog || hasCost || (item && item.lastRun) || jobsForTask(jobs, item && item.id).length) return null;
+  return h('p', { class: 'pdetail-empty', 'data-part': 'pipeline-empty' }, 'Run triage, or add the task to the pool');
+}
+
 /** One background job: id, step or status, start time and latest output. Only an active job gets a Stop button. */
 export function jobSection(key, entry, reload) {
   const job = entry && entry.job;
   if (!job) return null;
+  // Its log.txt (out/jobs/<id>) opens in the viewer once the job has written output; a failed or stopped job shows the link prominently.
+  const bad = /^(failed|stopped|cancel+ed|error)$/i.test(job.status || '');
+  let status = null;
+  const openLog = entry.logTail
+    ? openLogLink({ logDir: `jobs/${job.id}`, problem: bad, actor: 'Background job', step: String(job.id), time: job.startedAt || job.createdAt },
+      { key, taskId: job.workItemId }, () => status)
+    : null;
+  status = h('p', {}, job.isActive ? h('span', { class: 'spinner', 'aria-hidden': 'true' }) : null, job.isActive ? ' Current step: ' : ' Status: ',
+    h('b', { 'data-row': 'job-step' }, (job.isActive && job.step) || job.status), ' ',
+    h('span', { class: 'muted small', 'data-row': 'job-started' }, `started ${ago(job.startedAt || job.createdAt)}`), openLog ? [' ', openLog] : null);
   return h('section', { class: 'pdetail-job', 'data-part': 'job', 'aria-label': 'Background job' },
     h('div', { class: 'row between' },
       h('h3', {}, 'Background job ', h('span', { class: 'mono small', 'data-row': 'job-id' }, String(job.id))),
       job.isActive ? h('button', { type: 'button', class: 'danger', 'data-action': 'stop-job', onclick: ev => stop(ev.currentTarget, key, job, reload) }, 'Stop') : null),
-    h('p', {}, job.isActive ? h('span', { class: 'spinner', 'aria-hidden': 'true' }) : null, job.isActive ? ' Current step: ' : ' Status: ',
-      h('b', { 'data-row': 'job-step' }, (job.isActive && job.step) || job.status), ' ',
-      h('span', { class: 'muted small', 'data-row': 'job-started' }, `started ${ago(job.startedAt || job.createdAt)}`)),
+    status,
     entry.logTail ? h('pre', { class: 'logtail', 'data-row': 'job-log' }, entry.logTail) : h('p', { class: 'muted small' }, 'No output yet.'));
 }
 
@@ -613,14 +724,16 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
         h('button', { type: 'button', class: 'link', 'data-action': 'edit-task', onclick: () => choose('task') }, 'Edit task'), triageAgain) : null),
     meta.length ? h('div', { class: 'meta pdetail-meta' }, meta) : null,
     body || h('div', { class: 'pdetail-pipeline' },
-      stepper(stages, steps && steps.models),
+      nextBanner(key, item, jobs, reload, { pool: opts.pool, running: opts.running, edit: () => choose('task') }),
+      stepper(stages, steps && steps.models, (nextState(item, jobs, { pool: opts.pool, running: opts.running }) || {}).reason),
+      pipelineEmpty(item, steps, jobs),
       questionsBlock(steps && steps.questions, question),
       jobsSection(key, jobsForTask(jobs, item.id), reload),
       runSection(key, item, reload, !!(c && c.byPool)),
       secHead('Result and notes'),
       h('dl', { class: 'facts pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
       costBlock(steps && steps.cost),
-      (() => { const log = logBlock(panelLog(steps, d.log)); return log ? [secHead('Log'), log] : null; })()));
+      (() => { const log = logBlock(panelLog(steps, d.log), { key, taskId: item.id }); return log ? [secHead('Log'), log] : null; })()));
 }
 
 export async function render({ view, key, rest, go }) {
@@ -650,8 +763,9 @@ export async function render({ view, key, rest, go }) {
 
   const live = liveIndicator({ every: 10, onRefresh: () => load().then(() => live.beat(true), e => { live.beat(false); throw e; }) });
   async function load() {
-    const [tasks, runs, inbox] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`),
-      get(`${base(key)}/inbox`).catch(() => null), selected ? loadSteps(selected) : null]);
+    const [tasks, runs, inbox, poolStatus] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`),
+      get(`${base(key)}/inbox`).catch(() => null), get(`${base(key)}/pool/status`).catch(() => null), selected ? loadSteps(selected) : null]);
+    const poolState = poolStateOf(poolStatus);
     jobs = runs.jobs;
     const running = runningOf(tasks, runs.jobs);
     filters.active = new Set(running.keys());
@@ -729,7 +843,7 @@ export async function render({ view, key, rest, go }) {
       }
       if (sel) detail.append(detailPanel(key, sel, c, tabState, () => paintDetail(true), jobs, load, steps.get(String(sel.id)),
         question && question.id === String(sel.id) ? question.element : null,
-        { from: 'pipeline', taskTab: taskTab && taskTab.id === String(sel.id) ? taskTab.element : null, onClose: close }));
+        { from: 'pipeline', pool: poolState, running: running.get(String(sel.id)) || null, taskTab: taskTab && taskTab.id === String(sel.id) ? taskTab.element : null, onClose: close }));
       else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
     };
     const markSelected = () => {

@@ -1,4 +1,5 @@
 using Autopilot.Core;
+using Autopilot.Core.Config;
 
 namespace Autopilot.ClaudeCode;
 
@@ -32,10 +33,23 @@ public static class ClaudeArgumentBuilder
 
         var args = new List<string> { "-p", "--output-format", "json" };
 
-        if (!string.IsNullOrWhiteSpace(request.RoleConfig.Model))
+        // The resolved value of the request wins. The runner options carry the command's value for the implementer only,
+        // so triage, review and the pool master keep their own configured model.
+        bool implementer = request.Role == AgentRole.Implementer;
+        string? model = !string.IsNullOrWhiteSpace(request.Model) ? request.Model
+            : implementer && !string.IsNullOrWhiteSpace(options.Model) ? options.Model
+            : request.RoleConfig.Model;
+        if (!string.IsNullOrWhiteSpace(model))
         {
             args.Add("--model");
-            args.Add(request.RoleConfig.Model);
+            args.Add(model);
+        }
+
+        string? effort = !string.IsNullOrWhiteSpace(request.Effort) ? request.Effort : implementer ? options.Effort : null;
+        if (!string.IsNullOrWhiteSpace(effort))
+        {
+            args.Add("--effort");
+            args.Add(effort);
         }
 
         if (!string.IsNullOrEmpty(request.SystemPrompt))
@@ -90,7 +104,18 @@ public static class ClaudeArgumentBuilder
         args.Add(files.McpConfigFile);
         args.AddRange(options.McpConfigFiles);
 
-        args.Add("--no-session-persistence");
+        // A run without a session id keeps nothing on disk. With one, Claude Code stores the conversation under that
+        // id, and a later run with --resume continues it, also after the first process was killed (checked on
+        // Claude Code 2.1.332). The policy hook and every limit above apply to a resumed run as to a new one.
+        if (string.IsNullOrWhiteSpace(request.SessionId))
+        {
+            args.Add("--no-session-persistence");
+        }
+        else
+        {
+            args.Add(request.ResumeSession ? "--resume" : "--session-id");
+            args.Add(request.SessionId);
+        }
 
         if (options.MaxTurns is int maxTurns)
         {

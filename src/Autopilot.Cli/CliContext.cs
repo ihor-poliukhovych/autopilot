@@ -13,6 +13,9 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
     /// <summary>Builds the agent runner. Null means Claude Code headless.</summary>
     public Func<IAgentRunner>? RunnerFactory { get; init; }
 
+    /// <summary>The <c>--model</c> and <c>--effort</c> flags of the command. Null means no flags.</summary>
+    public Core.Models.CliModelSelection? ModelSelection { get; init; }
+
     /// <summary>The gate. Null means <see cref="MergeGate.Evaluate"/>.</summary>
     public Func<GateInput, AutopilotConfig, GateDecision>? EvaluateGate { get; init; }
 
@@ -72,6 +75,9 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
 
     /// <summary>A client for the <c>ado pr</c> commands (tests pass a fake). Null means the real client of the module.</summary>
     public Autopilot.AzureDevOps.IAzureDevOpsClient? AzureDevOpsClient { get; init; }
+
+    /// <summary>Test seams for <c>update</c> (fake release feed, runner, tool folder). Null means the real ones.</summary>
+    public Core.Updates.UpdateOptions? Updates { get; init; }
 
     public static CliContext FromConsole() => new(Console.In, Console.Out, Console.Error);
 }

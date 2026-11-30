@@ -279,6 +279,30 @@ public sealed class BackendServicesTests : IDisposable
         Assert.Null(runs.Get(999));
     }
 
+    [Fact]
+    public void Run_record_stores_model_effort_and_their_sources()
+    {
+        var runs = new RunStore(NewWorkspace(), "demo");
+        var resolved = new Autopilot.Core.Models.ResolvedRole(
+            Autopilot.Core.Models.ModelRole.Implementer, "opus", Autopilot.Core.Models.SettingSource.Cli,
+            "low", Autopilot.Core.Models.SettingSource.Task, []);
+
+        var recorded = runs.Record(Result("1", ImplementOutcome.Published, gate: GateOutcome.Passed), DateTimeOffset.UtcNow, resolved: resolved);
+        var read = runs.Get(recorded.Id)!;
+
+        Assert.Equal(("opus", "cli", "low", "task"), (read.Model, read.ModelSource, read.Effort, read.EffortSource));
+        Assert.Equal(("opus", "cli", "low", "task"), (runs.List()[0].Model, runs.List()[0].ModelSource, runs.List()[0].Effort, runs.List()[0].EffortSource));
+        Assert.Equal("cli", runs.LastRuns()["1"].ModelSource);
+    }
+
+    [Fact]
+    public void Run_record_without_resolved_values_has_null_model_fields()
+    {
+        var runs = new RunStore(NewWorkspace(), "demo");
+        var read = runs.Record(Result("1", ImplementOutcome.Failed), DateTimeOffset.UtcNow);
+        Assert.Equal((null, null, null, null), (read.Model, read.ModelSource, read.Effort, read.EffortSource));
+    }
+
     // ---------- jobs ----------
 
     private sealed class FakeLauncher : IJobLauncher
@@ -451,6 +475,23 @@ public sealed class BackendServicesTests : IDisposable
         var list = await new WorkItemListService(new FakeSource(new WorkItem("1", "A", "", [])), store).ListAsync(CancellationToken.None);
         Assert.False(list.Single().InPool);
         Assert.Null(list.Single().LastRun);
+    }
+
+    [Fact]
+    public async Task Triage_summary_carries_the_triage_acceptance_criteria_for_the_task_page()
+    {
+        var store = new TriageStore(Path.Combine(_temp, "repo"), Path.Combine(_temp, "data"));
+        var item = new WorkItem("1", "Fix it", "body", []);
+        await store.SaveAsync(item, new TriageResult(TriageLabel.AgentReady, "small", ["It builds", "It has tests"], RiskLevel.Low), CancellationToken.None);
+        await store.SaveAsync(new WorkItem("2", "Bare", "text", []), new TriageResult(TriageLabel.AgentReady, "small", [], RiskLevel.Low), CancellationToken.None);
+
+        var summary = await WorkItemListService.SummarizeAsync(store, item, CancellationToken.None);
+        var bare = await WorkItemListService.SummarizeAsync(store, new WorkItem("2", "Bare", "text", []), CancellationToken.None);
+
+        Assert.Equal(["It builds", "It has tests"], summary!.AcceptanceCriteria);
+        Assert.Empty(bare!.AcceptanceCriteria!);
+        Assert.Contains("\"acceptanceCriteria\":[\"It builds\",\"It has tests\"]",
+            System.Text.Json.JsonSerializer.Serialize(summary, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
     }
 
     private static ProcessResult Proc(int exit, string stdout) => new(exit, stdout, string.Empty, stdout, false, TimeSpan.Zero);

@@ -144,7 +144,7 @@ public sealed class UiFixture : IAsyncDisposable
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-ui-" + Guid.NewGuid().ToString("N"));
     private readonly WebApplication _app;
 
-    public UiFixture(bool signedIn = true, bool withAdo = true, bool? requireKey = false, TimeSpan? cacheTtl = null, Workspace? workspace = null, System.Net.IPAddress? bind = null, IWorkItemSourceFactory? sources = null, Action<string>? requestLog = null, bool withClaudeAccount = true)
+    public UiFixture(bool signedIn = true, bool withAdo = true, bool? requireKey = false, TimeSpan? cacheTtl = null, Workspace? workspace = null, System.Net.IPAddress? bind = null, IWorkItemSourceFactory? sources = null, Action<string>? requestLog = null, bool withClaudeAccount = true, Autopilot.Core.Updates.UpdateOptions? updates = null)
     {
         Directory.CreateDirectory(_temp);
         RepoFolder = Path.Combine(_temp, "repo");
@@ -168,6 +168,7 @@ public sealed class UiFixture : IAsyncDisposable
             BindAddress = bind ?? System.Net.IPAddress.Loopback,
             TrackerCacheTtl = cacheTtl ?? TimeSpan.FromSeconds(30),
             RequestLog = requestLog,
+            Updates = updates,
         };
         _app = WebUi.Build(Options, builder => builder.WebHost.UseTestServer());
         _app.StartAsync().GetAwaiter().GetResult();

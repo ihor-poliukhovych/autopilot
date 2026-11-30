@@ -104,6 +104,84 @@ public sealed class GateFactsCollectorTests
         Assert.Empty(Directory.GetDirectories(repo.WorktreeRoot));
     }
 
+    private static async Task<(CheckoutRun Run, string Log)> RunWithSetupAsync(string? setup)
+    {
+        using var repo = await TestRepo.CreateAsync(Files(Trx(1, 0)));
+        var commit = await repo.Git.GetCommitAsync("main");
+        var config = new AutopilotConfig
+        {
+            Commands = new CommandsConfig { Setup = setup, Build = "echo BUILD-RAN", Test = "echo TEST-RAN" },
+        };
+        var collector = new GateFactsCollector(repo.Git, config, repo.WorktreeRoot);
+        var log = new System.Text.StringBuilder();
+        var run = await collector.BuildAndTestCommitAsync("001", "gate-head", commit, log, CancellationToken.None);
+        return (run, log.ToString());
+    }
+
+    [Fact]
+    public async Task Setup_runs_before_build_and_test()
+    {
+        var (_, log) = await RunWithSetupAsync("echo SETUP-RAN");
+
+        var setupAt = log.IndexOf("SETUP-RAN", StringComparison.Ordinal);
+        var buildAt = log.IndexOf("BUILD-RAN", StringComparison.Ordinal);
+        Assert.True(setupAt >= 0, log);
+        Assert.True(buildAt > setupAt, log);
+    }
+
+    [Fact]
+    public async Task Failing_setup_stops_the_run_with_a_clear_message()
+    {
+        var (run, log) = await RunWithSetupAsync("echo SETUP-OUTPUT && exit 1");
+
+        Assert.False(run.BuildSucceeded);
+        Assert.False(run.TestsSucceeded);
+        Assert.Null(run.Test);
+        Assert.Contains("Setup failed", log);
+        Assert.Contains("SETUP-OUTPUT", log);
+        Assert.DoesNotContain("BUILD-RAN", log);
+        Assert.DoesNotContain("TEST-RAN", log);
+    }
+
+    [Fact]
+    public async Task Gate_skips_setup_when_the_lock_file_is_unchanged_and_reruns_when_it_changes()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["package-lock.json"] = "{\"v\":1}" });
+        var cache = Path.Combine(repo.WorktreeRoot, "..", "setup-cache");
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Setup = "echo SETUP-RAN", Build = "echo BUILD-RAN", Test = "echo TEST-RAN" } };
+        var collector = new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { SetupCacheFolder = cache };
+
+        async Task<string> RunAt(string commit)
+        {
+            var log = new System.Text.StringBuilder();
+            await collector.BuildAndTestCommitAsync("001", "gate-head", commit, log, CancellationToken.None);
+            return log.ToString();
+        }
+
+        var first = await RunAt(await repo.Git.GetCommitAsync("main"));
+        var second = await RunAt(await repo.Git.GetCommitAsync("main"));
+        repo.Write("package-lock.json", "{\"v\":2}");
+        await repo.Git.CommitAllAsync(repo.Root, "lock changed");
+        var third = await RunAt(await repo.Git.GetCommitAsync("main"));
+
+        Assert.Contains("SETUP-RAN", first);
+        Assert.DoesNotContain("SETUP-RAN", second.Replace("setup: echo SETUP-RAN", string.Empty).Replace(": echo SETUP-RAN", string.Empty));
+        Assert.Contains("setup skipped", second);
+        Assert.Contains("BUILD-RAN", second);
+        Assert.DoesNotContain("setup skipped", third);
+        Assert.Contains("== gate-head setup: echo SETUP-RAN", third);
+    }
+
+    [Fact]
+    public async Task Config_without_setup_behaves_as_before()
+    {
+        Assert.Null(new CommandsConfig().Setup);
+        var (_, log) = await RunWithSetupAsync(null);
+
+        Assert.DoesNotContain("setup", log);
+        Assert.Contains("BUILD-RAN", log);
+    }
+
     [Fact]
     public async Task Base_result_is_cached_per_tree_commands_and_tool_version()
     {

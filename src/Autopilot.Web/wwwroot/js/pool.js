@@ -3,6 +3,7 @@ import { h, clear, put, toast, emptyState, ask, liveIndicator } from './dom.js';
 import { statusDot } from './ui.js';
 import { pipelineHref, pipelineTaskHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
+import { modelPanel } from './modelpanel.js';
 import { selfCheckLine, selfCheckBanner } from './poolselfcheck.js';
 import { runPoolButton } from './poolrun.js';
 import { signInButton } from './claudeaccount.js';
@@ -10,7 +11,7 @@ import { poolBanner } from './settingsautopilot.js';
 import {
   statePill, subChips, progressSegments, rowPill, queueWindow, eventView, eventWindow,
   readinessCounts, waitingPlace, estimateAgentRuns, startedAt, EVENT_CAP, workingSlots, doneCounts,
-  interruptedText, putBack, summarySentence, waitChips, waitLine, waitOf, estimateLines, slotSteps, elapsedText,
+  interruptedText, agentFailureText, putBack, summarySentence, waitChips, waitLine, waitOf, estimateLines, slotSteps, elapsedText,
 } from './poolstatus.js';
 
 // The Pool page in the GoOps look (#574, D-054): the state bar with the live indicator and Pause pool, the Autopilot
@@ -116,7 +117,7 @@ function slotStepper(slot) {
     h('span', { class: 'lab' }, s.label, slot.attempt > 1 ? h('i', {}, ` ×${slot.attempt}`) : null));
 }
 
-export async function render({ view, key }) {
+export async function render({ view, key, rest = [] }) {
   const holder = h('div', { class: 'pool-page' });
   const top = h('div', { class: 'pool-top', 'data-part': 'pool-status' });
   const notices = h('div', { class: 'pool-notices' });
@@ -153,10 +154,12 @@ export async function render({ view, key }) {
     const i = status?.integration;
     const branch = i?.enabled ? (i.branch ?? `new branch from ${i.baseBranch}`) : `no integration branch, PRs go to ${i?.baseBranch ?? 'the base branch'}`;
     const run = runPoolButton(items.length, status?.pause);
-    // While a run works and nobody paused it, Pause stops new tasks; the started ones finish. Resume is in the pause block.
+    // While a run works, "Pause pool" stops new tasks and lets the started ones finish; "Pause now" stops those too.
+    // Resume is in the pause block.
     const pause = h('button', { type: 'button', onclick: async () => { try { await post(`${base(key)}/pool/pause`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Pause pool');
+    const pauseNow = h('button', { type: 'button', title: 'Stops the running agents at once. Their work is saved and the next run goes on from it.', onclick: async () => { try { await post(`${base(key)}/pool/pause`, { now: true }); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Pause now');
     const action = status?.busy
-      ? [status?.pause ? null : pause]
+      ? [status?.pause ? null : pause, status?.pause?.stopsRunning ? null : pauseNow]
       : [run.hint ? h('span', { class: 'hint pool-run-hint', id: run.hint.id }, run.hint.text) : null,
         h('button', { ...run.attrs, onclick: () => runPool(run.resume) }, run.label)];
     const sub = p.tone === 'run' && chips[0] ? ` · ${chips[0].text}` : '';
@@ -176,9 +179,16 @@ export async function render({ view, key }) {
 
     clear(notices);
     const problem = selfCheckBanner(status);
+    const failureText = status?.busy ? null : agentFailureText(status);
     put(notices,
+      failureText ? h('div', { class: 'pool-agent-failed', role: 'alert', 'data-part': 'pool-agent-failed' },
+        h('p', {}, failureText),
+        status.agentFailure.signIn ? h('a', { class: 'btn outline sm', href: `#/p/${encodeURIComponent(key)}/settings` }, 'Settings → Claude Code account') : null,
+        status.agentFailure.signIn ? signInButton('sm') : null) : null,
       status?.pause ? h('div', { class: 'pool-pause', role: 'status' },
-        h('p', {}, h('b', {}, 'Paused. '), status.pause.reason, status.pause.retryAt ? ` It can start again after ${new Date(status.pause.retryAt).toLocaleString()}.` : ''),
+        h('p', {}, h('b', {}, 'Paused. '), status.pause.reason, status.pause.retryAt ? (status.pause.restartScheduled
+          ? ` A start is scheduled after ${new Date(status.pause.retryAt).toLocaleString()}.`
+          : ` It can start again after ${new Date(status.pause.retryAt).toLocaleString()}.`) : ''),
         h('button', { type: 'button', class: 'sm', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now'),
         status.pause.accountProblem ? signInButton('sm') : null) : null,
       problem ? h('div', { class: 'pool-selfcheck-problem', role: 'alert', 'data-part': 'pool-selfcheck-problem' },
@@ -427,6 +437,7 @@ export async function render({ view, key }) {
     clear(holder);
     clear(editor);
     put(editor, extra.element);
+    put(editor, modelPanel({ url: `${base(key)}/pool/models`, level: 'pool' }));
     clear(extraRight);
     put(extraRight, extra.right);
     live.beat(true);
@@ -439,6 +450,11 @@ export async function render({ view, key }) {
   }
 
   await load();
+  // #/p/<key>/pool/run (the Pipeline tab's "Run pool") opens the confirm dialog at once, unless the Run button is disabled.
+  if (rest[0] === 'run') {
+    const run = runPoolButton(items.length, status?.pause);
+    if (!run.attrs.disabled) runPool(run.resume).catch(e => toast(e.message, true));
+  }
   live.start();
   return () => { stopped = true; live.stop(); menuOpen = false; afterMenu = null; };
 }
