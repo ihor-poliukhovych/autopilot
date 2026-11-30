@@ -1,0 +1,225 @@
+using System.Text.RegularExpressions;
+
+namespace Autopilot.Core.Tests.Docs;
+
+public sealed class AdrStructureTests
+{
+    private static readonly string[] RequiredHeadings =
+        ["Status", "Date", "Context", "Decision", "Consequences", "Alternatives considered"];
+
+    private static readonly string[] IndexColumns = ["Number", "Title", "Status", "Date"];
+
+    private static readonly Regex AdrFileName = new(@"^(\d{4})-.+\.md$", RegexOptions.CultureInvariant);
+    private static readonly Regex TitleLine = new(@"^#\s+(\d{4})\.\s+\S", RegexOptions.CultureInvariant);
+
+    [Fact]
+    public void Every_adr_in_the_repository_has_the_required_structure()
+    {
+        var problems = Validate(AdrFolder());
+
+        Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
+    }
+
+    [Fact]
+    public void Required_headings_match_the_template()
+    {
+        var template = File.ReadAllLines(Path.Combine(AdrFolder(), "template.md"));
+
+        Assert.Equal(RequiredHeadings, Headings(template));
+    }
+
+    [Fact]
+    public void Template_status_lists_proposed_accepted_and_superseded()
+    {
+        var template = File.ReadAllText(Path.Combine(AdrFolder(), "template.md"));
+
+        Assert.Contains("proposed", template);
+        Assert.Contains("accepted", template);
+        Assert.Contains("superseded by NNNN", template);
+    }
+
+    [Fact]
+    public void Readme_index_has_number_title_status_date_columns()
+    {
+        var readme = File.ReadAllLines(Path.Combine(AdrFolder(), "README.md"));
+        var header = readme.FirstOrDefault(l => l.TrimStart().StartsWith("| Number", StringComparison.Ordinal));
+
+        Assert.NotNull(header);
+        Assert.Equal(IndexColumns, Cells(header));
+    }
+
+    [Fact]
+    public void Readme_index_has_no_rows_while_there_are_no_adrs()
+    {
+        var folder = AdrFolder();
+        if (Directory.GetFiles(folder, "*.md").Any(f => AdrFileName.IsMatch(Path.GetFileName(f))))
+        {
+            return; // Index completeness for real ADRs is checked in a later part.
+        }
+
+        var rows = File.ReadAllLines(Path.Combine(folder, "README.md"))
+            .Where(l => l.TrimStart().StartsWith('|'))
+            .ToList();
+
+        Assert.Equal(2, rows.Count); // header and separator only
+    }
+
+    [Fact]
+    public void Readme_states_the_never_edit_and_supersede_rules()
+    {
+        var readme = File.ReadAllText(Path.Combine(AdrFolder(), "README.md"));
+
+        Assert.Contains("never edited after it is accepted, except for its status", readme);
+        Assert.Contains("write a new ADR that supersedes the old one", readme);
+        foreach (var heading in RequiredHeadings)
+        {
+            Assert.Contains(heading, readme);
+        }
+    }
+
+    [Fact]
+    public void Folder_with_only_template_and_readme_passes()
+    {
+        using var folder = new TempFolder();
+        folder.Write("template.md", "# NNNN. Title\n");
+        folder.Write("README.md", "# ADRs\n");
+
+        Assert.Empty(Validate(folder.Path));
+    }
+
+    [Fact]
+    public void Valid_adr_passes()
+    {
+        using var folder = new TempFolder();
+        folder.Write("0001-first.md", Adr(1));
+
+        Assert.Empty(Validate(folder.Path));
+    }
+
+    [Fact]
+    public void Missing_heading_is_reported()
+    {
+        using var folder = new TempFolder();
+        folder.Write("0001-first.md", Adr(1).Replace("## Consequences\n", "", StringComparison.Ordinal));
+
+        var problem = Assert.Single(Validate(folder.Path));
+        Assert.Contains("Consequences", problem);
+    }
+
+    [Fact]
+    public void Number_different_from_file_prefix_is_reported()
+    {
+        using var folder = new TempFolder();
+        folder.Write("0002-second.md", Adr(3));
+
+        var problem = Assert.Single(Validate(folder.Path));
+        Assert.Contains("0003", problem);
+        Assert.Contains("0002", problem);
+    }
+
+    [Fact]
+    public void Duplicate_number_is_reported()
+    {
+        using var folder = new TempFolder();
+        folder.Write("0001-first.md", Adr(1));
+        folder.Write("0001-other.md", Adr(1));
+
+        var problem = Assert.Single(Validate(folder.Path));
+        Assert.Contains("0001", problem);
+        Assert.Contains("more than one", problem);
+    }
+
+    [Fact]
+    public void Adr_without_numbered_title_is_reported()
+    {
+        using var folder = new TempFolder();
+        folder.Write("0001-first.md", Adr(1).Replace("# 0001. Decision", "# Decision", StringComparison.Ordinal));
+
+        var problem = Assert.Single(Validate(folder.Path));
+        Assert.Contains("title", problem);
+    }
+
+    private static List<string> Validate(string folder)
+    {
+        var problems = new List<string>();
+        var files = Directory.GetFiles(folder, "*.md")
+            .Select(Path.GetFileName)
+            .OfType<string>()
+            .Where(n => !n.Equals("template.md", StringComparison.OrdinalIgnoreCase)
+                && !n.Equals("README.md", StringComparison.OrdinalIgnoreCase))
+            .Where(n => AdrFileName.IsMatch(n))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        var seen = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var name in files)
+        {
+            var prefix = AdrFileName.Match(name).Groups[1].Value;
+            var lines = File.ReadAllLines(Path.Combine(folder, name));
+
+            var title = lines.Select(l => TitleLine.Match(l)).FirstOrDefault(m => m.Success);
+            if (title is null)
+            {
+                problems.Add($"{name}: no title line of the form '# NNNN. Title'.");
+            }
+            else if (title.Groups[1].Value != prefix)
+            {
+                problems.Add($"{name}: number {title.Groups[1].Value} in the title does not equal the file prefix {prefix}.");
+            }
+
+            var headings = Headings(lines);
+            foreach (var missing in RequiredHeadings.Where(h => !headings.Contains(h, StringComparer.Ordinal)))
+            {
+                problems.Add($"{name}: missing heading '## {missing}'.");
+            }
+
+            if (seen.TryGetValue(prefix, out var first))
+            {
+                problems.Add($"{name}: number {prefix} is used by more than one ADR (also {first}).");
+            }
+            else
+            {
+                seen[prefix] = name;
+            }
+        }
+
+        return problems;
+    }
+
+    private static List<string> Headings(IEnumerable<string> lines) =>
+        lines.Where(l => l.StartsWith("## ", StringComparison.Ordinal))
+            .Select(l => l[3..].Trim())
+            .ToList();
+
+    private static List<string> Cells(string row) =>
+        row.Trim().Trim('|').Split('|').Select(c => c.Trim()).ToList();
+
+    private static string Adr(int number) =>
+        $"# {number:D4}. Decision\n\n" +
+        string.Concat(RequiredHeadings.Select(h => $"## {h}\n\ntext\n\n"));
+
+    private static string AdrFolder()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var adr = Path.Combine(dir.FullName, "docs", "adr");
+            if (File.Exists(Path.Combine(adr, "template.md")))
+            {
+                return adr;
+            }
+        }
+
+        throw new DirectoryNotFoundException("docs/adr with template.md was not found above the test folder.");
+    }
+
+    private sealed class TempFolder : IDisposable
+    {
+        public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "adr-" + Guid.NewGuid().ToString("N"));
+
+        public TempFolder() => Directory.CreateDirectory(Path);
+
+        public void Write(string name, string content) => File.WriteAllText(System.IO.Path.Combine(Path, name), content);
+
+        public void Dispose() => Directory.Delete(Path, recursive: true);
+    }
+}
