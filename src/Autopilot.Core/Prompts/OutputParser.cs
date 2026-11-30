@@ -89,7 +89,7 @@ public static class OutputParser
     private static readonly HashSet<string> LayerWords = new(StringComparer.Ordinal)
     {
         "model", "models", "data model", "data models", "domain model", "domain models", "entity", "entities", "schema", "schemas",
-        "database", "db", "migration", "migrations", "data", "data layer", "persistence", "storage", "repository", "repositories",
+        "database", "db", "migration", "migrations", "database migration", "database migrations", "db migration", "db migrations", "schema migration", "schema migrations", "data","data layer", "persistence", "storage", "repository", "repositories",
         "api", "apis", "endpoint", "endpoints", "backend", "back end", "back-end", "server", "controller", "controllers", "service", "services",
         "ui", "frontend", "front end", "front-end", "view", "views", "page", "pages", "screen", "screens", "component", "components", "style", "styles", "css",
         "test", "tests", "unit tests", "integration tests", "doc", "docs", "documentation", "config", "configuration", "contracts", "types", "interfaces", "dtos",

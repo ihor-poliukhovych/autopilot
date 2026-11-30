@@ -36,15 +36,19 @@ public static class PipelineLiveSteps
     {
         var chips = ChipStages.ToDictionary(s => s, _ => new List<PipelineSubStep>(), StringComparer.Ordinal);
         var ordered = runs.OrderBy(r => r.StartedAt).ThenBy(r => r.Id).ToList();
+        var live = slot is { State: "running", Stage: { Length: > 0 } s } ? s : null;
+        var slice = SliceOf(live);
         string? previous = null;
         foreach (var run in ordered)
         {
             var stage = StageOf(run.Role) ?? previous ?? "Qualify";
             previous = stage;
-            chips[stage].Add(Chip(run));
+            var chip = Chip(run);
+
+            // Task 565: the running implementer round of a slice plan names its slice.
+            chips[stage].Add(slice is not null && run.Running && run.Role == AgentRunRoles.Implementer ? chip with { Name = $"{chip.Name} ({slice})" } : chip);
         }
 
-        var live = slot is { State: "running", Stage: { Length: > 0 } s } ? s : null;
         if (live is not null && (live == PoolStages.MergeWait || !ordered.Any(r => r.Running)) && SlotChip(live) is ({ } liveStage, var name))
         {
             // The pool is past every stage before the live one.
@@ -136,13 +140,17 @@ public static class PipelineLiveSteps
     {
         PoolStages.Triage => ("Qualify", "Triage"),
         PoolStages.Implementer => ("Implement", "Implementer 1"),
-        _ when stage.StartsWith(PoolStages.Implementer + ", slice ", StringComparison.Ordinal) => ("Implement", "Implementer (" + stage[(PoolStages.Implementer.Length + 2)..] + ")"),
+        _ when SliceOf(stage) is { } slice => ("Implement", "Implementer (" + slice + ")"),
         PoolStages.Gate => ("Implement", "Gate"),
         PoolStages.MergeWait => ("Merge", WaitingToMerge),
         PoolStages.Merging => ("Merge", MergeIntoPoolBranch),
         _ when stage.StartsWith("reviewer round ", StringComparison.Ordinal) => ("Implement", "Review " + stage["reviewer round ".Length..]),
         _ => (null, stage),
     };
+
+    /// <summary>"slice K of N: title" of a slot stage written by <see cref="PoolStages.Slice"/>, or null for any other stage.</summary>
+    private static string? SliceOf(string? stage) =>
+        stage is not null && stage.StartsWith(PoolStages.Implementer + ", slice ", StringComparison.Ordinal) ? stage[(PoolStages.Implementer.Length + 2)..] : null;
 
     /// <summary>The default chip a stored chip stands for: every implementer round for "Implementer 1", every review for "Review 1".</summary>
     private static string Slot(string name) =>
