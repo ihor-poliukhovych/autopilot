@@ -101,6 +101,12 @@ public sealed class UpdateService
     {
         UpdateOutcome? outcome = null;
         var now = _options.Now();
+        if (_settings.Cached() is { } old && !IsForThisBuild(old))
+        {
+            // Another build made this finding (an update or a rebuild since): ask again instead of showing it.
+            _settings.Forget();
+        }
+
         if (force || _settings.Due(now))
         {
             var check = await _feed.CheckAsync(Current, ct).ConfigureAwait(false);
@@ -115,10 +121,13 @@ public sealed class UpdateService
     public UpdateStatus Snapshot(UpdateOutcome? outcome = null)
     {
         var cached = _settings.Cached();
-        var stillNewer = cached is not null && Current.Commit is { } commit && !cached.Head.StartsWith(commit, StringComparison.OrdinalIgnoreCase);
+        var stillNewer = cached is not null && IsForThisBuild(cached);
         var (clone, source) = ResolveClone();
         return new UpdateStatus(Current, _settings.Enabled, _settings.CheckedAt, stillNewer ? cached : null, Install(), outcome, clone, source);
     }
+
+    private bool IsForThisBuild(UpdateInfo info) =>
+        Current.Commit is { } commit && string.Equals(info.From, commit, StringComparison.OrdinalIgnoreCase);
 
     // ---------- the update ----------
 
