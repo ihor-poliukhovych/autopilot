@@ -377,7 +377,7 @@ public static partial class DoctorCommand
             || value == "1");
 
     /// <summary>Shows the names a sample task would get from the configured or default templates.</summary>
-    internal static CheckResult NamingCheck(AutopilotConfig config)
+    public static CheckResult NamingCheck(AutopilotConfig config)
     {
         var sample = new Autopilot.Core.WorkItem("42", "Add retry to the upload client", string.Empty, ["bug"]);
         var commit = Autopilot.Core.Git.NamingTemplates.Commit(config, sample, 1).Split('\n')[0];
