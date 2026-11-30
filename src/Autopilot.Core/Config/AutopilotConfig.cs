@@ -110,6 +110,9 @@ public sealed record AutopilotConfig
     /// <summary>Unattended mode, the pool master, budget, concurrency and the integration branch.</summary>
     public PoolConfig Pool { get; init; } = new();
 
+    /// <summary>Outgoing notifications. Off until <c>notifications.webhook.url</c> is set.</summary>
+    public NotificationsConfig Notifications { get; init; } = new();
+
     public GateConfig Gate { get; init; } = new();
 
     public RolesConfig Roles { get; init; } = new();

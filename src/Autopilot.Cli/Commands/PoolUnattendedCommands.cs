@@ -150,6 +150,14 @@ internal static class PoolUnattendedCommands
                 AppContainerDetector = () => inAppContainer,
                 AgentRuns = agentRuns,
                 ResolveModels = id => ModelFlags.ResolveImplementer(target, context, id),
+                Notifier = new Autopilot.Core.Notifications.WebhookNotifier(
+                    new HttpClient(),
+                    () =>
+                    {
+                        ReadPool(); // reloads autopilot.json into `current`; a bad file keeps the last good one
+                        return current.Notifications.Webhook;
+                    },
+                    async (id, token) => (await items.GetAsync(id, token).ConfigureAwait(false))?.Title),
             });
 
         pipeline.StageReporter = runner.ReportStage;

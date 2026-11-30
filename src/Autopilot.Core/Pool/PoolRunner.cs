@@ -105,6 +105,9 @@ public sealed class PoolRunOptions
 
     /// <summary>The implementer's resolved model and effort for a task (flag, labels, settings), stored in its run record. Null stores none.</summary>
     public Func<string, Models.ResolvedRole?>? ResolveModels { get; init; }
+
+    /// <summary>Tells an outside tool when a task reaches a final state (the project webhook). Null sends nothing.</summary>
+    public Notifications.ITaskNotifier? Notifier { get; init; }
 }
 
 /// <summary>
@@ -211,6 +214,28 @@ public sealed class PoolRunner(
         if (_options.AppContainerDetector?.Invoke() == true)
         {
             Record(PoolRunEvent.AppContainerWarning, null, Process.AppContainer.RunLogWarning);
+        }
+
+        // Deliveries run beside the pool: a slow or failing webhook never holds a slot or fails a task.
+        var deliveries = new List<Task>();
+        void Notify(string taskId, string state, string? link)
+        {
+            if (_options.Notifier is not { } notifier)
+            {
+                return;
+            }
+
+            deliveries.Add(Task.Run(async () =>
+            {
+                try
+                {
+                    await notifier.NotifyAsync(taskId, state, link, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // A notifier must not throw; if it does, the pool still goes on.
+                }
+            }));
         }
 
         Record(PoolRunEvent.Enqueue);
@@ -582,6 +607,12 @@ public sealed class PoolRunner(
                             break;
                     }
 
+                    Notify(doneId, outcome.Bucket switch
+                    {
+                        BucketDone => WebhookEvents.Done,
+                        BucketNeedsHuman => WebhookEvents.NeedsHuman,
+                        _ => WebhookEvents.Failed,
+                    }, outcome.Result!.Location);
                     break;
             }
         }
@@ -593,6 +624,7 @@ public sealed class PoolRunner(
             crashed = true;
         }
 
+        await Task.WhenAll(deliveries).ConfigureAwait(false);
         await recheckTask.ConfigureAwait(false);
         await aheadCts.CancelAsync().ConfigureAwait(false);
         await aheadTask.ConfigureAwait(false);

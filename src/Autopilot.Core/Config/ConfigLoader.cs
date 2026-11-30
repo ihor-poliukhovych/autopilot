@@ -203,8 +203,9 @@ public static class ConfigLoader
             problems.Add($"targetBranchTemplate is \"{config.TargetBranchTemplate}\". It needs a wildcard (*) or a placeholder such as {{major}} or {{minor}}, for example \"release/release-{{major}}.{{minor}}.*\". Remove it to take no target from the task.");
         }
 
+        ValidateWebhook(config.Notifications?.Webhook, problems);
         ValidatePool(config, problems);
-        ValidateModelSettings("", config.Model, config.Effort, problems);
+        ValidateModelSettings("",config.Model, config.Effort, problems);
         ValidateModelSettings("pool.", config.Pool?.Model, config.Pool?.Effort, problems);
 
         if (config.Gate is null)
@@ -312,6 +313,28 @@ public static class ConfigLoader
         if (effort is not null && !Autopilot.Core.Models.EffortLevels.IsValid(effort))
         {
             problems.Add($"{prefix}effort is \"{effort}\". Use one of: {string.Join(", ", Autopilot.Core.Models.EffortLevels.All)}, or remove it.");
+        }
+    }
+
+    private static void ValidateWebhook(WebhookConfig? webhook, List<string> problems)
+    {
+        if (webhook is null)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(webhook.Url)
+            && !(Uri.TryCreate(webhook.Url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)))
+        {
+            problems.Add("notifications.webhook.url must be a full http or https address, or left out to turn notifications off.");
+        }
+
+        foreach (var name in webhook.Events ?? [])
+        {
+            if (!WebhookEvents.All.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                problems.Add($"notifications.webhook.events entry \"{name}\" is unknown. Use any of: {string.Join(", ", WebhookEvents.All)}.");
+            }
         }
     }
 
