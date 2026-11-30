@@ -57,8 +57,132 @@ public static class OutputParser
             .Where(p => p.Length > 0 && !p.Split('/').Contains(".."))
             .Take(30)
             .ToList();
-        result = new TriageResult(parsedLabel.Value, reason.Trim(), criteria, risk, options, recommended, topic, writePaths);
+        IReadOnlyList<TriageSlice>? slices = null;
+        if (parsedLabel == TriageLabel.AgentReady)
+        {
+            var plan = ReadSlices(json);
+            if (SlicePlanProblem(plan) is { } problem)
+            {
+                error = SlicePlanRefused + problem;
+                return false;
+            }
+
+            slices = plan.Count >= MinSlices ? plan : null;
+        }
+
+        var reviewEach = slices is not null && TryGetProperty(json, "reviewEachSlice", out var each) && each.ValueKind == JsonValueKind.True;
+        result = new TriageResult(parsedLabel.Value, reason.Trim(), criteria, risk, options, recommended, topic, writePaths, slices, reviewEach);
         return true;
+    }
+
+    /// <summary>The fewest and the most slices a slice plan may have. A single slice is no plan.</summary>
+    public const int MinSlices = 2;
+    public const int MaxSlices = 6;
+
+    /// <summary>How a triage parse error about the slice plan starts; the pipeline asks triage once more on it.</summary>
+    public const string SlicePlanRefused = "slice plan refused: ";
+
+    // A title that only names a layer of the code, after a leading verb and filler words are dropped.
+    private static readonly HashSet<string> LayerWords = new(StringComparer.Ordinal)
+    {
+        "model", "models", "data model", "data models", "domain model", "domain models", "entity", "entities", "schema", "schemas",
+        "database", "db", "migration", "migrations", "data", "data layer", "persistence", "storage", "repository", "repositories",
+        "api", "apis", "endpoint", "endpoints", "backend", "back end", "back-end", "server", "controller", "controllers", "service", "services",
+        "ui", "frontend", "front end", "front-end", "view", "views", "page", "pages", "screen", "screens", "component", "components", "style", "styles", "css",
+        "test", "tests", "unit tests", "integration tests", "doc", "docs", "documentation", "config", "configuration", "contracts", "types", "interfaces", "dtos",
+    };
+
+    private static readonly string[] LeadingWords = ["add", "create", "write", "implement", "build", "update", "make", "set up", "setup", "define", "do", "wire", "all", "the", "new", "every"];
+
+    private static readonly string[] TrailingWords = ["first", "layer", "layers", "only", "then", "changes", "change", "code", "part", "work", "for everything", "for all", "everywhere"];
+
+    /// <summary>
+    /// Why a slice plan cannot run, or null when it can (an empty plan or one slice is no plan and is fine).
+    /// A plan has at most <see cref="MaxSlices"/> slices, each with a title, and no slice may be a bare layer
+    /// such as "models", "API" or "UI": each must be a thin end-to-end change.
+    /// </summary>
+    public static string? SlicePlanProblem(IReadOnlyList<TriageSlice> plan)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        if (plan.Count > MaxSlices)
+        {
+            return $"the plan has {plan.Count} slices; at most {MaxSlices} are allowed. Make the slices bigger, or keep the task smaller.";
+        }
+
+        if (plan.Count < MinSlices)
+        {
+            return null;
+        }
+
+        for (var i = 0; i < plan.Count; i++)
+        {
+            if (string.IsNullOrWhiteSpace(plan[i].Title))
+            {
+                return $"slice {i + 1} has no title.";
+            }
+
+            if (IsLayer(plan[i].Title))
+            {
+                return $"slice {i + 1} \"{plan[i].Title}\" is a layer, not a vertical slice. Each slice must be a thin end-to-end change through every layer it needs, that builds, passes its tests and adds behaviour a test proves; the first slice is the tracer bullet through all layers.";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>True when the title only names a layer (for example "Models", "Add the API layer", "UI first").</summary>
+    public static bool IsLayer(string title)
+    {
+        var text = new string((title ?? string.Empty).ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) || c is '-' ? c : ' ').ToArray());
+        text = string.Join(' ', text.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        bool changed;
+        do
+        {
+            changed = false;
+            foreach (var word in LeadingWords)
+            {
+                if (text.StartsWith(word + " ", StringComparison.Ordinal))
+                {
+                    text = text[(word.Length + 1)..];
+                    changed = true;
+                }
+            }
+
+            foreach (var word in TrailingWords)
+            {
+                if (text.EndsWith(" " + word, StringComparison.Ordinal))
+                {
+                    text = text[..^(word.Length + 1)];
+                    changed = true;
+                }
+            }
+        }
+        while (changed);
+
+        return LayerWords.Contains(text);
+    }
+
+    private static List<TriageSlice> ReadSlices(JsonElement json)
+    {
+        var slices = new List<TriageSlice>();
+        if (!TryGetProperty(json, "slices", out var value) || value.ValueKind != JsonValueKind.Array)
+        {
+            return slices;
+        }
+
+        foreach (var entry in value.EnumerateArray())
+        {
+            if (entry.ValueKind == JsonValueKind.String)
+            {
+                slices.Add(new TriageSlice(entry.GetString()!.Trim(), string.Empty));
+            }
+            else if (entry.ValueKind == JsonValueKind.Object)
+            {
+                slices.Add(new TriageSlice((ReadString(entry, "title") ?? string.Empty).Trim(), (ReadString(entry, "description") ?? string.Empty).Trim()));
+            }
+        }
+
+        return slices;
     }
 
     public static bool TryParseSelfReview(AgentRunResult run, [NotNullWhen(true)] out SelfReview? result, out string error)

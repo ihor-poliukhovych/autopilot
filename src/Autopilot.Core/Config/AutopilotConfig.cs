@@ -170,6 +170,12 @@ public sealed record GateConfig
     /// <summary>Added plus removed lines in files that are not tests.</summary>
     public int MaxSourceLinesChanged { get; init; } = 150;
 
+    /// <summary>
+    /// The most a slice plan multiplies the two size limits by: a task with N slices may change N times the
+    /// files and lines of one task, but never more than this many times.
+    /// </summary>
+    public int MaxSliceMultiplier { get; init; } = 4;
+
     /// <summary>Glob patterns that mark a file as a test file.</summary>
     public IReadOnlyList<string> TestPaths { get; init; } = ["tests/**", "**/*Tests/**", "**/*Tests.cs", "**/*Test.cs"];
 

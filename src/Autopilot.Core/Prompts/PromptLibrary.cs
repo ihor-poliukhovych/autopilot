@@ -115,6 +115,16 @@ public static class PromptLibrary
     /// <summary>A merge of the moved base branch into the task branch that stopped on conflicts in these files.</summary>
     public sealed record MergeConflicts(string BaseBranch, IReadOnlyList<string> Files);
 
+    /// <summary>The slice of a slice plan this implementer round works on (1-based), with the whole plan.</summary>
+    public sealed record SliceStep(int Number, IReadOnlyList<TriageSlice> Plan)
+    {
+        /// <summary>"slice K of N: title", as the run log and the Pool page show it.</summary>
+        public string Label => SliceLabel(Number, Plan.Count, Plan[Number - 1].Title);
+    }
+
+    /// <summary>"slice K of N: title".</summary>
+    public static string SliceLabel(int number, int count, string title) => $"slice {number} of {count}: {title}";
+
     public static string ImplementerPrompt(
         WorkItem item,
         TriageResult triage,
@@ -123,10 +133,68 @@ public static class PromptLibrary
         IReadOnlyList<string>? reviewFindings = null,
         ProjectContext? context = null,
         RetryContinuation? retry = null,
-        MergeConflicts? conflicts = null)
+        MergeConflicts? conflicts = null,
+        SliceStep? slice = null)
     {
         var text = new StringBuilder();
-        if (conflicts is not null)
+        if (conflicts is null && slice is not null)
+        {
+            var current = slice.Plan[slice.Number - 1];
+            text.AppendLine($"This work item runs as a plan of {slice.Plan.Count} vertical slices on one branch. Implement {slice.Label} now.");
+            text.AppendLine(slice.Number > 1
+                ? $"Slices 1 to {slice.Number - 1} are done and committed in this worktree: build on them and do not redo them."
+                : "This is the first slice: the tracer bullet through every layer the item touches.");
+            text.AppendLine("Do only this slice; later slices come in their own rounds. When you finish, the build and the tests must pass: the harness runs them before the next slice starts. Answer with a self-review of this slice.");
+            if (current.Description.Length > 0)
+            {
+                text.AppendLine();
+                text.AppendLine(current.Description);
+            }
+
+            text.AppendLine();
+            text.AppendLine("## Slice plan");
+            text.AppendLine();
+            for (var i = 0; i < slice.Plan.Count; i++)
+            {
+                var state = i + 1 < slice.Number ? "done" : i + 1 == slice.Number ? "now" : "later";
+                text.AppendLine($"{i + 1}. {slice.Plan[i].Title} ({state})");
+            }
+
+            text.AppendLine();
+            if (retry is not null)
+            {
+                text.AppendLine($"An earlier attempt (attempt {retry.Attempt}) stopped at this slice; what it did is committed here. Fix exactly the points below and do not rewrite what works.");
+                text.AppendLine();
+                text.AppendLine("## Findings of the previous attempt");
+                text.AppendLine();
+                if (retry.Findings.Count == 0)
+                {
+                    text.AppendLine("- (no findings were recorded; check this slice against the plan)");
+                }
+
+                foreach (var finding in retry.Findings)
+                {
+                    text.AppendLine($"- {finding}");
+                }
+
+                text.AppendLine();
+            }
+
+            if (reviewFindings is { Count: > 0 })
+            {
+                text.AppendLine("## Reviewer findings");
+                text.AppendLine();
+                text.AppendLine("A reviewer asked for changes to the work so far. Fix every finding below as part of this round.");
+                text.AppendLine();
+                foreach (var finding in reviewFindings)
+                {
+                    text.AppendLine($"- {finding}");
+                }
+
+                text.AppendLine();
+            }
+        }
+        else if (conflicts is not null)
         {
             text.AppendLine($"Your change for this item is committed in this worktree. Other tasks have changed `{conflicts.BaseBranch}` since you started, and a merge of its head into this branch is in progress. It conflicts in the files below.");
             text.AppendLine("Resolve every conflict: keep what the other tasks changed and what your change needs, and remove every conflict marker. Do not abort the merge, do not commit, and change nothing else. Run the build and the tests, then answer with a new self-review of the whole change.");

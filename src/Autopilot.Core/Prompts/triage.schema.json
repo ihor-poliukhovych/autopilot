@@ -8,8 +8,21 @@
     "options": { "type": "array", "items": { "type": "string" } },
     "recommended": { "type": "integer" },
     "topic": { "type": "string", "enum": ["secrets", "stored-data", "contracts", "paid", "settings", "rules", "other"] },
-    "writePaths": { "type": "array", "items": { "type": "string" } }
+    "writePaths": { "type": "array", "items": { "type": "string" } },
+    "slices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string" },
+          "description": { "type": "string" }
+        },
+        "required": ["title", "description"],
+        "additionalProperties": false
+      }
+    },
+    "reviewEachSlice": { "type": "boolean" }
   },
-  "required": ["label", "reason", "acceptanceCriteria", "risk", "options", "recommended", "topic", "writePaths"],
+  "required": ["label", "reason", "acceptanceCriteria", "risk", "options", "recommended", "topic", "writePaths", "slices", "reviewEachSlice"],
   "additionalProperties": false
 }
