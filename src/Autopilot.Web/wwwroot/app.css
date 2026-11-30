@@ -80,6 +80,8 @@ h3 { font-size: var(--fs-md); margin: var(--s4) 0 var(--s2); font-weight: 800; }
 p { margin: var(--s2) 0; }
 code, pre, .mono { font-family: var(--mono); font-size: .88em; }
 code { background: var(--log); padding: .1em .35em; border-radius: 4px; }
+/* The command to run by hand (sign-in fallback). */
+.copy-box { display: inline-block; padding: var(--sp-4) var(--sp-8); overflow-wrap: anywhere; user-select: all; }
 pre { background: var(--log); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--s3); overflow: auto; max-height: 28rem; margin: var(--s2) 0; white-space: pre; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .muted { color: var(--muted); }
