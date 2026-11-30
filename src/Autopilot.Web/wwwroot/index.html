@@ -9,7 +9,7 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="#/projects" aria-label="Autopilot home"><span class="brand-ring" aria-hidden="true"></span><span>Autopilot</span></a>
+    <a class="brand" href="#/" aria-label="Autopilot home"><span class="brand-ring" aria-hidden="true"></span><span>Autopilot</span></a>
     <div class="topbar-end">
       <label class="switcher"><span>Project</span>
         <select id="project-switch" aria-label="Project"></select>
@@ -25,8 +25,9 @@
     </div>
   </header>
   <nav id="tabs" class="tabs" aria-label="Sections"></nav>
+  <div id="update-banner" class="update-banner" hidden></div>
   <main id="view" tabindex="-1"></main>
-  <footer class="timing"><span id="timing" role="status"></span></footer>
+  <footer class="timing"><span id="app-version"></span><span id="timing" role="status"></span></footer>
   <dialog id="dialog"></dialog>
   <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
   <script type="module" src="js/app.js"></script>

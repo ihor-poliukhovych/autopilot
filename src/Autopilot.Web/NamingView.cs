@@ -34,6 +34,11 @@ public sealed record NamingPreviewPart(string Setting, string Example, IReadOnly
 
 public sealed record NamingPreview(NamingSample Sample, IReadOnlyList<NamingPreviewPart> Parts, bool Valid);
 
+/// <summary>One template in the naming check: the template in effect, the sample result, the problems and the warnings.</summary>
+public sealed record NamingCheckPart(string Setting, string Template, string Example, IReadOnlyList<string> Problems, IReadOnlyList<string> Warnings);
+
+public sealed record NamingCheck(NamingSample Sample, bool HasHistory, IReadOnlyList<NamingCheckPart> Parts, bool Passed);
+
 public sealed record NamingBody(string? BranchTemplate, string? CommitTemplate, string? PrTitleTemplate);
 
 /// <summary>Builds the Naming section from the detected conventions and the templates in the draft. Pure.</summary>
@@ -121,6 +126,46 @@ public static partial class NamingViews
         }
 
         return warnings;
+    }
+
+    /// <summary>
+    /// The naming check of the Settings page: the template in effect, the sample result, the problems (blocking) and the
+    /// warnings (history mismatch, never blocking) of each template. No history gives no warning.
+    /// </summary>
+    public static NamingCheck Check(AutopilotConfig config, ConventionProposal? c)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var all = Problems(config);
+        List<string> Of(string setting) => [.. all.Where(p => p.StartsWith(setting, StringComparison.Ordinal))];
+        var hasHistory = c is { HasHistory: true };
+        var commit = NamingTemplates.Commit(config, SampleItem, 1).Split('\n')[0];
+        var pr = NamingTemplates.PullRequestTitle(config, SampleItem);
+        var parts = new List<NamingCheckPart>
+        {
+            new("branchTemplate", NamingTemplates.EffectiveBranchTemplate(config), NamingTemplates.Branch(config, SampleItem), Of("branchTemplate"), []),
+            new("commitTemplate", string.IsNullOrWhiteSpace(config.CommitTemplate) ? "(plain subject: the commit style)" : config.CommitTemplate,
+                commit, Of("commitTemplate"), hasHistory ? HistoryWarning("commit message", commit, c!.CommitPattern, "commit subjects") : []),
+            new("prTitleTemplate", NamingTemplates.EffectivePrTitleTemplate(config), pr, Of("prTitleTemplate"),
+                hasHistory ? HistoryWarning("pull request title", pr, c!.PullRequestTitlePattern, "pull request titles") : []),
+        };
+        return new NamingCheck(Sample, hasHistory, parts, parts.All(p => p.Problems.Count == 0));
+    }
+
+    private static IReadOnlyList<string> HistoryWarning(string what, string example, ConventionFinding finding, string noun)
+    {
+        if (finding.Confidence <= 0)
+        {
+            return [];
+        }
+
+        var shape = ConventionDetector.ShapeOf(example);
+        if (shape == finding.Value)
+        {
+            return [];
+        }
+
+        var sample = finding.Examples.Count > 0 ? $" (for example \"{finding.Examples[0]}\")" : string.Empty;
+        return [$"The {noun} in the history follow \"{finding.Value}\"{sample}, but this template gives \"{example}\", which looks like \"{shape}\". The {what} will not match the repository's habit."];
     }
 
     /// <summary>The examples and the problems of the three templates, built from the sample task. Empty or null means the default.</summary>

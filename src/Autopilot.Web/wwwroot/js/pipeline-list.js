@@ -152,7 +152,8 @@ export function statsOf(items, cards, running, inboxCount = null, gate = null) {
     { label: 'Work items', n: items.length },
     { label: 'Running', n: items.filter(i => running.has(String(i.id))).length },
     { label: 'Needs you', n: Number.isInteger(inboxCount) ? inboxCount : items.filter(i => card(i).actionDue).length, hot: true },
-    { label: 'Drafts to review', n: drafts },
+    // Shown only when a real draft waits: a count of 0 is noise, and a count with no draft behind it is wrong.
+    ...(drafts > 0 ? [{ label: 'Drafts to review', n: drafts }] : []),
     { label: 'Not started', n: items.filter(i => card(i).outsideAutopilot).length },
     { label: 'Stale triage', n: items.filter(i => i.triage && i.triage.stale).length },
     // How often a person's decision matched the gate's verdict, from the Runs page that is gone (D-056).
