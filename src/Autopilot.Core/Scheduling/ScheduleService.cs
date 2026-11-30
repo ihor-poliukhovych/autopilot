@@ -311,17 +311,7 @@ public sealed partial class ScheduleService(Workspace.Workspace workspace, strin
     public async Task<SchedulePlan?> MissedAsync(CancellationToken ct)
     {
         var state = await ShowAsync(ct).ConfigureAwait(false);
-        if (state is null)
-        {
-            return null;
-        }
-
-        // A start before the schedule was set was never due, so it was not missed.
-        using var connection = workspace.Open();
-        var created = Db.Query(connection, r => Db.ParseStampOrNull(r, 0),
-            "SELECT created_at FROM schedules WHERE project_key = $k", ("$k", projectKey)).FirstOrDefault();
-        var since = state.LastStartedAt is { } last && (created is null || last > created) ? last : created;
-        return ScheduleRules.IsMissed(state.Plan, since, _clock.GetUtcNow(), _clock.LocalTimeZone) ? state.Plan : null;
+        return state is not null && ScheduleRules.IsMissed(state.Plan, state.LastStartedAt, _clock.GetUtcNow(), _clock.LocalTimeZone) ? state.Plan : null;
     }
 
     /// <summary>Removes the job from the scheduler and the plan from the workspace. Returns false when there was neither.</summary>
