@@ -796,22 +796,8 @@ a.pool-chip { text-decoration: underline; }
 
 /* progress: the five steps, chips, one bar segment per group, the waiting line and the estimate */
 .pool-progress-body { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 12px; }
-.pool-pct { font-family: var(--mono); font-size: 14px; color: var(--text); }
-.pool-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); list-style: none; margin: 0; padding: 0; }
-.pool-step { position: relative; text-align: center; padding-top: 22px; font-size: 12px; color: var(--muted); }
-.pool-step::before { content: ""; position: absolute; top: 5px; left: 0; right: 0; height: 2px; background: var(--track); }
-.pool-step:first-child::before { left: 50%; }
-.pool-step:last-child::before { right: 50%; }
-.pool-step.done::before { background: var(--green); }
-.pool-step.current::before { background: linear-gradient(90deg, var(--green) 50%, var(--track) 50%); }
-.pool-step.current:first-child::before { background: linear-gradient(90deg, transparent 50%, var(--track) 50%); }
-.pool-node { position: absolute; top: 0; left: 50%; margin-left: -6px; width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%; background: var(--surface); border: 2px solid var(--unlit); z-index: 1; }
-.pool-step.done .pool-node { background: var(--green); border-color: var(--green); }
-.pool-step.current .pool-node { background: var(--green); border-color: var(--green); animation: dot-pulse 1.6s ease-out infinite; }
-.pool-step.need .pool-node { background: var(--amber); border-color: var(--amber); }
-.pool-step.current { color: var(--text); font-weight: 600; }
-.pool-step-name i { font-style: normal; margin-left: 5px; font-weight: 600; }
-.pool-step.need .pool-step-name i { color: var(--amber-text); }
+.pool-eta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 6px; font-size: 14px; color: var(--muted); }
+.pool-eta-pct { font-family: var(--mono); font-size: 22px; font-weight: 800; color: var(--text); }
 .pool-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .pool-chips .chip.sm { min-height: 22px; font-size: 11.5px; padding: 0 9px; }
 .pool-lead { color: var(--muted); font-size: 12px; margin-right: 2px; }
@@ -977,7 +963,6 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 @media (max-width: 1180px) { .pool-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .pool-cols { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 900px) { .pool-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pool-top { align-items: flex-start; } .pool-actions { width: 100%; justify-content: flex-start; } }
 @media (max-width: 640px) {
-  .pool-step:not(.current) .pool-step-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .pool-slot { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "t num" "subs subs"; gap: 6px 10px; padding: 10px 14px; }
   .pool-slot .k { display: none; }
   .pool-slot .t { grid-area: t; }

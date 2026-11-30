@@ -1,9 +1,6 @@
 // What the Pool page says about a pool run, worked out from the pool status the API sends.
 // Pure functions: no DOM, no network, no clock unless one is passed in. The page and the tests share them.
 
-/** The five steps of the stepper, in order. */
-export const STEPS = ['Planned', 'Running', 'Waiting for you', 'Final PR', 'Done'];
-
 /** Rows the queue shows before "Show N more". */
 export const QUEUE_CAP = 5;
 
@@ -13,7 +10,7 @@ export const EVENT_CAP = 6;
 /** A rough guess for the estimate: implement attempts plus a master call or a retry per task. */
 export const AGENT_RUNS_PER_TASK = 2;
 
-// Which step each backend run status sits on. Queued is still planning; the review of the whole run
+// The words for each backend run status (the lead of the chips line). Queued is still planning; the review of the whole run
 // (verify, attack, judge, fix) is the Final PR step; a run that needs a person waits for you.
 const STEP_OF = {
   Planned: 'Planned', Queued: 'Planned',
@@ -177,28 +174,6 @@ export function summarySentence(status) {
   else lead = 'Idle: no task is running';
   const middle = lead === 'Finished' && !merged ? [] : [mergedText];
   return [lead, ...middle, needsText].join('; ');
-}
-
-/**
- * The stepper: five steps, each done, current or to do. "Waiting for you" is amber and carries a count
- * only when something waits for the person. Failed and Cancelled mark no current step.
- */
-export function stepper(status) {
-  const name = effectiveStatus(status);
-  const current = STEP_OF[name] ?? null;
-  const at = current ? STEPS.indexOf(current) : -1;
-  const waiting = waitingCount(status);
-  // A failed or cancelled run did at least get planned.
-  const passed = current ? at : name === 'Failed' || name === 'Cancelled' ? 1 : 0;
-  return STEPS.map((step, index) => {
-    const isCurrent = step === current;
-    const needs = step === 'Waiting for you' && waiting > 0;
-    return {
-      name: step,
-      state: isCurrent ? (name === 'Done' ? 'done' : 'current') : needs ? 'need' : index < passed || name === 'Done' ? 'done' : 'todo',
-      count: needs ? waiting : null,
-    };
-  });
 }
 
 /** The state pill next to the title. `busy` is true while a run holds the project. */
