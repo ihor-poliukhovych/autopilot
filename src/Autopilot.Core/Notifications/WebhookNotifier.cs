@@ -39,8 +39,12 @@ public sealed class WebhookNotifier(
     Func<string, CancellationToken, Task<string?>> titleOf,
     TimeProvider? clock = null,
     Action<string, string, WebhookDelivery>? onFailed = null,
-    Func<TimeSpan, CancellationToken, Task>? delay = null) : ITaskNotifier
+    Func<TimeSpan, CancellationToken, Task>? delay = null,
+    Func<WebhookConfig, string?>? secret = null) : ITaskNotifier
 {
+    /// <summary>The header that carries <c>sha256=</c> and the hex HMAC-SHA256 of the exact body bytes.</summary>
+    public const string SignatureHeader = "X-Autopilot-Signature";
+
     /// <summary>One attempt's limit.</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
 
@@ -77,14 +81,29 @@ public sealed class WebhookNotifier(
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return Failed(taskId, state, new WebhookDelivery(true, false, null, ex.Message, 0));
+            return Failed(taskId, state, new WebhookDelivery(true, false, null, ex.Message, 0), null);
+        }
+
+        string? key;
+        try
+        {
+            key = secret?.Invoke(settings);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return Failed(taskId, state, new WebhookDelivery(true, false, null, "The webhook secret could not be read.", 0), null);
+        }
+
+        if (string.IsNullOrEmpty(key))
+        {
+            key = null;
         }
 
         var wait = delay ?? ((span, token) => Task.Delay(span, token));
         var last = new WebhookDelivery(true, false, null, null, 0);
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
-            last = await SendOnceAsync(settings.Url!, body, attempt, ct).ConfigureAwait(false);
+            last = await SendOnceAsync(settings.Url!, body, key, attempt, ct).ConfigureAwait(false);
             if (last.Succeeded || !Retryable(last) || attempt == MaxAttempts)
             {
                 break;
@@ -100,14 +119,24 @@ public sealed class WebhookNotifier(
             }
         }
 
-        return last.Succeeded ? last : Failed(taskId, state, last);
+        return last.Succeeded ? last : Failed(taskId, state, last, key);
     }
 
     private static bool Retryable(WebhookDelivery d) =>
         d.StatusCode is not { } code || code >= 500 || code is 408 or 429;
 
-    private WebhookDelivery Failed(string taskId, string state, WebhookDelivery delivery)
+    /// <summary>The signature header value for a body: <c>sha256=</c> and lower-case hex.</summary>
+    public static string Sign(string body, string secret) =>
+        "sha256=" + Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(body))).ToLowerInvariant();
+
+    private WebhookDelivery Failed(string taskId, string state, WebhookDelivery delivery, string? key)
     {
+        // An error text never carries the secret, not even by accident.
+        if (key is not null && delivery.Error is { } text && text.Contains(key, StringComparison.Ordinal))
+        {
+            delivery = delivery with { Error = text.Replace(key, "***", StringComparison.Ordinal) };
+        }
+
         try
         {
             onFailed?.Invoke(taskId, state, delivery);
@@ -120,7 +149,7 @@ public sealed class WebhookNotifier(
         return delivery;
     }
 
-    private async Task<WebhookDelivery> SendOnceAsync(string url, string body, int attempt, CancellationToken ct)
+    private async Task<WebhookDelivery> SendOnceAsync(string url, string body, string? key, int attempt, CancellationToken ct)
     {
         try
         {
@@ -128,6 +157,11 @@ public sealed class WebhookNotifier(
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json"),
             };
+            if (key is not null)
+            {
+                request.Headers.TryAddWithoutValidation(SignatureHeader, Sign(body, key));
+            }
+
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(Timeout);
             using var response = await http.SendAsync(request, timeout.Token).ConfigureAwait(false);

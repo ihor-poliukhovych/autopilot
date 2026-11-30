@@ -35,6 +35,29 @@ public sealed class WebhookFailureTests : IDisposable
     }
 
     [Fact]
+    public async Task The_secret_never_reaches_the_task_history_that_task_show_prints()
+    {
+        const string key = "history-secret";
+        var task = _tasks.Add("Notify me");
+        var notifier = new WebhookNotifier(
+            new HttpClient(new Throwing(key)), () => new Autopilot.Core.Config.WebhookConfig { Url = "https://hooks.example/x" },
+            (_, _) => Task.FromResult<string?>("T"), null,
+            (id, state, d) => WebhookFailure.Record(_tasks, id, state, d), (_, _) => Task.CompletedTask, _ => key);
+
+        await notifier.NotifyAsync(task.Id, "failed", null, CancellationToken.None);
+
+        var history = _tasks.Show(task.Number)!.History;
+        Assert.Contains(history, h => h.Kind == LocalTaskService.HistoryKind.Webhook);
+        Assert.DoesNotContain(history, h => h.Summary.Contains(key, StringComparison.Ordinal));
+    }
+
+    private sealed class Throwing(string text) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            throw new HttpRequestException("refused " + text);
+    }
+
+    [Fact]
     public void An_id_that_is_not_a_local_task_or_no_task_service_records_nothing_and_does_not_throw()
     {
         var delivery = new WebhookDelivery(true, false, null, "x", 3);

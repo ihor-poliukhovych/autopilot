@@ -238,4 +238,93 @@ public class WebhookNotifierTests
         Assert.False(result.Succeeded);
     }
 
+    private sealed class Capturing : HttpMessageHandler
+    {
+        public List<(string Body, string? Signature)> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var signature = request.Headers.TryGetValues(WebhookNotifier.SignatureHeader, out var values) ? values.Single() : null;
+            Requests.Add((await request.Content!.ReadAsStringAsync(cancellationToken), signature));
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+        }
+    }
+
+    private static Autopilot.Core.Workspace.WorkspaceSettings TempSettings() =>
+        new(new Autopilot.Core.Workspace.Workspace(Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12])));
+
+    private static WebhookNotifier Signing(HttpMessageHandler handler, WebhookConfig config, Func<WebhookConfig, string?> secret,
+        List<(string Id, string State, WebhookDelivery Result)>? failures = null) =>
+        new(new HttpClient(handler), () => config, (id, _) => Task.FromResult<string?>("T"), new FixedClock(),
+            failures is null ? null : (id, state, d) => failures.Add((id, state, d)), (_, _) => Task.CompletedTask, secret);
+
+    [Fact]
+    public async Task A_secret_from_the_env_var_signs_the_body_and_the_signature_verifies()
+    {
+        var handler = new Capturing();
+        var config = new WebhookConfig { Url = "https://hooks.example/x", SecretEnvVar = "HOOK_SECRET" };
+        var secret = (WebhookConfig c) => WebhookSecret.Resolve(c, TempSettings(), "demo", name => name == "HOOK_SECRET" ? "s3cret-value" : null);
+
+        await Signing(handler, config, secret).NotifyAsync("1", "done", null, CancellationToken.None);
+
+        var request = Assert.Single(handler.Requests);
+        var expected = "sha256=" + Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes("s3cret-value"), System.Text.Encoding.UTF8.GetBytes(request.Body))).ToLowerInvariant();
+        Assert.Equal(expected, request.Signature);
+        Assert.DoesNotContain("s3cret-value", request.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_secret_from_the_workspace_database_signs_when_the_env_var_is_unset()
+    {
+        var settings = TempSettings();
+        settings.Set(Autopilot.Core.Workspace.WorkspaceSettings.WebhookSecretName("demo"), "db-secret");
+        var handler = new Capturing();
+        var config = new WebhookConfig { Url = "https://hooks.example/x", SecretEnvVar = "HOOK_SECRET" };
+
+        await Signing(handler, config, c => WebhookSecret.Resolve(c, settings, "demo", _ => null)).NotifyAsync("1", "done", null, CancellationToken.None);
+
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(WebhookNotifier.Sign(request.Body, "db-secret"), request.Signature);
+    }
+
+    [Fact]
+    public async Task Without_a_secret_the_body_is_not_signed()
+    {
+        var handler = new Capturing();
+
+        await Signing(handler, new WebhookConfig { Url = "https://hooks.example/x" }, c => WebhookSecret.Resolve(c, TempSettings(), "demo", _ => null))
+            .NotifyAsync("1", "done", null, CancellationToken.None);
+
+        Assert.Null(Assert.Single(handler.Requests).Signature);
+    }
+
+    [Fact]
+    public void A_secret_value_written_in_autopilot_json_is_not_read()
+    {
+        var config = ConfigLoader.Parse("""
+            { "notifications": { "webhook": { "url": "https://hooks.example/x", "secret": "in-the-file", "secretEnvVar": "NOPE" } } }
+            """);
+
+        var resolved = WebhookSecret.Resolve(config.Notifications.Webhook, TempSettings(), "demo", _ => null);
+
+        Assert.Null(resolved);
+        Assert.DoesNotContain("in-the-file", System.Text.Json.JsonSerializer.Serialize(config.Notifications), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_secret_is_not_in_the_failure_the_log_or_the_task_history()
+    {
+        const string key = "top-secret-key";
+        var failures = new List<(string Id, string State, WebhookDelivery Result)>();
+        var handler = new Failing(new HttpRequestException("connect failed using " + key));
+
+        var result = await Signing(handler, new WebhookConfig { Url = "https://hooks.example/x" }, _ => key, failures)
+            .NotifyAsync("1", "failed", null, CancellationToken.None);
+
+        Assert.DoesNotContain(key, result.Error, StringComparison.Ordinal);
+        var failure = Assert.Single(failures);
+        Assert.DoesNotContain(key, WebhookFailure.Summary(failure.State, failure.Result), StringComparison.Ordinal);
+        Assert.DoesNotContain(key, result.ToString(), StringComparison.Ordinal);
+    }
 }

@@ -203,7 +203,10 @@ internal static class PoolUnattendedCommands
                     {
                         context.Error.WriteLine($"Task {id}: {Autopilot.Core.Notifications.WebhookFailure.Summary(state, delivery)}");
                         Autopilot.Core.Notifications.WebhookFailure.Record(target.LocalTasks, id, state, delivery);
-                    }),
+                    },
+                    null,
+                    w => Autopilot.Core.Notifications.WebhookSecret.Resolve(w,
+                        new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key)),
             });
 
         pipeline.StageReporter = runner.ReportStage;
