@@ -55,10 +55,10 @@ public sealed class SharedTreeTests
         Assert.Contains("tag-parked", js);
         Assert.Contains("tag-depends", js);
         var css = Wwwroot("app.css");
-        Assert.Contains("var(--ok)", Rule(css, ".tree-dot.dot-done"));
-        Assert.Contains("var(--accent)", Rule(css, ".tree-dot.dot-working"));
-        Assert.Contains("var(--warn)", Rule(css, ".tree-dot.dot-needs"));
-        Assert.Contains("var(--border-strong)", Rule(css, ".tree-dot.dot-idle"));
+        Assert.Contains("var(--green)", Rule(css, ".tree-dot.dot-done"));
+        Assert.Contains("var(--blue)", Rule(css, ".tree-dot.dot-working"));
+        Assert.Contains("var(--amber-text)", Rule(css, ".tree-dot.dot-needs"));
+        Assert.Contains("var(--track)", Rule(css, ".tree-dot.dot-idle"));
     }
 
     [Fact]
@@ -82,9 +82,11 @@ public sealed class SharedTreeTests
         Assert.Contains("value: 'root'", tree);
         Assert.Contains("class: 'tree-menu-btn'", tree);
         Assert.Contains("title: 'Move'", tree);
+        // The Tasks page draws its own table (task 436); a row dropped on a group row moves there through the same endpoint.
         var tasks = Wwwroot("js/tasks.js");
-        Assert.Contains("onMove: (id, parentId) => moveTo([id], parentId)", tasks);
+        Assert.Contains("onMove: tree && data.localTasks ? (id, parentId) => moveTo([id], parentId) : null", tasks);
         Assert.Contains("/parent`, { parentId }", tasks);
+        Assert.Contains("canMoveTo(nodes, moved, node.id)) onMove(moved, node.id)", Wwwroot("js/tasks-table.js"));
     }
 
     [Fact]
@@ -104,24 +106,26 @@ public sealed class SharedTreeTests
         Assert.Contains("font-size: var(--fs-body)", Rule(css, ".tree"));
         Assert.Contains("height: var(--h-control)", Rule(css, ".tree-row"));
         Assert.Contains("var(--depth, 0) * var(--tree-indent)", Rule(css, ".tree-row"));
-        Assert.Contains("var(--border)", Rule(css, ".tree-row::before"));
+        Assert.Contains("var(--line)", Rule(css, ".tree-row::before"));
         Assert.Matches(@"--h-control:\s*32px", css);
         Assert.Matches(@"--h-touch:\s*44px", css);
         Assert.Matches(@"--fs-body:\s*13px", css);
         Assert.Matches(@"@media \(hover: none\), \(pointer: coarse\) \{\s*\.tree-row \{[^}]*height: var\(--h-touch\)", css);
         var selected = Rule(css, ".tree-row.selected");
-        Assert.Contains("border-left-color: var(--accent)", selected);
-        Assert.Contains("background: var(--accent-soft)", selected);
+        Assert.Contains("border-left-color: var(--blue)", selected);
+        Assert.Contains("background: var(--sel)", selected);
     }
 
     [Fact]
-    public void Tree_is_one_shared_module_that_tasks_imports_without_a_copy()
+    public void Tree_stays_one_shared_module_and_the_tasks_table_reuses_its_helpers_without_a_copy()
     {
+        // Since task 436 the Tasks page is a table (tasks-table.js); it takes the remembered expand state and the move rule from tree.js.
         var tasks = Wwwroot("js/tasks.js");
-        Assert.Contains("from './tree.js'", tasks);
-        Assert.Contains("renderTree(box", tasks);
-        Assert.DoesNotContain("class: 'tree-row", tasks);
-        Assert.DoesNotContain("function treeRows", tasks);
+        var table = Wwwroot("js/tasks-table.js");
+        Assert.Contains("import { expandedStore, findNode } from './tree.js'", tasks);
+        Assert.Contains("import { canMoveTo } from './tree.js'", table);
+        Assert.DoesNotContain("class: 'tree-row", tasks + table);
+        Assert.DoesNotContain("function canMoveTo", table);
         Assert.Contains("export function renderTree", Wwwroot("js/tree.js"));
     }
 }

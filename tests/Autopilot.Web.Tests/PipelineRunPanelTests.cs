@@ -40,7 +40,7 @@ public sealed class PipelineRunPanelTests
         let reloads = 0;
         const panel = lastRun => detailPanel('my key', { id: 5, title: 't', lastRun }, card, { tab: 'progress' }, () => {}, [], async () => { reloads++; });
         const view = p => ({
-          link: find(p, e => e.attrs['data-action'] === 'run-log').map(e => e.attrs.href),
+          link: find(p, e => e.attrs['data-action'] === 'gate-report').map(e => text(find(e, x => x.tag === 'summary')[0])),
           merged: find(p, e => e.attrs['data-action'] === 'decide-merged').map(text),
           rejected: find(p, e => e.attrs['data-action'] === 'decide-rejected').map(text),
           decision: find(p, e => e.attrs['data-row'] === 'decision').map(text),
@@ -80,7 +80,7 @@ public sealed class PipelineRunPanelTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "pipeline.js", "dom.js" })
+            foreach (var name in new[] { "pipeline.js", "dom.js", "ui.js", "pipeline-list.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
@@ -108,7 +108,10 @@ public sealed class PipelineRunPanelTests
     public void Panel_links_to_the_run_log_of_the_last_run_and_shows_nothing_without_a_run()
     {
         if (RunNode() is not { } r) return;
-        Assert.Equal(["#/p/my%20key/runs/r1"], Strings(r.GetProperty("pendingView").GetProperty("link")));
+        // D-056: the panel folds the run's gate report in place of the link to the Runs page.
+        var gate = Assert.Single(Strings(r.GetProperty("pendingView").GetProperty("link")));
+        Assert.StartsWith("Gate report of run #r1", gate);
+        Assert.EndsWith("passed", gate);
         Assert.Empty(r.GetProperty("none").GetProperty("link").EnumerateArray());
         Assert.Empty(r.GetProperty("none").GetProperty("merged").EnumerateArray());
         Assert.Empty(r.GetProperty("none").GetProperty("rejected").EnumerateArray());
@@ -164,14 +167,14 @@ public sealed class PipelineRunPanelTests
     public void Pool_projects_and_tasks_links_point_to_pipeline_not_the_runs_list()
     {
         var pool = File.ReadAllText(Wwwroot("js/pool.js"));
-        Assert.Contains("href: pipelineHref(key, true) }, 'Follow the run'", pool);
-        Assert.Contains("location.hash = pipelineHref(key, false)", pool);
+        Assert.Contains("{ label: 'Open the Pipeline', run: () => { location.hash = pipelineHref(key, !!status?.busy); } }", pool);
+        Assert.Contains("href: pipelineTaskHref(key, s.id)", pool);
         Assert.DoesNotContain("}/runs`", pool);
         var projects = File.ReadAllText(Wwwroot("js/projects.js"));
         Assert.Contains("href: pipelineHref(p.key, false) }, 'Runs'", projects);
         Assert.DoesNotContain("}/runs` }", projects);
         var tasks = File.ReadAllText(Wwwroot("js/tasks.js"));
-        Assert.Contains("href: `#/p/${encodeURIComponent(r.projectKey)}/runs/${encodeURIComponent(r.id)}`", tasks);
+        Assert.DoesNotContain("/runs/", tasks); // #572: the old Runs pages are going away; the Task tab does not link to them
         Assert.DoesNotContain("pipelineTaskHref", tasks);
         Assert.Contains("`#/p/${encodeURIComponent(key)}/pipeline/${encodeURIComponent(id)}`", File.ReadAllText(Wwwroot("js/pipelinelink.js")));
     }

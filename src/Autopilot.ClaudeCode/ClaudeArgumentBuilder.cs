@@ -1,4 +1,5 @@
 using Autopilot.Core;
+using Autopilot.Core.Config;
 
 namespace Autopilot.ClaudeCode;
 
@@ -32,10 +33,23 @@ public static class ClaudeArgumentBuilder
 
         var args = new List<string> { "-p", "--output-format", "json" };
 
-        if (!string.IsNullOrWhiteSpace(request.RoleConfig.Model))
+        // The resolved value of the request wins. The runner options carry the command's value for the implementer only,
+        // so triage, review and the pool master keep their own configured model.
+        bool implementer = request.Role == AgentRole.Implementer;
+        string? model = !string.IsNullOrWhiteSpace(request.Model) ? request.Model
+            : implementer && !string.IsNullOrWhiteSpace(options.Model) ? options.Model
+            : request.RoleConfig.Model;
+        if (!string.IsNullOrWhiteSpace(model))
         {
             args.Add("--model");
-            args.Add(request.RoleConfig.Model);
+            args.Add(model);
+        }
+
+        string? effort = !string.IsNullOrWhiteSpace(request.Effort) ? request.Effort : implementer ? options.Effort : null;
+        if (!string.IsNullOrWhiteSpace(effort))
+        {
+            args.Add("--effort");
+            args.Add(effort);
         }
 
         if (!string.IsNullOrEmpty(request.SystemPrompt))

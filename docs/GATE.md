@@ -5,8 +5,29 @@ code (`src/Autopilot.Core/Gate/MergeGate.cs`), not a prompt, and it works only o
 facts it collects itself. What the agent says it did is not evidence.
 
 Its result is `Passed` (a draft is published) or `Rejected` (the branch is kept and
-`REJECTED.md` lists every failed rule). There is no "merge" result: a person always
-reviews and merges.
+`REJECTED.md` lists every failed rule). There is no "merge" result: the gate never
+merges on its own. A person always reviews, and only a person triggers the merge of
+the final PR (see below).
+
+## The final merge is bound to the reviewed commit
+
+With the integration branch, the one final PR into the base branch can be merged
+through Autopilot, but only when a person triggers it, and only at the commit that
+person looked at:
+
+1. `autopilot pool integration review` reads the current head commit of the
+   integration branch (and of the final PR, which must match it), stores it as the
+   reviewed commit and prints it. Review the PR at exactly that commit.
+2. `autopilot pool integration merge` refuses when no reviewed commit is recorded. It
+   reads the head again and refuses, without calling `gh`, when the branch or the PR
+   has moved since the review: "the integration branch changed since you reviewed
+   it". Run `review` again and look at the new commits.
+3. When the head still matches, it runs `gh pr merge <pr> --merge --match-head-commit
+   <reviewed sha>`, so GitHub also refuses if a commit lands between the check and
+   the merge. A refusal exits with a failure code.
+
+The check is code comparing commit hashes; it does not rely on any model noticing
+that the branch grew.
 
 ## Facts the gate collects
 

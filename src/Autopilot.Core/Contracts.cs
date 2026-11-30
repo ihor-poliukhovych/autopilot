@@ -28,6 +28,9 @@ public enum RiskLevel
 /// <paramref name="Topic"/> is what a needs-human question is about, one of <c>PoolCategories</c> (or "other");
 /// the pool master's always-ask check uses it. <paramref name="WritePaths"/> are the globs the change is expected
 /// to write; the pool uses them to run tasks with disjoint paths together. Both are null in older results.
+/// <paramref name="Slices"/> is the ordered slice plan of a big agent-ready task (2 to 6 vertical slices, run one
+/// after another on one branch), null when the task runs as one piece. <paramref name="ReviewEachSlice"/> asks
+/// for a review after every slice instead of once after the last.
 /// </summary>
 public sealed record TriageResult(
     TriageLabel Label,
@@ -37,7 +40,16 @@ public sealed record TriageResult(
     IReadOnlyList<string>? Options = null,
     int? Recommended = null,
     string? Topic = null,
-    IReadOnlyList<string>? WritePaths = null);
+    IReadOnlyList<string>? WritePaths = null,
+    IReadOnlyList<TriageSlice>? Slices = null,
+    bool ReviewEachSlice = false)
+{
+    /// <summary>How many slices the plan has; 1 for a task without a plan.</summary>
+    public int SliceCount => Slices is { Count: > 1 } s ? s.Count : 1;
+}
+
+/// <summary>One vertical slice of a slice plan: a thin end-to-end change that builds, passes its tests and adds behaviour a test proves.</summary>
+public sealed record TriageSlice(string Title, string Description);
 
 public interface IWorkItemSource
 {
@@ -75,7 +87,11 @@ public sealed record AgentRunRequest(
     /// The configured build and test command lines the hook allows exactly as written (see
     /// <see cref="Policy.ToolPolicy.ConfiguredCommands"/>). The pipeline sets them for the implementer only.
     /// </summary>
-    IReadOnlyList<string>? ConfiguredCommands = null);
+    IReadOnlyList<string>? ConfiguredCommands = null,
+    /// <summary>The resolved model for this run (flag, task label, pool, project or default). Null: the runner's own choice.</summary>
+    string? Model = null,
+    /// <summary>The resolved effort for this run. Null: the runner's own choice.</summary>
+    string? Effort = null);
 
 /// <summary>A stdio MCP server: the program and its arguments, one argv entry each.</summary>
 public sealed record McpServerSpec(string Command, IReadOnlyList<string> Args);

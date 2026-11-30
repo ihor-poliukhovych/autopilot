@@ -88,6 +88,48 @@ public sealed class KnowledgePageTests
         if (Run("empty") is not { } r) return;
         Assert.Equal("0 entries", r.GetProperty("count").GetString());
         Assert.Contains("docs/knowledge", r.GetProperty("empty").GetString());
+        Assert.Contains("No entries yet", r.GetProperty("empty").GetString());
+    }
+
+    [Fact]
+    public void Delete_sits_next_to_Edit_only_for_editable_entries_and_asks_with_the_title_path_and_what_links_to_it()
+    {
+        if (Run("delete") is not { } r) return;
+        Assert.False(r.GetProperty("adrHasDelete").GetBoolean(), "a decision record outside docs/knowledge cannot be deleted");
+        Assert.True(r.GetProperty("nextToEdit").GetBoolean());
+        Assert.Contains("danger", r.GetProperty("deleteClass").GetString());
+        Assert.Contains("No other entry links to it.", r.GetProperty("lonelyText").GetString());
+
+        var asked = r.GetProperty("asked");
+        Assert.True(asked.GetProperty("open").GetBoolean());
+        Assert.Contains("Coding style", asked.GetProperty("text").GetString());
+        Assert.Contains("docs/knowledge/coding-style.md", asked.GetProperty("text").GetString());
+        Assert.Contains("2 entries link to it", asked.GetProperty("text").GetString());
+        Assert.Equal(["Build steps docs/knowledge/area/build.md", "docs/knowledge/scratch.md"], Strings(asked.GetProperty("links")));
+        Assert.Equal("danger", asked.GetProperty("confirmClass").GetString());
+    }
+
+    [Fact]
+    public void Cancel_sends_nothing_a_failed_delete_keeps_the_entry_and_a_confirmed_one_goes_back_to_the_proposals()
+    {
+        if (Run("delete") is not { } r) return;
+        var cancel = r.GetProperty("afterCancel");
+        Assert.Equal(0, cancel.GetProperty("deletes").GetInt32());
+        Assert.Equal("docs/knowledge/coding-style.md", cancel.GetProperty("open").GetString());
+
+        var fail = r.GetProperty("afterFail");
+        Assert.Equal(["/projects/demo/kb/entry?path=docs%2Fknowledge%2Fcoding-style.md&version=v7"], Strings(fail.GetProperty("deletes")));
+        Assert.Equal("docs/knowledge/coding-style.md", fail.GetProperty("open").GetString());
+        Assert.Contains("changed since it was loaded", fail.GetProperty("toast").GetString());
+        Assert.True(fail.GetProperty("bad").GetBoolean());
+
+        var done = r.GetProperty("afterDelete");
+        Assert.Equal(2, done.GetProperty("deletes").GetArrayLength());
+        Assert.Equal("Deleted docs/knowledge/coding-style.md (not committed).", done.GetProperty("toast").GetString());
+        Assert.True(done.GetProperty("treeReloaded").GetBoolean());
+        Assert.False(done.GetProperty("reader").GetBoolean());
+        Assert.True(done.GetProperty("proposals").GetBoolean());
+        Assert.Equal("#/p/demo/knowledge", done.GetProperty("address").GetString());
     }
 
     [Fact]
@@ -193,6 +235,130 @@ public sealed class KnowledgePageTests
         if (Run("group") is not { } r) return;
         Assert.Equal(["rule", "glossary", "adr", "note", "zeta"], Strings(r.GetProperty("kinds")));
         Assert.Equal(["Build steps", "Coding style"], Strings(r.GetProperty("firstRule")));
+    }
+
+    [Fact]
+    public void On_a_phone_the_list_comes_first_an_entry_opens_its_own_screen_and_Back_returns_to_the_list()
+    {
+        if (Run("phone") is not { } r) return;
+        Assert.Equal("list", r.GetProperty("first").GetString());
+        Assert.True(r.GetProperty("backInRight").GetBoolean());
+        Assert.Equal("Back to the list", r.GetProperty("backLabel").GetString());
+
+        var opened = r.GetProperty("opened");
+        Assert.Equal("entry", opened.GetProperty("screen").GetString());
+        Assert.True(opened.GetProperty("reader").GetBoolean());
+        Assert.True(opened.GetProperty("focus").GetBoolean(), "on a phone focus moves to Back when the entry screen opens");
+        Assert.Equal("Opened Build steps", opened.GetProperty("announce").GetString());
+
+        var back = r.GetProperty("afterBack");
+        Assert.Equal("list", back.GetProperty("screen").GetString());
+        Assert.Equal("docs/knowledge/area/build.md", back.GetProperty("focusPath").GetString());
+        Assert.True(back.GetProperty("readerKept").GetBoolean(), "Back keeps the open entry");
+
+        Assert.Equal("entry", r.GetProperty("proposals").GetString());
+        Assert.Equal("entry", r.GetProperty("newEntry").GetString());
+        Assert.Equal("entry", r.GetProperty("routed").GetString());
+    }
+
+    [Fact]
+    public void Back_after_opening_a_search_hit_returns_focus_to_that_hit_and_falls_back_to_the_search_box()
+    {
+        if (Run("phone") is not { } r) return;
+        var s = r.GetProperty("fromSearch");
+        Assert.True(s.GetProperty("treeHiddenInSearch").GetBoolean(), "the tree is hidden while the search has text");
+        Assert.Equal("list", s.GetProperty("screen").GetString());
+        Assert.True(s.GetProperty("onHit").GetBoolean(), "focus returns to the opened search hit, not a hidden tree row");
+        Assert.True(r.GetProperty("fallback").GetBoolean(), "with no hit for the open entry focus goes to the search box");
+    }
+
+    [Fact]
+    public void The_regions_have_roles_and_labels_the_tree_marks_expanded_and_selected_rows_and_the_open_entry_is_announced()
+    {
+        if (Run("aria") is not { } r) return;
+        var regions = r.GetProperty("regions");
+        Assert.Equal(["region", "Knowledge entries"], Strings(regions.GetProperty("left")));
+        Assert.Equal(["region", "Entry"], Strings(regions.GetProperty("right")));
+        Assert.Equal(["search", "Knowledge search"], Strings(regions.GetProperty("search")));
+        Assert.Equal(["region", "Knowledge search results"], Strings(regions.GetProperty("results")));
+        Assert.Equal(["tree", "Knowledge entries by kind"], Strings(regions.GetProperty("tree")));
+        Assert.Equal(["Entry: Coding style"], Strings(regions.GetProperty("reader")));
+        Assert.Equal(["region", "Knowledge proposals"], Strings(regions.GetProperty("proposals")));
+        Assert.Equal("Edit entry: Coding style", r.GetProperty("editorLabel").GetString());
+
+        var tree = r.GetProperty("treeAttrs");
+        Assert.True(tree.GetProperty("groupsExpanded").GetBoolean());
+        Assert.True(tree.GetProperty("groupLevel").GetBoolean());
+        Assert.True(tree.GetProperty("entriesSelected").GetBoolean());
+        Assert.True(tree.GetProperty("entryLevel").GetBoolean());
+        Assert.False(tree.GetProperty("groupHasSelected").GetBoolean(), "group rows expand, they are not selected");
+        Assert.Equal(["docs/knowledge/coding-style.md"], Strings(tree.GetProperty("current")));
+
+        var announced = r.GetProperty("announced");
+        Assert.Equal("status", announced.GetProperty("role").GetString());
+        Assert.Equal("polite", announced.GetProperty("live").GetString());
+        Assert.Equal("Opened Coding style", announced.GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public void The_tab_order_follows_the_visual_order_header_search_tree_entry_editor_actions()
+    {
+        if (Run("aria") is not { } r) return;
+        var read = Strings(r.GetProperty("readOrder")).ToList();
+        int At(List<string> order, string name) { var i = order.IndexOf(name); Assert.True(i >= 0, $"{name} is not focusable: {string.Join(", ", order)}"); return i; }
+        Assert.True(At(read, "kb-proposals-btn") < At(read, "kb-new"));
+        Assert.True(At(read, "kb-new") < At(read, "kb-search"));
+        Assert.True(At(read, "kb-search") < At(read, "tree-row"));
+        Assert.True(read.LastIndexOf("tree-row") < At(read, "kb-back"));
+        Assert.True(At(read, "kb-back") < At(read, "kb-edit"));
+        Assert.True(At(read, "kb-edit") < At(read, "kb-delete"));
+
+        var edit = Strings(r.GetProperty("editOrder")).ToList();
+        Assert.True(edit.LastIndexOf("tree-row") < At(edit, "kb-back"));
+        Assert.True(At(edit, "kb-back") < At(edit, "kb-discard"));
+        Assert.True(At(edit, "kb-discard") < At(edit, "kb-save"));
+        Assert.True(At(edit, "kb-save") < At(edit, "title"));
+        Assert.True(At(edit, "title") < At(edit, "markdown"));
+    }
+
+    [Fact]
+    public void Knowledge_text_colours_are_only_the_tokens_checked_for_AA_contrast_in_both_themes()
+    {
+        // PaletteTests checks these tokens at 4.5:1 on --page, --surface and --raised in the light, auto-dark and forced-dark blocks.
+        var allowed = new HashSet<string> { "--text", "--muted", "--faint", "--link", "--green", "--amber-text" };
+        var css = WwwrootFiles.Read("app.css");
+        var start = css.IndexOf("/* Knowledge page:", StringComparison.Ordinal);
+        var end = css.IndexOf("/* ----- Inbox", start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        var kb = css[start..end] + string.Join("\n", css.Split('\n').Where(l => l.StartsWith(".kb-diff", StringComparison.Ordinal) || l.StartsWith(".kb-proposal", StringComparison.Ordinal)));
+        var used = System.Text.RegularExpressions.Regex.Matches(kb, @"(?<![\w-])color:\s*var\((--[\w-]+)\)").Select(m => m.Groups[1].Value).Distinct().ToList();
+        Assert.NotEmpty(used);
+        Assert.All(used, t => Assert.True(allowed.Contains(t), $"{t} is used as Knowledge text colour but is not an AA-checked text token"));
+    }
+
+    [Fact]
+    public void Save_and_delete_outcomes_are_announced_through_the_live_region()
+    {
+        if (Run("announce") is not { } r) return;
+        Assert.Equal("status", r.GetProperty("role").GetString());
+        Assert.Equal("polite", r.GetProperty("live").GetString());
+        Assert.StartsWith("Save failed:", r.GetProperty("saveFailed").GetString());
+        Assert.Equal("Saved docs/knowledge/coding-style.md", r.GetProperty("saved").GetString());
+        Assert.StartsWith("Delete failed:", r.GetProperty("deleteFailed").GetString());
+        Assert.Equal("Deleted docs/knowledge/coding-style.md", r.GetProperty("deleted").GetString());
+    }
+
+    [Fact]
+    public void Knowledge_styles_use_only_tokens_and_no_hard_coded_colours()
+    {
+        var css = WwwrootFiles.Read("app.css");
+        var start = css.IndexOf("/* Knowledge page:", StringComparison.Ordinal);
+        var end = css.IndexOf("/* Settings page", start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        var kb = css[start..end] + string.Join("\n", css.Split('\n').Where(l => l.StartsWith(".kb-diff", StringComparison.Ordinal) || l.StartsWith(".kb-proposal", StringComparison.Ordinal)));
+        Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}\b", kb);
+        Assert.DoesNotMatch(@"\b(rgb|rgba|hsl|hsla|oklch)\(", kb);
+        Assert.DoesNotMatch(@"(color|background|border-color|outline)\s*:\s*(white|black|red|blue|green|gray|grey)\b", kb);
     }
 
     [Fact]

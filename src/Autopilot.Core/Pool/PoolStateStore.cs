@@ -7,6 +7,9 @@ public static class DecisionKinds
 {
     public const string Answer = "answer";
     public const string Failure = "failure";
+
+    /// <summary>Autopilot mode put a parked task back because its cause is gone (see <see cref="PoolParkedRecheck"/>).</summary>
+    public const string PutBack = "put-back";
 }
 
 /// <summary>One thing the pool master decided: the task, the question, the answer and why.</summary>
@@ -35,12 +38,19 @@ public static class PoolStages
     public const string Merging = "merging";
 
     public static string Reviewer(int round) => $"reviewer round {round}";
+
+    /// <summary>The implementer working on one slice of a slice plan: "implementer, slice 2 of 4: title".</summary>
+    public static string Slice(string label) => $"{Implementer}, {label}";
 }
 
 /// <summary>A task the running pool works on ("running") or holds back ("waiting", with the reason).</summary>
 public sealed record PoolSlot(string WorkItemId, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null);
 
-public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeOffset CreatedAt);
+public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeOffset CreatedAt)
+{
+    /// <summary>The pause is about the Claude Code account (usage limit, sign-in): the UI offers to sign in with another account.</summary>
+    public bool AccountProblem => Evals.InfrastructureErrors.IsAccountProblem(Reason);
+}
 
 /// <summary>
 /// What the unattended pool remembers in the workspace database: the master's decisions, parked tasks,
@@ -50,13 +60,24 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 {
     // ---------- decisions ----------
 
+    // The table only allows the kinds 'answer' and 'failure' (migration 006), and a new migration would stop older
+    // binaries from opening the workspace. A put-back is stored as 'failure' with this category and read back as its own kind.
+    private const string PutBackMarker = "@put-back";
+
     public PoolDecision AddDecision(string workItemId, string kind, string question, string answer, string reason, string? category, DateTimeOffset at, bool selfAnsweredForHuman = false)
     {
+        var putBack = kind == DecisionKinds.PutBack;
         using var connection = workspace.Open();
         Db.Execute(connection,
             "INSERT INTO pool_decisions (project_key, work_item_id, kind, question, answer, reason, category, created_at, self_answered_for_human) VALUES ($k, $i, $kind, $q, $a, $r, $c, $t, $s)",
-            ("$k", projectKey), ("$i", workItemId), ("$kind", kind), ("$q", question), ("$a", answer), ("$r", reason), ("$c", category), ("$t", Db.Stamp(at)),
+            ("$k", projectKey), ("$i", workItemId), ("$kind", putBack ? DecisionKinds.Failure : kind), ("$q", question), ("$a", answer), ("$r", reason),
+            ("$c", putBack ? PutBackMarker : category), ("$t", Db.Stamp(at)),
             ("$s", selfAnsweredForHuman ? 1 : null));
+        if (putBack)
+        {
+            category = null;
+        }
+
         using var id = Db.Command(connection, "SELECT last_insert_rowid()");
         return new PoolDecision(Convert.ToInt64(id.ExecuteScalar()), workItemId, kind, question, answer, reason, category, at, null, selfAnsweredForHuman);
     }
@@ -93,8 +114,13 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         return Convert.ToInt32(command.ExecuteScalar());
     }
 
-    private static PoolDecision ReadDecision(SqliteDataReader r) =>
-        new(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), Db.StringOrNull(r, 6), Db.ParseStamp(r.GetString(7)), Db.ParseStampOrNull(r, 8), !r.IsDBNull(9) && r.GetInt64(9) != 0);
+    private static PoolDecision ReadDecision(SqliteDataReader r)
+    {
+        var category = Db.StringOrNull(r, 6);
+        var putBack = category == PutBackMarker;
+        return new(r.GetInt64(0), r.GetString(1), putBack ? DecisionKinds.PutBack : r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), putBack ? null : category,
+            Db.ParseStamp(r.GetString(7)), Db.ParseStampOrNull(r, 8), !r.IsDBNull(9) && r.GetInt64(9) != 0);
+    }
 
     // ---------- pool-level overrides of the project's settings ----------
 
@@ -207,6 +233,47 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         using var connection = workspace.Open();
         Db.Execute(connection, CreateFailures);
         Db.Execute(connection, "DELETE FROM pool_task_failures WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
+    }
+
+    // ---------- agent failures (the agent could not run) ----------
+
+    private const string CreateAgentFailures = """
+        CREATE TABLE IF NOT EXISTS pool_agent_failures (
+            project_key  TEXT NOT NULL,
+            work_item_id TEXT NOT NULL,
+            reason       TEXT NOT NULL,
+            at           TEXT NOT NULL,
+            PRIMARY KEY (project_key, work_item_id)
+        );
+        """;
+
+    /// <summary>Records that the agent of a task ended in an error (not signed in, claude missing, exit code), with the first useful line of it.</summary>
+    public void SetAgentFailure(string workItemId, string reason, DateTimeOffset at)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateAgentFailures);
+        Db.Execute(connection,
+            "INSERT INTO pool_agent_failures (project_key, work_item_id, reason, at) VALUES ($k, $i, $r, $t) " +
+            "ON CONFLICT (project_key, work_item_id) DO UPDATE SET reason = excluded.reason, at = excluded.at",
+            ("$k", projectKey), ("$i", workItemId), ("$r", reason), ("$t", Db.Stamp(at)));
+    }
+
+    /// <summary>Forgets the agent failure of a task: it is tried again, or it was merged.</summary>
+    public void ClearAgentFailure(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateAgentFailures);
+        Db.Execute(connection, "DELETE FROM pool_agent_failures WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
+    }
+
+    /// <summary>The reason the agent of each task could not run, by task id.</summary>
+    public IReadOnlyDictionary<string, string> AgentFailures()
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateAgentFailures);
+        return Db.Query(connection, r => (Id: r.GetString(0), Reason: r.GetString(1)),
+            "SELECT work_item_id, reason FROM pool_agent_failures WHERE project_key = $k", ("$k", projectKey))
+            .ToDictionary(x => x.Id, x => x.Reason, StringComparer.Ordinal);
     }
 
     // ---------- parked ----------
@@ -337,16 +404,10 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         using var connection = workspace.Open();
         var beats = Db.Query(connection, r => (Pid: r.GetInt32(0), At: Db.ParseStamp(r.GetString(1))),
             "SELECT pid, beat_at FROM pool_heartbeats WHERE project_key = $k", ("$k", projectKey));
-        bool Dead((int Pid, DateTimeOffset At) b) => b.Pid != ownPid && (now - b.At > staleAfter || !isAlive(b.Pid));
-        if (beats.Any(b => b.Pid == ownPid || !Dead(b)))
-        {
-            return [];
-        }
-
         var holder = Db.Query(connection, r => r.GetInt32(0), "SELECT pid FROM project_locks WHERE project_key = $k", ("$k", projectKey));
-        if (beats.Count == 0 && holder.Count > 0 && holder[0] != ownPid && isAlive(holder[0]))
+        if (Alive(beats, holder, now, staleAfter, isAlive, ownPid))
         {
-            return []; // someone holds the project without beating (an older build, a job): leave it alone
+            return []; // a live run beats, or someone holds the project without beating (an older build, a job): leave it alone
         }
 
         var deadPids = beats.Select(b => b.Pid).ToHashSet();
@@ -378,6 +439,31 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         }
 
         return interrupted;
+    }
+
+    /// <summary>
+    /// True while the pool run that owns this project's slots is alive, by the same rule as <see cref="ReleaseDead"/>:
+    /// a run beat within <paramref name="staleAfter"/> from a live process (or the caller is that run), or no run beats
+    /// and a live process other than the caller holds the project lock. Reads only; changes nothing.
+    /// </summary>
+    public bool IsRunAlive(DateTimeOffset now, TimeSpan staleAfter, Func<int, bool> isAlive, int ownPid)
+    {
+        using var connection = workspace.Open();
+        var beats = Db.Query(connection, r => (Pid: r.GetInt32(0), At: Db.ParseStamp(r.GetString(1))),
+            "SELECT pid, beat_at FROM pool_heartbeats WHERE project_key = $k", ("$k", projectKey));
+        var holder = Db.Query(connection, r => r.GetInt32(0), "SELECT pid FROM project_locks WHERE project_key = $k", ("$k", projectKey));
+        return Alive(beats, holder, now, staleAfter, isAlive, ownPid);
+    }
+
+    private static bool Alive(IReadOnlyList<(int Pid, DateTimeOffset At)> beats, IReadOnlyList<int> holder, DateTimeOffset now, TimeSpan staleAfter, Func<int, bool> isAlive, int ownPid)
+    {
+        bool Dead((int Pid, DateTimeOffset At) b) => b.Pid != ownPid && (now - b.At > staleAfter || !isAlive(b.Pid));
+        if (beats.Any(b => b.Pid == ownPid || !Dead(b)))
+        {
+            return true;
+        }
+
+        return beats.Count == 0 && holder.Count > 0 && holder[0] != ownPid && isAlive(holder[0]);
     }
 
     // ---------- pause ----------
@@ -450,6 +536,14 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     }
 
     /// <summary>Agent runs started in the 24 hours before <paramref name="now"/>.</summary>
+    /// <summary>When the agent runs since <paramref name="since"/> started, oldest first (the budget estimate reads the rate).</summary>
+    public IReadOnlyList<DateTimeOffset> AgentRunTimes(DateTimeOffset since)
+    {
+        using var connection = workspace.Open();
+        var rows = Db.Query(connection, r => r.GetString(0), "SELECT started_at FROM pool_agent_runs WHERE project_key = $k", ("$k", projectKey));
+        return [.. rows.Select(Db.ParseStamp).Where(t => t > since).Order()];
+    }
+
     public int AgentRunsInLastDay(DateTimeOffset now)
     {
         using var connection = workspace.Open();

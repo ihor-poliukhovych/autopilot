@@ -83,8 +83,9 @@ public sealed class NotFoundRouteTests
     {
         if (RunNode() is not { } r) return;
         var pages = r.GetProperty("pages");
-        Assert.Equal("runs", pages.GetProperty("runs").GetString());
-        Assert.Equal("runs", pages.GetProperty("run").GetString());
+        // D-056: the Runs pages are gone; app.js redirects run addresses before it asks for the page.
+        Assert.Equal("not-found", pages.GetProperty("runs").GetString());
+        Assert.Equal("not-found", pages.GetProperty("run").GetString());
         Assert.Equal("needs", pages.GetProperty("needs").GetString());
         var runs = r.GetProperty("routes").GetProperty("#/p/k/runs");
         Assert.Equal("project", runs.GetProperty("name").GetString());
@@ -92,8 +93,8 @@ public sealed class NotFoundRouteTests
         var detail = r.GetProperty("routes").GetProperty("#/p/k/run/7");
         Assert.Equal("run", detail.GetProperty("tab").GetString());
         Assert.Equal(["7"], detail.GetProperty("rest").EnumerateArray().Select(x => x.GetString()));
-        // The old runs-list redirect to Pipeline still runs before the page decision.
-        Assert.Contains("isOldRunsList(r.tab, r.rest)", File.ReadAllText(Wwwroot("js/app.js")));
+        // The run redirect to Pipeline runs before the page decision.
+        Assert.Contains("isOldRuns(r.tab)", File.ReadAllText(Wwwroot("js/app.js")));
     }
 
     [Fact]
@@ -122,7 +123,8 @@ public sealed class NotFoundRouteTests
     public void Known_top_level_addresses_keep_working_and_unknown_ones_are_not_found()
     {
         if (RunNode() is not { } r) return;
-        foreach (var hash in new[] { "", "#", "#/", "#/projects" }) Assert.Equal("projects", Name(r, hash));
+        foreach (var hash in new[] { "", "#", "#/" }) Assert.Equal("home", Name(r, hash));
+        Assert.Equal("projects", Name(r, "#/projects"));
         Assert.Equal("new", Name(r, "#/new"));
         Assert.Equal("not-found", Name(r, "#/foo"));
         Assert.Equal("#/foo", r.GetProperty("routes").GetProperty("#/foo").GetProperty("path").GetString());
@@ -166,9 +168,9 @@ public sealed class NotFoundRouteTests
     public void Pool_page_shows_the_hint_as_visible_text_next_to_the_button()
     {
         var pool = File.ReadAllText(Wwwroot("js/pool.js"));
-        Assert.Contains("const run = runPoolButton(items.length);", pool);
+        Assert.Contains("const run = runPoolButton(items.length, status?.pause);", pool);
         Assert.Contains("h('span', { class: 'hint pool-run-hint', id: run.hint.id }, run.hint.text)", pool);
-        Assert.Contains("h('button', { ...run.attrs, onclick: () => runPool() }, run.label)", pool);
+        Assert.Contains("h('button', { ...run.attrs, onclick: () => runPool(run.resume) }, run.label)", pool);
         Assert.DoesNotContain("title: items.length ? null : 'Add tasks to the pool first.'", pool);
     }
 }

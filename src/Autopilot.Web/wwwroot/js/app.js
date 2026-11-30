@@ -1,18 +1,19 @@
 import { get, ApiError } from './api.js';
-import { h, clear, toast, loading, statsStrip } from './dom.js';
+import { h, clear, toast, loading } from './dom.js';
 import * as projects from './projects.js';
 import * as inbox from './inbox.js';
+import * as home from './home.js';
 import * as pipeline from './pipeline.js';
 import * as tasks from './tasks.js';
 import * as pool from './pool.js';
-import * as runs from './runs.js';
 import * as needs from './needs.js';
 import * as knowledge from './knowledge.js';
 import * as settings from './settings.js';
 import * as wizard from './wizard.js';
-import { pipelineHref, isOldRunsList } from './pipelinelink.js';
+import { pipelineHref, isOldRuns, runRedirect } from './pipelinelink.js';
 import { headerSwitch, refreshMode } from './settingsautopilot.js';
 import { parseRoute, projectPage } from './routes.js';
+import { watchBuild } from './build.js';
 import './feedback.js';
 headerSwitch();
 
@@ -21,7 +22,7 @@ const TABS = [
   ['knowledge', 'Knowledge', knowledge], ['settings', 'Settings', settings],
 ];
 // Old addresses keep working; they sit under the Inbox tab.
-const LEGACY = { runs: runs, run: runs, needs: needs };
+const LEGACY = { needs: needs };
 // Pages drawn in the shared two-column layout.
 const view = document.getElementById('view');
 const tabs = document.getElementById('tabs');
@@ -36,15 +37,21 @@ function storedTheme() { try { return localStorage.getItem('autopilot-theme'); }
 function applyTheme(theme) {
   if (theme) document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme;
 }
+// The three theme icons in the header: auto (the system's), light, dark; the chosen one is marked with aria-pressed.
+const themeButtons = [...document.querySelectorAll('[data-theme-choice]')];
+function markTheme(theme) {
+  for (const b of themeButtons) b.setAttribute('aria-pressed', String(b.dataset.themeChoice === (theme || 'auto')));
+}
 applyTheme(storedTheme());
-document.getElementById('theme-toggle').addEventListener('click', () => {
-  const dark = document.documentElement.dataset.theme
-    ? document.documentElement.dataset.theme === 'dark'
-    : matchMedia('(prefers-color-scheme: dark)').matches;
-  const next = dark ? 'light' : 'dark';
-  applyTheme(next);
-  try { localStorage.setItem('autopilot-theme', next); } catch { /* the choice just is not remembered */ }
-});
+markTheme(storedTheme());
+for (const b of themeButtons) {
+  b.addEventListener('click', () => {
+    const choice = b.dataset.themeChoice === 'auto' ? null : b.dataset.themeChoice;
+    applyTheme(choice);
+    markTheme(choice);
+    try { if (choice) localStorage.setItem('autopilot-theme', choice); else localStorage.removeItem('autopilot-theme'); } catch { /* the choice just is not remembered */ }
+  });
+}
 
 // ---- routing ----
 function parse() {
@@ -78,11 +85,25 @@ switcher.addEventListener('change', () => {
 let generation = 0;
 let shownPage = '';
 
+// A deploy while the page is open: say so, and load the new page files at the next page change (nothing typed is lost).
+let build = null;
+function newBuild() {
+  if (document.getElementById('new-build')) return;
+  document.body.prepend(h('div', { id: 'new-build', class: 'banner new-build', role: 'status' }, 'A new version of Autopilot is running. ',
+    h('button', { type: 'button', class: 'sm', onclick: () => location.reload() }, 'Reload now')));
+}
+
 async function route() {
+  if (build && build.changed()) { location.reload(); return; }
   const mine = ++generation;
   if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
   const r = parse();
-  if (r.name === 'project' && isOldRunsList(r.tab, r.rest)) { location.replace(`#/p/${encodeURIComponent(r.key)}/pipeline`); return; }
+  // The Runs pages are gone (D-056): a run address opens the run's task in the Pipeline panel.
+  if (r.name === 'project' && isOldRuns(r.tab)) {
+    const to = await runRedirect(r.key, r.rest, id => get(`/projects/${encodeURIComponent(r.key)}/runs/${encodeURIComponent(id)}`));
+    if (mine === generation) location.replace(to);
+    return;
+  }
   // Each route draws into its own stage; only the newest route may put its stage on the page.
   const stage = h('div');
   const tabBar = h('div', { class: 'tabs-inner', style: 'display:contents' });
@@ -111,27 +132,18 @@ async function route() {
         renderTabs(tabBar, r, current);
         clear(tabs).append(tabBar);
         document.title = `${project.displayName} · Autopilot`;
-        // Each page draws its own columns; the shell reserves none.
-        let strip = null;
-        let target = stage;
-        if (page === 'pool') {
-          // The shared stats strip, shown on the Pool view first; the pool page keeps its own content below it.
-          const poolCounts = async () => {
-            const items = await get(`/projects/${encodeURIComponent(r.key)}/pool`);
-            return [['in pool', items.length]];
-          };
-          strip = statsStrip({ counts: await poolCounts().catch(() => []), onRefresh: poolCounts });
-          target = h('div');
-          stage.append(strip, target);
-        }
-        const inner = await screen.render({ view: target, project, key: r.key, rest: r.rest, state, go, refreshState }) || null;
-        stop = strip ? () => { strip.stop(); if (inner) inner(); } : inner;
+        // Each page draws its own columns and its own live indicator (the Pool page in its state bar, #574); the shell reserves none.
+        stop = await screen.render({ view: stage, project, key: r.key, rest: r.rest, state, go, refreshState }) || null;
       }
     } else if (r.name === 'new') {
       stop = await wizard.render({ view: stage, mode: 'new', state, go, refreshState }) || null;
     } else if (r.name === 'not-found') {
       document.title = 'Not found · Autopilot';
       stage.append(notFound(r.path, '#/projects', 'Go to Projects'));
+    } else if (r.name === 'home') {
+      document.title = 'Needs you · Autopilot';
+      await refreshState();
+      stop = await home.render({ view: stage, state, go }) || null;
     } else {
       await refreshState();
       stop = await projects.render({ view: stage, state, go }) || null;
@@ -183,4 +195,6 @@ try {
 } catch (e) {
   toast(e.message, true);
 }
+build = watchBuild(state.build, async () => (await get('/state')).build, newBuild);
+addEventListener('visibilitychange', () => { if (!document.hidden && build) build.check(); });
 route();

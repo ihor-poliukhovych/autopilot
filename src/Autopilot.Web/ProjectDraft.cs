@@ -42,6 +42,10 @@ public sealed record ProjectDraft
     public RoleDraft Triage { get; init; } = new(null, 20);
     public RoleDraft Implementer { get; init; } = new(null, 60);
     public RoleDraft Reviewer { get; init; } = new(null, 30);
+
+    /// <summary>pool.master.model. Null or empty means the claude CLI's default.</summary>
+    public string? MasterModel { get; init; }
+
     // Doubles, so a non-whole number reaches the save check and is named, instead of failing to parse.
     public double MaxFilesChanged { get; init; } = 6;
     public double MaxSourceLinesChanged { get; init; } = 150;
@@ -49,6 +53,15 @@ public sealed record ProjectDraft
 
     /// <summary>Glob patterns that mark a test file. Null keeps the saved list.</summary>
     public IReadOnlyList<string>? TestPaths { get; init; }
+
+    /// <summary>Branch name template (needs {id}). Null or empty means the default, branchPrefix + {id}.</summary>
+    public string? BranchTemplate { get; init; }
+
+    /// <summary>Commit message template. Null or empty means the commit style.</summary>
+    public string? CommitTemplate { get; init; }
+
+    /// <summary>Pull request title template. Null or empty means "[autopilot] {title}".</summary>
+    public string? PrTitleTemplate { get; init; }
 
     public string Trust { get; init; } = TrustLevels.Ask;
 
@@ -90,10 +103,14 @@ public sealed record ProjectDraft
             Triage = new RoleDraft(config.Roles.Triage.Model, config.Roles.Triage.MaxToolCalls, config.Roles.Triage.AllowedCommands),
             Implementer = new RoleDraft(config.Roles.Implementer.Model, config.Roles.Implementer.MaxToolCalls, config.Roles.Implementer.AllowedCommands),
             Reviewer = new RoleDraft(config.Roles.Reviewer.Model, config.Roles.Reviewer.MaxToolCalls, config.Roles.Reviewer.AllowedCommands),
+            MasterModel = config.Pool?.Master?.Model,
             MaxFilesChanged = config.Gate.MaxFilesChanged,
             MaxSourceLinesChanged = config.Gate.MaxSourceLinesChanged,
             RequireTestChange = config.Gate.RequireTestChange,
             TestPaths = config.Gate.TestPaths,
+            BranchTemplate = config.BranchTemplate,
+            CommitTemplate = config.CommitTemplate,
+            PrTitleTemplate = config.PrTitleTemplate,
             Trust = config.Trust,
             RepoAssets = config.RepoAssets,
         };
@@ -106,6 +123,7 @@ public sealed record ProjectDraft
     public AutopilotConfig ApplyTo(AutopilotConfig current)
     {
         static string? Model(string? m) => string.IsNullOrWhiteSpace(m) ? null : m.Trim();
+        static string? Template(string? t) => string.IsNullOrWhiteSpace(t) ? null : t.Trim();
         static IReadOnlyList<string> Clean(IEnumerable<string> lines) =>
             [.. lines.Select(l => l.Trim()).Where(l => l.Length > 0).Distinct(StringComparer.Ordinal)];
 
@@ -152,6 +170,9 @@ public sealed record ProjectDraft
             RiskPaths = Clean(RiskPaths),
             Context = Clean(Context),
             Identity = new IdentityConfig { Name = Identity.Name.Trim(), Email = Identity.Email.Trim() },
+            BranchTemplate = Template(BranchTemplate),
+            CommitTemplate = Template(CommitTemplate),
+            PrTitleTemplate = Template(PrTitleTemplate),
             Trust = Trust,
             RepoAssets = RepoAssets,
             Gate = current.Gate with
@@ -168,6 +189,10 @@ public sealed record ProjectDraft
                 Reviewer = current.Roles.Reviewer with { Model = Model(Reviewer.Model), MaxToolCalls = Reviewer.MaxToolCalls, AllowedCommands = Reviewer.AllowedCommands is null ? current.Roles.Reviewer.AllowedCommands : Clean(Reviewer.AllowedCommands) },
             },
             Modules = current.Modules with { WorkItems = workItems, Publisher = publisher },
+            Pool = (current.Pool ?? new PoolConfig()) with
+            {
+                Master = ((current.Pool ?? new PoolConfig()).Master ?? new PoolMasterConfig()) with { Model = Model(MasterModel) },
+            },
         };
     }
 }

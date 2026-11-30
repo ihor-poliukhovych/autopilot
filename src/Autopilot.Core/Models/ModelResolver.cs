@@ -12,7 +12,7 @@ public static class ModelResolver
     public static IReadOnlyList<ResolvedRole> ResolveAll(AutopilotConfig config, IEnumerable<string>? taskLabels = null, KnownModels? known = null) =>
         [.. Enum.GetValues<ModelRole>().Select(role => Resolve(config, role, taskLabels, known))];
 
-    public static ResolvedRole Resolve(AutopilotConfig config, ModelRole role, IEnumerable<string>? taskLabels = null, KnownModels? known = null)
+    public static ResolvedRole Resolve(AutopilotConfig config, ModelRole role, IEnumerable<string>? taskLabels = null, KnownModels? known = null, CliModelSelection? cli = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         known ??= KnownModels.Default;
@@ -25,14 +25,14 @@ public static class ModelResolver
         var poolModel = role == ModelRole.Master ? FirstSet(pool?.Master?.Model, pool?.Model) : pool?.Model;
 
         var (model, modelSource) = Pick(
-            [(task.Model, SettingSource.Task), (poolModel, SettingSource.Pool), (projectModel, SettingSource.Project)],
+            [(cli?.Model, SettingSource.Cli), (task.Model, SettingSource.Task), (poolModel, SettingSource.Pool), (projectModel, SettingSource.Project)],
             value => known.IsKnown(value),
             (value, source) => $"{SourceName(source)} model \"{value}\" for {role} is unknown and was skipped. Known models: {string.Join(", ", known.Ids)}.",
             known.DefaultFor(role).Model,
             problems);
 
         var (effort, effortSource) = Pick(
-            [(task.Effort, SettingSource.Task), (pool?.Effort, SettingSource.Pool), (config.Effort, SettingSource.Project)],
+            [(cli?.Effort, SettingSource.Cli), (task.Effort, SettingSource.Task), (pool?.Effort, SettingSource.Pool), (config.Effort, SettingSource.Project)],
             EffortLevels.IsValid,
             (value, source) => $"{SourceName(source)} effort \"{value}\" for {role} is invalid and was skipped. Use one of: {string.Join(", ", EffortLevels.All)}.",
             known.DefaultFor(role).Effort,
@@ -43,6 +43,7 @@ public static class ModelResolver
 
     public static string SourceName(SettingSource source) => source switch
     {
+        SettingSource.Cli => "cli",
         SettingSource.Task => "task",
         SettingSource.Pool => "pool",
         SettingSource.Project => "project",
@@ -79,7 +80,7 @@ public static class ModelResolver
                 return (value.Trim(), source);
             }
 
-            if (source != SettingSource.Task)
+            if (source is not (SettingSource.Task or SettingSource.Cli))
             {
                 problems.Add(problem(value, source));
             }

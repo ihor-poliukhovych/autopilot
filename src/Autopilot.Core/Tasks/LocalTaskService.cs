@@ -116,6 +116,65 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         return true;
     }
 
+    /// <summary>The version of a task: the number of its history entries. Every change adds an entry, so it grows with each change.</summary>
+    public int Version(int number)
+    {
+        using var connection = workspace.Open();
+        RequireTask(connection, number);
+        return VersionCore(connection, number);
+    }
+
+    private int VersionCore(SqliteConnection connection, int number) =>
+        Convert.ToInt32(Db.Query(connection, r => r.GetInt64(0),
+            "SELECT COUNT(*) FROM task_history WHERE project_key = $k AND task_number = $n", ("$k", projectKey), ("$n", number)).Single(), CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Saves title, text, labels, paths, parent and state in one call and returns the new version. Input is checked
+    /// first and a stale <see cref="TaskSave.ExpectedVersion"/> throws <see cref="TaskVersionConflictException"/>;
+    /// in both cases nothing is changed.
+    /// </summary>
+    public int Save(int number, TaskSave save, string? author = null)
+    {
+        var wantClosed = save.State switch
+        {
+            null => (bool?)null,
+            var s when string.Equals(s, OpenState, StringComparison.Ordinal) => false,
+            var s when string.Equals(s, ClosedState, StringComparison.Ordinal) => true,
+            var s => throw new ArgumentException($"The state must be '{OpenState}' or '{ClosedState}', not '{s}'."),
+        };
+        if (save.Title is not null)
+        {
+            RequireTitle(save.Title);
+        }
+
+        var task = Get(number) ?? throw new WorkspaceException($"There is no task {number} in project {projectKey}.");
+        if (save.ExpectedVersion is { } yours && Version(number) is var current && current != yours)
+        {
+            throw new TaskVersionConflictException(current, yours);
+        }
+
+        if (save.SetParent)
+        {
+            SetParent(number, save.ParentNumber);
+        }
+
+        var body = save.Paths is null ? save.Body : TaskPaths.Apply(save.Body ?? task.Body, save.Paths);
+        Update(number, save.Title, body, author);
+        if (save.Labels is not null)
+        {
+            var wanted = save.Labels.SelectMany(l => l.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).ToList();
+            var existing = Get(number)!.Labels;
+            ChangeLabels(number, wanted, existing.Where(c => !wanted.Contains(c, StringComparer.OrdinalIgnoreCase)));
+        }
+
+        if (wantClosed is { } closed)
+        {
+            SetState(number, closed, author);
+        }
+
+        return Version(number);
+    }
+
     public IReadOnlyList<LocalTask> List(bool includeClosed = false, string? label = null)
     {
         using var connection = workspace.Open();
@@ -238,6 +297,20 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     /// <summary>Accepts "12" or "#12".</summary>
     public static bool TryParseNumber(string? text, out int number) =>
         int.TryParse(text?.TrimStart('#'), NumberStyles.None, CultureInfo.InvariantCulture, out number) && number > 0;
+
+    /// <summary>Stores when the tasks of the project were last read from its tracker (projects.last_synced_at).</summary>
+    public void MarkTrackerRead(DateTimeOffset at)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, "UPDATE projects SET last_synced_at = $t WHERE key = $k", ("$t", Db.Stamp(at)), ("$k", projectKey));
+    }
+
+    /// <summary>When the tasks of the project were last read from its tracker; null before the first successful read.</summary>
+    public DateTimeOffset? LastSyncedAt()
+    {
+        using var connection = workspace.Open();
+        return Db.Query(connection, r => Db.ParseStampOrNull(r, 0), "SELECT last_synced_at FROM projects WHERE key = $k", ("$k", projectKey)).FirstOrDefault();
+    }
 
     public LocalTask? FindByExternalId(string externalId)
     {

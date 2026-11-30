@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schedules page mockup</title>
+<style>
+:root {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --log: #1b1a19; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --green: #54b054; --amber: #f1a940; --red: #e05a52; --violet: #b4a0e5; --unlit: #605e5c;
+  --blue-soft: color-mix(in srgb, var(--blue) 14%, transparent); --green-soft: color-mix(in srgb, var(--green) 14%, transparent);
+  --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent); --red-soft: color-mix(in srgb, var(--red) 12%, transparent);
+  --sans: Overpass, "Segoe UI", system-ui, sans-serif; --mono: "Overpass Mono", Consolas, ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); font: 13px/1.45 var(--sans); }
+.topbar { display: flex; align-items: center; justify-content: space-between; padding: 8px 24px; }
+.brand { font-weight: 700; font-size: 15px; display: flex; gap: 8px; align-items: center; }
+.ring { width: 14px; height: 14px; border: 3px solid var(--blue); border-radius: 50%; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--raised); color: var(--muted); white-space: nowrap; }
+.chip .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.chip.ok { background: var(--green-soft); color: var(--green); }
+.chip.warn { background: var(--amber-soft); color: var(--amber); }
+.chip.bad { background: var(--red-soft); color: var(--red); }
+.chip.run { background: var(--blue-soft); color: var(--blue); }
+.tabs { display: flex; gap: 4px; padding: 0 24px; margin-top: 8px; border-bottom: 2px solid var(--line); }
+.tabs a { padding: 8px 14px 10px; color: var(--muted); font-weight: 600; border-bottom: 3px solid transparent; margin-bottom: -2px; text-decoration: none; }
+.tabs a.cur { color: var(--text); border-color: var(--blue); }
+.tabs .new { font-size: 10px; color: var(--violet); margin-left: 4px; }
+main { padding: 16px 24px; display: grid; grid-template-columns: minmax(0, 1fr) 440px; gap: 12px; align-items: start; }
+.head { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.head h1 { font-size: 20px; margin: 0 8px 0 0; }
+.spacer { flex: 1; }
+button { font: inherit; font-weight: 600; border-radius: 6px; border: 1px solid var(--line); background: var(--raised); color: var(--text); padding: 5px 12px; cursor: pointer; }
+button.primary { background: var(--blue); border-color: var(--blue); color: #10202e; }
+button.danger { color: var(--red); }
+.banner { grid-column: 1 / -1; display: flex; gap: 12px; align-items: center; padding: 10px 14px; border-radius: 8px; background: var(--blue-soft); border: 1px solid color-mix(in srgb, var(--blue) 35%, transparent); }
+.banner b { color: var(--blue); }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.panel-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line-soft); font-weight: 700; }
+.panel-head .muted { font-weight: 400; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--line-soft); }
+td { padding: 9px 10px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
+tr.sel td { background: rgba(79, 163, 227, .10); }
+tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--blue); }
+tr.off td { color: var(--faint); }
+.name { font-weight: 600; }
+.sub { color: var(--faint); font-size: 12px; }
+.mono { font-family: var(--mono); font-size: 12px; }
+.muted { color: var(--muted); }
+.runs { display: inline-flex; gap: 3px; }
+.runs i { width: 8px; height: 14px; border-radius: 2px; background: var(--green); display: inline-block; }
+.runs i.f { background: var(--red); } .runs i.s { background: var(--amber); } .runs i.n { background: var(--unlit); }
+.toggle { width: 30px; height: 16px; border-radius: 999px; background: var(--unlit); position: relative; display: inline-block; }
+.toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; }
+.toggle.on { background: var(--green); } .toggle.on::after { left: 16px; }
+.body { padding: 12px 14px; display: grid; gap: 12px; }
+label.f { display: grid; gap: 4px; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); font-weight: 600; }
+input, select, textarea { font: inherit; color: var(--text); background: var(--log); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; text-transform: none; letter-spacing: 0; }
+textarea { font-family: var(--mono); font-size: 12px; min-height: 130px; resize: vertical; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
+.days { display: flex; gap: 3px; }
+.days span { padding: 4px 7px; border-radius: 6px; border: 1px solid var(--line); color: var(--faint); font-weight: 600; font-size: 12px; text-transform: none; letter-spacing: 0; }
+.days span.on { background: var(--blue-soft); color: var(--blue); border-color: transparent; }
+.tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.tag { padding: 2px 8px; border-radius: 999px; background: var(--raised); font-size: 12px; text-transform: none; letter-spacing: 0; color: var(--muted); font-weight: 400; }
+.tag.on { background: var(--blue-soft); color: var(--blue); }
+.hint { color: var(--faint); font-size: 12px; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.hist { display: grid; gap: 0; }
+.hist div { display: grid; grid-template-columns: 14px 92px 1fr 54px; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line-soft); align-items: baseline; }
+.hist .d { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+.hist .d.f { background: var(--red); } .hist .d.s { background: var(--amber); }
+.actions { display: flex; gap: 8px; }
+.note { grid-column: 1 / -1; color: var(--faint); font-size: 12px; }
+@media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="brand"><span class="ring"></span>Autopilot</div>
+  <div style="display:flex;gap:8px;align-items:center"><span class="muted">Project</span> <b>Go-OPS</b> <span class="chip"><span class="dot"></span>Idle</span></div>
+</div>
+<nav class="tabs">
+  <a>Inbox</a><a>Tasks</a><a>Pipeline</a><a>Pool</a><a class="cur">Schedules<span class="new">NEW</span></a><a>Knowledge</a><a>Settings</a>
+</nav>
+
+<main>
+  <div class="head">
+    <h1>Schedules</h1>
+    <span class="chip ok"><span class="dot"></span>6 on</span>
+    <span class="chip">1 off</span>
+    <span class="chip bad"><span class="dot"></span>1 needs a look</span>
+    <span class="spacer"></span>
+    <span class="sub">Windows Task Scheduler · times are local (Europe/Warsaw)</span>
+    <button>+ New schedule</button>
+  </div>
+
+  <div class="banner">
+    <span><b>7 scheduled tasks of the Claude app</b> run in D:\GoOps\Go-OPS and are not here yet.</span>
+    <span class="spacer"></span>
+    <button class="primary">Import 7 (off)</button>
+  </div>
+
+  <section class="panel">
+    <div class="panel-head">All schedules <span class="muted">· needing a look first, then by next run</span></div>
+    <table>
+      <thead><tr><th>Name</th><th>When</th><th>Next run</th><th>Last run</th><th>Last 7</th><th>On</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><div class="name">Go-OPS: nightly unit test cleanup</div><div class="sub">goops-nightly-tests · opens a draft PR</div></td>
+          <td>every day 03:30</td><td class="mono">tomorrow 03:30</td>
+          <td><span class="chip bad"><span class="dot"></span>stopped</span> <span class="sub">today 03:31 · $0.84</span></td>
+          <td><span class="runs"><i></i><i></i><i class="s"></i><i></i><i></i><i></i><i class="f"></i></span></td>
+          <td><span class="toggle on"></span></td>
+        </tr>
+        <tr class="sel">
+          <td><div class="name">Prod Exceptions</div><div class="sub">prod-exceptions-watch · Telegram</div></td>
+          <td>weekdays 08:30</td><td class="mono">today 08:30</td>
+          <td><span class="chip run"><span class="dot"></span>running 4 min</span></td>
+          <td><span class="runs"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></td>
+          <td><span class="toggle on"></span></td>
+        </tr>
+        <tr>
+          <td><div class="name">Dev Exceptions</div><div class="sub">dev-exceptions-watch · Telegram</div></td>
+          <td>weekdays 09:00</td><td class="mono">today 09:00</td>
+          <td><span class="chip ok"><span class="dot"></span>done</span> <span class="sub">Fri 09:42 · $0.61</span></td>
+          <td><span class="runs"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></td>
+          <td><span class="toggle on"></span></td>
+        </tr>
+        <tr>
+          <td><div class="name">Dailly Status</div><div class="sub">daily-standup-status · Telegram</div></td>
+          <td>weekdays 09:04</td><td class="mono">today 09:04</td>
+          <td><span class="chip ok"><span class="dot"></span>done</span> <span class="sub">Fri 09:42 · $0.22</span></td>
+          <td><span class="runs"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></td>
+          <td><span class="toggle on"></span></td>
+        </tr>
+        <tr>
+          <td><div class="name">Go-OPS: nightly docs cleanup</div><div class="sub">goops-nightly-docs · opens a draft PR</div></td>
+          <td>every day 03:00</td><td class="mono">tomorrow 03:00</td>
+          <td><span class="chip ok"><span class="dot"></span>done</span> <span class="sub">today 03:12 · $0.95</span></td>
+          <td><span class="runs"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></td>
+          <td><span class="toggle on"></span></td>
+        </tr>
+        <tr>
+          <td><div class="name">StaffApp chat: weekly signal</div><div class="sub">staffapp-chat-signal · Telegram</div></td>
+          <td>Mon 08:00</td><td class="mono">Mon 7 Dec 08:00</td>
+          <td><span class="chip ok"><span class="dot"></span>done</span> <span class="sub">today 08:11 · $0.47</span></td>
+          <td><span class="runs"><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i></i><i></i></span></td>
+          <td><span class="toggle on"></span></td>
+        </tr>
+        <tr class="off">
+          <td><div class="name">Go-OPS: weekly docs and tests review</div><div class="sub">goops-weekly-gardening · Telegram</div></td>
+          <td>Sat 06:00</td><td class="mono">—</td>
+          <td><span class="sub">imported, not run here yet</span></td>
+          <td><span class="runs"><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i></span></td>
+          <td><span class="toggle"></span></td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <aside class="panel">
+    <div class="panel-head">Prod Exceptions <span class="spacer"></span><span class="chip run"><span class="dot"></span>running</span></div>
+    <div class="body">
+      <label class="f">Name <input value="Prod Exceptions"></label>
+      <div class="row">
+        <label class="f">Repeats
+          <select><option>weekdays</option><option>every day</option><option>days of the week</option><option>once</option></select>
+        </label>
+        <label class="f">At <input class="mono" value="08:30" size="5"></label>
+        <label class="f">Days
+          <span class="days"><span class="on">Mo</span><span class="on">Tu</span><span class="on">We</span><span class="on">Th</span><span class="on">Fr</span><span>Sa</span><span>Su</span></span>
+        </label>
+      </div>
+      <label class="f">Prompt <span class="hint">what the agent is told, as written in the Claude app task</span>
+        <textarea>Run the GoOps prod exception watch with the repo skill `watch-exceptions`. The skill lives in `D:\GoOps\Go-OPS\.claude\skills\watch-exceptions\SKILL.md` ...
+
+When the skill is done, send a short Russian summary to Telegram ...</textarea>
+      </label>
+      <div class="row">
+        <label class="f">Model <select><option>project default (Opus 5.5)</option><option>Sonnet 5.5</option><option>Haiku 5.5</option></select></label>
+        <label class="f">Stop after <input class="mono" value="45" size="3"> <span class="hint">minutes</span></label>
+      </div>
+      <label class="f">MCP servers <span class="hint">only these are given to the run</span>
+        <span class="tags"><span class="tag on">azure-devops ✓</span><span class="tag">mongodb</span><span class="tag">oracle</span><span class="tag">goops-autopilot</span></span>
+      </label>
+      <label class="f">Folders outside the repository it may write to
+        <span class="tags"><span class="tag on">%USERPROFILE%\.claude\scheduled-tasks\prod-exceptions-watch\out</span></span>
+      </label>
+      <div class="actions"><button class="primary">Save</button><button>Run now</button><span class="spacer"></span><button class="danger">Delete</button></div>
+
+      <div>
+        <div class="panel-head" style="padding:0 0 6px;border:0">Runs <span class="muted">· last 20</span></div>
+        <div class="hist">
+          <div><span class="d" style="background:var(--blue)"></span><span class="mono">today 08:30</span><span class="muted">running · 4 min</span><span class="mono">—</span></div>
+          <div><span class="d"></span><span class="mono">Fri 08:30</span><span>Report written, nothing new. Telegram sent.</span><span class="mono">$0.58</span></div>
+          <div><span class="d"></span><span class="mono">Thu 08:30</span><span>5 NEW, 0 SPIKE, all from two short outside outages on 25 Nov.</span><span class="mono">$0.71</span></div>
+          <div><span class="d"></span><span class="mono">Wed 08:43</span><span>1 NEW, 0 SPIKE, volume 1.2× baseline.</span><span class="mono">$0.66</span></div>
+          <div><span class="d s"></span><span class="mono">Tue 08:43</span><span>Stopped: azure-devops MCP did not answer.</span><span class="mono">$0.09</span></div>
+        </div>
+        <div class="sub" style="margin-top:6px">Each run opens its log and cost on the Pipeline panel, like a task run.</div>
+      </div>
+    </div>
+  </aside>
+
+  <div class="note">Mockup for task "Schedules: run the project's scheduled prompts". Data is illustrative, taken from the Claude app tasks of Go-OPS.</div>
+</main>
+</body>
+</html>

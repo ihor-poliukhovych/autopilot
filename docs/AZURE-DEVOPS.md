@@ -229,6 +229,9 @@ autopilot ado check --project shop              # sign-in, query, read, write, g
 prints one line per check, with a fix when it did not pass, and `--json` gives the same for a program.
 The write check asks Azure DevOps to validate an update of one item and saves nothing.
 
+To give a Claude Code session read access to the same work items, pull requests and branches, see
+[AZURE-DEVOPS-MCP.md](AZURE-DEVOPS-MCP.md) (`autopilot ado mcp`).
+
 ### Troubleshooting: "Failed to load python executable."
 
 Symptom: `az` works in your shell, but Autopilot reports that the Azure CLI did not return a token

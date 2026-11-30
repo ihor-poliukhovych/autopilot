@@ -328,6 +328,65 @@ switch (scenario) {
     };
     break;
   }
+  case 'delete': {
+    const style = {
+      path: 'docs/knowledge/coding-style.md', title: 'Coding style', kind: 'rule', tags: [], sources: [], roles: [], version: 'v7', markdown: 'x', linksTo: [],
+      linkedFrom: [{ path: 'docs/knowledge/area/build.md', title: 'Build steps', kind: 'rule' }, { path: 'docs/knowledge/scratch.md', title: '', kind: 'note' }],
+    };
+    const lonely = { path: 'docs/knowledge/glossary.md', title: 'Words we use', kind: 'glossary', tags: [], sources: [], roles: [], version: 'g1', markdown: 'x', linksTo: [], linkedFrom: [] };
+    const adr = { path: 'docs/adr/0001-storage.md', title: 'Store tasks as files', kind: 'adr', tags: [], sources: [], roles: [], version: 'a1', markdown: 'x', linksTo: [], linkedFrom: [] };
+    const byPath = { [style.path]: style, [lonely.path]: lonely, [adr.path]: adr };
+    let failDelete = true;
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/entry': p => [200, byPath[decodeURIComponent(p.split('path=')[1])]],
+      'DELETE /projects/demo/kb/entry': () => (failDelete
+        ? [409, { error: 'The entry changed since it was loaded. Reload it and try again.' }]
+        : [200, { deleted: true, path: style.path }]),
+    };
+    const deletes = () => calls.filter(c => c.method === 'DELETE').map(c => c.path);
+    const treeCalls = () => calls.filter(c => c.method === 'GET' && c.path === '/projects/demo/kb/tree').length;
+    const dialogButtons = () => dialog.querySelectorAll('button');
+    // the fake setTimeout removes a toast at once, so keep a log of the ones shown
+    const shownToasts = [];
+    const appendToast = toasts.append.bind(toasts);
+    toasts.append = (...items) => { for (const t of items) shownToasts.push({ text: t.textContent, bad: t.hasClass?.('bad') === true }); appendToast(...items); };
+    const view = await page([adr.path]);
+    const adrHasDelete = part(view, 'kb-delete') !== null;
+    // an entry nothing links to says so
+    await page([lonely.path]).then(async v => { part(v, 'kb-delete').click(); await tick(); });
+    const lonelyText = dialog.textContent;
+    dialogButtons()[0].click();
+    await tick();
+    // an entry with links: the dialog names it and lists what links to it; Cancel sends nothing
+    const v2 = await page([style.path]);
+    const nextToEdit = part(v2, 'kb-delete').parentNode === part(v2, 'kb-edit').parentNode;
+    const deleteClass = part(v2, 'kb-delete').className;
+    part(v2, 'kb-delete').click();
+    await tick();
+    const asked = { open: dialog.open === true, text: dialog.textContent, links: dialog.querySelectorAll('li').map(l => l.textContent),
+      confirmClass: dialogButtons()[1].className };
+    dialogButtons()[0].click();
+    await tick();
+    const afterCancel = { deletes: deletes().length, open: part(v2, 'kb-reader')?.dataset.path };
+    // a failed DELETE shows the error and keeps the entry
+    part(v2, 'kb-delete').click();
+    await tick();
+    dialogButtons()[1].click();
+    await tick();
+    const afterFail = { deletes: deletes(), open: part(v2, 'kb-reader')?.dataset.path, toast: shownToasts.at(-1)?.text, bad: shownToasts.at(-1)?.bad };
+    // a confirmed DELETE removes it, reloads the tree and goes back to the proposals
+    failDelete = false;
+    const treesBefore = treeCalls();
+    part(v2, 'kb-delete').click();
+    await tick();
+    dialogButtons()[1].click();
+    await tick();
+    const afterDelete = { deletes: deletes(), toast: shownToasts.at(-1)?.text, treeReloaded: treeCalls() > treesBefore,
+      reader: part(v2, 'kb-reader') !== null, proposals: part(v2, 'kb-proposals-view') !== null, address: addresses.at(-1) };
+    result = { adrHasDelete, lonelyText, nextToEdit, deleteClass, asked, afterCancel, afterFail, afterDelete };
+    break;
+  }
   case 'search': {
     const s = await import(url('knowledge-search.js'));
     routes = {
@@ -373,6 +432,143 @@ switch (scenario) {
       plain: s.snippetParts('just text'),
       parts: s.bracketParts('a [b] c [] [d]').map(x => (typeof x === 'string' ? x : `<${x.tagName}>${x.textContent}`)),
     };
+    break;
+  }
+  case 'phone': {
+    // 375px wide: both the phone (640px) and the one column (900px) queries match
+    globalThis.matchMedia = q => ({ matches: /max-width: (640|900)px/.test(q) });
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/entry': p => [200, { path: decodeURIComponent(p.split('path=')[1]), title: 'Build steps', kind: 'rule', tags: [], sources: [], roles: [], markdown: 'x', linksTo: [], linkedFrom: [], version: 'v' }] };
+    const view = await page();
+    const layout = view.querySelector('[data-page="knowledge"]');
+    const screen = () => layout.getAttribute('data-screen');
+    const first = screen();
+    const back = part(view, 'kb-back');
+    const backInRight = back.parentNode === part(view, 'kb-right');
+    rowsOf(part(view, 'kb-tree')).find(r => r.dataset.path === 'docs/knowledge/area/build.md').click();
+    await tick();
+    const opened = { screen: screen(), reader: part(view, 'kb-reader') !== null, focus: document.activeElement === back, announce: part(view, 'kb-announce').textContent };
+    back.click();
+    await tick();
+    const afterBack = { screen: screen(), focusPath: document.activeElement?.dataset?.path ?? null, readerKept: part(view, 'kb-reader') !== null };
+    part(view, 'kb-proposals-btn').click();
+    await tick();
+    const proposals = screen();
+    back.click();
+    part(view, 'kb-new').click();
+    await tick();
+    const newEntry = screen();
+    const routed = (await page(['docs/knowledge/area/build.md'])).querySelector('[data-page="knowledge"]').getAttribute('data-screen');
+    // Opened from a search hit: the tree is hidden, so Back returns focus to that hit, not to a hidden tree row.
+    routes['GET /projects/demo/kb/search'] = () => [200, { query: 'build', results: [{ path: 'docs/knowledge/area/build.md', title: 'Build steps', kind: 'rule', tags: [], heading: 'Build steps', snippet: [{ text: 'build', match: true }], matches: 1 }] }];
+    const sview = await page();
+    const sback = part(sview, 'kb-back');
+    const sinput = part(sview, 'kb-search');
+    sinput.value = 'build';
+    sinput.fire('input');
+    await tick();
+    const hit = part(sview, 'kb-hits').querySelectorAll('.kb-hit')[0];
+    const treeHiddenInSearch = part(sview, 'kb-tree').hidden === true;
+    hit.click();
+    await tick();
+    sback.click();
+    await tick();
+    const fromSearch = { treeHiddenInSearch, onHit: document.activeElement === hit, screen: sview.querySelector('[data-page="knowledge"]').getAttribute('data-screen') };
+    // No visible match for the open entry (a different query): focus falls back to the search box.
+    sinput.value = 'other';
+    routes['GET /projects/demo/kb/search'] = () => [200, { query: 'other', results: [] }];
+    sinput.fire('input');
+    await tick();
+    sback.click();
+    const fallback = document.activeElement === sinput;
+    result = { first, backInRight, backLabel: back.getAttribute('aria-label'), opened, afterBack, proposals, newEntry, routed, fromSearch, fallback };
+    break;
+  }
+  case 'announce': {
+    const path = 'docs/knowledge/coding-style.md';
+    let entry = { path, title: 'Coding style', kind: 'rule', tags: [], sources: [], roles: [], markdown: 'x', linksTo: [], linkedFrom: [], hasFrontMatter: true, version: 'v1' };
+    let failPut = true; let failDelete = true;
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/entry': () => [200, entry],
+      'PUT /projects/demo/kb/entry': (_p, b) => (failPut ? [409, { error: 'The entry changed since it was loaded.' }] : [200, (entry = { ...entry, ...b, version: 'v2' })]),
+      'DELETE /projects/demo/kb/entry': () => (failDelete ? [409, { error: 'The entry changed since it was loaded.' }] : [200, { deleted: true, path }]),
+    };
+    const dialogButtons = () => dialog.querySelectorAll('button');
+    const view = await page([path]);
+    const say = () => part(view, 'kb-announce').textContent;
+    part(view, 'kb-edit').click();
+    await tick();
+    part(view, 'kb-editor').fire('submit');
+    await tick();
+    const saveFailed = say();
+    failPut = false;
+    part(view, 'kb-editor').fire('submit');
+    await tick();
+    const saved = say();
+    part(view, 'kb-delete').click();
+    await tick();
+    dialogButtons()[1].click();
+    await tick();
+    const deleteFailed = say();
+    failDelete = false;
+    part(view, 'kb-delete').click();
+    await tick();
+    dialogButtons()[1].click();
+    await tick();
+    const a = part(view, 'kb-announce');
+    result = { role: a.getAttribute('role'), live: a.getAttribute('aria-live'), saveFailed, saved, deleteFailed, deleted: say() };
+    break;
+  }
+  case 'aria': {
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/entry': p => [200, { path: decodeURIComponent(p.split('path=')[1]), title: 'Coding style', kind: 'rule', tags: [], sources: [], roles: [], markdown: 'x', linksTo: [], linkedFrom: [], version: 'v' }] };
+    const home = await page();
+    const proposalsView = part(home, 'kb-proposals-view');
+    const view = await page(['docs/knowledge/coding-style.md']);
+    const tree = part(view, 'kb-tree');
+    const rows = rowsOf(tree);
+    const search = part(view, 'kb-search').parentNode;
+    const regions = {
+      left: [part(view, 'kb-left').getAttribute('role'), part(view, 'kb-left').getAttribute('aria-label')],
+      right: [part(view, 'kb-right').getAttribute('role'), part(view, 'kb-right').getAttribute('aria-label')],
+      search: [search.getAttribute('role'), search.getAttribute('aria-label')],
+      results: [part(view, 'kb-search-results').getAttribute('role'), part(view, 'kb-search-results').getAttribute('aria-label')],
+      tree: [tree.getAttribute('role'), tree.getAttribute('aria-label')],
+      reader: [part(view, 'kb-reader').getAttribute('aria-label')],
+      proposals: [proposalsView.getAttribute('role'), proposalsView.getAttribute('aria-label')],
+    };
+    const groups = rows.filter(r => r.hasClass('tree-group'));
+    const entries = rows.filter(r => r.hasClass('tree-entry'));
+    const treeAttrs = {
+      groupsExpanded: groups.every(g => g.getAttribute('aria-expanded') === 'true' || g.getAttribute('aria-expanded') === 'false'),
+      groupLevel: groups.every(g => g.getAttribute('aria-level') === '1'),
+      entriesSelected: entries.every(e => e.getAttribute('aria-selected') === 'true' || e.getAttribute('aria-selected') === 'false'),
+      entryLevel: entries.every(e => e.getAttribute('aria-level') === '2'),
+      current: entries.filter(e => e.getAttribute('aria-current') === 'page').map(e => e.dataset.path),
+      groupHasSelected: groups.some(g => g.hasAttribute('aria-selected')),
+    };
+    const announce = part(view, 'kb-announce');
+    const announced = { role: announce.getAttribute('role'), live: announce.getAttribute('aria-live'), text: announce.textContent };
+    // tab order: every focusable element in document order, named by its part
+    const focusables = root => {
+      const out = [];
+      const walk = el => {
+        for (const c of el.children) {
+          if (!(c instanceof FakeElement) || c.hidden) continue;
+          if (['BUTTON', 'INPUT', 'TEXTAREA', 'SELECT', 'A'].includes(c.tagName) || c.getAttribute('tabindex') === '0') {
+            out.push(c.dataset.part || c.dataset.field || (c.hasClass('tree-row') ? 'tree-row' : c.tagName.toLowerCase()));
+          }
+          walk(c);
+        }
+      };
+      walk(root);
+      return out;
+    };
+    const readOrder = focusables(view);
+    part(view, 'kb-edit').click();
+    await tick();
+    const editOrder = focusables(view);
+    const editorLabel = part(view, 'kb-editor').getAttribute('aria-label');
+    result = { regions, treeAttrs, announced, readOrder, editOrder, editorLabel };
     break;
   }
   case 'group': {

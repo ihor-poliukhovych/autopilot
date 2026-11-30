@@ -114,7 +114,7 @@ public sealed class PipelineJobPanelTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "pipeline.js", "dom.js" })
+            foreach (var name in new[] { "pipeline.js", "dom.js", "ui.js", "pipeline-list.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
@@ -194,12 +194,10 @@ public sealed class PipelineJobPanelTests
     }
 
     [Fact]
-    public void Panel_uses_the_shared_stop_helper_and_runs_page_does_not_duplicate_it()
+    public void Panel_uses_the_shared_stop_helper()
     {
         var pipeline = File.ReadAllText(Wwwroot("js/pipeline.js"));
         Assert.Contains("export async function stop(", pipeline);
-        var runs = File.ReadAllText(Wwwroot("js/runs.js"));
-        Assert.Contains("stop(ev.currentTarget, key, job, reload)", runs);
-        Assert.DoesNotContain("/stop`", runs);
+        Assert.Contains("stop(ev.currentTarget, key, job, reload)", pipeline);
     }
 }

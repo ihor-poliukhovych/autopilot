@@ -49,6 +49,18 @@ public sealed record DoctorOptions
 
     /// <summary>Tells whether the process runs under a redirected %LOCALAPPDATA% (an app container). Null checks the real process.</summary>
     public Func<bool>? AppContainerDetector { get; init; }
+
+    /// <summary>
+    /// Reads one git config value for a repository (repository root, key) and returns null when it is unset.
+    /// Null uses <see cref="DoctorCommand.ReadGitConfigAsync"/> (<c>git config --get</c>, read only).
+    /// </summary>
+    public Func<string, string, CancellationToken, Task<string?>>? GitConfigReader { get; init; }
+
+    /// <summary>Tells whether doctor runs on Windows. Null checks the real platform.</summary>
+    public Func<bool>? IsWindows { get; init; }
+
+    /// <summary>How often the build and test step prints an elapsed-time line. Null means 30 seconds.</summary>
+    public TimeSpan? ProgressInterval { get; init; }
 }
 
 /// <summary><c>autopilot doctor [--skip-build] [--in-place]</c>: checks every part of the setup.</summary>
@@ -87,12 +99,51 @@ public static partial class DoctorCommand
             var results = await RunChecksAsync(project, options, context.Out, ct).ConfigureAwait(false);
             var failed = results.Count(r => r.Status == CheckStatus.Fail);
             await context.Out.WriteLineAsync().ConfigureAwait(false);
+            await context.Out.WriteLineAsync(Summary(results)).ConfigureAwait(false);
             await context.Out.WriteLineAsync(failed == 0
                 ? "All checks passed."
                 : $"{failed} check(s) failed. Fix them and run 'autopilot doctor' again.").ConfigureAwait(false);
             return failed == 0 ? ExitCodes.Ok : ExitCodes.Failure;
         });
         return command;
+    }
+
+    /// <summary>The closing line: how many checks ended OK, WARN, FAIL and SKIP.</summary>
+    public static string Summary(IReadOnlyList<CheckResult> results)
+    {
+        ArgumentNullException.ThrowIfNull(results);
+        int Count(CheckStatus s) => results.Count(r => r.Status == s);
+        return $"Summary: {Count(CheckStatus.Ok)} OK, {Count(CheckStatus.Warn)} WARN, {Count(CheckStatus.Fail)} FAIL, {Count(CheckStatus.Skip)} SKIP";
+    }
+
+    /// <summary>Runs a slow step and prints "still running ... (elapsed)" every interval until it ends.</summary>
+    private static async Task<T> WithProgressAsync<T>(TextWriter output, TimeSpan interval, string what, Func<Task<T>> step, CancellationToken ct)
+    {
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var ticker = Task.Run(async () =>
+        {
+            try
+            {
+                using var timer = new PeriodicTimer(interval);
+                while (await timer.WaitForNextTickAsync(stop.Token).ConfigureAwait(false))
+                {
+                    await output.WriteLineAsync($"  ... still {what} ({started.Elapsed.TotalSeconds:0}s elapsed)").ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }, CancellationToken.None);
+        try
+        {
+            return await step().ConfigureAwait(false);
+        }
+        finally
+        {
+            await stop.CancelAsync().ConfigureAwait(false);
+            await ticker.ConfigureAwait(false);
+        }
     }
 
     /// <summary>Runs every check, printing each line as soon as it is known.</summary>
@@ -146,6 +197,9 @@ public static partial class DoctorCommand
         {
             await Report(new CheckResult(CheckStatus.Ok, "git repository", repoRoot)).ConfigureAwait(false);
         }
+
+        await Report(await LongPathsCheckAsync(isRepoRoot ? projectRoot : null, (options.IsWindows ?? OperatingSystem.IsWindows)(),
+            options.GitConfigReader ?? ReadGitConfigAsync, ct).ConfigureAwait(false)).ConfigureAwait(false);
 
         // Config.
         AutopilotConfig? config = null;
@@ -230,7 +284,7 @@ public static partial class DoctorCommand
         }
 
         // Build and tests.
-        foreach (var check in await BuildAndTestChecksAsync(projectRoot, config, git, baseBranch, resolution, options, ct).ConfigureAwait(false))
+        foreach (var check in await BuildAndTestChecksAsync(projectRoot, config, git, baseBranch, resolution, options, output, ct).ConfigureAwait(false))
         {
             await Report(check).ConfigureAwait(false);
         }
@@ -317,13 +371,68 @@ public static partial class DoctorCommand
         ? new CheckResult(CheckStatus.Warn, AppContainer.CheckName, AppContainer.WarningDetail, AppContainer.WarningFix)
         : new CheckResult(CheckStatus.Ok, AppContainer.CheckName, "not inside a packaged app; %LOCALAPPDATA% is not redirected");
 
+    /// <summary>Name of the doctor line about core.longpaths.</summary>
+    public const string LongPathsCheckName = "git longpaths";
+
+    /// <summary>The command that turns core.longpaths on for the project's repository.</summary>
+    public const string LongPathsFix = "git config --local core.longpaths true";
+
+    /// <summary>
+    /// On Windows, reports whether core.longpaths reads as true for the repository (WARN when it is false or unset).
+    /// On other platforms it is SKIP and the reader is never called. Only reads git config; never writes it.
+    /// </summary>
+    public static async Task<CheckResult> LongPathsCheckAsync(string? repoRoot, bool isWindows, Func<string, string, CancellationToken, Task<string?>> reader, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        if (!isWindows)
+        {
+            return new CheckResult(CheckStatus.Skip, LongPathsCheckName, "only needed on Windows");
+        }
+
+        if (repoRoot is null)
+        {
+            return new CheckResult(CheckStatus.Skip, LongPathsCheckName, "needs a git repository");
+        }
+
+        var value = (await reader(repoRoot, "core.longpaths", ct).ConfigureAwait(false))?.Trim();
+        if (IsGitTrue(value))
+        {
+            return new CheckResult(CheckStatus.Ok, LongPathsCheckName, "core.longpaths is true");
+        }
+
+        var state = string.IsNullOrEmpty(value) ? "is not set" : $"is \"{value}\"";
+        return new CheckResult(CheckStatus.Warn, LongPathsCheckName,
+            $"core.longpaths {state}; git commands in deep worktrees may fail with \"Filename too long\"", LongPathsFix);
+    }
+
+    /// <summary>Reads a git config value with <c>git config --get</c> in the repository; null when it is unset or git fails.</summary>
+    public static async Task<string?> ReadGitConfigAsync(string repoRoot, string key, CancellationToken ct)
+    {
+        var result = await GitClient.RunAsync(repoRoot, ["config", "--get", key], ct).ConfigureAwait(false);
+        return result.Succeeded ? result.StandardOutput.Trim() : null;
+    }
+
+    private static bool IsGitTrue(string? value) =>
+        value is not null && (value.Equals("true", StringComparison.OrdinalIgnoreCase)
+            || value.Equals("yes", StringComparison.OrdinalIgnoreCase)
+            || value.Equals("on", StringComparison.OrdinalIgnoreCase)
+            || value == "1");
+
     /// <summary>Shows the names a sample task would get from the configured or default templates.</summary>
-    internal static CheckResult NamingCheck(AutopilotConfig config)
+    public static CheckResult NamingCheck(AutopilotConfig config)
     {
         var sample = new Autopilot.Core.WorkItem("42", "Add retry to the upload client", string.Empty, ["bug"]);
         var commit = Autopilot.Core.Git.NamingTemplates.Commit(config, sample, 1).Split('\n')[0];
-        return new CheckResult(CheckStatus.Ok, "naming",
-            $"sample task 42: branch \"{Autopilot.Core.Git.NamingTemplates.Branch(config, sample)}\", commit \"{commit}\", pull request title \"{Autopilot.Core.Git.NamingTemplates.PullRequestTitle(config, sample)}\"");
+        var detail = $"sample task 42: branch \"{Autopilot.Core.Git.NamingTemplates.Branch(config, sample)}\", commit \"{commit}\", pull request title \"{Autopilot.Core.Git.NamingTemplates.PullRequestTitle(config, sample)}\"";
+        var defaults = new List<string>();
+        if (string.IsNullOrWhiteSpace(config.BranchTemplate)) { defaults.Add("branchTemplate"); }
+        if (string.IsNullOrWhiteSpace(config.CommitTemplate)) { defaults.Add("commitTemplate"); }
+        if (string.IsNullOrWhiteSpace(config.PrTitleTemplate)) { defaults.Add("prTitleTemplate"); }
+        // A default was not checked against the repository's history, so it must not read as "ok".
+        return defaults.Count == 0
+            ? new CheckResult(CheckStatus.Ok, "naming", detail)
+            : new CheckResult(CheckStatus.Warn, "naming", $"{detail}; defaults, not checked against the repository: {string.Join(", ", defaults)}",
+                "Set the templates to match your history (the add-project review page proposes them), or accept the defaults.");
     }
 
     private static async Task<CheckResult> ContextCheckAsync(string projectRoot, AutopilotConfig config, GitClient? git, ResolvedBranch? baseBranch, CancellationToken ct)
@@ -357,8 +466,9 @@ public static partial class DoctorCommand
     }
 
     private static async Task<IReadOnlyList<CheckResult>> BuildAndTestChecksAsync(
-        string projectRoot, AutopilotConfig? config, GitClient? git, ResolvedBranch? baseBranch, BaseResolution? resolution, DoctorOptions options, CancellationToken ct)
+        string projectRoot, AutopilotConfig? config, GitClient? git, ResolvedBranch? baseBranch, BaseResolution? resolution, DoctorOptions options, TextWriter output, CancellationToken ct)
     {
+        var interval = options.ProgressInterval is { } p && p > TimeSpan.Zero ? p : TimeSpan.FromSeconds(30);
         if (options.SkipBuild)
         {
             return [new(CheckStatus.Skip, "build command", "--skip-build"), new(CheckStatus.Skip, "test command", "--skip-build")];
@@ -383,10 +493,19 @@ public static partial class DoctorCommand
         if (options.InPlace)
         {
             where = "in the project folder";
-            build = await ShellRunner.RunAsync(config.Commands.Build, projectRoot, BuildTimeout, GateFactsCollector.CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
-            test = build.Succeeded
-                ? await ShellRunner.RunAsync(config.Commands.Test, projectRoot, BuildTimeout, GateFactsCollector.CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false)
-                : null;
+            await output.WriteLineAsync("running build in the project folder (can take minutes; use --skip-build to skip) ...").ConfigureAwait(false);
+            build = await WithProgressAsync(output, interval, "running build",
+                () => ShellRunner.RunAsync(config.Commands.Build, projectRoot, BuildTimeout, GateFactsCollector.CommandEnvironment, ct, config.PassEnvironment), ct).ConfigureAwait(false);
+            if (build.Succeeded)
+            {
+                await output.WriteLineAsync("running tests in the project folder ...").ConfigureAwait(false);
+                test = await WithProgressAsync(output, interval, "running tests",
+                    () => ShellRunner.RunAsync(config.Commands.Test, projectRoot, BuildTimeout, GateFactsCollector.CommandEnvironment, ct, config.PassEnvironment), ct).ConfigureAwait(false);
+            }
+            else
+            {
+                test = null;
+            }
             counts = TrxCounts.None;
         }
         else
@@ -400,7 +519,9 @@ public static partial class DoctorCommand
             where = $"on a clean checkout of {(resolution?.UsesOrigin == true ? "origin/" : string.Empty)}{config.BaseBranch} ({Short(baseBranch.Commit)}), like the gate";
             var worktreeRoot = options.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(projectRoot);
             var collector = new GateFactsCollector(git, config, worktreeRoot) { CommandTimeout = BuildTimeout };
-            var run = await collector.BuildAndTestCommitAsync(CheckoutName, "check", baseBranch.Commit, new StringBuilder(), ct).ConfigureAwait(false);
+            await output.WriteLineAsync("running build and tests on a clean checkout (can take minutes; use --skip-build to skip) ...").ConfigureAwait(false);
+            var run = await WithProgressAsync(output, interval, "running build and tests",
+                () => collector.BuildAndTestCommitAsync(CheckoutName, "check", baseBranch.Commit, new StringBuilder(), ct), ct).ConfigureAwait(false);
             build = run.Build!;
             test = run.Test;
             counts = run.Counts;

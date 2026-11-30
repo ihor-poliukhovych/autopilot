@@ -28,7 +28,7 @@ public sealed record PipelineInput(
 public sealed record PipelineDot(string Step, string State);
 
 /// <summary>What the Pipeline card needs: the dots, the outside-autopilot flag, the release and the action-due flag.</summary>
-public sealed record PipelineCard(IReadOnlyList<PipelineDot> Dots, bool OutsideAutopilot, string? Release, bool ActionDue, string? ActionLabel, IReadOnlyList<string> Labels, IReadOnlyList<PipelineStage>? Stages = null, PipelineDetail? Detail = null, bool HasSystemDiff = false);
+public sealed record PipelineCard(IReadOnlyList<PipelineDot> Dots, bool OutsideAutopilot, string? Release, bool ActionDue, string? ActionLabel, IReadOnlyList<string> Labels, IReadOnlyList<PipelineStage>? Stages = null, PipelineDetail? Detail = null, bool HasSystemDiff = false, bool ByPool = false, string? Cost = null);
 
 /// <summary>One field of the detail meta line: its text and an optional link.</summary>
 public sealed record PipelineMetaPart(string Text, string? Href = null);
@@ -71,7 +71,7 @@ public static class PipelineSteps
     public const string VerifiedProd = "verified:prod";
 
     /// <summary>The card of one list entry; <paramref name="jobActive"/> says whether an implement job is running for it.</summary>
-    public static PipelineCard CardOf(WorkItemListEntry item, bool jobActive, int eventCount = 0, bool hasSystemDiff = false)
+    public static PipelineCard CardOf(WorkItemListEntry item, bool jobActive, int eventCount = 0, bool hasSystemDiff = false, bool byPool = false, decimal? costUsd = null)
     {
         var run = item.LastRun;
         var input = new PipelineInput(
@@ -79,7 +79,7 @@ public static class PipelineSteps
             run?.HumanDecision?.ToString().ToLowerInvariant(), jobActive, item.InPool);
         var dots = Dots(input);
         var (due, label) = ActionDue(dots);
-        return new PipelineCard(dots, IsOutsideAutopilot(input), ReleaseOf(item.Labels), due, label, item.Labels ?? [], Stages(dots), DetailOf(item, eventCount), hasSystemDiff && run is not null);
+        return new PipelineCard(dots, IsOutsideAutopilot(input), ReleaseOf(item.Labels), due, label, item.Labels ?? [], Stages(dots), DetailOf(item, eventCount), hasSystemDiff && run is not null, byPool || item.InPool, costUsd is { } cost ? PipelineRunView.Money(cost) : null);
     }
 
     /// <summary>
@@ -171,6 +171,8 @@ public static class PipelineSteps
     public static IReadOnlyList<PipelineDot> Dots(PipelineInput i)
     {
         var labels = i.Labels ?? [];
+        // A run that ended as "not ready" or "not found" made no draft (the agent could not run, or the item has no triage).
+        var hasRun = i.HasRun && !string.Equals(i.RunOutcome, "notready", StringComparison.OrdinalIgnoreCase) && !string.Equals(i.RunOutcome, "notfound", StringComparison.OrdinalIgnoreCase);
         bool Has(string l) => labels.Any(x => string.Equals(x.Trim(), l, StringComparison.OrdinalIgnoreCase));
         var prod = Has(VerifiedProd);
         var dev = Has(VerifiedDev) || prod;
@@ -181,19 +183,19 @@ public static class PipelineSteps
         var rejectedByPerson = string.Equals(i.HumanDecision, "rejected", StringComparison.OrdinalIgnoreCase) && !merged;
         var gateRejected = string.Equals(i.GateVerdict, "rejected", StringComparison.OrdinalIgnoreCase);
         var failed = string.Equals(i.RunOutcome, "failed", StringComparison.OrdinalIgnoreCase);
-        var draft = i.HasRun && !gateRejected && !failed && !merged && !rejectedByPerson;
+        var draft = hasRun && !gateRejected && !failed && !merged && !rejectedByPerson;
 
-        var started = !string.IsNullOrEmpty(i.TriageLabel) || i.HasRun || i.InPool || i.JobActive || merged;
+        var started = !string.IsNullOrEmpty(i.TriageLabel) || hasRun || i.InPool || i.JobActive || merged;
         var start = started ? DotState.Done : DotState.Current;
-        var qualify = needsHuman && !i.HasRun && !merged ? DotState.Problem
-            : ready || i.HasRun || merged ? DotState.Done
+        var qualify = needsHuman && !hasRun && !merged ? DotState.Problem
+            : ready || hasRun || merged ? DotState.Done
             : started ? DotState.Current : DotState.Pending;
 
         string implement;
         if (merged) implement = DotState.Done;
         else if (i.JobActive) implement = DotState.Current;
         else if (gateRejected || failed || rejectedByPerson) implement = DotState.Problem;
-        else if (i.HasRun) implement = DotState.Done;
+        else if (hasRun) implement = DotState.Done;
         else if (ready) implement = DotState.Current;
         else implement = DotState.Pending;
 

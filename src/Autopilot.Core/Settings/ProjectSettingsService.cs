@@ -72,6 +72,17 @@ public sealed class ProjectSettingsService(string repositoryRoot, string? dataFo
         return Read();
     }
 
+    /// <summary>Removes one top-level setting from the file, keeping every other key. Nothing happens when it is not there.</summary>
+    public void RemoveKey(string key)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        var current = ParseObject(File.ReadAllText(Path), Path);
+        if (current.Remove(key))
+        {
+            File.WriteAllText(Path, current.ToJsonString(Indented) + Environment.NewLine);
+        }
+    }
+
     /// <summary>The context entries of the settings that exist in the repository, with their files.</summary>
     public IReadOnlyList<string> ListContextFiles()
     {
