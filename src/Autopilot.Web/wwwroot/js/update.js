@@ -12,8 +12,8 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 /** The text for the footer: "Autopilot 0.1.0 (abc1234)". */
 export const versionLabel = status => `Autopilot ${status.current.display}`;
 
-/** Why the update was refused and what to do: names the busy projects and offers to pause their pools. */
-function busyNote(status, reload) {
+/** The warning for an update while work runs: names the busy projects, offers to pause their pools or to continue anyway. */
+function busyNote(status, reload, proceed) {
   if (!status.busy.length) return null;
   const pause = h('button', { type: 'button' }, 'Pause the pool');
   pause.addEventListener('click', () => busy(pause, async () => {
@@ -23,9 +23,12 @@ function busyNote(status, reload) {
     toast('The pool is paused. It stops starting new tasks; wait for the running work to finish, then update.');
     await reload();
   }));
-  return h('div', { class: 'update-busy' },
-    h('p', { class: 'small' }, 'Work is running: ', status.busy.map(p => `${p.key} (${p.reason})`).join('; '), '. Pause the pool and let the work finish.'),
-    pause);
+  const anyway = h('button', { type: 'button' }, 'Continue anyway');
+  anyway.addEventListener('click', () => busy(anyway, proceed));
+  return h('div', { class: 'update-busy banner warn', role: 'alert' },
+    h('p', { class: 'small' }, h('b', {}, 'Work is running: '), status.busy.map(p => `${p.key} (${p.reason})`).join('; '), '.'),
+    h('p', { class: 'small' }, 'It is safer to pause the pool and let the work finish. If you continue, running tasks may be interrupted. If running work keeps the program files locked, the install fails.'),
+    h('div', { class: 'row' }, pause, anyway));
 }
 
 /** Shows the log of a running update and follows it until it ends or the app comes back with the new version. */
@@ -65,12 +68,14 @@ async function follow(box, before) {
   result.replaceChildren(h('div', { class: 'banner bad' }, 'Autopilot did not come back in time. Run "autopilot ui" yourself; the log is in the updates folder of the workspace.'));
 }
 
-/** Presses Update: starts it on the server, then follows the log. Refusals are shown in place. */
-async function start(box, status, reload) {
+/** Presses Update: starts it on the server, then follows the log. Running work gives a warning; other refusals are shown in place. */
+async function start(box, status, reload, force = false) {
   try {
-    await post('/update/start');
+    await post('/update/start', { force });
   } catch (e) {
-    box.replaceChildren(h('div', { class: 'banner bad' }, e.message), busyNote(status, reload));
+    const fresh = force ? status : await get('/update').catch(() => status);
+    const warning = force ? null : busyNote(fresh, reload, () => start(box, fresh, reload, true));
+    box.replaceChildren(warning || h('div', { class: 'banner bad' }, e.message));
     return;
   }
   await follow(box, status.current.number);

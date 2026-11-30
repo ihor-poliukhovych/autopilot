@@ -150,7 +150,11 @@ public sealed class UpdateService
     /// <c>dotnet tool update</c>. Refuses while work runs or when the clone has local changes; shows the commands where it cannot run.
     /// </summary>
     /// <param name="restart">The program that starts the UI again after a deferred update; null when no UI runs.</param>
-    public async Task<UpdateResult> ApplyAsync(UpdateInfo info, Action<string>? progress, UpdateRestart? restart, CancellationToken ct)
+    public Task<UpdateResult> ApplyAsync(UpdateInfo info, Action<string>? progress, UpdateRestart? restart, CancellationToken ct) =>
+        ApplyAsync(info, progress, restart, ignoreRunningWork: false, ct);
+
+    /// <param name="ignoreRunningWork">True when a person saw that work runs and chose to continue anyway.</param>
+    public async Task<UpdateResult> ApplyAsync(UpdateInfo info, Action<string>? progress, UpdateRestart? restart, bool ignoreRunningWork, CancellationToken ct)
     {
         Directory.CreateDirectory(UpdatesFolder);
         File.WriteAllText(LogPath, string.Empty);
@@ -181,7 +185,12 @@ public sealed class UpdateService
                 return End(new UpdateResult(UpdateState.Refused, "This build does not know which commit it came from, so it cannot tell what to update."), "refused");
             }
 
-            if (UpdateGuard.Sentence(UpdateGuard.Busy(_workspace, _options.IsProcessAlive, _options.Now())) is { } busy)
+            var running = UpdateGuard.Busy(_workspace, _options.IsProcessAlive, _options.Now());
+            if (ignoreRunningWork && running.Count > 0)
+            {
+                Log("Continuing although work runs, as chosen: " + string.Join("; ", running.Select(b => $"in project {b.Key} {b.Reason}")));
+            }
+            else if (UpdateGuard.Sentence(running) is { } busy)
             {
                 return End(new UpdateResult(UpdateState.Refused, busy), "refused");
             }
