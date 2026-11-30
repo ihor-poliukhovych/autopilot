@@ -276,7 +276,7 @@ public static class PromptLibrary
             text.AppendLine();
         }
 
-        AppendWorkItem(text, item, triage.AcceptanceCriteria);
+        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
         text.AppendLine("## Writable paths");
         text.AppendLine();
         text.AppendLine("You may create or change files only where one of these glob patterns matches (relative to the worktree root). Never under `.autopilot/`.");
@@ -309,7 +309,7 @@ public static class PromptLibrary
         var text = new StringBuilder();
         text.AppendLine("Write the failing tests for this work item. Do not implement it.");
         text.AppendLine();
-        AppendWorkItem(text, item, triage.AcceptanceCriteria);
+        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
         text.AppendLine("## Test paths");
         text.AppendLine();
         text.AppendLine("You may create or change files only where one of these glob patterns matches (relative to the worktree root). Every other write is denied and fails the step. Never under `.autopilot/`.");
@@ -359,7 +359,13 @@ public static class PromptLibrary
             text.AppendLine();
         }
 
-        AppendWorkItem(text, item, triage.AcceptanceCriteria);
+        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
+        if (triage.AcceptanceTests is { Count: > 0 } || Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body).Items.Count > 0)
+        {
+            text.AppendLine("Check the diff against each acceptance test above, one by one. For every acceptance test that the diff does not clearly satisfy or prove with a test, add a finding that names it.");
+            text.AppendLine();
+        }
+
         text.AppendLine("## Diff");
         text.AppendLine();
         var shown = diff.Length > MaxDiffChars
@@ -378,16 +384,33 @@ public static class PromptLibrary
         return text.ToString();
     }
 
-    private static void AppendWorkItem(StringBuilder text, WorkItem item, IReadOnlyList<string>? criteria)
+    private static void AppendWorkItem(StringBuilder text, WorkItem item, IReadOnlyList<string>? criteria, IReadOnlyList<string>? givenTests = null)
     {
+        var parsed = Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body);
+        var tests = givenTests is { Count: > 0 } ? givenTests : parsed.Items;
+        var story = parsed.Items.Count > 0 ? parsed.Story : item.Body;
         text.AppendLine($"## Work item {item.Id}: {item.Title}");
         text.AppendLine();
-        text.AppendLine(string.IsNullOrWhiteSpace(item.Body) ? "(no description)" : item.Body.Trim());
+        text.AppendLine(string.IsNullOrWhiteSpace(story) ? "(no description)" : story.Trim());
         text.AppendLine();
         AppendImages(text, item.Images, "## Images of this work item");
         if (item.Labels.Count > 0)
         {
             text.AppendLine($"Labels: {string.Join(", ", item.Labels)}");
+            text.AppendLine();
+        }
+
+        if (tests.Count > 0)
+        {
+            text.AppendLine("## Acceptance tests");
+            text.AppendLine();
+            text.AppendLine("Written by a person. They are the first source of \"done\": the change is done when each one holds. Do not reinterpret them; the criteria from triage below come second.");
+            text.AppendLine();
+            foreach (var test in tests)
+            {
+                text.AppendLine($"- {test}");
+            }
+
             text.AppendLine();
         }
 

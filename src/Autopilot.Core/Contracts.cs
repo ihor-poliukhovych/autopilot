@@ -37,7 +37,8 @@ public enum RiskLevel
 /// to write; the pool uses them to run tasks with disjoint paths together. Both are null in older results.
 /// <paramref name="Slices"/> is the ordered slice plan of a big agent-ready task (2 to 6 vertical slices, run one
 /// after another on one branch), null when the task runs as one piece. <paramref name="ReviewEachSlice"/> asks
-/// for a review after every slice instead of once after the last.
+/// for a review after every slice instead of once after the last. <paramref name="AcceptanceTests"/> are the person's
+/// own acceptance tests, passed through unchanged; <paramref name="AcceptanceCriteria"/> are always triage's own.
 /// </summary>
 public sealed record TriageResult(
     TriageLabel Label,
@@ -49,7 +50,8 @@ public sealed record TriageResult(
     string? Topic = null,
     IReadOnlyList<string>? WritePaths = null,
     IReadOnlyList<TriageSlice>? Slices = null,
-    bool ReviewEachSlice = false)
+    bool ReviewEachSlice = false,
+    IReadOnlyList<string>? AcceptanceTests = null)
 {
     /// <summary>How many slices the plan has; 1 for a task without a plan.</summary>
     public int SliceCount => Slices is { Count: > 1 } s ? s.Count : 1;
