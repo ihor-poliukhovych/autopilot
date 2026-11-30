@@ -448,6 +448,10 @@ public sealed class PoolUnattendedCliTests : IDisposable
 
         Assert.NotEqual(0, (await Cli("schedule", "set", "--at", "2020-01-01 02:00", "--yes", "--project", "demo")).Exit);
         Assert.NotEqual(0, (await Cli("schedule", "set", "--at", "02:00", "--repeat", "someday", "--yes", "--project", "demo")).Exit);
+
+        // The weekly mon,fri 03:30 schedule above counts as missed on a Monday or Friday after 03:30 (the test failed on
+        // Monday 30 Nov 2026); catch-up is checked on the one-time future run, which no clock can have missed.
+        Assert.Equal(0, (await Cli("schedule", "set", "--at", "2099-01-05 02:00", "--yes", "--project", "demo")).Exit);
         Assert.Contains("No scheduled run was missed", (await Cli("schedule", "catch-up", "--project", "demo")).Out, StringComparison.Ordinal);
     }
 
