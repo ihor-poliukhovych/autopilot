@@ -1,0 +1,144 @@
+// Runs the real home page module (wwwroot/js/home.js) against a small fake DOM and a fake fetch.
+// Usage: node home-harness.mjs <scenario> <js folder>. Prints one JSON object; HomePageTests asserts on it.
+
+class FakeNode {
+  constructor() { this.parentNode = null; }
+  remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(c => c !== this); this.parentNode = null; }
+}
+class FakeText extends FakeNode {
+  constructor(text) { super(); this.text = String(text); }
+  get textContent() { return this.text; }
+}
+class FakeElement extends FakeNode {
+  constructor(tag) {
+    super();
+    this.tagName = String(tag).toUpperCase(); this.children = []; this.attrs = {}; this.listeners = {}; this.style = { cssText: '' };
+    this.className = ''; this.value = ''; this.dataset = {}; this.hidden = false; this.disabled = false;
+    const self = this;
+    this.classList = {
+      add: c => { if (!self.hasClass(c)) self.className = (self.className + ' ' + c).trim(); },
+      remove: c => { self.className = self.className.split(/\s+/).filter(x => x && x !== c).join(' '); },
+      toggle: (c, on) => { if (on ?? !self.hasClass(c)) self.classList.add(c); else self.classList.remove(c); },
+      contains: c => self.hasClass(c),
+    };
+  }
+  hasClass(c) { return this.className.split(/\s+/).includes(c); }
+  get textContent() { return this.children.map(c => c.textContent).join(''); }
+  set textContent(v) { this.replaceChildren(); this.append(String(v)); }
+  setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'class') this.className = String(v); if (k.startsWith('data-')) this.dataset[k.slice(5).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = String(v); }
+  getAttribute(k) { return k === 'class' ? this.className : (this.attrs[k] ?? null); }
+  hasAttribute(k) { return k in this.attrs; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+  removeEventListener() {}
+  focus() {}
+  append(...items) {
+    for (const item of items) {
+      const node = item instanceof FakeNode ? item : new FakeText(item);
+      node.remove(); node.parentNode = this; this.children.push(node);
+    }
+  }
+  replaceChildren(...items) { for (const c of this.children) c.parentNode = null; this.children = []; this.append(...items); }
+  matches(sel) {
+    const re = /([a-zA-Z][\w-]*)|\.([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/g;
+    let m; let any = false;
+    while ((m = re.exec(sel))) {
+      any = true;
+      if (m[1] && this.tagName !== m[1].toUpperCase()) return false;
+      if (m[2] && !this.hasClass(m[2])) return false;
+      if (m[3]) { const v = this.getAttribute(m[3]); if (v === null || (m[4] !== undefined && v !== m[4])) return false; }
+    }
+    return any;
+  }
+  querySelectorAll(sel, out = []) { for (const c of this.children) if (c instanceof FakeElement) { if (c.matches(sel)) out.push(c); c.querySelectorAll(sel, out); } return out; }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
+  click() { for (const fn of this.listeners.click ?? []) fn({ type: 'click', target: this, preventDefault() {}, stopPropagation() {} }); }
+}
+
+const toasts = new FakeElement('div');
+globalThis.Node = FakeNode;
+globalThis.document = {
+  createElement: t => new FakeElement(t),
+  createElementNS: (_ns, t) => new FakeElement(t),
+  createTextNode: t => new FakeText(t),
+  getElementById: id => (id === 'toasts' ? toasts : null),
+  activeElement: null,
+  hidden: false,
+};
+globalThis.location = { hash: '' };
+globalThis.addEventListener = () => {};
+globalThis.removeEventListener = () => {};
+globalThis.setTimeout = (fn) => { fn(); return 0; };
+globalThis.clearTimeout = () => {};
+
+const calls = [];
+let routes = {};
+globalThis.fetch = async (url, options = {}) => {
+  const method = options.method || 'GET';
+  const path = url.replace(/^\/api/, '').split('?')[0];
+  calls.push(`${method} ${path}`);
+  const handler = routes[`${method} ${path}`];
+  const [status, data] = handler ? await handler() : [404, { error: `no route ${method} ${path}` }];
+  return { ok: status >= 200 && status < 300, status, headers: { get: () => null }, text: async () => (data === undefined ? '' : JSON.stringify(data)) };
+};
+const tick = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
+
+const [, , scenario, srcDir] = process.argv;
+const { pathToFileURL } = await import('node:url');
+const { resolve } = await import('node:path');
+const home = await import(pathToFileURL(resolve(srcDir, 'home.js')).href);
+
+const names = { a: 'Alpha', b: 'Beta', c: 'Gamma' };
+const state = { projects: Object.entries(names).map(([key, displayName]) => ({ key, displayName })) };
+const iso = '2026-11-30T08:00:00Z';
+const summary = view => view.querySelectorAll('.w-row').map(r => ({
+  kind: r.dataset.kind, project: r.querySelector('[data-part="project"]').textContent, id: r.dataset.id,
+  action: r.querySelector('[data-action]').dataset.action, href: r.querySelector('[data-action]').getAttribute('href'),
+  buttons: r.querySelectorAll('button').length + r.querySelectorAll('a').length,
+}));
+
+let result;
+async function open() {
+  const view = new FakeElement('main');
+  await home.render({ view, state });
+  await tick();
+  return view;
+}
+switch (scenario) {
+  case 'mixed': {
+    routes = {
+      'GET /projects/a/inbox': () => [200, [
+        { kind: 'paused', id: 'pause', title: 'Pool paused', parkReason: 'usage limit', createdAt: iso },
+        { kind: 'question', id: 7, title: 'Pick a colour', question: { question: 'Which?' }, createdAt: iso }]],
+      'GET /projects/a/inbox/answered': () => [200, [{ id: 1 }, { id: 2 }]],
+      'GET /projects/b/inbox': () => [200, [{ kind: 'parked', id: 12, title: 'Stuck task', parkReason: 'gate failed', createdAt: iso }]],
+      'GET /projects/b/inbox/answered': () => [200, []],
+      'GET /projects/c/inbox': () => [500, { error: 'boom' }],
+      'GET /projects/c/inbox/answered': () => [200, []],
+      'POST /projects/a/pool/resume': () => [200, {}],
+      'POST /projects/b/pool/parked/12/unpark': () => [200, {}],
+    };
+    const view = await open();
+    const rows = summary(view);
+    view.querySelectorAll('button').find(b => b.dataset.action === 'resume').click();
+    view.querySelectorAll('button').find(b => b.dataset.action === 'retry').click();
+    await tick();
+    result = {
+      rows,
+      errors: view.querySelectorAll('[data-part="home-error"]').map(e => ({ project: e.dataset.project, text: e.textContent })),
+      decisions: view.querySelectorAll('[data-part="home-decisions"]').map(e => ({ project: e.dataset.project, text: e.textContent, href: e.querySelector('a').getAttribute('href') })),
+      empty: view.querySelector('.empty') !== null,
+      posts: calls.filter(c => c.startsWith('POST')),
+    };
+    break;
+  }
+  case 'empty': {
+    routes = Object.fromEntries(Object.keys(names).flatMap(k => [[`GET /projects/${k}/inbox`, () => [200, []]], [`GET /projects/${k}/inbox/answered`, () => [200, []]]]));
+    const view = await open();
+    const empty = view.querySelector('.empty');
+    result = { rows: summary(view).length, text: empty?.textContent ?? null, link: empty?.querySelector('a')?.getAttribute('href') ?? null };
+    break;
+  }
+  default: throw new Error('unknown scenario ' + scenario);
+}
+console.log(JSON.stringify(result));

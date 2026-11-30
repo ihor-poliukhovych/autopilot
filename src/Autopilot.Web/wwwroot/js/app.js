@@ -2,6 +2,7 @@ import { get, ApiError } from './api.js';
 import { h, clear, toast, loading } from './dom.js';
 import * as projects from './projects.js';
 import * as inbox from './inbox.js';
+import * as home from './home.js';
 import * as pipeline from './pipeline.js';
 import * as tasks from './tasks.js';
 import * as pool from './pool.js';
@@ -139,6 +140,10 @@ async function route() {
     } else if (r.name === 'not-found') {
       document.title = 'Not found · Autopilot';
       stage.append(notFound(r.path, '#/projects', 'Go to Projects'));
+    } else if (r.name === 'home') {
+      document.title = 'Needs you · Autopilot';
+      await refreshState();
+      stop = await home.render({ view: stage, state, go }) || null;
     } else {
       await refreshState();
       stop = await projects.render({ view: stage, state, go }) || null;
