@@ -54,7 +54,19 @@ export function renderShell(id, { store, state = 'open', readOnly = false, onSav
     onClose: actions.close && (number => actions.close(number)),
     onReopen: actions.reopen && (number => actions.reopen(number)),
   });
-  const editor = TextEditor({ store: changes, readOnly });
+  // The side-panel chips (or the store lists while the panel has none) are what the 'Read from the text' strip compares with.
+  const list = (chips, get, name) => (chips ? chips[get]() : Array.isArray(changes.get(name)) ? changes.get(name) : undefined);
+  const editor = TextEditor({ store: changes, readOnly, helper: {
+    getPanel: () => {
+      const paths = list(panel.pathChips, 'getPaths', 'paths');
+      const labels = list(panel.labelChips, 'getLabels', 'labels');
+      return paths || labels ? { paths, labels } : null;
+    },
+    onFocusPaths: () => {
+      panel.sections.Paths.toggle(true);
+      panel.sections.Paths.querySelector?.('.te-path-input')?.focus?.();
+    },
+  } });
   const header = h('header', { class: 'te-header', 'data-part': 'te-header' }, head);
   const progress = h('div', { class: 'te-progress', 'data-part': 'te-progress', 'aria-hidden': 'true' });
   progress.hidden = true;
