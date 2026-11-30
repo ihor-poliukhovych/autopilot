@@ -49,11 +49,26 @@ public sealed partial class PoolParkedRecheck(
         "decisions in this run",
     ];
 
+    /// <summary>
+    /// How long an infrastructure park waits before its one extra try when no pool pause came with it.
+    /// </summary>
+    public static readonly TimeSpan MinInfrastructureWait = TimeSpan.FromMinutes(30);
+
+    // Only the messages of a failed worktree setup or a held lock: a reason that merely mentions the worktree (an
+    // integration merge conflict, for example) is not an infrastructure error.
     private static readonly string[] InfrastructureMarkers =
     [
-        "worktree",
+        "creating worktree",
+        "worktree add",
+        "could not create the worktree",
+        "could not set up the worktree",
+        "worktree setup failed",
+        "could not create work tree",
+        "worktree is locked",
+        "is already checked out",
         "in use by another process",
         "index.lock",
+        ".lock': file exists",
         "git lock",
         "usage limit",
     ];
@@ -128,13 +143,15 @@ public sealed partial class PoolParkedRecheck(
     /// Autopilot mode answers questions. <paramref name="mergedSince"/> tells whether a task merged after a time;
     /// <paramref name="reserve"/> counts an agent run against the budget (null when allowed, else why not);
     /// <paramref name="nextDecision"/> counts a decision against <c>pool.master.maxDecisionsPerRun</c>.
+    /// <paramref name="putBack"/>, when given, hears of each put-back at once, just before the task is added to the pool.
     /// Returns the decisions made, in order; their tasks are back in the pool.
     /// </summary>
     public async Task<IReadOnlyList<PoolDecision>> RunAsync(
         Func<string, DateTimeOffset, bool> mergedSince,
         Func<string?, string, string?> reserve,
         Func<int> nextDecision,
-        CancellationToken ct)
+        CancellationToken ct,
+        Action<PoolDecision>? putBack = null)
     {
         ArgumentNullException.ThrowIfNull(mergedSince);
         ArgumentNullException.ThrowIfNull(reserve);
@@ -192,9 +209,13 @@ public sealed partial class PoolParkedRecheck(
                 }
 
                 state.Unpark(parked.WorkItemId);
-                pool.Add(parked.WorkItemId);
                 var answer = cause == Cause.Infrastructure ? InfrastructureAnswer : DependencyAnswer;
-                made.Add(state.AddDecision(parked.WorkItemId, DecisionKinds.PutBack, "Parked: " + parked.Reason, answer, why, null, clock.GetUtcNow()));
+                var decision = state.AddDecision(parked.WorkItemId, DecisionKinds.PutBack, "Parked: " + parked.Reason, answer, why, null, clock.GetUtcNow());
+                made.Add(decision);
+
+                // The caller hears of the put-back before the task is in the queue, so it never sees the task run first.
+                putBack?.Invoke(decision);
+                pool.Add(parked.WorkItemId);
             }
         }
         finally
@@ -214,7 +235,17 @@ public sealed partial class PoolParkedRecheck(
 
     private string? InfrastructureGone(ParkedTask parked)
     {
-        if (state.CurrentPause() is { } pause && (PoolStateStore.IsPersonPause(pause) || pause.RetryAt is null || pause.RetryAt > clock.GetUtcNow()))
+        var now = clock.GetUtcNow();
+        var pause = state.CurrentPause();
+        if (pause is not null && (PoolStateStore.IsPersonPause(pause) || pause.RetryAt is null || pause.RetryAt > now))
+        {
+            return null;
+        }
+
+        // The pause the park came with has ended; without one (a lock never pauses the pool) wait a while first, so
+        // the one extra try is not spent while the cause is still there.
+        var pauseEnded = pause?.RetryAt is { } retryAt && retryAt >= parked.ParkedAt;
+        if (!pauseEnded && now - parked.ParkedAt < MinInfrastructureWait)
         {
             return null;
         }

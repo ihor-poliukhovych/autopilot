@@ -159,6 +159,62 @@ public sealed class PoolParkedRecheckTests : IDisposable
     }
 
     [Fact]
+    public async Task An_infrastructure_park_without_a_pause_waits_before_its_extra_try()
+    {
+        // A lock held by another process never pauses the pool: the park waits a while, not just for the next merge.
+        _state.Park("5", null, LockReason, _clock.GetUtcNow());
+
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        Assert.Empty(await RecheckAsync());
+        Assert.Single(_state.Parked());
+
+        _clock.Advance(PoolParkedRecheck.MinInfrastructureWait);
+        Assert.Single(await RecheckAsync());
+        Assert.Empty(_state.Parked());
+    }
+
+    [Fact]
+    public async Task An_infrastructure_park_comes_back_when_the_pause_it_came_with_has_ended()
+    {
+        _state.Pause("Claude Code was rate limited.", _clock.GetUtcNow().AddMinutes(10), _clock.GetUtcNow());
+        _state.Park("5", null, "The task could not be triaged: You've hit your usage limit.", _clock.GetUtcNow());
+
+        Assert.Empty(await RecheckAsync());
+
+        _clock.Advance(TimeSpan.FromMinutes(11));
+        Assert.Single(await RecheckAsync());
+    }
+
+    [Fact]
+    public async Task A_park_that_only_mentions_the_worktree_is_not_an_infrastructure_error()
+    {
+        var conflict = new ParkedTask("7", null, "The merge into the integration branch conflicts in the worktree: src/A.cs.", _clock.GetUtcNow().AddDays(-1));
+
+        Assert.Null(PoolParkedRecheck.Classify(conflict, [], []));
+        Assert.Equal(PoolParkedRecheck.Cause.Infrastructure,
+            PoolParkedRecheck.Classify(conflict with { Reason = "fatal: Unable to create 'C:/repo/.git/index.lock': File exists." }, [], []));
+
+        _state.Park("7", null, conflict.Reason, conflict.ParkedAt);
+        Assert.Empty(await RecheckAsync((_, _) => true));
+        Assert.Single(_state.Parked());
+    }
+
+    [Fact]
+    public async Task Each_put_back_is_handed_over_before_its_task_is_in_the_queue()
+    {
+        DependsOnOne("2");
+        Park("2", WaitingReason);
+        var seen = new List<(string Id, bool Queued)>();
+
+        var made = await Recheck().RunAsync((_, _) => true, (_, _) => null, () => 0, CancellationToken.None,
+            d => seen.Add((d.WorkItemId, _pool.List().Any(e => e.WorkItemId == d.WorkItemId))));
+
+        Assert.Single(made);
+        Assert.Equal([("2", false)], seen);
+        Assert.Contains(_pool.List(), e => e.WorkItemId == "2");
+    }
+
+    [Fact]
     public async Task A_person_pause_keeps_an_infrastructure_park_parked()
     {
         Park("5", "The task could not be triaged: You've hit your usage limit.");

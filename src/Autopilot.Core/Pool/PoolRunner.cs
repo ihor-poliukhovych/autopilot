@@ -356,7 +356,10 @@ public sealed class PoolRunner(
             ? new PoolParkedRecheck(state, pool, recheckTasks, _options.Config, clock)
             : null;
         var mergedAt = new System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset>(StringComparer.Ordinal);
-        var putBack = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        // Each put-back and each start gets the next number, so a put-back is never cleaned up after its task started.
+        var putBack = new System.Collections.Concurrent.ConcurrentQueue<(string Id, long Seq)>();
+        var startedSeq = new System.Collections.Concurrent.ConcurrentDictionary<string, long>(StringComparer.Ordinal);
+        long seq = 0;
         var recheckTask = Task.CompletedTask;
         var recheckAgain = false;
 
@@ -364,9 +367,16 @@ public sealed class PoolRunner(
         {
         while (!ct.IsCancellationRequested)
         {
-            // Tasks the master put back since the last turn may run again in this run.
-            while (putBack.TryDequeue(out var back))
+            // Tasks the master put back since the last turn may run again in this run. A task that runs, or was
+            // started after its put-back, already counts as put back: its state is left alone.
+            while (putBack.TryDequeue(out var entry))
             {
+                var back = entry.Id;
+                if (running.Values.Any(r => r.Id == back) || (startedSeq.TryGetValue(back, out var startSeq) && startSeq > entry.Seq))
+                {
+                    continue;
+                }
+
                 handled.Remove(back);
                 failedIds.Remove(back);
                 finished.Remove(back);
@@ -457,6 +467,7 @@ public sealed class PoolRunner(
                     pending.RemoveAt(i);
                     handled.Add(id);
                     startedIds[id] = true;
+                    startedSeq[id] = Interlocked.Increment(ref seq);
                     tried++;
                     lastWait.Remove(id);
                     var started = clock.GetUtcNow();
@@ -639,13 +650,14 @@ public sealed class PoolRunner(
             {
                 try
                 {
-                    var made = await recheck!.RunAsync(MergedSince, (w, k) => Reserve(w, k, pause: false),
-                        () => Interlocked.Increment(ref decisionsMade), token).ConfigureAwait(false);
-                    foreach (var decision in made)
-                    {
-                        lock (decisions) { decisions.Add(decision); }
-                        putBack.Enqueue(decision.WorkItemId);
-                    }
+                    // Each put-back is handed over at once, before its task is in the queue again.
+                    await recheck!.RunAsync(MergedSince, (w, k) => Reserve(w, k, pause: false),
+                        () => Interlocked.Increment(ref decisionsMade), token,
+                        decision =>
+                        {
+                            lock (decisions) { decisions.Add(decision); }
+                            putBack.Enqueue((decision.WorkItemId, Interlocked.Increment(ref seq)));
+                        }).ConfigureAwait(false);
                 }
                 catch (Exception)
                 {
