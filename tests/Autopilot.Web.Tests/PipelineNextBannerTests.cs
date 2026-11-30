@@ -158,6 +158,16 @@ public sealed class PipelineNextBannerTests
     }
 
     [Fact]
+    public void The_banner_styles_use_tokens_only_and_stack_at_phone_width()
+    {
+        var lines = WwwrootFiles.Read("app.css").Split('\n').Where(l => l.Contains(".next-banner", StringComparison.Ordinal) || l.TrimStart().StartsWith(".stage-reason", StringComparison.Ordinal)).ToList();
+        Assert.NotEmpty(lines);
+        foreach (var l in lines.Where(l => !l.Contains("@media", StringComparison.Ordinal)))
+            Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}\b|rgba?\(", l);
+        Assert.Contains(lines, l => l.Contains("@media (max-width: 640px)", StringComparison.Ordinal) && l.Contains(".next-acts", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void An_agent_ready_task_already_in_the_pool_offers_no_Implement_now()
     {
         var r = PipelineLiveStepsTests.RunNode(Setup + AgentInfo + """
