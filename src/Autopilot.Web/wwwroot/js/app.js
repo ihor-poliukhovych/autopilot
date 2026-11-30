@@ -14,8 +14,10 @@ import { pipelineHref, isOldRuns, runRedirect } from './pipelinelink.js';
 import { headerSwitch, refreshMode } from './settingsautopilot.js';
 import { parseRoute, projectPage } from './routes.js';
 import { watchBuild } from './build.js';
+import { updateBanner } from './update.js';
 import './feedback.js';
 headerSwitch();
+updateBanner(document.getElementById('update-host'));
 
 const TABS = [
   ['inbox', 'Inbox', inbox], ['tasks', 'Tasks', tasks], ['pipeline', 'Pipeline', pipeline], ['pool', 'Pool', pool],
@@ -140,7 +142,7 @@ async function route() {
     } else if (r.name === 'not-found') {
       document.title = 'Not found · Autopilot';
       stage.append(notFound(r.path, '#/projects', 'Go to Projects'));
-    } else if (r.name === 'home') {
+    } else if (r.name === 'needs') {
       document.title = 'Needs you · Autopilot';
       await refreshState();
       stop = await home.render({ view: stage, state, go }) || null;

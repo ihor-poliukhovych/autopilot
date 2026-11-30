@@ -7,5 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <Authors>Ihor Poliukhovych</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <!-- One version for every assembly. The release workflow passes -p:Version=<tag without v>. -->
+    <Version Condition="'$(Version)' == ''">0.1.0</Version>
   </PropertyGroup>
 </Project>

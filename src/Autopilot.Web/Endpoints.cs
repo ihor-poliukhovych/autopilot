@@ -69,6 +69,13 @@ internal static class Endpoints
         api.MapPost("/claude/login", (WebUiOptions o) =>
             o.ClaudeAccount?.StartLogin() ?? new ClaudeLoginStart(false, "claude auth login", ClaudeAccountView.NotAvailable.Problem));
 
+        // ----- Update button: the version, the daily check of the latest release tag, and the update itself -----
+        api.MapGet("/update", (UpdateOperations o, CancellationToken ct) => o.StatusAsync(false, ct));
+        api.MapPost("/update/check", (UpdateOperations o, CancellationToken ct) => o.StatusAsync(true, ct));
+        api.MapPut("/update/settings", (UpdateSettingsBody b, UpdateOperations o) => o.SaveSettings(b));
+        api.MapPost("/update/start", (UpdateStartBody b, UpdateOperations o) => Results.Accepted(null, o.Start(b.Force is true)));
+        api.MapGet("/update/progress", (UpdateOperations o) => o.Progress());
+
         // ----- feedback: builds the prefilled GitHub new-issue address; nothing is sent from here -----
         api.MapPost("/feedback", (FeedbackBody b) => Feedback.Build(b, WebUi.Version, Feedback.OperatingSystem, Feedback.LocalNames()));
         // Error-report mode: the preview only redacts; the confirm redacts again and hands the text to IErrorReportSink.
@@ -103,6 +110,8 @@ internal static class Endpoints
         project.MapGet("/tasks/{number:int}/models", (string key, int number, ProjectScopes p, ModelOperations m) => m.ForTask(p.Get(key), number));
         project.MapPut("/tasks/{number:int}/models", (string key, int number, ModelChangeBody b, ProjectScopes p, ModelOperations m) => m.SaveTask(p.Get(key), number, b));
         project.MapGet("/repo-assets", (string key, ProjectScopes p) => SetupService.RepoAssetsOf(p.Get(key).Project.RepositoryFolder));
+        project.MapPost("/setup/naming-check", (string key, ProjectDraft draft, ProjectScopes p, SetupService s, CancellationToken ct) =>
+            s.NamingCheckAsync(p.Get(key), draft with { Key = key }, ct));
         project.MapPost("/setup/check",(string key, StepBody b, ProjectScopes p, SetupService s, CancellationToken ct) =>
             s.CheckAsync(b.Step, b.Draft with { Key = key, RepositoryFolder = p.Get(key).Project.RepositoryFolder }, ct));
 

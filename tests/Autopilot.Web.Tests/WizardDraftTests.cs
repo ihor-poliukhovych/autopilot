@@ -66,6 +66,7 @@ public sealed class WizardDraftTests
         if (Page("save-restore-create") is not { } r) return;
         Assert.False(r.GetProperty("offerAtFirst").GetBoolean());
         var first = r.GetProperty("first");
+        Assert.Equal("advanced", r.GetProperty("firstMode").GetString()); // the default after an analysis
         Assert.Equal("review", first.GetProperty("mode").GetString());
         Assert.Equal("C:\\code\\Demo\\", first.GetProperty("folder").GetString());
         Assert.Equal("Demo", first.GetProperty("displayName").GetString());

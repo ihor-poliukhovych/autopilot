@@ -46,6 +46,7 @@ public static class UiCommand
                 Sources = backend,
                 AzureDevOps = backend,
                 ClaudeAccount = backend,
+                Updates = context.Updates,
                 Program = new ProgramInfo(file, arguments),
                 Launcher = context.JobLauncher ?? new Autopilot.Core.Jobs.DetachedProcessLauncher(),
                 Killer = context.ProcessKiller ?? new Autopilot.Core.Jobs.ProcessTreeKiller(),

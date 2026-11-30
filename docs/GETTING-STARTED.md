@@ -26,7 +26,27 @@ dotnet tool install --global Autopilot --add-source artifacts
 autopilot --help
 ```
 
-To update later: `dotnet tool update --global Autopilot --add-source artifacts`.
+### Update
+
+Autopilot tells you when `main` has moved on (a quiet banner with an **Update** button, checked once a
+day on GitHub; it sends no project data and can be switched off in Settings). To update, press
+**Update**, or run:
+
+```powershell
+autopilot update --check   # how many commits behind main?
+autopilot update           # git pull, dotnet pack, dotnet tool update in your clone
+```
+
+It uses the clone the tool was built from, refuses while the pool or a job runs or when the clone has
+local changes, keeps the previous version so a failed update goes back, and shows the exact commands
+when it cannot run. Details: [UPDATE.md](UPDATE.md). By hand it is:
+
+```powershell
+cd <your clone>
+git pull --ff-only origin main
+dotnet pack src/Autopilot.Cli -c Release -o artifacts
+dotnet tool update --global Autopilot --add-source artifacts
+```
 
 ## 3. Try the example
 

@@ -80,6 +80,8 @@ h3 { font-size: var(--fs-md); margin: var(--s4) 0 var(--s2); font-weight: 800; }
 p { margin: var(--s2) 0; }
 code, pre, .mono { font-family: var(--mono); font-size: .88em; }
 code { background: var(--log); padding: .1em .35em; border-radius: 4px; }
+/* The command to run by hand (sign-in fallback). */
+.copy-box { display: inline-block; padding: var(--sp-4) var(--sp-8); overflow-wrap: anywhere; user-select: all; }
 pre { background: var(--log); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--s3); overflow: auto; max-height: 28rem; margin: var(--s2) 0; white-space: pre; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .muted { color: var(--muted); }
@@ -302,6 +304,24 @@ td.actions { white-space: nowrap; text-align: right; }
 .banner.bad { background: var(--red-soft); border-color: var(--red); }
 .banner.info { background: var(--sel); border-color: var(--blue); }
 .banner ul { margin: .3rem 0 0 1.1rem; padding: 0; }
+.banner.ok { background: var(--green-soft); border-color: var(--green); }
+
+/* update banner: quiet strip under the tabs; the Update button and its log */
+/* The update pill in the header (right group) and its popover. No banner row: the tabs do not move. */
+.update-host { position: relative; }
+.update-pill { display: inline-flex; align-items: center; gap: var(--sp-6); min-height: 28px; padding: 0 10px; border-radius: var(--radius-pill); border: 1px solid var(--blue); background: var(--blue-soft); color: var(--link); font-size: var(--fs-sm); font-weight: 700; white-space: nowrap; }
+.update-pill:hover { background: var(--blue-soft); border-color: var(--blue-hover); }
+.update-pill[aria-expanded="true"] { background: var(--blue); color: var(--surface); }
+.update-pill-label { margin-right: -4px; }
+.update-pop { position: absolute; right: 0; top: calc(100% + var(--sp-6)); z-index: 20; width: min(340px, calc(100vw - 2 * var(--page-pad))); display: flex; flex-direction: column; gap: var(--sp-8); padding: var(--sp-12) var(--sp-16); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--pop); text-align: left; font-size: var(--fs-sm); }
+.update-pop[hidden] { display: none; }
+.update-pop h2 { margin: 0; font-size: var(--fs-lg); }
+.update-hide { border-color: transparent; background: transparent; color: var(--link); }
+.update-row { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
+.update-progress { margin-top: var(--s2); }
+.update-log { max-height: 12rem; white-space: pre-wrap; word-break: break-word; font-size: var(--fs-sm); }
+.update-commits ul { margin: var(--s2) 0 0 var(--s4); padding: 0; }
+.update-busy { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
 
 /* wizard and checks */
 .check { display: grid; grid-template-columns: auto 1fr; gap: .15rem .6rem; padding: .55rem .7rem; border-radius: var(--radius-sm); border: 1px solid var(--line); margin: .4rem 0; background: var(--surface); }
@@ -330,6 +350,12 @@ td.actions { white-space: nowrap; text-align: right; }
 .wizard .evidence > summary, .wizard .evidence-row, .wizard .check-row, .wizard .radio-line { min-height: var(--h-control); }
 .wizard-summary { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-4) var(--sp-16); margin: 0; }
 .wizard-summary dd { margin: 0; word-break: break-word; }
+/* wizard view link, step count and the summary's list of open steps: theme tokens only, so light and dark both work */
+.wizard .view-link { margin-top: var(--sp-4); }
+.wizard .step-count { margin: 0 0 var(--sp-4); font-size: var(--fs-sm); }
+.wizard .steps li[aria-current="step"] { font-weight: 600; }
+.wizard .summary-todo { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-4); }
+.wizard .summary-todo li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); min-height: var(--h-control); }
 @media (max-width: 640px) {
   .wizard button, .wizard input:not([type="checkbox"]):not([type="radio"]), .wizard select, .wizard .steps li { min-height: var(--h-touch); }
   .wizard .steps li { display: flex; align-items: center; }
@@ -521,6 +547,47 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
   .split, .tasks-layout.split { grid-template-columns: minmax(0, 1fr); }
   .te-columns { grid-template-columns: minmax(0, 1fr); }
 }
+/* Task edit, accessibility (step 15): checked by TaskEditA11yTests. The shared --line border is 1.3:1 on a surface, the dark --red is
+   4.25:1 on --surface and the light open-pill green is 4.42:1 on its tint, so this page has its own --te-edge (fields and buttons,
+   3:1), --te-error and --te-ok (4.5:1). Scoped to the task edit page; the shared tokens stay as they are. */
+[data-part="task-edit"] { --te-edge: #858380; --te-error: var(--red); --te-ok: #0b6a0b; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) [data-part="task-edit"] { --te-edge: #7a7876; --te-error: #ef7a72; --te-ok: var(--green); } }
+:root[data-theme="dark"] [data-part="task-edit"] { --te-edge: #7a7876; --te-error: #ef7a72; --te-ok: var(--green); }
+[data-part="task-edit"] .te-title, [data-part="task-edit"] textarea, [data-part="task-edit"] input, [data-part="task-edit"] button:not(.primary):not(.te-head) { border-color: var(--te-edge); }
+[data-part="task-edit"] .te-error, [data-part="task-edit"] .te-banner-title, [data-part="task-edit"] .te-unsaved.is-failed { color: var(--te-error); }
+[data-part="task-edit"] .te-pill:not(.te-pill-closed):not(.te-pill-draft) { color: var(--te-ok); }
+
+/* Task edit, phone layout (js/taskedit-phone.js; 375px or touch): one column, task bar, two accordions,
+   a sticky bottom bar and the More sheet. Every rule is scoped to .te-page.is-phone, so the desktop layout is unchanged. */
+.te-page.is-phone { grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
+.te-page.is-phone .te-header { padding: var(--sp-4) var(--s2); }
+.te-taskbar { display: flex; align-items: center; gap: var(--s2); min-width: 0; font-size: var(--fs-body); }
+.te-taskbar .te-unsaved { flex: 1 1 auto; text-align: right; }
+.te-back { flex: none; min-width: var(--h-touch); min-height: var(--h-touch); padding: 0; font-size: var(--fs-xl); line-height: 1; background: transparent; border-color: transparent; color: var(--text); }
+.te-phone-body { display: grid; gap: var(--s2); min-width: 0; }
+.te-title-row { display: grid; gap: var(--sp-4); min-width: 0; }
+.te-title-multi { width: 100%; height: auto; min-height: calc(2 * 1.35em + 2 * var(--s2)); padding: var(--s2); line-height: 1.35; font-family: var(--sans); resize: none; overflow-wrap: anywhere; }
+.te-accordion { display: flex; flex-direction: column; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--shadow); }
+.te-accordion .te-section + .te-section { border-top: 1px solid var(--line); }
+.te-page.is-phone .te-head { height: auto; min-height: var(--h-touch); }
+.te-section.has-error .te-label { color: var(--red); }
+.te-page.is-phone button, .te-page.is-phone select, .te-page.is-phone input:not([type="checkbox"]):not([type="radio"]) { min-height: var(--h-touch); }
+.te-page.is-phone .te-chip-x { width: var(--h-touch); height: var(--h-touch); }
+.te-bottombar { position: sticky; bottom: 0; z-index: 6; display: flex; gap: var(--s2); background: var(--surface); border-top: 1px solid var(--line);
+  padding: var(--s2) max(var(--s2), env(safe-area-inset-right)) calc(var(--s2) + env(safe-area-inset-bottom)) max(var(--s2), env(safe-area-inset-left)); }
+.te-bottombar button { flex: 1 1 0; min-width: var(--h-touch); min-height: var(--h-touch); }
+.te-bottombar .te-save { flex: 2 1 0; justify-content: center; }
+.te-bottombar button:disabled { cursor: not-allowed; opacity: .55; }
+.te-sheet-layer { position: fixed; inset: 0; z-index: 50; }
+.te-sheet-backdrop { position: absolute; inset: 0; background: var(--page); opacity: .7; }
+.te-sheet { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; gap: var(--sp-4); background: var(--surface); color: var(--text);
+  border-top: 1px solid var(--line); border-radius: var(--radius-panel) var(--radius-panel) 0 0; box-shadow: var(--pop);
+  padding: var(--s2) max(var(--s3), env(safe-area-inset-right)) calc(var(--s3) + env(safe-area-inset-bottom)) max(var(--s3), env(safe-area-inset-left)); }
+.te-sheet-list { display: flex; flex-direction: column; }
+.te-sheet-item { display: flex; align-items: center; width: 100%; min-height: var(--h-touch); padding: 0 var(--s3); text-align: left; font-size: var(--fs-body); color: var(--text); background: transparent; border: 0; border-radius: var(--radius-control); }
+.te-sheet-item:hover { background: var(--raised); text-decoration: none; }
+.te-sheet-item:disabled, .te-sheet-item[aria-disabled="true"] { color: var(--faint); cursor: not-allowed; pointer-events: none; }
+.te-sheet-cancel { min-height: var(--h-touch); }
 .stepper { display: flex; gap: var(--s2); list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
 
 .kb-proposal { padding: var(--sp-8) var(--sp-10); gap: var(--sp-6); }
@@ -539,7 +606,11 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
   :root { --page-pad: 16px; }
   main { padding: var(--s4) var(--page-pad) 4rem; }
   .topbar { padding: 12px var(--page-pad) 0; gap: 8px 10px; }
-  .topbar-end { gap: 8px; margin-left: 0; width: 100%; }
+  .topbar-end { gap: 8px; margin-left: 0; width: 100%; position: relative; }
+  .update-host { position: static; }
+  .update-pill { min-height: var(--h-touch); min-width: var(--h-touch); justify-content: center; }
+  .update-pill-label { display: none; }
+  .update-pop { width: min(340px, 100%); }
   .brand { font-size: 18px; }
   .switcher > span:first-child { display: none; }
   .switcher select { max-width: 52vw; min-width: 0; }
