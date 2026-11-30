@@ -61,6 +61,44 @@ public sealed class PromptAndParserTests
     }
 
     [Fact]
+    public void Implementer_prompt_lists_the_acceptance_tests_before_the_triage_criteria()
+    {
+        var item = new WorkItem("001", "Fix", "Story text\n\n## Acceptance tests\n\n- given A, when B, then C\n- second test", []);
+        var triage = new TriageResult(TriageLabel.AgentReady, "ok", ["returns 404"], RiskLevel.Low);
+
+        var prompt = PromptLibrary.ImplementerPrompt(item, triage, ["src/**"], new CommandsConfig());
+
+        var at = prompt.IndexOf("## Acceptance tests", StringComparison.Ordinal);
+        var criteria = prompt.IndexOf("## Acceptance criteria", StringComparison.Ordinal);
+        Assert.True(at >= 0 && criteria > at);
+        Assert.True(prompt.IndexOf("- given A, when B, then C", StringComparison.Ordinal) < prompt.IndexOf("- second test", StringComparison.Ordinal));
+        Assert.Contains("Story text", prompt);
+        Assert.Equal(1, prompt.Split("## Acceptance tests").Length - 1);
+    }
+
+    [Fact]
+    public void Reviewer_prompt_lists_the_acceptance_tests_first_and_asks_to_check_each()
+    {
+        var item = new WorkItem("001", "Fix", "Story", []);
+        var triage = new TriageResult(TriageLabel.AgentReady, "ok", ["returns 404"], RiskLevel.Low, AcceptanceTests: ["given A, then B"]);
+
+        var prompt = PromptLibrary.ReviewerPrompt(item, triage, "diff");
+
+        Assert.True(prompt.IndexOf("- given A, then B", StringComparison.Ordinal) < prompt.IndexOf("- returns 404", StringComparison.Ordinal));
+        Assert.Contains("Check the diff against each acceptance test", prompt);
+    }
+
+    [Fact]
+    public void Prompts_without_acceptance_tests_have_no_such_section()
+    {
+        var item = new WorkItem("001", "Fix", "Body text", []);
+        var triage = new TriageResult(TriageLabel.AgentReady, "ok", ["returns 404"], RiskLevel.Low);
+
+        Assert.DoesNotContain("## Acceptance tests", PromptLibrary.ReviewerPrompt(item, triage, "diff"));
+        Assert.DoesNotContain("## Acceptance tests", PromptLibrary.ImplementerPrompt(item, triage, ["src/**"], new CommandsConfig()));
+    }
+
+    [Fact]
     public void Triage_from_structured_output()
     {
         var run = FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "a", " " }, risk = "medium" });
