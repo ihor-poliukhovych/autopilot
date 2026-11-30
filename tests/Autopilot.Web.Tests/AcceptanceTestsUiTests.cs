@@ -59,8 +59,23 @@ public sealed class AcceptanceTestsUiTests
         if (PipelineLiveStepsTests.RunNode("""
             const { parseAcceptance, composeBody, linesToItems } = await import('./acceptance.js');
             const p = parseAcceptance('Intro\n\n## Acceptance tests\n\n- one\n  more\n* two\n\n## Notes\n\nTail');
-            console.log(JSON.stringify({ p, none: parseAcceptance('Just text'), blank: linesToItems(' a \n\n b\r\n'), empty: composeBody('Story', ''), only: composeBody('', 'x') }));
+            const num = parseAcceptance('Story\n\n## Acceptance tests\n\n1. first\n2) second\n+ third');
+            const hash = parseAcceptance('Story\n\n## Acceptance tests ##\n\n- a\n- b');
+            const crlf = parseAcceptance('Story\r\n\r\n## Acceptance tests\r\n\r\n- a\r\n  cont\r\n- b\r\n\r\n## Tail\r\n\r\nEnd');
+            const atEnd = parseAcceptance('## Acceptance tests\n- only');
+            const upper = parseAcceptance('Story\n### not it\n## ACCEPTANCE TESTS\n- x');
+            console.log(JSON.stringify({ p, num, hash, crlf, atEnd, upper, none: parseAcceptance('Just text'), blank: linesToItems(' a \n\n b\r\n'), empty: composeBody('Story', ''), only: composeBody('', 'x') }));
             """) is not { } v) return;
+        Assert.Equal(["first", "second", "third"], Strings(v.GetProperty("num").GetProperty("items")));
+        Assert.Equal("Story", v.GetProperty("num").GetProperty("story").GetString());
+        Assert.Equal(["a", "b"], Strings(v.GetProperty("hash").GetProperty("items")));
+        Assert.Equal("Story", v.GetProperty("hash").GetProperty("story").GetString());
+        Assert.Equal(["a cont", "b"], Strings(v.GetProperty("crlf").GetProperty("items")));
+        Assert.Equal("Story\n\n## Tail\n\nEnd", v.GetProperty("crlf").GetProperty("story").GetString());
+        Assert.Equal(["only"], Strings(v.GetProperty("atEnd").GetProperty("items")));
+        Assert.Equal("", v.GetProperty("atEnd").GetProperty("story").GetString());
+        Assert.Equal(["x"], Strings(v.GetProperty("upper").GetProperty("items")));
+        Assert.Equal("Story\n### not it", v.GetProperty("upper").GetProperty("story").GetString());
         Assert.Equal("Intro\n\n## Notes\n\nTail", v.GetProperty("p").GetProperty("story").GetString());
         Assert.Equal(["one more", "two"], Strings(v.GetProperty("p").GetProperty("items")));
         Assert.Equal(0, v.GetProperty("none").GetProperty("items").GetArrayLength());
@@ -72,8 +87,11 @@ public sealed class AcceptanceTestsUiTests
     [Fact]
     public void No_status_badge_count_or_result_type_is_added()
     {
-        var js = WwwrootFiles.Read("js/acceptance.js");
-        Assert.DoesNotMatch(@"passed|failed|manual|not covered|AT \d", js);
+        if (TasksHarness.Run("at-page") is not { } r) return;
+        var rendered = r.GetProperty("block").GetString()!;
+        Assert.Contains("given a, when b, then c", rendered);
+        Assert.DoesNotMatch(@"(?i)passed|failed|manual|not covered|AT \d+/\d+", rendered);
+        Assert.Equal(0, r.GetProperty("badges").GetInt32());
     }
 
     [Fact]

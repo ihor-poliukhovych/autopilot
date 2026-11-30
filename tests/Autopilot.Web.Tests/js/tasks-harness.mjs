@@ -284,7 +284,9 @@ switch (scenario) {
     const part = p => walk(view).filter(e => e.getAttribute('data-part') === p);
     const rows = p => part(p).flatMap(l => walk(l).filter(e => e.hasClass('at-row')).map(r => r.textContent));
     result = { story: part('task-body')[0]?.textContent, at: rows('at-list').filter(t => !t.includes('from triage')), triage: rows('triage-criteria'),
-      empty: part('at-empty').length, tags: walk(view).filter(e => e.hasClass('at-tag')).map(e => e.textContent) };
+      empty: part('at-empty').length, tags: walk(view).filter(e => e.hasClass('at-tag')).map(e => e.textContent),
+      block: part('at-block').map(e => e.textContent).join(' '),
+      badges: part('at-block').flatMap(b => walk(b).filter(e => e.hasClass('badge') || e.hasClass('chip') || e.hasClass('at-status'))).length };
     stop();
     break;
   }
