@@ -1,4 +1,5 @@
 import { h, ago, ask } from './dom.js';
+import { isNotSignedInText, notSignedInBanner } from './claudeaccount.js';
 
 /** True when the text changed after the verdict (or the verdict was made on other text). No verdict is never stale. */
 export function isStale(triage, { textChangedAt, text } = {}) {
@@ -48,6 +49,8 @@ export function TriageCard({ triage = null, textChangedAt, text, dirty = false, 
       const reasons = h('ul', { class: 'te-reasons' });
       for (const r of t.reasons || []) reasons.append(h('li', {}, r));
       el.append(reasons);
+      const signedOut = (t.reasons || []).find(isNotSignedInText);
+      if (signedOut) el.append(notSignedInBanner(signedOut));
     } else {
       el.append(h('p', { class: 'te-triage-empty' }, 'Not triaged yet'));
     }

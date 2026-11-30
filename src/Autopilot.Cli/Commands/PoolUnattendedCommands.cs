@@ -125,6 +125,8 @@ internal static class PoolUnattendedCommands
         }
 
         var agentRuns = new Autopilot.Core.Runs.AgentRunRecorder(new Autopilot.Core.Runs.AgentRunStore(workspace, project.Key), clock);
+        // --model and --effort reach this runner through the context, but it applies them to implementer runs only:
+        // the master keeps its own model (pool.master.model), so a flag meant for the code does not change the judge.
         var master = new ClaudePoolMaster(ProjectServices.CreateRunner(context, config), config.Pool.Master, repoRoot,
             Path.Combine(workspace.ProjectFolder(project.Key), "pool-master"), ReadRules(settings),
             git, () => branch, worktreeRoot, agentRuns);
@@ -147,6 +149,7 @@ internal static class PoolUnattendedCommands
                 FinalPrUrl = () => integration.Info().FinalPrUrl,
                 AppContainerDetector = () => inAppContainer,
                 AgentRuns = agentRuns,
+                ResolveModels = id => ModelFlags.ResolveImplementer(target, context, id),
             });
 
         pipeline.StageReporter = runner.ReportStage;
@@ -470,7 +473,7 @@ internal static class PoolUnattendedCommands
             return ExitCodes.Ok;
         });
 
-        var pr = new Command("pr", "Push the integration branch and open the final PR into the base branch as a draft (needs the gh program). A person marks it ready and merges it.");
+        var pr = new Command("pr", "Push the integration branch and open the final PR into the base branch as a draft (needs the gh program). Autopilot never merges on its own: a person reviews it (\"review\") and triggers the merge (\"merge\"), which is bound to the reviewed commit.");
         pr.SetAction(async (parse, ct) =>
         {
             var service = await ServiceAsync(options, parse, ct).ConfigureAwait(false);
@@ -487,6 +490,42 @@ internal static class PoolUnattendedCommands
             }
         });
         command.Subcommands.Add(pr);
+
+        var review = new Command("review", "Record the current head commit of the integration branch (and final PR) as the one you review, and print it. The merge is bound to this commit.");
+        review.SetAction(async (parse, ct) =>
+        {
+            var service = await ServiceAsync(options, parse, ct).ConfigureAwait(false);
+            try
+            {
+                var sha = await service.RecordReviewAsync(context.IntegrationRun, ct).ConfigureAwait(false);
+                await context.Out.WriteLineAsync($"Reviewing commit {sha}. Look at the final PR at this commit, then run \"pool integration merge\".").ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+            catch (GitException ex)
+            {
+                await context.Error.WriteLineAsync(ex.Message).ConfigureAwait(false);
+                return ExitCodes.Failure;
+            }
+        });
+        command.Subcommands.Add(review);
+
+        var merge = new Command("merge", "Merge the final PR with gh, only if its head is still the commit you reviewed (gh pr merge --match-head-commit). Refuses when anything changed since the review.");
+        merge.SetAction(async (parse, ct) =>
+        {
+            var service = await ServiceAsync(options, parse, ct).ConfigureAwait(false);
+            try
+            {
+                var result = await service.MergeFinalPrAsync(context.IntegrationRun, ct).ConfigureAwait(false);
+                await (result.Merged ? context.Out : context.Error).WriteLineAsync(result.Message).ConfigureAwait(false);
+                return result.Merged ? ExitCodes.Ok : ExitCodes.Failure;
+            }
+            catch (GitException ex)
+            {
+                await context.Error.WriteLineAsync(ex.Message).ConfigureAwait(false);
+                return ExitCodes.Failure;
+            }
+        });
+        command.Subcommands.Add(merge);
 
         var fresh = new Command("new", "Forget the current integration branch (it stays in git); the next pool run starts a new one from the base branch.");
         fresh.SetAction(async (parse, ct) =>

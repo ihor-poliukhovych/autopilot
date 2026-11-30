@@ -1,0 +1,214 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Autopilot.Core.Gate;
+
+namespace Autopilot.Core.Pipeline;
+
+/// <summary>
+/// The red test files as they were when the red-test step ended: path (relative to the worktree, with '/') to content.
+/// The green step compares the files with this snapshot, so the implementer cannot make a test pass by weakening it.
+/// </summary>
+public sealed class RedTestSnapshot
+{
+    private readonly Dictionary<string, string> _files;
+
+    public RedTestSnapshot(IEnumerable<KeyValuePair<string, string>> files)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        _files = files.ToDictionary(f => Normalize(f.Key), f => f.Value, StringComparer.OrdinalIgnoreCase);
+    }
+
+    public IReadOnlyCollection<string> Paths => _files.Keys;
+
+    public int Count => _files.Count;
+
+    public string ContentOf(string path) => _files[Normalize(path)];
+
+    /// <summary>SHA-256 of the content with line endings normalised, as hex.</summary>
+    public string HashOf(string path) => Hash(ContentOf(path));
+
+    /// <summary>Reads the given files of a worktree. A path that does not exist is left out.</summary>
+    public static RedTestSnapshot Take(string worktree, IEnumerable<string> paths)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(worktree);
+        ArgumentNullException.ThrowIfNull(paths);
+        var files = new List<KeyValuePair<string, string>>();
+        foreach (var path in paths)
+        {
+            var full = Path.Combine(worktree, path);
+            if (File.Exists(full))
+            {
+                files.Add(new(path, File.ReadAllText(full)));
+            }
+        }
+
+        return new RedTestSnapshot(files);
+    }
+
+    /// <summary>The file in the run folder where the red-test step leaves the snapshot for the green step.</summary>
+    public const string FileName = "red-tests.json";
+
+    public async Task SaveAsync(string runFolder, CancellationToken ct)
+    {
+        Directory.CreateDirectory(runFolder);
+        await File.WriteAllTextAsync(Path.Combine(runFolder, FileName), System.Text.Json.JsonSerializer.Serialize(_files), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The snapshot saved in the run folder, or null when there is none or it cannot be read.</summary>
+    public static async Task<RedTestSnapshot?> LoadAsync(string runFolder, CancellationToken ct)
+    {
+        var path = Path.Combine(runFolder, FileName);
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            var files = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false));
+            return files is null ? null : new RedTestSnapshot(files);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
+    internal static string Hash(string content) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content.Replace("\r\n", "\n", StringComparison.Ordinal))));
+
+    private static string Normalize(string path) => path.Replace('\\', '/').TrimStart('/');
+}
+
+/// <summary>What the comparison of the red tests found. <see cref="Passed"/> when there is no violation.</summary>
+public sealed record RedTestCheck(IReadOnlyList<GateFinding> Findings, IReadOnlyList<string> SetupChanges)
+{
+    public bool Passed => Findings.Count == 0;
+}
+
+/// <summary>
+/// Compares the red test files of a worktree with their red version. A deleted file, a removed test method or
+/// assertion, a skip or ignore attribute that was not there, or an assertion line that changed (a different expected
+/// value, a weaker check) is a violation. Any other change is a setup or compile fix: it is allowed only when the
+/// implementer named the file in its doubts.
+/// </summary>
+public static partial class RedTestGuard
+{
+    public const string DeletedRule = "redtest.deleted";
+    public const string RemovedRule = "redtest.removed";
+    public const string SkippedRule = "redtest.skipped";
+    public const string LoosenedRule = "redtest.loosened";
+    public const string UnreportedRule = "redtest.unreported";
+
+    [GeneratedRegex(@"\b(Assert\w*|Assume|Verify\w*)\s*\.|\bassert\w*\s*[\.(]|\bexpect\s*\(|\.Should\w*\s*[\.(]|\bShould\w*\s*\(|\bThrows\w*\s*[<(]|^\s*assert\s", RegexOptions.CultureInvariant)]
+    private static partial Regex AssertionPattern();
+
+    [GeneratedRegex(@"^\s*\[\s*(Fact|Theory|Test|TestMethod|TestCase|DataTestMethod)\b|^\s*@(Test|ParameterizedTest)\b|^\s*(it|test)\s*\(|^\s*(async\s+)?def\s+test_", RegexOptions.CultureInvariant)]
+    private static partial Regex TestMarkerPattern();
+
+    [GeneratedRegex(@"\bSkip\s*=|\[\s*Ignore\b|\[\s*Explicit\b|\b(xit|xtest|xdescribe)\s*\(|\b(it|test|describe)\.(skip|todo)\s*\(|@Disabled\b|@pytest\.mark\.skip|@unittest\.skip", RegexOptions.CultureInvariant)]
+    private static partial Regex SkipPattern();
+
+    /// <param name="snapshot">The red files as they were after step 2.</param>
+    /// <param name="worktree">The worktree after the implementer ran.</param>
+    /// <param name="doubts">The implementer's doubts; a setup fix must be named there.</param>
+    public static RedTestCheck Check(RedTestSnapshot snapshot, string worktree, IReadOnlyList<string> doubts)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentException.ThrowIfNullOrWhiteSpace(worktree);
+        ArgumentNullException.ThrowIfNull(doubts);
+        var findings = new List<GateFinding>();
+        var setup = new List<string>();
+        foreach (var path in snapshot.Paths.Order(StringComparer.Ordinal))
+        {
+            var full = Path.Combine(worktree, path);
+            if (!File.Exists(full))
+            {
+                findings.Add(new GateFinding(DeletedRule, $"The red test file {path} was deleted."));
+                continue;
+            }
+
+            var now = File.ReadAllText(full);
+            if (RedTestSnapshot.Hash(now) == snapshot.HashOf(path))
+            {
+                continue;
+            }
+
+            var before = snapshot.ContentOf(path);
+            var problems = Compare(path, before, now);
+            if (problems.Count > 0)
+            {
+                findings.AddRange(problems);
+                continue;
+            }
+
+            setup.Add(path);
+            if (!IsReported(path, doubts))
+            {
+                findings.Add(new GateFinding(UnreportedRule,
+                    $"The red test file {path} changed (setup or compile fix) but the implementer did not name it in its doubts."));
+            }
+        }
+
+        return new RedTestCheck(findings, setup);
+    }
+
+    private static List<GateFinding> Compare(string path, string before, string now)
+    {
+        var found = new List<GateFinding>();
+        var oldLines = Lines(before);
+        var newLines = Lines(now);
+
+        var oldTests = oldLines.Count(l => TestMarkerPattern().IsMatch(l));
+        var newTests = newLines.Count(l => TestMarkerPattern().IsMatch(l));
+        if (newTests < oldTests)
+        {
+            found.Add(new GateFinding(RemovedRule, $"{path}: {oldTests - newTests} test method(s) were removed."));
+        }
+
+        var oldSkips = oldLines.Count(l => SkipPattern().IsMatch(l));
+        var newSkips = newLines.Count(l => SkipPattern().IsMatch(l));
+        if (newSkips > oldSkips)
+        {
+            found.Add(new GateFinding(SkippedRule, $"{path}: a skip or ignore marker was added to a red test."));
+        }
+
+        var oldAsserts = oldLines.Where(l => AssertionPattern().IsMatch(l)).Select(Squash).ToList();
+        var newAsserts = newLines.Where(l => AssertionPattern().IsMatch(l)).Select(Squash).ToList();
+        var remaining = newAsserts.GroupBy(l => l, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        var missing = new List<string>();
+        foreach (var line in oldAsserts)
+        {
+            if (remaining.TryGetValue(line, out var left) && left > 0)
+            {
+                remaining[line] = left - 1;
+            }
+            else
+            {
+                missing.Add(line);
+            }
+        }
+
+        if (newAsserts.Count < oldAsserts.Count)
+        {
+            found.Add(new GateFinding(RemovedRule, $"{path}: {oldAsserts.Count - newAsserts.Count} assertion(s) were removed."));
+        }
+        else if (missing.Count > 0)
+        {
+            found.Add(new GateFinding(LoosenedRule, $"{path}: an assertion was loosened or changed: `{missing[0]}`."));
+        }
+
+        return found;
+    }
+
+    private static bool IsReported(string path, IReadOnlyList<string> doubts)
+    {
+        var name = Path.GetFileName(path);
+        return doubts.Any(d => d.Contains(name, StringComparison.OrdinalIgnoreCase) || d.Replace('\\', '/').Contains(path, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string[] Lines(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+
+    private static string Squash(string line) => Regex.Replace(line.Trim(), @"\s+", " ");
+}

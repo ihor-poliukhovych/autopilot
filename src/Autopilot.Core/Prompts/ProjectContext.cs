@@ -1,6 +1,7 @@
 using System.Text;
 using Autopilot.Core.Config;
 using Autopilot.Core.Git;
+using Autopilot.Core.Knowledge;
 
 namespace Autopilot.Core.Prompts;
 
@@ -94,7 +95,31 @@ public sealed record ProjectContext(
         return new ProjectContext(commit, files, missing, notes, truncated);
     }
 
-    /// <summary>The prompt section, or an empty string when there is no context.</summary>
+    /// <summary>
+    /// The knowledge base entries at the same commit (and the opted-in repository assets). Each role's prompt gets
+    /// the ones chosen for it, see <see cref="KbPromptSection"/>.
+    /// </summary>
+    public IReadOnlyList<KbEntry> Knowledge { get; init; } = [];
+
+    /// <summary>
+    /// Whether a context file is already in the knowledge base: an entry was migrated from it (<c>origin</c>) or the
+    /// file is itself a knowledge entry. Such a file is not added to a prompt a second time.
+    /// </summary>
+    public bool IsCoveredByKnowledge(string path) =>
+        Knowledge.Any(e => string.Equals(e.Origin, path, StringComparison.OrdinalIgnoreCase) || string.Equals(e.Path, path, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The prompt text for one role: the context files not covered by a knowledge entry, then the knowledge base
+    /// section for the role. Empty when there is neither.
+    /// </summary>
+    public string Render(AgentRole role)
+    {
+        var files = Files.Where(f => !IsCoveredByKnowledge(f.Path)).ToList();
+        var legacy = files.Count == Files.Count ? Render() : (this with { Files = files }).Render();
+        return legacy + KbPromptSection.Render(Knowledge, role);
+    }
+
+    /// <summary>The prompt section of the context files, or an empty string when there is no context.</summary>
     public string Render()
     {
         if (IsEmpty)

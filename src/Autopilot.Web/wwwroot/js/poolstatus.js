@@ -158,7 +158,8 @@ export function stageLine(slot, now = new Date()) {
 /**
  * The one sentence at the top of the Pool page, in plain words. Examples:
  * "Running: 2 tasks; 5 merged; nothing needs you right now", "Paused; 1 merged; 2 tasks need you",
- * "Idle: no task is running; none merged yet; nothing needs you right now", "Finished: 5 merged; nothing needs you right now".
+ * "Idle: no task is running; none merged yet; nothing needs you right now", "Finished: 5 merged; nothing needs you right now",
+ * "Pool stopped: 4 tasks left over; none merged yet; nothing needs you right now" (the pool died and left slots behind, #575).
  */
 export function summarySentence(status) {
   const name = effectiveStatus(status);
@@ -167,8 +168,10 @@ export function summarySentence(status) {
   const needs = waitingCount(status);
   const mergedText = merged ? `${merged} merged` : 'none merged yet';
   const needsText = needs ? (needs === 1 ? '1 task needs you' : `${needs} tasks need you`) : 'nothing needs you right now';
+  const leftOver = status?.poolAlive === false ? status?.leftOver ?? 0 : 0;
   let lead;
-  if (status?.pause || name === 'Paused') lead = 'Paused';
+  if (leftOver > 0 && working === 0) lead = `Pool stopped: ${plural(leftOver, 'task')} left over`;
+  else if (status?.pause || name === 'Paused') lead = 'Paused';
   else if (working > 0) lead = `Running: ${plural(working, 'task')}`;
   else if (name === 'Done' || name === 'ReadyForPerson') lead = 'Finished';
   else lead = 'Idle: no task is running';
@@ -439,6 +442,7 @@ const EVENT_TEXT = {
   PersonApproved: () => ['You approved the run', 'ok'],
   PersonRejected: () => ['You sent the run back', 'run'],
   Fail: () => ['The run failed', 'bad'],
+  AgentFailed: t => [`${t}: the agent failed`, 'bad'],
   Cancel: () => ['The run was cancelled', 'idle'],
   Retry: () => ['The run was retried', 'run'],
   TaskMerged: t => [`${t} merged into the integration branch`, 'ok'],
@@ -452,7 +456,7 @@ export function eventView(entry) {
   const task = entry?.taskId ? '#' + entry.taskId : 'A task';
   const [text, tone] = (EVENT_TEXT[entry?.event] ?? (() => [entry?.event ?? '', 'idle']))(task);
   const detail = entry?.detail && entry.detail !== 'merged' ? entry.detail : '';
-  return { text: detail && (entry.event === 'TaskParked' || entry.event === 'TaskMerged' || entry.event === 'SlotGranted') ? `${text}: ${detail}` : text, tone };
+  return { text: detail && (entry.event === 'TaskParked' || entry.event === 'TaskMerged' || entry.event === 'SlotGranted' || entry.event === 'AgentFailed' || entry.event === 'Fail') ? `${text}: ${detail}` : text, tone };
 }
 
 /** The event list: newest first, capped unless `all`. Returns the rows and how many are left out. */
@@ -473,4 +477,12 @@ export function overrides(settings) {
     if (settings[key] !== undefined && settings[key] !== value) changed[key] = value;
   }
   return changed;
+}
+
+/** The red banner text when the agent could not run: "The agent could not start: <reason>. Fix it and Run pool again". Null when it could. */
+export function agentFailureText(status) {
+  const f = status?.agentFailure;
+  if (!f) return null;
+  const reason = String(f.reason || 'the agent ended with an error').trim().replace(/[.\s]+$/, '');
+  return `The agent could not start: ${reason}. Fix it and Run pool again`;
 }

@@ -2,6 +2,7 @@ import { get, ApiError } from './api.js';
 import { h, clear, toast, loading } from './dom.js';
 import * as projects from './projects.js';
 import * as inbox from './inbox.js';
+import * as home from './home.js';
 import * as pipeline from './pipeline.js';
 import * as tasks from './tasks.js';
 import * as pool from './pool.js';
@@ -13,8 +14,10 @@ import { pipelineHref, isOldRuns, runRedirect } from './pipelinelink.js';
 import { headerSwitch, refreshMode } from './settingsautopilot.js';
 import { parseRoute, projectPage } from './routes.js';
 import { watchBuild } from './build.js';
+import { updateBanner } from './update.js';
 import './feedback.js';
 headerSwitch();
+updateBanner(document.getElementById('update-banner'));
 
 const TABS = [
   ['inbox', 'Inbox', inbox], ['tasks', 'Tasks', tasks], ['pipeline', 'Pipeline', pipeline], ['pool', 'Pool', pool],
@@ -139,6 +142,10 @@ async function route() {
     } else if (r.name === 'not-found') {
       document.title = 'Not found · Autopilot';
       stage.append(notFound(r.path, '#/projects', 'Go to Projects'));
+    } else if (r.name === 'home') {
+      document.title = 'Needs you · Autopilot';
+      await refreshState();
+      stop = await home.render({ view: stage, state, go }) || null;
     } else {
       await refreshState();
       stop = await projects.render({ view: stage, state, go }) || null;

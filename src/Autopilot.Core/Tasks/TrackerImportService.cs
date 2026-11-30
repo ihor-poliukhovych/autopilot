@@ -29,6 +29,11 @@ public sealed class TrackerImportService(LocalTaskService tasks)
             }
         }
 
+        if (!dryRun)
+        {
+            tasks.MarkTrackerRead(DateTimeOffset.UtcNow);
+        }
+
         return new TrackerImportReport(created, updated, unchanged, dryRun);
     }
 

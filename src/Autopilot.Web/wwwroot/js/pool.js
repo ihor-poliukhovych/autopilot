@@ -3,6 +3,7 @@ import { h, clear, put, toast, emptyState, ask, liveIndicator } from './dom.js';
 import { statusDot } from './ui.js';
 import { pipelineHref, pipelineTaskHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
+import { modelPanel } from './modelpanel.js';
 import { selfCheckLine, selfCheckBanner } from './poolselfcheck.js';
 import { runPoolButton } from './poolrun.js';
 import { signInButton } from './claudeaccount.js';
@@ -10,7 +11,7 @@ import { poolBanner } from './settingsautopilot.js';
 import {
   statePill, subChips, progressSegments, rowPill, queueWindow, eventView, eventWindow,
   readinessCounts, waitingPlace, estimateAgentRuns, startedAt, EVENT_CAP, workingSlots, doneCounts,
-  interruptedText, putBack, summarySentence, waitChips, waitLine, waitOf, estimateLines, slotSteps, elapsedText,
+  interruptedText, agentFailureText, putBack, summarySentence, waitChips, waitLine, waitOf, estimateLines, slotSteps, elapsedText,
 } from './poolstatus.js';
 
 // The Pool page in the GoOps look (#574, D-054): the state bar with the live indicator and Pause pool, the Autopilot
@@ -176,7 +177,12 @@ export async function render({ view, key }) {
 
     clear(notices);
     const problem = selfCheckBanner(status);
+    const failureText = status?.busy ? null : agentFailureText(status);
     put(notices,
+      failureText ? h('div', { class: 'pool-agent-failed', role: 'alert', 'data-part': 'pool-agent-failed' },
+        h('p', {}, failureText),
+        status.agentFailure.signIn ? h('a', { class: 'btn outline sm', href: `#/p/${encodeURIComponent(key)}/settings` }, 'Settings → Claude Code account') : null,
+        status.agentFailure.signIn ? signInButton('sm') : null) : null,
       status?.pause ? h('div', { class: 'pool-pause', role: 'status' },
         h('p', {}, h('b', {}, 'Paused. '), status.pause.reason, status.pause.retryAt ? ` It can start again after ${new Date(status.pause.retryAt).toLocaleString()}.` : ''),
         h('button', { type: 'button', class: 'sm', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now'),
@@ -427,6 +433,7 @@ export async function render({ view, key }) {
     clear(holder);
     clear(editor);
     put(editor, extra.element);
+    put(editor, modelPanel({ url: `${base(key)}/pool/models`, level: 'pool' }));
     clear(extraRight);
     put(extraRight, extra.right);
     live.beat(true);

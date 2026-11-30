@@ -43,6 +43,21 @@ public sealed class PipelineLiveStepsTests
     }
 
     [Fact]
+    public void The_red_test_step_is_the_Red_Test_chip_of_Implement_before_the_implementer_and_a_skipped_one_shows_as_off()
+    {
+        var done = ByStep(PipelineRunView.StagesOf([
+            Run(1, AgentRunRoles.Triage, 0),
+            Run(2, AgentRunRoles.RedTest, 2),
+            Run(3, AgentRunRoles.Implementer, 5, 1),
+        ], null));
+        Assert.Equal(["Red Test:done", "Implementer 1:done", "Review 1:pending", "Gate:pending", "Publish:pending"], Chips(done["Implement"]));
+
+        // A skipped step ended with no result; its reason is in the error column and it is not a problem.
+        var skipped = new AgentRunRecord(2, "7", "pool-1", AgentRunRoles.RedTest, null, 1, T0.AddMinutes(2), T0.AddMinutes(2), null, TokenUsage.Zero, null, null, "nothing testable");
+        var stages = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Triage, 0), skipped, Run(3, AgentRunRoles.Implementer, 5, 1)], null));
+        Assert.Equal("Red Test:off", Chips(stages["Implement"])[0]);
+    }
+    [Fact]
     public void A_second_attempt_numbers_its_chips_and_conflicts_publish_and_merge_are_shown()
     {
         var stages = ByStep(PipelineRunView.StagesOf([
@@ -88,6 +103,43 @@ public sealed class PipelineLiveStepsTests
 
         var running = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Implementer, 0, 1, ok: null)], Slot(PoolStages.Implementer, 0)));
         Assert.Equal(["Implementer 1:current", "Review 1:pending", "Gate:pending", "Publish:pending"], Chips(running["Implement"]));
+    }
+
+    [Fact]
+    // Task 565: the Pool page chip shows the slice the implementer works on.
+    public void A_slice_stage_shows_slice_k_of_n_and_its_title_on_the_implementer_chip()
+    {
+        var stage = PoolStages.Slice(Autopilot.Core.Prompts.PromptLibrary.SliceLabel(2, 4, "Filter the list by state"));
+        Assert.Equal("implementer, slice 2 of 4: Filter the list by state", stage);
+
+        // An older pool stores no step: the slot's stage alone makes the chip.
+        var slotOnly = ByStep(PipelineRunView.StagesOf([], Slot(stage, 9)));
+        Assert.Equal(["Implementer (slice 2 of 4: Filter the list by state):current", "Review 1:pending", "Gate:pending", "Publish:pending"], Chips(slotOnly["Implement"]));
+        Assert.Equal(T0.AddMinutes(9), slotOnly["Implement"].SubSteps[0].Since);
+        Assert.Equal(["Triage:done"], Chips(slotOnly["Qualify"]));
+
+        // The pool stores a running implementer round per slice: that chip names the slice too.
+        var stored = ByStep(PipelineRunView.StagesOf([
+            Run(1, AgentRunRoles.Triage, 0),
+            Run(2, AgentRunRoles.Implementer, 2, 1),
+            Run(3, AgentRunRoles.Implementer, 5, 2, ok: null),
+        ], Slot(stage, 5)));
+        Assert.Equal(["Implementer 1:done", "Implementer 2 (slice 2 of 4: Filter the list by state):current", "Review 1:pending", "Gate:pending", "Publish:pending"], Chips(stored["Implement"]));
+    }
+
+    [Theory]
+    [InlineData(1, 1, "Only slice")]
+    [InlineData(6, 6, "Show the current slice of a long slice plan on the Pool page and in the run log, with its title kept whole: (with a colon) and brackets [x] even when it is far longer than the chip")]
+    public void A_slice_stage_keeps_the_whole_title_for_one_slice_and_a_long_title(int number, int count, string title)
+    {
+        var stage = PoolStages.Slice(Autopilot.Core.Prompts.PromptLibrary.SliceLabel(number, count, title));
+
+        var slotOnly = ByStep(PipelineRunView.StagesOf([], Slot(stage, 3)));
+        Assert.Equal($"Implementer (slice {number} of {count}: {title}):current", Chips(slotOnly["Implement"])[0]);
+
+        var stored = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Implementer, 0, number, ok: null)], Slot(stage, 0)));
+        Assert.Equal($"Implementer {number} (slice {number} of {count}: {title}):current", Chips(stored["Implement"])[0]);
+        Assert.Equal("current", stored["Implement"].State);
     }
 
     [Fact]

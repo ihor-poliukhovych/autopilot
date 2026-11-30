@@ -32,6 +32,9 @@ public sealed record ImplementResult(
     string? Location = null,
     GateDecision? Decision = null);
 
+/// <summary>What one build or test command run after a slice gave: whether it passed and its output.</summary>
+public sealed record SliceCommandResult(bool Succeeded, string Output);
+
 public sealed record RunSummary(
     IReadOnlyList<TriageItemResult> Triage,
     IReadOnlyList<ImplementResult> Implemented,

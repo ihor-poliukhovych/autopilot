@@ -27,7 +27,7 @@ public static class PromptLibrary
         AppendWorkItem(text, item, criteria: null);
         AppendDependencies(text, dependencies ?? []);
         AppendPathRules(text, riskPaths ?? [], protectedPaths ?? []);
-        text.Append(context?.Render());
+        text.Append(context?.Render(AgentRole.Triage));
         return text.ToString();
     }
 
@@ -115,6 +115,22 @@ public static class PromptLibrary
     /// <summary>A merge of the moved base branch into the task branch that stopped on conflicts in these files.</summary>
     public sealed record MergeConflicts(string BaseBranch, IReadOnlyList<string> Files);
 
+    /// <summary>The slice of a slice plan this implementer round works on (1-based), with the whole plan.</summary>
+    public sealed record SliceStep(int Number, IReadOnlyList<TriageSlice> Plan)
+    {
+        /// <summary>"slice K of N: title", as the run log and the Pool page show it.</summary>
+        public string Label => SliceLabel(Number, Plan.Count, Plan[Number - 1].Title);
+    }
+
+    /// <summary>"slice K of N: title".</summary>
+    public static string SliceLabel(int number, int count, string title) => $"slice {number} of {count}: {title}";
+
+    /// <summary>Added to the triage prompt when the first answer's slice plan was refused, with the reason.</summary>
+    public static string SlicePlanRefusedNote(string error) =>
+        "## Your slice plan was refused\n\n" +
+        $"Your previous answer was refused: {error}\n" +
+        "Answer again. Give a plan of 2 to 6 vertical slices, each a thin end-to-end change that builds, passes its tests and adds behaviour a test proves, or no plan when the item fits in one round.";
+
     public static string ImplementerPrompt(
         WorkItem item,
         TriageResult triage,
@@ -123,10 +139,69 @@ public static class PromptLibrary
         IReadOnlyList<string>? reviewFindings = null,
         ProjectContext? context = null,
         RetryContinuation? retry = null,
-        MergeConflicts? conflicts = null)
+        MergeConflicts? conflicts = null,
+        SliceStep? slice = null,
+        IReadOnlyList<string>? redTests = null)
     {
         var text = new StringBuilder();
-        if (conflicts is not null)
+        if (conflicts is null && slice is not null)
+        {
+            var current = slice.Plan[slice.Number - 1];
+            text.AppendLine($"This work item runs as a plan of {slice.Plan.Count} vertical slices on one branch. Implement {slice.Label} now.");
+            text.AppendLine(slice.Number > 1
+                ? $"Slices 1 to {slice.Number - 1} are done and committed in this worktree: build on them and do not redo them."
+                : "This is the first slice: the tracer bullet through every layer the item touches.");
+            text.AppendLine("Do only this slice; later slices come in their own rounds. When you finish, the build and the tests must pass: the harness runs them before the next slice starts. Answer with a self-review of this slice.");
+            if (current.Description.Length > 0)
+            {
+                text.AppendLine();
+                text.AppendLine(current.Description);
+            }
+
+            text.AppendLine();
+            text.AppendLine("## Slice plan");
+            text.AppendLine();
+            for (var i = 0; i < slice.Plan.Count; i++)
+            {
+                var state = i + 1 < slice.Number ? "done" : i + 1 == slice.Number ? "now" : "later";
+                text.AppendLine($"{i + 1}. {slice.Plan[i].Title} ({state})");
+            }
+
+            text.AppendLine();
+            if (retry is not null)
+            {
+                text.AppendLine($"An earlier attempt (attempt {retry.Attempt}) stopped at this slice; what it did is committed here. Fix exactly the points below and do not rewrite what works.");
+                text.AppendLine();
+                text.AppendLine("## Findings of the previous attempt");
+                text.AppendLine();
+                if (retry.Findings.Count == 0)
+                {
+                    text.AppendLine("- (no findings were recorded; check this slice against the plan)");
+                }
+
+                foreach (var finding in retry.Findings)
+                {
+                    text.AppendLine($"- {finding}");
+                }
+
+                text.AppendLine();
+            }
+
+            if (reviewFindings is { Count: > 0 })
+            {
+                text.AppendLine("## Reviewer findings");
+                text.AppendLine();
+                text.AppendLine("A reviewer asked for changes to the work so far. Fix every finding below as part of this round.");
+                text.AppendLine();
+                foreach (var finding in reviewFindings)
+                {
+                    text.AppendLine($"- {finding}");
+                }
+
+                text.AppendLine();
+            }
+        }
+        else if (conflicts is not null)
         {
             text.AppendLine($"Your change for this item is committed in this worktree. Other tasks have changed `{conflicts.BaseBranch}` since you started, and a merge of its head into this branch is in progress. It conflicts in the files below.");
             text.AppendLine("Resolve every conflict: keep what the other tasks changed and what your change needs, and remove every conflict marker. Do not abort the merge, do not commit, and change nothing else. Run the build and the tests, then answer with a new self-review of the whole change.");
@@ -195,15 +270,71 @@ public static class PromptLibrary
         text.AppendLine();
         text.AppendLine("Both must pass before you finish.");
         text.AppendLine();
-        text.Append(context?.Render());
+        if (redTests is { Count: > 0 })
+        {
+            AppendRedTests(text, redTests);
+        }
+
+        text.Append(context?.Render(AgentRole.Implementer));
         return text.ToString();
     }
 
-    public static string ReviewerPrompt(WorkItem item, TriageResult triage, string diff, ProjectContext? context = null)
+    /// <summary>The user prompt of the red-test step: the acceptance criteria, the test paths (the only place it may write) and the commands.</summary>
+    public static string RedTestPrompt(WorkItem item, TriageResult triage, IReadOnlyList<string> testPaths, CommandsConfig commands, ProjectContext? context = null)
+    {
+        var text = new StringBuilder();
+        text.AppendLine("Write the failing tests for this work item. Do not implement it.");
+        text.AppendLine();
+        AppendWorkItem(text, item, triage.AcceptanceCriteria);
+        text.AppendLine("## Test paths");
+        text.AppendLine();
+        text.AppendLine("You may create or change files only where one of these glob patterns matches (relative to the worktree root). Every other write is denied and fails the step. Never under `.autopilot/`.");
+        text.AppendLine();
+        foreach (var path in testPaths)
+        {
+            text.AppendLine($"- `{path}`");
+        }
+
+        text.AppendLine();
+        text.AppendLine("## Commands");
+        text.AppendLine();
+        text.AppendLine($"- Build: `{commands.Build}`");
+        text.AppendLine($"- Test: `{commands.Test}`");
+        text.AppendLine();
+        text.AppendLine("The build must pass. The new tests must fail because the behaviour is missing, not because of a typing or compile error.");
+        text.AppendLine();
+        text.Append(context?.Render(AgentRole.RedTest));
+        return text.ToString();
+    }
+
+    /// <summary>The section of the implementer prompt for the green step: the red tests are fixed.</summary>
+    private static void AppendRedTests(StringBuilder text, IReadOnlyList<string> redTests)
+    {
+        text.AppendLine("## Red tests are fixed");
+        text.AppendLine();
+        text.AppendLine("These test files were written first and fail on purpose. They are fixed: the failing tests are the specification. Make them pass by changing production code.");
+        text.AppendLine("Do not delete a test, remove a test method or an assertion, add a skip or ignore attribute, or loosen an assertion (a changed expected value, a weaker check). The harness compares each file with its red version after your run and rejects the change when a test was weakened.");
+        text.AppendLine("Touch a red test file only to fix a compile error or a wrong test setup, change nothing else in it, and name each such file and the reason in your `doubts`.");
+        text.AppendLine();
+        foreach (var file in redTests)
+        {
+            text.AppendLine($"- `{file}`");
+        }
+
+        text.AppendLine();
+    }
+
+    public static string ReviewerPrompt(WorkItem item, TriageResult triage, string diff, ProjectContext? context = null, string depth = "standard")
     {
         var text = new StringBuilder();
         text.AppendLine("Review this change.");
         text.AppendLine();
+        if (string.Equals(depth, "deep", StringComparison.OrdinalIgnoreCase))
+        {
+            text.AppendLine("Review in depth: check edge cases, error handling and every acceptance criterion against the diff.");
+            text.AppendLine();
+        }
+
         AppendWorkItem(text, item, triage.AcceptanceCriteria);
         text.AppendLine("## Diff");
         text.AppendLine();
@@ -213,7 +344,7 @@ public static class PromptLibrary
         text.AppendLine("```diff");
         text.AppendLine(shown.TrimEnd());
         text.AppendLine("```");
-        var rules = context?.Render();
+        var rules = context?.Render(AgentRole.Reviewer);
         if (!string.IsNullOrEmpty(rules))
         {
             text.AppendLine();
@@ -258,6 +389,7 @@ public static class PromptLibrary
         AgentRole.Triage => "triage",
         AgentRole.Implementer => "implementer",
         AgentRole.Reviewer => "reviewer",
+        AgentRole.RedTest => "red-test",
         _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
     };
 

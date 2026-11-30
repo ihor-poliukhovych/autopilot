@@ -1,6 +1,7 @@
 import { get, post, put } from './api.js';
 import { h, clear, append, toast, badge, ago, field, emptyState, busy, ask, liveIndicator, svgIcon } from './dom.js';
 import { filterChip } from './ui.js';
+import { modelPanel } from './modelpanel.js';
 import { defaultFilter, isChanged, isFiltered, taskEntries, matches, chipOptions, pruneTree, sortNodes, plainLabels, dependsOn } from './tasks-filter.js';
 import { expandedStore, findNode } from './tree.js';
 import { parseEditRoute, renderShell } from './taskedit.js';
@@ -589,6 +590,7 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
         fact('Depends on', deps.length ? deps.map((d, i) => [i ? ', ' : null, taskRef(key, d, titles, open)]) : h('span', { class: 'muted' }, 'nothing')),
         fact('Created', `${t.author} · ${dayTime(t.createdAt)}`, t.updatedAt && t.updatedAt !== t.createdAt ? ` · updated ${dayTime(t.updatedAt)}` : null)),
       triageNotes(detail),
+      modelPanel({ url: `${base(key)}/tasks/${t.number}/models`, level: 'task', onSaved: () => load() }),
       editing
         ? editTaskForm({ key, task: t, onSaved: async () => { editing = false; await load(); }, onCancel: () => { editing = false; load(); } })
         : (t.body ? h('div', { class: 'task-body prewrap', 'data-part': 'task-body' }, t.body) : h('p', { class: 'muted task-nobody' }, 'No description.')),

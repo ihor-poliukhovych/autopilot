@@ -80,6 +80,8 @@ h3 { font-size: var(--fs-md); margin: var(--s4) 0 var(--s2); font-weight: 800; }
 p { margin: var(--s2) 0; }
 code, pre, .mono { font-family: var(--mono); font-size: .88em; }
 code { background: var(--log); padding: .1em .35em; border-radius: 4px; }
+/* The command to run by hand (sign-in fallback). */
+.copy-box { display: inline-block; padding: var(--sp-4) var(--sp-8); overflow-wrap: anywhere; user-select: all; }
 pre { background: var(--log); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--s3); overflow: auto; max-height: 28rem; margin: var(--s2) 0; white-space: pre; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .muted { color: var(--muted); }
@@ -302,6 +304,16 @@ td.actions { white-space: nowrap; text-align: right; }
 .banner.bad { background: var(--red-soft); border-color: var(--red); }
 .banner.info { background: var(--sel); border-color: var(--blue); }
 .banner ul { margin: .3rem 0 0 1.1rem; padding: 0; }
+.banner.ok { background: var(--green-soft); border-color: var(--green); }
+
+/* update banner: quiet strip under the tabs; the Update button and its log */
+.update-banner { margin: var(--s2) var(--s4) 0; padding: var(--s2) var(--s3); background: var(--blue-soft); border: 1px solid var(--blue); border-radius: var(--radius-sm); font-size: var(--fs-sm); }
+.update-banner[hidden] { display: none; }
+.update-row { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
+.update-progress { margin-top: var(--s2); }
+.update-log { max-height: 12rem; white-space: pre-wrap; word-break: break-word; font-size: var(--fs-sm); }
+.update-commits ul { margin: var(--s2) 0 0 var(--s4); padding: 0; }
+.update-busy { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
 
 /* wizard and checks */
 .check { display: grid; grid-template-columns: auto 1fr; gap: .15rem .6rem; padding: .55rem .7rem; border-radius: var(--radius-sm); border: 1px solid var(--line); margin: .4rem 0; background: var(--surface); }
@@ -557,8 +569,8 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .kb-proposal { padding: var(--sp-8) var(--sp-10); gap: var(--sp-6); }
 .kb-diff { margin: 0; padding: var(--sp-6) 0; font-size: var(--fs-sm); background: var(--log); border-radius: var(--radius-control); }
 .kb-diff .ln { display: block; padding: 0 var(--sp-8); white-space: pre-wrap; }
-.kb-diff .ln.add { background: var(--green-soft); color: var(--green); }
-.kb-diff .ln.del { background: var(--red-soft); color: var(--red); }
+.kb-diff .ln.add { background: var(--green-soft); color: var(--text); }
+.kb-diff .ln.del { background: var(--red-soft); color: var(--text); }
 .kb-diff .ln.hunk { color: var(--muted); }
 @media (max-width: 760px) {
   .app-layout { grid-template-columns: minmax(0, 1fr); }
@@ -831,6 +843,8 @@ a.pool-chip { text-decoration: underline; }
 .pool-notices[hidden] { display: none; }
 .pool-pause { display: flex; gap: var(--s3); align-items: center; justify-content: space-between; flex-wrap: wrap; border: 1px solid var(--amber); border-radius: var(--radius-panel); padding: 8px 8px 8px 12px; background: var(--amber-soft); font-size: 13px; }
 .pool-pause p { margin: 0; }
+.pool-agent-failed { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; border: 1px solid var(--red); border-radius: var(--radius-panel); padding: 8px 12px; background: var(--red-soft); font-size: 13px; }
+.pool-agent-failed p { margin: 0; flex: 1 1 240px; font-weight: 600; overflow-wrap: anywhere; }
 .pool-page .autopilot-off, .pool-page .pool-selfcheck { margin: 0; font-size: 12.5px; color: var(--muted); }
 
 /* number tiles */
@@ -1096,6 +1110,21 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
   .te-path-input, .te-path-add, .te-parent-select, .te-parent-move { height: var(--h-touch); }
 }
 
+/* Task edit helper bar and 'Read from the text' strip (taskedit-lines.js). Tokens only, light and dark. */
+.te-helper { display: flex; flex-wrap: wrap; gap: var(--sp-6); margin: var(--sp-6) 0; }
+.te-helper-btn { height: var(--h-control); padding: 0 var(--sp-10); font-family: var(--mono); font-size: var(--fs-sm); border: 1px dashed var(--track); background: transparent; color: var(--muted); border-radius: var(--radius-sm); cursor: pointer; }
+.te-helper-btn:hover:not(:disabled) { background: var(--raised); color: var(--text); border-color: var(--blue); }
+.te-helper-btn:disabled { cursor: default; opacity: .55; }
+.te-helper-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.te-read { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-10); margin-top: var(--sp-6); padding: var(--sp-6) var(--sp-10); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--raised); color: var(--text); font-size: var(--fs-sm); }
+.te-read-title { font-size: var(--fs-label); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.te-read-paths, .te-read-labels { font-family: var(--mono); overflow-wrap: anywhere; }
+.te-read-ok { color: var(--green); }
+.te-read-warn { color: var(--amber-text); background: var(--amber-soft); padding: 0 var(--sp-6); border-radius: var(--radius-sm); font-weight: 600; }
+@media (max-width: 640px) {
+  .te-helper-btn { height: var(--h-touch); min-width: var(--h-touch); }
+}
+
 /* Task edit triage card (taskedit-triage.js). Tokens only. */
 .te-triage { display: flex; flex-direction: column; gap: var(--sp-8); }
 .te-stale { margin: 0; padding: var(--sp-6) var(--sp-10); font-weight: 600; }
@@ -1312,7 +1341,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .kb-head { display: flex; align-items: center; gap: var(--sp-8); padding: var(--sp-8) var(--sp-10); border-bottom: 1px solid var(--line); }
 .kb-head h2 { margin: 0; font-size: var(--fs-lg); }
 .kb-head-actions { margin-left: auto; display: inline-flex; gap: var(--sp-6); }
-.kb-head button[aria-pressed="true"] { background: var(--sel); color: var(--blue); border-color: var(--blue); }
+.kb-head button[aria-pressed="true"] { background: var(--sel); color: var(--link); border-color: var(--blue); }
 .kb-tree { --tree-indent: 30px; }
 .kb-tree .tree-entry .tree-tag { max-width: 7rem; overflow: hidden; text-overflow: ellipsis; }
 .kb-tree .tree-icon-kb { color: var(--muted); }
@@ -1320,6 +1349,23 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .kb-tree-card .empty { padding: var(--s5) var(--s4); }
 @media (max-width: 900px) {
   .kb-layout { grid-template-columns: minmax(0, 1fr); overflow-x: hidden; }
+}
+/* Back to the list: only on the phone screens below. */
+.kb-back { display: none; }
+/* Phone: two screens. The list (header, search, tree) first; a picked entry shows the entry screen with Back.
+   Every target on the page is at least the 44px touch height. */
+@media (max-width: 640px) {
+  .kb-layout[data-screen="list"] > .app-right { display: none; }
+  .kb-layout[data-screen="entry"] > .app-left { display: none; }
+  .kb-layout .kb-back { display: inline-flex; align-items: center; gap: var(--sp-6); min-height: var(--h-touch); margin-bottom: var(--sp-8); padding: 0 var(--sp-12); }
+  .kb-layout .tree-row, .kb-layout button, .kb-layout .kb-search-input, .kb-layout .kb-hit { min-height: var(--h-touch); }
+  .kb-layout .tree-row { height: auto; }
+  /* Standalone links (link lists, source ids) and chips get the full hit area. Links inside the rendered
+     markdown keep the text flow and get the hit area from vertical padding instead. */
+  .kb-layout a, .kb-layout .kb-tag { display: inline-flex; align-items: center; min-height: var(--h-touch); }
+  .kb-layout .kb-body a { display: inline; min-height: 0; padding: var(--sp-12) 0; }
+  .kb-layout .kb-tag { padding: 0 var(--sp-10); }
+  .kb-head { flex-wrap: wrap; }
 }
 /* Knowledge reader: title row, kind and tags, facts, the rendered markdown and the links both ways. */
 .kb-entry { padding: var(--sp-12) var(--sp-16); margin: 0; }
