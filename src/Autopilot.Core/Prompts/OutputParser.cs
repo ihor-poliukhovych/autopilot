@@ -204,8 +204,39 @@ public static class OutputParser
             return false;
         }
 
-        result = new SelfReview(summary.Trim(), ReadList(json, "testsThatProveIt"), ReadList(json, "doubts"));
+        result = new SelfReview(summary.Trim(), ReadList(json, "testsThatProveIt"), ReadList(json, "doubts"), ReadAtResults(json));
         return true;
+    }
+
+    /// <summary>Reads <c>acceptanceTestResults</c>: a list of {acceptanceTest, status, detail}. Null when absent; an entry with an unknown status counts as not-covered.</summary>
+    private static IReadOnlyList<AtResult>? ReadAtResults(JsonElement json)
+    {
+        if (!TryGetProperty(json, "acceptanceTestResults", out var value) || value.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var results = new List<AtResult>();
+        foreach (var entry in value.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object))
+        {
+            var name = ReadString(entry, "acceptanceTest")?.Trim();
+            if (string.IsNullOrEmpty(name))
+            {
+                continue;
+            }
+
+            var status = ReadString(entry, "status")?.Trim().ToLowerInvariant().Replace('_', '-') switch
+            {
+                "passed" => AtStatus.Passed,
+                "failed" => AtStatus.Failed,
+                "manual" => AtStatus.Manual,
+                _ => AtStatus.NotCovered,
+            };
+            var detail = ReadString(entry, "detail")?.Trim();
+            results.Add(new AtResult(name, status, string.IsNullOrEmpty(detail) ? null : detail));
+        }
+
+        return results;
     }
 
     public static bool TryParseReview(AgentRunResult run, [NotNullWhen(true)] out ReviewResult? result, out string error)
@@ -229,7 +260,7 @@ public static class OutputParser
             return false;
         }
 
-        result = new ReviewResult(parsed.Value, ReadList(json, "findings"));
+        result = new ReviewResult(parsed.Value, ReadList(json, "findings"), ReadAtResults(json));
         return true;
     }
 
