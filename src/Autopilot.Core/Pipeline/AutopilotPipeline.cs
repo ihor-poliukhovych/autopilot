@@ -53,6 +53,12 @@ public sealed record AutopilotPipelineOptions
     /// plan; the arguments are the command line and the worktree. Null runs it in the shell.
     /// </summary>
     public Func<string, string, CancellationToken, Task<SliceCommandResult>>? RunSliceCommand { get; init; }
+
+    /// <summary>
+    /// <c>--model</c> and <c>--effort</c> of the command. They win over the task's labels, the pool and project settings.
+    /// Only the implementer runs use them; the other roles keep their own configured model.
+    /// </summary>
+    public Models.CliModelSelection? ModelSelection { get; init; }
 }
 
 /// <summary>
@@ -806,6 +812,26 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         return OutputParser.TryParseReview(run, out var review, out _) ? review : null;
     }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyList<string>> _labels = new(StringComparer.Ordinal);
+
+    private async Task<IReadOnlyList<string>> LabelsAsync(string id, CancellationToken ct)
+    {
+        if (_labels.TryGetValue(id, out var known))
+        {
+            return known;
+        }
+
+        try
+        {
+            var item = await options.WorkItems.GetAsync(id, ct).ConfigureAwait(false);
+            return _labels[id] = item?.Labels ?? [];
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return [];
+        }
+    }
+
     private async Task<AgentRunResult> RunAgentAsync(
         string id, AgentRole role, string workingDirectory, string prompt, IReadOnlyList<string> writablePaths, CancellationToken ct,
         string? recordAs = null, int? round = null)
@@ -835,6 +861,16 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             };
         }
 
+        string? model = null;
+        string? effort = null;
+        if (role == AgentRole.Implementer)
+        {
+            // The task's own model: and effort: labels decide here, unless a flag of the command wins.
+            var resolved = Models.ModelResolver.Resolve(_config, Models.ModelRole.Implementer, await LabelsAsync(id, ct).ConfigureAwait(false), cli: options.ModelSelection);
+            model = resolved.Model;
+            effort = resolved.Effort;
+        }
+
         var request = new AgentRunRequest(
             role,
             workingDirectory,
@@ -846,7 +882,9 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             runDirectory,
             _config.RiskPaths.Concat(ContextPaths.ProtectedPatterns(_config.Context)).Distinct(StringComparer.Ordinal).ToList(),
             mcpServers,
-            configuredCommands);
+            configuredCommands,
+            model,
+            effort);
 
         AgentRunResult result;
         var step = AgentRunRecorder?.Begin(id, recordAs ?? roleName, round);

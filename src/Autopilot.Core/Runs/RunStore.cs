@@ -30,7 +30,11 @@ public sealed record RunRecord(
     HumanDecision? HumanDecision,
     DateTimeOffset? HumanDecidedAt,
     string? Branch,
-    string? Message);
+    string? Message,
+    string? Model = null,
+    string? ModelSource = null,
+    string? Effort = null,
+    string? EffortSource = null);
 
 /// <summary>
 /// Counts for trust levels. <see cref="Agreed"/> of <see cref="Decided"/>: how often the person did what the
@@ -46,19 +50,22 @@ public sealed record RunStats(int TotalRuns, int GatePassed, int GateRejected, i
 /// <summary>Run history of a project, with the gate's verdict and the person's decision side by side.</summary>
 public sealed class RunStore(Workspace.Workspace workspace, string projectKey)
 {
-    private const string Columns = "id, project_key, work_item_id, job_id, started_at, finished_at, outcome, gate_verdict, high_risk, would_merge, human_decision, human_decided_at, branch, message";
+    private const string Columns = "id, project_key, work_item_id, job_id, started_at, finished_at, outcome, gate_verdict, high_risk, would_merge, human_decision, human_decided_at, branch, message, model, model_source, effort, effort_source";
 
-    public RunRecord Record(ImplementResult result, DateTimeOffset startedAt, string? jobId = null)
+    /// <param name="resolved">The model and effort the run used and their sources; null when not known.</param>
+    public RunRecord Record(ImplementResult result, DateTimeOffset startedAt, string? jobId = null, Autopilot.Core.Models.ResolvedRole? resolved = null)
     {
         ArgumentNullException.ThrowIfNull(result);
         var verdict = result.Decision is null ? null : result.Decision.Outcome == GateOutcome.Passed ? "passed" : "rejected";
         using var connection = workspace.Open();
         Db.Execute(connection,
-            "INSERT INTO runs (project_key, work_item_id, job_id, started_at, finished_at, outcome, gate_verdict, high_risk, would_merge, branch, message) " +
-            "VALUES ($k, $i, $j, $s, $f, $o, $v, $h, $w, $b, $m)",
+            "INSERT INTO runs (project_key, work_item_id, job_id, started_at, finished_at, outcome, gate_verdict, high_risk, would_merge, branch, message, model, model_source, effort, effort_source) " +
+            "VALUES ($k, $i, $j, $s, $f, $o, $v, $h, $w, $b, $m, $md, $ms, $ef, $es)",
             ("$k", projectKey), ("$i", result.WorkItemId), ("$j", jobId), ("$s", Db.Stamp(startedAt)), ("$f", Db.Stamp(DateTimeOffset.UtcNow)),
             ("$o", result.Outcome.ToString().ToLowerInvariant()), ("$v", verdict), ("$h", result.Decision?.HighRisk == true ? 1 : 0),
-            ("$w", verdict == "passed" ? 1 : 0), ("$b", result.BranchName), ("$m", result.Message));
+            ("$w", verdict == "passed" ? 1 : 0), ("$b", result.BranchName), ("$m", result.Message),
+            ("$md", resolved?.Model), ("$ms", resolved is null ? null : Autopilot.Core.Models.ModelResolver.SourceName(resolved.ModelSource)),
+            ("$ef", resolved?.Effort), ("$es", resolved is null ? null : Autopilot.Core.Models.ModelResolver.SourceName(resolved.EffortSource)));
         using var last = Db.Command(connection, "SELECT last_insert_rowid()");
         return Get(Convert.ToInt64(last.ExecuteScalar()))!;
     }
@@ -115,5 +122,6 @@ public sealed class RunStore(Workspace.Workspace workspace, string projectKey)
         r.GetInt64(0), r.GetString(1), r.GetString(2), Db.StringOrNull(r, 3), Db.ParseStamp(r.GetString(4)), Db.ParseStamp(r.GetString(5)),
         r.GetString(6), Db.StringOrNull(r, 7), r.GetInt32(8) != 0, r.GetInt32(9) != 0,
         Db.StringOrNull(r, 10) is { } d ? Enum.Parse<HumanDecision>(d, ignoreCase: true) : null,
-        Db.ParseStampOrNull(r, 11), Db.StringOrNull(r, 12), Db.StringOrNull(r, 13));
+        Db.ParseStampOrNull(r, 11), Db.StringOrNull(r, 12), Db.StringOrNull(r, 13),
+        Db.StringOrNull(r, 14), Db.StringOrNull(r, 15), Db.StringOrNull(r, 16), Db.StringOrNull(r, 17));
 }

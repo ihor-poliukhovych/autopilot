@@ -36,6 +36,15 @@ public sealed record ClaudeCodeRunnerOptions
     /// </summary>
     public IReadOnlyList<string> McpConfigFiles { get; init; } = [];
 
+    /// <summary>
+    /// The resolved model (for example from <c>--model</c>). Passed as <c>--model</c> and used instead of the
+    /// role's own model. Null: the role's model is used.
+    /// </summary>
+    public string? Model { get; init; }
+
+    /// <summary>The resolved effort (low, medium or high), passed as <c>--effort</c>. Null: Claude Code's own default.</summary>
+    public string? Effort { get; init; }
+
     /// <summary>Optional <c>--max-turns</c> limit. Null means no limit beyond the hook's tool call limit.</summary>
     public int? MaxTurns { get; init; }
 }
