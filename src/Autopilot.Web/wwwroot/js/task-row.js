@@ -39,7 +39,7 @@ export function ringEl(ring) {
 }
 
 /**
- * A tree row. `o`: id, title, depth, group (null, or { open, openCount, onToggle }), ring ({state, fill, blue, title}),
+ * A tree row. `o`: id, title, depth, group (null, or { open, openCount, needsYou, onToggle }), ring ({state, fill, blue, title}),
  * selected, closed, extra (class names), attrs (more attributes) and the handlers onclick, onkeydown.
  */
 export function treeTaskRow(o) {
@@ -58,6 +58,7 @@ export function treeTaskRow(o) {
       : h('span', { class: 'tt-twist-gap', 'aria-hidden': 'true' }),
     h('span', { class: 'tt-id' }, `#${id}`),
     h('span', { class: 'tt-ttl', title }, title),
+    group && group.needsYou ? h('span', { class: 'tt-need', title: `${group.needsYou} need${group.needsYou === 1 ? 's' : ''} you` }, 'needs you') : null,
     group ? h('span', { class: 'tt-open', title: `${group.openCount} open` }, String(group.openCount)) : null,
     ring ? ringEl(ring) : null);
   return row;

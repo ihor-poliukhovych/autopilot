@@ -44,6 +44,59 @@ public sealed class TaskRowTests
     }
 
     [Fact]
+    public void A_group_collapses_and_expands_from_its_chevron_and_hides_its_tasks()
+    {
+        var r = Run(Setup + """
+            const tree = [{ id: 1, title: 'Group', counts: { done: 0, inProgress: 1, needsYou: 0, notStarted: 1 }, status: 'x', children: [
+              { id: 2, title: 'Child', counts: null, status: 'x', children: [] } ] }];
+            const state = new Map([[1, true]]);
+            let repaints = 0;
+            const draw = () => { const box = document.createElement('div');
+              renderTable(box, treeRows(tree, {}, state), { narrow: true, expanded: state, onSelect() {}, nodes: tree, onRepaint: () => { repaints++; } });
+              return box; };
+            const before = draw();
+            const twist = find(before, e => has(e, 'tt-twist'))[0];
+            const openAttr = twist.attrs['aria-expanded'];
+            twist.listeners.click({ stopPropagation() {} });
+            const after = draw();
+            console.log(JSON.stringify({
+              openAttr, rowsBefore: find(before, e => has(e, 'tt-item')).length, collapsed: state.get(1), repaints,
+              rowsAfter: find(after, e => has(e, 'tt-item')).length,
+              closedAttr: find(after, e => has(e, 'tt-twist'))[0].attrs['aria-expanded'],
+            }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal("true", v.GetProperty("openAttr").GetString());
+        Assert.Equal(2, v.GetProperty("rowsBefore").GetInt32());
+        Assert.False(v.GetProperty("collapsed").GetBoolean());
+        Assert.Equal(1, v.GetProperty("repaints").GetInt32());
+        Assert.Equal(1, v.GetProperty("rowsAfter").GetInt32());
+        Assert.Equal("false", v.GetProperty("closedAttr").GetString());
+    }
+
+    [Fact]
+    public void A_group_that_needs_a_person_shows_a_small_red_chip_on_the_same_row()
+    {
+        var r = Run(Setup + """
+            const tree = [
+              { id: 1, title: 'Hot', counts: { done: 0, inProgress: 0, needsYou: 2, notStarted: 1 }, status: 'needs you', children: [] },
+              { id: 2, title: 'Calm', counts: { done: 0, inProgress: 1, needsYou: 0, notStarted: 0 }, status: 'x', children: [] }];
+            const box = document.createElement('div');
+            renderTable(box, treeRows(tree, {}, null), { narrow: true, onSelect() {}, nodes: tree });
+            const rows = find(box, e => has(e, 'tt-item'));
+            console.log(JSON.stringify({ rows: rows.length, chips: rows.map(e => find(e, x => has(x, 'tt-need')).map(text)) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(2, v.GetProperty("rows").GetInt32());
+        Assert.Equal(["needs you"], v.GetProperty("chips")[0].EnumerateArray().Select(x => x.GetString()));
+        Assert.Empty(v.GetProperty("chips")[1].EnumerateArray());
+        var css = WwwrootFiles.Read("app.css");
+        var rule = Regex.Match(css, @"^\.tt-need \{[^}]*\}", RegexOptions.Multiline).Value;
+        Assert.Contains("var(--red)", rule);
+        Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}\b|rgba?\(", rule);
+    }
+
+    [Fact]
     public void The_ring_takes_its_colour_from_the_step_state_and_fills_by_steps_done()
     {
         var r = Run(Setup + """

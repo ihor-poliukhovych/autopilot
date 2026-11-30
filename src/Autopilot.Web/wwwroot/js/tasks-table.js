@@ -152,7 +152,7 @@ export function renderTable(box, rows, opts) {
       const c = isGroup ? node.counts : null;
       row = treeTaskRow({
         id, title, depth, onclick, onkeydown, closed: !!(node && node.closed),
-        group: isGroup ? { open, openCount: c.inProgress + c.needsYou + c.notStarted, onToggle: () => { expanded.set(node.id, !open); opts.onRepaint?.(); } } : null,
+        group: isGroup ? { open, openCount: c.inProgress + c.needsYou + c.notStarted, needsYou: c.needsYou, onToggle: () => { expanded.set(node.id, !open); opts.onRepaint?.(); } } : null,
         ring: isGroup || (!item && node) ? null : ringOf(cards[id], jobs[id]),
         attrs: { draggable: onMove ? 'true' : null },
       });

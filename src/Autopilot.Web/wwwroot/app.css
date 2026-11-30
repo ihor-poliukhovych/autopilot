@@ -1202,6 +1202,8 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .dot.ring.human { --ring: var(--amber); }
 .dot.ring.cur { border-color: var(--blue); }
 .tt-open + .dot.ring { margin-left: 0; }
+/* "needs you" of a group: a small red chip on the same row. */
+.tt-need { flex: none; padding: 0 6px; border-radius: var(--radius-pill); background: var(--red-soft); color: var(--red); font-size: var(--fs-xs); font-weight: 600; line-height: 18px; white-space: nowrap; }
 @media (max-width: 900px) {
   .tasks-layout.has-detail { grid-template-columns: minmax(0, 1fr); }
   .tasks-layout.has-detail > .app-left { display: none; }
