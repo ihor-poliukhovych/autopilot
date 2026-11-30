@@ -1065,6 +1065,21 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
   .te-path-input, .te-path-add, .te-parent-select, .te-parent-move { height: var(--h-touch); }
 }
 
+/* Task edit helper bar and 'Read from the text' strip (taskedit-lines.js). Tokens only, light and dark. */
+.te-helper { display: flex; flex-wrap: wrap; gap: var(--sp-6); margin: var(--sp-6) 0; }
+.te-helper-btn { height: var(--h-control); padding: 0 var(--sp-10); font-family: var(--mono); font-size: var(--fs-sm); border: 1px dashed var(--track); background: transparent; color: var(--muted); border-radius: var(--radius-sm); cursor: pointer; }
+.te-helper-btn:hover:not(:disabled) { background: var(--raised); color: var(--text); border-color: var(--blue); }
+.te-helper-btn:disabled { cursor: default; opacity: .55; }
+.te-helper-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.te-read { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-10); margin-top: var(--sp-6); padding: var(--sp-6) var(--sp-10); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--raised); color: var(--text); font-size: var(--fs-sm); }
+.te-read-title { font-size: var(--fs-label); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.te-read-paths, .te-read-labels { font-family: var(--mono); overflow-wrap: anywhere; }
+.te-read-ok { color: var(--green); }
+.te-read-warn { color: var(--amber-text); background: var(--amber-soft); padding: 0 var(--sp-6); border-radius: var(--radius-sm); font-weight: 600; }
+@media (max-width: 640px) {
+  .te-helper-btn { height: var(--h-touch); min-width: var(--h-touch); }
+}
+
 /* Task edit triage card (taskedit-triage.js). Tokens only. */
 .te-triage { display: flex; flex-direction: column; gap: var(--sp-8); }
 .te-stale { margin: 0; padding: var(--sp-6) var(--sp-10); font-weight: 600; }
