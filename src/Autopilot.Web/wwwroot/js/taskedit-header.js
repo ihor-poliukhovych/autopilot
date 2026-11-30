@@ -13,6 +13,11 @@ export function hasTitle(value) {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
+/** A title on one line: every run of line breaks (\n, \r\n, \r) becomes one space. Other text is kept. */
+export function oneLineTitle(value) {
+  return typeof value === 'string' ? value.replace(/[\r\n]+/g, ' ') : value;
+}
+
 /** The question asked before a task is closed. There is no reason field. */
 export const CLOSE_QUESTION = {
   title: 'Close this task?',
@@ -33,7 +38,8 @@ export const CLOSE_QUESTION = {
  * With a `saver` (taskedit-save.js) Save of an existing task runs `saver.run()`: while it runs the button shows a
  * spinner and 'Saving...' and the title is read only; after a failure the indicator says 'Not saved' and Save
  * reads 'Try again'. A save request while one is running is ignored.
- * `multiline` (phone layout) makes the title a 2-line textarea instead of an input.
+ * `multiline` (phone layout) makes the title a 2-line textarea instead of an input; it takes no line breaks
+ * (Enter is ignored and pasted line breaks become spaces), so the saved title stays on one line.
  * Returns the element with `refresh()`, `setState(state)`, `requestSave()`, `mode` ({ isNew, number, state }) and
  * `parts` (the number, pill, unsaved note, title, error and button elements, so the phone layout can place them).
  */
@@ -92,7 +98,15 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
     if (creating) { el.setState('open'); onCreated?.(result); }
   };
   const save = h('button', { type: 'button', class: 'primary te-save', 'data-part': 'te-save', onclick: requestSave }, 'Save');
-  title.addEventListener('input', () => { if (!readOnly) store.set('title', title.value); });
+  if (multiline) {
+    // The 2-line textarea only wraps: Enter adds no line break, and pasted line breaks become spaces.
+    title.addEventListener('keydown', ev => { if (ev?.key === 'Enter') ev.preventDefault?.(); });
+  }
+  title.addEventListener('input', () => {
+    if (readOnly) return;
+    if (multiline) { const flat = oneLineTitle(title.value); if (flat !== title.value) title.value = flat; }
+    store.set('title', title.value);
+  });
 
   const el = h('div', { class: 'te-head-row' },
     numberEl, title, pill, note,

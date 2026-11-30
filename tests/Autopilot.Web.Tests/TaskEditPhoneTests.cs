@@ -103,6 +103,17 @@ public sealed class TaskEditPhoneTests
     }
 
     [Fact]
+    public void Phone_title_takes_no_line_breaks_from_Enter_or_paste()
+    {
+        var r = Run(Mk + "const s = mk(); const e = T.renderShell(7, { phone: true, store: s }); const t = e.find('te-title');"
+            + " let blocked = 0; let other = 0; t.fire('keydown', { key: 'Enter', preventDefault: () => { blocked++; } }); t.fire('keydown', { key: 'a', preventDefault: () => { other++; } });"
+            + " t.value = 'First line\\nsecond\\r\\n\\r\\nthird\\rend'; t.fire('input');"
+            + " console.log(JSON.stringify([blocked, other, t.value, s.get('title'), s.isDirty()]));");
+        if (r is null) return;
+        Assert.Equal("[1,0,\"First line second third end\",\"First line second third end\",true]", r.Value.GetRawText());
+    }
+
+    [Fact]
     public void Phone_opens_Text_and_marked_sections_by_default_and_closes_the_rest()
     {
         var r = Run(Mk + "const clean = T.renderShell(7, { phone: true, store: mk() });"
