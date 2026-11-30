@@ -11,10 +11,10 @@ namespace Autopilot.Core.Tasks;
 public sealed class LocalTaskWorkItemSource(LocalTaskService tasks, TriageStore triage) : IWorkItemSource
 {
     public Task<IReadOnlyList<WorkItem>> ListOpenAsync(CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<WorkItem>>(tasks.List().Select(ToItem).ToList());
+        Task.FromResult<IReadOnlyList<WorkItem>>(tasks.List().Select(ToItemWithImages).ToList());
 
     public Task<WorkItem?> GetAsync(string id, CancellationToken ct) =>
-        Task.FromResult(LocalTaskService.TryParseNumber(id, out var number) && tasks.Get(number) is { } task ? ToItem(task) : null);
+        Task.FromResult(LocalTaskService.TryParseNumber(id, out var number) && tasks.Get(number) is { } task ? ToItemWithImages(task) : null);
 
     public async Task RecordTriageAsync(string id, TriageResult result, CancellationToken ct)
     {
@@ -24,6 +24,8 @@ public sealed class LocalTaskWorkItemSource(LocalTaskService tasks, TriageStore 
         tasks.AppendHistory(int.Parse(item.Id, CultureInfo.InvariantCulture), LocalTaskService.HistoryKind.Triage,
             $"Triage: {TriageStore.Label(result.Label)} ({result.Risk.ToString().ToLowerInvariant()} risk).", result.Reason);
     }
+
+    private WorkItem ToItemWithImages(LocalTask task) => ToItem(task) with { Images = tasks.Attachments.ImagesIn(task.Body) };
 
     public static WorkItem ToItem(LocalTask task) => new(task.Id, task.Title, task.Body, task.Labels, task.ExternalUrl, task.State);
 }

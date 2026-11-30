@@ -122,7 +122,8 @@ public static class UiCommand
             else
             {
                 context.Out.WriteLine($"Stopping the UI (pid {running.Pid}).");
-                (context.ProcessKiller ?? new Autopilot.Core.Jobs.ProcessTreeKiller()).Kill(running.Pid);
+                // The UI process only: a pool or a job started from it keeps working.
+                (context.ProcessKiller ?? new Autopilot.Core.Jobs.SingleProcessKiller()).Kill(running.Pid);
                 var deadline = DateTime.UtcNow + (context.UiStopTimeout ?? TimeSpan.FromSeconds(30));
                 while (alive(running.Pid))
                 {
