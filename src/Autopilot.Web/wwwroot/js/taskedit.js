@@ -121,6 +121,8 @@ export function renderShell(id, { store, state = 'open', readOnly = false, onSav
   page.addEventListener('keydown', ev => {
     if (!isSaveKey(ev)) return;
     ev.preventDefault?.();
+    // Same rule as the Save button: nothing to save (or nothing editable) means Ctrl+S does nothing.
+    if (head.parts.save.disabled) return;
     head.requestSave();
   });
   const showSave = () => {

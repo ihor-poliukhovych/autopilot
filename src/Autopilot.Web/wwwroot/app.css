@@ -541,6 +541,16 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
   .split, .tasks-layout.split { grid-template-columns: minmax(0, 1fr); }
   .te-columns { grid-template-columns: minmax(0, 1fr); }
 }
+/* Task edit, accessibility (step 15): checked by TaskEditA11yTests. The shared --line border is 1.3:1 on a surface, the dark --red is
+   4.25:1 on --surface and the light open-pill green is 4.42:1 on its tint, so this page has its own --te-edge (fields and buttons,
+   3:1), --te-error and --te-ok (4.5:1). Scoped to the task edit page; the shared tokens stay as they are. */
+[data-part="task-edit"] { --te-edge: #858380; --te-error: var(--red); --te-ok: #0b6a0b; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) [data-part="task-edit"] { --te-edge: #7a7876; --te-error: #ef7a72; --te-ok: var(--green); } }
+:root[data-theme="dark"] [data-part="task-edit"] { --te-edge: #7a7876; --te-error: #ef7a72; --te-ok: var(--green); }
+[data-part="task-edit"] .te-title, [data-part="task-edit"] textarea, [data-part="task-edit"] input, [data-part="task-edit"] button:not(.primary):not(.te-head) { border-color: var(--te-edge); }
+[data-part="task-edit"] .te-error, [data-part="task-edit"] .te-banner-title, [data-part="task-edit"] .te-unsaved.is-failed { color: var(--te-error); }
+[data-part="task-edit"] .te-pill:not(.te-pill-closed):not(.te-pill-draft) { color: var(--te-ok); }
+
 /* Task edit, phone layout (js/taskedit-phone.js; 375px or touch): one column, task bar, two accordions,
    a sticky bottom bar and the More sheet. Every rule is scoped to .te-page.is-phone, so the desktop layout is unchanged. */
 .te-page.is-phone { grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
