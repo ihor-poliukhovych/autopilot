@@ -546,6 +546,17 @@ public static partial class DoctorCommand
         if (options.InPlace)
         {
             where = "in the project folder";
+            if (!string.IsNullOrWhiteSpace(config.Commands.Setup))
+            {
+                await output.WriteLineAsync("running setup in the project folder ...").ConfigureAwait(false);
+                var inPlaceSetup = await SetupStep.RunAsync(config.Commands.Setup, projectRoot, ProjectPaths.SetupCacheFolder(projectRoot, options.DataFolder),
+                    BuildTimeout, GateFactsCollector.CommandEnvironment, config.PassEnvironment, ct).ConfigureAwait(false);
+                if (!inPlaceSetup.Ok)
+                {
+                    return await SetupFailedAsync(config, inPlaceSetup.Result!, where, logFolder, ct).ConfigureAwait(false);
+                }
+            }
+
             await output.WriteLineAsync("running build in the project folder (can take minutes; use --skip-build to skip) ...").ConfigureAwait(false);
             build = await WithProgressAsync(output, interval, "running build",
                 () => ShellRunner.RunAsync(config.Commands.Build, projectRoot, BuildTimeout, GateFactsCollector.CommandEnvironment, ct, config.PassEnvironment), ct).ConfigureAwait(false);
@@ -571,10 +582,19 @@ public static partial class DoctorCommand
 
             where = $"on a clean checkout of {(resolution?.UsesOrigin == true ? "origin/" : string.Empty)}{config.BaseBranch} ({Short(baseBranch.Commit)}), like the gate";
             var worktreeRoot = options.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(projectRoot);
-            var collector = new GateFactsCollector(git, config, worktreeRoot) { CommandTimeout = BuildTimeout };
+            var collector = new GateFactsCollector(git, config, worktreeRoot)
+            {
+                CommandTimeout = BuildTimeout,
+                SetupCacheFolder = ProjectPaths.SetupCacheFolder(projectRoot, options.DataFolder),
+            };
             await output.WriteLineAsync("running build and tests on a clean checkout (can take minutes; use --skip-build to skip) ...").ConfigureAwait(false);
             var run = await WithProgressAsync(output, interval, "running build and tests",
                 () => collector.BuildAndTestCommitAsync(CheckoutName, "check", baseBranch.Commit, new StringBuilder(), ct), ct).ConfigureAwait(false);
+            if (run.SetupFailed)
+            {
+                return await SetupFailedAsync(config, run.Build!, where, logFolder, ct).ConfigureAwait(false);
+            }
+
             build = run.Build!;
             test = run.Test;
             counts = run.Counts;
@@ -625,12 +645,32 @@ public static partial class DoctorCommand
         return checks;
     }
 
+    /// <summary>A failing setup stops the check: build and test are not run, and the message names the setup command and its output.</summary>
+    private static async Task<IReadOnlyList<CheckResult>> SetupFailedAsync(AutopilotConfig config, ProcessResult setup, string where, string logFolder, CancellationToken ct)
+    {
+        var setupLog = Path.Combine(logFolder, "setup.log");
+        await File.WriteAllTextAsync(setupLog, setup.Output, ct).ConfigureAwait(false);
+        const string Skipped = "the setup command failed";
+        return
+        [
+            new CheckResult(CheckStatus.Fail, "setup command", FailureDetail(config.Commands.Setup!, setup, where, setupLog),
+                "Fix commands.setup so it prepares a clean checkout (install the dependencies), or remove it."),
+            new CheckResult(CheckStatus.Skip, "build command", Skipped),
+            new CheckResult(CheckStatus.Skip, "test command", Skipped),
+        ];
+    }
+
     private static string FailureDetail(string command, ProcessResult result, string where, string logFile)
     {
         var text = new StringBuilder($"{command} {Failure(result)} {where}");
         foreach (var line in RelevantLines(result.Output))
         {
             text.Append(Environment.NewLine).Append("        | ").Append(line);
+        }
+
+        foreach (var line in Autopilot.Core.Analysis.FailureExplainer.Explain(command, result.ExitCode, result.Output))
+        {
+            text.Append(Environment.NewLine).Append("        > ").Append(line);
         }
 
         text.Append(Environment.NewLine).Append("        Full log: ").Append(logFile);
