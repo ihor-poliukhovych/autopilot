@@ -35,6 +35,9 @@ public static class PoolStages
     public const string Merging = "merging";
 
     public static string Reviewer(int round) => $"reviewer round {round}";
+
+    /// <summary>The implementer working on one slice of a slice plan: "implementer, slice 2 of 4: title".</summary>
+    public static string Slice(string label) => $"{Implementer}, {label}";
 }
 
 /// <summary>A task the running pool works on ("running") or holds back ("waiting", with the reason).</summary>

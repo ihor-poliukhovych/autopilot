@@ -79,7 +79,10 @@ public static class OutputParser
     public const int MinSlices = 2;
     public const int MaxSlices = 6;
 
-    /// <summary>How a triage parse error about the slice plan starts; the pipeline asks triage once more on it.</summary>
+    /// <summary>
+    /// How a triage parse error about the slice plan starts. On it the pipeline runs triage once more with the reason
+    /// (<c>AutopilotPipeline.TriageOneAsync</c>); a second refused plan fails the triage.
+    /// </summary>
     public const string SlicePlanRefused = "slice plan refused: ";
 
     // A title that only names a layer of the code, after a leading verb and filler words are dropped.

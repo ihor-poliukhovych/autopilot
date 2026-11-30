@@ -57,7 +57,7 @@ public static class PipelineLiveSteps
             if (list.Count == 0)
             {
                 var defaults = DefaultChips[liveStage];
-                var at = Array.IndexOf(defaults, name);
+                var at = Array.IndexOf(defaults, name.StartsWith("Implementer (", StringComparison.Ordinal) ? "Implementer 1" : name);
                 var before = at >= 0 ? defaults[..at] : defaults.TakeWhile(d => d != "Gate").ToArray(); // a later review round
                 list.AddRange(before.Select(n => new PipelineSubStep(n, DotState.Done)));
             }
@@ -136,6 +136,7 @@ public static class PipelineLiveSteps
     {
         PoolStages.Triage => ("Qualify", "Triage"),
         PoolStages.Implementer => ("Implement", "Implementer 1"),
+        _ when stage.StartsWith(PoolStages.Implementer + ", slice ", StringComparison.Ordinal) => ("Implement", "Implementer (" + stage[(PoolStages.Implementer.Length + 2)..] + ")"),
         PoolStages.Gate => ("Implement", "Gate"),
         PoolStages.MergeWait => ("Merge", WaitingToMerge),
         PoolStages.Merging => ("Merge", MergeIntoPoolBranch),

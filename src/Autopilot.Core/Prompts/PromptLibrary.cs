@@ -125,6 +125,12 @@ public static class PromptLibrary
     /// <summary>"slice K of N: title".</summary>
     public static string SliceLabel(int number, int count, string title) => $"slice {number} of {count}: {title}";
 
+    /// <summary>Added to the triage prompt when the first answer's slice plan was refused, with the reason.</summary>
+    public static string SlicePlanRefusedNote(string error) =>
+        "## Your slice plan was refused\n\n" +
+        $"Your previous answer was refused: {error}\n" +
+        "Answer again. Give a plan of 2 to 6 vertical slices, each a thin end-to-end change that builds, passes its tests and adds behaviour a test proves, or no plan when the item fits in one round.";
+
     public static string ImplementerPrompt(
         WorkItem item,
         TriageResult triage,
