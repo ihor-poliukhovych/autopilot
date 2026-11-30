@@ -36,18 +36,11 @@ export const CLOSE_QUESTION = {
  * Returns the element with `refresh()`, `setState(state)`, `requestSave()` and `mode` ({ isNew, number, state }).
  */
 export function editHeader({ store, number, state = 'open', readOnly = false, onSave, isNew = false, onCreate,
-  onCreated, onTriage, onAddToPool, onClose, onReopen, confirm = ask, saver = null, externalUrl = null,
-  openLink = url => globalThis.open?.(url, '_blank', 'noopener,noreferrer') } = {}) {
+  onCreated, onTriage, onAddToPool, onClose, onReopen, confirm = ask, saver = null } = {}) {
   const mode = { isNew: !!isNew, number, state: isNew ? 'draft' : state };
   const pill = h('span', { class: 'te-pill', 'data-part': 'te-state' });
   const title = h('input', { class: 'te-title', type: 'text', 'aria-label': 'Title', 'data-part': 'te-title', value: store.get('title') ?? '' });
   if (readOnly) { title.readOnly = true; title.setAttribute('readonly', ''); }
-  // Tracker projects: a lock marks the read only title.
-  const lock = readOnly ? h('span', { class: 'te-lock', 'data-part': 'te-title-lock', title: 'Edited in the tracker', 'aria-hidden': 'true' }) : null;
-  // Tracker projects: the primary action is a link to the task in the tracker.
-  const tracker = readOnly && externalUrl
-    ? h('a', { class: 'primary te-open-tracker', 'data-part': 'te-open-tracker', href: externalUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Open in tracker')
-    : null;
   const numberEl = h('span', { class: 'te-number', 'data-part': 'te-number' });
   const note = h('span', { class: 'te-unsaved', 'data-part': 'te-unsaved', role: 'status' });
   const error = h('span', { class: 'te-error', 'data-part': 'te-error', role: 'alert' });
@@ -64,8 +57,6 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
   pool.hidden = !onAddToPool;
   const close = h('button', { type: 'button', class: 'te-close', 'data-part': 'te-close', onclick: async () => {
     if (mode.isNew) return;
-    // Tracker projects: closing happens in the tracker, so open it; no request here and no question.
-    if (readOnly) { if (externalUrl) openLink(externalUrl); return; }
     if (mode.state === 'closed') {
       if (!onReopen) return;
       if (await act(() => onReopen(mode.number))) el.setState('open');
@@ -100,9 +91,8 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
   title.addEventListener('input', () => { if (!readOnly) store.set('title', title.value); });
 
   const el = h('div', { class: 'te-head-row' },
-    numberEl, title, lock, pill, note,
-    // Tracker projects have no Save and no Discard; paths still save with the page (Ctrl+S).
-    h('span', { class: 'te-actions' }, triage, pool, close, ...(readOnly ? [tracker] : [discard, save])), error);
+    numberEl, title, pill, note,
+    h('span', { class: 'te-actions' }, triage, pool, close, discard, save), error);
 
   el.mode = mode;
   el.setState = s => {
@@ -128,15 +118,9 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
     title.readOnly = readOnly || busy;
     triage.disabled = mode.isNew || !onTriage;
     pool.disabled = mode.isNew || !onAddToPool;
-    if (readOnly) {
-      close.disabled = mode.isNew || !externalUrl;
-      close.textContent = 'Close in tracker';
-      close.className = 'te-close';
-    } else {
-      close.disabled = mode.isNew || !(closed ? onReopen : onClose);
-      close.textContent = closed ? 'Reopen' : 'Close';
-      close.className = closed ? 'primary te-close' : 'te-close';
-    }
+    close.disabled = mode.isNew || !(closed ? onReopen : onClose);
+    close.textContent = closed ? 'Reopen' : 'Close';
+    close.className = closed ? 'primary te-close' : 'te-close';
     save.className = closed ? 'te-save' : 'primary te-save';
     numberEl.textContent = mode.isNew ? 'New' : (mode.number === undefined || mode.number === null ? '' : `#${mode.number}`);
     title.setAttribute('placeholder', mode.isNew ? 'Title of the new task' : 'Title');

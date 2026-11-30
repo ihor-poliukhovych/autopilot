@@ -48,6 +48,7 @@ public sealed partial class AutopilotPipeline
     private static readonly (string Id, Func<AutopilotPipeline, IPipelineStep> Create)[] StepClasses =
     [
         ("triage", p => new TriageStep(p)),
+        (RedTestPlan.StepId, p => new RedTestStep(p)),
         ("implement", p => new ImplementStep(p)),
         ("review", p => new ReviewStep(p)),
         (PipelineRegistry.GateStepId, p => new GateStep(p)),
@@ -87,18 +88,7 @@ public sealed partial class AutopilotPipeline
     private List<(IPipelineStep Step, PipelineStep Definition)> LoadSteps(PipelineDefinition definition)
     {
         ValidateDefinition(definition);
-        var steps = definition.Steps
-            .Select(s => (Step: StepClasses.First(c => c.Id == s.Id).Create(this), Definition: s))
-            .ToList();
-
-        // Test first (pipeline.testFirst): the red-test step goes right before the implementer. With it off, nothing changes.
-        var at = steps.FindIndex(s => s.Definition.Id == "implement");
-        if (_config.TestFirst && at >= 0)
-        {
-            steps.Insert(at, (new RedTestStep(this), new PipelineStep(RedTestPlan.StepId, "Red test")));
-        }
-
-        return steps;
+        return [.. definition.Steps.Select(s => (StepClasses.First(c => c.Id == s.Id).Create(this), s))];
     }
 
     private static int IntParameter(PipelineStep step, string name, int fallback) =>

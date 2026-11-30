@@ -25,7 +25,6 @@ public sealed class PipelineAdoptionTests
         Commands = new CommandsConfig { Build = "dotnet build \"Shop.sln\" -p:Deterministic=true", Test = "dotnet test \"Shop.sln\" --no-build" },
         WritablePaths = ["src/**", "tests/**"],
         Context = context ?? [],
-        PipelineTestFirst = false, // these tests check the prompts of the usual roles, without the red-test step
     };
 
     private static async Task<TestRepo> ProjectAsync()

@@ -18,7 +18,6 @@ internal static class EvalTestProject
     {
         Commands = new CommandsConfig { Build = "echo build", Test = Shell.PrintFile("tests/acceptance.txt") },
         WritablePaths = ["src/**", "tests/**"],
-        PipelineTestFirst = false, // the eval tests count the agent runs of the usual roles
     };
 
     public const string PublishedCase = """

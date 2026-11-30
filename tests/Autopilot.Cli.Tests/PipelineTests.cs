@@ -13,7 +13,6 @@ public sealed class PipelineTests
     {
         Commands = new CommandsConfig { Build = "echo build", Test = "echo test" },
         WritablePaths = ["src/**", "tests/**"],
-        PipelineTestFirst = false, // these tests check the pipeline without the red-test step
     };
 
     /// <summary>Records what the gate would get and returns fixed test facts.</summary>

@@ -17,12 +17,11 @@ public sealed class RedTestStepTests
             Task.FromResult(new GateInput([], new TestFacts(true, true, 1, 2, 0, "fake log"), evidence));
     }
 
-    private static AutopilotConfig ConfigWith(bool? testFirst, bool testPaths = true, bool testCommand = true) => new()
+    private static AutopilotConfig ConfigWith(bool testPaths = true, bool testCommand = true) => new()
     {
         Commands = new CommandsConfig { Build = "echo build", Test = testCommand ? "echo test" : string.Empty },
         WritablePaths = ["src/**", "tests/**"],
         Gate = new GateConfig { TestPaths = testPaths ? ["tests/**"] : [] },
-        PipelineTestFirst = testFirst,
     };
 
     private static async Task<TestRepo> CreateProjectAsync()
@@ -65,7 +64,7 @@ public sealed class RedTestStepTests
         }
     });
 
-    private static AutopilotPipeline Pipeline(TestRepo repo, IAgentRunner runner, AutopilotConfig config) =>
+    private static AutopilotPipeline Pipeline(TestRepo repo, IAgentRunner runner, AutopilotConfig config, bool redTest = true) =>
         new(new AutopilotPipelineOptions
         {
             ProjectRoot = repo.Root,
@@ -77,15 +76,22 @@ public sealed class RedTestStepTests
             Facts = new PassingFacts(),
             WorktreeRoot = repo.WorktreeRoot,
             EvaluateGate = (_, _) => new GateDecision(GateOutcome.Passed, []),
+            ResolvePipeline = c => redTest ? WithRedTest(PipelineRegistry.Resolve(c)) : PipelineRegistry.Resolve(c),
         });
 
+    // The full pipeline cannot run yet (its fix and green-test steps are tasks 454 and 455), so a test builds the simple one with the red-test step in front of the implementer.
+    private static PipelineDefinition WithRedTest(PipelineDefinition simple) => simple with
+    {
+        Stages = [.. simple.Stages.SelectMany(s => s.Id == "implement" ? new[] { new PipelineStage("red-test", "Red test", [new PipelineStep("red-test", "Red test")]), s } : [s])],
+    };
+
     [Fact]
-    public async Task With_test_first_on_the_red_test_step_runs_before_the_implementer()
+    public async Task The_red_test_step_runs_before_the_implementer()
     {
         using var repo = await CreateProjectAsync();
         var runner = Runner();
 
-        var summary = await Pipeline(repo, runner, ConfigWith(testFirst: true)).RunAsync(limit: null, CancellationToken.None);
+        var summary = await Pipeline(repo, runner, ConfigWith()).RunAsync(limit: null, CancellationToken.None);
 
         Assert.Equal(ImplementOutcome.Published, Assert.Single(summary.Implemented).Outcome);
         Assert.Equal([AgentRole.Triage, AgentRole.RedTest, AgentRole.Implementer, AgentRole.Reviewer], runner.Requests.Select(r => r.Role));
@@ -94,24 +100,24 @@ public sealed class RedTestStepTests
     }
 
     [Fact]
-    public async Task With_test_first_off_no_red_test_step_runs()
+    public async Task The_simple_pipeline_has_no_red_test_step()
     {
         using var repo = await CreateProjectAsync();
         var runner = Runner();
 
-        var summary = await Pipeline(repo, runner, ConfigWith(testFirst: false)).RunAsync(limit: null, CancellationToken.None);
+        var summary = await Pipeline(repo, runner, ConfigWith(), redTest: false).RunAsync(limit: null, CancellationToken.None);
 
         Assert.Equal(ImplementOutcome.Published, Assert.Single(summary.Implemented).Outcome);
         Assert.Equal([AgentRole.Triage, AgentRole.Implementer, AgentRole.Reviewer], runner.Requests.Select(r => r.Role));
     }
 
     [Fact]
-    public async Task Without_a_test_path_the_default_is_off_and_no_red_test_step_runs()
+    public async Task Without_a_test_path_the_red_test_step_is_skipped_with_that_reason()
     {
         using var repo = await CreateProjectAsync();
         var runner = Runner();
 
-        await Pipeline(repo, runner, ConfigWith(testFirst: null, testPaths: false)).RunAsync(limit: null, CancellationToken.None);
+        await Pipeline(repo, runner, ConfigWith(testPaths: false)).RunAsync(limit: null, CancellationToken.None);
 
         Assert.DoesNotContain(runner.Requests, r => r.Role == AgentRole.RedTest);
     }
@@ -122,7 +128,7 @@ public sealed class RedTestStepTests
         using var repo = await CreateProjectAsync();
         var runner = Runner(writePaths: ["docs/**"]);
 
-        var summary = await Pipeline(repo, runner, ConfigWith(testFirst: true)).RunAsync(limit: null, CancellationToken.None);
+        var summary = await Pipeline(repo, runner, ConfigWith()).RunAsync(limit: null, CancellationToken.None);
 
         Assert.Equal(ImplementOutcome.Published, Assert.Single(summary.Implemented).Outcome);
         Assert.DoesNotContain(runner.Requests, r => r.Role == AgentRole.RedTest);
@@ -158,7 +164,7 @@ public sealed class RedTestStepTests
                     newFileAtEnd = File.Exists(Path.Combine(worktree, "src", "New.cs"));
                 }
             });
-            var pipeline = Pipeline(repo, runner, ConfigWith(testFirst: true));
+            var pipeline = Pipeline(repo, runner, ConfigWith());
             var store = new Autopilot.Core.Runs.AgentRunStore(new Autopilot.Core.Workspace.Workspace(workspaceFolder), "demo");
             pipeline.AgentRunRecorder = new Autopilot.Core.Runs.AgentRunRecorder(store, clock);
 
@@ -183,6 +189,57 @@ public sealed class RedTestStepTests
         }
     }
 
+    [Fact]
+    public async Task A_skipped_red_test_step_is_stored_as_skipped_with_its_reason_and_costs_nothing()
+    {
+        using var repo = await CreateProjectAsync();
+        var workspaceFolder = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        try
+        {
+            var pipeline = Pipeline(repo, Runner(writePaths: ["docs/**"]), ConfigWith());
+            var store = new Autopilot.Core.Runs.AgentRunStore(new Autopilot.Core.Workspace.Workspace(workspaceFolder), "demo");
+            pipeline.AgentRunRecorder = new Autopilot.Core.Runs.AgentRunRecorder(store);
+
+            await pipeline.RunAsync(limit: null, CancellationToken.None);
+
+            var runs = store.ForTask("001");
+            Assert.Equal(["triage", "red-test", "implementer round 1", "reviewer round 1", "gate", "publish"], runs.Select(r => r.Name));
+            var step = runs.Single(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.RedTest);
+            Assert.True(step.Skipped);
+            Assert.Null(step.Succeeded);
+            Assert.Contains("no code or test path", step.Error, StringComparison.Ordinal);
+            Assert.Equal(TokenUsage.Zero, step.Usage);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(workspaceFolder, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task A_red_test_step_that_ran_is_stored_with_its_role_and_tokens()
+    {
+        using var repo = await CreateProjectAsync();
+        var workspaceFolder = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        try
+        {
+            var pipeline = Pipeline(repo, Runner(), ConfigWith());
+            var store = new Autopilot.Core.Runs.AgentRunStore(new Autopilot.Core.Workspace.Workspace(workspaceFolder), "demo");
+            pipeline.AgentRunRecorder = new Autopilot.Core.Runs.AgentRunRecorder(store);
+
+            await pipeline.RunAsync(limit: null, CancellationToken.None);
+
+            var step = Assert.Single(store.ForTask("001"), r => r.Role == Autopilot.Core.Runs.AgentRunRoles.RedTest);
+            Assert.True(step.Succeeded);
+            Assert.False(step.Skipped);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(workspaceFolder, recursive: true); } catch (IOException) { }
+        }
+    }
     private sealed class ObservingClock(Action onRead) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow()
