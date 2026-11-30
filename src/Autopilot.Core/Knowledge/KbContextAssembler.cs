@@ -11,20 +11,44 @@ public sealed record KbContextResult(IReadOnlyList<KbContextItem> Items)
 }
 
 /// <summary>
-/// Picks the knowledge entries for an agent run: always-entries for the role first, then the best search hits
-/// for the task text, all within a token budget.
+/// Picks the knowledge entries for an agent run: the entries chosen for the role first, then the best search hits
+/// for the task text, all within a token budget. Skill entries are never placed in full: see <see cref="Skills"/>.
 /// </summary>
 public static class KbContextAssembler
 {
     public const int DefaultTokenBudget = 6000;
     private const int SearchLimit = 50;
 
+    /// <summary>
+    /// Whether an entry is chosen for a role without a search: entries with roles go only to those roles; entries
+    /// without roles go to every role when always=true, and to a role whose name is one of their tags.
+    /// </summary>
+    public static bool IsChosenFor(KbEntry entry, string role)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        if (entry.Roles.Count > 0) return entry.Roles.Contains(role, StringComparer.OrdinalIgnoreCase);
+        return entry.Always || entry.Tags.Contains(role, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Whether a role may see an entry at all: entries with roles are kept from every other role.</summary>
+    public static bool IsVisibleTo(KbEntry entry, string role) =>
+        entry.Roles.Count == 0 || entry.Roles.Contains(role, StringComparer.OrdinalIgnoreCase);
+
+    public static bool IsSkill(KbEntry entry) => string.Equals(entry.Kind, "skill", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The skill entries a role may load on demand, by title.</summary>
+    public static IReadOnlyList<KbEntry> Skills(IEnumerable<KbEntry> entries, string role) =>
+        entries.Where(e => IsSkill(e) && IsVisibleTo(e, role))
+            .GroupBy(e => e.Title, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .ToList();
+
     public static KbContextResult Assemble(IEnumerable<KbEntry> entries, string dbPath, string role, string taskText, int tokenBudget = DefaultTokenBudget)
     {
         var items = new List<KbContextItem>();
         if (tokenBudget <= 0) return new KbContextResult(items);
 
-        var list = entries.ToList();
+        var list = entries.Where(e => !IsSkill(e)).ToList();
         var included = new HashSet<string>(StringComparer.Ordinal);
         var used = 0;
 
@@ -41,15 +65,13 @@ public static class KbContextAssembler
 
         foreach (var entry in list)
         {
-            if (!entry.Always) continue;
-            if (entry.Roles.Count > 0 && !entry.Roles.Contains(role, StringComparer.OrdinalIgnoreCase)) continue;
-            TryAdd(entry, true);
+            if (IsChosenFor(entry, role)) TryAdd(entry, true);
         }
 
         if (!string.IsNullOrWhiteSpace(taskText) && File.Exists(dbPath))
         {
             var byPath = new Dictionary<string, KbEntry>(StringComparer.Ordinal);
-            foreach (var e in list) byPath.TryAdd(e.Path, e);
+            foreach (var e in list.Where(e => IsVisibleTo(e, role))) byPath.TryAdd(e.Path, e);
             foreach (var hit in KbIndex.Search(dbPath, taskText, limit: SearchLimit))
                 if (byPath.TryGetValue(hit.Path, out var entry)) TryAdd(entry, false);
         }

@@ -921,27 +921,47 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         return resolved?.Commit;
     }
 
-    /// <summary>The context files at the base commit, read once per commit.</summary>
+    /// <summary>The context files and the knowledge base entries at the base commit, read once per commit.</summary>
     private async Task<ProjectContext> LoadContextAsync(string baseCommit, CancellationToken ct)
     {
-        if (_config.Context.Count == 0)
-        {
-            return ProjectContext.Empty;
-        }
-
-        if (_context is { } cached && cached.Commit == baseCommit)
+        if (_context is { } cached && _contextCommit == baseCommit)
         {
             return cached;
         }
 
-        _context = await ProjectContext.LoadAsync(_git, baseCommit, _config.Context, ct).ConfigureAwait(false);
-        if (_context.Files.Count > 0)
+        var context = ProjectContext.Empty;
+        if (_config.Context.Count > 0)
         {
-            Write($"Project context: {_context.Files.Count} file(s), {_context.TotalChars} characters from {baseCommit[..Math.Min(12, baseCommit.Length)]}{(_context.Truncated ? " (cut at the size limit)" : string.Empty)}");
+            context = await ProjectContext.LoadAsync(_git, baseCommit, _config.Context, ct).ConfigureAwait(false);
+            if (context.Files.Count > 0)
+            {
+                Write($"Project context: {context.Files.Count} file(s), {context.TotalChars} characters from {baseCommit[..Math.Min(12, baseCommit.Length)]}{(context.Truncated ? " (cut at the size limit)" : string.Empty)}");
+            }
         }
 
-        return _context;
+        IReadOnlyList<Knowledge.KbEntry> knowledge = [];
+        try
+        {
+            knowledge = await KbPromptSection.LoadAsync(_git, baseCommit, _projectRoot, _config.RepoAssets, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Write($"Warning: the knowledge base could not be read, the prompts go without it: {ex.Message}");
+        }
+
+        if (knowledge.Count > 0)
+        {
+            context = context with { Knowledge = knowledge };
+            var covered = context.Files.Count(f => context.IsCoveredByKnowledge(f.Path));
+            Write($"Knowledge base: {knowledge.Count} entr{(knowledge.Count == 1 ? "y" : "ies")}{(covered > 0 ? $", {covered} context file(s) already in it" : string.Empty)}");
+        }
+
+        _context = context;
+        _contextCommit = baseCommit;
+        return context;
     }
+
+    private string? _contextCommit;
 
     private string ContextMissingMessage(ProjectContext context) =>
         $"These \"context\" paths do not exist in the base commit of \"{_config.BaseBranch}\": {string.Join(", ", context.Missing)}. " +
