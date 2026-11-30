@@ -91,23 +91,62 @@ function commitList(status) {
     h('ul', {}, ...commits.map(c => h('li', {}, h('code', {}, c.sha), ' ', c.subject))));
 }
 
-/** The quiet strip above the page. Hidden when there is nothing newer. */
+const ARROW = 'M8 13V3M3.5 7.5 8 3l4.5 4.5';
+
+/** The up-arrow icon of the pill (decorative; the button carries the label). */
+function arrow() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('width', '14'); svg.setAttribute('height', '14'); svg.setAttribute('viewBox', '0 0 16 16'); svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', ARROW); path.setAttribute('fill', 'none'); path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.7'); path.setAttribute('stroke-linecap', 'round'); path.setAttribute('stroke-linejoin', 'round');
+  svg.append(path);
+  return svg;
+}
+
+let outsideBound = false;
+
+/** The update pill in the header: "Update · 4". Hidden when there is nothing newer. A click opens the popover under it. */
 export async function updateBanner(host) {
   let status;
   try { status = await get('/update'); } catch { return; }
   const footer = document.getElementById('app-version');
   if (footer) footer.textContent = versionLabel(status) + ' · ';
   if (!status.latest) { host.hidden = true; host.replaceChildren(); return; }
+
+  const n = status.latest.behind;
+  const headline = n ? `${n} commit${n === 1 ? '' : 's'} behind main` : 'main has moved on';
   const box = h('div', { class: 'update-progress' });
-  const button = h('button', { type: 'button', class: 'primary' }, 'Update');
-  button.addEventListener('click', () => busy(button, async () => {
+  const popId = 'update-pop';
+  const pill = h('button', { type: 'button', class: 'update-pill', 'aria-expanded': 'false', 'aria-controls': popId, 'aria-haspopup': 'dialog', 'aria-label': `Update available: ${headline}` },
+    arrow(), h('span', { class: 'update-pill-label' }, n ? 'Update · ' : 'Update'), n ? h('span', { class: 'update-pill-n' }, String(n)) : null);
+  const update = h('button', { type: 'button', class: 'primary' }, 'Update');
+  update.addEventListener('click', () => busy(update, async () => {
     const fresh = await get('/update').catch(() => status);
     await start(box, fresh, () => updateBanner(host));
   }));
-  const dismiss = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Hide for now', title: 'Hide for now' }, '×');
-  dismiss.addEventListener('click', () => { host.hidden = true; });
+  const hide = h('button', { type: 'button', class: 'update-hide' }, 'Hide for now');
+  const pop = h('div', { class: 'update-pop', id: popId, role: 'dialog', 'aria-label': 'Update', hidden: true },
+    h('h2', {}, headline),
+    h('a', { href: status.latest.compareUrl, target: '_blank', rel: 'noopener noreferrer' }, 'What\'s new'),
+    commitList(status),
+    h('div', { class: 'update-row' }, update, hide),
+    box);
+
+  const open = on => { pop.hidden = !on; pill.setAttribute('aria-expanded', String(on)); };
+  const close = back => { open(false); if (back) pill.focus(); };
+  pill.addEventListener('click', () => open(pop.hidden));
+  hide.addEventListener('click', () => { open(false); host.hidden = true; });
+  host.onkeydown = e => { if (e.key === 'Escape' && !pop.hidden) { e.stopPropagation(); close(true); } };
+  if (!outsideBound) {
+    outsideBound = true;
+    document.addEventListener('click', e => {
+      const p = host.querySelector('.update-pop');
+      if (p && !p.hidden && !host.contains(e.target)) { p.hidden = true; host.querySelector('.update-pill')?.setAttribute('aria-expanded', 'false'); }
+    });
+  }
   host.hidden = false;
-  host.replaceChildren(h('div', { class: 'update-row' }, releaseText(status), h('span', { class: 'spacer' }), button, dismiss), commitList(status), box);
+  host.replaceChildren(pill, pop);
 }
 
 /** The clone Update pulls from: the one this build came from, or one chosen here. */
@@ -139,7 +178,7 @@ export function updateBlock() {
         if (!next.latest && next.outcome === 'unknown') toast('Could not reach the release feed. Try again later.', true);
         else if (!next.latest) toast('This is the latest release.');
         await draw(next);
-        updateBanner(document.getElementById('update-banner'));
+        updateBanner(document.getElementById('update-host'));
       } catch (e) { toast(e.message, true); }
     }));
     const toggle = h('input', { type: 'checkbox', id: 'update-check-on' });
