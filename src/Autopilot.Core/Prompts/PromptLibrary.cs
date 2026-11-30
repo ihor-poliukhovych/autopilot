@@ -273,11 +273,17 @@ public static class PromptLibrary
         return text.ToString();
     }
 
-    public static string ReviewerPrompt(WorkItem item, TriageResult triage, string diff, ProjectContext? context = null)
+    public static string ReviewerPrompt(WorkItem item, TriageResult triage, string diff, ProjectContext? context = null, string depth = "standard")
     {
         var text = new StringBuilder();
         text.AppendLine("Review this change.");
         text.AppendLine();
+        if (string.Equals(depth, "deep", StringComparison.OrdinalIgnoreCase))
+        {
+            text.AppendLine("Review in depth: check edge cases, error handling and every acceptance criterion against the diff.");
+            text.AppendLine();
+        }
+
         AppendWorkItem(text, item, triage.AcceptanceCriteria);
         text.AppendLine("## Diff");
         text.AppendLine();

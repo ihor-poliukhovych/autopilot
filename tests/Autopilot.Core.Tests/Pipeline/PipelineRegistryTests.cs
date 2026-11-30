@@ -31,7 +31,7 @@ public sealed class PipelineRegistryTests
     {
         var steps = PipelineRegistry.Get("simple").Steps.ToList();
         Assert.Equal(["triage", "implement", "review", "gate", "publish"], steps.Select(s => s.Id));
-        Assert.Equal("1", steps.Single(s => s.Id == "review").Parameters["rounds"]);
+        Assert.Equal("2", steps.Single(s => s.Id == "review").Parameters["rounds"]);
         Assert.Equal("build,tests", steps.Single(s => s.Id == "gate").Parameters["checks"]);
     }
 
