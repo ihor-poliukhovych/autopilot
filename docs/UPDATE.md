@@ -1,0 +1,111 @@
+# Updating Autopilot
+
+Autopilot can tell you that `main` has moved on and update itself to it. It does what you
+would do by hand in your clone (`git pull`, `dotnet pack`, `dotnet tool update`) and never
+runs by itself: nothing is installed until you press **Update** or run `autopilot update`.
+
+## The version and the commit
+
+The footer of every page and the Settings group **Autopilot version** show
+`Autopilot 0.1.0 (abc1234)`: the version number and the short commit the build came from.
+The commit is embedded at build time. `autopilot update --check` prints the same.
+
+A build made without git (a source archive) has no commit; it cannot compare itself with
+`main`, and the check says nothing.
+
+## The check
+
+- The page asks GitHub for the **head commit of `main`** at most once a day, when you open it.
+  **Check for updates** in Settings asks at once.
+- The request is a plain `GET https://api.github.com/repos/ihor-poliukhovych/autopilot/commits/main`.
+  If the head is not your commit, one more `GET .../compare/<your commit>...<head>` fetches the
+  list of new commits. No body, no cookies, no sign-in. The only value in the address is a commit
+  of the public repository; no project, path, task or user data is sent. GitHub sees the address of
+  the computer, as with any web request.
+- Offline, rate limited or an answer it cannot read means silence: no banner, no error. The failed
+  attempt also counts as today's check, so an offline computer does not retry on every page.
+- **Switch it off:** untick *Check for new commits of main once a day* in Settings, **Autopilot
+  version**. Nothing is sent after that, except when you press *Check for updates* or run
+  `autopilot update`. It is a workspace setting (`update.check`) and applies to every project.
+- The finding is kept in the workspace (`update.latest`, `update.checkedAt`); nothing is written to a repository.
+
+## The banner
+
+When `main` has commits the installed build does not, a quiet strip under the tabs says
+*N commits behind main. What's new* (a link to GitHub's comparison), lists the subjects of the new
+commits, newest first, and shows an **Update** button. The `×` hides it until the page is opened again.
+
+## What Update does
+
+1. **Refuses while work runs.** If any project has a run, a job or a pool that still beats,
+   nothing is changed. The message names the project; **Pause the pool** stops it from starting new
+   tasks (work already running is not stopped; wait for it, then update).
+2. **Finds the clone** the build came from. The path of the clone is embedded when the tool is built
+   (`AutopilotSourceRoot` in the assembly). You can choose another clone in Settings (or
+   `autopilot update --clone <folder>`); that choice is remembered in the workspace and wins.
+3. **Checks the clone:** it exists, is a git checkout, is on `main`, and has **no local changes**.
+   Otherwise it stops before touching anything (see below).
+4. **Pulls:** `git pull --ff-only origin main`.
+5. **Packs:** `dotnet pack src/Autopilot.Cli -c Release -o <workspace>/updates/<version>
+   -p:Version=<number>-main.<commit count>`. Each commit gets its own, higher version, so
+   `dotnet tool update` always sees a change.
+6. **Keeps the running version:** the package of the running version is copied from the .NET tool
+   store to `updates/previous/`.
+7. **Installs:** `dotnet tool update --global Autopilot --version <new> --add-source <updates/version>`.
+8. **Rolls back on failure.** It checks `dotnet tool list --global`. If the old version is still there,
+   it says so. If not, it installs the kept package again. If that fails too, the message gives the exact command.
+9. **Restarts** the UI so the page runs the new build, and shows the progress and the log.
+
+The log of the last update is `updates/update.log` in the workspace.
+
+### Where it cannot run: the commands instead
+
+It does not fail; it shows what to run yourself:
+
+```powershell
+cd <your clone>
+git pull --ff-only origin main
+dotnet pack src/Autopilot.Cli -c Release -o artifacts
+dotnet tool update --global Autopilot --add-source artifacts
+```
+
+This happens when: the clone is unknown or gone, the folder is not a git checkout, the clone is on
+another branch, the copy was not installed as a global .NET tool (a packaged app, another folder), or
+`git` cannot read the clone. **Local changes in the clone are refused** (nothing is pulled): commit or
+stash them. A failed `git pull` (not a fast-forward) or a failed `dotnet pack` stops before the tool is
+touched; the installed version stays as it was.
+
+### Windows
+
+Windows locks the files of a running program, so a tool cannot replace itself while it runs.
+Pull and pack run inside Autopilot; the install is then finished by a small script
+(`updates/update.cmd`). Autopilot starts it and exits; the script waits for Autopilot to close (and
+stops a running UI), runs `dotnet tool update`, puts the old version back if that fails, writes the
+result to `update.log` and starts the UI again. The page reconnects and shows the result. On macOS
+and Linux the install runs inside Autopilot and the UI then restarts itself (`autopilot ui restart`).
+
+## From the command line
+
+```powershell
+autopilot update --check             # says how far behind main this build is; installs nothing
+autopilot update                     # the same as the Update button
+autopilot update --clone <folder>    # use (and remember) this clone
+```
+
+`autopilot update` prints each step. Exit code `0` means updated (or, on Windows, handed to the
+script); `1` means refused, failed, rolled back or "run these commands yourself". `--check`
+exits `0` unless the command line is wrong. Both ask GitHub even when the daily check is off,
+because you asked.
+
+## Trust
+
+There is no release and no signature. What you install is whatever is on `main` of your clone after
+`git pull`, built on your computer: the same trust as pulling and building by hand. The check only
+reads public commit data from GitHub and never downloads code; code comes from `git pull` of the
+remote of your own clone.
+
+## Not covered
+
+- Updating without a click (out of scope on purpose).
+- Installing on a computer where `dotnet` or `git` is missing (see [GETTING-STARTED.md](GETTING-STARTED.md)).
+- Not tested on a real machine here: the GitHub calls, macOS and Linux, and the Windows script run end to end.
