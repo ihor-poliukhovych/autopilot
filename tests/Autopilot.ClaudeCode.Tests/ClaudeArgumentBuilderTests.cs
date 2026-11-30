@@ -59,6 +59,24 @@ public class ClaudeArgumentBuilderTests
     }
 
     [Fact]
+    public void Request_model_and_effort_win_over_the_options()
+    {
+        var request = TestData.Request() with { Model = "sonnet", Effort = "low" };
+        var args = ClaudeArgumentBuilder.Build(request, Files, TestData.Options() with { Model = "opus", Effort = "high" });
+        Assert.Equal("sonnet", ValueOf(args, "--model"));
+        Assert.Equal("low", ValueOf(args, "--effort"));
+    }
+
+    [Fact]
+    public void Options_model_and_effort_do_not_reach_other_roles()
+    {
+        var request = TestData.Request(RoleConfig.ReviewerDefault with { Model = "haiku" }) with { Role = AgentRole.Reviewer };
+        var args = ClaudeArgumentBuilder.Build(request, Files, TestData.Options() with { Model = "opus", Effort = "high" });
+        Assert.Equal("haiku", ValueOf(args, "--model"));
+        Assert.DoesNotContain("--effort", args);
+    }
+
+    [Fact]
     public void Effort_is_left_out_when_not_set()
     {
         Assert.DoesNotContain("--effort", Build());

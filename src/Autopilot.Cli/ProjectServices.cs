@@ -73,6 +73,7 @@ public static class ProjectServices
             WorkItems = wrapItems?.Invoke(workItems) ?? workItems,
             Publisher = publisher,
             Runner = CreateRunner(context, config),
+            ModelSelection = context.ModelSelection,
             Git = git,
             Facts = context.FactsCollectorFactory?.Invoke(config) ?? new GateFactsCollector(git, config, worktreeRoot) { BaseCacheFolder = ProjectPaths.GateBaseCacheFolder(projectRoot, dataFolder) },
             WorktreeRoot = worktreeRoot,
@@ -88,8 +89,8 @@ public static class ProjectServices
         context.RunnerFactory?.Invoke() ?? new ClaudeCodeRunner(RunnerOptions(context, config));
 
     /// <summary>
-    /// The runner options. <c>--model</c> and <c>--effort</c>, when given, are carried as the resolved model and
-    /// effort; without them the role's own model is used and Claude Code picks the effort.
+    /// The runner options: the implementer's resolved model and effort (flag, pool, project or default). The runner
+    /// applies them to implementer runs only; the pipeline adds the task's labels per run in the request.
     /// </summary>
     public static ClaudeCodeRunnerOptions RunnerOptions(CliContext context, AutopilotConfig config)
     {

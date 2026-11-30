@@ -158,11 +158,17 @@ public sealed class ModelFlagsTests
         var workspacePath = temp.Combine("ws");
         var ids = KnownModels.Default.Ids;
 
-        var runner = new FakeAgentRunner((request, _) => request.Role switch
+        var implementerRequests = new List<AgentRunRequest>();
+        var otherRequests = new List<AgentRunRequest>();
+        var runner = new FakeAgentRunner((request, _) =>
         {
+            (request.Role == AgentRole.Implementer ? implementerRequests : otherRequests).Add(request);
+            return request.Role switch
+            {
             AgentRole.Triage => FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Trivial.", acceptanceCriteria = new[] { "hello.txt exists" }, risk = "low" }),
             AgentRole.Implementer => WriteHello(request.WorkingDirectory),
             _ => FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() }),
+            };
         });
 
         async Task<int> CliAsync(params string[] args)
@@ -202,6 +208,12 @@ public sealed class ModelFlagsTests
             Assert.Equal("high", byLabel.Effort);
             Assert.Equal("task", byLabel.EffortSource);
 
+            // The agent ran with the label's values, and only the implementer got a resolved value.
+            Assert.All(implementerRequests, r => { Assert.Equal(ids[1], r.Model); Assert.Equal("high", r.Effort); });
+            Assert.NotEmpty(implementerRequests);
+            Assert.All(otherRequests, r => { Assert.Null(r.Model); Assert.Null(r.Effort); });
+            implementerRequests.Clear();
+
             // A flag wins over the same labels on another task (a task branch can be implemented only once).
             Assert.Equal(0, await CliAsync("task", "add", "Say hello again", "--body", "Add hello.txt.", "--label", $"model:{ids[1]}", "--label", "effort:high", "--project", "demo"));
             Assert.Equal(0, await CliAsync("triage", "--project", "demo"));
@@ -211,6 +223,8 @@ public sealed class ModelFlagsTests
             Assert.Equal("cli", byFlag.ModelSource);
             Assert.Equal("low", byFlag.Effort);
             Assert.Equal("cli", byFlag.EffortSource);
+            Assert.NotEmpty(implementerRequests);
+            Assert.All(implementerRequests, r => { Assert.Equal(ids[0], r.Model); Assert.Equal("low", r.Effort); });
         }
         finally
         {

@@ -125,6 +125,8 @@ internal static class PoolUnattendedCommands
         }
 
         var agentRuns = new Autopilot.Core.Runs.AgentRunRecorder(new Autopilot.Core.Runs.AgentRunStore(workspace, project.Key), clock);
+        // --model and --effort reach this runner through the context, but it applies them to implementer runs only:
+        // the master keeps its own model (pool.master.model), so a flag meant for the code does not change the judge.
         var master = new ClaudePoolMaster(ProjectServices.CreateRunner(context, config), config.Pool.Master, repoRoot,
             Path.Combine(workspace.ProjectFolder(project.Key), "pool-master"), ReadRules(settings),
             git, () => branch, worktreeRoot, agentRuns);
@@ -147,6 +149,7 @@ internal static class PoolUnattendedCommands
                 FinalPrUrl = () => integration.Info().FinalPrUrl,
                 AppContainerDetector = () => inAppContainer,
                 AgentRuns = agentRuns,
+                ResolveModels = id => ModelFlags.ResolveImplementer(target, context, id),
             });
 
         pipeline.StageReporter = runner.ReportStage;
