@@ -17,7 +17,7 @@ import { watchBuild } from './build.js';
 import { updateBanner } from './update.js';
 import './feedback.js';
 headerSwitch();
-updateBanner(document.getElementById('update-banner'));
+updateBanner(document.getElementById('update-host'));
 
 const TABS = [
   ['inbox', 'Inbox', inbox], ['tasks', 'Tasks', tasks], ['pipeline', 'Pipeline', pipeline], ['pool', 'Pool', pool],
