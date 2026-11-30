@@ -3,7 +3,7 @@
 import { get } from './api.js';
 import { h, clear, field } from './dom.js';
 
-/** The pipeline with this id (any case), else the first one, else null. */
+/** The pipeline with this id (any case), else null. */
 export function pipelineById(pipelines, id) {
   const list = pipelines || [];
   const wanted = String(id || '').trim().toLowerCase();
@@ -28,9 +28,11 @@ export function pipelineField(draft, choices) {
   const details = h('div', { 'aria-live': 'polite' });
   let list = [];
   const show = () => { clear(details); details.append(pipelineDetails(pipelineById(list, select.value))); };
-  const fill = pipelines => {
-    list = pipelines;
+  const fill = answer => {
+    list = answer.pipelines;
     clear(select);
+    // An empty draft takes the server's current (the default pipeline), so the form never relies on option order.
+    if (!draft.pipeline) draft.pipeline = answer.current || list[0]?.id || '';
     const known = pipelineById(list, draft.pipeline);
     if (!known && draft.pipeline) select.append(h('option', { value: draft.pipeline, selected: true }, `${draft.pipeline} (unknown)`));
     for (const p of list) select.append(h('option', { value: p.id, selected: known?.id === p.id }, p.name));
@@ -38,8 +40,8 @@ export function pipelineField(draft, choices) {
     show();
   };
   select.addEventListener('change', () => { draft.pipeline = select.value; show(); });
-  if (choices) fill(choices.pipelines);
-  else get('/pipelines').then(c => fill(c.pipelines), e => { clear(details); details.append(h('div', { class: 'banner warn' }, `The pipelines could not be read: ${e.message}`)); });
+  if (choices) fill(choices);
+  else get('/pipelines').then(fill,e => { clear(details); details.append(h('div', { class: 'banner warn' }, `The pipelines could not be read: ${e.message}`)); });
   return h('div', { class: 'pipeline-choice', 'data-part': 'pipeline' },
     field('Pipeline (pipeline)', select, 'The steps a work item goes through. A different set of steps is a different pipeline. Saved in autopilot.json.'), details);
 }
