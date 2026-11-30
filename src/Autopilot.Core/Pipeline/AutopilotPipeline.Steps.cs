@@ -64,6 +64,9 @@ public sealed partial class AutopilotPipeline
 
     public const string GreenTestStepId = "green-test";
 
+    private static string MissingSnapshotMessage(string step) =>
+        $"The {step} step cannot run: the red test step left no snapshot of the red tests ({RedTestSnapshot.FileName} in the run folder), so a weakened test could not be detected.";
+
     private AutopilotPipelineOptions Options => options;
 
     /// <summary>The step ids that have an implementation.</summary>
@@ -155,6 +158,10 @@ public sealed partial class AutopilotPipeline
             if (fix)
             {
                 run.RedTests ??= await RedTestSnapshot.LoadAsync(run.RunFolder, ct).ConfigureAwait(false);
+                if (run.RedTests is null)
+                {
+                    return await p.RejectAsync(item, run.Branch, run.RunFolder, ImplementOutcome.Failed, MissingSnapshotMessage("fix")).ConfigureAwait(false);
+                }
             }
 
             IReadOnlyList<string>? redTests = fix && run.RedTests is { Count: > 0 } red ? [.. red.Paths.Order(StringComparer.Ordinal)] : null;
@@ -210,6 +217,14 @@ public sealed partial class AutopilotPipeline
             run.RedTests ??= await RedTestSnapshot.LoadAsync(run.RunFolder, ct).ConfigureAwait(false);
             p.Write($"{id}: green test (build, tests, and a check that the red tests are unchanged)");
             var step = p.AgentRunRecorder?.Begin(id, GreenTestStepId);
+            if (run.RedTests is null)
+            {
+                // Never skip the comparison silently: without the red snapshot nothing stops a weakened test.
+                var message = MissingSnapshotMessage("green-test");
+                step?.End(false, message);
+                return await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, message).ConfigureAwait(false);
+            }
+
             var findings = new List<GateFinding>();
             try
             {
@@ -232,10 +247,7 @@ public sealed partial class AutopilotPipeline
                     }
                 }
 
-                if (run.RedTests is { } red)
-                {
-                    findings.AddRange(RedTestGuard.Check(red, run.Worktree, run.SelfReview?.Doubts ?? []).Findings);
-                }
+                findings.AddRange(RedTestGuard.Check(run.RedTests, run.Worktree, run.SelfReview?.Doubts ?? []).Findings);
             }
             catch (Exception ex)
             {
