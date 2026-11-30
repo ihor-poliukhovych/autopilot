@@ -55,7 +55,52 @@ public static class KbCommand
             return ExitCodes.Ok;
         });
 
-        return new Command("kb", "Search the project knowledge base.") { index, search, ProposalsCommand(projectOption, context) };
+        return new Command("kb", "Search the project knowledge base.") { index, search, ProposalsCommand(projectOption, context), MigrateContextCommand(projectOption, context) };
+    }
+
+    private static Command MigrateContextCommand(ProjectOptions projectOption, CliContext context)
+    {
+        var dryRun = new Option<bool>("--dry-run") { Description = "Show what would be written; change nothing." };
+        var migrate = new Command("migrate-context",
+            "Turn every file of the \"context\" setting into a knowledge entry (kind context, always true, full text, origin path). " +
+            "Removes the setting only after every entry is written; never deletes the original files.")
+        {
+            dryRun,
+        };
+        migrate.SetAction(async (parse, ct) =>
+        {
+            var target = projectOption.Resolve(parse);
+            var result = KbContextMigration.Run(target.RepoRoot, target.DataFolder, parse.GetValue(dryRun));
+            var output = context.Out;
+            if (result.Steps.Count == 0 && result.Succeeded)
+            {
+                await output.WriteLineAsync("Nothing to migrate: the \"context\" setting is empty.").ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+
+            foreach (var step in result.Steps)
+            {
+                var what = step.AlreadyMigrated ? "already in" : result.DryRun ? "would write" : result.Succeeded ? "wrote" : "planned";
+                await output.WriteLineAsync($"{step.Origin}: {what} {step.EntryPath}").ConfigureAwait(false);
+            }
+
+            if (!result.Succeeded)
+            {
+                foreach (var problem in result.Problems)
+                {
+                    await context.Error.WriteLineAsync(problem).ConfigureAwait(false);
+                }
+
+                await context.Error.WriteLineAsync("The \"context\" setting was kept.").ConfigureAwait(false);
+                return ExitCodes.Failure;
+            }
+
+            await output.WriteLineAsync(result.DryRun
+                ? "Dry run: nothing was written and the \"context\" setting was kept."
+                : "Removed the \"context\" setting. The original files were kept. Commit the new entries: agents read the knowledge base from the base commit.").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+        return migrate;
     }
 
     private static Command ProposalsCommand(ProjectOptions projectOption, CliContext context)

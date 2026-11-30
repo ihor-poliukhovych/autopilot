@@ -3,8 +3,8 @@
 /** Project tabs shown in the tab bar. */
 export const TAB_IDS = ['inbox', 'tasks', 'pipeline', 'pool', 'knowledge', 'settings'];
 
-/** Old project addresses that still open their page (they sit under the Inbox tab). */
-export const LEGACY_IDS = ['runs', 'run', 'needs'];
+/** Old project addresses that still open their page (they sit under the Inbox tab). Run addresses redirect (D-056). */
+export const LEGACY_IDS = ['needs'];
 
 /**
  * Turns a location hash into a route: { name: 'projects' | 'new' | 'project' | 'not-found', ... }.
@@ -18,10 +18,9 @@ export function parseRoute(hash) {
   return { name: 'not-found', path: '#/' + parts.join('/') };
 }
 
-/** The page a project tab opens: a known tab, a legacy page ('run' opens 'runs'), or 'not-found'. */
+/** The page a project tab opens: a known tab, a legacy page, or 'not-found'. */
 export function projectPage(tab) {
   if (TAB_IDS.includes(tab)) return tab;
-  if (tab === 'run') return 'runs';
   if (LEGACY_IDS.includes(tab)) return tab;
   return 'not-found';
 }

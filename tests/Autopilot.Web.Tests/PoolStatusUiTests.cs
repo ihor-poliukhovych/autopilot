@@ -38,25 +38,18 @@ public sealed class PoolStatusUiTests
 {
     private static string Wwwroot(string relative) => WwwrootFiles.Read(relative);
 
+    // Owner, 30 Nov: the five-step stepper (Planned, Running, Waiting for you, Final PR, Done) is gone; the progress
+    // starts with the percent done and the time left.
     [Fact]
-    public void Stepper_has_the_five_steps_in_order_and_reads_status_and_sub_status()
+    public void The_progress_has_no_five_step_stepper_and_leads_with_percent_and_time_left()
     {
         var js = Wwwroot("js/poolstatus.js");
-        var order = new[] { "'Planned'", "'Running'", "'Waiting for you'", "'Final PR'", "'Done'" };
-        var at = js.IndexOf("export const STEPS = [", StringComparison.Ordinal);
-        Assert.True(at >= 0);
-        foreach (var step in order)
-        {
-            var next = js.IndexOf(step, at, StringComparison.Ordinal);
-            Assert.True(next >= at, step);
-            at = next;
-        }
-
-        Assert.Contains("status?.status", js);
-        Assert.Contains("status?.subStatus", js);
-        Assert.Contains("'None'", js);
-        Assert.Contains("stepper(status)", Wwwroot("js/pool.js"));
-        Assert.Contains("'aria-current'", Wwwroot("js/pool.js"));
+        Assert.DoesNotContain("export const STEPS", js);
+        Assert.DoesNotContain("export function stepper(", js);
+        var pool = Wwwroot("js/pool.js");
+        Assert.DoesNotContain("pool-steps", pool);
+        Assert.Contains("'pool-eta'", pool);
+        Assert.DoesNotContain(".pool-step", Wwwroot("app.css"));
     }
 
     [Fact]
@@ -69,7 +62,7 @@ public sealed class PoolStatusUiTests
         Assert.Contains("status?.timeline", status);
         Assert.Contains("status?.agentRunsToday", status);
         Assert.Contains("entry?.taskId", status);
-        Assert.Contains("rowPill(row, slot)", js);
+        Assert.Contains("rowPill(row, slot, waitOf(status, row.id))", js);
         Assert.Contains("queueWindow(rows, showAllRows)", js);
         Assert.Contains("eventWindow(status?.timeline, showAllEvents)", js);
         Assert.Contains("/pool/status", js);
@@ -80,7 +73,9 @@ public sealed class PoolStatusUiTests
     public void Status_is_read_again_by_the_existing_poll_and_an_open_menu_is_not_redrawn()
     {
         var js = Wwwroot("js/pool.js");
-        Assert.Contains("POLL_MS = 5000", js);
+        // #574: the live indicator reads again every 10 s (D-047), like the other self-refreshing pages.
+        Assert.Contains("EVERY_S = 10", js);
+        Assert.Contains("liveIndicator({ every: EVERY_S", js);
         var refresh = js[js.IndexOf("async function refresh", StringComparison.Ordinal)..];
         refresh = refresh[..refresh.IndexOf("// ----- the run confirmation", StringComparison.Ordinal)];
         Assert.Contains("/pool/status", refresh);
@@ -119,31 +114,29 @@ public sealed class PoolStatusUiTests
     }
 
     [Fact]
-    public void Settings_sit_in_the_left_column_and_status_events_and_queue_in_the_right()
+    public void Settings_open_in_place_from_Settings_in_effect_and_the_columns_follow_the_board()
     {
         var js = Wwwroot("js/pool.js");
-        var css = Wwwroot("app.css");
         var unattended = Wwwroot("js/poolunattended.js");
-        Assert.Contains("app-left pool-settings stack' }, extra.element", js);
-        Assert.Contains("heroCard, h('div', { class: 'pool-main' }, queue, events), extra.right", js);
-        Assert.Matches(@"\.pool-layout\s*\{[^}]*var\(--left-col\)", css);
-        Assert.Matches(@"--left-col:\s*340px", css);
-        // The settings are one details element: closed on a phone, one line per setting.
+        // #574: running now and the queue on the left, events and the settings in effect on the right; Change opens
+        // the settings editor (the same panel as before) inside the Settings in effect panel.
+        Assert.Contains("h('div', { class: 'pool-col' }, slotsPanel, queue)", js);
+        Assert.Contains("h('div', { class: 'pool-col' }, events, facts)", js);
+        Assert.Contains("put(editor, extra.element)", js);
+        Assert.Contains("'aria-controls': 'pool-editor'", js);
         Assert.Contains("h('details', { class: 'card pool-panel', open: true", unattended);
-        Assert.Contains("if (phone.matches && details) details.open = false", js);
         Assert.Contains("place(live, finalPrCard(key, status, reload), parkedCard(key, status, reload), selfAnsweredCard(key, status, reload), decisionsCard(key, status, reload))", unattended);
         Assert.Contains("right: live", unattended);
     }
 
     [Fact]
-    public void Phone_order_is_status_then_events_then_queue_then_settings()
+    public void Phone_and_tablet_stack_the_columns_and_wrap_the_tiles()
     {
         var css = Wwwroot("app.css");
-        var phone = css[css.IndexOf("/* Phone and tablet: status first", StringComparison.Ordinal)..];
-        Assert.Matches(@"\.pool-hero\s*\{\s*order: 1", phone);
-        Assert.Matches(@"\.pool-events\s*\{\s*order: 2", phone);
-        Assert.Matches(@"\.pool-queue\s*\{\s*order: 3", phone);
-        Assert.Matches(@"\.pool-layout \.app-left > \*\s*\{\s*order: 4", phone);
+        var phone = css[css.IndexOf("/* Pool page on a tablet and a phone", StringComparison.Ordinal)..];
+        Assert.Contains("@media (max-width: 1180px) { .pool-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .pool-cols { grid-template-columns: minmax(0, 1fr); } }", phone);
+        Assert.Contains(".pool-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }", phone);
+        Assert.Contains("grid-template-areas: \"t num\" \"subs subs\"", phone);
     }
 
     [Fact]
@@ -160,7 +153,7 @@ public sealed class PoolStatusUiTests
         Assert.Contains("#${m.workItemId} (${m.taskBranch})", js);
         Assert.Contains("mergesList(i.merges)", Wwwroot("js/poolunattended.js"));
         var css = Wwwroot("app.css");
-        var block = css[css.IndexOf("/* Integration branch block", StringComparison.Ordinal)..css.IndexOf("/* Phone and tablet: status first", StringComparison.Ordinal)];
+        var block = css[css.IndexOf("/* Integration branch block", StringComparison.Ordinal)..css.IndexOf("/* Pool page on a tablet and a phone", StringComparison.Ordinal)];
         Assert.DoesNotContain("max-height", block);
         Assert.DoesNotContain("overflow", block);
     }

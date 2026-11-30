@@ -28,6 +28,8 @@ public sealed record KbEntry
     public IReadOnlyList<string> Sources { get; init; } = [];
     public bool Always { get; init; }
     public IReadOnlyList<string> Roles { get; init; } = [];
+    /// <summary>The project file this entry was migrated from (front matter <c>origin</c>), for example a former <c>context</c> file.</summary>
+    public string? Origin { get; init; }
     public string Body { get; init; } = "";
     public bool HasFrontMatter { get; init; }
     public IReadOnlyList<KbIssue> Issues { get; init; } = [];

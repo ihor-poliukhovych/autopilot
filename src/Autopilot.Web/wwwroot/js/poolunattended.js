@@ -2,7 +2,6 @@ import { get, post, put, del } from './api.js';
 import { h, clear, put as place, toast, badge, field, ask, ago } from './dom.js';
 import { overrides } from './poolstatus.js';
 import { mergesList } from './poolintegration.js';
-import { poolBanner } from './settingsautopilot.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}/pool`;
 
@@ -39,7 +38,7 @@ function paint(holder, live, key, status, schedule, reload) {
   };
 
   paintLive(live, key, status, reload);
-  place(holder, poolBanner(), h('section', { class: 'card', 'data-part': 'pool-selfcheck-settings' }, selfCheckField(s, save)), settingsPanel(key, s, status, schedule, save, reload));
+  place(holder, h('section', { class: 'card', 'data-part': 'pool-selfcheck-settings' }, selfCheckField(s, save)), settingsPanel(key, s, status, schedule, save, reload));
 }
 
 /** pool.selfCheckMinutes, next to the Autopilot mode switch. It saves when it loses focus or Enter is pressed. */

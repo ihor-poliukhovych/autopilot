@@ -98,6 +98,75 @@ function renderEffectiveModel(target, m) {
     ...(m.problems || []).map(p => h('div', { class: 'banner warn' }, p)));
 }
 
+/** The model fields of the Models section: the draft path, the autopilot.json key, the label and the effective-model role. */
+export const MODEL_FIELDS = [
+  { path: 'triage.model', key: 'roles.triage.model', label: 'Triage', role: 'triage' },
+  { path: 'implementer.model', key: 'roles.implementer.model', label: 'Implementer', role: 'implementer' },
+  { path: 'reviewer.model', key: 'roles.reviewer.model', label: 'Reviewer', role: 'reviewer' },
+  { path: 'masterModel', key: 'pool.master.model', label: 'Pool master', role: null },
+];
+
+/** The note next to every model field: the pool reads the models when it starts. */
+export const MODEL_RESTART_NOTE = 'applies after pool restart';
+
+const OTHER_MODEL = /^[A-Za-z0-9._-]{1,100}$/;
+
+/** What a selector shows for a stored value: 'default' (null or empty), a known id, or 'other' with the free text. */
+export function modelChoice(value, knownIds) {
+  const v = (value || '').trim();
+  if (!v) return { choice: 'default', other: '' };
+  const known = (knownIds || []).find(id => id.toLowerCase() === v.toLowerCase());
+  return known ? { choice: known, other: '' } : { choice: 'other', other: v };
+}
+
+/** The value a selector stores: null for Default (and for an empty Other), the id, or the trimmed free text. */
+export function modelValue(choice, other) {
+  if (choice === 'default') return null;
+  if (choice === 'other') { const v = (other || '').trim(); return v || null; }
+  return choice;
+}
+
+/** The same rule as the server's save check: null is fine, a known id is fine, another id must match OTHER_MODEL. */
+export function modelIdProblem(key, value, knownIds) {
+  if (value == null || value === '') return null;
+  if ((knownIds || []).some(id => id.toLowerCase() === String(value).trim().toLowerCase()) || OTHER_MODEL.test(value)) return null;
+  return `${key} is "${value}". Choose Default, one of ${(knownIds || []).join(', ')}, or another id of 1 to 100 letters, digits, '.', '-' or '_' without spaces.`;
+}
+
+/**
+ * The Models section of the Settings page: one selector per role (triage, implementer, reviewer, pool master) with
+ * Default, the known model ids and Other with a free-text id. Every field says when a change applies.
+ */
+export function modelsSection(draft, knownIds, ctx = {}) {
+  const effective = {};
+  let timer = null;
+  const refresh = async () => {
+    try {
+      const models = await loadEffectiveModels(draft, ctx.projectKey);
+      for (const m of models) if (effective[m.role]) renderEffectiveModel(effective[m.role], m);
+    } catch { /* the line stays as it was */ }
+  };
+  const later = () => { clearTimeout(timer); timer = setTimeout(refresh, 400); };
+  const one = f => {
+    const start = modelChoice(getPath(draft, f.path), knownIds);
+    const select = h('select', { 'aria-label': `${f.label} model`, 'data-model': f.key },
+      h('option', { value: 'default', selected: start.choice === 'default' }, 'Default'),
+      ...(knownIds || []).map(id => h('option', { value: id, selected: start.choice === id }, id)),
+      h('option', { value: 'other', selected: start.choice === 'other' }, 'Other'));
+    const other = h('input', { type: 'text', class: 'mono', placeholder: 'another model id', autocomplete: 'off', spellcheck: 'false', 'aria-label': `${f.label} other model id` });
+    other.value = start.other;
+    other.hidden = start.choice !== 'other';
+    const store = () => { other.hidden = select.value !== 'other'; setPath(draft, f.path, modelValue(select.value, other.value)); later(); };
+    select.addEventListener('change', store);
+    other.addEventListener('input', store);
+    const box = f.role ? (effective[f.role] = h('div', { 'aria-live': 'polite', 'data-role': f.role })) : null;
+    return field(`${f.label} (${f.key})`, h('div', { class: 'stack' }, select, other, box),
+      `Default stores null: the claude CLI picks the model. Other takes any id of letters, digits, '.', '-' and '_'. Note: ${MODEL_RESTART_NOTE}.`);
+  };
+  refresh();
+  return h('div', { class: 'form-grid', 'data-part': 'models' }, ...MODEL_FIELDS.map(one));
+}
+
 export const TRUST_LEVELS = [
   ['ask', 'Ask', 'Every result waits for a person. The default, and the only level that has behaviour today.'],
   ['safe', 'Safe', 'Later: low-risk results that the gate passes may be queued for a quick look. Not active yet; the setting is stored.'],
@@ -259,7 +328,8 @@ export const STEPS = [
       const later = () => { clearTimeout(timer); timer = setTimeout(refresh, 400); };
       const role = (label, path) => h('fieldset', {}, h('legend', {}, label),
         h('div', { class: 'form-grid' },
-          field('Model', h('div', { class: 'stack' },
+          // On the Settings page the Models section holds the model of each role.
+          ctx.mode === 'edit' ? null : field('Model', h('div', { class: 'stack' },
             text(draft, `${path}.model`, { mono: true, placeholder: 'empty: the effective model below is used', onchange: later }),
             effective[path] = h('div', { 'aria-live': 'polite', 'data-role': path })),
           'A model name or alias such as sonnet or opus. When empty, the pool or project model is used, else the built-in default.'),
@@ -302,10 +372,21 @@ export function renderChecks(result) {
   return box;
 }
 
+/** The time a check has been running, for the progress line: "0 s", "45 s", "1 min 20 s". */
+export function elapsedText(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const min = Math.floor(total / 60);
+  return min ? `${min} min ${total % 60} s` : `${total} s`;
+}
+
 /** Runs the checks of a step and shows them in `target`. Resolves to the result (or null on a transport error). */
 export async function runChecks(step, draft, target, { projectKey } = {}) {
   clear(target);
-  target.append(h('p', {}, h('span', { class: 'spinner' }), ' Checking… ', step === 2 || step === 6 ? h('span', { class: 'muted' }, 'The build and the tests run, this can take a few minutes.') : null));
+  // The progress line shows how long the checks have been running; the timer stops when they end or fail.
+  const started = Date.now();
+  const elapsed = h('span', { 'data-part': 'check-elapsed' }, elapsedText(0));
+  const timer = setInterval(() => { elapsed.textContent = elapsedText(Date.now() - started); }, 1000);
+  target.append(h('p', {}, h('span', { class: 'spinner' }), ' Checking… ', elapsed, ' ', step === 2 || step === 6 ? h('span', { class: 'muted' }, 'The build and the tests run, this can take a few minutes.') : null));
   try {
     const result = projectKey
       ? await post(`/projects/${encodeURIComponent(projectKey)}/setup/check`, { step, draft })
@@ -318,6 +399,8 @@ export async function runChecks(step, draft, target, { projectKey } = {}) {
     target.append(h('div', { class: 'banner bad' }, e.message));
     toast(e.message, true);
     return null;
+  } finally {
+    clearInterval(timer);
   }
 }
 
