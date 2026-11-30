@@ -427,6 +427,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     private async Task<TriageItemResult> TriageOneAsync(WorkItem item, string worktree, string baseCommit, ProjectContext context, CancellationToken ct)
     {
         Write($"{item.Id}: triage");
+        var tests = Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body).Items;
         var dependencies = await ReadDependenciesAsync(item, baseCommit, ct).ConfigureAwait(false);
         var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, MergeGate.ProtectedPaths.Concat(ContextPaths.ProtectedPatterns(_config.Context)).ToList(), context, dependencies);
         var run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt, [], ct).ConfigureAwait(false);
@@ -435,7 +436,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             return new TriageItemResult(item.Id, item.Title, null, $"The triage agent failed: {run.Error}");
         }
 
-        var parsed = OutputParser.TryParseTriage(run, out var triage, out var error);
+        var parsed = OutputParser.TryParseTriage(run, out var triage, out var error, tests);
         if (!parsed && error.StartsWith(OutputParser.SlicePlanRefused, StringComparison.Ordinal))
         {
             // A plan of layers (or too many slices) is refused once with the reason; triage answers again.
@@ -446,7 +447,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 return new TriageItemResult(item.Id, item.Title, null, $"The triage agent failed: {run.Error}");
             }
 
-            parsed = OutputParser.TryParseTriage(run, out triage, out error);
+            parsed = OutputParser.TryParseTriage(run, out triage, out error, tests);
         }
 
         if (!parsed || triage is null)

@@ -73,6 +73,43 @@ public sealed class PromptAndParserTests
     }
 
     [Fact]
+    public void Triage_keeps_the_persons_acceptance_tests_unchanged_next_to_its_own_criteria()
+    {
+        string[] tests = ["given a, when b, then c", "given x, when y, then z", "given a, when b, then c"];
+        var run = FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "own" }, risk = "low" });
+
+        Assert.True(OutputParser.TryParseTriage(run, out var triage, out _, tests));
+        Assert.Equal(tests, triage.AcceptanceTests);
+        Assert.Equal(["own"], triage.AcceptanceCriteria);
+    }
+
+    [Fact]
+    public void A_task_with_acceptance_tests_stays_agent_ready_when_triage_adds_no_criteria()
+    {
+        var run = FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = Array.Empty<string>(), risk = "low" });
+
+        Assert.True(OutputParser.TryParseTriage(run, out var withTests, out _, ["given a, when b, then c"]));
+        Assert.Equal(TriageLabel.AgentReady, withTests.Label);
+        Assert.Empty(withTests.AcceptanceCriteria);
+
+        Assert.True(OutputParser.TryParseTriage(run, out var without, out _));
+        Assert.Equal(TriageLabel.NeedsHuman, without.Label);
+        Assert.Null(without.AcceptanceTests);
+    }
+
+    [Fact]
+    public void The_triage_markdown_and_pull_request_text_mark_the_two_lists_apart()
+    {
+        var triage = new TriageResult(TriageLabel.AgentReady, "ok", ["own"], RiskLevel.Low, AcceptanceTests: ["given a, when b, then c"]);
+
+        var md = Autopilot.Core.Local.TriageStore.ToMarkdown("1", "T", triage);
+
+        Assert.Contains("## Acceptance tests (from the person, unchanged)", md);
+        Assert.Contains("## Acceptance criteria (from triage)", md);
+        Assert.True(md.IndexOf("from the person", StringComparison.Ordinal) < md.IndexOf("from triage", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Triage_reads_the_options_and_the_recommendation()
     {
         var run = FakeAgentRunner.Answer(new { label = "needs-human", reason = "Which? (A) one (B) two.", acceptanceCriteria = Array.Empty<string>(), risk = "low", options = new[] { "one", " ", "two" }, recommended = 2 });
