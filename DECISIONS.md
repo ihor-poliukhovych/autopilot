@@ -961,3 +961,12 @@ Decision: `#/` opens the Projects page. The "Needs you" list keeps its behaviour
 Projects page. In the UI, **Update** while work runs shows a warning with **Pause the pool** and **Continue anyway**;
 the second sends `force: true` to `POST /api/update/start`, and the update log records that the person continued
 although work ran. Without that flag the server still refuses, and the command line `autopilot update` keeps refusing.
+
+## D-058 A stored update finding belongs to the build that made it (accepted, 2026-11-30)
+
+The header offered "Update · 4" with a commit older than the running build: the stored finding was dropped only when
+the build equalled its head, so any other newer build still showed it for up to a day.
+
+Decision: the finding stores the commit it was compared with. A build with another commit does not show it; the next
+page load drops it and checks again (if the daily check is on). Offline, that is one attempt, then the daily rhythm.
+Findings stored before this change have no such commit and are checked again once.
