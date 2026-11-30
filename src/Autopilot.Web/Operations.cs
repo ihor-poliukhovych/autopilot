@@ -581,6 +581,9 @@ public sealed record PoolOverrideBody(bool? Unattended, int? Concurrency, bool? 
 /// <param name="StageSince">When the stage began; null when unknown.</param>
 public sealed record PoolSlotView(string Id, string Title, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null);
 
+/// <summary>Why the agent of a pool run could not run (the banner of the Pool page).</summary>
+public sealed record PoolAgentFailureView(string? TaskId, string Reason, bool SignIn);
+
 public sealed record PoolStatusView(
     PoolSettingsView Settings,
     IReadOnlyList<PoolSlotView> Slots,
@@ -602,6 +605,9 @@ public sealed record PoolStatusView(
 
     /// <summary>Tasks a pool that is not alive left behind in its slots (running or interrupted); 0 while the pool is alive.</summary>
     public int LeftOver { get; init; }
+
+    /// <summary>Set when the latest run ended because the agent could not run: its reason, the task and whether signing in again may fix it.</summary>
+    public PoolAgentFailureView? AgentFailure { get; init; }
 
     /// <summary>The status of the latest pool run (Planned when there is none).</summary>
     public string Status { get; init; } = nameof(PoolRunStatus.Planned);
@@ -952,9 +958,10 @@ public sealed class PoolOperations(WebUiOptions options)
         var slotById = slotList.GroupBy(s => s.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
         var left = queue.Where(q => !merged.Contains(q.Id)).ToList();
         var masterAnswers = pool.Unattended && pool.Master.Enabled;
+        var agentFailures = state.AgentFailures();
         var waiting = left
             .Where(q => slotById.GetValueOrDefault(q.Id)?.State != "running" || parkedById.ContainsKey(q.Id))
-            .Select(q => PoolWaiting.Classify(q.Id, q.Readiness, parkedById.GetValueOrDefault(q.Id), slotById.GetValueOrDefault(q.Id), currentPause, masterAnswers))
+            .Select(q => PoolWaiting.Classify(q.Id, q.Readiness, parkedById.GetValueOrDefault(q.Id), slotById.GetValueOrDefault(q.Id), currentPause, masterAnswers, agentFailures.GetValueOrDefault(q.Id)))
             .ToList();
         var waitCounts = PoolWaiting.Count(waiting);
 
@@ -986,6 +993,9 @@ public sealed class PoolOperations(WebUiOptions options)
             scope.Lock.Holder(scope.Project.Key) is not null)
         {
             SelfAnswered = SelfAnsweredAudit.List(state),
+            AgentFailure = snapshot.State.Status == PoolRunStatus.Failed && runEvents.LastOrDefault(e => e.Event == PoolRunEvent.AgentFailed) is { } failed
+                ? new PoolAgentFailureView(failed.TaskId, failed.Detail ?? string.Empty, Autopilot.Core.Evals.InfrastructureErrors.IsAccountProblem(failed.Detail))
+                : null,
             Status = personPause?.Status ?? snapshot.State.Status.ToString(),
             SubStatus = personPause?.SubStatus ?? snapshot.State.Sub.ToString(),
             Progress = new PoolRunProgressView(snapshot.Progress.Done, snapshot.Progress.Total, snapshot.Progress.Parked),

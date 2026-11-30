@@ -186,8 +186,19 @@ public sealed class PoolRunner(
         }
 
         var eventLock = new object();
+        // The tasks whose agent ended in an error in this run: they are not counted as worked.
+        var agentFailed = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         void Record(PoolRunEvent runEvent, string? taskId = null, string? detail = null)
         {
+            if (runEvent == PoolRunEvent.AgentFailed && taskId is not null)
+            {
+                agentFailed[taskId] = detail ?? string.Empty;
+            }
+            else if (runEvent == PoolRunEvent.TaskMerged && taskId is not null)
+            {
+                agentFailed.TryRemove(taskId, out _);
+            }
+
             if (_options.Events is { } events)
             {
                 lock (eventLock)
@@ -587,7 +598,21 @@ public sealed class PoolRunner(
         await aheadTask.ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         state?.ClearSlots();
-        Record(PoolRunEvent.WorkFinished);
+        // "All tasks were worked" only when tasks were worked (done, parked or sent to a person). A run whose agent
+        // failed and that worked nothing ends as failed, with the reason.
+        var worked = done.Count(r => !agentFailed.ContainsKey(r.WorkItemId))
+            + parked.Count(p => !agentFailed.ContainsKey(p.WorkItemId))
+            + needsHuman.Count(r => !agentFailed.ContainsKey(r.WorkItemId));
+        if (!agentFailed.IsEmpty && worked == 0)
+        {
+            var first = agentFailed.OrderBy(kv => kv.Key, StringComparer.Ordinal).First();
+            Record(PoolRunEvent.Fail, null, $"The agent could not run: {first.Value}");
+        }
+        else
+        {
+            Record(PoolRunEvent.WorkFinished);
+        }
+
         Record(PoolRunEvent.RunFinished, null, stopped);
         foreach (var id in pending)
         {
@@ -968,6 +993,7 @@ public sealed class PoolRunner(
             }
 
             // Failures already counted for this task, also by an earlier pool run: a restart gives no fresh retries (D-037).
+            _options.State?.ClearAgentFailure(id);
             var attempts = _options.State?.Failures(id) ?? 0;
             void CountFailure()
             {
@@ -1020,9 +1046,19 @@ public sealed class PoolRunner(
                     result = new ImplementResult(id, ImplementOutcome.Failed, ex.Message);
                 }
 
-                if (result.Outcome == ImplementOutcome.Failed && InfrastructurePause(result.Message, config) is { } paused)
+                // A NotReady whose message is an infrastructure error is the agent failing (triage inside the run), not a question for a person.
+                if (result.Outcome == ImplementOutcome.Failed
+                    || (result.Outcome == ImplementOutcome.NotReady && InfrastructureErrors.Classify(result.Message) is not null))
                 {
-                    return paused;
+                    // The agent ended in an error: say so on the task and in the events, and never count it as worked.
+                    var failure = AgentFailure.Describe(result.Message);
+                    _options.State?.SetAgentFailure(id, failure.Reason, _options.Clock.GetUtcNow());
+                    record(PoolRunEvent.AgentFailed, id, failure.Reason);
+                    if (failure.Environment)
+                    {
+                        // Not signed in, claude missing, usage limit: every task would fail the same way, so the run stops once.
+                        return InfrastructurePause(result.Message, config) ?? Pause(id, failure.Reason, config);
+                    }
                 }
 
                 switch (result.Outcome)
