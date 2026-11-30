@@ -1,0 +1,184 @@
+using Autopilot.Core.Config;
+using Autopilot.Core.Knowledge;
+using Autopilot.Core.Prompts;
+
+namespace Autopilot.Core.Tests.Knowledge;
+
+public sealed class KbRoleContextTests
+{
+    private static KbEntry Entry(string name, string kind = "rule", bool always = false, string[]? roles = null, string[]? tags = null, string? body = null, string? origin = null) =>
+        new()
+        {
+            Path = $"docs/knowledge/{name}.md",
+            Title = name,
+            Kind = kind,
+            Always = always,
+            Roles = roles ?? [],
+            Tags = tags ?? [],
+            Body = body ?? $"# {name}\nBody of {name}.",
+            Origin = origin,
+        };
+
+    private static readonly KbEntry ForAll = Entry("for-all", always: true);
+    private static readonly KbEntry ReviewerOnly = Entry("reviewer-only", always: true, roles: ["reviewer"]);
+    private static readonly KbEntry ImplementerOnly = Entry("implementer-only", roles: ["implementer"]);
+    private static readonly KbEntry TaggedTriage = Entry("tagged-triage", tags: ["triage"]);
+    private static readonly KbEntry NotChosen = Entry("not-chosen", kind: "note");
+    private static readonly KbEntry Skill = Entry("deploy-app", kind: "skill", body: "# deploy-app\nDeploys the app safely.\n\nSECRET-SKILL-BODY step one.");
+
+    private static readonly IReadOnlyList<KbEntry> All = [ForAll, ReviewerOnly, ImplementerOnly, TaggedTriage, NotChosen, Skill];
+
+    [Theory]
+    [InlineData(AgentRole.Triage, new[] { "for-all", "tagged-triage" })]
+    [InlineData(AgentRole.Implementer, new[] { "for-all", "implementer-only" })]
+    [InlineData(AgentRole.Reviewer, new[] { "for-all", "reviewer-only" })]
+    public void Each_role_gets_always_entries_its_own_role_entries_and_tag_matches_only(AgentRole role, string[] expected)
+    {
+        var chosen = KbPromptSection.Choose(All, role).Items.Select(i => i.Entry.Title).Order(StringComparer.Ordinal);
+        Assert.Equal(expected, chosen);
+    }
+
+    [Fact]
+    public void Entries_for_other_roles_are_left_out_of_the_prompt()
+    {
+        var implementer = KbPromptSection.Render(All, AgentRole.Implementer);
+        Assert.Contains("Body of implementer-only.", implementer);
+        Assert.Contains("Body of for-all.", implementer);
+        Assert.DoesNotContain("Body of reviewer-only.", implementer);
+        Assert.DoesNotContain("Body of tagged-triage.", implementer);
+        Assert.DoesNotContain("Body of not-chosen.", implementer);
+
+        var triage = KbPromptSection.Render(All, AgentRole.Triage);
+        Assert.Contains("Body of tagged-triage.", triage);
+        Assert.DoesNotContain("Body of implementer-only.", triage);
+        Assert.DoesNotContain("Body of reviewer-only.", triage);
+    }
+
+    [Fact]
+    public void An_always_entry_with_roles_is_kept_from_other_roles()
+    {
+        Assert.True(KbContextAssembler.IsChosenFor(ReviewerOnly, "reviewer"));
+        Assert.False(KbContextAssembler.IsChosenFor(ReviewerOnly, "implementer"));
+        Assert.False(KbContextAssembler.IsChosenFor(ReviewerOnly, "triage"));
+    }
+
+    [Theory]
+    [InlineData(AgentRole.Triage)]
+    [InlineData(AgentRole.Implementer)]
+    [InlineData(AgentRole.Reviewer)]
+    public void Skills_are_listed_with_title_and_description_but_never_with_their_body(AgentRole role)
+    {
+        var prompt = KbPromptSection.Render(All, role);
+        Assert.Contains(KbPromptSection.SkillsHeading, prompt);
+        Assert.Contains("- deploy-app: Deploys the app safely.", prompt);
+        Assert.Contains("kb_read", prompt);
+        Assert.DoesNotContain("SECRET-SKILL-BODY", prompt);
+        Assert.DoesNotContain(KbPromptSection.Choose(All, role).Items, i => i.Entry.Kind == "skill");
+    }
+
+    [Fact]
+    public void Even_an_always_skill_is_not_placed_in_full()
+    {
+        var always = Skill with { Always = true };
+        var prompt = KbPromptSection.Render([always], AgentRole.Implementer);
+        Assert.DoesNotContain("SECRET-SKILL-BODY", prompt);
+        Assert.DoesNotContain(KbPromptSection.Heading, prompt);
+        Assert.Contains("- deploy-app: Deploys the app safely.", prompt);
+    }
+
+    [Fact]
+    public void A_skill_for_another_role_is_not_listed()
+    {
+        var reviewerSkill = Skill with { Roles = ["reviewer"] };
+        Assert.DoesNotContain("deploy-app", KbPromptSection.Render([reviewerSkill], AgentRole.Implementer));
+        Assert.Contains("deploy-app", KbPromptSection.Render([reviewerSkill], AgentRole.Reviewer));
+    }
+
+    [Fact]
+    public void The_reviewer_gets_one_checklist_item_per_rule_chosen_for_it()
+    {
+        var prompt = KbPromptSection.Render(All, AgentRole.Reviewer);
+        Assert.Contains(KbPromptSection.ChecklistHeading, prompt);
+        Assert.Contains("- [ ] for-all", prompt);
+        Assert.Contains("- [ ] reviewer-only", prompt);
+        Assert.DoesNotContain("- [ ] implementer-only", prompt);
+        Assert.DoesNotContain("- [ ] deploy-app", prompt);
+        Assert.Equal(2, prompt.Split('\n').Count(l => l.StartsWith("- [ ] ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Only_the_reviewer_gets_a_checklist()
+    {
+        Assert.DoesNotContain(KbPromptSection.ChecklistHeading, KbPromptSection.Render(All, AgentRole.Implementer));
+        Assert.DoesNotContain(KbPromptSection.ChecklistHeading, KbPromptSection.Render(All, AgentRole.Triage));
+    }
+
+    [Fact]
+    public void The_checklist_is_left_out_when_there_are_no_rules()
+    {
+        Assert.Equal(string.Empty, KbPromptSection.RenderChecklist([]));
+        Assert.Equal(string.Empty, KbPromptSection.RenderChecklist([Entry("ctx", kind: "context", always: true)]));
+        var prompt = KbPromptSection.Render([Entry("ctx", kind: "context", always: true), Skill], AgentRole.Reviewer);
+        Assert.DoesNotContain(KbPromptSection.ChecklistHeading, prompt);
+        Assert.Contains("Body of ctx.", prompt);
+    }
+
+    [Fact]
+    public void The_reviewer_prompt_carries_the_checklist()
+    {
+        var item = new WorkItem("001", "Fix", "Body text", []);
+        var triage = new TriageResult(TriageLabel.AgentReady, "ok", ["returns 404"], RiskLevel.Low);
+        var context = ProjectContext.Empty with { Knowledge = All };
+
+        var prompt = PromptLibrary.ReviewerPrompt(item, triage, "diff --git a/x b/x\n+new line\n", context);
+
+        Assert.Contains(KbPromptSection.ChecklistHeading, prompt);
+        Assert.Contains("- [ ] reviewer-only", prompt);
+        Assert.DoesNotContain(KbPromptSection.ChecklistHeading, PromptLibrary.ReviewerPrompt(item, triage, "diff", ProjectContext.Empty));
+    }
+
+    [Fact]
+    public void A_context_file_covered_by_a_knowledge_entry_is_not_added_twice()
+    {
+        var migrated = Entry("docs-rules", kind: "context", always: true, body: "UNIQUE-RULE-TEXT", origin: "docs/rules.md");
+        var context = new ProjectContext("abc123", [new ProjectContextFile("docs/rules.md", "UNIQUE-RULE-TEXT"), new ProjectContextFile("docs/other.md", "OTHER-TEXT")], [], [], false)
+        {
+            Knowledge = [migrated],
+        };
+
+        foreach (var role in new[] { AgentRole.Triage, AgentRole.Implementer, AgentRole.Reviewer })
+        {
+            var prompt = context.Render(role);
+            Assert.Equal(1, Count(prompt, "UNIQUE-RULE-TEXT"));
+            Assert.DoesNotContain("<file path=\"docs/rules.md\">", prompt);
+            Assert.Contains("<file path=\"docs/other.md\">", prompt);
+            Assert.Contains("OTHER-TEXT", prompt);
+        }
+    }
+
+    [Fact]
+    public void A_context_file_that_is_itself_a_knowledge_entry_is_not_added_twice()
+    {
+        var entry = Entry("conventions", always: true, body: "UNIQUE-KB-TEXT");
+        var context = new ProjectContext("abc123", [new ProjectContextFile(entry.Path, "UNIQUE-KB-TEXT")], [], [], false) { Knowledge = [entry] };
+
+        var prompt = context.Render(AgentRole.Implementer);
+
+        Assert.Equal(1, Count(prompt, "UNIQUE-KB-TEXT"));
+        Assert.DoesNotContain(ProjectContext.Heading, prompt);
+    }
+
+    [Fact]
+    public void Without_knowledge_entries_the_context_renders_as_before()
+    {
+        var context = new ProjectContext("abc123", [new ProjectContextFile("docs/rules.md", "rules text")], [], [], false);
+        Assert.Equal(context.Render(), context.Render(AgentRole.Implementer));
+    }
+
+    private static int Count(string text, string word)
+    {
+        var n = 0;
+        for (var i = text.IndexOf(word, StringComparison.Ordinal); i >= 0; i = text.IndexOf(word, i + word.Length, StringComparison.Ordinal)) n++;
+        return n;
+    }
+}
