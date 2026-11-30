@@ -84,3 +84,76 @@ export function namingBlock(draft, naming, { onValidity = () => {}, preview = bo
   refresh();
   return box;
 }
+
+export const PLACEHOLDERS = ['{id}', '{slug}', '{subject}', '{type}', '{title}'];
+
+const SETTINGS_FIELDS = [
+  { setting: 'branchTemplate', label: 'Branch name', fallback: 'autopilot/{id} (the branch prefix and {id})' },
+  { setting: 'commitTemplate', label: 'Commit message', fallback: '(plain subject: the commit style)' },
+  { setting: 'prTitleTemplate', label: 'Pull request title', fallback: '[autopilot] {title}' },
+];
+
+/**
+ * The Naming section of the Settings page. The three templates edit `draft` in place; a cleared field is the empty
+ * string (the saved template is removed, the default applies), a field never touched stays as loaded.
+ * The example updates while typing; Check also compares the templates with the repository history.
+ */
+export function settingsNamingBlock(draft, {
+  projectKey,
+  preview = body => post('/wizard/naming', body),
+  check = body => post(`/projects/${encodeURIComponent(projectKey)}/setup/naming-check`, body),
+} = {}) {
+  const box = h('div', { class: 'stack', 'data-part': 'naming' });
+  box.append(h('p', { class: 'muted' }, `Placeholders: ${PLACEHOLDERS.join(' ')}. Examples use a sample task. An empty field uses the default.`));
+  const rows = new Map();
+  const body = () => Object.fromEntries(SETTINGS_FIELDS.map(f => [f.setting, draft[f.setting] ?? null]));
+
+  let run = 0;
+  const refresh = async () => {
+    const mine = ++run;
+    try {
+      const result = await preview(body());
+      if (mine !== run) return;
+      for (const part of result.parts) {
+        const r = rows.get(part.setting);
+        clear(r.example); clear(r.problems);
+        r.example.append('Example: ', h('code', {}, part.example));
+        for (const p of part.problems) r.problems.append(h('div', { class: 'banner bad' }, p));
+      }
+    } catch { /* the save check reports problems */ }
+  };
+
+  for (const f of SETTINGS_FIELDS) {
+    const input = h('input', { type: 'text', class: 'mono', 'data-part': `naming-${f.setting}`, 'aria-label': f.label, spellcheck: 'false', autocomplete: 'off', placeholder: f.fallback });
+    input.value = draft[f.setting] ?? '';
+    const example = h('div', { 'data-part': 'naming-example' });
+    const problems = h('div', { 'data-part': 'naming-problems' });
+    input.addEventListener('input', () => { draft[f.setting] = input.value.trim(); refresh(); });
+    const reset = h('button', { type: 'button', class: 'link', 'data-part': `naming-reset-${f.setting}`, onclick: () => { input.value = ''; draft[f.setting] = ''; refresh(); } }, 'Reset to default');
+    rows.set(f.setting, { input, example, problems });
+    box.append(h('div', { class: 'stack' }, h('label', {}, h('span', { class: 'lbl' }, f.label)), input,
+      h('div', { class: 'muted' }, `Default: ${f.fallback} `, reset), example, problems));
+  }
+
+  const results = h('div', { 'aria-live': 'polite', 'data-part': 'naming-check-result' });
+  const checkBtn = h('button', { type: 'button', 'data-part': 'naming-check' }, 'Check');
+  checkBtn.addEventListener('click', async () => {
+    clear(results);
+    try {
+      const r = await check(draft);
+      results.append(h('p', {}, r.passed ? badge('All checks passed', 'ok') : badge('Something needs fixing', 'bad')));
+      if (!r.hasHistory) results.append(h('p', { class: 'muted' }, 'No git history to compare the templates with.'));
+      for (const part of r.parts) {
+        results.append(h('div', { class: 'stack' },
+          h('div', {}, h('b', {}, SETTINGS_FIELDS.find(f => f.setting === part.setting)?.label ?? part.setting), ': ', h('code', {}, part.template), ' gives ', h('code', {}, part.example)),
+          ...part.problems.map(p => h('div', { class: 'banner bad' }, p)),
+          ...part.warnings.map(w => h('div', { class: 'banner warn' }, w))));
+      }
+    } catch (e) {
+      results.append(h('div', { class: 'banner bad' }, e.message));
+    }
+  });
+  box.append(h('div', {}, checkBtn), results);
+  refresh();
+  return box;
+}
