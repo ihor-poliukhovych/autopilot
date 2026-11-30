@@ -31,7 +31,8 @@ export function section({ label, summary = '', open = false, changed = false, bo
   el.setDisabled = value => {
     head.disabled = !!value;
     el.disabled = !!value;
-    el.className = 'te-section' + (value ? ' is-disabled' : '');
+    if (el.classList) el.classList.toggle('is-disabled', !!value);
+    else el.className = 'te-section' + (value ? ' is-disabled' : '');
     if (value) el.toggle(false);
   };
   head.addEventListener('click', () => { if (!el.disabled) el.toggle(); });

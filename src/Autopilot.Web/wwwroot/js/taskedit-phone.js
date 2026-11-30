@@ -79,7 +79,7 @@ export function phoneLayout({ head, store, editor, panel, history, comments, tra
     const s = sections[name];
     if (!s.disabled) s.toggle(open.has(name));
     if (all[name]?.changed) s.setChanged(true);
-    if (all[name]?.error) s.className += ' has-error';
+    if (all[name]?.error) { if (s.classList) s.classList.add('has-error'); else s.className += ' has-error'; }
     accordion.append(s);
   }
   sections.History = section({ label: 'History', body: history });
@@ -118,7 +118,12 @@ export function phoneLayout({ head, store, editor, panel, history, comments, tra
       list.append(el);
     }
   };
-  const openSheet = () => { fill(); sheet.hidden = false; more.setAttribute('aria-expanded', 'true'); };
+  const openSheet = () => {
+    fill(); sheet.hidden = false; more.setAttribute('aria-expanded', 'true');
+    // Move focus into the sheet so Escape (handled on the layer) works.
+    const first = list.firstChild;
+    if (first?.focus) first.focus(); else cancel.focus?.();
+  };
   more.addEventListener('click', () => (sheet.hidden ? openSheet() : closeSheet()));
   cancel.addEventListener('click', closeSheet);
   backdrop.addEventListener('click', closeSheet);
