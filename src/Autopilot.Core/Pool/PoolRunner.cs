@@ -350,10 +350,40 @@ public sealed class PoolRunner(
         using var aheadCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var aheadTask = _options.Tasks is null ? Task.CompletedTask : Task.Run(() => TriageAheadAsync(aheadCts.Token), CancellationToken.None);
 
+        // Autopilot mode: after each merge and at each self-check the master looks at the parked tasks again, one
+        // at a time in the background; what it puts back is taken into this run's queue again.
+        var recheck = state is not null && _options.Tasks is { } recheckTasks
+            ? new PoolParkedRecheck(state, pool, recheckTasks, _options.Config, clock)
+            : null;
+        var mergedAt = new System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        // Each put-back and each start gets the next number, so a put-back is never cleaned up after its task started.
+        var putBack = new System.Collections.Concurrent.ConcurrentQueue<(string Id, long Seq)>();
+        var startedSeq = new System.Collections.Concurrent.ConcurrentDictionary<string, long>(StringComparer.Ordinal);
+        long seq = 0;
+        var recheckTask = Task.CompletedTask;
+        var recheckAgain = false;
+
         try
         {
         while (!ct.IsCancellationRequested)
         {
+            // Tasks the master put back since the last turn may run again in this run. A task that runs, or was
+            // started after its put-back, already counts as put back: its state is left alone.
+            while (putBack.TryDequeue(out var entry))
+            {
+                var back = entry.Id;
+                if (running.Values.Any(r => r.Id == back) || (startedSeq.TryGetValue(back, out var startSeq) && startSeq > entry.Seq))
+                {
+                    continue;
+                }
+
+                handled.Remove(back);
+                failedIds.Remove(back);
+                finished.Remove(back);
+                infos.Remove(back);
+                parked.RemoveAll(p => p.WorkItemId == back);
+            }
+
             // Read the queue again: a task added, unparked or moved by a person takes effect at once, and a task
             // removed while it waits is never started. Tasks this run already started or parked are not added again.
             var current = pool.List().Select(e => e.WorkItemId).Where(id => !handled.Contains(id) && !running.Values.Any(r => r.Id == id)).ToList();
@@ -437,6 +467,7 @@ public sealed class PoolRunner(
                     pending.RemoveAt(i);
                     handled.Add(id);
                     startedIds[id] = true;
+                    startedSeq[id] = Interlocked.Increment(ref seq);
                     tried++;
                     lastWait.Remove(id);
                     var started = clock.GetUtcNow();
@@ -454,6 +485,13 @@ public sealed class PoolRunner(
 
             if (running.Count == 0)
             {
+                // A re-check of the parked tasks may still put tasks back: wait for it and look at the queue again.
+                if (!recheckTask.IsCompleted || !putBack.IsEmpty)
+                {
+                    await recheckTask.ConfigureAwait(false);
+                    continue;
+                }
+
                 if (pending.Count > 0 && stopped is null && !(limit is { } m && tried >= m))
                 {
                     // Nothing runs and nothing can start: tasks that wait on each other.
@@ -475,7 +513,11 @@ public sealed class PoolRunner(
             // While tasks wait for a slot, look again now and then: a person may have raised the concurrency.
             // The pool also beats now and then, so a run that dies is noticed.
             beat.Touch();
-            selfCheck?.Tick(runId);
+            if (selfCheck?.Tick(runId) is not null)
+            {
+                Recheck();
+            }
+
             var waiting = new List<Task>(running.Keys);
             waiting.Add(Task.Delay(Min(_options.PollInterval, _options.HeartbeatInterval), ct));
 
@@ -507,7 +549,9 @@ public sealed class PoolRunner(
                     {
                         case BucketDone:
                             done.Add(outcome.Result!);
+                            mergedAt[doneId] = clock.GetUtcNow();
                             Record(PoolRunEvent.TaskMerged, doneId);
+                            Recheck();
                             break;
                         case BucketNeedsHuman:
                             needsHuman.Add(outcome.Result!);
@@ -535,6 +579,7 @@ public sealed class PoolRunner(
             crashed = true;
         }
 
+        await recheckTask.ConfigureAwait(false);
         await aheadCts.CancelAsync().ConfigureAwait(false);
         await aheadTask.ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
@@ -576,6 +621,64 @@ public sealed class PoolRunner(
         }
 
         return result;
+
+        // Starts a re-check of the parked tasks (rules in PoolParkedRecheck) when Autopilot mode may put tasks back.
+        // Only one runs at a time; a call while one runs makes it look once more when it is done.
+        void Recheck()
+        {
+            var config = _options.Config();
+            if (recheck is null || !unattended || !config.Master.Enabled || _options.Master is null || stopped is not null)
+            {
+                return;
+            }
+
+            lock (putBack)
+            {
+                if (!recheckTask.IsCompleted)
+                {
+                    recheckAgain = true;
+                    return;
+                }
+
+                recheckTask = Task.Run(() => RecheckAsync(aheadCts.Token), CancellationToken.None);
+            }
+        }
+
+        async Task RecheckAsync(CancellationToken token)
+        {
+            while (true)
+            {
+                try
+                {
+                    // Each put-back is handed over at once, before its task is in the queue again.
+                    await recheck!.RunAsync(MergedSince, (w, k) => Reserve(w, k, pause: false),
+                        () => Interlocked.Increment(ref decisionsMade), token,
+                        decision =>
+                        {
+                            lock (decisions) { decisions.Add(decision); }
+                            putBack.Enqueue((decision.WorkItemId, Interlocked.Increment(ref seq)));
+                        }).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // A failing re-check never stops the pool: the tasks stay parked for a person.
+                }
+
+                lock (putBack)
+                {
+                    if (!recheckAgain || token.IsCancellationRequested)
+                    {
+                        return;
+                    }
+
+                    recheckAgain = false;
+                }
+            }
+        }
+
+        bool MergedSince(string id, DateTimeOffset since) =>
+            (mergedAt.TryGetValue(id, out var at) && at > since)
+            || (_options.Events?.MergesAndParks().Any(e => e.Event == PoolRunEvent.TaskMerged && e.TaskId == id && e.At > since) ?? false);
 
         // Triages the queued tasks that have no valid stored triage, in queue order, up to pool.triage.concurrency
         // at a time. Each triage counts against the budget. Ends when the run ends, is cancelled or stops.

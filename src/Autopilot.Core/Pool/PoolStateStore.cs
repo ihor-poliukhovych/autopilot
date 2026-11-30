@@ -7,6 +7,9 @@ public static class DecisionKinds
 {
     public const string Answer = "answer";
     public const string Failure = "failure";
+
+    /// <summary>Autopilot mode put a parked task back because its cause is gone (see <see cref="PoolParkedRecheck"/>).</summary>
+    public const string PutBack = "put-back";
 }
 
 /// <summary>One thing the pool master decided: the task, the question, the answer and why.</summary>
@@ -57,13 +60,24 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 {
     // ---------- decisions ----------
 
+    // The table only allows the kinds 'answer' and 'failure' (migration 006), and a new migration would stop older
+    // binaries from opening the workspace. A put-back is stored as 'failure' with this category and read back as its own kind.
+    private const string PutBackMarker = "@put-back";
+
     public PoolDecision AddDecision(string workItemId, string kind, string question, string answer, string reason, string? category, DateTimeOffset at, bool selfAnsweredForHuman = false)
     {
+        var putBack = kind == DecisionKinds.PutBack;
         using var connection = workspace.Open();
         Db.Execute(connection,
             "INSERT INTO pool_decisions (project_key, work_item_id, kind, question, answer, reason, category, created_at, self_answered_for_human) VALUES ($k, $i, $kind, $q, $a, $r, $c, $t, $s)",
-            ("$k", projectKey), ("$i", workItemId), ("$kind", kind), ("$q", question), ("$a", answer), ("$r", reason), ("$c", category), ("$t", Db.Stamp(at)),
+            ("$k", projectKey), ("$i", workItemId), ("$kind", putBack ? DecisionKinds.Failure : kind), ("$q", question), ("$a", answer), ("$r", reason),
+            ("$c", putBack ? PutBackMarker : category), ("$t", Db.Stamp(at)),
             ("$s", selfAnsweredForHuman ? 1 : null));
+        if (putBack)
+        {
+            category = null;
+        }
+
         using var id = Db.Command(connection, "SELECT last_insert_rowid()");
         return new PoolDecision(Convert.ToInt64(id.ExecuteScalar()), workItemId, kind, question, answer, reason, category, at, null, selfAnsweredForHuman);
     }
@@ -100,8 +114,13 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         return Convert.ToInt32(command.ExecuteScalar());
     }
 
-    private static PoolDecision ReadDecision(SqliteDataReader r) =>
-        new(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), Db.StringOrNull(r, 6), Db.ParseStamp(r.GetString(7)), Db.ParseStampOrNull(r, 8), !r.IsDBNull(9) && r.GetInt64(9) != 0);
+    private static PoolDecision ReadDecision(SqliteDataReader r)
+    {
+        var category = Db.StringOrNull(r, 6);
+        var putBack = category == PutBackMarker;
+        return new(r.GetInt64(0), r.GetString(1), putBack ? DecisionKinds.PutBack : r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), putBack ? null : category,
+            Db.ParseStamp(r.GetString(7)), Db.ParseStampOrNull(r, 8), !r.IsDBNull(9) && r.GetInt64(9) != 0);
+    }
 
     // ---------- pool-level overrides of the project's settings ----------
 
