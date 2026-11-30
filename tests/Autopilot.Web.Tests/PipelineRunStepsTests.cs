@@ -195,6 +195,28 @@ public sealed class PipelineRunStepsTests
     }
 
     [Fact]
+    public void The_log_block_shows_Open_log_only_on_a_step_with_a_log()
+    {
+        var r = Eval("""
+            const { logBlock } = await import('./pipeline.js');
+            const block = logBlock([
+              { stage: 'Implement', lines: [
+                { time: 'a', actor: 'implementer round 1', state: 'done', message: 'ok', logDir: 'runs/7/1-implementer' },
+                { time: 'b', actor: 'reviewer round 1', state: 'done', message: 'ok' } ] },
+              { stage: 'Gate', lines: [{ time: 'c', actor: 'gate', state: 'failed', message: 'x', problem: true }] },
+            ], { key: 'demo', taskId: '7' });
+            const noCtx = logBlock([{ stage: 'Gate', lines: [{ time: 'c', actor: 'x', logDir: 'runs/7/1-implementer' }] }]);
+            const links = find(block, e => e.attrs['data-action'] === 'open-log');
+            console.log(JSON.stringify({ links: links.map(text), noCtx: find(noCtx, e => e.attrs['data-action'] === 'open-log').length,
+              rowsWithLink: find(block, e => has(e, 'log-line')).map(row => find(row, e => e.attrs['data-action'] === 'open-log').length) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(["Open log"], v.GetProperty("links").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, v.GetProperty("noCtx").GetInt32());
+        Assert.Equal([1, 0, 0], v.GetProperty("rowsWithLink").EnumerateArray().Select(x => x.GetInt32()));
+    }
+
+    [Fact]
     public void The_cost_block_shows_the_total_the_rows_and_n_a()
     {
         var r = Eval("""
