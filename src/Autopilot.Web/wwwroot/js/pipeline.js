@@ -225,8 +225,14 @@ export function stageModelTitle(models, stage) {
  */
 export function nextState(item, jobs = []) {
   if (!item || item.closed || (item.state && String(item.state).toLowerCase() === 'closed')) return null;
-  if (jobsForTask(jobs, item.id).some(e => e.job && e.job.isActive)) return null;
-  if (!item.triage) return { state: 'not-triaged', text: 'This task has not been triaged yet. Triage decides whether an agent can do it.', reason: 'Waiting for triage' };
+  const running = jobsForTask(jobs, item.id).map(e => e.job).find(j => j && j.isActive);
+  if (!item.triage) return running ? null : { state: 'not-triaged', text: 'This task has not been triaged yet. Triage decides whether an agent can do it.', reason: 'Waiting for triage' };
+  if (item.triage.label === 'agent-ready' && !item.inPool) {
+    // An implement job running on the task is the running state (a later slice); another job (triage) only disables the button.
+    if (running && running.kind !== 'triage') return null;
+    return { state: 'agent-ready', text: 'This task is triaged and ready for an agent. It is not in the pool.', reason: 'Not in the pool',
+      disabled: running ? `A ${running.kind || 'background'} job is running on this task.` : null };
+  }
   return null;
 }
 
@@ -237,10 +243,20 @@ export function nextState(item, jobs = []) {
 export function nextBanner(key, item, jobs, reload) {
   const next = nextState(item, jobs);
   if (!next) return null;
-  const button = h('button', { type: 'button', class: 'primary', 'data-action': 'triage-this',
-    onclick: ev => import('./tasks.js').then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }, 'Triage this task');
+  let acts;
+  if (next.state === 'agent-ready') {
+    acts = [
+      h('button', { type: 'button', class: 'primary', 'data-action': 'implement-now', disabled: !!next.disabled, title: next.disabled || '',
+        onclick: ev => import('./tasks.js').then(m => m.startImplement(ev.currentTarget, key, item.id, reload)) }, 'Implement now'),
+      h('button', { type: 'button', class: 'link', 'data-action': 'add-to-pool',
+        onclick: ev => import('./tasks.js').then(m => m.addToPool(ev.currentTarget, key, item.id, reload)) }, 'Add to the pool')];
+    if (next.disabled) acts.push(h('span', { class: 'next-why muted small', 'data-part': 'disabled-reason' }, next.disabled));
+  } else {
+    acts = [h('button', { type: 'button', class: 'primary', 'data-action': 'triage-this',
+      onclick: ev => import('./tasks.js').then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }, 'Triage this task')];
+  }
   return h('div', { class: `next-banner ${next.state}`, 'data-part': 'next-banner', 'data-state': next.state, role: 'status' },
-    h('p', { class: 'next-text' }, next.text), h('div', { class: 'next-acts' }, button));
+    h('p', { class: 'next-text' }, next.text), h('div', { class: 'next-acts' }, acts));
 }
 
 function stepper(stages, models, reason = null) {

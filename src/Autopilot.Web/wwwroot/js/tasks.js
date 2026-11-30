@@ -431,6 +431,28 @@ export async function startTriage(button, key, id, after) {
   });
 }
 
+/** Starts the implement job of one task (the CLI's `implement <id>`); the page follows the job on the steps. The server refuses a second start. */
+export async function startImplement(button, key, id, after) {
+  await busy(button, async () => {
+    try {
+      await post(`${base(key)}/tasks/${encodeURIComponent(id)}/start`);
+      toast('Implementation started. Follow it on the steps.');
+    } catch (e) { toast(e.message, true); }
+    if (after) await after();
+  });
+}
+
+/** Puts one task at the end of the pool queue. */
+export async function addToPool(button, key, id, after) {
+  await busy(button, async () => {
+    try {
+      await post(`${base(key)}/pool`, { id: String(id) });
+      toast(`Task ${id} is in the pool.`);
+    } catch (e) { toast(e.message, true); }
+    if (after) await after();
+  });
+}
+
 function showAddForm(ctx, holder, reload) {
   const title = h('input', { type: 'text', maxlength: 300, required: true });
   const body = h('textarea', { rows: 6, placeholder: 'What should change, and how will you know it works?' });
