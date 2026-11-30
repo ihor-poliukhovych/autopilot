@@ -22,6 +22,35 @@ public sealed class InboxApiTests
     }
 
     [Fact]
+    public async Task A_pause_the_pool_set_itself_is_one_item_with_the_reason_and_the_reset_time()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var retryAt = DateTimeOffset.UtcNow.AddHours(2);
+        new PoolStateStore(ui.Workspace, "demo").Pause(Autopilot.Core.Evals.UsageLimit.Reason, retryAt, DateTimeOffset.UtcNow);
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        var item = Assert.Single(items.EnumerateArray());
+        Assert.Equal("paused", item.GetProperty("kind").GetString());
+        Assert.Equal("pool", item.GetProperty("id").GetString());
+        Assert.Equal(Autopilot.Core.Evals.UsageLimit.Reason, item.GetProperty("parkReason").GetString());
+        Assert.True(item.GetProperty("pause").GetProperty("accountProblem").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_pause_a_person_set_is_not_in_the_inbox()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        new PoolStateStore(ui.Workspace, "demo").Pause(PoolStateStore.PersonPauseReason, null, DateTimeOffset.UtcNow);
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        Assert.Empty(items.EnumerateArray());
+    }
+
+    [Fact]
     public async Task An_answered_question_leaves_the_inbox_in_or_outside_the_pool()
     {
         await using var ui = new UiFixture();

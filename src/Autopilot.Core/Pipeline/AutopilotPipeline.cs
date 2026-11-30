@@ -47,6 +47,12 @@ public sealed record AutopilotPipelineOptions
     /// Throws <see cref="Pool.TaskLockHeldException"/> when a live process already triages that task. Null means no lock.
     /// </summary>
     public Func<string, IDisposable>? AcquireTriageLock { get; init; }
+
+    /// <summary>
+    /// Runs one configured command line (the build, then the tests) in the task's worktree after a slice of a slice
+    /// plan; the arguments are the command line and the worktree. Null runs it in the shell.
+    /// </summary>
+    public Func<string, string, CancellationToken, Task<SliceCommandResult>>? RunSliceCommand { get; init; }
 }
 
 /// <summary>
@@ -401,7 +407,21 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             return new TriageItemResult(item.Id, item.Title, null, $"The triage agent failed: {run.Error}");
         }
 
-        if (!OutputParser.TryParseTriage(run, out var triage, out var error))
+        var parsed = OutputParser.TryParseTriage(run, out var triage, out var error);
+        if (!parsed && error.StartsWith(OutputParser.SlicePlanRefused, StringComparison.Ordinal))
+        {
+            // A plan of layers (or too many slices) is refused once with the reason; triage answers again.
+            Write($"{item.Id}: {error}; asking triage once more");
+            run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt + "\n\n" + PromptLibrary.SlicePlanRefusedNote(error), [], ct).ConfigureAwait(false);
+            if (!run.Succeeded)
+            {
+                return new TriageItemResult(item.Id, item.Title, null, $"The triage agent failed: {run.Error}");
+            }
+
+            parsed = OutputParser.TryParseTriage(run, out triage, out error);
+        }
+
+        if (!parsed || triage is null)
         {
             return new TriageItemResult(item.Id, item.Title, null, $"Could not read the triage answer: {error}");
         }
@@ -417,31 +437,51 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     {
         var id = item.Id;
         var writable = _config.WritablePaths;
-
-        // Round 1: implement.
-        Write($"{id}: implementer");
-        var implement = await RunAgentAsync(id, AgentRole.Implementer, worktree,
-            PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, context: context, retry: retry), writable, ct, round: 1).ConfigureAwait(false);
-        if (!implement.Succeeded)
+        SelfReview? selfReview = null;
+        ReviewResult? review;
+        var reviewRound = 1;
+        var plan = triage.Slices is { Count: >= OutputParser.MinSlices } slices ? slices : null;
+        var firstSlice = plan is null ? 1 : await FirstOpenSliceAsync(id, branch, plan.Count, retry, ct).ConfigureAwait(false);
+        if (plan is not null && firstSlice <= plan.Count)
         {
-            return await RejectAsync(item, branch, runFolder, ImplementOutcome.Failed, $"The implementer run failed: {implement.Error}").ConfigureAwait(false);
+            // A slice plan: one implementer round, build and tests, and one commit per slice, in order, on this branch.
+            var sliced = await ImplementSlicesAsync(item, triage, plan, firstSlice, branch, baseCommit, worktree, runFolder, context, retry, ct).ConfigureAwait(false);
+            if (sliced.Failure is not null)
+            {
+                return sliced.Failure;
+            }
+
+            selfReview = sliced.SelfReview;
+            reviewRound = sliced.NextReviewRound;
+        }
+        else
+        {
+            // Round 1: implement. A retry of a plan whose slices are all done is one round on the whole change.
+            Write($"{id}: implementer");
+            var implement = await RunAgentAsync(id, AgentRole.Implementer, worktree,
+                PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, context: context, retry: retry), writable, ct, round: 1).ConfigureAwait(false);
+            if (!implement.Succeeded)
+            {
+                return await RejectAsync(item, branch, runFolder, ImplementOutcome.Failed, $"The implementer run failed: {implement.Error}").ConfigureAwait(false);
+            }
+
+            OutputParser.TryParseSelfReview(implement, out selfReview, out _);
+            var commit = await _git.CommitAllAsync(worktree, CommitMessages.Build(_config.CommitStyle, item, 1), ct).ConfigureAwait(false);
+            if (commit is null && retry is null)
+            {
+                return await RejectAsync(item, branch, runFolder, ImplementOutcome.Rejected, "The implementer made no changes.").ConfigureAwait(false);
+            }
         }
 
-        OutputParser.TryParseSelfReview(implement, out var selfReview, out _);
-        var commit = await _git.CommitAllAsync(worktree, CommitMessages.Build(_config.CommitStyle, item, 1), ct).ConfigureAwait(false);
-        if (commit is null && retry is null)
-        {
-            return await RejectAsync(item, branch, runFolder, ImplementOutcome.Rejected, "The implementer made no changes.").ConfigureAwait(false);
-        }
-
-        var review = await ReviewAsync(item, triage, baseCommit, branch, worktree, context, 1, ct).ConfigureAwait(false);
+        // The reviewer reads the whole change once, after the last slice.
+        review = await ReviewAsync(item, triage, baseCommit, branch, worktree, context, reviewRound, ct).ConfigureAwait(false);
 
         // Round 2: one more implementer round when the reviewer asked for changes.
         if (review is { Verdict: ReviewVerdict.RequestChanges })
         {
-            Write($"{id}: reviewer asked for changes, implementer round 2");
+            Write($"{id}: reviewer asked for changes, implementer round {reviewRound + 1}");
             var fix = await RunAgentAsync(id, AgentRole.Implementer, worktree,
-                PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, review.Findings, context), writable, ct, round: 2).ConfigureAwait(false);
+                PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, review.Findings, context), writable, ct, round: reviewRound + 1).ConfigureAwait(false);
             if (fix.Succeeded)
             {
                 if (OutputParser.TryParseSelfReview(fix, out var secondSelfReview, out _))
@@ -450,7 +490,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 }
 
                 await _git.CommitAllAsync(worktree, CommitMessages.Build(_config.CommitStyle, item, 2), ct).ConfigureAwait(false);
-                review = await ReviewAsync(item, triage, baseCommit, branch, worktree, context, 2, ct).ConfigureAwait(false);
+                review = await ReviewAsync(item, triage, baseCommit, branch, worktree, context, reviewRound + 1, ct).ConfigureAwait(false);
             }
         }
 
@@ -511,6 +551,170 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         return new ImplementResult(id, ImplementOutcome.Published, "The gate passed. A draft is waiting for a person.", published.BranchName ?? branch, published.Location, decision);
+    }
+
+    private sealed record SlicedRun(ImplementResult? Failure, SelfReview? SelfReview, int NextReviewRound);
+
+    /// <summary>The commit line that marks a slice as done (built and tested) on the task branch.</summary>
+    public static string SliceMarker(string id, int number, int count) => $"Autopilot-Slice: {id} {number}/{count}";
+
+    /// <summary>
+    /// The first slice that is not done yet. Only a retry that continued from a kept attempt branch can have done
+    /// slices: those whose marker commit is on the branch, counted from slice 1 without a gap.
+    /// </summary>
+    private async Task<int> FirstOpenSliceAsync(string id, string branch, int count, PromptLibrary.RetryContinuation? retry, CancellationToken ct)
+    {
+        var number = 1;
+        while (retry is not null && number <= count
+            && await _git.HasCommitMessageAsync(branch, "^" + Regex.Escape(SliceMarker(id, number, count)) + "$", ct).ConfigureAwait(false))
+        {
+            number++;
+        }
+
+        return number;
+    }
+
+    /// <summary>
+    /// Works a slice plan in order from <paramref name="first"/>: for each slice one implementer round, the build and
+    /// the tests in the worktree, and one commit that marks the slice done. A slice that fails stops the run; the done
+    /// slices stay committed, so the retry starts at the failed one. With <c>reviewEachSlice</c> every slice but the
+    /// last gets a review (and one fix round, kept only when the build and tests still pass); the last slice is
+    /// reviewed with the whole change by the caller.
+    /// </summary>
+    private async Task<SlicedRun> ImplementSlicesAsync(
+        WorkItem item, TriageResult triage, IReadOnlyList<TriageSlice> plan, int first, string branch, string baseCommit, string worktree,
+        string runFolder, ProjectContext context, PromptLibrary.RetryContinuation? retry, CancellationToken ct)
+    {
+        var id = item.Id;
+        var writable = _config.WritablePaths;
+        SelfReview? selfReview = null;
+        if (first > 1)
+        {
+            Write($"{id}: slices 1 to {first - 1} of {plan.Count} are already committed, starting at slice {first}");
+        }
+
+        for (var number = first; number <= plan.Count; number++)
+        {
+            var step = new PromptLibrary.SliceStep(number, plan);
+            ReportStage(id, Pool.PoolStages.Slice(step.Label));
+            Write($"{id}: implementer, {step.Label}");
+            var run = await RunAgentAsync(id, AgentRole.Implementer, worktree,
+                PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, context: context, retry: number == first ? retry : null, slice: step),
+                writable, ct, round: number).ConfigureAwait(false);
+            if (!run.Succeeded)
+            {
+                await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct).ConfigureAwait(false);
+                return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Failed, $"the implementer run failed: {run.Error}").ConfigureAwait(false), null, 0);
+            }
+
+            if (OutputParser.TryParseSelfReview(run, out var sliceReview, out _))
+            {
+                selfReview = sliceReview;
+            }
+
+            var checks = await RunSliceChecksAsync(id, step, worktree, runFolder, ct).ConfigureAwait(false);
+            if (checks is not null)
+            {
+                await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct).ConfigureAwait(false);
+                return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Rejected, checks).ConfigureAwait(false), null, 0);
+            }
+
+            var commit = await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: true), ct).ConfigureAwait(false);
+            if (commit is null && !(number == first && retry is not null))
+            {
+                return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Rejected, "the implementer made no changes").ConfigureAwait(false), null, 0);
+            }
+
+            Write($"{id}: {step.Label} committed, build and tests pass");
+            if (triage.ReviewEachSlice && number < plan.Count)
+            {
+                selfReview = await ReviewSliceAsync(item, triage, step, baseCommit, branch, worktree, runFolder, context, ct).ConfigureAwait(false) ?? selfReview;
+            }
+        }
+
+        return new SlicedRun(null, selfReview, triage.ReviewEachSlice ? plan.Count : 1);
+    }
+
+    // The review of one slice (not the last) and, when it asks for changes, one fix round that is kept only when the
+    // build and the tests still pass. Returns the fix round's self-review, or null.
+    private async Task<SelfReview?> ReviewSliceAsync(
+        WorkItem item, TriageResult triage, PromptLibrary.SliceStep step, string baseCommit, string branch, string worktree, string runFolder, ProjectContext context, CancellationToken ct)
+    {
+        var id = item.Id;
+        var review = await ReviewAsync(item, triage, baseCommit, branch, worktree, context, step.Number, ct).ConfigureAwait(false);
+        if (review is not { Verdict: ReviewVerdict.RequestChanges })
+        {
+            return null;
+        }
+
+        Write($"{id}: reviewer asked for changes to {step.Label}");
+        var head = await _git.GetCommitAsync(branch, ct).ConfigureAwait(false);
+        var writable = _config.WritablePaths;
+        var fix = await RunAgentAsync(id, AgentRole.Implementer, worktree,
+            PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, review.Findings, context, slice: step), writable, ct, round: step.Number).ConfigureAwait(false);
+        if (fix.Succeeded && await RunSliceChecksAsync(id, step, worktree, runFolder, ct).ConfigureAwait(false) is null)
+        {
+            await _git.CommitAllAsync(worktree, CommitMessages.Build(_config.CommitStyle, item, 2), ct).ConfigureAwait(false);
+            return OutputParser.TryParseSelfReview(fix, out var fixReview, out _) ? fixReview : null;
+        }
+
+        Write($"{id}: the fix of {step.Label} did not pass, it was undone");
+        await _git.ResetHardAsync(worktree, head, ct).ConfigureAwait(false);
+        return null;
+    }
+
+    /// <summary>Runs the configured build and test commands in the worktree. Null when both pass, else what failed.</summary>
+    private async Task<string?> RunSliceChecksAsync(string id, PromptLibrary.SliceStep step, string worktree, string runFolder, CancellationToken ct)
+    {
+        foreach (var (name, command) in new[] { ("build", _config.Commands?.Build), ("test", _config.Commands?.Test) })
+        {
+            if (string.IsNullOrWhiteSpace(command))
+            {
+                continue;
+            }
+
+            Write($"{id}: {step.Label}: {name} ({command.Trim()})");
+            var result = options.RunSliceCommand is { } run
+                ? await run(command.Trim(), worktree, ct).ConfigureAwait(false)
+                : await RunShellAsync(command.Trim(), worktree, ct).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                var file = $"slice-{step.Number}-{name}.txt";
+                await File.WriteAllTextAsync(Path.Combine(runFolder, file), result.Output, ct).ConfigureAwait(false);
+                return $"the {name} command failed after the slice (output in {file})";
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<SliceCommandResult> RunShellAsync(string command, string worktree, CancellationToken ct)
+    {
+        var result = await Process.ShellRunner.RunAsync(command, worktree, TimeSpan.FromMinutes(30), GateFactsCollector.CommandEnvironment, ct, _config.PassEnvironment).ConfigureAwait(false);
+        return new SliceCommandResult(result.Succeeded, result.Output);
+    }
+
+    private async Task<ImplementResult> RejectSliceAsync(WorkItem item, string branch, string runFolder, PromptLibrary.SliceStep step, ImplementOutcome outcome, string what)
+    {
+        var kept = step.Number > 1 ? $" Slices 1 to {step.Number - 1} are done and stay committed on {branch}; the retry starts at slice {step.Number}." : string.Empty;
+        var reason = $"The slice plan stopped at {step.Label}: {what}.{kept}";
+        Write($"{item.Id}: {reason}");
+        await WriteRejectedAsync(runFolder, item, branch, reason, [new GateFinding("slice.failed", $"{step.Label}: {what}")], null).ConfigureAwait(false);
+        return new ImplementResult(item.Id, outcome, reason, branch, runFolder);
+    }
+
+    /// <summary>
+    /// The commit of one slice: the task's commit message with the slice label in its body and, when the slice is done
+    /// (its build and tests pass), the <see cref="SliceMarker"/> line a retry looks for.
+    /// </summary>
+    private string SliceCommitMessage(WorkItem item, PromptLibrary.SliceStep step, bool done)
+    {
+        var message = CommitMessages.Build(_config.CommitStyle, item, 1);
+        var split = message.IndexOf("\n\n", StringComparison.Ordinal);
+        var header = split >= 0 ? message[..split] : message;
+        var footer = split >= 0 ? message[(split + 2)..] + "\n" : string.Empty;
+        var body = done ? step.Label : $"{step.Label} (not finished: the run or its build and tests failed)";
+        return $"{header}\n\n{body}\n\n{footer}{(done ? SliceMarker(item.Id, step.Number, step.Plan.Count) : string.Empty)}".TrimEnd();
     }
 
     /// <summary>

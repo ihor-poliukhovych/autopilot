@@ -84,6 +84,91 @@ public sealed class WizardPageTests
         Assert.Contains("onSourceChange: () => run()", js);
     }
 
+    // The page runs in Node (tests/Autopilot.Web.Tests/js/wizard-harness.mjs); without Node each test returns.
+    private static System.Text.Json.JsonElement? Page(string scenario) => TasksHarness.Run(scenario, "wizard-harness.mjs");
+
+    [Fact]
+    public void Editing_a_field_after_the_checks_marks_the_results_out_of_date_and_disables_create()
+    {
+        if (Page("review-outdated-and-running") is not { } r) return;
+        var afterRun = r.GetProperty("afterRun");
+        Assert.False(afterRun.GetProperty("outdated").GetBoolean());
+        Assert.True(afterRun.GetProperty("createEnabled").GetBoolean());
+        Assert.True(afterRun.GetProperty("round").GetBoolean());
+        var afterEdit = r.GetProperty("afterEdit");
+        Assert.True(afterEdit.GetProperty("outdated").GetBoolean());
+        Assert.True(afterEdit.GetProperty("editedText").GetBoolean());
+        Assert.True(afterEdit.GetProperty("shownRound").GetBoolean()); // the old results stay, marked
+        Assert.False(afterEdit.GetProperty("createEnabled").GetBoolean());
+        Assert.Equal(1, r.GetProperty("markers").GetInt32()); // a second edit adds no second marker
+
+        // "Run the checks again" clears the marker and, once the run passed, enables Create again.
+        var done = r.GetProperty("done");
+        Assert.False(done.GetProperty("outdated").GetBoolean());
+        Assert.True(done.GetProperty("createEnabled").GetBoolean());
+        Assert.True(done.GetProperty("round").GetBoolean());
+    }
+
+    [Fact]
+    public void Create_on_the_review_page_is_disabled_while_the_checks_run()
+    {
+        if (Page("review-outdated-and-running") is not { } r) return;
+        var during = r.GetProperty("during");
+        Assert.True(during.GetProperty("createDisabled").GetBoolean());
+        Assert.True(during.GetProperty("createIgnored").GetBoolean());
+        var edited = r.GetProperty("editedDuringRun");
+        Assert.True(edited.GetProperty("duringEditCreateDisabled").GetBoolean());
+        Assert.True(edited.GetProperty("round").GetBoolean());
+        Assert.True(edited.GetProperty("outdated").GetBoolean());       // results of a run that started before the edit
+        Assert.False(edited.GetProperty("createEnabled").GetBoolean());
+    }
+
+    [Fact]
+    public void The_progress_line_shows_the_elapsed_time_and_the_timer_stops_when_the_run_ends()
+    {
+        if (Page("review-outdated-and-running") is not { } r) return;
+        var during = r.GetProperty("during");
+        Assert.True(during.GetProperty("start").GetBoolean());
+        Assert.Equal(1, during.GetProperty("timers").GetInt32());
+        Assert.True(during.GetProperty("after5").GetBoolean());
+        Assert.True(during.GetProperty("after80").GetBoolean());
+        var done = r.GetProperty("done");
+        Assert.False(done.GetProperty("checking").GetBoolean());
+        Assert.Equal(0, done.GetProperty("timers").GetInt32());
+        Assert.True(done.GetProperty("stillNoChecking").GetBoolean());
+    }
+
+    [Fact]
+    public void Create_on_the_summary_page_cannot_be_pressed_while_its_checks_run()
+    {
+        if (Page("summary-running") is not { } r) return;
+        Assert.True(r.GetProperty("onSummary").GetBoolean());
+        Assert.True(r.GetProperty("firstRunDisabled").GetBoolean());
+        Assert.True(r.GetProperty("firstRunElapsed").GetBoolean());
+        Assert.True(r.GetProperty("firstRunElapsed12").GetBoolean());
+        Assert.True(r.GetProperty("enabledAfterPass").GetBoolean());
+        Assert.Equal(0, r.GetProperty("timersAfter").GetInt32());
+        Assert.True(r.GetProperty("disabledWhileCreateChecks").GetBoolean());
+        Assert.Equal(0, r.GetProperty("projectsDuring").GetInt32());
+        Assert.Equal(1, r.GetProperty("projectsAfter").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("review-create-posting", true)]
+    [InlineData("summary-create-posting", false)]
+    public void Create_stays_disabled_until_the_project_is_created_and_a_second_press_sends_nothing(string scenario, bool hasRecheck)
+    {
+        if (Page(scenario) is not { } r) return;
+        Assert.True(r.GetProperty("enabledBefore").GetBoolean());
+        Assert.Equal(1, r.GetProperty("projectsPosting").GetInt32());
+        Assert.True(r.GetProperty("createDisabledWhilePosting").GetBoolean());
+        if (hasRecheck) Assert.True(r.GetProperty("recheckDisabledWhilePosting").GetBoolean());
+        Assert.Equal(0, r.GetProperty("secondPressChecks").GetInt32());
+        Assert.Equal(1, r.GetProperty("secondPressProjects").GetInt32());
+        Assert.Equal(1, r.GetProperty("projectsAfter").GetInt32());
+        Assert.Equal(1, r.GetProperty("goes").GetArrayLength());
+    }
+
     [Theory]
     [InlineData(".wizard button, .wizard input:not([type=\"checkbox\"]):not([type=\"radio\"]), .wizard select { min-height: var(--h-control); }")]
     [InlineData(".wizard .evidence > summary, .wizard .evidence-row, .wizard .check-row, .wizard .radio-line { min-height: var(--h-control); }")]
@@ -105,7 +190,7 @@ public sealed class WizardPageTests
         var css = Asset("app.css");
         var start = css.IndexOf("/* add-project wizard", StringComparison.Ordinal);
         Assert.True(start >= 0);
-        var end = css.IndexOf("/* diff, meter, stat */", start, StringComparison.Ordinal);
+        var end = css.IndexOf("/* stat */", start, StringComparison.Ordinal);
         var block = css[start..end];
         Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", block);
     }

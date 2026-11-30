@@ -128,6 +128,15 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
             $"SELECT {Columns} FROM agent_runs WHERE project_key = $k AND pipeline_run_id = $p ORDER BY started_at, id", ("$k", projectKey), ("$p", pipelineRunId));
     }
 
+    /// <summary>The summed reported cost of every task that has one, in one read (the Pipeline table's COST column).</summary>
+    public IReadOnlyDictionary<string, decimal> CostByTask()
+    {
+        using var connection = Open();
+        return Db.Query(connection, r => (Task: r.GetString(0), Cost: (decimal)r.GetDouble(1)),
+                "SELECT task_id, SUM(cost_usd) FROM agent_runs WHERE project_key = $k AND cost_usd IS NOT NULL GROUP BY task_id", ("$k", projectKey))
+            .ToDictionary(x => x.Task, x => x.Cost, StringComparer.Ordinal);
+    }
+
     /// <summary>Totals over the given steps. A harness step (cost 0) and a running step do not count as "without cost".</summary>
     public static AgentRunTotals Total(IEnumerable<AgentRunRecord> runs)
     {

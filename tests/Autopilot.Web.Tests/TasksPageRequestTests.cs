@@ -18,7 +18,7 @@ public sealed class TasksPageRequestTests
         Assert.Equal(1, open.GetProperty("lists").GetInt32());
         Assert.Equal(1, open.GetProperty("trees").GetInt32());
         var calls = open.GetProperty("calls").EnumerateArray().Select(x => x.GetString()).ToList();
-        Assert.Contains("GET /tasks?pageSize=200&page=1", calls);
+        Assert.Contains("GET /tasks", calls); // the whole table: every task, no page size
         Assert.Contains("GET /tasks/tree", calls);
     }
 

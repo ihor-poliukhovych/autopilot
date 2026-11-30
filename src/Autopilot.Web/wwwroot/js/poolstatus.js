@@ -1,9 +1,6 @@
 // What the Pool page says about a pool run, worked out from the pool status the API sends.
 // Pure functions: no DOM, no network, no clock unless one is passed in. The page and the tests share them.
 
-/** The five steps of the stepper, in order. */
-export const STEPS = ['Planned', 'Running', 'Waiting for you', 'Final PR', 'Done'];
-
 /** Rows the queue shows before "Show N more". */
 export const QUEUE_CAP = 5;
 
@@ -13,11 +10,12 @@ export const EVENT_CAP = 6;
 /** A rough guess for the estimate: implement attempts plus a master call or a retry per task. */
 export const AGENT_RUNS_PER_TASK = 2;
 
-// Which step each backend run status sits on. Queued is still planning; the review of the whole run
+// The words for each backend run status (the lead of the chips line). Queued is still planning; the review of the whole run
 // (verify, attack, judge, fix) is the Final PR step; a run that needs a person waits for you.
 const STEP_OF = {
   Planned: 'Planned', Queued: 'Planned',
-  Running: 'Running',
+  // A person pause keeps the run on the Running step: tasks that started finish, nothing new starts.
+  Running: 'Running', Paused: 'Running',
   NeedsPerson: 'Waiting for you',
   Reviewing: 'Final PR', ReadyForPerson: 'Final PR',
   Done: 'Done',
@@ -62,9 +60,12 @@ export function effectiveStatus(status, busy = status?.busy === true) {
   return name === 'Planned' && (busy || workingSlots(status).length > 0) ? 'Running' : name;
 }
 
-/** How many tasks wait for the person: parked ones, and the run itself when it needs a person. */
+/**
+ * How many tasks wait for the person. With the classification of the status API (#523) only the "you" group counts;
+ * without it, the parked tasks. The run itself counts when it needs a person.
+ */
 export function waitingCount(status) {
-  const parked = status?.parked?.length ?? 0;
+  const parked = status?.waitCounts ? status.waitCounts.you : status?.parked?.length ?? 0;
   return effectiveStatus(status) === 'NeedsPerson' ? Math.max(1, parked) : parked;
 }
 
@@ -86,7 +87,8 @@ export function doneCounts(status) {
 
 /** Where the tasks that wait for the person are, in words. Empty when nothing waits. */
 export function waitingPlace(status) {
-  const parked = status?.parked?.length ?? 0;
+  // With the classification of #523 only the tasks that need a person count.
+  const parked = status?.waitCounts ? status.waitCounts.you : status?.parked?.length ?? 0;
   const run = effectiveStatus(status) === 'NeedsPerson';
   if (parked && run) return `${plural(parked, 'task')} parked in the queue below; the run also needs your decision`;
   if (parked) return `${plural(parked, 'task')} parked in the queue below`;
@@ -156,7 +158,8 @@ export function stageLine(slot, now = new Date()) {
 /**
  * The one sentence at the top of the Pool page, in plain words. Examples:
  * "Running: 2 tasks; 5 merged; nothing needs you right now", "Paused; 1 merged; 2 tasks need you",
- * "Idle: no task is running; none merged yet; nothing needs you right now", "Finished: 5 merged; nothing needs you right now".
+ * "Idle: no task is running; none merged yet; nothing needs you right now", "Finished: 5 merged; nothing needs you right now",
+ * "Pool stopped: 4 tasks left over; none merged yet; nothing needs you right now" (the pool died and left slots behind, #575).
  */
 export function summarySentence(status) {
   const name = effectiveStatus(status);
@@ -165,35 +168,15 @@ export function summarySentence(status) {
   const needs = waitingCount(status);
   const mergedText = merged ? `${merged} merged` : 'none merged yet';
   const needsText = needs ? (needs === 1 ? '1 task needs you' : `${needs} tasks need you`) : 'nothing needs you right now';
+  const leftOver = status?.poolAlive === false ? status?.leftOver ?? 0 : 0;
   let lead;
-  if (status?.pause || name === 'Paused') lead = 'Paused';
+  if (leftOver > 0 && working === 0) lead = `Pool stopped: ${plural(leftOver, 'task')} left over`;
+  else if (status?.pause || name === 'Paused') lead = 'Paused';
   else if (working > 0) lead = `Running: ${plural(working, 'task')}`;
   else if (name === 'Done' || name === 'ReadyForPerson') lead = 'Finished';
   else lead = 'Idle: no task is running';
   const middle = lead === 'Finished' && !merged ? [] : [mergedText];
   return [lead, ...middle, needsText].join('; ');
-}
-
-/**
- * The stepper: five steps, each done, current or to do. "Waiting for you" is amber and carries a count
- * only when something waits for the person. Failed and Cancelled mark no current step.
- */
-export function stepper(status) {
-  const name = effectiveStatus(status);
-  const current = STEP_OF[name] ?? null;
-  const at = current ? STEPS.indexOf(current) : -1;
-  const waiting = waitingCount(status);
-  // A failed or cancelled run did at least get planned.
-  const passed = current ? at : name === 'Failed' || name === 'Cancelled' ? 1 : 0;
-  return STEPS.map((step, index) => {
-    const isCurrent = step === current;
-    const needs = step === 'Waiting for you' && waiting > 0;
-    return {
-      name: step,
-      state: isCurrent ? (name === 'Done' ? 'done' : 'current') : needs ? 'need' : index < passed || name === 'Done' ? 'done' : 'todo',
-      count: needs ? waiting : null,
-    };
-  });
 }
 
 /** The state pill next to the title. `busy` is true while a run holds the project. */
@@ -209,6 +192,7 @@ export function statePill(status, busy) {
   if (name === 'NeedsPerson') return { text: 'Needs you', tone: 'need' };
   if (name === 'Done') return { text: 'Done', tone: 'ok' };
   if (name === 'Failed') return { text: 'Failed', tone: 'bad' };
+  if (name === 'Paused') return { text: 'Paused', tone: 'idle' };
   return { text: 'Cancelled', tone: 'idle' };
 }
 
@@ -242,6 +226,8 @@ export function subChips(status) {
     else chip(SUB_TEXT[sub] ?? sub);
     if (slots.waiting && sub === 'Working') chip(`${slots.waiting} waiting for a slot`);
     if (status?.pause && sub !== 'PausedInfrastructure' && sub !== 'PausedBudget') chip('paused');
+  } else if (name === 'Paused') {
+    chip(sub ?? 'paused, nothing is running');
   } else if (name === 'Reviewing') {
     chip(SUB_TEXT[sub] ?? 'reviewing', 'run');
   } else if (name === 'ReadyForPerson') {
@@ -258,17 +244,104 @@ export function subChips(status) {
   return { lead, chips };
 }
 
-/** Segments of the progress strip: done, running, waiting for you, queued. They add up to the tasks counted. */
+/**
+ * Segments of the progress strip: done, running and the four waiting groups of #523 (you, other, slot, pool). They add
+ * up to the tasks counted. `waiting` (= you) and `queued` (the other three) are kept for the older readers.
+ */
 export function progressSegments(status) {
   // A task that is merged and still listed in the queue counts as done only.
   const merged = new Set(doneCounts(status).ids);
   const queue = (status?.queue ?? []).filter(q => !merged.has(String(q?.id)));
   const done = doneCounts(status).total;
+  const w = status?.waitCounts;
+  if (w) {
+    const waitingAll = w.you + w.otherTask + w.slot + w.pool;
+    const running = Math.max(0, Math.min(slotCounts(status).working, queue.length - waitingAll));
+    return { done, running, you: w.you, other: w.otherTask, slot: w.slot, pool: w.pool, waiting: w.you, queued: w.otherTask + w.slot + w.pool, total: done + running + waitingAll };
+  }
   const counts = readinessCounts(queue);
   const running = Math.min(slotCounts(status).working, queue.length - counts.parked);
   const waiting = counts.parked;
   const queued = Math.max(0, queue.length - running - waiting);
-  return { done, running, waiting, queued, total: done + queue.length };
+  return { done, running, you: waiting, other: 0, slot: queued, pool: 0, waiting, queued, total: done + queue.length };
+}
+
+/** The waiting groups of #523 in the order the page names them: [status key, segment key, words]. */
+export const WAIT_GROUPS = [
+  ['you', 'you', 'waiting for you'],
+  ['otherTask', 'other', 'waiting for another task'],
+  ['slot', 'slot', 'waiting for a slot'],
+  ['pool', 'pool', 'held by the pool'],
+];
+
+/** The groups other than "you" as small chips next to Running: { text, group }. Empty groups are left out. */
+export function waitChips(status) {
+  const w = status?.waitCounts;
+  if (!w) return [];
+  return WAIT_GROUPS.slice(1).filter(([key]) => w[key] > 0).map(([key, , words]) => ({ text: `${w[key]} ${words}`, group: key }));
+}
+
+/** The line under the bar: "12 waiting for you · 41 waiting for another task · 9 waiting for a slot". */
+export function waitLine(status) {
+  const w = status?.waitCounts;
+  if (!w) return '';
+  return WAIT_GROUPS.filter(([key]) => w[key] > 0).map(([key, , words]) => `${w[key]} ${words}`).join(' · ');
+}
+
+/** Whom the task waits for, from status.waiting: { id, group, code, waitsFor, text }, or null. */
+export function waitOf(status, id) {
+  return (status?.waiting ?? []).find(w => String(w.id) === String(id)) ?? null;
+}
+
+const roundMinutes = m => Math.max(5, Math.round(m / 5) * 5);
+const hhmm = d => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+const perHourText = n => String(Math.round(n * 10) / 10);
+
+/**
+ * The words of the estimate (#525) from status.estimate: percent, the main line, the range, the rate, what is left
+ * out and the budget line. Null without an estimate.
+ */
+export function estimateLines(status) {
+  const e = status?.estimate;
+  if (!e) return null;
+  const main = {
+    'estimate': () => `about ${duration(roundMinutes(e.minutes))} left, around ${hhmm(new Date(e.finishAt))}`,
+    'not-enough-data': () => 'not enough data yet',
+    'all-done': () => 'every planned task is merged',
+    'nothing-left': () => 'nothing left for the agent',
+  }[e.state]?.() ?? '';
+  const range = e.state === 'estimate' && e.lowMinutes != null && e.highMinutes != null && e.lowMinutes !== e.highMinutes
+    ? `range ${duration(roundMinutes(e.lowMinutes))} to ${duration(roundMinutes(e.highMinutes))}` : null;
+  const rate = e.state === 'estimate' && e.perHour ? `${perHourText(e.perHour)} merged an hour over the last 3 h` : null;
+  const out = [e.waitingForYou && `${e.waitingForYou} waiting for you`, e.heldByPool && `${e.heldByPool} held by the pool`].filter(Boolean);
+  const excluded = out.length ? `plus ${out.join(' and ')}, not in the estimate` : null;
+  const b = e.budget;
+  let budget = null;
+  if (b) {
+    if (!b.max) budget = `Agent runs ${b.used} in 24 h, no daily limit`;
+    else if (b.minutesToLimit === 0) budget = `Agent runs ${b.used} of ${b.max} in 24 h; the budget is reached`;
+    else if (b.minutesToLimit) budget = `Agent runs ${b.used} of ${b.max} in 24 h; at ${perHourText(b.perHour)} an hour the budget is reached in about ${duration(roundMinutes(b.minutesToLimit))}`;
+    else budget = `Agent runs ${b.used} of ${b.max} in 24 h`;
+  }
+  return { percent: `${e.percent} %`, main, range, rate, excluded, budget };
+}
+
+/** The four steps of a running task's small stepper. */
+export const SLOT_STEPS = ['Implement', 'Review', 'Gate', 'Merge'];
+
+/** Where a running task's stage sits on its small stepper: { at, label, dots: ['ok' | 'now' | ''] }. */
+export function slotSteps(stage) {
+  const word = (stage ?? '').trim().toLowerCase();
+  const round = /^reviewer round (\d+)/.exec(word);
+  let at = 0;
+  let label = 'Working';
+  if (word === 'triage') label = 'Triage';
+  else if (word.startsWith('implement')) label = 'Implement';
+  else if (round) { at = 1; label = `Review ${round[1]}`; }
+  else if (word === 'gate') { at = 2; label = 'Gate'; }
+  else if (word === 'waiting to merge') { at = 3; label = 'Waiting to merge'; }
+  else if (word === 'merging') { at = 3; label = 'Merge'; }
+  return { at, label, dots: SLOT_STEPS.map((_, i) => (i < at ? 'ok' : i === at ? 'now' : '')) };
 }
 
 /** When the latest run started (its first Start event), or null. */
@@ -319,10 +392,15 @@ export function statLine(status, now = new Date()) {
   return { tasks, right, titles };
 }
 
-/** One word and a tone for a queue row. A task the agent works on shows its run state; the rest show readiness. */
-export function rowPill(row, slot) {
+/**
+ * One word and a tone for a queue row. A task the agent works on shows its run state; a waiting one says what it waits
+ * for (`wait`, from waitOf); the rest show readiness.
+ */
+export function rowPill(row, slot, wait = null) {
   if (slot?.state === 'interrupted') return { text: 'Interrupted', tone: 'warn' };
-  if (slot) return slot.state === 'running' ?{ text: 'Running', tone: 'run' } : { text: 'Waiting for a slot', tone: 'idle' };
+  if (slot?.state === 'running') return { text: 'Running', tone: 'run' };
+  if (wait && wait.code !== 'queued') return { text: wait.text, tone: wait.group === 'you' ? 'need' : wait.group === 'pool' ? 'warn' : 'idle', waitsFor: wait.waitsFor ?? null };
+  if (slot) return { text: 'Waiting for a slot', tone: 'idle' };
   const word = row?.readiness ?? '';
   if (word === 'ready') return { text: 'Ready', tone: 'ok' };
   if (word === 'needs an answer') return { text: 'Needs an answer', tone: 'need' };

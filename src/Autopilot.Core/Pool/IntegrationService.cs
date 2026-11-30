@@ -9,12 +9,16 @@ namespace Autopilot.Core.Pool;
 
 public sealed record IntegrationMerge(string WorkItemId, string TaskBranch, string Commit, DateTimeOffset MergedAt);
 
+/// <summary>The outcome of the person-triggered final merge; <see cref="Message"/> says why it was refused.</summary>
+public sealed record FinalMergeResult(bool Merged, string Message);
+
 public sealed record IntegrationInfo(bool Enabled, string? Branch, string BaseBranch, IReadOnlyList<IntegrationMerge> Merges, string? FinalPrUrl);
 
 /// <summary>
 /// The integration branch: task branches start from it and are merged into it after build and tests pass, so
 /// the next task builds on the last one while a person has merged nothing. It never touches the base branch.
-/// A person opens, reviews and merges the one final PR from the integration branch to the base branch.
+/// A person reviews the one final PR from the integration branch to the base branch and triggers its merge; the
+/// merge is bound to the head commit recorded at review (<see cref="RecordReviewAsync"/>, <see cref="MergeFinalPrAsync"/>).
 /// </summary>
 public sealed class IntegrationService(
     Workspace.Workspace workspace,
@@ -298,7 +302,7 @@ public sealed class IntegrationService(
 
     /// <summary>
     /// Pushes the integration branch and opens the final PR as a draft with <c>gh</c>. It never marks the PR ready
-    /// and never merges it.
+    /// and never merges it; only a person merges, through <see cref="MergeFinalPrAsync"/>.
     /// </summary>
     public async Task<string> OpenFinalPrAsync(Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessResult>>? run, CancellationToken ct)
     {
@@ -327,6 +331,105 @@ public sealed class IntegrationService(
         RecordFinalPr(url);
         return url;
     }
+
+    /// <summary>The head commit recorded when the person last reviewed the final PR, or null when nobody has.</summary>
+    public string? ReviewedHead()
+    {
+        using var connection = workspace.Open();
+        return Db.Query(connection, r => Db.StringOrNull(r, 0), "SELECT reviewed_head_sha FROM pool_integration WHERE project_key = $k", ("$k", projectKey)).FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Reads the current head commit of the integration branch (and of the final PR, when one is open), stores it as
+    /// the reviewed commit and returns it, so the person sees exactly the commit the later merge is bound to.
+    /// </summary>
+    public async Task<string> RecordReviewAsync(Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessResult>>? run, CancellationToken ct)
+    {
+        var info = Info();
+        if (info.Branch is null)
+        {
+            throw new GitException("There is no integration branch yet, so there is nothing to review.");
+        }
+
+        Guard(info.Branch);
+        var (local, pr) = await CurrentHeadsAsync(info, Runner(run), ct).ConfigureAwait(false);
+        if (pr is not null && !string.Equals(pr, local, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new GitException($"The final PR head ({pr}) is not the local integration branch head ({local}). Push the integration branch, then review again.");
+        }
+
+        using var connection = workspace.Open();
+        Db.Execute(connection, "UPDATE pool_integration SET reviewed_head_sha = $s WHERE project_key = $k", ("$s", local), ("$k", projectKey));
+        return local;
+    }
+
+    /// <summary>
+    /// The person-triggered merge of the final PR, bound to the commit the person reviewed. It refuses when no review
+    /// is recorded or when the branch (or the PR) has moved since, and otherwise runs <c>gh pr merge</c> with
+    /// <c>--match-head-commit</c>, so GitHub also refuses if the head moves after this check.
+    /// </summary>
+    public async Task<FinalMergeResult> MergeFinalPrAsync(Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessResult>>? run, CancellationToken ct)
+    {
+        var info = Info();
+        if (info.Branch is null)
+        {
+            return new FinalMergeResult(false, "There is no integration branch yet, so there is nothing to merge.");
+        }
+
+        Guard(info.Branch);
+        var reviewed = ReviewedHead();
+        if (string.IsNullOrWhiteSpace(reviewed))
+        {
+            return new FinalMergeResult(false, "No reviewed commit is recorded. Run \"pool integration review\", look at the final PR at that commit, then merge.");
+        }
+
+        if (info.FinalPrUrl is null)
+        {
+            return new FinalMergeResult(false, "There is no final PR yet. Open it with \"pool integration pr\", review it, then merge.");
+        }
+
+        var runner = Runner(run);
+        var (local, pr) = await CurrentHeadsAsync(info, runner, ct).ConfigureAwait(false);
+        var moved = new[] { local, pr }.FirstOrDefault(h => h is not null && !string.Equals(h, reviewed, StringComparison.OrdinalIgnoreCase));
+        if (moved is not null)
+        {
+            return new FinalMergeResult(false,
+                $"The integration branch changed since you reviewed it: you looked at {Short(reviewed)}, it is now at {Short(moved)}. "
+                + "Nothing was merged. Review the new commits again (\"pool integration review\"), then merge.");
+        }
+
+        var merge = await runner("gh", ["pr", "merge", info.FinalPrUrl, "--merge", "--match-head-commit", reviewed], ct).ConfigureAwait(false);
+        if (!merge.Succeeded)
+        {
+            return new FinalMergeResult(false, $"gh pr merge refused or failed: {merge.StandardError.Trim()}");
+        }
+
+        return new FinalMergeResult(true, $"Merged the final PR {info.FinalPrUrl} at the reviewed commit {Short(reviewed)}.");
+    }
+
+    private async Task<(string Local, string? Pr)> CurrentHeadsAsync(IntegrationInfo info, Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessResult>> run, CancellationToken ct)
+    {
+        var local = (await git.ResolveBranchAsync(info.Branch!, ct).ConfigureAwait(false))?.Commit
+            ?? throw new GitException($"The integration branch \"{info.Branch}\" does not exist in git.");
+        if (info.FinalPrUrl is null)
+        {
+            return (local, null);
+        }
+
+        var view = await run("gh", ["pr", "view", info.FinalPrUrl, "--json", "headRefOid", "--jq", ".headRefOid"], ct).ConfigureAwait(false);
+        var pr = view.StandardOutput.Trim();
+        if (!view.Succeeded || pr.Length == 0)
+        {
+            throw new GitException($"Could not read the head commit of the final PR: {view.StandardError.Trim()}");
+        }
+
+        return (local, pr);
+    }
+
+    private Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessResult>> Runner(Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessResult>>? run) =>
+        run ?? ((file, args, token) => ProcessRunner.RunAsync(file, args, git.RepositoryPath, TimeSpan.FromMinutes(2), null, token));
+
+    private static string Short(string sha) => sha.Length > 12 ? sha[..12] : sha;
 
     /// <summary>The pool refuses to merge into the base branch or into main or master, whatever the settings say.</summary>
     private void Guard(string branch)

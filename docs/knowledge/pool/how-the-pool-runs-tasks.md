@@ -59,3 +59,20 @@ and the others wait for its result (D-035). Before, each ran the full suite on i
 A failed attempt that uses up a retry is counted in the workspace, so restarting the pool gives a task no
 fresh retries. When the gate rejects a change, its message lists each finding and what the reviewer asked
 for, and the pool master writes its notes for the next attempt from that (D-037).
+
+## Run pool and pauses
+
+With a person pause the Run button reads "Resume and run" and sends `resume: true`; the server lifts the pause and
+starts. With a usage-limit pause, Run is disabled until the reset time, with "Paused until hh:mm: reason" next to it.
+`runPoolButton(count, pause, now)` in `poolrun.js`; `RunNow(scope, limit, resume)` (D-049).
+
+## What the parallel runs share
+
+- **`.git/config`.** All worktrees share it. On Windows each new worktree needs `core.longpaths`; Autopilot
+  writes it only when it is not on yet, because four runs writing it every time raced for `.git/config.lock`
+  and a task failed before it started (bug #578).
+- **The integration branch.** Only the pool moves it. After a merge the pool builds and tests the result for
+  up to 20 minutes and undoes the merge if that fails. Merging main into the local branch, or setting it
+  with `git update-ref`, during that window can bring an undone merge back: the task then shows as parked
+  with "the merge was undone" while its commit is in the branch (tasks 519 and 308 on 29 Nov). Pause the
+  pool, or wait for the "merged" line in the pool log, before you move the branch by hand.
