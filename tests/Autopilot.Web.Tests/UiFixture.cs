@@ -263,6 +263,8 @@ public sealed class UiFixture : IAsyncDisposable
     {
         Client.Dispose();
         await _app.DisposeAsync();
+        // A pooled connection keeps autopilot.db open, and Windows does not delete an open file.
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_temp, recursive: true);

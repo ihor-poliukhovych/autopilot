@@ -1062,3 +1062,24 @@ Decision (owner):
 
 Consequences: a start needs a signed-in user and a computer that is on; a missed one comes a day later. An older
 binary does not know the "Pause now" reason and would treat it as a pause that has passed.
+
+## D-064 Tests wait for states and signals, and each test host runs at most eight tests at once (accepted, 2026-12-01)
+
+Context: under the load of several agents, full test runs failed on good branches (task 568; task 524 fixed single
+tests and did not finish). The reruns of D-029 and D-061 hide this. The causes are in
+`docs/knowledge/testing/why-tests-were-unstable.md`.
+
+Decision:
+- A test asserts no elapsed time and needs no sleep to pass. `tests/Shared/TestWait.cs` is the one place that waits,
+  and `FakeTimeProvider` is the clock of tests; the hand-made `FakeClock` is gone. The rules are in
+  `docs/TESTING.md`.
+- Where "nothing happens" has to be shown, the product offers a signal. `PoolRunOptions.TriageAheadIdle` reports a
+  turn of the background triage in which it started nothing. Production code does not set it.
+- Tests that change PATH or environment variables run alone in their test host (`ProcessState`), and so does the
+  long-input test of the secret redactor (`RunsAlone`).
+- `tests/xunit.runner.json` limits each test host to eight threads. The owner approved the edits of the test
+  project files and the `Microsoft.Extensions.TimeProvider.Testing` package for this task.
+
+Consequences: the CLI test project is slower (rough figures are in that note). A wait for something that
+never happens now ends after three minutes with its description. Whether the suite is stable next to other copies is
+checked by a person after the merge.

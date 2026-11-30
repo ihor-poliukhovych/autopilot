@@ -2,7 +2,9 @@ using Autopilot.Core.Config;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
+using Autopilot.TestSupport;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
 using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
@@ -14,7 +16,8 @@ public sealed class PoolAnswerAheadTests : IDisposable
     private readonly Ws _workspace;
     private readonly PoolService _pool;
     private readonly PoolStateStore _state;
-    private readonly FakeClock _clock = new(new DateTimeOffset(2026, 11, 30, 1, 0, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 11, 30, 1, 0, 0, TimeSpan.Zero));
+    private readonly IdleTurns _idle = new();
     private readonly FakeMaster _master = new();
     private readonly FakeTasks _tasks = new();
     private readonly HashSet<string> _answered = [];
@@ -81,19 +84,16 @@ public sealed class PoolAnswerAheadTests : IDisposable
                 TaskLock = new TaskRunLock(_workspace, _ => false),
                 Clock = _clock,
                 PollInterval = TimeSpan.FromMilliseconds(20),
+                TriageAheadIdle = _idle.Turn,
             }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
         return (run, gate);
     }
 
-    private static async Task WaitAsync(Func<bool> condition)
-    {
-        for (var i = 0; i < 3000 && !condition(); i++)
-        {
-            await Task.Delay(20);
-        }
+    private static Task WaitAsync(Func<bool> condition) => Wait.UntilAsync(condition, "the pool to reach the state the test needs");
 
-        Assert.True(condition(), "The condition did not become true in time.");
-    }
+    // The background triage of a task covers the master's answer too: once the step is idle with no triage running,
+    // every ahead answer it was going to give has been given.
+    private Task AheadDoneAsync() => _idle.NextAsync((_, running) => running == 0, "the background triages and their answers to end");
 
     private int Triages(string id)
     {
@@ -144,7 +144,7 @@ public sealed class PoolAnswerAheadTests : IDisposable
         var (run, gate) = Start("4");
 
         await WaitAsync(() => Triages("4") == 1);
-        await Task.Delay(400);
+        await AheadDoneAsync();
 
         Assert.False(run.IsCompleted);
         Assert.Equal(0, Asked("4"));
@@ -165,7 +165,7 @@ public sealed class PoolAnswerAheadTests : IDisposable
         var (run, gate) = Start("4");
 
         await WaitAsync(() => Triages("4") == 1);
-        await Task.Delay(400);
+        await AheadDoneAsync();
 
         Assert.Equal(0, Asked("4"));
         Assert.False(HasAnswer("4"));
@@ -184,7 +184,7 @@ public sealed class PoolAnswerAheadTests : IDisposable
         var (run, gate) = Start("4");
 
         await WaitAsync(() => Triages("4") == 1);
-        await Task.Delay(400);
+        await AheadDoneAsync();
 
         Assert.Equal(0, Asked("4"));
         Assert.False(HasAnswer("4"));
@@ -202,15 +202,14 @@ public sealed class PoolAnswerAheadTests : IDisposable
         var (run, gate) = Start("4");
 
         await WaitAsync(() => Triages("4") == 1);
-        await Task.Delay(400);
+        gate.SetResult();
+        await run; // ends only after the background step and its answers have ended
 
+        // With the budget used up the pool stops, so the master is never asked, ahead or later.
         // (The pool's own budget check before the next task may pause it; that is not the ahead path.)
         Assert.Equal(0, Asked("4"));
         Assert.False(HasAnswer("4"));
         Assert.Empty(_state.Decisions());
-
-        gate.SetResult();
-        await run;
     }
 
     [Fact]
@@ -222,7 +221,7 @@ public sealed class PoolAnswerAheadTests : IDisposable
         var (run, gate) = Start("3", "4");
 
         await WaitAsync(() => Triages("3") >= 1 && Triages("4") >= 1);
-        await Task.Delay(400);
+        await AheadDoneAsync();
 
         // One try, then the ahead answers stop; the pool is not paused and task 1 still runs.
         lock (_master.Asked) { Assert.Single(_master.Asked); }
@@ -242,7 +241,7 @@ public sealed class PoolAnswerAheadTests : IDisposable
         var (run, gate) = Start("3", "4");
 
         await WaitAsync(() => Triages("3") >= 1 && Triages("4") >= 1);
-        await Task.Delay(400);
+        await AheadDoneAsync();
 
         lock (_master.Asked) { Assert.Single(_master.Asked); }
         Assert.Single(_state.Decisions());
@@ -265,6 +264,8 @@ public sealed class PoolAnswerAheadTests : IDisposable
             {
             }
 
+            // Keeps this answer open, so a second one that wrongly started next to it would be counted. The test
+            // passes whatever the length is (docs/TESTING.md, "Pauses that remain").
             Thread.Sleep(200);
             Interlocked.Decrement(ref active);
             return new MasterAnswer(true, 1, "Option one.", "Easy to undo.", PoolCategories.Other, true);
