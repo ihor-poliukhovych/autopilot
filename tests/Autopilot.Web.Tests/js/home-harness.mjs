@@ -197,7 +197,40 @@ switch (scenario) {
     routes = Object.fromEntries(Object.keys(names).flatMap(k => [[`GET /projects/${k}/inbox`, () => [200, []]], [`GET /projects/${k}/inbox/answered`, () => [200, []]]]));
     const view = await open();
     const empty = view.querySelector('.empty');
-    result = { rows: summary(view).length, text: empty?.textContent ?? null, link: empty?.querySelector('a')?.getAttribute('href') ?? null };
+    result = {
+      rows: summary(view).length, text: empty?.textContent ?? null, link: empty?.querySelector('a')?.getAttribute('href') ?? null,
+      lastCheck: text(view, 'last-check'), barHidden: view.querySelector('.home-bar').hidden,
+    };
+    break;
+  }
+  case 'filter': {
+    const mk = (id, title, parkReason) => ({ kind: 'parked', id, title, parkReason, createdAt: iso });
+    const single = process.argv[4] === 'single';
+    routes = {
+      'GET /projects/a/inbox': () => [200, [mk(1, 'Fix login', 'gate rejected'), mk(2, 'Docs pass', 'gate rejected'), mk(3, 'Slow query', 'slice 2 failed')]],
+      'GET /projects/b/inbox': () => [200, single ? [] : [mk(4, 'Login page', 'gate rejected'), mk(5, 'Cache', 'slice 1 failed')]],
+      'GET /projects/c/inbox': () => [200, []],
+      ...Object.fromEntries(['a', 'b', 'c'].map(k => [`GET /projects/${k}/inbox/answered`, () => [200, []]])),
+    };
+    const view = await open();
+    const snap = () => ({
+      summary: text(view, 'needs-summary'), groups: view.querySelectorAll('[data-part="summary-group"]').map(g => g.textContent),
+      ids: view.querySelectorAll('.w-row').map(r => r.dataset.id), labels: view.querySelectorAll('[data-part="group-label"]').map(l => l.textContent),
+    });
+    const select = view.querySelector('[data-part="project-filter"]');
+    const box = view.querySelector('[data-part="search"]');
+    const fire = (el, type) => { for (const fn of el.listeners[type] ?? []) fn({ type, target: el }); };
+    const initial = snap();
+    const selectHidden = select.hidden;
+    const options = select.querySelectorAll('option').map(o => o.value);
+    if (single) { result = { initial, selectHidden, options }; break; }
+    select.value = 'b'; fire(select, 'change');
+    const byProject = snap();
+    select.value = ''; box.value = 'login'; fire(box, 'input');
+    const bySearch = snap();
+    box.value = 'nothing like this'; fire(box, 'input');
+    const none = { ...snap(), message: text(view, 'no-match') };
+    result = { initial, selectHidden, options, byProject, bySearch, none };
     break;
   }
   default: throw new Error('unknown scenario ' + scenario);

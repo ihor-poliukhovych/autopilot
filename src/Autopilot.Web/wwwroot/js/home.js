@@ -70,16 +70,64 @@ export async function render({ view, state }) {
   view.append(h('h1', {}, 'Needs you'), body);
   let stopped = false;
 
-  async function load() {
-    const results = await loadHome(projects);
-    if (stopped) return;
+  // The bar (summary, project filter, search) is built once and kept across reads, so typing in the search is never interrupted.
+  let data = { entries: [], several: false, errors: [], decisions: [], checkedAt: null };
+  const summaryLine = h('div', { class: 'home-summary', 'data-part': 'needs-summary', 'aria-live': 'polite' });
+  const projectSelect = h('select', { class: 'home-project-filter', 'data-part': 'project-filter', 'aria-label': 'Filter by project', onchange: () => draw() });
+  const search = h('input', { type: 'search', class: 'home-search', 'data-part': 'search', placeholder: 'Search tasks', 'aria-label': 'Search tasks', oninput: () => draw() });
+  const filters = h('div', { class: 'home-filters' }, projectSelect, search);
+  const bar = h('div', { class: 'home-bar' }, summaryLine, filters);
+  const results = h('div', { 'data-part': 'results' });
+  const tail = h('div', { 'data-part': 'tail' });
+  const errorsBox = h('div', { 'data-part': 'errors' });
+  body.append(errorsBox, bar, results, tail);
+
+  const clock = d => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const matches = (e, q, projectKey) => {
+    if (projectKey && e.project.key !== projectKey) return false;
+    if (!q) return true;
+    const hay = [e.item.id, e.item.title, reasonText(e.item), e.chip.label, e.project.displayName, e.project.key].join(' ').toLowerCase();
+    return q.split(/\s+/).every(w => hay.includes(w));
+  };
+
+  // Redraws the rows and the summary from the last read and the current filter and search; makes no request.
+  function draw() {
+    clear(results);
     clear(list);
-    clear(body);
+    const { entries, several, checkedAt } = data;
+    const projectKey = several ? projectSelect.value : '';
+    const q = String(search.value || '').trim().toLowerCase();
+    const shown = entries.filter(e => matches(e, q, projectKey));
+    const groups = groupEntries(shown);
+    bar.hidden = entries.length === 0;
+    projectSelect.hidden = !several;
+    const n = shown.length;
+    const narrowed = shown.length !== entries.length;
+    summaryLine.textContent = '';
+    summaryLine.append(h('b', { 'data-part': 'summary-count' }, narrowed ? `${n} of ${entries.length} need you` : `${n} ${n === 1 ? 'needs' : 'need'} you`),
+      ...groups.map(g => h('span', { class: 'home-count', 'data-part': 'summary-group' }, `${g.label} ${g.entries.length}`)));
+    if (!entries.length) {
+      if (!data.errors.length) {
+        results.append(emptyState('Questions, parked tasks and pauses from every project show up here.', { href: '#/projects', label: 'Go to Projects' }, 'Nothing needs you'),
+          h('p', { class: 'home-checked', 'data-part': 'last-check' }, `Last checked ${checkedAt ? clock(checkedAt) : 'just now'}`));
+      }
+      return;
+    }
+    if (!shown.length) { results.append(h('p', { class: 'home-nomatch', 'data-part': 'no-match' }, 'No tasks match the filter.')); return; }
+    for (const g of groups) list.append(group(g, several));
+    results.append(list);
+  }
+
+  async function load() {
+    const read = await loadHome(projects);
+    if (stopped) return;
+    clear(errorsBox);
+    clear(tail);
     const decisions = [];
     const errors = [];
     const entries = [];
-    const several = results.filter(r => r.items.length).length > 1;
-    for (const r of results) {
+    const several = read.filter(r => r.items.length).length > 1;
+    for (const r of read) {
       const name = r.project.displayName || r.project.key;
       if (r.error) errors.push(h('div', { class: 'banner bad', 'data-part': 'home-error', 'data-project': r.project.key }, `${name}: the inbox could not be read (${r.error}).`));
       for (const item of r.items) entries.push({ project: r.project, item, chip: reasonChip(item) });
@@ -89,14 +137,16 @@ export async function render({ view, state }) {
             `${name}: ${r.answered.length} master decision${r.answered.length === 1 ? '' : 's'} answered today, review in the Inbox`)));
       }
     }
-    body.append(...errors);
-    const count = entries.length;
-    if (count) {
-      for (const g of groupEntries(entries)) list.append(group(g, several));
-      body.append(list);
-    }
-    else if (!errors.length) body.append(emptyState('Questions, parked tasks and pauses from every project show up here.', { href: '#/projects', label: 'Go to Projects' }, 'Nothing waits for you'));
-    if (decisions.length) body.append(h('h2', {}, 'Decisions to review'), h('ul', { class: 'home-decisions' }, ...decisions));
+    errorsBox.append(...errors);
+    // The filter lists the projects that have items; a choice that no longer exists falls back to all.
+    const keep = projectSelect.value;
+    const withItems = read.filter(r => r.items.length).map(r => r.project);
+    clear(projectSelect);
+    projectSelect.append(h('option', { value: '' }, 'All projects'), ...withItems.map(p => h('option', { value: p.key }, p.displayName || p.key)));
+    projectSelect.value = withItems.some(p => p.key === keep) ? keep : '';
+    data = { entries, several, errors, decisions, checkedAt: new Date() };
+    draw();
+    if (decisions.length) tail.append(h('h2', {}, 'Decisions to review'), h('ul', { class: 'home-decisions' }, ...decisions));
   }
 
   // One section per reason chip: a header (collapse toggle, label, count, Retry all) and the rows, oldest first.

@@ -10,12 +10,13 @@ namespace Autopilot.Web.Tests;
 /// </summary>
 public sealed class HomePageTests
 {
-    private static JsonElement? Run(string scenario)
+    private static JsonElement? Run(string scenario, string? extra = null)
     {
         var harness = KnowledgePageTests.Find("tests", "Autopilot.Web.Tests", "js", "home-harness.mjs");
         var js = KnowledgePageTests.Find("src", "Autopilot.Web", "wwwroot", "js");
         var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = System.Text.Encoding.UTF8 };
         foreach (var arg in new[] { harness, scenario, js }) info.ArgumentList.Add(arg);
+        if (extra is not null) info.ArgumentList.Add(extra);
         Process process;
         try { process = Process.Start(info)!; }
         catch (Win32Exception) { return null; }
@@ -147,11 +148,49 @@ public sealed class HomePageTests
     }
 
     [Fact]
-    public void An_empty_workspace_shows_the_empty_state_with_a_link_to_the_projects()
+    public void An_empty_workspace_shows_Nothing_needs_you_with_the_time_of_the_last_check_and_a_link_to_the_projects()
     {
         if (Run("empty") is not { } r) return;
         Assert.Equal(0, r.GetProperty("rows").GetInt32());
-        Assert.Contains("Nothing waits for you", r.GetProperty("text").GetString());
+        Assert.Contains("Nothing needs you", r.GetProperty("text").GetString());
+        Assert.Matches(@"^Last checked \d", Field(r, "lastCheck"));
+        Assert.True(r.GetProperty("barHidden").GetBoolean());
         Assert.Equal("#/projects", r.GetProperty("link").GetString());
+    }
+
+    [Fact]
+    public void The_summary_counts_what_needs_you_with_the_group_counts_and_follows_the_project_filter_and_search()
+    {
+        if (Run("filter") is not { } r) return;
+        var initial = r.GetProperty("initial");
+        Assert.Equal("5 need you", Field(initial, "summary").Split("Gate")[0]);
+        Assert.Equal(["Gate rejected 3", "Slice failed 2"], initial.GetProperty("groups").EnumerateArray().Select(x => x.GetString()!));
+
+        var byProject = r.GetProperty("byProject");
+        Assert.StartsWith("2 of 5 need you", Field(byProject, "summary"));
+        Assert.Equal(["4", "5"], byProject.GetProperty("ids").EnumerateArray().Select(x => x.GetString()!).Order());
+        Assert.Equal(["Gate rejected, 1", "Slice failed, 1"], byProject.GetProperty("labels").EnumerateArray().Select(x => x.GetString()!));
+
+        var bySearch = r.GetProperty("bySearch");
+        Assert.Equal(["1", "4"], bySearch.GetProperty("ids").EnumerateArray().Select(x => x.GetString()!).Order());
+        Assert.StartsWith("2 of 5 need you", Field(bySearch, "summary"));
+        Assert.Equal(["Gate rejected 2"], bySearch.GetProperty("groups").EnumerateArray().Select(x => x.GetString()!));
+
+        var none = r.GetProperty("none");
+        Assert.Empty(none.GetProperty("ids").EnumerateArray());
+        Assert.StartsWith("0 of 5 need you", Field(none, "summary"));
+        Assert.Contains("No tasks match", Field(none, "message"));
+    }
+
+    [Fact]
+    public void The_project_filter_shows_only_when_several_projects_have_items()
+    {
+        if (Run("filter") is not { } many) return;
+        Assert.False(many.GetProperty("selectHidden").GetBoolean());
+        Assert.Equal(["", "a", "b"], many.GetProperty("options").EnumerateArray().Select(x => x.GetString()!));
+
+        if (Run("filter", "single") is not { } one) return;
+        Assert.True(one.GetProperty("selectHidden").GetBoolean());
+        Assert.StartsWith("3 need you", Field(one.GetProperty("initial"), "summary"));
     }
 }

@@ -1577,6 +1577,16 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 }
 
 /* ===== Needs you page (task 610): one line per task, the reason collapsed behind a chevron */
+.home-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 0 0 12px; }
+.home-bar[hidden], .home-project-filter[hidden] { display: none; }
+.home-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: 13px; color: var(--muted); }
+.home-summary b { color: var(--text); font-size: 14px; }
+.home-count { font-family: var(--mono); font-size: 12px; white-space: nowrap; }
+.home-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.home-project-filter, .home-search { height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: var(--text); font: inherit; font-size: 13px; }
+.home-search { min-width: 200px; }
+.home-project-filter:focus-visible, .home-search:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.home-checked, .home-nomatch { color: var(--muted); font-size: 13px; text-align: center; margin: 8px 0; }
 .home-groups { display: flex; flex-direction: column; gap: 16px; }
 .w-group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .w-group-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 4px; border: 0; background: transparent; color: var(--text); font-weight: 700; font-size: 13px; }
@@ -1604,6 +1614,8 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
   .home-list .w-task { grid-column: 2 / -1; }
   .home-list .w-actions { grid-column: 1 / -1; justify-content: flex-start; }
   .home-list .w-detail { margin-left: 0; }
+  .home-bar, .home-filters { flex-direction: column; align-items: stretch; }
+  .home-search, .home-project-filter { width: 100%; min-width: 0; }
 }
 
 /* Settings page (settings.js): stats strip, a 340px left column with one 36px row per group and the Save panel,
