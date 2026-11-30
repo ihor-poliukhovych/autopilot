@@ -201,12 +201,8 @@ internal static class PoolUnattendedCommands
                     clock,
                     (id, state, delivery) =>
                     {
-                        var summary = $"Webhook for state {state} failed after {delivery.Attempts} attempt(s): {delivery.Error}";
-                        context.Error.WriteLine($"Task {id}: {summary}");
-                        if (target.LocalTasks is { } local && LocalTaskService.TryParseNumber(id, out var number))
-                        {
-                            local.AppendHistory(number, LocalTaskService.HistoryKind.Webhook, summary);
-                        }
+                        context.Error.WriteLine($"Task {id}: {Autopilot.Core.Notifications.WebhookFailure.Summary(state, delivery)}");
+                        Autopilot.Core.Notifications.WebhookFailure.Record(target.LocalTasks, id, state, delivery);
                     }),
             });
 
