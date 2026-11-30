@@ -70,14 +70,14 @@ public static class PipelineRunView
         var totals = AgentRunStore.Total(ordered);
         var anyCost = ordered.Any(r => r.CostUsd is not null);
         return new PipelineCost(
-            anyCost ? Amount(totals.CostUsd) : "n/a",
+            anyCost ? FormatCost(totals.CostUsd) : "n/a",
             totals.CostUsd,
             totals.Usage.InputTokens,
             totals.Usage.OutputTokens,
             totals.Usage.CacheReadInputTokens + totals.Usage.CacheCreationInputTokens,
             totals.RunsWithoutCost,
             CostNote,
-            ordered.Select(r => new PipelineCostRow(r.Name, Stamp(r.StartedAt), r.CostUsd, r.Running ? "running" : Amount(r.CostUsd),
+            ordered.Select(r => new PipelineCostRow(r.Name, Stamp(r.StartedAt), r.CostUsd, r.Running ? "running" : FormatCost(r.CostUsd),
                 r.Usage.InputTokens, r.Usage.OutputTokens, r.Usage.CacheReadInputTokens, r.Usage.CacheCreationInputTokens, r.Running)).ToList());
     }
 
@@ -148,11 +148,14 @@ public static class PipelineRunView
     public static IReadOnlyList<PipelineStage> StagesOf(IReadOnlyList<AgentRunRecord> runs, Autopilot.Core.Pool.PoolSlot? slot) =>
         PipelineLiveSteps.StagesOf(runs, slot);
 
-    /// <summary>A task's total in the list: whole dollars from $10, cents below, as the GoOps Autopilot list reads.</summary>
-    public static string Money(decimal cost) =>
-        "$" + (cost >= 10m ? Math.Round(cost, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture) : cost.ToString("0.00", CultureInfo.InvariantCulture));
-
-    public static string Amount(decimal? cost) => cost is { } c ? "$" + c.ToString("0.0000", CultureInfo.InvariantCulture) : "n/a";
+    /// <summary>The one cost format: dollars with two decimals, "&lt;$0.01" below a cent, "n/a" when unknown.</summary>
+    public static string FormatCost(decimal? cost) => cost switch
+    {
+        null => "n/a",
+        <= 0m => "$0.00",
+        < 0.01m => "<$0.01",
+        { } c => "$" + c.ToString("0.00", CultureInfo.InvariantCulture),
+    };
 
     private static PipelineLogLine Line(AgentRunRecord run)
     {
@@ -167,7 +170,7 @@ public static class PipelineRunView
         {
             var tokens = run.Usage.InputTokens + run.Usage.OutputTokens + run.Usage.CacheReadInputTokens + run.Usage.CacheCreationInputTokens;
             parts.Add(tokens.ToString("N0", CultureInfo.InvariantCulture) + " tokens");
-            parts.Add(Amount(run.CostUsd));
+            parts.Add(FormatCost(run.CostUsd));
         }
 
         if (!string.IsNullOrWhiteSpace(run.Error))
