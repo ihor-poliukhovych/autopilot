@@ -63,7 +63,8 @@ public sealed class PipelineTests
         }
     });
 
-    private static AutopilotPipeline CreatePipeline(TestRepo repo, IAgentRunner runner, IGateFactsCollector facts, Func<GateInput, AutopilotConfig, GateDecision> gate) =>
+    private static AutopilotPipeline CreatePipeline(TestRepo repo, IAgentRunner runner, IGateFactsCollector facts, Func<GateInput, AutopilotConfig, GateDecision> gate,
+        Func<AutopilotConfig, PipelineDefinition>? resolve = null) =>
         new(new AutopilotPipelineOptions
         {
             ProjectRoot = repo.Root,
@@ -75,7 +76,18 @@ public sealed class PipelineTests
             Facts = facts,
             WorktreeRoot = repo.WorktreeRoot,
             EvaluateGate = gate,
+            ResolvePipeline = resolve ?? PipelineRegistry.Resolve,
         });
+
+    /// <summary>The simple pipeline with the parameters of its review step replaced.</summary>
+    private static Func<AutopilotConfig, PipelineDefinition> SimpleWithReview(Dictionary<string, string> parameters) => config =>
+    {
+        var simple = PipelineRegistry.Resolve(config);
+        return simple with
+        {
+            Stages = [.. simple.Stages.Select(s => s with { Steps = [.. s.Steps.Select(st => st.Id == "review" ? st with { Parameters = parameters } : st)] })],
+        };
+    };
 
     private static GateDecision PassWhenApproved(GateInput input, AutopilotConfig config) =>
         input.Evidence.Review?.Verdict == ReviewVerdict.Approve
@@ -347,6 +359,71 @@ public sealed class PipelineTests
         Assert.Contains("\"custom\"", ex.Message);
         // The built-in simple pipeline only uses implemented steps; "full" is not checked unless it is chosen.
         AutopilotPipeline.ValidateDefinition(PipelineRegistry.Get(PipelineRegistry.Simple));
+    }
+
+    [Fact]
+    public async Task The_runner_rejects_a_chosen_definition_with_an_unknown_step_id_before_any_work_starts()
+    {
+        using var repo = await CreateProjectAsync();
+        var runner = ScriptedRunner();
+        var custom = new PipelineDefinition("custom", "Custom", "x", [new("a", "A", [new("triage", "Triage"), new("teleport", "Teleport")])]);
+        var pipeline = CreatePipeline(repo, runner, new FakeFactsCollector(), PassWhenApproved, _ => custom);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Failed, result.Outcome);
+        Assert.Contains("\"teleport\"", result.Message);
+        Assert.Contains("\"custom\"", result.Message);
+        Assert.Empty(runner.Requests);
+        Assert.False(await repo.Git.BranchExistsAsync("autopilot/001"));
+    }
+
+    [Fact]
+    public async Task Review_step_with_rounds_1_skips_the_second_implementer_round_and_review()
+    {
+        using var repo = await CreateProjectAsync();
+        var runner = ScriptedRunner();
+        var pipeline = CreatePipeline(repo, runner, new FakeFactsCollector(), PassWhenApproved,
+            SimpleWithReview(new Dictionary<string, string> { ["rounds"] = "1", ["reviewerDepth"] = "standard" }));
+
+        await pipeline.TriageAsync("001", CancellationToken.None);
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        // The reviewer asked for changes, but only one round is allowed: no fixes, no second review; the gate rejects.
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Equal([AgentRole.Triage, AgentRole.Implementer, AgentRole.Reviewer], runner.Requests.Select(r => r.Role));
+    }
+
+    [Fact]
+    public async Task Review_step_with_rounds_2_runs_the_second_implementer_round_and_review()
+    {
+        using var repo = await CreateProjectAsync();
+        var runner = ScriptedRunner();
+        var pipeline = CreatePipeline(repo, runner, new FakeFactsCollector(), PassWhenApproved,
+            SimpleWithReview(new Dictionary<string, string> { ["rounds"] = "2" }));
+
+        await pipeline.TriageAsync("001", CancellationToken.None);
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal([AgentRole.Triage, AgentRole.Implementer, AgentRole.Reviewer, AgentRole.Implementer, AgentRole.Reviewer], runner.Requests.Select(r => r.Role));
+    }
+
+    [Theory]
+    [InlineData("deep", true)]
+    [InlineData("standard", false)]
+    public async Task Review_step_passes_the_reviewer_depth_to_the_reviewer_prompt(string depth, bool expectDeepText)
+    {
+        using var repo = await CreateProjectAsync();
+        var runner = ScriptedRunner(reviewerAsksForChanges: false);
+        var pipeline = CreatePipeline(repo, runner, new FakeFactsCollector(), PassWhenApproved,
+            SimpleWithReview(new Dictionary<string, string> { ["rounds"] = "1", ["reviewerDepth"] = depth }));
+
+        await pipeline.TriageAsync("001", CancellationToken.None);
+        await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        var reviewer = Assert.Single(runner.Requests, r => r.Role == AgentRole.Reviewer);
+        Assert.Equal(expectDeepText, reviewer.Prompt.Contains("Review in depth", StringComparison.Ordinal));
     }
 
     [Fact]

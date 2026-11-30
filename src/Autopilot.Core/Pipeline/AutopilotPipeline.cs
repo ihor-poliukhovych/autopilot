@@ -33,6 +33,9 @@ public sealed record AutopilotPipelineOptions
     /// <summary>The gate. Defaults to <see cref="MergeGate.Evaluate"/>.</summary>
     public Func<GateInput, AutopilotConfig, GateDecision> EvaluateGate { get; init; } = MergeGate.Evaluate;
 
+    /// <summary>Finds the chosen pipeline definition of a project. Tests replace it to run a custom definition.</summary>
+    public Func<AutopilotConfig, PipelineDefinition> ResolvePipeline { get; init; } = PipelineRegistry.Resolve;
+
     /// <summary>Progress lines for a person. Null for silence.</summary>
     public TextWriter? Log { get; init; }
 
@@ -219,7 +222,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         List<(IPipelineStep Step, PipelineStep Definition)> steps;
         try
         {
-            steps = LoadSteps(PipelineRegistry.Resolve(_config));
+            steps = LoadSteps(options.ResolvePipeline(_config));
         }
         catch (Exception ex) when (ex is PipelineDefinitionException or ArgumentException)
         {
