@@ -153,12 +153,44 @@ switch (scenario) {
       [`GET /projects/${k}/inbox`, () => [200, k === 'a' ? parked : []]], [`GET /projects/${k}/inbox/answered`, () => [200, []]]]));
     const view = await open();
     const before = summary(view);
-    const last = view.querySelectorAll('.w-row')[5];
+    const lastIndex = before.findIndex(x => x.id === '6');
+    const last = view.querySelectorAll('.w-row')[lastIndex];
     last.querySelector('[data-part="chevron"]').click();
-    const afterChevron = summary(view)[5];
+    const afterChevron = summary(view)[lastIndex];
     last.querySelector('[data-part="more"]').click();
-    const afterMore = summary(view)[5];
+    const afterMore = summary(view)[lastIndex];
     result = { before, afterChevron, afterMore, projectChips: view.querySelectorAll('.w-project').length };
+    break;
+  }
+  case 'groups': {
+    const mk = (id, parkReason, createdAt) => ({ kind: 'parked', id, title: `Task ${id}`, parkReason, createdAt });
+    const unpark = (k, id) => [`POST /projects/${k}/pool/parked/${id}/unpark`, () => [200, {}]];
+    routes = {
+      'GET /projects/a/inbox': () => [200, [mk(1, 'gate rejected', '2026-11-30T08:00:00Z'), mk(2, 'gate rejected', '2026-11-30T06:00:00Z'), mk(3, 'slice 1 failed', '2026-11-30T05:00:00Z')]],
+      'GET /projects/b/inbox': () => [200, [mk(4, 'gate rejected', '2026-11-30T07:00:00Z')]],
+      'GET /projects/c/inbox': () => [200, []],
+      ...Object.fromEntries(['a', 'b', 'c'].map(k => [`GET /projects/${k}/inbox/answered`, () => [200, []]])),
+      ...Object.fromEntries([unpark('a', 1), unpark('a', 2), unpark('a', 3), unpark('b', 4)]),
+    };
+    const view = await open();
+    const groups = () => view.querySelectorAll('.w-group').map(g => ({
+      label: g.querySelector('[data-part="group-label"]').textContent,
+      ids: g.querySelectorAll('.w-row').map(r => r.dataset.id),
+      rowsHidden: g.querySelector('[data-part="group-rows"]').hidden,
+    }));
+    const initial = groups();
+    const gate = () => view.querySelectorAll('.w-group').find(g => g.dataset.group === 'Gate rejected');
+    gate().querySelector('[data-part="group-toggle"]').click();
+    const collapsedGroups = groups();
+    const askedMessages = [];
+    globalThis.confirm = m => { askedMessages.push(m); return false; };
+    gate().querySelector('[data-part="retry-all"]').click();
+    await tick();
+    const postsDeclined = calls.filter(c => c.startsWith('POST'));
+    globalThis.confirm = m => { askedMessages.push(m); return true; };
+    gate().querySelector('[data-part="retry-all"]').click();
+    await tick();
+    result = { initial, collapsedGroups, asked: askedMessages.length, postsDeclined, postsConfirmed: calls.filter(c => c.startsWith('POST')) };
     break;
   }
   case 'empty': {

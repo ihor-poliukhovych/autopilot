@@ -59,7 +59,7 @@ public sealed class HomePageTests
     {
         if (Run("reasons") is not { } r) return;
         var chips = r.GetProperty("before").EnumerateArray().Select(x => Field(x, "reason")).ToArray();
-        Assert.Equal(["Gate rejected", "Slice failed", "Merge undone", "Triage stale", "Parked", "Gate rejected"], chips);
+        Assert.Equal(["Gate rejected", "Gate rejected", "Slice failed", "Merge undone", "Triage stale", "Parked"], chips);
 
         if (Run("mixed") is not { } m) return;
         var kinds = m.GetProperty("rows").EnumerateArray().Select(x => Field(x, "reason")).ToArray();
@@ -109,6 +109,30 @@ public sealed class HomePageTests
         Assert.Equal("c", errors[0].GetProperty("project").GetString());
         Assert.Contains("Gamma", errors[0].GetProperty("text").GetString());
         Assert.False(r.GetProperty("empty").GetBoolean());
+    }
+
+    [Fact]
+    public void Rows_are_grouped_by_reason_with_a_count_and_oldest_first_and_a_group_collapses()
+    {
+        if (Run("groups") is not { } r) return;
+        var groups = r.GetProperty("initial").EnumerateArray().ToArray();
+        Assert.Equal(["Gate rejected, 3", "Slice failed, 1"], groups.Select(g => Field(g, "label")));
+        Assert.Equal(["2", "4", "1"], groups[0].GetProperty("ids").EnumerateArray().Select(i => i.GetString()!));
+        Assert.False(groups[0].GetProperty("rowsHidden").GetBoolean());
+
+        var after = r.GetProperty("collapsedGroups").EnumerateArray().ToArray();
+        Assert.True(after[0].GetProperty("rowsHidden").GetBoolean());
+        Assert.False(after[1].GetProperty("rowsHidden").GetBoolean());
+    }
+
+    [Fact]
+    public void Retry_all_asks_first_declining_makes_no_calls_and_confirming_unparks_each_task_once()
+    {
+        if (Run("groups") is not { } r) return;
+        Assert.Equal(2, r.GetProperty("asked").GetInt32());
+        Assert.Empty(r.GetProperty("postsDeclined").EnumerateArray());
+        var posts = r.GetProperty("postsConfirmed").EnumerateArray().Select(x => x.GetString()!).Order().ToArray();
+        Assert.Equal(["POST /projects/a/pool/parked/1/unpark", "POST /projects/a/pool/parked/2/unpark", "POST /projects/b/pool/parked/4/unpark"], posts);
     }
 
     [Fact]

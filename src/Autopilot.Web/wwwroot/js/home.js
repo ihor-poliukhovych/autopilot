@@ -40,6 +40,18 @@ export function mono(text) {
   return out;
 }
 
+const GROUP_ORDER = ['Paused', 'Needs an answer', 'Gate rejected', 'Slice failed', 'Merge undone', 'Triage stale', 'Parked'];
+const since = item => { const t = Date.parse(item.createdAt); return Number.isNaN(t) ? Infinity : t; };
+
+/** Entries ({ project, item, chip }) grouped by reason label in a fixed order; oldest first inside a group. */
+export function groupEntries(entries) {
+  const map = new Map();
+  for (const e of entries) { if (!map.has(e.chip.label)) map.set(e.chip.label, []); map.get(e.chip.label).push(e); }
+  const rank = l => { const i = GROUP_ORDER.indexOf(l); return i < 0 ? GROUP_ORDER.length : i; };
+  return [...map].sort((a, b) => rank(a[0]) - rank(b[0]))
+    .map(([label, list]) => ({ label, entries: list.map((e, i) => ({ e, i })).sort((a, b) => since(a.e.item) - since(b.e.item) || a.i - b.i).map(x => x.e) }));
+}
+
 /** Reads every project's inbox; one failing project becomes an error entry and does not hide the others. */
 export async function loadHome(projects) {
   return Promise.all(projects.map(async p => {
@@ -53,7 +65,7 @@ export async function loadHome(projects) {
 
 export async function render({ view, state }) {
   const projects = state?.projects || [];
-  const list = h('ul', { class: 'w-list home-list' });
+  const list = h('div', { class: 'home-groups' });
   const body = h('div', { 'data-page': 'home' });
   view.append(h('h1', {}, 'Needs you'), body);
   let stopped = false;
@@ -65,12 +77,12 @@ export async function render({ view, state }) {
     clear(body);
     const decisions = [];
     const errors = [];
-    let count = 0;
+    const entries = [];
     const several = results.filter(r => r.items.length).length > 1;
     for (const r of results) {
       const name = r.project.displayName || r.project.key;
       if (r.error) errors.push(h('div', { class: 'banner bad', 'data-part': 'home-error', 'data-project': r.project.key }, `${name}: the inbox could not be read (${r.error}).`));
-      for (const item of r.items) { list.append(row(r.project, item, several)); count++; }
+      for (const item of r.items) entries.push({ project: r.project, item, chip: reasonChip(item) });
       if (r.answered.length) {
         decisions.push(h('li', { 'data-part': 'home-decisions', 'data-project': r.project.key },
           h('a', { href: `#/p/${encodeURIComponent(r.project.key)}/inbox` },
@@ -78,9 +90,48 @@ export async function render({ view, state }) {
       }
     }
     body.append(...errors);
-    if (count) body.append(list);
+    const count = entries.length;
+    if (count) {
+      for (const g of groupEntries(entries)) list.append(group(g, several));
+      body.append(list);
+    }
     else if (!errors.length) body.append(emptyState('Questions, parked tasks and pauses from every project show up here.', { href: '#/projects', label: 'Go to Projects' }, 'Nothing waits for you'));
     if (decisions.length) body.append(h('h2', {}, 'Decisions to review'), h('ul', { class: 'home-decisions' }, ...decisions));
+  }
+
+  // One section per reason chip: a header (collapse toggle, label, count, Retry all) and the rows, oldest first.
+  const collapsed = new Set();
+  function group(g, showProject) {
+    const parked = g.entries.filter(e => e.item.kind === 'parked');
+    const open = !collapsed.has(g.label);
+    const rows = h('ul', { class: 'w-list home-list', 'data-part': 'group-rows' }, ...g.entries.map(e => row(e.project, e.item, showProject)));
+    rows.hidden = !open;
+    const caret = h('span', { class: 'w-group-caret', 'aria-hidden': 'true' }, open ? '▾' : '▸');
+    const toggle = h('button', { type: 'button', class: 'w-group-toggle', 'data-part': 'group-toggle', 'aria-expanded': String(open) },
+      caret,
+      h('span', { class: 'w-group-label', 'data-part': 'group-label' }, `${g.label}, ${g.entries.length}`));
+    toggle.addEventListener('click', () => {
+      const nowOpen = rows.hidden;
+      if (nowOpen) collapsed.delete(g.label); else collapsed.add(g.label);
+      rows.hidden = !nowOpen;
+      toggle.setAttribute('aria-expanded', String(nowOpen));
+      caret.textContent = nowOpen ? '▾' : '▸';
+    });
+    const retryAll = parked.length ? h('button', { type: 'button', class: 'outline sm', 'data-part': 'retry-all', onclick: () => retryGroup(g.label, parked) }, 'Retry all') : null;
+    return h('section', { class: 'w-group', 'data-group': g.label, 'data-count': String(g.entries.length) },
+      h('div', { class: 'w-group-head' }, toggle, retryAll), rows);
+  }
+
+  // Asks first; a declined confirmation makes no call. Confirmed: the existing unpark endpoint, once per task.
+  async function retryGroup(label, parked) {
+    const n = parked.length;
+    if (!confirm(`Retry all ${n} ${label.toLowerCase()} task${n === 1 ? '' : 's'}? Each goes back into the pool.`)) return;
+    let failed = 0;
+    for (const { project, item } of parked) {
+      try { await post(`${base(project.key)}/pool/parked/${encodeURIComponent(item.id)}/unpark`); } catch (e) { failed++; toast(e.message, true); }
+    }
+    if (n - failed) toast(`${n - failed} task${n - failed === 1 ? '' : 's'} back in the pool.`);
+    if (!stopped) await load();
   }
 
   function row(project, item, showProject) {
