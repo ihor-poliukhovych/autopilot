@@ -13,7 +13,7 @@ public sealed class SetupDetectionAndExplanationTests
         var a = await folder.AnalyzeAsync();
 
         Assert.Contains("python -m venv .venv", a.Setup?.Value, StringComparison.Ordinal);
-        Assert.Contains("pip install -r requirements.txt", a.Setup?.Value, StringComparison.Ordinal);
+        Assert.Contains("-m pip install -r requirements.txt", a.Setup?.Value, StringComparison.Ordinal);
         Assert.Equal(a.Setup?.Value, AnalysisApplier.ToConfig(a).Commands.Setup);
     }
 
@@ -25,7 +25,34 @@ public sealed class SetupDetectionAndExplanationTests
 
         var a = await folder.AnalyzeAsync();
 
-        Assert.Contains("python -m venv .venv && .venv/bin/pip install -e .[test]", a.Setup?.Value, StringComparison.Ordinal);
+        var venv = OperatingSystem.IsWindows() ? @".venv\Scripts\python" : ".venv/bin/python";
+        Assert.Contains($"python -m venv .venv && {venv} -m pip install -e .[test]", a.Setup?.Value, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Python_build_and_test_commands_use_the_venv_the_setup_creates()
+    {
+        using var folder = new AnalyzerFolder();
+        folder.File("requirements.txt", "pytest\n").File("tests/test_x.py").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        var venv = OperatingSystem.IsWindows() ? @".venv\Scripts\python" : ".venv/bin/python";
+        Assert.Equal($"{venv} -m pytest", a.Test?.Value);
+        Assert.StartsWith($"{venv} -m compileall", a.Build?.Value, StringComparison.Ordinal);
+        Assert.Contains(venv, a.Setup?.Value, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Python_without_a_dependency_file_keeps_the_plain_interpreter()
+    {
+        using var folder = new AnalyzerFolder();
+        folder.File("setup.cfg", "[tool:pytest]\n").File("app.py").File("tests/test_x.py").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal("python -m pytest", a.Test?.Value);
+        Assert.Null(a.Setup);
     }
 
     [Fact]

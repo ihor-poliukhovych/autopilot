@@ -56,7 +56,7 @@ without it behaves exactly as before.
 
 ```json
 "commands": {
-  "setup": "python -m venv .venv && .venv/bin/pip install -e .[test]",
+  "setup": "python -m venv .venv && .venv/bin/python -m pip install -e .[test]",
   "build": "...",
   "test": ".venv/bin/python -m pytest"
 }
@@ -71,10 +71,17 @@ without it behaves exactly as before.
   hash of the setup command and of the lock files and manifests in the checkout
   (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `poetry.lock`, `uv.lock`,
   `requirements.txt`, `pyproject.toml`, `go.sum`, `Cargo.lock` and similar). An unchanged key
-  skips setup. A changed or missing lock file gives a new key, so setup runs again. A failed
-  setup is never cached.
+  skips setup, but only while the checkout still holds the result: the cache records the
+  install folders the setup left inside the checkout (`.venv`, `venv`, `node_modules`, at the
+  root or one folder down) and skips only when they all exist. A new checkout (the gate's
+  worktrees are deleted after use) therefore always runs setup again. A changed or missing lock
+  file gives a new key, so setup runs again. A failed setup is never cached.
+- **Windows:** the virtual environment's interpreter is `.venv\Scripts\python`, not
+  `.venv/bin/python`. Detection proposes the one for the machine it runs on; use
+  `python -m pip` through that interpreter rather than a `pip` path.
 - **Detection:** the add-project analysis proposes it: Python with `requirements.txt` or
-  `pyproject.toml` gets a venv plus `pip install`, Node with a lock file gets `npm ci` (or the
+  `pyproject.toml` gets a venv plus `pip install`, and its proposed build and test commands
+  run with the venv's interpreter (`.venv/bin/python -m pytest`), Node with a lock file gets `npm ci` (or the
   manager's frozen install), .NET gets none because restore is part of build.
 
 ## What the wizard shows when a command fails

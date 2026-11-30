@@ -36,6 +36,28 @@ public sealed class SetupStepTests : IDisposable
     }
 
     [Fact]
+    public async Task A_new_checkout_without_the_install_folder_runs_setup_again()
+    {
+        var command = "mkdir node_modules && echo x>> count.txt";
+        File.WriteAllText(Path.Combine(Checkout, "package-lock.json"), "{\"v\":1}");
+        await RunAsync(command);
+
+        // The first checkout is deleted after use; the second one has the same lock file but no node_modules.
+        Directory.Delete(Checkout, recursive: true);
+        Directory.CreateDirectory(Checkout);
+        File.WriteAllText(Path.Combine(Checkout, "package-lock.json"), "{\"v\":1}");
+        var second = await RunAsync(command);
+
+        Assert.False(second.Skipped);
+        Assert.Equal(1, Runs);
+        Assert.True(Directory.Exists(Path.Combine(Checkout, "node_modules")));
+
+        // The same checkout still holds the result, so the third run is skipped.
+        var third = await RunAsync(command);
+        Assert.True(third.Skipped);
+    }
+
+    [Fact]
     public async Task A_changed_lock_file_runs_setup_again()
     {
         var lockFile = Path.Combine(Checkout, "package-lock.json");

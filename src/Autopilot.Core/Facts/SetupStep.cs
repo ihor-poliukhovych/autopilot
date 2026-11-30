@@ -59,7 +59,7 @@ public static class SetupStep
 
         var key = Key(checkoutPath, setupCommand);
         var marker = cacheFolder is null ? null : Path.Combine(cacheFolder, key + ".ok");
-        if (marker is not null && File.Exists(marker))
+        if (marker is not null && File.Exists(marker) && HoldsResult(marker, checkoutPath))
         {
             return new SetupOutcome(true, true, null, key);
         }
@@ -70,7 +70,7 @@ public static class SetupStep
             try
             {
                 Directory.CreateDirectory(cacheFolder!);
-                await File.WriteAllTextAsync(marker, DateTimeOffset.UtcNow.ToString("O"), ct).ConfigureAwait(false);
+                await File.WriteAllLinesAsync(marker, InstallFolders(checkoutPath), ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -79,6 +79,61 @@ public static class SetupStep
         }
 
         return new SetupOutcome(true, false, result, key);
+    }
+
+    private static readonly string[] InstallFolderNames = [".venv", "venv", "node_modules"];
+
+    /// <summary>
+    /// The install folders (virtual environment, node_modules) a successful setup left inside the checkout, at the
+    /// root or one folder down. They are recorded in the cache marker: a setup that installs inside the checkout
+    /// is only skipped while the checkout still holds them, so a new checkout always runs setup.
+    /// </summary>
+    private static List<string> InstallFolders(string checkoutPath)
+    {
+        var found = new List<string>();
+        try
+        {
+            var roots = new List<string> { string.Empty };
+            foreach (var sub in Directory.EnumerateDirectories(checkoutPath).Select(Path.GetFileName).OfType<string>())
+            {
+                if (!sub.StartsWith('.') && !InstallFolderNames.Contains(sub))
+                {
+                    roots.Add(sub);
+                }
+            }
+
+            foreach (var root in roots)
+            {
+                foreach (var name in InstallFolderNames)
+                {
+                    var relative = root.Length == 0 ? name : root + "/" + name;
+                    if (Directory.Exists(Path.Combine(checkoutPath, relative)))
+                    {
+                        found.Add(relative);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Unreadable folders only mean fewer recorded folders.
+        }
+
+        return found;
+    }
+
+    private static bool HoldsResult(string marker, string checkoutPath)
+    {
+        try
+        {
+            return File.ReadAllLines(marker)
+                .Where(l => !string.IsNullOrWhiteSpace(l))
+                .All(l => Directory.Exists(Path.Combine(checkoutPath, l.Trim())));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     public static string FailureMessage(string setupCommand) =>

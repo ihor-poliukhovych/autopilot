@@ -223,9 +223,10 @@ public sealed class ProjectAnalyzerTests
 
         var a = await folder.AnalyzeAsync();
 
-        Assert.Equal("python -m pytest", a.Test?.Value);
+        var venv = OperatingSystem.IsWindows() ? @".venv\Scripts\python" : ".venv/bin/python";
+        Assert.Equal($"{venv} -m pytest", a.Test?.Value);
         Assert.Equal(Confidence.High, a.Test?.Confidence);
-        Assert.Equal("python -m compileall -q src", a.Build?.Value);
+        Assert.Equal($"{venv} -m compileall -q src", a.Build?.Value);
         Assert.Equal(Confidence.Low, a.Build?.Confidence);
         Assert.Contains(a.NeedsInput, n => n.Field == "buildCommand");
         Assert.Equal(["src/**", "tests/**"], a.WritablePaths.Select(p => p.Value).Order(StringComparer.Ordinal).ToArray());
@@ -241,7 +242,8 @@ public sealed class ProjectAnalyzerTests
 
         var a = await folder.AnalyzeAsync();
 
-        Assert.Equal("python -m unittest discover", a.Test?.Value);
+        var venv = OperatingSystem.IsWindows() ? @".venv\Scripts\python" : ".venv/bin/python";
+        Assert.Equal($"{venv} -m unittest discover", a.Test?.Value);
         Assert.Equal(Confidence.Low, a.Test?.Confidence);
     }
 
