@@ -13,7 +13,7 @@ public interface ITaskNotifier
 }
 
 /// <summary>What one notification did. <see cref="Sent"/> is false when nothing was due (off, or the state is not listed).</summary>
-public sealed record WebhookDelivery(bool Sent, bool Succeeded, int? StatusCode, string? Error)
+public sealed record WebhookDelivery(bool Sent, bool Succeeded, int? StatusCode, string? Error, int Attempts = 0)
 {
     public static WebhookDelivery Skipped { get; } = new(false, true, null, null);
 }
@@ -37,9 +37,18 @@ public sealed class WebhookNotifier(
     HttpClient http,
     Func<WebhookConfig> config,
     Func<string, CancellationToken, Task<string?>> titleOf,
-    TimeProvider? clock = null) : ITaskNotifier
+    TimeProvider? clock = null,
+    Action<string, string, WebhookDelivery>? onFailed = null,
+    Func<TimeSpan, CancellationToken, Task>? delay = null) : ITaskNotifier
 {
-    public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+    /// <summary>One attempt's limit.</summary>
+    public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>Total tries: the first and two retries.</summary>
+    public const int MaxAttempts = 3;
+
+    /// <summary>The wait before the retry that follows attempt n (1-based): 1 s, then 2 s.</summary>
+    public static TimeSpan Backoff(int attempt) => TimeSpan.FromSeconds(Math.Pow(2, attempt - 1));
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
@@ -60,11 +69,62 @@ public sealed class WebhookNotifier(
             return WebhookDelivery.Skipped;
         }
 
+        string body;
         try
         {
             var title = await titleOf(taskId, ct).ConfigureAwait(false) ?? string.Empty;
-            var body = new WebhookPayload(taskId, title, state, link, _clock.GetUtcNow()).ToJson();
-            using var request = new HttpRequestMessage(HttpMethod.Post, settings.Url)
+            body = new WebhookPayload(taskId, title, state, link, _clock.GetUtcNow()).ToJson();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return Failed(taskId, state, new WebhookDelivery(true, false, null, ex.Message, 0));
+        }
+
+        var wait = delay ?? ((span, token) => Task.Delay(span, token));
+        var last = new WebhookDelivery(true, false, null, null, 0);
+        for (var attempt = 1; attempt <= MaxAttempts; attempt++)
+        {
+            last = await SendOnceAsync(settings.Url!, body, attempt, ct).ConfigureAwait(false);
+            if (last.Succeeded || !Retryable(last) || attempt == MaxAttempts)
+            {
+                break;
+            }
+
+            try
+            {
+                await wait(Backoff(attempt), ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+
+        return last.Succeeded ? last : Failed(taskId, state, last);
+    }
+
+    private static bool Retryable(WebhookDelivery d) =>
+        d.StatusCode is not { } code || code >= 500 || code is 408 or 429;
+
+    private WebhookDelivery Failed(string taskId, string state, WebhookDelivery delivery)
+    {
+        try
+        {
+            onFailed?.Invoke(taskId, state, delivery);
+        }
+        catch (Exception)
+        {
+            // Reporting a failure must not fail the caller either.
+        }
+
+        return delivery;
+    }
+
+    private async Task<WebhookDelivery> SendOnceAsync(string url, string body, int attempt, CancellationToken ct)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, url)
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json"),
             };
@@ -73,12 +133,12 @@ public sealed class WebhookNotifier(
             using var response = await http.SendAsync(request, timeout.Token).ConfigureAwait(false);
             var code = (int)response.StatusCode;
             return response.IsSuccessStatusCode
-                ? new WebhookDelivery(true, true, code, null)
-                : new WebhookDelivery(true, false, code, $"The webhook answered HTTP {code}.");
+                ? new WebhookDelivery(true, true, code, null, attempt)
+                : new WebhookDelivery(true, false, code, $"The webhook answered HTTP {code}.", attempt);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return new WebhookDelivery(true, false, null, ex is OperationCanceledException ? "The webhook timed out." : ex.Message);
+            return new WebhookDelivery(true, false, null, ex is OperationCanceledException ? "The webhook timed out." : ex.Message, attempt);
         }
     }
 }

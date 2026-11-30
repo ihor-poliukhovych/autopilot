@@ -93,6 +93,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         public const string Gate = "gate";
         public const string Draft = "draft";
         public const string Split = "split";
+        public const string Webhook = "webhook";
     }
 
     /// <summary>The images of this project's task descriptions.</summary>

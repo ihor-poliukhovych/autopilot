@@ -142,15 +142,100 @@ public class WebhookNotifierTests
         Assert.Single(recorder.Requests);
     }
 
-    [Fact]
-    public async Task A_failing_endpoint_comes_back_as_a_result_and_never_throws()
+    private sealed class Failing(Exception? error = null, System.Net.HttpStatusCode status = System.Net.HttpStatusCode.InternalServerError, int failTimes = int.MaxValue) : HttpMessageHandler
     {
-        var recorder = new Recorder(System.Net.HttpStatusCode.InternalServerError);
+        public int Calls { get; private set; }
 
-        var result = await Notifier(recorder, new WebhookConfig { Url = "https://hooks.example/x" }).NotifyAsync("1", "failed", null, CancellationToken.None);
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            if (Calls > failTimes)
+            {
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK));
+            }
 
+            return error is null ? Task.FromResult(new HttpResponseMessage(status)) : throw error;
+        }
+    }
+
+    private static WebhookNotifier Retrying(HttpMessageHandler handler, List<TimeSpan> waits, List<(string Id, string State, WebhookDelivery Result)> failures) =>
+        new(new HttpClient(handler), () => new WebhookConfig { Url = "https://hooks.example/x" }, (id, _) => Task.FromResult<string?>("T"),
+            new FixedClock(), (id, state, d) => failures.Add((id, state, d)), (span, _) =>
+            {
+                waits.Add(span);
+                return Task.CompletedTask;
+            });
+
+    [Fact]
+    public async Task A_failing_endpoint_is_tried_three_times_with_growing_waits_then_reported_once()
+    {
+        var handler = new Failing();
+        List<TimeSpan> waits = [];
+        List<(string Id, string State, WebhookDelivery Result)> failures = [];
+
+        var result = await Retrying(handler, waits, failures).NotifyAsync("1", "failed", null, CancellationToken.None);
+
+        Assert.Equal(WebhookNotifier.MaxAttempts, handler.Calls);
+        Assert.Equal([TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2)], waits);
         Assert.True(result.Sent);
         Assert.False(result.Succeeded);
         Assert.Equal(500, result.StatusCode);
+        Assert.Equal(3, result.Attempts);
+        var failure = Assert.Single(failures);
+        Assert.Equal("1", failure.Id);
+        Assert.Equal("failed", failure.State);
     }
+
+    [Fact]
+    public async Task A_retry_that_succeeds_reports_no_failure()
+    {
+        var handler = new Failing(failTimes: 1);
+        List<TimeSpan> waits = [];
+        List<(string Id, string State, WebhookDelivery Result)> failures = [];
+
+        var result = await Retrying(handler, waits, failures).NotifyAsync("1", "done", null, CancellationToken.None);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(2, handler.Calls);
+        Assert.Empty(failures);
+    }
+
+    [Fact]
+    public async Task A_client_error_is_not_retried()
+    {
+        var handler = new Failing(status: System.Net.HttpStatusCode.BadRequest);
+        List<TimeSpan> waits = [];
+        List<(string Id, string State, WebhookDelivery Result)> failures = [];
+
+        await Retrying(handler, waits, failures).NotifyAsync("1", "done", null, CancellationToken.None);
+
+        Assert.Equal(1, handler.Calls);
+        Assert.Empty(waits);
+        Assert.Single(failures);
+    }
+
+    [Fact]
+    public async Task A_timeout_is_retried_and_does_not_throw()
+    {
+        var handler = new Failing(new TaskCanceledException("timeout"));
+        List<TimeSpan> waits = [];
+        List<(string Id, string State, WebhookDelivery Result)> failures = [];
+
+        var result = await Retrying(handler, waits, failures).NotifyAsync("1", "done", null, CancellationToken.None);
+
+        Assert.Equal(3, handler.Calls);
+        Assert.Equal("The webhook timed out.", result.Error);
+    }
+
+    [Fact]
+    public async Task A_throwing_failure_callback_does_not_fail_the_caller()
+    {
+        var notifier = new WebhookNotifier(new HttpClient(new Failing()), () => new WebhookConfig { Url = "https://hooks.example/x" },
+            (id, _) => Task.FromResult<string?>("T"), new FixedClock(), (_, _, _) => throw new InvalidOperationException("x"), (_, _) => Task.CompletedTask);
+
+        var result = await notifier.NotifyAsync("1", "failed", null, CancellationToken.None);
+
+        Assert.False(result.Succeeded);
+    }
+
 }

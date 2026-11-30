@@ -197,7 +197,17 @@ internal static class PoolUnattendedCommands
 
                         return webhook;
                     },
-                    async (id, token) => (await items.GetAsync(id, token).ConfigureAwait(false))?.Title),
+                    async (id, token) => (await items.GetAsync(id, token).ConfigureAwait(false))?.Title,
+                    clock,
+                    (id, state, delivery) =>
+                    {
+                        var summary = $"Webhook for state {state} failed after {delivery.Attempts} attempt(s): {delivery.Error}";
+                        context.Error.WriteLine($"Task {id}: {summary}");
+                        if (target.LocalTasks is { } local && LocalTaskService.TryParseNumber(id, out var number))
+                        {
+                            local.AppendHistory(number, LocalTaskService.HistoryKind.Webhook, summary);
+                        }
+                    }),
             });
 
         pipeline.StageReporter = runner.ReportStage;
