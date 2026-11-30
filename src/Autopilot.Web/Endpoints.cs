@@ -180,7 +180,10 @@ internal static class Endpoints
             var runsLog = Autopilot.Core.Local.ProjectPaths.IsValidId(id)
                 ? Path.Combine(Autopilot.Core.Local.ProjectPaths.RunFolder(scope.Project.RepositoryFolder, id, scope.DataFolder), "runs.jsonl")
                 : null;
-            return PipelineRunView.For(scope.AgentRuns, id, slot, runsLog) with { Questions = TaskQuestions.For(scope, id) };
+            var runFolder = Autopilot.Core.Local.ProjectPaths.IsValidId(id)
+                ? Autopilot.Core.Local.ProjectPaths.RunFolder(scope.Project.RepositoryFolder, id, scope.DataFolder)
+                : null;
+            return PipelineRunView.For(scope.AgentRuns, id, slot, runsLog, runFolder) with { Questions = TaskQuestions.For(scope, id) };
         });
         tasks.MapPost("/{id}/start", (string key, string id, ProjectScopes p, TaskOperations t) => t.Start(p.Get(key), id));
         tasks.MapPost("/{id}/triage", (string key, string id, ProjectScopes p, TaskOperations t) =>
@@ -274,6 +277,10 @@ internal static class Endpoints
         project.MapPost("/runs/{id:long}/decision", (string key, long id, DecisionBody b, ProjectScopes p, RunOperations r) =>
             new { recorded = r.Decide(p.Get(key), id, b.Decision ?? string.Empty) });
         project.MapGet("/jobs/{id}", (string key, string id, ProjectScopes p, RunOperations r, CancellationToken ct) => r.JobAsync(p.Get(key), id, ct));
+        project.MapGet("/logs", (string key, string? path, int? kb, long? before, ProjectScopes p) =>
+            LogFiles.Read(Path.Combine(p.Get(key).DataFolder, "out"), path, kb, before));
+        project.MapGet("/logs/files", (string key, string? dir, ProjectScopes p) =>
+            LogFiles.List(Path.Combine(p.Get(key).DataFolder, "out"), dir));
         project.MapPost("/jobs/{id}/stop", (string key, string id, ProjectScopes p, RunOperations r) => new { stopped = r.Stop(p.Get(key), id) });
 
         // ----- settings: context documents -----

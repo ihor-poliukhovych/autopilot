@@ -325,10 +325,29 @@ export function latestSubSteps(subSteps) {
 }
 
 /**
+ * The "Open log" link of a step: only for a step with a log folder (`line.logDir`), null otherwise (task 604). It opens
+ * the viewer (logviewer.js, loaded on the first click) under the step's row; a second click closes it.
+ */
+export function openLogLink(line, ctx, row) {
+  if (!line || !line.logDir || !ctx || !ctx.key) return null;
+  let viewer = null;
+  // A failed or stopped step gets a visible outline button next to its reason; the others a quiet link.
+  const button = h('button', { type: 'button', class: line.problem ? 'outline sm open-log prominent' : 'link sm open-log', 'data-action': 'open-log', 'aria-expanded': 'false',
+    onclick: async () => {
+      if (viewer) { viewer.remove(); viewer = null; button.setAttribute('aria-expanded', 'false'); return; }
+      const { logViewer } = await import('./logviewer.js');
+      viewer = logViewer({ key: ctx.key, taskId: ctx.taskId, dir: line.logDir, title: `${line.actor || 'Step'}${line.step ? ' (' + line.step + ')' : ''}`, time: line.time });
+      row().after(viewer);
+      button.setAttribute('aria-expanded', 'true');
+    } }, 'Open log');
+  return button;
+}
+
+/**
  * The log by stage: one collapsible block per stage (name and time range in the summary, then monospace lines).
  * The newest stage is last and open; a block with a failed line opens too. Null when there is no data.
  */
-export function logBlock(log) {
+export function logBlock(log, ctx) {
   const groups = (log || []).filter(g => g.lines && g.lines.length);
   if (!groups.length) return null;
   return h('section', { class: 'pdetail-log', 'data-part': 'log', 'aria-label': 'Log' },
@@ -343,10 +362,13 @@ export function logBlock(log) {
         h('div', { class: 'log' }, g.lines.map(l => {
           const state = l.problem ? 's-wait' : /^(done|passed|merged|answered|created|succeeded|ok)$/i.test(l.state || '') ? 's-ok' : '';
           const cell = (x, c) => h('span', { class: c, title: x || null }, x || '');
-          return h('div', { class: `log-line${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}` },
+          let row = null;
+          const openLog = openLogLink(l, ctx, () => row);
+          row = h('div', { class: `log-line${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}` },
             l.problem ? h('span', { class: 'sr-only' }, 'Problem: ') : null,
             h('span', { class: 'lt', title: l.time || null }, clockOf(l.time)), ' ', cell(l.actor, 'la'), ' ', cell(l.step, 'ls'), ' ', cell(l.state, `lst ${state}`.trim()), ' ',
-            h('span', { class: 'lm' }, l.message || '', l.href ? [' ', h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link')] : null));
+            h('span', { class: 'lm' }, l.message || '', l.href ? [' ', h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link')] : null, openLog ? [' ', openLog] : null));
+          return row;
         })));
     }));
 }
@@ -382,17 +404,35 @@ export function costBlock(cost) {
       cost.note ? ` · ${cost.note}` : ''));
 }
 
+/**
+ * The empty state of the Pipeline tab: one line for a task with no step, no run, no job and no cost yet; null otherwise.
+ */
+export function pipelineEmpty(item, steps, jobs) {
+  const hasLog = ((steps && steps.log) || []).some(g => g.lines && g.lines.length);
+  const hasCost = !!(steps && steps.cost && (steps.cost.rows || []).length);
+  if (hasLog || hasCost || (item && item.lastRun) || jobsForTask(jobs, item && item.id).length) return null;
+  return h('p', { class: 'pdetail-empty', 'data-part': 'pipeline-empty' }, 'Run triage, or add the task to the pool');
+}
+
 /** One background job: id, step or status, start time and latest output. Only an active job gets a Stop button. */
 export function jobSection(key, entry, reload) {
   const job = entry && entry.job;
   if (!job) return null;
+  // Its log.txt (out/jobs/<id>) opens in the viewer once the job has written output; a failed or stopped job shows the link prominently.
+  const bad = /^(failed|stopped|cancel+ed|error)$/i.test(job.status || '');
+  let status = null;
+  const openLog = entry.logTail
+    ? openLogLink({ logDir: `jobs/${job.id}`, problem: bad, actor: 'Background job', step: String(job.id), time: job.startedAt || job.createdAt },
+      { key, taskId: job.workItemId }, () => status)
+    : null;
+  status = h('p', {}, job.isActive ? h('span', { class: 'spinner', 'aria-hidden': 'true' }) : null, job.isActive ? ' Current step: ' : ' Status: ',
+    h('b', { 'data-row': 'job-step' }, (job.isActive && job.step) || job.status), ' ',
+    h('span', { class: 'muted small', 'data-row': 'job-started' }, `started ${ago(job.startedAt || job.createdAt)}`), openLog ? [' ', openLog] : null);
   return h('section', { class: 'pdetail-job', 'data-part': 'job', 'aria-label': 'Background job' },
     h('div', { class: 'row between' },
       h('h3', {}, 'Background job ', h('span', { class: 'mono small', 'data-row': 'job-id' }, String(job.id))),
       job.isActive ? h('button', { type: 'button', class: 'danger', 'data-action': 'stop-job', onclick: ev => stop(ev.currentTarget, key, job, reload) }, 'Stop') : null),
-    h('p', {}, job.isActive ? h('span', { class: 'spinner', 'aria-hidden': 'true' }) : null, job.isActive ? ' Current step: ' : ' Status: ',
-      h('b', { 'data-row': 'job-step' }, (job.isActive && job.step) || job.status), ' ',
-      h('span', { class: 'muted small', 'data-row': 'job-started' }, `started ${ago(job.startedAt || job.createdAt)}`)),
+    status,
     entry.logTail ? h('pre', { class: 'logtail', 'data-row': 'job-log' }, entry.logTail) : h('p', { class: 'muted small' }, 'No output yet.'));
 }
 
@@ -686,13 +726,14 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     body || h('div', { class: 'pdetail-pipeline' },
       nextBanner(key, item, jobs, reload, { pool: opts.pool, running: opts.running, edit: () => choose('task') }),
       stepper(stages, steps && steps.models, (nextState(item, jobs, { pool: opts.pool, running: opts.running }) || {}).reason),
+      pipelineEmpty(item, steps, jobs),
       questionsBlock(steps && steps.questions, question),
       jobsSection(key, jobsForTask(jobs, item.id), reload),
       runSection(key, item, reload, !!(c && c.byPool)),
       secHead('Result and notes'),
       h('dl', { class: 'facts pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
       costBlock(steps && steps.cost),
-      (() => { const log = logBlock(panelLog(steps, d.log)); return log ? [secHead('Log'), log] : null; })()));
+      (() => { const log = logBlock(panelLog(steps, d.log), { key, taskId: item.id }); return log ? [secHead('Log'), log] : null; })()));
 }
 
 export async function render({ view, key, rest, go }) {
