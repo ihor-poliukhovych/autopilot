@@ -87,7 +87,18 @@ public sealed partial class AutopilotPipeline
     private List<(IPipelineStep Step, PipelineStep Definition)> LoadSteps(PipelineDefinition definition)
     {
         ValidateDefinition(definition);
-        return [.. definition.Steps.Select(s => (StepClasses.First(c => c.Id == s.Id).Create(this), s))];
+        var steps = definition.Steps
+            .Select(s => (Step: StepClasses.First(c => c.Id == s.Id).Create(this), Definition: s))
+            .ToList();
+
+        // Test first (pipeline.testFirst): the red-test step goes right before the implementer. With it off, nothing changes.
+        var at = steps.FindIndex(s => s.Definition.Id == "implement");
+        if (_config.TestFirst && at >= 0)
+        {
+            steps.Insert(at, (new RedTestStep(this), new PipelineStep(RedTestPlan.StepId, "Red test")));
+        }
+
+        return steps;
     }
 
     private static int IntParameter(PipelineStep step, string name, int fallback) =>
@@ -123,6 +134,55 @@ public sealed partial class AutopilotPipeline
             }
 
             run.Triage = triage;
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Test first, step 1: before the implementer, an agent that may write only inside the test paths turns each acceptance
+    /// criterion into a test. The step is stored as the sub-step "Red Test" of Implement. It is skipped, with the reason stored,
+    /// when there is nothing to test (see <see cref="RedTestPlan.SkipReason"/>); a write outside the test paths fails it.
+    /// </summary>
+    private sealed class RedTestStep(AutopilotPipeline p) : IPipelineStep
+    {
+        public bool NeedsWorktree => true;
+
+        public async Task<ImplementResult?> RunAsync(StepRun run, PipelineStep definition, CancellationToken ct)
+        {
+            var id = run.Id;
+            var skip = RedTestPlan.SkipReason(p._config, run.Triage, run.Retry is not null);
+            if (skip is not null)
+            {
+                p.Write($"{id}: red test skipped: {skip}");
+                var skipped = p.AgentRunRecorder?.Begin(id, Runs.AgentRunRoles.RedTest);
+                skipped?.Skip(skip);
+                return null;
+            }
+
+            var testPaths = RedTestPlan.TestPaths(p._config);
+            p.Write($"{id}: red test");
+            var result = await p.RunAgentAsync(id, AgentRole.RedTest, run.Worktree,
+                PromptLibrary.RedTestPrompt(run.Item, run.Triage, testPaths, p._config.Commands, run.Context), testPaths, ct,
+                Runs.AgentRunRoles.RedTest, postCheck: async () =>
+                {
+                    var outside = RedTestPlan.OutsideTestPaths(await AutopilotPipeline.ChangedFilesAsync(run.Worktree, ct).ConfigureAwait(false), testPaths);
+                    return outside.Count == 0
+                        ? null
+                        : $"The red-test step wrote outside the test paths: {string.Join(", ", outside)}. It may only write tests.";
+                }).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                return await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The red-test step failed: {result.Error}").ConfigureAwait(false);
+            }
+
+            var message = string.Equals(p._config.CommitStyle, CommitStyles.Plain, StringComparison.Ordinal)
+                ? $"{id}: failing tests for {run.Item.Title}"
+                : $"test: failing tests for {run.Item.Title}\n\nRefs: #{id}";
+            if (await p._git.CommitAllAsync(run.Worktree, message, ct).ConfigureAwait(false) is null)
+            {
+                p.Write($"{id}: the red-test step wrote no test, going on to the implementer");
+            }
+
             return null;
         }
     }

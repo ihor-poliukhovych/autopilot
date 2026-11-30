@@ -735,7 +735,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     private async Task<AgentRunResult> RunAgentAsync(
         string id, AgentRole role, string workingDirectory, string prompt, IReadOnlyList<string> writablePaths, CancellationToken ct,
-        string? recordAs = null, int? round = null)
+        string? recordAs = null, int? round = null, Func<Task<string?>>? postCheck = null)
     {
         var runFolder = ProjectPaths.RunFolder(_projectRoot, id, options.DataFolder);
         var number = NextRunNumber(runFolder);
@@ -753,7 +753,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         // The implementer may always run the project's own build and test command lines, exactly as configured.
         IReadOnlyList<string>? configuredCommands = null;
-        if (role == AgentRole.Implementer)
+        if (role is AgentRole.Implementer or AgentRole.RedTest)
         {
             configuredCommands = ConfiguredCommands(_config);
             roleConfig = roleConfig with
@@ -803,10 +803,48 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             throw;
         }
 
+        // The harness checks what the agent did (the red-test step may only write tests); a problem fails the run.
+        if (postCheck is not null && result.Succeeded && await postCheck().ConfigureAwait(false) is { } problem)
+        {
+            result = result with { Succeeded = false, Error = problem };
+        }
+
         step?.End(result);
 
         await AppendRunLogAsync(runFolder, number, role, result, ct).ConfigureAwait(false);
         return result;
+    }
+
+    /// <summary>The files changed in a worktree (modified, added, deleted, renamed from and to, untracked), relative to its root.</summary>
+    private static async Task<IReadOnlyList<string>> ChangedFilesAsync(string worktree, CancellationToken ct)
+    {
+        var status = await Process.ProcessRunner.RunAsync(
+            "git", ["-c", "core.quotepath=false", "status", "--porcelain", "-z", "--untracked-files=all"], worktree, ct: ct).ConfigureAwait(false);
+        if (!status.Succeeded)
+        {
+            throw new InvalidOperationException($"git status failed in the worktree: {status.Output}");
+        }
+
+        var files = new List<string>();
+        var entries = status.StandardOutput.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < entries.Length; i++)
+        {
+            var entry = entries[i];
+            if (entry.Length < 4)
+            {
+                continue;
+            }
+
+            files.Add(entry[3..]);
+
+            // A rename or copy lists its old path as the next entry.
+            if (entry[0] is 'R' or 'C' && i + 1 < entries.Length)
+            {
+                files.Add(entries[++i]);
+            }
+        }
+
+        return files;
     }
 
     /// <summary>The configured build and test command lines, trimmed, without empty or repeated ones.</summary>
