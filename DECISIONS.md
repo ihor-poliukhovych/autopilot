@@ -1043,3 +1043,22 @@ unchanged.
 
 Consequences: the same as D-029, a change that breaks a test only now and then can pass a slice; the gate still
 builds and tests the whole change afterwards. The flaky tests themselves are not fixed by this.
+
+## D-062 "Pause now" stops the agents, and a usage limit schedules the next start (accepted, 2026-11-30)
+
+Context: a pause only stopped new tasks, so the pool kept working for as long as the longest task. After a usage
+limit the run ended and nothing started the pool again, although the Inbox said it would start by itself; task 569
+had been closed as done without that part.
+
+Decision (owner):
+- "Pause now" exists next to the pause that lets tasks finish. The running pool sees it within its poll interval and
+  cancels the running tasks, the same way as Ctrl+C: agents are killed, edits committed, sessions kept (D-059). No
+  retry is used. It is stored as its own pause reason, without a database migration.
+- After a usage limit the pool does not wait in its process. It installs a one-off job of its own in the operating
+  system's scheduler for the reset time and ends. The job is daily until it has served, guarded by the command
+  itself (`--resume-limit`): it does nothing before the reset and removes itself when no limit pause is left. The
+  person's own schedule is not touched.
+- The UI promises a start only when that job exists.
+
+Consequences: a start needs a signed-in user and a computer that is on; a missed one comes a day later. An older
+binary does not know the "Pause now" reason and would treat it as a pause that has passed.

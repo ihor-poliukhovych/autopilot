@@ -122,11 +122,13 @@ export async function render({ view, key }) {
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Paused'), title,
           h('span', { class: 'w-end' }, age, h('a', { class: 'lnk', href: `#/p/${encodeURIComponent(key)}/pool` }, 'Open pool'))),
         h('div', { class: 'w-why' }, item.parkReason || ''),
-        pause.retryAt ? h('div', { class: 'w-why' }, `It starts again by itself after ${new Date(pause.retryAt).toLocaleString()}. The tasks stay in the queue.`) : null,
+        pause.retryAt ? h('div', { class: 'w-why' }, pause.restartScheduled
+          ? `A start is scheduled after ${new Date(pause.retryAt).toLocaleString()}. The tasks stay in the queue.`
+          : `It can start again after ${new Date(pause.retryAt).toLocaleString()}. If no pool run is working then, start it with Run pool. The tasks stay in the queue.`) : null,
         h('div', { class: 'w-acts' },
           pause.accountProblem ? signInButton('primary sm', 'Sign in again') : null,
           h('button', { type: 'button', class: 'outline sm', onclick: async () => {
-            try { await post(`${base(key)}/pool/resume`); toast('The pool goes on.'); await load(); } catch (e) { toast(e.message, true); }
+            try { await post(`${base(key)}/pool/resume`); toast('Pause lifted. If no pool run is working, start it with Run pool.'); await load(); } catch (e) { toast(e.message, true); }
           } }, 'Resume now')));
       return { el: li, age };
     }
