@@ -62,6 +62,7 @@ public static class WebUi
         builder.Services.AddSingleton<SetupService>();
         builder.Services.AddSingleton<TaskOperations>();
         builder.Services.AddSingleton<PoolOperations>();
+        builder.Services.AddSingleton<ModelOperations>();
         builder.Services.AddSingleton<AutopilotModeOperations>();
         builder.Services.AddSingleton<RunOperations>();
         builder.Services.AddSingleton<KbOperations>();

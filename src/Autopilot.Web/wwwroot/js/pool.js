@@ -3,6 +3,7 @@ import { h, clear, put, toast, emptyState, ask, liveIndicator } from './dom.js';
 import { statusDot } from './ui.js';
 import { pipelineHref, pipelineTaskHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
+import { modelPanel } from './modelpanel.js';
 import { selfCheckLine, selfCheckBanner } from './poolselfcheck.js';
 import { runPoolButton } from './poolrun.js';
 import { signInButton } from './claudeaccount.js';
@@ -427,6 +428,7 @@ export async function render({ view, key }) {
     clear(holder);
     clear(editor);
     put(editor, extra.element);
+    put(editor, modelPanel({ url: `${base(key)}/pool/models`, level: 'pool' }));
     clear(extraRight);
     put(extraRight, extra.right);
     live.beat(true);

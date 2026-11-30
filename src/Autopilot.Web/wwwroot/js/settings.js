@@ -3,6 +3,7 @@ import { claudeAccountBlock } from './claudeaccount.js';
 import { h, clear, toast, busy, badge, field } from './dom.js';
 import { connectAzureDevOps } from './connect.js';
 import { importPanel } from './importpanel.js';
+import { modelPanel } from './modelpanel.js';
 import { repoAssetsBlock } from './repoassets.js';
 import { STEPS, TRUST_LEVELS, trustField, runChecks, gateLimitProblems, MODEL_FIELDS, modelsSection, modelIdProblem } from './setupform.js';
 
@@ -87,6 +88,7 @@ export async function render({ view, key, refreshState }) {
   bands.models.body.append(h('section', { class: 'card stack' },
     h('div', { class: 'purpose' }, 'The model each agent role uses. Saved in autopilot.json; Default leaves the key null, so the claude CLI picks the model.'),
     modelsSection(draft, knownModels, { projectKey: key })));
+  bands.models.body.append(modelPanel({ url: `${base(key)}/models`, level: 'project' }));
 
   bands['repo-assets'].body.append(h('section', { class: 'card stack' },
     h('div', { class: 'purpose' }, 'The repository\'s own agent files that were found, and which of them the agent may see. Nothing changes until you press Save.'),
