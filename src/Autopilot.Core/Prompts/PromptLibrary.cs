@@ -27,7 +27,7 @@ public static class PromptLibrary
         AppendWorkItem(text, item, criteria: null);
         AppendDependencies(text, dependencies ?? []);
         AppendPathRules(text, riskPaths ?? [], protectedPaths ?? []);
-        text.Append(context?.Render());
+        text.Append(context?.Render(AgentRole.Triage));
         return text.ToString();
     }
 
@@ -269,7 +269,7 @@ public static class PromptLibrary
         text.AppendLine();
         text.AppendLine("Both must pass before you finish.");
         text.AppendLine();
-        text.Append(context?.Render());
+        text.Append(context?.Render(AgentRole.Implementer));
         return text.ToString();
     }
 
@@ -287,7 +287,7 @@ public static class PromptLibrary
         text.AppendLine("```diff");
         text.AppendLine(shown.TrimEnd());
         text.AppendLine("```");
-        var rules = context?.Render();
+        var rules = context?.Render(AgentRole.Reviewer);
         if (!string.IsNullOrEmpty(rules))
         {
             text.AppendLine();

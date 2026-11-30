@@ -14,7 +14,8 @@ public sealed class KbToolConnector(
     string indexDbPath,
     KbProposalStore proposals,
     string sourceTaskId,
-    int maxReadChars = KbToolConnector.DefaultMaxReadChars) : IToolConnector
+    int maxReadChars = KbToolConnector.DefaultMaxReadChars,
+    string repoAssets = Config.RepoAssets.None) : IToolConnector
 {
     public const int DefaultMaxReadChars = 20_000;
     public const int MaxSearchLimit = 50;
@@ -30,8 +31,8 @@ public sealed class KbToolConnector(
             ToolTier.Read, (input, _) => Task.FromResult<JsonNode?>(Search(input))));
 
         registry.Add(new ToolDefinition(
-            "kb_read", "Read a knowledge base entry by path. Long entries are truncated; pass heading to read one section.",
-            Schema("""{"type":"object","properties":{"path":{"type":"string"},"heading":{"type":"string"}},"required":["path"]}"""),
+            "kb_read", "Read a knowledge base entry by path, or load a skill by its name (its title). Long entries are truncated; pass heading to read one section.",
+            Schema("""{"type":"object","properties":{"path":{"type":"string","description":"Entry path, or a skill's name."},"name":{"type":"string","description":"A skill's name (its title)."},"heading":{"type":"string"}}}"""),
             Schema("""{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"},"truncated":{"type":"boolean"},"error":{"type":"string"}}}"""),
             ToolTier.Read, (input, _) => Task.FromResult<JsonNode?>(Read(input))));
 
@@ -95,9 +96,27 @@ public sealed class KbToolConnector(
 
     private JsonNode Read(JsonNode? input)
     {
+        var name = Str(input, "name");
         var path = Str(input, "path");
-        if (string.IsNullOrWhiteSpace(path)) return Error("kb_read needs a path.");
+        if (string.IsNullOrWhiteSpace(path)) path = name;
+        if (string.IsNullOrWhiteSpace(path)) return Error("kb_read needs a path or a skill name.");
         var root = Path.GetFullPath(projectRoot);
+
+        // A skill's name (its title) loads the whole skill file.
+        if (FindSkill(root, path.Trim()) is { } skill)
+        {
+            var file = KnowledgeScanner.Resolve(root, skill.Path);
+            if (file is null || !File.Exists(file) || KnowledgeScanner.IsLink(file))
+                return Error($"The skill '{skill.Title}' has no readable file at '{skill.Path}'.");
+            string skillText;
+            try { skillText = File.ReadAllText(file); }
+            catch (IOException ex) { return Error($"Cannot read '{skill.Path}': {ex.Message}"); }
+            return Content(skill.Path, skillText, Str(input, "heading"));
+        }
+
+        if (!LooksLikePath(path))
+            return Error($"No skill named '{path}' and no knowledge base file at that path. Use kb_list to find names and paths.");
+
         var relative = KnowledgeScanner.Normalize(path);
         var kbRel = KnowledgeScanner.Normalize(string.IsNullOrWhiteSpace(kbPath) ? KnowledgeScanner.DefaultKbPath : kbPath);
         var resolved = KnowledgeScanner.Resolve(root, relative);
@@ -116,18 +135,37 @@ public sealed class KbToolConnector(
         try { text = File.ReadAllText(full); }
         catch (IOException ex) { return Error($"Cannot read '{path}': {ex.Message}"); }
 
-        var heading = Str(input, "heading");
+        return Content(entry.Path, text, Str(input, "heading"));
+    }
+
+    private JsonNode Content(string entryPath, string text, string? heading)
+    {
         if (!string.IsNullOrWhiteSpace(heading))
         {
             var section = Section(text, heading);
-            if (section is null) return Error($"No heading '{heading}' in '{entry.Path}'.");
+            if (section is null) return Error($"No heading '{heading}' in '{entryPath}'.");
             text = section;
         }
 
         var truncated = text.Length > maxReadChars;
         if (truncated) text = text[..maxReadChars];
-        return new JsonObject { ["path"] = entry.Path, ["content"] = text, ["truncated"] = truncated };
+        return new JsonObject { ["path"] = entryPath, ["content"] = text, ["truncated"] = truncated };
     }
+
+    /// <summary>
+    /// The skill with this name (title, case-insensitive): a knowledge base entry of kind skill, else a repository
+    /// asset skill when the project opted in to skills. Null when none has the name.
+    /// </summary>
+    private KbEntry? FindSkill(string root, string name)
+    {
+        bool Named(KbEntry e) => KbContextAssembler.IsSkill(e) && string.Equals(e.Title.Trim(), name, StringComparison.OrdinalIgnoreCase);
+        return KnowledgeScanner.Scan(root, kbPath).Entries.FirstOrDefault(Named)
+            ?? RepoAssetKnowledge.Build(root, repoAssets).FirstOrDefault(Named);
+    }
+
+    private static bool LooksLikePath(string value) =>
+        value.Contains('/', StringComparison.Ordinal) || value.Contains('\\', StringComparison.Ordinal)
+        || value.EndsWith(".md", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The section under a heading (case-insensitive), up to the next heading of the same or a higher level.</summary>
     internal static string? Section(string text, string heading)
