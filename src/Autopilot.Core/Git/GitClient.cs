@@ -239,8 +239,10 @@ public sealed class GitClient
     /// <summary>
     /// On Windows, runs <c>git config --local core.longpaths true</c> in the repository so later git commands in
     /// its worktrees (for example <c>git add --all</c>) do not fail with "Filename too long". Local config only,
-    /// never global or system. Setting it again is harmless. Does nothing on other platforms.
-    /// Returns true when the setting was written.
+    /// never global or system. Does nothing on other platforms. Returns true when the setting is on.
+    /// The setting is written only when it is not on yet: all worktrees share .git/config, and parallel pool runs
+    /// that wrote it every time raced for .git/config.lock (bug #578). When the write still loses that race, the
+    /// setting is read again, as the other writer may have turned it on.
     /// </summary>
     public Task<bool> EnsureLongPathsAsync(CancellationToken ct = default) =>
         EnsureLongPathsAsync(OperatingSystem.IsWindows(), ct);
@@ -253,8 +255,24 @@ public sealed class GitClient
             return false;
         }
 
-        await RunCheckedAsync(RepositoryPath, ["config", "--local", "core.longpaths", "true"], ct).ConfigureAwait(false);
+        if (await LongPathsOnAsync(ct).ConfigureAwait(false))
+        {
+            return true;
+        }
+
+        var write = await RunAsync(RepositoryPath, ["config", "--local", "core.longpaths", "true"], ct).ConfigureAwait(false);
+        if (!write.Succeeded && !await LongPathsOnAsync(ct).ConfigureAwait(false))
+        {
+            throw new GitException($"git config --local core.longpaths true failed (exit code {write.ExitCode}): {write.StandardError.Trim()}");
+        }
+
         return true;
+    }
+
+    private async Task<bool> LongPathsOnAsync(CancellationToken ct)
+    {
+        var result = await RunAsync(RepositoryPath, ["config", "--local", "--get", "core.longpaths"], ct).ConfigureAwait(false);
+        return result.Succeeded && string.Equals(result.StandardOutput.Trim(), "true", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Runs <c>git worktree add -b &lt;branch&gt; &lt;path&gt; &lt;base&gt;</c>.</summary>
