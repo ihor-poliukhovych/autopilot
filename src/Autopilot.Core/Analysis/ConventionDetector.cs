@@ -150,6 +150,12 @@ public static class ConventionDetector
         return slash >= 0 ? branch[..(slash + 1)] + "<slug>" : "<slug>";
     }
 
+    /// <summary>The commit pattern one subject follows: <see cref="CommitIdSubject"/>, <see cref="CommitConventional"/> or plain.</summary>
+    public static string ShapeOf(string subject) =>
+        Hash.IsMatch(subject.Trim()) ? CommitIdSubject
+        : Conventional.IsMatch(subject.Trim()) ? CommitConventional
+        : DefaultCommitPattern;
+
     private static ConventionFinding CommitPattern(List<string> subjects)
     {
         var hash = subjects.Where(s => Hash.IsMatch(s)).ToList();
