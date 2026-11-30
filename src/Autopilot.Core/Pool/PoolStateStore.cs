@@ -344,16 +344,10 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         using var connection = workspace.Open();
         var beats = Db.Query(connection, r => (Pid: r.GetInt32(0), At: Db.ParseStamp(r.GetString(1))),
             "SELECT pid, beat_at FROM pool_heartbeats WHERE project_key = $k", ("$k", projectKey));
-        bool Dead((int Pid, DateTimeOffset At) b) => b.Pid != ownPid && (now - b.At > staleAfter || !isAlive(b.Pid));
-        if (beats.Any(b => b.Pid == ownPid || !Dead(b)))
-        {
-            return [];
-        }
-
         var holder = Db.Query(connection, r => r.GetInt32(0), "SELECT pid FROM project_locks WHERE project_key = $k", ("$k", projectKey));
-        if (beats.Count == 0 && holder.Count > 0 && holder[0] != ownPid && isAlive(holder[0]))
+        if (Alive(beats, holder, now, staleAfter, isAlive, ownPid))
         {
-            return []; // someone holds the project without beating (an older build, a job): leave it alone
+            return []; // a live run beats, or someone holds the project without beating (an older build, a job): leave it alone
         }
 
         var deadPids = beats.Select(b => b.Pid).ToHashSet();
@@ -385,6 +379,31 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         }
 
         return interrupted;
+    }
+
+    /// <summary>
+    /// True while the pool run that owns this project's slots is alive, by the same rule as <see cref="ReleaseDead"/>:
+    /// a run beat within <paramref name="staleAfter"/> from a live process (or the caller is that run), or no run beats
+    /// and a live process other than the caller holds the project lock. Reads only; changes nothing.
+    /// </summary>
+    public bool IsRunAlive(DateTimeOffset now, TimeSpan staleAfter, Func<int, bool> isAlive, int ownPid)
+    {
+        using var connection = workspace.Open();
+        var beats = Db.Query(connection, r => (Pid: r.GetInt32(0), At: Db.ParseStamp(r.GetString(1))),
+            "SELECT pid, beat_at FROM pool_heartbeats WHERE project_key = $k", ("$k", projectKey));
+        var holder = Db.Query(connection, r => r.GetInt32(0), "SELECT pid FROM project_locks WHERE project_key = $k", ("$k", projectKey));
+        return Alive(beats, holder, now, staleAfter, isAlive, ownPid);
+    }
+
+    private static bool Alive(IReadOnlyList<(int Pid, DateTimeOffset At)> beats, IReadOnlyList<int> holder, DateTimeOffset now, TimeSpan staleAfter, Func<int, bool> isAlive, int ownPid)
+    {
+        bool Dead((int Pid, DateTimeOffset At) b) => b.Pid != ownPid && (now - b.At > staleAfter || !isAlive(b.Pid));
+        if (beats.Any(b => b.Pid == ownPid || !Dead(b)))
+        {
+            return true;
+        }
+
+        return beats.Count == 0 && holder.Count > 0 && holder[0] != ownPid && isAlive(holder[0]);
     }
 
     // ---------- pause ----------
