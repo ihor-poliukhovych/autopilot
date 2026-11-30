@@ -7,6 +7,7 @@ import { modelPanel } from './modelpanel.js';
 import { settingsNamingBlock } from './naming.js';
 import { repoAssetsBlock } from './repoassets.js';
 import { STEPS, TRUST_LEVELS, trustField, runChecks, gateLimitProblems, MODEL_FIELDS, modelsSection, modelIdProblem } from './setupform.js';
+import { updateBlock } from './update.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 
@@ -24,6 +25,7 @@ export const SETTINGS_GROUPS = [
   { id: 'models', title: 'Models', steps: [] },
   { id: 'claude', title: 'Claude Code account', steps: [] },
   { id: 'repo-assets', title: 'Repository assets', steps: [] },
+  { id: 'updates', title: 'Autopilot version', steps: [] },
   { id: 'context', title: 'Context documents', steps: [] },
 ];
 
@@ -52,6 +54,7 @@ function groupValue(id, draft) {
     case 'claude': return 'this computer';
     case 'naming': return draft.branchTemplate || 'defaults';
     case 'models': return `${MODEL_FIELDS.filter(f => (f.path.split('.').reduce((o, k) => (o == null ? o : o[k]), draft) || '') !== '').length} of ${MODEL_FIELDS.length} set`;
+    case 'updates': return 'updates';
     default: return `${(draft.context || []).length} paths`;
   }
 }
@@ -85,6 +88,7 @@ export async function render({ view, key, refreshState }) {
     draft.taskSource === 'local' ? connectAzureDevOps(draft) : h('div', { class: 'stack' }, h('p', { class: 'muted small' }, 'Change it in the section "Task source" below.'), importPanel(key))));
 
   bands.claude.body.append(claudeAccountBlock());
+  bands.updates.body.append(updateBlock());
 
   bands.naming.body.append(h('section', { class: 'card stack' },
     h('div', { class: 'purpose' }, 'How the agent names branches, commits and pull request titles. Saved in autopilot.json.'),

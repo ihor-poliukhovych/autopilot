@@ -80,6 +80,8 @@ h3 { font-size: var(--fs-md); margin: var(--s4) 0 var(--s2); font-weight: 800; }
 p { margin: var(--s2) 0; }
 code, pre, .mono { font-family: var(--mono); font-size: .88em; }
 code { background: var(--log); padding: .1em .35em; border-radius: 4px; }
+/* The command to run by hand (sign-in fallback). */
+.copy-box { display: inline-block; padding: var(--sp-4) var(--sp-8); overflow-wrap: anywhere; user-select: all; }
 pre { background: var(--log); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--s3); overflow: auto; max-height: 28rem; margin: var(--s2) 0; white-space: pre; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .muted { color: var(--muted); }
@@ -302,6 +304,16 @@ td.actions { white-space: nowrap; text-align: right; }
 .banner.bad { background: var(--red-soft); border-color: var(--red); }
 .banner.info { background: var(--sel); border-color: var(--blue); }
 .banner ul { margin: .3rem 0 0 1.1rem; padding: 0; }
+.banner.ok { background: var(--green-soft); border-color: var(--green); }
+
+/* update banner: quiet strip under the tabs; the Update button and its log */
+.update-banner { margin: var(--s2) var(--s4) 0; padding: var(--s2) var(--s3); background: var(--blue-soft); border: 1px solid var(--blue); border-radius: var(--radius-sm); font-size: var(--fs-sm); }
+.update-banner[hidden] { display: none; }
+.update-row { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
+.update-progress { margin-top: var(--s2); }
+.update-log { max-height: 12rem; white-space: pre-wrap; word-break: break-word; font-size: var(--fs-sm); }
+.update-commits ul { margin: var(--s2) 0 0 var(--s4); padding: 0; }
+.update-busy { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
 
 /* wizard and checks */
 .check { display: grid; grid-template-columns: auto 1fr; gap: .15rem .6rem; padding: .55rem .7rem; border-radius: var(--radius-sm); border: 1px solid var(--line); margin: .4rem 0; background: var(--surface); }

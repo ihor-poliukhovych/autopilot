@@ -133,6 +133,14 @@ that are read from the "(A) ... (B) ... I recommend B" wording.
   them. They must be listed under "Context documents" in the Paths section, and they are read from
   the base branch, so commit them there.
 
+## Version and updates
+
+The footer shows the running version and commit (`Autopilot 0.9.3 (abc1234)`). Settings has a group
+**Autopilot version** with the same, a *Check for updates* button, the switch for the daily check, and
+the **Update** button. When `main` is ahead of the installed commit, a quiet strip under the tabs offers the same button.
+It follows the UI tokens in [ui-tokens.md](ui-tokens.md), light and dark, and wraps at phone width.
+How the check and the update work: [UPDATE.md](UPDATE.md).
+
 ## The add-project wizard
 
 You choose the repository folder and press *Analyze the folder*. Autopilot reads the folder
