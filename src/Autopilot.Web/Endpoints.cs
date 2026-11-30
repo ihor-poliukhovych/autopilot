@@ -270,6 +270,8 @@ internal static class Endpoints
         project.MapGet("/jobs/{id}", (string key, string id, ProjectScopes p, RunOperations r, CancellationToken ct) => r.JobAsync(p.Get(key), id, ct));
         project.MapGet("/logs", (string key, string? path, int? kb, long? before, ProjectScopes p) =>
             LogFiles.Read(Path.Combine(p.Get(key).DataFolder, "out"), path, kb, before));
+        project.MapGet("/logs/files", (string key, string? dir, ProjectScopes p) =>
+            LogFiles.List(Path.Combine(p.Get(key).DataFolder, "out"), dir));
         project.MapPost("/jobs/{id}/stop", (string key, string id, ProjectScopes p, RunOperations r) => new { stopped = r.Stop(p.Get(key), id) });
 
         // ----- settings: context documents -----

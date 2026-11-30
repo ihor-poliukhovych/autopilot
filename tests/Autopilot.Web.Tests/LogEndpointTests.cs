@@ -1,4 +1,5 @@
 using System.Net;
+using Autopilot.Core.Redaction;
 
 namespace Autopilot.Web.Tests;
 
@@ -57,6 +58,11 @@ public sealed class LogEndpointTests
     [InlineData("runs/1/server.pem")]
     [InlineData("runs/1/secrets.txt")]
     [InlineData("runs/1/api-token.log")]
+    [InlineData("SETTINGS.JSON")]
+    [InlineData("runs%5C1%5CMcp.Json")]
+    [InlineData("runs/1/settings.json.")]
+    [InlineData("runs/1/settings.json%20")]
+    [InlineData("runs/1/SETTIN~1.JSO")]
     public async Task Settings_and_secret_looking_files_are_refused_even_when_they_exist(string rel)
     {
         await using var ui = new UiFixture();
@@ -135,7 +141,71 @@ public sealed class LogEndpointTests
             Assert.DoesNotContain(secret, text);
         }
 
-        Assert.Contains(LogFiles.Marker, text);
+        Assert.Contains("[REDACTED:", text);
         Assert.Contains("build ok in 3s", text);
+        Assert.Contains("{\"token\": \"" + SecretRedactor.Secret + "\"}", text);
+    }
+
+    [Fact]
+    public async Task Redaction_is_the_one_of_SecretRedactor()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var raw = "token=abc123def456\nmail me at dev@corp.com\nok\n";
+        Put(ui, "jobs/j2/log.txt", raw);
+
+        var (_, body) = await ui.GetAsync($"{Url}?path=jobs/j2/log.txt");
+
+        Assert.Equal(SecretRedactor.Redact(raw), body.GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task Files_of_a_step_are_listed_with_stderr_as_the_default_when_not_empty()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        Put(ui, "runs/7/1-implementer/claude-stderr.txt", "boom\n");
+        Put(ui, "runs/7/1-implementer/claude-stdout.json", "{\"result\":\"done\"}");
+        Put(ui, "runs/7/1-implementer/hook-log.jsonl", "{}\n");
+        Put(ui, "runs/7/1-implementer/mcp.json", "{}");
+
+        var (status, body) = await ui.GetAsync($"{Url}/files?dir=runs/7/1-implementer");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("runs/7/1-implementer/claude-stderr.txt", body.GetProperty("defaultPath").GetString());
+        var names = body.GetProperty("files").EnumerateArray().Select(f => f.GetProperty("name").GetString()!).ToArray();
+        Assert.Equal(["claude-stderr.txt", "claude-stdout.json", "hook-log.jsonl"], names);
+    }
+
+    [Fact]
+    public async Task An_empty_stderr_falls_back_to_the_result_text_of_stdout_json()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        Put(ui, "runs/8/2-reviewer/claude-stderr.txt", "");
+        Put(ui, "runs/8/2-reviewer/claude-stdout.json", "{\"type\":\"result\",\"result\":\"Looks fine\\nmerge it\",\"total_cost_usd\":1}");
+
+        var (_, files) = await ui.GetAsync($"{Url}/files?dir=runs%5C8%5C2-reviewer");
+        var def = files.GetProperty("defaultPath").GetString();
+        Assert.Equal("runs/8/2-reviewer/claude-stdout.json", def);
+
+        var (_, body) = await ui.GetAsync($"{Url}?path={def}");
+        Assert.Equal("Looks fine\nmerge it", body.GetProperty("text").GetString());
+    }
+
+    [Theory]
+    [InlineData("..")]
+    [InlineData("runs/../..")]
+    [InlineData("..%5C..")]
+    [InlineData("C:%5CWindows")]
+    [InlineData("/etc")]
+    public async Task Listing_refuses_traversal_and_absolute_folders(string dir)
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+
+        var (status, _) = await ui.GetAsync($"{Url}/files?dir={dir}");
+
+        Assert.Equal(HttpStatusCode.BadRequest, status);
     }
 }
