@@ -232,6 +232,9 @@ public sealed class TaskOperations(WebUiOptions options)
     public LocalTask Add(ProjectScope scope, string title, string? body, IEnumerable<string>? labels) =>
         Local(scope).Add(title, body, labels, Author());
 
+    /// <summary>The image store of a project whose tasks are edited here; a tracker project is refused like any change.</summary>
+    public TaskAttachments EditableAttachments(ProjectScope scope) => Local(scope).Attachments;
+
     public void Update(ProjectScope scope, int number, string? title, string? body, IEnumerable<string>? labels)
     {
         var tasks = Local(scope);

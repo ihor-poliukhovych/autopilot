@@ -74,7 +74,8 @@ public static class ClaudeRunFileWriter
             request.RoleConfig.AllowedCommands,
             request.RoleConfig.MaxToolCalls,
             files.CounterFile,
-            request.ConfiguredCommands is { Count: > 0 } configured ? configured : null);
+            request.ConfiguredCommands is { Count: > 0 } configured ? configured : null,
+            request.ReadableFiles is { Count: > 0 } readable ? readable : null);
     }
 
     /// <summary>The hook command line: the configured command plus <c>--policy "&lt;file&gt;"</c>.</summary>

@@ -36,7 +36,7 @@ export function isSaveKey(ev) {
 export function renderShell(id, { store, state = 'open', readOnly = false, onSave, history = [], comments = [], project, postComment,
   isNew = false, actions = {}, onCreated, onTriage, onAddToPool, confirm, version = null, onReload,
   clipboard = globalThis.navigator?.clipboard, phone = isPhoneLayout(), tracker = readOnly, trackerUrl = null, onBack,
-  markers = {} } = {}) {
+  markers = {}, imageProject = project } = {}) {
   const changes = store || createChangeStore({ title: { label: 'Title', value: '' }, text: { label: 'Text', value: '' } });
   const panel = sidePanel({ isNew });
   const page = h('div', { class: 'te-page', 'data-part': 'task-edit', 'data-task': isNew ? 'new' : String(id), 'aria-busy': 'false' });
@@ -58,7 +58,7 @@ export function renderShell(id, { store, state = 'open', readOnly = false, onSav
   });
   // The side-panel chips (or the store lists while the panel has none) are what the 'Read from the text' strip compares with.
   const list = (chips, get, name) => (chips ? chips[get]() : Array.isArray(changes.get(name)) ? changes.get(name) : undefined);
-  const editor = TextEditor({ store: changes, readOnly, helper: {
+  const editor = TextEditor({ store: changes, readOnly, project: imageProject, helper: {
     getPanel: () => {
       const paths = list(panel.pathChips, 'getPaths', 'paths');
       const labels = list(panel.labelChips, 'getLabels', 'labels');

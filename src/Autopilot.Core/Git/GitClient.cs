@@ -287,6 +287,10 @@ public sealed class GitClient
     public Task CreateBranchAsync(string branch, string startPoint, CancellationToken ct = default) =>
         RunCheckedAsync(RepositoryPath, ["branch", branch, startPoint], ct);
 
+    /// <summary>Moves a local branch to a commit, only while it still points at <paramref name="expected"/>. The branch must not be checked out.</summary>
+    public Task MoveBranchAsync(string branch, string to, string expected, CancellationToken ct = default) =>
+        RunCheckedAsync(RepositoryPath, ["update-ref", $"refs/heads/{branch}", to, expected], ct);
+
     /// <summary>Renames a local branch (used to keep a failed attempt before the next one).</summary>
     public Task RenameBranchAsync(string from, string to, CancellationToken ct = default) =>
         RunCheckedAsync(RepositoryPath, ["branch", "-m", from, to], ct);
@@ -423,11 +427,62 @@ public sealed class GitClient
     /// Stages everything in the worktree and commits it under <see cref="Identity"/>.
     /// Returns the new commit hash, or null when there was nothing to commit.
     /// </summary>
-    public async Task<string?> CommitAllAsync(string worktreePath, string message, CancellationToken ct = default)
+    public Task<string?> CommitAllAsync(string worktreePath, string message, CancellationToken ct = default) =>
+        CommitAsync(worktreePath, message, [], allowEmpty: false, ct);
+
+    /// <summary>Commits like <see cref="CommitAllAsync"/>, and also when nothing changed, so the message is recorded.</summary>
+    public Task<string?> CommitAllOrEmptyAsync(string worktreePath, string message, CancellationToken ct = default) =>
+        CommitAsync(worktreePath, message, ["--allow-empty"], allowEmpty: true, ct);
+
+    /// <summary>
+    /// Keeps what an agent had not committed when its run stopped: everything in the worktree becomes one commit on
+    /// its branch. The repository's hooks are skipped, because unfinished work need not pass them and must not be
+    /// lost over them. A merge in progress is aborted first, so no conflict markers are committed. Returns the new
+    /// commit, or null when there was nothing to keep (also for a missing folder or a detached checkout).
+    /// </summary>
+    public async Task<string?> SaveUnfinishedWorkAsync(string worktreePath, string message, CancellationToken ct = default)
+    {
+        if (!Directory.Exists(worktreePath)
+            || !(await RunGitAsync(worktreePath, ["symbolic-ref", "--quiet", "HEAD"], ct).ConfigureAwait(false)).Succeeded)
+        {
+            return null;
+        }
+
+        if ((await RunGitAsync(worktreePath, ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"], ct).ConfigureAwait(false)).Succeeded)
+        {
+            await RunCheckedAsync(worktreePath, ["merge", "--abort"], ct).ConfigureAwait(false);
+        }
+
+        return await CommitAsync(worktreePath, message, ["--no-verify"], allowEmpty: false, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Deletes the index lock a killed git process left in a worktree. Only for a worktree whose run is known to be
+    /// dead: a live git process needs its lock.
+    /// </summary>
+    public async Task RemoveStaleIndexLockAsync(string worktreePath, CancellationToken ct = default)
+    {
+        if (!Directory.Exists(worktreePath))
+        {
+            return;
+        }
+
+        var path = await RunGitAsync(worktreePath, ["rev-parse", "--git-path", "index.lock"], ct).ConfigureAwait(false);
+        if (path.Succeeded && path.StandardOutput.Trim() is { Length: > 0 } relative)
+        {
+            var full = Path.GetFullPath(relative, Path.GetFullPath(worktreePath));
+            if (File.Exists(full))
+            {
+                File.Delete(full);
+            }
+        }
+    }
+
+    private async Task<string?> CommitAsync(string worktreePath, string message, IReadOnlyList<string> extra, bool allowEmpty, CancellationToken ct)
     {
         await RunCheckedAsync(worktreePath, ["add", "--all"], ct).ConfigureAwait(false);
         var status = await RunCheckedAsync(worktreePath, ["status", "--porcelain"], ct).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(status))
+        if (!allowEmpty && string.IsNullOrWhiteSpace(status))
         {
             return null;
         }
@@ -438,7 +493,7 @@ public sealed class GitClient
                 "-c", "user.name=" + Identity.Name,
                 "-c", "user.email=" + Identity.Email,
                 "-c", "commit.gpgsign=false",
-                "commit", "--quiet", "--no-edit", "-m", message,
+                "commit", "--quiet", "--no-edit", .. extra, "-m", message,
             ],
             ct,
             new Dictionary<string, string?>

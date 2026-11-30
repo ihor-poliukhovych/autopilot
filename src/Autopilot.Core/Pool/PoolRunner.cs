@@ -592,6 +592,15 @@ public sealed class PoolRunner(
             stopped ??= $"The pool stopped on an unexpected error: {ex.GetType().Name}: {ex.Message}";
             crashed = true;
         }
+        finally
+        {
+            // Stopped from outside (Ctrl+C): each task stops its agent and commits what it had not committed. The
+            // process must not exit before that is done.
+            if (ct.IsCancellationRequested && running.Count > 0)
+            {
+                await Process.ProcessRunner.WaitAtMostAsync(Task.WhenAll(running.Keys), TimeSpan.FromMinutes(1)).ConfigureAwait(false);
+            }
+        }
 
         await recheckTask.ConfigureAwait(false);
         await aheadCts.CancelAsync().ConfigureAwait(false);
@@ -985,6 +994,13 @@ public sealed class PoolRunner(
             var config = _options.Config();
             var master = unattended && config.Master.Enabled ? _options.Master : null;
             var clock = _options.Clock;
+
+            // A run that was stopped after its merge left nothing to do.
+            if (_options.Tasks is { } earlier && await earlier.FinishedEarlierAsync(id, ct).ConfigureAwait(false) is { } finishedEarlier)
+            {
+                _options.State?.ClearFailures(id);
+                return new Processed(BucketDone, finishedEarlier, null, false);
+            }
 
             // We hold the task's lock, so no live run owns it: what a dead run left (its branch, its worktree) goes.
             if (_options.Tasks is { } cleaning && await cleaning.ReleaseLeftoversAsync(id, ct).ConfigureAwait(false) is { } cleaned)
