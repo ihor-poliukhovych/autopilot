@@ -668,6 +668,11 @@ public static partial class DoctorCommand
             text.Append(Environment.NewLine).Append("        | ").Append(line);
         }
 
+        foreach (var line in Autopilot.Core.Analysis.FailureExplainer.Explain(command, result.ExitCode, result.Output))
+        {
+            text.Append(Environment.NewLine).Append("        > ").Append(line);
+        }
+
         text.Append(Environment.NewLine).Append("        Full log: ").Append(logFile);
         return text.ToString();
     }

@@ -22,6 +22,7 @@ public static class AnalysisApplier
             {
                 Build = analysis.Build?.Value ?? config.Commands.Build,
                 Test = analysis.Test?.Value ?? config.Commands.Test,
+                Setup = analysis.Setup?.Value ?? config.Commands.Setup,
             },
             WritablePaths = [.. analysis.WritablePaths.Select(p => p.Value)],
             RiskPaths = [.. analysis.RiskPaths.Select(p => p.Value)],
@@ -88,6 +89,10 @@ public static class AnalysisApplier
         text.AppendLine($"  Stacks        {(a.Stacks.Count == 0 ? "(none recognised)" : string.Join("; ", a.Stacks.Select(s => $"{s.Kind} in {s.Path} ({s.Evidence})")))}");
         Line("Build", a.Build);
         Line("Test", a.Test);
+        if (a.Setup is not null)
+        {
+            Line("Setup", a.Setup);
+        }
         foreach (var check in a.Checks)
         {
             Line("  in build", check);

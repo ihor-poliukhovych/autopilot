@@ -297,6 +297,40 @@ internal static class StackDetector
         return new StackCommands(build, test, checks);
     }
 
+    /// <summary>
+    /// The setup command that prepares a clean checkout: Python with requirements or pyproject gets a venv plus pip
+    /// install, Node with a lock file gets the frozen install, .NET (restore is part of build) and the rest get none.
+    /// </summary>
+    public static Detected? Setup(FolderIndex index, IReadOnlyList<DetectedStack> stacks)
+    {
+        foreach (var stack in stacks)
+        {
+            var d = stack.Path;
+            if (stack.Kind == "node" && NodeProject.Read(index, d) is { } node && node.HasLock(index))
+            {
+                return new Detected(node.Install(index), $"{node.Manager} lock file in {Display(d)}: a clean checkout has no installed packages", Confidence.High);
+            }
+
+            if (stack.Kind == "python")
+            {
+                var cd = d == "." ? string.Empty : $"cd {d} && ";
+                var requirements = Rel(d, "requirements.txt");
+                if (index.FileExists(requirements))
+                {
+                    return new Detected($"{cd}python -m venv .venv && .venv/bin/pip install -r requirements.txt", $"{requirements} lists the dependencies; a clean checkout has no virtual environment. Run the build and test commands with .venv/bin/python", Confidence.Medium);
+                }
+
+                var pyproject = Rel(d, "pyproject.toml");
+                if (index.FileExists(pyproject))
+                {
+                    return new Detected($"{cd}python -m venv .venv && .venv/bin/pip install -e .[test]", $"{pyproject} defines the project; a clean checkout has no virtual environment. Adjust the extra ([test]) to the project, and run the build and test commands with .venv/bin/python", Confidence.Medium);
+                }
+            }
+        }
+
+        return null;
+    }
+
     private static StackCommands Python(FolderIndex index, string d, List<string> warnings)
     {
         var scope = d == "." ? string.Empty : d + "/";
