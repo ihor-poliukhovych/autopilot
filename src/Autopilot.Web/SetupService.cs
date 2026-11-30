@@ -110,6 +110,28 @@ public sealed partial class SetupService(WebUiOptions options)
         return NamingViews.Preview(body.BranchTemplate, body.CommitTemplate, body.PrTitleTemplate);
     }
 
+    /// <summary>
+    /// The naming check of a project's settings: validates the draft's templates, builds the sample result and compares
+    /// the commit and pull request title templates with the repository history (a warning only).
+    /// </summary>
+    public async Task<NamingCheck> NamingCheckAsync(ProjectScope scope, ProjectDraft draft, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(draft);
+        var config = draft.ApplyTo(ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder));
+        ConventionProposal? conventions = null;
+        try
+        {
+            var input = await ConventionGitReader.ReadAsync(scope.Project.RepositoryFolder, null, ct).ConfigureAwait(false);
+            conventions = ConventionDetector.Detect(input);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A folder git cannot read has no history to compare with.
+        }
+
+        return NamingViews.Check(config, conventions);
+    }
+
     /// <summary>The detected conventions of a folder, as Core reports them. Only maps; no detection happens here.</summary>
     public async Task<ProposalResult> ProposalAsync(string folder, CancellationToken ct)
     {

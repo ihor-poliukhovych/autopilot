@@ -14,8 +14,10 @@ import { pipelineHref, isOldRuns, runRedirect } from './pipelinelink.js';
 import { headerSwitch, refreshMode } from './settingsautopilot.js';
 import { parseRoute, projectPage } from './routes.js';
 import { watchBuild } from './build.js';
+import { updateBanner } from './update.js';
 import './feedback.js';
 headerSwitch();
+updateBanner(document.getElementById('update-banner'));
 
 const TABS = [
   ['inbox', 'Inbox', inbox], ['tasks', 'Tasks', tasks], ['pipeline', 'Pipeline', pipeline], ['pool', 'Pool', pool],

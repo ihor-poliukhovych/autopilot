@@ -2,36 +2,73 @@ import { get, post } from './api.js';
 import { h, clear, toast, busy, badge } from './dom.js';
 
 // The Claude Code sign-in of this computer: every agent run of every project uses it (decision D-040).
+// "Signed in" here means the server ran a real minimal claude call the way the agents run it, not that a profile exists.
 
 const LOGIN_POLL_MS = 3000;
 const LOGIN_WAIT_MS = 5 * 60 * 1000;
 
-/** Opens "claude auth login" in a console window. Returns the server's answer; shows a toast either way. */
+/** True when the text of an agent failure says Claude Code is not signed in. */
+export function isNotSignedInText(text) {
+  return /not logged in|\/login|not signed in|could not authenticate/i.test(text || '');
+}
+
+/** The command to run by hand, in a box with a Copy button. */
+export function commandBox(command) {
+  return h('div', { class: 'row' }, h('code', { class: 'copy-box' }, command), ' ',
+    h('button', { type: 'button', class: 'sm', onclick: () => navigator.clipboard && navigator.clipboard.writeText(command) }, 'Copy command'));
+}
+
+/** What to do next after "Sign in again": the sign-in page, the hint, or the exact command to run by hand. */
+export function signInGuide(start) {
+  const guide = h('div', { class: 'stack', role: 'status' });
+  if (start.started) {
+    if (start.url) guide.append(h('p', {}, h('a', { href: start.url, target: '_blank', rel: 'noopener', class: 'button primary' }, 'Open the sign-in page')));
+    guide.append(h('p', { class: 'muted' }, start.hint || 'Sign in, then press Check again.'));
+  } else {
+    guide.append(h('div', { class: 'banner warn' }, start.problem || 'The sign-in could not be started here.'),
+      h('p', {}, 'Run this in a terminal on this computer, sign in, then press Check again:'), commandBox(start.command || 'claude auth login'));
+  }
+  return guide;
+}
+
+/** Starts the sign-in the way the platform allows. Returns the server's answer; shows a toast either way. */
 export async function startSignIn() {
   const start = await post('/claude/login');
-  if (start.started) toast('A console window opened. Sign in there and in the browser it opens.');
-  else toast(`${start.problem || 'The sign-in window could not be opened.'} Run "${start.command}" in a terminal.`, true);
+  if (start.started) toast(start.hint || 'The sign-in started. Sign in, then press Check again.');
+  else toast(`${start.problem || 'The sign-in could not be started.'} Run "${start.command}" in a terminal, then press Check again.`, true);
   return start;
 }
 
 /** A button that starts the sign-in with another account (the pause banner and the Inbox use it). */
-export function signInButton(className = '', label = 'Sign in with another account') {
+export function signInButton(className = '', label = 'Sign in with another account', onStart = null) {
   const button = h('button', { type: 'button', class: className }, label);
-  button.addEventListener('click', () => busy(button, async () => { try { await startSignIn(); } catch (e) { toast(e.message, true); } }));
+  button.addEventListener('click', () => busy(button, async () => {
+    try { const start = await startSignIn(); if (onStart) onStart(start); } catch (e) { toast(e.message, true); }
+  }));
   return button;
 }
 
+/** A banner for an agent failure that says Claude Code is not signed in, with the way to sign in again. */
+export function notSignedInBanner(message) {
+  const guide = h('div');
+  const button = signInButton('primary sm', 'Sign in again', start => { clear(guide); guide.append(signInGuide(start)); });
+  return h('div', { class: 'banner bad', role: 'alert' }, h('b', {}, 'Claude Code is not signed in. '), message || '', ' ', button, guide);
+}
+
 /**
- * The Settings block: the account, "Sign in again" and "Check again". After "Sign in again" it reads the
- * account every few seconds until it changes.
+ * The Settings block: the account, "Sign in again" and "Check again". Check again makes a real call the way the
+ * agents do, so "signed in" is shown only when that works. After "Sign in again" it checks every few seconds.
  */
 export function claudeAccountBlock() {
-  const status = h('div', { 'aria-live': 'polite' }, h('p', { class: 'muted' }, 'Reading the sign-in...'));
+  const status = h('div', { 'aria-live': 'polite' }, h('p', { class: 'muted' }, 'Checking that an agent can run...'));
+  const guide = h('div', { 'aria-live': 'polite' });
   const show = account => {
     clear(status);
     status.append(account.loggedIn
       ? h('p', {}, badge('signed in', 'ok'), ' ', h('b', {}, account.email || 'unknown email'), account.plan || account.subscription ? ` (${account.plan || account.subscription})` : '')
       : h('p', {}, badge('not signed in', 'bad'), ' ', account.problem || 'Claude Code is not signed in on this computer.'));
+    if (!account.loggedIn && !guide.firstChild) guide.append(signInGuide({ started: false, command: 'claude auth login', problem: 'Sign in again with the button above, or run the command by hand.' }));
+    if (account.loggedIn) clear(guide);
   };
   const load = async () => {
     try { const account = await get('/claude/account'); show(account); return account; }
@@ -46,17 +83,18 @@ export function claudeAccountBlock() {
     let start;
     try { start = await startSignIn(); }
     catch (e) { toast(e.message, true); return; }
+    clear(guide); guide.append(signInGuide(start));
     if (!start.started) return;
     const until = Date.now() + LOGIN_WAIT_MS;
     while (Date.now() < until) {
       await new Promise(resolve => setTimeout(resolve, LOGIN_POLL_MS));
       const now = await load();
-      if (now && now.loggedIn && (!before || !before.loggedIn || now.email !== before.email)) { toast(`Signed in as ${now.email}.`); return; }
+      if (now && now.loggedIn && (!before || !before.loggedIn || now.email !== before.email)) { toast(`Signed in as ${now.email}.`); clear(guide); return; }
     }
   }));
 
   load();
   return h('section', { class: 'card stack' },
-    h('div', { class: 'purpose' }, 'The Claude Code account of this computer. Every agent run of every project uses it, so when it hits a usage limit the pool stops. Sign in with another account here; the password is entered only in the browser.'),
-    status, h('div', { class: 'row' }, login, check));
+    h('div', { class: 'purpose' }, 'The Claude Code account of this computer. Every agent run of every project uses it, so when it hits a usage limit the pool stops. "Signed in" means a real Claude Code call worked here, the way the agents run it. Sign in with another account here; the password is entered only in the browser.'),
+    status, h('div', { class: 'row' }, login, check), guide);
 }
