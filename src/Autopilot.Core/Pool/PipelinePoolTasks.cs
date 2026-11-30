@@ -45,7 +45,7 @@ public sealed class PipelinePoolTasks(
     }
 
     public Task<string?> ReleaseLeftoversAsync(string workItemId, CancellationToken ct) =>
-        new RunLeftovers(git, config.BranchPrefix, BaseBranches).ReleaseAsync(workItemId, ct);
+        new RunLeftovers(git, config.BranchPrefix, BaseBranches, config.CommitStyle).ReleaseAsync(workItemId, ct);
 
     // The branches a task branch may have been merged into: the base branch and the integration branch.
     private IReadOnlyList<string> BaseBranches()
@@ -175,14 +175,42 @@ public sealed class PipelinePoolTasks(
 
     public async Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null)
     {
-        if (integration is null || !integration.Enabled || result.BranchName is null)
+        var runFolder = RunFolder(result.WorkItemId);
+        IntegrationResult? merged = null;
+        if (integration is { Enabled: true } && result.BranchName is not null)
+        {
+            merged = await integration.MergeAsync(result.WorkItemId, result.BranchName, ct,
+                Path.Combine(runFolder, "post-merge-check.log"), merging).ConfigureAwait(false);
+        }
+
+        // The run is over, merged or not. A merge that was interrupted threw instead, and keeps the checkpoint.
+        RunCheckpoint.Delete(runFolder);
+        return merged;
+    }
+
+    public async Task<ImplementResult?> FinishedEarlierAsync(string workItemId, CancellationToken ct)
+    {
+        if (integration is not { Enabled: true } || integration.CurrentBranch() is not { } target)
         {
             return null;
         }
 
-        // The pipeline keeps its runs under the same data folder as the triage store: <data>/out/triage.
-        var dataFolder = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(triage.Folder)));
-        return await integration.MergeAsync(result.WorkItemId, result.BranchName, ct,
-            Path.Combine(ProjectPaths.RunFolder(git.RepositoryPath, result.WorkItemId, dataFolder), "post-merge-check.log"), merging).ConfigureAwait(false);
+        var runFolder = RunFolder(workItemId);
+        if (await RunCheckpoint.LoadAsync(runFolder, ct).ConfigureAwait(false) is not { GatedHead: { } gated } checkpoint
+            || await items.GetAsync(workItemId, ct).ConfigureAwait(false) is not { } item
+            || checkpoint.TextHash != TriageStore.TextHash(item)
+            || !await git.IsAncestorAsync(gated, "refs/heads/" + target, ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var branch = config.BranchPrefix + workItemId;
+        await integration.RecordEarlierMergeAsync(workItemId, branch, ct).ConfigureAwait(false);
+        RunCheckpoint.Delete(runFolder);
+        return new ImplementResult(workItemId, ImplementOutcome.Published, $"Merged into {target} before the pool stopped.", branch, runFolder);
     }
+
+    // The pipeline keeps its runs under the same data folder as the triage store: <data>/out/triage.
+    private string RunFolder(string workItemId) =>
+        ProjectPaths.RunFolder(git.RepositoryPath, workItemId, Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(triage.Folder))));
 }

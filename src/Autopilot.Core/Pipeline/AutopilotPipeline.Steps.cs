@@ -24,6 +24,13 @@ internal sealed class StepRun(WorkItem item)
     public string RunFolder { get; set; } = string.Empty;
     public ProjectContext Context { get; set; } = ProjectContext.Empty;
     public PromptLibrary.RetryContinuation? Retry { get; set; }
+
+    /// <summary>Set when an interrupted run had finished the implementer's change, and that change is on the branch.</summary>
+    public RunCheckpoint? Resumed { get; set; }
+
+    /// <summary>True when the reviewer gave no verdict, so a rejection says nothing about the change.</summary>
+    public bool ReviewerFailed { get; set; }
+
     public SelfReview? SelfReview { get; set; }
     public ReviewResult? Review { get; set; }
     public int ReviewRound { get; set; } = 1;
@@ -173,6 +180,7 @@ public sealed partial class AutopilotPipeline
             }
 
             var testPaths = RedTestPlan.TestPaths(p._config);
+            await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { RedTestUnfinished = true }, ct).ConfigureAwait(false);
             p.Write($"{id}: red test");
             var result = await p.RunAgentAsync(id, AgentRole.RedTest, run.Worktree,
                 PromptLibrary.RedTestPrompt(run.Item, run.Triage, testPaths, p._config.Commands, run.Context), testPaths, ct,
@@ -210,6 +218,7 @@ public sealed partial class AutopilotPipeline
                 .ToList();
             run.RedTests = RedTestSnapshot.Take(run.Worktree, files);
             await run.RedTests.SaveAsync(run.RunFolder, ct).ConfigureAwait(false);
+            await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { RedTestUnfinished = false }, ct).ConfigureAwait(false);
             return null;
         }
     }
@@ -238,6 +247,14 @@ public sealed partial class AutopilotPipeline
                 }
             }
 
+            if (run.Resumed is { } finished)
+            {
+                p.Write($"{id}: implementer skipped: the interrupted run had finished and committed this change");
+                run.SelfReview = finished.SelfReview;
+                run.ReviewRound = finished.ReviewRound;
+                return null;
+            }
+
             IReadOnlyList<string>? redTests = fix && run.RedTests is { Count: > 0 } red ? [.. red.Paths.Order(StringComparer.Ordinal)] : null;
             var firstSlice = plan is null ? 1 : await p.FirstOpenSliceAsync(id, run.Branch, plan.Count, run.Retry, ct).ConfigureAwait(false);
             if (plan is not null && firstSlice <= plan.Count)
@@ -251,6 +268,7 @@ public sealed partial class AutopilotPipeline
 
                 run.SelfReview = sliced.SelfReview;
                 run.ReviewRound = sliced.NextReviewRound;
+                await p.MarkImplementedAsync(run.Branch, run.RunFolder, run.SelfReview, run.ReviewRound, ct).ConfigureAwait(false);
                 return null;
             }
 
@@ -258,9 +276,11 @@ public sealed partial class AutopilotPipeline
             p.Write($"{id}: implementer");
             var implement = await p.RunAgentAsync(id, AgentRole.Implementer, run.Worktree,
                 PromptLibrary.ImplementerPrompt(item, triage, writable, p._config.Commands, context: run.Context, retry: run.Retry, redTests: redTests),
-                writable, ct, recordAs: fix ? FixStepId : null, round: 1).ConfigureAwait(false);
+                writable, ct, recordAs: fix ? FixStepId : null, round: 1, session: fix ? FixStepId : "implement").ConfigureAwait(false);
             if (!implement.Succeeded)
             {
+                // A usage limit or a lost sign-in ends a run in the middle of its work: the next run goes on from it.
+                await p.TrySaveUnfinishedAsync(id, run.Worktree).ConfigureAwait(false);
                 return await p.RejectAsync(item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The implementer run failed: {implement.Error}").ConfigureAwait(false);
             }
 
@@ -272,6 +292,7 @@ public sealed partial class AutopilotPipeline
                 return await p.RejectAsync(item, run.Branch, run.RunFolder, ImplementOutcome.Rejected, "The implementer made no changes.").ConfigureAwait(false);
             }
 
+            await p.MarkImplementedAsync(run.Branch, run.RunFolder, run.SelfReview, run.ReviewRound, ct).ConfigureAwait(false);
             return null;
         }
     }
@@ -356,6 +377,12 @@ public sealed partial class AutopilotPipeline
             var depth = definition.Parameters.TryGetValue("reviewerDepth", out var d) ? d : "standard";
             var writable = p._config.WritablePaths;
             var reviewRound = run.ReviewRound;
+            if (run.Resumed?.Review is { } finished)
+            {
+                p.Write($"{id}: reviewer skipped: the interrupted run had finished the review of this change");
+                run.Review = finished;
+                return null;
+            }
 
             // The reviewer reads the whole change once, after the last slice.
             var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth).ConfigureAwait(false);
@@ -366,7 +393,14 @@ public sealed partial class AutopilotPipeline
                     PromptLibrary.ImplementerPrompt(run.Item, run.Triage, writable, p._config.Commands, review.Findings, run.Context), writable, ct, round: reviewRound + 1).ConfigureAwait(false);
                 if (!fix.Succeeded)
                 {
-                    break;
+                    if (Evals.InfrastructureErrors.Classify(fix.Error) is null)
+                    {
+                        break;
+                    }
+
+                    // The agent could not run, so this says nothing about the change: it is not gated half fixed.
+                    await p.TrySaveUnfinishedAsync(id, run.Worktree).ConfigureAwait(false);
+                    return await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The implementer run failed: {fix.Error}").ConfigureAwait(false);
                 }
 
                 if (OutputParser.TryParseSelfReview(fix, out var secondSelfReview, out _))
@@ -376,10 +410,17 @@ public sealed partial class AutopilotPipeline
 
                 await p._git.CommitAllAsync(run.Worktree, CommitMessages.Build(p._config.CommitStyle, run.Item, 2), ct).ConfigureAwait(false);
                 reviewRound++;
+                await p.MarkImplementedAsync(run.Branch, run.RunFolder, run.SelfReview, reviewRound, ct).ConfigureAwait(false);
                 review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth).ConfigureAwait(false);
             }
 
             run.Review = review;
+            run.ReviewerFailed = review is null;
+            if (review is not null)
+            {
+                await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { Review = review, SelfReview = run.SelfReview }, ct).ConfigureAwait(false);
+            }
+
             return null;
         }
     }
@@ -403,6 +444,8 @@ public sealed partial class AutopilotPipeline
             p.Write($"{id}: merge gate (build and tests on clean checkouts)");
             var gateStep = p.AgentRunRecorder?.Begin(id, Runs.AgentRunRoles.Gate);
             var headCommit = await p._git.GetCommitAsync(branch, ct).ConfigureAwait(false);
+            // The base branch may have been merged in just now: the finished change is on this head.
+            await RunCheckpoint.UpdateAsync(run.RunFolder, c => c.ImplementedHead is null ? c : c with { ImplementedHead = headCommit }, ct).ConfigureAwait(false);
             var evidence = new Evidence(id, run.Triage, run.SelfReview, run.Review);
             GateInput input;
             GateDecision decision;
@@ -436,6 +479,7 @@ public sealed partial class AutopilotPipeline
                 return new ImplementResult(id, ImplementOutcome.Rejected, RejectedMessage(decision, run.Review?.Findings), branch, run.RunFolder, decision);
             }
 
+            await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { GatedHead = headCommit }, ct).ConfigureAwait(false);
             return null;
         }
     }

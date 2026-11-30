@@ -970,3 +970,35 @@ the build equalled its head, so any other newer build still showed it for up to 
 Decision: the finding stores the commit it was compared with. A build with another commit does not show it; the next
 page load drops it and checks again (if the daily check is on). Offline, that is one attempt, then the daily rhythm.
 Findings stored before this change have no such commit and are checked again once.
+
+## D-059 A restart continues the work: saved edits, finished steps and the implementer's session (accepted, 2026-11-30)
+
+Context: after a restart most tasks started again. Commits survived as `<branch>-attempt-N` and slices went on, but
+uncommitted edits were deleted (on Ctrl+C, on a failed implementer run, and by the cleanup after a killed pool),
+the implementer and the reviewer ran again even when both had finished, and no run could be resumed because every
+`claude -p` had `--no-session-persistence`. Two defects added to it: a pool stopped during the check after a merge
+left the unchecked merge on the integration branch, and `autopilot ui restart` killed the whole process tree of the
+UI, with a pool started by "Run pool" and its agents.
+
+Decision:
+- Uncommitted edits are committed on the task branch ("chore: save unfinished work") before the worktree of an
+  unfinished run goes. The commit skips the repository's hooks, a merge in progress is aborted first, and when the
+  commit fails after a stop or a dead run the folder stays.
+- The run folder keeps a checkpoint (`checkpoint.json`) while a run is unfinished: the finished implementer change
+  (by branch head), the finished review, the head that passed the gate, and the implementer session in progress.
+  A run on the same head skips the finished steps; the gate always runs again. A rejection, the end of the merge
+  step and a changed task text drop it. A run whose reviewer gave no verdict keeps it.
+- Implementer runs (one per task, or one per slice) keep their Claude Code session and are resumed with `--resume`.
+  The owner chose this knowing the cost: the conversations, with the code the agent read, are stored by Claude Code on
+  this machine (`~/.claude/projects`). `pool.retry.resumeSession: false` switches it off. Triage, reviewer, red
+  test, fix rounds, conflict runs and the pool master keep nothing, as before.
+- The integration merge is made and checked on a detached checkout; the branch moves (`git update-ref` with the old
+  value) only after the check passed. A task whose gated head is already on the branch is done without an agent.
+- `autopilot ui restart` kills the UI process only. The helper script of an update still kills the UI's process
+  tree, because a surviving pool could hold the program files and fail the install; a pool stopped that way now
+  continues like any killed pool.
+
+Consequences: the running pool and UI get this only after they are restarted with this build, so that one restart is
+done the old way (pause first). A resumed agent may find fewer edits than it remembers; its prompt says to read the
+files again. If only the pool process is killed, its `claude` processes may live on for a while; nothing stops them
+yet.
