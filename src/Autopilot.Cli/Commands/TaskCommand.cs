@@ -125,10 +125,21 @@ public static class TaskCommand
                 await Print(context, $"External: {t.ExternalId} {t.ExternalUrl}").ConfigureAwait(false);
             }
 
-            if (t.Body.Length > 0)
+            var story = t.UserStory;
+            if (story.Length > 0)
             {
                 await Print(context, string.Empty).ConfigureAwait(false);
-                await Print(context, t.Body).ConfigureAwait(false);
+                await Print(context, story).ConfigureAwait(false);
+            }
+
+            if (t.AcceptanceTests.Count > 0)
+            {
+                await Print(context, string.Empty).ConfigureAwait(false);
+                await Print(context, "Acceptance tests:").ConfigureAwait(false);
+                foreach (var at in t.AcceptanceTests)
+                {
+                    await Print(context, $"  - {at}").ConfigureAwait(false);
+                }
             }
 
             if (detail.Comments.Count > 0)

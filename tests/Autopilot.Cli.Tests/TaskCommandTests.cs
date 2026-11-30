@@ -55,6 +55,24 @@ public sealed class TaskCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Show_prints_the_acceptance_tests_as_a_separate_list()
+    {
+        using var repo = await AddProjectAsync();
+        var body = "The story.\n\n## Acceptance tests\n\n- given A, when B, then C\n- second";
+        Assert.Equal(0, (await RunAsync("task", "add", "With AT", "--body", body, "--project", "demo")).Exit);
+        Assert.Equal(0, (await RunAsync("task", "add", "Without", "--body", "Plain text", "--project", "demo")).Exit);
+
+        var show = (await RunAsync("task", "show", "1", "--project", "demo")).Out;
+        Assert.Contains("The story.", show);
+        Assert.Contains("Acceptance tests:\n  - given A, when B, then C\n  - second".Replace("\n", Environment.NewLine), show);
+        Assert.DoesNotContain("## Acceptance tests", show);
+
+        var plain = (await RunAsync("task", "show", "2", "--project", "demo")).Out;
+        Assert.Contains("Plain text", plain);
+        Assert.DoesNotContain("Acceptance tests:", plain);
+    }
+
+    [Fact]
     public async Task Errors_are_readable()
     {
         using var repo = await AddProjectAsync();

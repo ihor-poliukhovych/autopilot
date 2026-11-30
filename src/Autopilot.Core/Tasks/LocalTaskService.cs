@@ -22,6 +22,12 @@ public sealed record LocalTask(
     public string Id => Number.ToString(CultureInfo.InvariantCulture);
 
     public string State => Closed ? LocalTaskService.ClosedState : LocalTaskService.OpenState;
+
+    /// <summary>The acceptance tests a person wrote in the "## Acceptance tests" section of the body, in order.</summary>
+    public IReadOnlyList<string> AcceptanceTests => AcceptanceTestsSection.Parse(Body).Items;
+
+    /// <summary>The body without the acceptance tests section.</summary>
+    public string UserStory => AcceptanceTestsSection.Parse(Body).Story;
 }
 
 /// <summary>The kinds of a task group, stored as a label "kind:&lt;name&gt;".</summary>
