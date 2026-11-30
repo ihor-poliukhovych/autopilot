@@ -461,6 +461,42 @@ switch (scenario) {
     result = { first, backInRight, backLabel: back.getAttribute('aria-label'), opened, afterBack, proposals, newEntry, routed };
     break;
   }
+  case 'announce': {
+    const path = 'docs/knowledge/coding-style.md';
+    let entry = { path, title: 'Coding style', kind: 'rule', tags: [], sources: [], roles: [], markdown: 'x', linksTo: [], linkedFrom: [], hasFrontMatter: true, version: 'v1' };
+    let failPut = true; let failDelete = true;
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/entry': () => [200, entry],
+      'PUT /projects/demo/kb/entry': (_p, b) => (failPut ? [409, { error: 'The entry changed since it was loaded.' }] : [200, (entry = { ...entry, ...b, version: 'v2' })]),
+      'DELETE /projects/demo/kb/entry': () => (failDelete ? [409, { error: 'The entry changed since it was loaded.' }] : [200, { deleted: true, path }]),
+    };
+    const dialogButtons = () => dialog.querySelectorAll('button');
+    const view = await page([path]);
+    const say = () => part(view, 'kb-announce').textContent;
+    part(view, 'kb-edit').click();
+    await tick();
+    part(view, 'kb-editor').fire('submit');
+    await tick();
+    const saveFailed = say();
+    failPut = false;
+    part(view, 'kb-editor').fire('submit');
+    await tick();
+    const saved = say();
+    part(view, 'kb-delete').click();
+    await tick();
+    dialogButtons()[1].click();
+    await tick();
+    const deleteFailed = say();
+    failDelete = false;
+    part(view, 'kb-delete').click();
+    await tick();
+    dialogButtons()[1].click();
+    await tick();
+    const a = part(view, 'kb-announce');
+    result = { role: a.getAttribute('role'), live: a.getAttribute('aria-live'), saveFailed, saved, deleteFailed, deleted: say() };
+    break;
+  }
   case 'aria': {
     routes = { ...baseRoutes(), 'GET /projects/demo/kb/entry': p => [200, { path: decodeURIComponent(p.split('path=')[1]), title: 'Coding style', kind: 'rule', tags: [], sources: [], roles: [], markdown: 'x', linksTo: [], linkedFrom: [], version: 'v' }] };
     const home = await page();

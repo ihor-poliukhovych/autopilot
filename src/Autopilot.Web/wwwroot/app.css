@@ -526,8 +526,8 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .kb-proposal { padding: var(--sp-8) var(--sp-10); gap: var(--sp-6); }
 .kb-diff { margin: 0; padding: var(--sp-6) 0; font-size: var(--fs-sm); background: var(--log); border-radius: var(--radius-control); }
 .kb-diff .ln { display: block; padding: 0 var(--sp-8); white-space: pre-wrap; }
-.kb-diff .ln.add { background: var(--green-soft); color: var(--green); }
-.kb-diff .ln.del { background: var(--red-soft); color: var(--red); }
+.kb-diff .ln.add { background: var(--green-soft); color: var(--text); }
+.kb-diff .ln.del { background: var(--red-soft); color: var(--text); }
 .kb-diff .ln.hunk { color: var(--muted); }
 @media (max-width: 760px) {
   .app-layout { grid-template-columns: minmax(0, 1fr); }
@@ -1296,7 +1296,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .kb-head { display: flex; align-items: center; gap: var(--sp-8); padding: var(--sp-8) var(--sp-10); border-bottom: 1px solid var(--line); }
 .kb-head h2 { margin: 0; font-size: var(--fs-lg); }
 .kb-head-actions { margin-left: auto; display: inline-flex; gap: var(--sp-6); }
-.kb-head button[aria-pressed="true"] { background: var(--sel); color: var(--blue); border-color: var(--blue); }
+.kb-head button[aria-pressed="true"] { background: var(--sel); color: var(--link); border-color: var(--blue); }
 .kb-tree { --tree-indent: 30px; }
 .kb-tree .tree-entry .tree-tag { max-width: 7rem; overflow: hidden; text-overflow: ellipsis; }
 .kb-tree .tree-icon-kb { color: var(--muted); }
@@ -1315,6 +1315,8 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
   .kb-layout .kb-back { display: inline-flex; align-items: center; gap: var(--sp-6); min-height: var(--h-touch); margin-bottom: var(--sp-8); padding: 0 var(--sp-12); }
   .kb-layout .tree-row, .kb-layout button, .kb-layout .kb-search-input, .kb-layout .kb-hit { min-height: var(--h-touch); }
   .kb-layout .tree-row { height: auto; }
+  .kb-layout a, .kb-layout .kb-tag { display: inline-flex; align-items: center; min-height: var(--h-touch); }
+  .kb-layout .kb-tag { padding: 0 var(--sp-10); }
   .kb-head { flex-wrap: wrap; }
 }
 /* Knowledge reader: title row, kind and tags, facts, the rendered markdown and the links both ways. */

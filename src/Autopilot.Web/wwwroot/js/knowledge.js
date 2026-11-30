@@ -147,24 +147,28 @@ export async function render(ctx) {
       await del(`${api(key)}/entry?path=${encodeURIComponent(entry.path)}&version=${encodeURIComponent(entry.version ?? '')}`);
     } catch (e) {
       if (button) button.disabled = false;
+      announce.textContent = `Delete failed: ${e.message}`;
       toast(e.message, true);
       return;
     }
     toast(`Deleted ${entry.path} (not committed).`);
     await loadTree();
     await select(null, { force: true });
+    announce.textContent = `Deleted ${entry.path}`;
   }
 
   function editor(entry) {
     return renderEditor({
       entry, key,
       onDirty: dirty => { page.dirty = dirty; },
+      onError: text => { announce.textContent = text; },
       onClose: () => { page.mode = 'read'; page.dirty = false; paintTree(); paintRight(); },
       onSaved: async saved => {
         toast(entry ? `Saved ${saved.path} (not committed).` : `Created ${saved.path} (not committed).`);
         page.mode = 'read'; page.dirty = false;
         await loadTree();
         await select(saved.path, { force: true });
+        announce.textContent = `${entry ? 'Saved' : 'Created'} ${saved.path}`;
       },
     });
   }

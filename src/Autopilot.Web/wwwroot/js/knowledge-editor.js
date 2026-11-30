@@ -33,7 +33,7 @@ export function toBody(values, version) {
  * onSaved(savedEntry) after a save, onClose() after Discard, onDirty(bool) when the unsaved state flips.
  * The element has isDirty().
  */
-export function renderEditor({ entry, key, onSaved, onClose, onDirty }) {
+export function renderEditor({ entry, key, onSaved, onClose, onDirty, onError }) {
   const isNew = !entry;
   const start = {
     path: entry?.path ?? '', title: entry?.title ?? '', kind: entry?.kind ?? 'note', tags: (entry?.tags ?? []).join(', '),
@@ -121,6 +121,7 @@ export function renderEditor({ entry, key, onSaved, onClose, onDirty }) {
     }
   }
   function showError(lines) {
+    onError?.(`Save failed: ${lines[0]}`);
     error.replaceChildren(...lines.map(l => h('p', {}, l)));
     error.hidden = false;
   }
