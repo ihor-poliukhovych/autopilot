@@ -102,7 +102,7 @@ public static partial class PoolWaiting
 
         if (pause is not null)
         {
-            return new(id, PoolWaitGroup.Pool, PoolWaitCodes.Paused, null, pause.RetryAt is null ? "the pool is paused" : "the pool is paused and resumes by itself");
+            return new(id, PoolWaitGroup.Pool, PoolWaitCodes.Paused, null, pause.RetryAt is null ? "the pool is paused" : "the pool is paused until its retry time");
         }
 
         if (slot is { State: "waiting", Detail: { } held } && SharesFiles().Match(held) is { Success: true } files)

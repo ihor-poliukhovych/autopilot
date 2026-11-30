@@ -1028,3 +1028,37 @@ Why not in the database: the agent needs a file to open. Why not copied into the
 Limits: an image that no description refers to any more is not deleted; comments do not take images; the pool master
 sees the text only; a draft or pull request description that quotes a task shows the `attachment:` reference, not the
 picture.
+
+## D-061 The tests after a slice and after a fix get the gate's rerun of failed tests (accepted, 2026-11-30)
+
+Context: D-029 reruns failed tests only in the gate. The checks after a slice ran the test command once. On 30 Nov,
+with four full suites running side by side, tasks 591, 592, 599, 602, 604 and 605 were parked after slice test runs
+in which one to four of several thousand tests had failed; where the log names them they were different tests.
+
+Decision: the test command of the slice checks and of the green-test step runs through the same code as the gate's
+(`GateFactsCollector.RunTestsAsync`): a TRX logger into a folder outside the worktree and, when at most 10 failed
+tests are named, one run of only those tests. When all pass, the check passes, the run log names them and their
+output is kept next to the run (`*-test-flaky.txt`). Builds, other test commands and configured test reports are
+unchanged.
+
+Consequences: the same as D-029, a change that breaks a test only now and then can pass a slice; the gate still
+builds and tests the whole change afterwards. The flaky tests themselves are not fixed by this.
+
+## D-062 "Pause now" stops the agents, and a usage limit schedules the next start (accepted, 2026-11-30)
+
+Context: a pause only stopped new tasks, so the pool kept working for as long as the longest task. After a usage
+limit the run ended and nothing started the pool again, although the Inbox said it would start by itself; task 569
+had been closed as done without that part.
+
+Decision (owner):
+- "Pause now" exists next to the pause that lets tasks finish. The running pool sees it within its poll interval and
+  cancels the running tasks, the same way as Ctrl+C: agents are killed, edits committed, sessions kept (D-059). No
+  retry is used. It is stored as its own pause reason, without a database migration.
+- After a usage limit the pool does not wait in its process. It installs a one-off job of its own in the operating
+  system's scheduler for the reset time and ends. The job is daily until it has served, guarded by the command
+  itself (`--resume-limit`): it does nothing before the reset and removes itself when no limit pause is left. The
+  person's own schedule is not touched.
+- The UI promises a start only when that job exists.
+
+Consequences: a start needs a signed-in user and a computer that is on; a missed one comes a day later. An older
+binary does not know the "Pause now" reason and would treat it as a pause that has passed.

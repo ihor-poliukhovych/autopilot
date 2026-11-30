@@ -112,12 +112,26 @@ that cannot start). The pool pauses with the reason and a retry time. Other fail
 
 A pause blocks new runs until its retry time or until `autopilot pool resume`.
 
-A person can pause the pool too: `autopilot pool pause` (or `POST /pool/pause`). The run finishes the agent
-steps already started and starts no new task, also when the pause comes while the run is going. The status
+**A usage limit starts the pool again by itself.** When an unattended run ends because the subscription's usage
+limit is reached, the pool installs a job `autopilot-<project>-resume` in the operating system's scheduler for the
+first minute after the reset (D-062). It is apart from the schedule you set. The job runs `pool run --unattended
+--resume-limit` (with what is left of `--limit`, and `--until`), and it removes itself once no usage limit pause is
+left: you resumed, started the pool, or paused it. Nothing is scheduled for a lost sign-in or when the reset is
+after `--until`. The job runs only while you are signed in to the computer; if it was off or asleep at that time,
+the job tries again at the same time on the next day. Windows may not start it on battery power. If the job cannot
+be installed, the run says so and you start the pool by hand. **Resume now** only lifts the pause; if no pool run
+is working, start it with **Run pool**.
+
+A person can pause the pool too, in two ways. **Pause now** (`autopilot pool pause --now`, or `POST /pool/pause`
+with `{"now": true}`) stops the running agents within seconds: their edits are committed on the task branches, the
+run ends, no retry is used, and the next run goes on from the saved work as after Ctrl+C (see the table under
+"Restarting the pool or the site"). **Pause pool** (`autopilot pool pause`, or `POST /pool/pause`) finishes the
+agent steps already started and starts no new task, also when the pause comes while the run is going. The status
 shows Paused with the reason "Paused by a person" and the sub-status "finishing current tasks" while tasks
-still run; once none runs, the sub-status goes away. This pause has no retry time and never expires: only
-`autopilot pool resume` (or the web resume) lifts it. Pausing twice changes nothing, and a budget or
-infrastructure pause keeps its retry time.
+still run; once none runs, the sub-status goes away. A person pause has no retry time and never expires: only
+`autopilot pool resume` (or the web resume) lifts it. Pausing twice changes nothing. Pause pool replaces a usage
+limit pause (so nothing starts at the reset) and leaves a budget or other infrastructure pause with its retry
+time; Pause now replaces any pause.
 
 A used-up budget is not a failure. When `maxAgentRuns` or the usage limit is reached, the pool stops,
 the task that was about to run stays queued (no failure decision, no retry used, nothing parked), and
@@ -140,7 +154,9 @@ its verdict, an ordered list of 2 to 6 slices, each with a `title` and a `descri
   the triage. An empty plan or a single slice means no plan.
 - **One branch, one commit per slice.** The implement stage runs one implementer round per slice, in
   order, on the task's one branch. After each round it commits the slice and runs the project's build
-  and test commands; the next slice starts only when both pass.
+  and test commands; the next slice starts only when both pass. A `dotnet test` run that fails on 10 tests
+  or fewer runs those tests once more, alone, as the gate does; when they pass, the check passes and the run
+  log names them as flaky (D-061). The check after a fix (the green-test step) does the same.
 - **One review, one gate, one merge.** The reviewer reads the whole change after the last slice, or
   after each slice when `reviewEachSlice` is `true`. Then the task gets exactly one gate and one merge.
 - **A failed slice keeps the earlier ones.** When slice 3 fails (the run, its build or its tests), slices
@@ -181,7 +197,8 @@ worktree is removed, an empty task branch is deleted, and a branch with commits 
 
 ## Restarting the pool or the site
 
-**The pool.** The way that loses nothing is to pause, wait and restart:
+**The pool.** `autopilot pool pause --now` ends a run within seconds and keeps the saved work (see the table
+below). The way that also repeats no step is to pause, wait and restart:
 
 ```
 autopilot pool pause     # no new task starts; the started ones finish, then the process ends
