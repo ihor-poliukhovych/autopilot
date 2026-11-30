@@ -107,7 +107,7 @@ public static class PipelineLiveSteps
     private static string? StageOf(string role) => role switch
     {
         AgentRunRoles.Triage => "Qualify",
-        AgentRunRoles.Implementer or AgentRunRoles.Conflicts or AgentRunRoles.Reviewer or AgentRunRoles.Gate or AgentRunRoles.Publish => "Implement",
+        AgentRunRoles.RedTest or AgentRunRoles.Implementer or AgentRunRoles.Conflicts or AgentRunRoles.Reviewer or AgentRunRoles.Gate or AgentRunRoles.Publish => "Implement",
         AgentRunRoles.Merge => "Merge",
         _ => null,
     };
@@ -117,6 +117,7 @@ public static class PipelineLiveSteps
         var name = run.Role switch
         {
             AgentRunRoles.Triage => "Triage",
+            AgentRunRoles.RedTest => "Red Test",
             AgentRunRoles.Implementer => $"Implementer {run.Round ?? 1}",
             AgentRunRoles.Reviewer => $"Review {run.Round ?? 1}",
             AgentRunRoles.Conflicts => "Conflicts",
@@ -131,7 +132,8 @@ public static class PipelineLiveSteps
             name += $" (attempt {run.Attempt})";
         }
 
-        var state = run.Running ? DotState.Current : run.Succeeded == true ? DotState.Done : DotState.Problem;
+        // A skipped step (it has its reason in Error) did not run: it shows as off, not as a problem.
+        var state = run.Running ? DotState.Current : run.Skipped ? Off : run.Succeeded == true ? DotState.Done : DotState.Problem;
         return new PipelineSubStep(name, state, run.EndedAt is { } end ? Duration(end - run.StartedAt) : null, run.Running ? run.StartedAt : null);
     }
 

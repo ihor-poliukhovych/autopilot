@@ -230,11 +230,15 @@ public sealed record RolesConfig
     public RoleConfig Implementer { get; init; } = RoleConfig.ImplementerDefault;
     public RoleConfig Reviewer { get; init; } = RoleConfig.ReviewerDefault;
 
+    /// <summary>The test-first step's agent: writes failing tests only, in the test paths.</summary>
+    public RoleConfig RedTest { get; init; } = RoleConfig.RedTestDefault;
+
     public RoleConfig For(AgentRole role) => role switch
     {
         AgentRole.Triage => Triage,
         AgentRole.Implementer => Implementer,
         AgentRole.Reviewer => Reviewer,
+        AgentRole.RedTest => RedTest,
         _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
     };
 }
@@ -269,6 +273,13 @@ public sealed record RoleConfig
         AllowedCommands = ["dotnet build", "dotnet test", "git diff", "git status"],
     };
 
+    public static RoleConfig RedTestDefault { get; } = new()
+    {
+        MaxToolCalls = 40,
+        AllowedTools = ["Read", "Grep", "Glob", "Edit", "Write", "Bash"],
+        AllowedCommands = ["dotnet build", "dotnet test", "git diff", "git status"],
+    };
+
     public static RoleConfig ReviewerDefault { get; } = new()
     {
         MaxToolCalls = 30,
@@ -282,6 +293,7 @@ public enum AgentRole
     Triage,
     Implementer,
     Reviewer,
+    RedTest,
 }
 
 public sealed record ModulesConfig
