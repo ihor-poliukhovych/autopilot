@@ -197,7 +197,7 @@ public sealed class UpdateApiTests : IDisposable
     }
 
     [Fact]
-    public async Task The_page_shows_the_version_and_the_banner_slot()
+    public async Task The_page_shows_the_version_and_the_pill_slot()
     {
         await using var ui = new UiFixture(updates: Options(new Feed(), new Runner()));
 
@@ -205,9 +205,44 @@ public sealed class UpdateApiTests : IDisposable
         var js = await ui.Client.GetStringAsync("/js/update.js");
 
         Assert.Contains("id=\"app-version\"", html, StringComparison.Ordinal);
-        Assert.Contains("id=\"update-banner\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"update-host\"", html, StringComparison.Ordinal);
         Assert.Contains("'/update/start'", js, StringComparison.Ordinal);
         Assert.Contains("Check for updates", js, StringComparison.Ordinal);
         Assert.Contains("behind main", js, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_pill_sits_in_the_header_and_there_is_no_banner_row()
+    {
+        await using var ui = new UiFixture(updates: Options(new Feed(), new Runner()));
+
+        var html = await ui.Client.GetStringAsync("/");
+        var css = await ui.Client.GetStringAsync("/app.css");
+
+        var headerEnd = html.IndexOf("</header>", StringComparison.Ordinal);
+        var host = html.IndexOf("id=\"update-host\"", StringComparison.Ordinal);
+        Assert.InRange(host, html.IndexOf("<header", StringComparison.Ordinal), headerEnd);
+        // In the right group of the header, after the Feedback slot, hidden until the page finds a newer main.
+        Assert.InRange(host, html.IndexOf("id=\"feedback-slot\"", StringComparison.Ordinal), headerEnd);
+        Assert.Contains("id=\"update-host\" class=\"update-host\" hidden>", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("update-banner", html, StringComparison.Ordinal);
+        Assert.DoesNotContain(".update-banner", css, StringComparison.Ordinal);
+        Assert.Contains(".update-pill", css, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_popover_has_the_count_the_list_the_link_Update_and_Hide_for_now()
+    {
+        await using var ui = new UiFixture(updates: Options(new Feed(), new Runner()));
+
+        var js = await ui.Client.GetStringAsync("/js/update.js");
+
+        Assert.Contains("'aria-expanded'", js, StringComparison.Ordinal);
+        Assert.Contains("e.key === 'Escape'", js, StringComparison.Ordinal);
+        Assert.Contains("pill.focus()", js, StringComparison.Ordinal);
+        Assert.Contains("What\\'s new", js[js.IndexOf("class: 'update-pop'", StringComparison.Ordinal)..], StringComparison.Ordinal);
+        Assert.Contains("'Hide for now'", js, StringComparison.Ordinal);
+        Assert.Contains("The new commits", js, StringComparison.Ordinal);
+        Assert.Contains("host.hidden = true; host.replaceChildren()", js, StringComparison.Ordinal); // no newer main: nothing shown
     }
 }

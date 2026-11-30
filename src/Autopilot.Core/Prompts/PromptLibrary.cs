@@ -140,7 +140,8 @@ public static class PromptLibrary
         ProjectContext? context = null,
         RetryContinuation? retry = null,
         MergeConflicts? conflicts = null,
-        SliceStep? slice = null)
+        SliceStep? slice = null,
+        IReadOnlyList<string>? redTests = null)
     {
         var text = new StringBuilder();
         if (conflicts is null && slice is not null)
@@ -269,8 +270,58 @@ public static class PromptLibrary
         text.AppendLine();
         text.AppendLine("Both must pass before you finish.");
         text.AppendLine();
+        if (redTests is { Count: > 0 })
+        {
+            AppendRedTests(text, redTests);
+        }
+
         text.Append(context?.Render(AgentRole.Implementer));
         return text.ToString();
+    }
+
+    /// <summary>The user prompt of the red-test step: the acceptance criteria, the test paths (the only place it may write) and the commands.</summary>
+    public static string RedTestPrompt(WorkItem item, TriageResult triage, IReadOnlyList<string> testPaths, CommandsConfig commands, ProjectContext? context = null)
+    {
+        var text = new StringBuilder();
+        text.AppendLine("Write the failing tests for this work item. Do not implement it.");
+        text.AppendLine();
+        AppendWorkItem(text, item, triage.AcceptanceCriteria);
+        text.AppendLine("## Test paths");
+        text.AppendLine();
+        text.AppendLine("You may create or change files only where one of these glob patterns matches (relative to the worktree root). Every other write is denied and fails the step. Never under `.autopilot/`.");
+        text.AppendLine();
+        foreach (var path in testPaths)
+        {
+            text.AppendLine($"- `{path}`");
+        }
+
+        text.AppendLine();
+        text.AppendLine("## Commands");
+        text.AppendLine();
+        text.AppendLine($"- Build: `{commands.Build}`");
+        text.AppendLine($"- Test: `{commands.Test}`");
+        text.AppendLine();
+        text.AppendLine("The build must pass. The new tests must fail because the behaviour is missing, not because of a typing or compile error.");
+        text.AppendLine();
+        text.Append(context?.Render(AgentRole.RedTest));
+        return text.ToString();
+    }
+
+    /// <summary>The section of the implementer prompt for the green step: the red tests are fixed.</summary>
+    private static void AppendRedTests(StringBuilder text, IReadOnlyList<string> redTests)
+    {
+        text.AppendLine("## Red tests are fixed");
+        text.AppendLine();
+        text.AppendLine("These test files were written first and fail on purpose. They are fixed: the failing tests are the specification. Make them pass by changing production code.");
+        text.AppendLine("Do not delete a test, remove a test method or an assertion, add a skip or ignore attribute, or loosen an assertion (a changed expected value, a weaker check). The harness compares each file with its red version after your run and rejects the change when a test was weakened.");
+        text.AppendLine("Touch a red test file only to fix a compile error or a wrong test setup, change nothing else in it, and name each such file and the reason in your `doubts`.");
+        text.AppendLine();
+        foreach (var file in redTests)
+        {
+            text.AppendLine($"- `{file}`");
+        }
+
+        text.AppendLine();
     }
 
     public static string ReviewerPrompt(WorkItem item, TriageResult triage, string diff, ProjectContext? context = null, string depth = "standard")
@@ -338,6 +389,7 @@ public static class PromptLibrary
         AgentRole.Triage => "triage",
         AgentRole.Implementer => "implementer",
         AgentRole.Reviewer => "reviewer",
+        AgentRole.RedTest => "red-test",
         _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
     };
 
