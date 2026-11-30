@@ -235,6 +235,7 @@ public sealed class PoolRunner(
         string? stopped = null;
         var crashed = false;
         var stoppedByPause = false;
+        var stoppedByUsageLimit = false;
         var runStartedAt = clock.GetUtcNow();
         var budgetLock = new object();
         var cleanedUp = new List<string>();
@@ -273,7 +274,9 @@ public sealed class PoolRunner(
             else
             {
                 state.Resume();
-                Record(PoolRunEvent.PauseInfrastructure, null, pause.Reason);
+                Record(PoolRunEvent.PauseInfrastructure, null, pause.RetryAt is { } ended
+                    ? $"{pause.Reason} Paused {PoolPause.Length(ended, pause.CreatedAt, clock.LocalTimeZone)}."
+                    : pause.Reason);
                 Record(PoolRunEvent.Resume);
             }
         }
@@ -575,6 +578,12 @@ public sealed class PoolRunner(
             {
                 case BucketStopped:
                     stopped ??= outcome.StopBecause;
+                    if (unattended && outcome.Message == Evals.UsageLimit.Reason)
+                    {
+                        stoppedByPause = true;
+                        stoppedByUsageLimit = true;
+                    }
+
                     notReached.Add($"{doneId}: stopped here. {outcome.Message ?? outcome.StopBecause}");
                     failedIds.Add(doneId);
                     break;
@@ -642,8 +651,9 @@ public sealed class PoolRunner(
             var first = agentFailed.OrderBy(kv => kv.Key, StringComparer.Ordinal).First();
             Record(PoolRunEvent.Fail, null, $"The agent could not run: {first.Value}");
         }
-        else
+        else if (!stoppedByUsageLimit)
         {
+            // A run a usage limit stopped stays paused: its tasks were not all worked.
             Record(PoolRunEvent.WorkFinished);
         }
 
@@ -1118,8 +1128,14 @@ public sealed class PoolRunner(
                 {
                     // The agent ended in an error: say so on the task and in the events, and never count it as worked.
                     var failure = AgentFailure.Describe(result.Message);
-                    _options.State?.SetAgentFailure(id, failure.Reason, _options.Clock.GetUtcNow());
-                    record(PoolRunEvent.AgentFailed, id, failure.Reason);
+
+                    // A usage limit pauses the pool; it is not a failure of the task or the run, and the pause event says it.
+                    if (!(unattended && failure.Reason == UsageLimit.Reason))
+                    {
+                        _options.State?.SetAgentFailure(id, failure.Reason, _options.Clock.GetUtcNow());
+                        record(PoolRunEvent.AgentFailed, id, failure.Reason);
+                    }
+
                     if (failure.Environment)
                     {
                         // Not signed in, claude missing, usage limit: every task would fail the same way, so the run stops once.
@@ -1367,13 +1383,14 @@ public sealed class PoolRunner(
         {
             var now = _options.Clock.GetUtcNow();
             var retryAt = resetAt ?? now.AddMinutes(config.OnFailure.PauseMinutes);
+            var length = PoolPause.Length(retryAt, now, _options.Clock.LocalTimeZone);
             if (unattended)
             {
                 _options.State?.Pause(reason, retryAt, now);
-                record(reason.StartsWith(BudgetPausePrefix, StringComparison.Ordinal) ? PoolRunEvent.PauseBudget : PoolRunEvent.PauseInfrastructure, null, reason);
+                record(reason.StartsWith(BudgetPausePrefix, StringComparison.Ordinal) ? PoolRunEvent.PauseBudget : PoolRunEvent.PauseInfrastructure, null, $"{reason} Paused {length}.");
             }
 
-            var message = unattended ? $"Stopped at {taskId}: {reason} The pool is paused; it can start again at {retryAt.ToLocalTime():HH:mm}." : $"Stopped at {taskId}: {reason}";
+            var message = unattended ? $"Stopped at {taskId}: {reason} The pool is paused {length}." : $"Stopped at {taskId}: {reason}";
             return new Processed(BucketStopped, null, message, true, reason);
         }
     }

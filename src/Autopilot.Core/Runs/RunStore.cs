@@ -34,7 +34,22 @@ public sealed record RunRecord(
     string? Model = null,
     string? ModelSource = null,
     string? Effort = null,
-    string? EffortSource = null);
+    string? EffortSource = null)
+{
+    /// <summary>
+    /// The run did not fail on its task: the Claude Code account hit its usage limit. A run that reached the gate
+    /// is never one, so a gate finding that quotes such a message stays what it is.
+    /// </summary>
+    public bool StoppedByUsageLimit =>
+        GateVerdict is null
+        && (string.Equals(Outcome, "failed", StringComparison.OrdinalIgnoreCase) || string.Equals(Outcome, "notready", StringComparison.OrdinalIgnoreCase))
+        && Evals.UsageLimit.IsUsageLimit(Message);
+
+    /// <summary>The outcome as a person reads it: the pause and its reset time for such a run, otherwise the stored outcome.</summary>
+    public string OutcomeText => StoppedByUsageLimit
+        ? Evals.UsageLimit.PausedText(Evals.UsageLimit.ResetTimeAt(Message, FinishedAt, TimeZoneInfo.Local), TimeZoneInfo.Local)
+        : Outcome;
+}
 
 /// <summary>
 /// Counts for trust levels. <see cref="Agreed"/> of <see cref="Decided"/>: how often the person did what the
