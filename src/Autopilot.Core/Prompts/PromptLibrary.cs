@@ -277,6 +277,19 @@ public static class PromptLibrary
         }
 
         AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
+        if (HasAcceptanceTests(item, triage))
+        {
+            text.AppendLine("## Report a status per acceptance test");
+            text.AppendLine();
+            text.AppendLine("Write an automatic test for each acceptance test you can. In `acceptanceTestResults` give one entry per acceptance test above, with `acceptanceTest` (its text), `status` and `detail`:");
+            text.AppendLine("- `passed`: a test covers it and passed in your run. `detail` is the exact name of that test. The reviewer rejects a `passed` whose test does not exist.");
+            text.AppendLine("- `failed`: a test covers it and it fails. `detail` is the test name.");
+            text.AppendLine("- `manual`: it cannot be automated (special data, an outside system, a manual check). `detail` is the reason; a person verifies it.");
+            text.AppendLine("- `not-covered`: you did not address it.");
+            text.AppendLine("Never claim `passed` for something you did not test.");
+            text.AppendLine();
+        }
+
         text.AppendLine("## Writable paths");
         text.AppendLine();
         text.AppendLine("You may create or change files only where one of these glob patterns matches (relative to the worktree root). Never under `.autopilot/`.");
@@ -360,9 +373,11 @@ public static class PromptLibrary
         }
 
         AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
-        if (triage.AcceptanceTests is { Count: > 0 } || Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body).Items.Count > 0)
+        if (HasAcceptanceTests(item, triage))
         {
             text.AppendLine("Check the diff against each acceptance test above, one by one. For every acceptance test that the diff does not clearly satisfy or prove with a test, add a finding that names it.");
+            text.AppendLine();
+            text.AppendLine("Also confirm or correct the status of each acceptance test from the diff and the test run. In `acceptanceTestResults` give one entry per acceptance test, with `acceptanceTest` (its text), `status` (`passed`, `failed`, `manual` or `not-covered`) and `detail` (the test name for passed and failed, the reason for manual). The implementer's statuses may be wrong: a `passed` needs a test that exists in the diff or the repo and that passed; if the named test does not exist, correct it to `not-covered`. A `manual` needs a real reason why it cannot be automated.");
             text.AppendLine();
         }
 
@@ -383,6 +398,9 @@ public static class PromptLibrary
 
         return text.ToString();
     }
+
+    private static bool HasAcceptanceTests(WorkItem item, TriageResult triage) =>
+        triage.AcceptanceTests is { Count: > 0 } || Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body).Items.Count > 0;
 
     private static void AppendWorkItem(StringBuilder text, WorkItem item, IReadOnlyList<string>? criteria, IReadOnlyList<string>? givenTests = null)
     {

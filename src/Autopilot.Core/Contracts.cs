@@ -173,9 +173,11 @@ public enum ReviewVerdict
     RequestChanges,
 }
 
-public sealed record ReviewResult(ReviewVerdict Verdict, IReadOnlyList<string> Findings);
+/// <summary>The reviewer's verdict. <paramref name="AcceptanceTestResults"/> is its confirmed or corrected status per acceptance test (null: none given).</summary>
+public sealed record ReviewResult(ReviewVerdict Verdict, IReadOnlyList<string> Findings, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null);
 
-public sealed record SelfReview(string Summary, IReadOnlyList<string> TestsThatProveIt, IReadOnlyList<string> Doubts);
+/// <summary>The implementer's self-review. <paramref name="AcceptanceTestResults"/> is its status per acceptance test (null: none given).</summary>
+public sealed record SelfReview(string Summary, IReadOnlyList<string> TestsThatProveIt, IReadOnlyList<string> Doubts, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null);
 
 /// <summary>Result of one acceptance test (AT): covered by a passing test, covered by a failing test, to be checked by a person, or not addressed.</summary>
 public enum AtStatus
