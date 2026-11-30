@@ -6,7 +6,7 @@ import { defaultFilter, isChanged, isFiltered, taskEntries, matches, chipOptions
 import { expandedStore, findNode } from './tree.js';
 import { parseEditRoute, renderShell } from './taskedit.js';
 import { taskActions } from './taskedit-actions.js';
-import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel } from './pipeline.js';
+import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel, runningOf, poolStateOf } from './pipeline.js';
 import { descriptionNodes, imageInput } from './attachments.js';
 import { parseAcceptance, composeBody, acceptanceField, acceptanceBlock } from './acceptance.js';
 import { renderTable, treeRows, triagePill, labelClass, dayTime } from './tasks-table.js';
@@ -431,6 +431,28 @@ export async function startTriage(button, key, id, after) {
   });
 }
 
+/** Starts the implement job of one task (the CLI's `implement <id>`); the page follows the job on the steps. The server refuses a second start. */
+export async function startImplement(button, key, id, after) {
+  await busy(button, async () => {
+    try {
+      await post(`${base(key)}/tasks/${encodeURIComponent(id)}/start`);
+      toast('Implementation started. Follow it on the steps.');
+    } catch (e) { toast(e.message, true); }
+    if (after) await after();
+  });
+}
+
+/** Puts one task at the end of the pool queue. */
+export async function addToPool(button, key, id, after) {
+  await busy(button, async () => {
+    try {
+      await post(`${base(key)}/pool`, { id: String(id) });
+      toast(`Task ${id} is in the pool.`);
+    } catch (e) { toast(e.message, true); }
+    if (after) await after();
+  });
+}
+
 function showAddForm(ctx, holder, reload) {
   const title = h('input', { type: 'text', maxlength: 300, required: true });
   const body = h('textarea', { rows: 6, placeholder: 'What should change, and how will you know it works?' });
@@ -478,16 +500,26 @@ async function renderTaskPanel(ctx, sel, changed) {
   const state = { tab: null };
   let steps = null;
   let question = null;
-  const reload = async () => { await changed?.(); };
+  let pool = null;
+  let jobs = [];
+  // The task's background jobs and the pool state, read again on every reload so the banner never goes stale.
+  const refresh = async () => {
+    const [runs, status] = await Promise.all([get(`${base(key)}/runs`).catch(() => null), get(`${base(key)}/pool/status`).catch(() => null)]);
+    if (runs && Array.isArray(runs.jobs)) jobs = runs.jobs;
+    if (status) pool = poolStateOf(status);
+  };
+  const reload = async () => { await refresh(); paint(); await changed?.(); };
   const paint = () => {
     if (String(sel.id) !== id) return;
+    const running = runningOf(sel.data, jobs).get(id) || null;
     if (state.tab === 'progress' && !question && needsAnswer(item, card)) {
       question = { element: null };
       questionBlock(key, item, reload).then(q => { question = q; paint(); }).catch(e => toast(e.message, true));
     }
-    clear(view).append(detailPanel(key, item, card, state, paint, [], reload, steps, question && question.element, { from: 'tasks', taskTab: taskBody, hash: null }));
+    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, taskTab: taskBody, hash: null }));
   };
   paint();
+  refresh().then(paint).catch(() => {});
   await renderDetail({ ...ctx, view: taskBody }, id, changed, { inPanel: true, titles: treeTitles(sel.tree), open: sel.open });
   try { steps = await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`); } catch { steps = null; }
   // Repaint only when the steps show: on the Pipeline tab, or a running step that adds it. The Task tab keeps its form.

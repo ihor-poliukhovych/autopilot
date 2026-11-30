@@ -325,6 +325,11 @@ public sealed class TaskOperations(WebUiOptions options)
         }
 
         RequireIdle(scope);
+        if (scope.Jobs.List().FirstOrDefault(j => j.IsActive && string.Equals(j.WorkItemId, id, StringComparison.Ordinal)) is { } busy)
+        {
+            throw new ConflictException($"A {busy.Kind} job is already running on task {id}. Wait for it to end.");
+        }
+
         return scope.Jobs.Start(
             id,
             options.Launcher,
