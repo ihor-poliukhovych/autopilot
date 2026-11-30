@@ -1,9 +1,10 @@
 import { get, put } from './api.js';
+import { claudeAccountBlock } from './claudeaccount.js';
 import { h, clear, toast, busy, badge, field } from './dom.js';
 import { connectAzureDevOps } from './connect.js';
 import { importPanel } from './importpanel.js';
 import { repoAssetsBlock } from './repoassets.js';
-import { STEPS, TRUST_LEVELS, trustField, runChecks, gateLimitProblems } from './setupform.js';
+import { STEPS, TRUST_LEVELS, trustField, runChecks, gateLimitProblems, MODEL_FIELDS, modelsSection, modelIdProblem } from './setupform.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 
@@ -17,6 +18,8 @@ export const SETTINGS_GROUPS = [
   { id: 'repository', title: 'Repository', steps: [1, 2] },
   { id: 'task-source', title: 'Task source', steps: [4] },
   { id: 'agent', title: 'Agent and paths', steps: [3, 5] },
+  { id: 'models', title: 'Models', steps: [] },
+  { id: 'claude', title: 'Claude Code account', steps: [] },
   { id: 'repo-assets', title: 'Repository assets', steps: [] },
   { id: 'context', title: 'Context documents', steps: [] },
 ];
@@ -43,6 +46,8 @@ function groupValue(id, draft) {
     case 'task-source': return sourceLabel(draft);
     case 'agent': return `trust ${trustLabel(draft.trust).toLowerCase()}`;
     case 'repo-assets': return draft.repoAssets || 'none';
+    case 'claude': return 'this computer';
+    case 'models': return `${MODEL_FIELDS.filter(f => (f.path.split('.').reduce((o, k) => (o == null ? o : o[k]), draft) || '') !== '').length} of ${MODEL_FIELDS.length} set`;
     default: return `${(draft.context || []).length} paths`;
   }
 }
@@ -75,6 +80,14 @@ export async function render({ view, key, refreshState }) {
       : `Azure DevOps: ${draft.ado.organizationUrl} / ${draft.ado.project}. Only names of environment variables are stored; the secrets are not.`),
     draft.taskSource === 'local' ? connectAzureDevOps(draft) : h('div', { class: 'stack' }, h('p', { class: 'muted small' }, 'Change it in the section "Task source" below.'), importPanel(key))));
 
+  bands.claude.body.append(claudeAccountBlock());
+
+  let knownModels = [];
+  try { knownModels = await get('/models/known'); } catch { /* the selectors then offer Default and Other only */ }
+  bands.models.body.append(h('section', { class: 'card stack' },
+    h('div', { class: 'purpose' }, 'The model each agent role uses. Saved in autopilot.json; Default leaves the key null, so the claude CLI picks the model.'),
+    modelsSection(draft, knownModels, { projectKey: key })));
+
   bands['repo-assets'].body.append(h('section', { class: 'card stack' },
     h('div', { class: 'purpose' }, 'The repository\'s own agent files that were found, and which of them the agent may see. Nothing changes until you press Save.'),
     repoAssetsBlock(draft, { projectKey: key })));
@@ -103,7 +116,8 @@ export async function render({ view, key, refreshState }) {
   save.addEventListener('click', () => busy(save, async () => {
     clear(saveResult);
     try {
-      const limitProblems = gateLimitProblems(draft, original);
+      const limitProblems = [...gateLimitProblems(draft, original),
+        ...MODEL_FIELDS.map(f => modelIdProblem(f.key, f.path.split('.').reduce((o, k) => (o == null ? o : o[k]), draft), knownModels)).filter(Boolean)];
       if (limitProblems.length) {
         saveResult.append(h('div', { class: 'banner bad' }, h('b', {}, 'Not saved. '), ...limitProblems.map(p => h('div', {}, p))));
         return;
