@@ -48,6 +48,8 @@ public sealed class PipelineDesignServerTests
         var state = new PoolStateStore(ui.Workspace, "demo");
         state.SetSlot("1", "running", "slot 2", T0);
         state.SetStage("1", PoolStages.Gate, 1, T0.AddMinutes(4));
+        state.Beat(4242, DateTimeOffset.UtcNow); // a live pool owns the slot (#575)
+        ui.AliveProcesses.Add(4242);
 
         var (_, body) = await ui.GetAsync("/api/projects/demo/tasks");
 

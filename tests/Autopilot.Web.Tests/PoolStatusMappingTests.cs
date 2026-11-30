@@ -48,6 +48,17 @@ public sealed class PoolStatusMappingTests
     }
 
     [Fact]
+    public void A_pool_that_died_with_tasks_left_over_says_it_stopped_not_running()
+    {
+        var dead = Eval("m.summarySentence({ status: 'Running', poolAlive: false, leftOver: 4, slots: [{ id: '1', state: 'interrupted' }], parked: [], integration: { merges: [] } })");
+        var live = Eval("m.summarySentence({ status: 'Running', poolAlive: true, leftOver: 0, slots: [{ id: '1', state: 'running' }, { id: '2', state: 'running' }], parked: [], integration: { merges: [] } })");
+        if (dead is null || live is null) return;
+        Assert.StartsWith("Pool stopped: 4 tasks left over;", dead.Value.GetString());
+        Assert.DoesNotContain("Running:", dead.Value.GetString());
+        Assert.StartsWith("Running: 2 tasks;", live.Value.GetString());
+    }
+
+    [Fact]
     public void Put_back_posts_to_the_endpoint_and_reloads_the_page()
     {
         var result = Eval("""

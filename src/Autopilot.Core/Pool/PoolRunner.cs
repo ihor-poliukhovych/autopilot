@@ -271,7 +271,8 @@ public sealed class PoolRunner(
             deadline = new DateTimeOffset(day, clock.LocalTimeZone.GetUtcOffset(day));
         }
 
-        string? Reserve(string? workItemId, string kind)
+        // pause: false only says no (the ahead answers): it neither pauses the pool nor records a budget pause.
+        string? Reserve(string? workItemId, string kind, bool pause = true)
         {
             lock (budgetLock)
             {
@@ -282,13 +283,15 @@ public sealed class PoolRunner(
                     var used = state?.AgentRunsInLastDay(now) ?? agentRuns;
                     if (used >= max)
                     {
-                        return BudgetStop($"The budget of {max} agent runs in 24 hours is used up.", state?.BudgetResetsAt(now, max));
+                        var reason = $"The budget of {max} agent runs in 24 hours is used up.";
+                        return pause ? BudgetStop(reason, state?.BudgetResetsAt(now, max)) : reason;
                     }
                 }
 
                 if (_options.UsagePercent?.Invoke() is { } percent && percent >= config.Budget.StopAtUsagePercent)
                 {
-                    return BudgetStop($"Subscription usage is {percent:0}%, at or above the limit of {config.Budget.StopAtUsagePercent}%.", null);
+                    var reason = $"Subscription usage is {percent:0}%, at or above the limit of {config.Budget.StopAtUsagePercent}%.";
+                    return pause ? BudgetStop(reason, null) : reason;
                 }
 
                 agentRuns++;
@@ -341,6 +344,8 @@ public sealed class PoolRunner(
         var queuedNow = Array.Empty<string>();
         var aheadInflight = new System.Collections.Concurrent.ConcurrentDictionary<string, Task>(StringComparer.Ordinal);
         var startedIds = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
+        using var aheadAnswerGate = new SemaphoreSlim(1, 1);
+        var aheadAnswersOff = false;
         Task AheadWaitAsync(string id) => aheadInflight.TryGetValue(id, out var ahead) ? ahead : Task.CompletedTask;
         using var aheadCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var aheadTask = _options.Tasks is null ? Task.CompletedTask : Task.Run(() => TriageAheadAsync(aheadCts.Token), CancellationToken.None);
@@ -440,7 +445,7 @@ public sealed class PoolRunner(
                     var slot = Enumerable.Range(1, slots).First(n => running.Values.All(r => r.Slot != n));
                     state?.SetSlot(id, "running", $"slot {slot}", started);
                     Record(PoolRunEvent.SlotGranted, id, $"slot {slot}");
-                    running[Work(id, unattended, Reserve, decisions, bugs, cleanedUp, () => Interlocked.Increment(ref decisionsMade), Record, AheadWaitAsync, ct)] = (id, started, slot);
+                    running[Work(id, unattended, (w, k) => Reserve(w, k), decisions, bugs, cleanedUp, () => Interlocked.Increment(ref decisionsMade), Record, AheadWaitAsync, ct)] = (id, started, slot);
                 }
             }
 
@@ -679,7 +684,11 @@ public sealed class PoolRunner(
         {
             try
             {
-                await _options.Tasks!.RetriageAsync(id, token).ConfigureAwait(false);
+                var triage = await _options.Tasks!.RetriageAsync(id, token).ConfigureAwait(false);
+                if (triage.State == PoolTriageState.NeedsHuman)
+                {
+                    await AnswerAheadAsync(id, triage, token).ConfigureAwait(false);
+                }
             }
             catch (Exception)
             {
@@ -689,6 +698,63 @@ public sealed class PoolRunner(
             {
                 aheadInflight.TryRemove(id, out _);
                 done.TrySetResult();
+            }
+        }
+
+        // Autopilot mode: the master answers a question background triage just asked, one at a time, within the
+        // run's budget and decision cap and the same stayHuman and always-ask rules, and the task is triaged again.
+        // A question it must not answer stays in the Inbox; a used-up budget or a master that is down ends the ahead
+        // answers without pausing the pool (the task's own run deals with it then).
+        async Task AnswerAheadAsync(string id, PoolTriage triage, CancellationToken token)
+        {
+            var config = _options.Config();
+            if (!unattended || !config.Master.Enabled || _options.Master is not { } master || Volatile.Read(ref aheadAnswersOff)
+                || PoolSettingsResolver.Resolve(config, state?.Override(), state?.AutopilotMode()).AnswerHumanQuestions?.Value != true)
+            {
+                return;
+            }
+
+            await aheadAnswerGate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                if (Volatile.Read(ref aheadAnswersOff) || stopped is not null)
+                {
+                    return;
+                }
+
+                var tasks = _options.Tasks!;
+                var info = await tasks.DescribeAsync(id, token).ConfigureAwait(false);
+                string? NoPause(string? task, string kind) => Reserve(task, kind, pause: false);
+                var verdict = await AnswerAsync(id, info, triage.Detail, master, config, NoPause, decisions,
+                    () => Interlocked.Increment(ref decisionsMade), tasks, token).ConfigureAwait(false);
+                if (verdict.Stop is not null || verdict.Down is not null)
+                {
+                    Volatile.Write(ref aheadAnswersOff, true);
+                    return;
+                }
+
+                if (verdict.Park is not null)
+                {
+                    // Left to a person (stayHuman, the safety net, the decision cap): the question stays in the Inbox.
+                    if (Volatile.Read(ref decisionsMade) > config.Master.MaxDecisionsPerRun)
+                    {
+                        Volatile.Write(ref aheadAnswersOff, true);
+                    }
+
+                    return;
+                }
+
+                if (Reserve(id, "triage", pause: false) is not null)
+                {
+                    Volatile.Write(ref aheadAnswersOff, true);
+                    return;
+                }
+
+                await tasks.RetriageAsync(id, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                aheadAnswerGate.Release();
             }
         }
 
