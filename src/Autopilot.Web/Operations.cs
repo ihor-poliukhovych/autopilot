@@ -87,7 +87,8 @@ public sealed record TaskDetailView(
     IReadOnlyList<TaskComment> Comments,
     IReadOnlyList<TaskHistoryEntry> History,
     TriageSummary? Triage,
-    JobRecord? TriageJob)
+    JobRecord? TriageJob,
+    DateTimeOffset? LastSyncedAt = null)
 {
     /// <summary>The number of history entries of the task; the editor sends it back when it saves.</summary>
     public int Version => History.Count;
@@ -217,10 +218,15 @@ public sealed class TaskOperations(WebUiOptions options)
 
     public async Task<TaskDetailView> DetailAsync(ProjectScope scope, int number, CancellationToken ct)
     {
-        var detail = Local(scope).Show(number) ?? throw new NotFoundException($"There is no task {number}.");
+        // A tracker project's tasks are the ones imported into the workspace; they are read here, not changed.
+        var tracker = scope.Project.TaskSource != ProjectRegistry.LocalSource;
+        var source = tracker ? new LocalTaskService(scope.Workspace, scope.Project.Key) : Local(scope);
+        var detail = source.Show(number) ?? throw new NotFoundException($"There is no task {number}.");
         var triage = await WorkItemListService.SummarizeAsync(scope.Triage, LocalTaskWorkItemSource.ToItem(detail.Task), ct).ConfigureAwait(false);
         var job = scope.Jobs.List().FirstOrDefault(j => j.Kind == JobKinds.Triage && j.WorkItemId == detail.Task.Id);
-        return new TaskDetailView(detail.Task, detail.Comments, detail.History, triage, job);
+        // Only a tracker project has a last sync time; a local project has no tracker to read from.
+        var lastSynced = tracker ? source.LastSyncedAt() : null;
+        return new TaskDetailView(detail.Task, detail.Comments, detail.History, triage, job, lastSynced);
     }
 
     public LocalTask Add(ProjectScope scope, string title, string? body, IEnumerable<string>? labels) =>
