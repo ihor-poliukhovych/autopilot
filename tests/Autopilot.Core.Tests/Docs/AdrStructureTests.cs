@@ -20,6 +20,47 @@ public sealed class AdrStructureTests
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
     }
 
+    public static TheoryData<int, string, string, string> ConvertedDecisions => new()
+    {
+        { 1, "A tool, not a demo", "accepted", "Not recorded" },
+        { 2, "Written from scratch", "accepted", "Not recorded" },
+        { 3, "Agent runs through Claude Code on a subscription", "accepted", "Not recorded" },
+        { 4, "Local tasks by default, integrations as modules", "accepted", "Not recorded" },
+        { 5, "Project settings live in the project, out of the agent's reach", "accepted", "Not recorded" },
+        { 6, "Secrets", "accepted", "Not recorded" },
+        { 7, "Model per role", "accepted", "Not recorded" },
+        { 8, "Licence", "proposed", "Not recorded" },
+        { 9, "Visibility", "accepted", "Not recorded" },
+        { 10, "Publishing is allowed", "accepted", "2026-11-26" },
+        { 11, "Name: Dev Autopilot", "accepted", "2026-11-26" },
+    };
+
+    [Theory]
+    [MemberData(nameof(ConvertedDecisions))]
+    public void Decision_converted_from_decisions_md_has_title_headings_status_and_date(
+        int number, string title, string status, string date)
+    {
+        var prefix = $"{number:D4}-";
+        var file = Assert.Single(Directory.GetFiles(AdrFolder(), prefix + "*.md"));
+        Assert.Matches(@"^\d{4}-[a-z0-9]+(-[a-z0-9]+)*\.md$", Path.GetFileName(file));
+        var lines = File.ReadAllLines(file);
+
+        Assert.Equal($"# {number:D4}. {title}", lines[0]);
+        Assert.Equal(RequiredHeadings, Headings(lines));
+        Assert.Equal(status, Section(lines, "Status"));
+        Assert.Equal(date, Section(lines, "Date"));
+    }
+
+    [Fact]
+    public void Decision_d003_keeps_why_in_context_trade_off_in_consequences_and_names_the_api_key_runner()
+    {
+        var lines = File.ReadAllLines(Assert.Single(Directory.GetFiles(AdrFolder(), "0003-*.md")));
+
+        Assert.StartsWith("Why:", Section(lines, "Context"), StringComparison.Ordinal);
+        Assert.StartsWith("Trade-off:", Section(lines, "Consequences"), StringComparison.Ordinal);
+        Assert.Contains("API-key runner", Section(lines, "Alternatives considered"), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Required_headings_match_the_template()
     {
@@ -190,6 +231,14 @@ public sealed class AdrStructureTests
         lines.Where(l => l.StartsWith("## ", StringComparison.Ordinal))
             .Select(l => l[3..].Trim())
             .ToList();
+
+    private static string Section(string[] lines, string heading)
+    {
+        var start = Array.IndexOf(lines, "## " + heading);
+        Assert.True(start >= 0, $"missing heading '## {heading}'");
+        return string.Join("\n", lines.Skip(start + 1).TakeWhile(l => !l.StartsWith("## ", StringComparison.Ordinal)))
+            .Trim();
+    }
 
     private static List<string> Cells(string row) =>
         row.Trim().Trim('|').Split('|').Select(c => c.Trim()).ToList();
