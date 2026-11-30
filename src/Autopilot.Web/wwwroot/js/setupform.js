@@ -2,6 +2,7 @@
 import { get, post } from './api.js';
 import { h, clear, field, badge, toast, busy } from './dom.js';
 import { contextPicker } from './contextpicker.js';
+import { pipelineField } from './pipelinechoice.js';
 
 const getPath = (obj, path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), obj);
 function setPath(obj, path, value) {
@@ -337,6 +338,7 @@ export const STEPS = [
           path === 'triage' ? null : field('Allowed commands', lines(draft, `${path}.allowedCommands`, 6), 'One command per line. A shell command runs when it equals a line or starts with it followed by a space. The configured build and test commands are always allowed for the implementer.')));
       refresh();
       return h('div', { class: 'stack' },
+        pipelineField(draft),
         h('fieldset', {}, h('legend', {}, 'Agent identity'), h('div', { class: 'form-grid' },
           field('Name', text(draft, 'identity.name'), 'The author name of the agent\'s commits.'),
           field('Email', text(draft, 'identity.email'), 'An address without spaces, for example autopilot@localhost.'))),

@@ -136,6 +136,8 @@ export async function render({ view, key }) {
   let stopped = false;
   let items = [];
   let status = null;
+  let pipelineName = '';
+  get(`${base(key)}/pipelines`).then(c => { pipelineName = c.currentName || ''; if (status) topView(); },() => { /* the header shows no pipeline */ });
   let counts = null;
   let showAllRows = false;
   let showAllEvents = false;
@@ -168,7 +170,8 @@ export async function render({ view, key }) {
         h('span', { class: CHIP_OF[p.tone] ?? 'chip', title: summarySentence(status) }, h('span', { class: 'dot', 'aria-hidden': 'true' }), p.text + sub),
         h('span', { class: 'pool-meta' },
           started ? `started ${hhmm(started)}` : plural(total, 'task') + ' in the pool',
-          ` · ${plural(status?.settings?.concurrency ?? 1, 'slot')} · `, h('code', { class: 'pool-branch' }, branch))),
+          ` · ${plural(status?.settings?.concurrency ?? 1, 'slot')} · `, h('code', { class: 'pool-branch' }, branch),
+          pipelineName ? [' · ', h('span', { class: 'pool-pipeline', 'data-part': 'pool-pipeline', title: 'The pipeline of this project' }, `Pipeline: ${pipelineName}`)] : null)),
       h('div', { class: 'pool-actions' }, live, action,
         kebab('More pool actions', [
           { label: 'Add tasks', run: () => { location.hash = `#/p/${encodeURIComponent(key)}/tasks`; } },

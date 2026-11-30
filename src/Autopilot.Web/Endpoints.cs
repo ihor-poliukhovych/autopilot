@@ -84,7 +84,8 @@ internal static class Endpoints
         api.MapPost("/wizard/repo-assets", (FolderBody b) => SetupService.RepoAssetsOf(b.Folder ?? string.Empty));
         api.MapPost("/wizard/check",(StepBody b, SetupService s, CancellationToken ct) => s.CheckAsync(b.Step, b.Draft, ct));
         api.MapPost("/wizard/models", (ProjectDraft draft, SetupService s) => s.EffectiveModels(draft));
-        api.MapGet("/models/known", () => Autopilot.Core.Models.KnownModels.Default.Ids);
+        api.MapGet("/pipelines", () => PipelineChoices.Build(null));
+        api.MapGet("/models/known",() => Autopilot.Core.Models.KnownModels.Default.Ids);
         api.MapPost("/wizard/azure-devops/preview", (PreviewBody b, SetupService s, CancellationToken ct) => s.PreviewAsync(b.Draft, b.Skip ?? 0, ct));
         api.MapPost("/projects", async (ProjectDraft draft, SetupService s, CancellationToken ct) =>
             Results.Created($"/api/projects/{draft.Key}", await s.CreateAsync(draft, ct).ConfigureAwait(false)));
@@ -93,7 +94,8 @@ internal static class Endpoints
         project.MapGet("/", (string key, ProjectScopes p) => Summary(p.Get(key).Project));
         project.MapGet("/setup", (string key, ProjectScopes p, SetupService s) => s.Load(p.Get(key)));
         project.MapPut("/setup", (string key, ProjectDraft draft, ProjectScopes p, SetupService s) => s.Save(p.Get(key), draft with { Key = key }));
-        project.MapPost("/setup/models", (string key, ProjectDraft draft, ProjectScopes p, SetupService s) =>
+        project.MapGet("/pipelines", (string key, ProjectScopes p, SetupService s) => PipelineChoices.Build(s.Load(p.Get(key)).Pipeline));
+        project.MapPost("/setup/models",(string key, ProjectDraft draft, ProjectScopes p, SetupService s) =>
             s.EffectiveModels(draft with { Key = p.Get(key).Project.Key }));
         // ----- model and effort: values from ModelResolver, with their sources -----
         project.MapGet("/models", (string key, ProjectScopes p, ModelOperations m) => m.Project(p.Get(key)));
