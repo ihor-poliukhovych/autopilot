@@ -942,7 +942,10 @@ public sealed class PoolOperations(WebUiOptions options)
             waitCounts.Pool,
             state.AgentRunsInLastDay(now),
             pool.Budget.MaxAgentRuns,
-            state.AgentRunTimes(now.AddHours(-3))));
+            state.AgentRunTimes(now.AddHours(-3)))
+        {
+            History = [.. integration.Merges.Select(m => m.MergedAt)],
+        });
         return new PoolStatusView(
             SettingsView(scope, pool),
             [.. slotList.Select(s => new PoolSlotView(s.WorkItemId, titles.GetValueOrDefault(s.WorkItemId, s.WorkItemId), s.State, s.Detail, s.Since, s.Stage, s.Attempt, s.StageSince))],

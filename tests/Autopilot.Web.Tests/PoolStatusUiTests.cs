@@ -38,25 +38,18 @@ public sealed class PoolStatusUiTests
 {
     private static string Wwwroot(string relative) => WwwrootFiles.Read(relative);
 
+    // Owner, 30 Nov: the five-step stepper (Planned, Running, Waiting for you, Final PR, Done) is gone; the progress
+    // starts with the percent done and the time left.
     [Fact]
-    public void Stepper_has_the_five_steps_in_order_and_reads_status_and_sub_status()
+    public void The_progress_has_no_five_step_stepper_and_leads_with_percent_and_time_left()
     {
         var js = Wwwroot("js/poolstatus.js");
-        var order = new[] { "'Planned'", "'Running'", "'Waiting for you'", "'Final PR'", "'Done'" };
-        var at = js.IndexOf("export const STEPS = [", StringComparison.Ordinal);
-        Assert.True(at >= 0);
-        foreach (var step in order)
-        {
-            var next = js.IndexOf(step, at, StringComparison.Ordinal);
-            Assert.True(next >= at, step);
-            at = next;
-        }
-
-        Assert.Contains("status?.status", js);
-        Assert.Contains("status?.subStatus", js);
-        Assert.Contains("'None'", js);
-        Assert.Contains("stepper(status)", Wwwroot("js/pool.js"));
-        Assert.Contains("'aria-current'", Wwwroot("js/pool.js"));
+        Assert.DoesNotContain("export const STEPS", js);
+        Assert.DoesNotContain("export function stepper(", js);
+        var pool = Wwwroot("js/pool.js");
+        Assert.DoesNotContain("pool-steps", pool);
+        Assert.Contains("'pool-eta'", pool);
+        Assert.DoesNotContain(".pool-step", Wwwroot("app.css"));
     }
 
     [Fact]

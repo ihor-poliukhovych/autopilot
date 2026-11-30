@@ -25,9 +25,10 @@ under the columns), the `/* ===== Pool page */` block of `app.css`. Tests: `Pool
 - **Six tiles**: Running (working of concurrency), This run (merged of planned, from `GET /pool/tasks`, #507), Done
   (percent and time left), Queue (waiting for a slot), Waiting for you (red when above 0, first ids, link to the
   Inbox), Agent runs today (of the daily limit).
-- **Progress**: the five-step stepper, the chips next to Running, the bar with one segment per group, the line
-  "121 done (6 in this run) · 7 waiting for you · 19 waiting for another task · 13 waiting for a slot", the estimate
-  and the budget line.
+- **Progress**: the percent done and the time left in one line ("71 % done · about 18 h left, around 01:40",
+  owner, 30 Nov: the five-step stepper Planned to Done is gone), the chips next to Running, the bar with one segment per group, the line
+  "121 done (6 in this run) · 7 waiting for you · 19 waiting for another task · 13 waiting for a slot", what the estimate
+  leaves out and the budget line.
 - **Two columns**: Running now (slot, id, title, a small stepper Implement, Review, Gate, Merge with the stage name,
   time on the task) and the Queue (position, id, title, what it waits for, Put back for an interrupted task, the row
   menu: move to top, up, down, open, remove) on the left; Events (time, event, text, newest first) and Settings in
@@ -38,7 +39,7 @@ under the columns), the `/* ===== Pool page */` block of `app.css`. Tests: `Pool
 
 `PoolWaiting.Classify` in Core is the one place: four groups (`you`, `otherTask`, `slot`, `pool`) and a reason code
 (`PoolWaitCodes`). The status API sends `waiting` (one entry per task that is not running or merged, with `text` and
-`waitsFor`) and `waitCounts`. Only `you` counts as "Waiting for you" on the stepper, the tile and in the Inbox. The
+`waitsFor`) and `waitCounts`. Only `you` counts as "Waiting for you" on the tile, the bar and in the Inbox. The
 order matters: a parked record wins, then "waits for N", then a slot held for a dependency, then a triage question
 (the master answers it when unattended with the master on), then a pause, then a shared hot file or busy slots.
 A park reason it does not know is `you`/`parked`, so add a case when `PoolRunner` gets a new reason.
@@ -47,8 +48,10 @@ A park reason it does not know is `you`/`parked`, so add a case when `PoolRunner
 
 `PoolEstimate.Compute` in Core, pure. Percent = merged of planned (the bar's numbers: integration merges since the last
 final PR, merges into the base branch without one, merges of this run). Time left = tasks left / merges per hour over
-the last 3 hours of this run (the window starts no earlier than the run), at least 3 merges or "not enough data yet";
-the range uses the 1 and 6 hour rates. Tasks waiting for you or held by the pool are left out and named. The budget
+the last 3 hours of this run (the window starts no earlier than the run), at least 3 merges; the range uses the 1 and 6 hour rates.
+With fewer merges in this run (right after a restart) the rate comes from the gaps between the latest 20 merges of
+the integration branch, earlier runs included, leaving out gaps over 2 hours (night, pause, usage limit); only with
+fewer than 3 such gaps it says "not enough data yet". Tasks waiting for you or held by the pool are left out and named. The budget
 line: agent runs of the last 24 h of the daily limit, and when it is reached at the rate of the last 3 hours.
 `finishAt` is whole minutes: the page redraws only when the status JSON changes, so a value that moves every second
 would redraw (and drop the focus) on every read.
