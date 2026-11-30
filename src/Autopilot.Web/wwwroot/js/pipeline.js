@@ -219,11 +219,37 @@ export function stageModelTitle(models, stage) {
   return (models || []).filter(m => m.stage === stage).map(m => `${m.role}: ${m.model || 'default'}`).join(' · ');
 }
 
-function stepper(stages, models) {
-  return h('ol', { class: 'stepper', 'aria-label': 'Pipeline stages' }, stages.map(s =>
+/**
+ * What the Pipeline tab says is next (#605). Slice 1 knows one state: the task was never triaged and nothing runs on it.
+ * Returns { state, text, reason } or null (later slices add the other states).
+ */
+export function nextState(item, jobs = []) {
+  if (!item || item.closed || (item.state && String(item.state).toLowerCase() === 'closed')) return null;
+  if (jobsForTask(jobs, item.id).some(e => e.job && e.job.isActive)) return null;
+  if (!item.triage) return { state: 'not-triaged', text: 'This task has not been triaged yet. Triage decides whether an agent can do it.', reason: 'Waiting for triage' };
+  return null;
+}
+
+/**
+ * The banner above the steps, shared by the task panel and the task page (one panel, D-036): plain words for the state and
+ * one primary button for the next action. Null when no state applies.
+ */
+export function nextBanner(key, item, jobs, reload) {
+  const next = nextState(item, jobs);
+  if (!next) return null;
+  const button = h('button', { type: 'button', class: 'primary', 'data-action': 'triage-this',
+    onclick: ev => import('./tasks.js').then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }, 'Triage this task');
+  return h('div', { class: `next-banner ${next.state}`, 'data-part': 'next-banner', 'data-state': next.state, role: 'status' },
+    h('p', { class: 'next-text' }, next.text), h('div', { class: 'next-acts' }, button));
+}
+
+function stepper(stages, models, reason = null) {
+  const first = reason ? stages.findIndex(s => s.state !== 'done' && s.state !== 'current' && s.state !== 'problem') : -1;
+  return h('ol', { class: 'stepper', 'aria-label': 'Pipeline stages' }, stages.map((s, n) =>
     h('li', { class: `stage ${s.state}`, 'data-stage': s.step },
       h('span', { class: 'node', title: `${s.step}: ${s.state}` }, h('span', { class: 'sr-only' }, `${s.step}: ${s.state}`)),
       h('div', { class: 'stage-name' }, s.step),
+      n === first ? h('div', { class: 'stage-reason muted small', 'data-part': 'stage-reason' }, reason) : null,
       stageModelText(models, s.step) ? h('div', { class: 'stage-model muted small', 'data-part': 'stage-model', title: stageModelTitle(models, s.step) }, stageModelText(models, s.step)) : null,
       (s.subSteps || []).length ? h('ul', { class: 'substeps' }, latestSubSteps(s.subSteps).map(x => {
         const state = x.state || 'pending';
@@ -613,7 +639,8 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
         h('button', { type: 'button', class: 'link', 'data-action': 'edit-task', onclick: () => choose('task') }, 'Edit task'), triageAgain) : null),
     meta.length ? h('div', { class: 'meta pdetail-meta' }, meta) : null,
     body || h('div', { class: 'pdetail-pipeline' },
-      stepper(stages, steps && steps.models),
+      nextBanner(key, item, jobs, reload),
+      stepper(stages, steps && steps.models, (nextState(item, jobs) || {}).reason),
       questionsBlock(steps && steps.questions, question),
       jobsSection(key, jobsForTask(jobs, item.id), reload),
       runSection(key, item, reload, !!(c && c.byPool)),
