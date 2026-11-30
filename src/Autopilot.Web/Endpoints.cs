@@ -134,6 +134,12 @@ internal static class Endpoints
         project.MapPost("/azure-devops/import", (string key, ImportBody b, ProjectScopes p, SetupService s, CancellationToken ct) =>
             s.ImportAsync(p.Get(key), b.DryRun, b.Limit, ct));
 
+        // ----- images of task descriptions -----
+        project.MapPost("/attachments", (string key, HttpRequest request, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
+            AttachmentEndpoints.UploadAsync(p.Get(key), request, t, ct));
+        project.MapGet("/attachments/{name}", (string key, string name, HttpContext context, ProjectScopes p) =>
+            AttachmentEndpoints.Serve(p.Get(key), name, context));
+
         // ----- tasks -----
         var tasks = project.MapGroup("/tasks");
         tasks.MapGet("/", (string key, string? state, string? q, int? page, int? pageSize, ProjectScopes p, TaskOperations t, CancellationToken ct) =>

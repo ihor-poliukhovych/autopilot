@@ -418,7 +418,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 }
             }
 
-            found.Add(new PromptLibrary.TriageDependency(id, merged, dependency?.Title, dependency?.Body));
+            found.Add(new PromptLibrary.TriageDependency(id, merged, dependency?.Title, dependency?.Body, dependency?.Images));
         }
 
         return found;
@@ -429,7 +429,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         Write($"{item.Id}: triage");
         var dependencies = await ReadDependenciesAsync(item, baseCommit, ct).ConfigureAwait(false);
         var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, MergeGate.ProtectedPaths.Concat(ContextPaths.ProtectedPatterns(_config.Context)).ToList(), context, dependencies);
-        var run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt, [], ct).ConfigureAwait(false);
+        var images = (item.Images ?? []).Concat(dependencies.SelectMany(d => d.Images ?? [])).ToList();
+        var run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt, [], ct, images: images).ConfigureAwait(false);
         if (!run.Succeeded)
         {
             return new TriageItemResult(item.Id, item.Title, null, $"The triage agent failed: {run.Error}");
@@ -440,7 +441,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         {
             // A plan of layers (or too many slices) is refused once with the reason; triage answers again.
             Write($"{item.Id}: {error}; asking triage once more");
-            run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt + "\n\n" + PromptLibrary.SlicePlanRefusedNote(error), [], ct).ConfigureAwait(false);
+            run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt + "\n\n" + PromptLibrary.SlicePlanRefusedNote(error), [], ct, images: images).ConfigureAwait(false);
             if (!run.Succeeded)
             {
                 return new TriageItemResult(item.Id, item.Title, null, $"The triage agent failed: {run.Error}");
@@ -507,7 +508,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             Write($"{id}: implementer, {step.Label}");
             var run = await RunAgentAsync(id, AgentRole.Implementer, worktree,
                 PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, context: context, retry: number == first ? retry : null, slice: step),
-                writable, ct, round: number).ConfigureAwait(false);
+                writable, ct, round: number, images: item.Images).ConfigureAwait(false);
             if (!run.Succeeded)
             {
                 await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct).ConfigureAwait(false);
@@ -558,7 +559,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         var head = await _git.GetCommitAsync(branch, ct).ConfigureAwait(false);
         var writable = _config.WritablePaths;
         var fix = await RunAgentAsync(id, AgentRole.Implementer, worktree,
-            PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, review.Findings, context, slice: step), writable, ct, round: step.Number).ConfigureAwait(false);
+            PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, review.Findings, context, slice: step), writable, ct, round: step.Number, images: item.Images).ConfigureAwait(false);
         if (fix.Succeeded && await RunSliceChecksAsync(id, step, worktree, runFolder, ct).ConfigureAwait(false) is null)
         {
             await _git.CommitAllAsync(worktree, CommitMessages.Build(_config.CommitStyle, item, 2), ct).ConfigureAwait(false);
@@ -655,7 +656,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         var writable = _config.WritablePaths;
         var resolve = await RunAgentAsync(id, AgentRole.Implementer, worktree,
             PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, context: context,
-                conflicts: new PromptLibrary.MergeConflicts(_config.BaseBranch, conflicts)), writable, ct, Runs.AgentRunRoles.Conflicts).ConfigureAwait(false);
+                conflicts: new PromptLibrary.MergeConflicts(_config.BaseBranch, conflicts)), writable, ct, Runs.AgentRunRoles.Conflicts, images: item.Images).ConfigureAwait(false);
         if (resolve.Succeeded && conflicts.Count > 0 && !HasConflictMarkers(worktree, conflicts))
         {
             await _git.CommitAllAsync(worktree, message, ct).ConfigureAwait(false);
@@ -709,7 +710,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         ReportStage(item.Id, Pool.PoolStages.Reviewer(round));
         Write($"{item.Id}: reviewer");
         var diff = await _git.GetDiffAsync(baseCommit, branch, ct).ConfigureAwait(false);
-        var run = await RunAgentAsync(item.Id, AgentRole.Reviewer, worktree, PromptLibrary.ReviewerPrompt(item, triage, diff, context, depth), [], ct, round: round).ConfigureAwait(false);
+        var run = await RunAgentAsync(item.Id, AgentRole.Reviewer, worktree, PromptLibrary.ReviewerPrompt(item, triage, diff, context, depth), [], ct, round: round, images: item.Images).ConfigureAwait(false);
         return OutputParser.TryParseReview(run, out var review, out _) ? review : null;
     }
 
@@ -735,7 +736,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     private async Task<AgentRunResult> RunAgentAsync(
         string id, AgentRole role, string workingDirectory, string prompt, IReadOnlyList<string> writablePaths, CancellationToken ct,
-        string? recordAs = null, int? round = null, Func<Task<string?>>? postCheck = null)
+        string? recordAs = null, int? round = null, Func<Task<string?>>? postCheck = null, IReadOnlyList<WorkItemImage>? images = null)
     {
         var runFolder = ProjectPaths.RunFolder(_projectRoot, id, options.DataFolder);
         var number = NextRunNumber(runFolder);
@@ -785,7 +786,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             mcpServers,
             configuredCommands,
             model,
-            effort);
+            effort,
+            images?.Select(i => i.Path).Distinct(StringComparer.Ordinal).ToList());
 
         AgentRunResult result;
         var step = AgentRunRecorder?.Begin(id, recordAs ?? roleName, round);
