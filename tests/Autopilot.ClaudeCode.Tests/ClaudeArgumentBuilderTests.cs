@@ -43,6 +43,28 @@ public class ClaudeArgumentBuilderTests
     }
 
     [Fact]
+    public void Options_model_and_effort_are_passed()
+    {
+        var args = Build(options: TestData.Options() with { Model = "opus", Effort = "high" });
+        Assert.Equal("opus", ValueOf(args, "--model"));
+        Assert.Equal("high", ValueOf(args, "--effort"));
+    }
+
+    [Fact]
+    public void Options_model_overrides_the_role_model()
+    {
+        var args = Build(RoleConfig.ImplementerDefault with { Model = "haiku" }, options: TestData.Options() with { Model = "opus" });
+        Assert.Equal("opus", ValueOf(args, "--model"));
+        Assert.Equal(1, args.Count(a => a == "--model"));
+    }
+
+    [Fact]
+    public void Effort_is_left_out_when_not_set()
+    {
+        Assert.DoesNotContain("--effort", Build());
+    }
+
+    [Fact]
     public void System_prompt_goes_through_a_file()
     {
         var args = Build();
