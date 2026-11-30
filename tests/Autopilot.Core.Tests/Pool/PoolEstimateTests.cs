@@ -22,6 +22,21 @@ public sealed class PoolEstimateTests
         Assert.Equal(0, PoolEstimate.Compute(Input(done: 0, total: 0, left: 0)).Percent);
     }
 
+    // Owner, 30 Nov: after a restart the run has no merges yet; the recent merges of earlier runs give the rate,
+    // and a gap over 2 hours (the pool stood still, for example at night) is not counted as working time.
+    [Fact]
+    public void A_fresh_run_takes_the_rate_from_recent_merges_of_earlier_runs_without_idle_gaps()
+    {
+        DateTimeOffset[] history = [.. Enumerable.Range(0, 7).Select(i => Now.AddHours(-10).AddMinutes(-20 * i)), Now.AddMinutes(-30)];
+        var e = PoolEstimate.Compute(Input(left: 9, merges: [], start: Now.AddMinutes(-40)) with { History = history });
+
+        // Six 20-minute gaps kept (the 10-hour gap to the newest merge is idle): 3 an hour; 9 left: 3 hours.
+        Assert.Equal(PoolEstimateStates.Estimate, e.State);
+        Assert.Equal(3.0, e.PerHour);
+        Assert.Equal(180, e.Minutes);
+        Assert.Equal(Now.AddMinutes(180), e.FinishAt);
+    }
+
     [Fact]
     public void Two_merges_in_three_hours_are_not_enough_data()
     {
