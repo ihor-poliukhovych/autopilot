@@ -167,6 +167,82 @@ public sealed class PipelineNextBannerTests
         Assert.Contains(lines, l => l.Contains("@media (max-width: 640px)", StringComparison.Ordinal) && l.Contains(".next-acts", StringComparison.Ordinal));
     }
 
+    private const string RecordingApi = """
+        export const calls = [];
+        export const get = async url => { calls.push({ get: url }); return {}; };
+        export const post = async (url, body) => { calls.push({ url, body }); return {}; };
+        export const put = async () => ({});
+        export const del = async () => ({});
+        export const upload = async () => ({});
+        export const api = async () => ({});
+        export class ApiError extends Error {}
+        """;
+
+    [Fact]
+    public void The_Implement_now_button_calls_POST_start_for_the_task_and_Add_to_the_pool_posts_the_pool()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + AgentInfo + """
+            const api = await import('./api.js');
+            globalThis.window = globalThis;
+            const p = panel({ ...ready, id: 7 });
+            const click = async action => {
+              const b = find(p, e => e.attrs['data-action'] === action)[0];
+              b.listeners.click({ currentTarget: b });
+              await new Promise(r => setTimeout(r, 300));
+            };
+            await click('implement-now');
+            await click('add-to-pool');
+            console.log(JSON.stringify(api.calls.filter(c => c.url).map(c => c.url)));
+            """, RecordingApi);
+        if (r is not { } v) return;
+        Assert.Equal(["/projects/k/tasks/7/start", "/projects/k/pool"], v.EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
+    public void The_task_panel_reads_the_jobs_and_the_pool_state_on_every_reload_and_passes_them_to_the_panel()
+    {
+        var js = WwwrootFiles.Read("js/tasks.js");
+        var start = js.IndexOf("async function renderTaskPanel", StringComparison.Ordinal);
+        Assert.True(start > 0);
+        var body = js[start..js.IndexOf("function triageNotes", start, StringComparison.Ordinal)];
+        Assert.Contains("/runs`", body, StringComparison.Ordinal);
+        Assert.Contains("const reload = async () => { await refresh(); paint();", body, StringComparison.Ordinal);
+        Assert.Contains("runningOf(sel.data, jobs)", body, StringComparison.Ordinal);
+        Assert.Contains("state, paint, jobs, reload", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("paint, [], reload", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_task_panel_path_shows_Running_now_and_disables_Implement_now_for_the_jobs_it_reads()
+    {
+        // The panel gets the jobs of /runs ({ job }) and the running map of runningOf: the same inputs renderTaskPanel builds.
+        var r = PipelineLiveStepsTests.RunNode(Setup + AgentInfo + """
+            const { runningOf } = await import('./pipeline.js');
+            const runs = { jobs: [{ job: { id: 'j1', workItemId: 1, kind: 'implement', isActive: true, status: 'running', step: 'Gate', startedAt: '2026-11-30T10:05:00Z' } }] };
+            const running = runningOf({ items: [ready], poolRunning: {} }, runs.jobs).get('1') || null;
+            const p = detailPanel('k', ready, card(), { tab: 'progress' }, () => {}, runs.jobs, async () => {}, null, null, { from: 'tasks', pool: 'running', running });
+            const triageRuns = [{ job: { id: 'j2', workItemId: 1, kind: 'triage', isActive: true, status: 'running' } }];
+            const q = detailPanel('k', ready, card(), { tab: 'progress' }, () => {}, triageRuns, async () => {}, null, null, { from: 'tasks', pool: 'running', running: runningOf({}, triageRuns).get('1') || null });
+            console.log(JSON.stringify({ implementing: agent(p), triaging: agent(q) }));
+            """);
+        if (r is not { } v) return;
+        var a = v.GetProperty("implementing");
+        Assert.Contains("Running now", a.GetProperty("banner")[0].GetString());
+        Assert.Equal(0, a.GetProperty("implement").GetArrayLength());
+        var t = Assert.Single(v.GetProperty("triaging").GetProperty("implement").EnumerateArray());
+        Assert.True(t.GetProperty("disabled").GetBoolean());
+    }
+
+    [Fact]
+    public void The_pool_run_address_opens_the_confirm_dialog_of_pool_js_and_the_banner_links_to_it()
+    {
+        var js = WwwrootFiles.Read("js/pool.js");
+        Assert.Contains("rest[0] === 'run'", js, StringComparison.Ordinal);
+        Assert.Contains("runPool(run.resume)", js, StringComparison.Ordinal);
+        Assert.Contains("title: 'Run this pool?'", js, StringComparison.Ordinal);
+        Assert.Contains("link(key, 'pool/run')", WwwrootFiles.Read("js/pipeline.js"), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void An_agent_ready_task_already_in_the_pool_offers_no_Implement_now()
     {

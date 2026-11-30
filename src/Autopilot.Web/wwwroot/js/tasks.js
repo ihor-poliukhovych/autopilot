@@ -501,18 +501,25 @@ async function renderTaskPanel(ctx, sel, changed) {
   let steps = null;
   let question = null;
   let pool = null;
-  const running = runningOf(sel.data, []).get(id) || null;
-  const reload = async () => { await changed?.(); };
+  let jobs = [];
+  // The task's background jobs and the pool state, read again on every reload so the banner never goes stale.
+  const refresh = async () => {
+    const [runs, status] = await Promise.all([get(`${base(key)}/runs`).catch(() => null), get(`${base(key)}/pool/status`).catch(() => null)]);
+    if (runs && Array.isArray(runs.jobs)) jobs = runs.jobs;
+    if (status) pool = poolStateOf(status);
+  };
+  const reload = async () => { await refresh(); paint(); await changed?.(); };
   const paint = () => {
     if (String(sel.id) !== id) return;
+    const running = runningOf(sel.data, jobs).get(id) || null;
     if (state.tab === 'progress' && !question && needsAnswer(item, card)) {
       question = { element: null };
       questionBlock(key, item, reload).then(q => { question = q; paint(); }).catch(e => toast(e.message, true));
     }
-    clear(view).append(detailPanel(key, item, card, state, paint, [], reload, steps, question && question.element, { from: 'tasks', pool, running, taskTab: taskBody, hash: null }));
+    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, taskTab: taskBody, hash: null }));
   };
   paint();
-  get(`${base(key)}/pool/status`).then(s => { pool = poolStateOf(s); if (item.inPool && pool && pool !== 'running') paint(); }).catch(() => {});
+  refresh().then(paint).catch(() => {});
   await renderDetail({ ...ctx, view: taskBody }, id, changed, { inPanel: true, titles: treeTitles(sel.tree), open: sel.open });
   try { steps = await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`); } catch { steps = null; }
   // Repaint only when the steps show: on the Pipeline tab, or a running step that adds it. The Task tab keeps its form.
