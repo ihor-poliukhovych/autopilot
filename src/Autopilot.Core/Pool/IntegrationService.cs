@@ -34,7 +34,7 @@ public sealed class IntegrationService(
 
     private static readonly string[] NeverMergedInto = ["main", "master"];
 
-    private readonly Func<string, CancellationToken, Task<(bool Ok, string Message)>> _verify = verify ?? ((path, ct) => BuildAndTestAsync(config, path, ct));
+    private readonly Func<string, CancellationToken, Task<(bool Ok, string Message)>> _verify = verify ?? ((path, ct) => BuildAndTestAsync(config, path, ct, Local.ProjectPaths.SetupCacheFolder(git.RepositoryPath)));
 
     public bool Enabled => config.Pool.Integration.Enabled;
 
@@ -475,8 +475,17 @@ public sealed class IntegrationService(
     /// The final PR check and the post-merge check: always the configured build and test commands in
     /// full. <c>gate.scope</c> only applies to the gate of a single task, never here.
     /// </summary>
-    public static async Task<(bool Ok, string Message)> BuildAndTestAsync(AutopilotConfig config, string path, CancellationToken ct)
+    public static async Task<(bool Ok, string Message)> BuildAndTestAsync(AutopilotConfig config, string path, CancellationToken ct, string? setupCacheFolder = null)
     {
+        if (!string.IsNullOrWhiteSpace(config.Commands.Setup))
+        {
+            var setup = await Facts.SetupStep.RunAsync(config.Commands.Setup, path, setupCacheFolder, TimeSpan.FromMinutes(30), null, config.PassEnvironment, ct).ConfigureAwait(false);
+            if (!setup.Ok)
+            {
+                return (false, $"{Facts.SetupStep.FailureMessage(config.Commands.Setup)}\n{setup.Result!.StandardOutput}\n{setup.Result.StandardError}".Trim());
+            }
+        }
+
         foreach (var (name, command) in new[] { ("build", config.Commands.Build), ("test", config.Commands.Test) })
         {
             var result = await ShellRunner.RunAsync(command, path, TimeSpan.FromMinutes(30), null, ct, config.PassEnvironment).ConfigureAwait(false);

@@ -85,6 +85,9 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     /// </summary>
     public string? BaseCacheFolder { get; init; }
 
+    /// <summary>Where successful setup runs are remembered by lock file hash; null runs setup every time.</summary>
+    public string? SetupCacheFolder { get; init; }
+
     /// <summary>Part of the cache key, so a new tool version never reuses an old result.</summary>
     public string ToolVersion { get; init; } = DefaultToolVersion;
 
@@ -296,13 +299,20 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         {
             if (!string.IsNullOrWhiteSpace(config.Commands.Setup))
             {
-                log.AppendLine($"== {label} setup: {config.Commands.Setup}");
-                var setup = await ShellRunner.RunAsync(config.Commands.Setup, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
-                AppendLog(log, setup);
-                if (!setup.Succeeded)
+                var setup = await SetupStep.RunAsync(config.Commands.Setup, path, SetupCacheFolder, CommandTimeout, CommandEnvironment, config.PassEnvironment, ct).ConfigureAwait(false);
+                if (setup.Skipped)
                 {
-                    log.AppendLine($"Setup failed: the setup command \"{config.Commands.Setup}\" did not succeed, so build and test were not run. Fix the setup command (commands.setup) or the output above.");
-                    return new CheckoutRun(false, false, TrxCounts.None, setup, null, config.Commands.Test);
+                    log.AppendLine($"== {label} setup skipped: unchanged since the last successful run (cache key {setup.Key[..12]}): {config.Commands.Setup}");
+                }
+                else
+                {
+                    log.AppendLine($"== {label} setup: {config.Commands.Setup}");
+                    AppendLog(log, setup.Result!);
+                    if (!setup.Ok)
+                    {
+                        log.AppendLine(SetupStep.FailureMessage(config.Commands.Setup));
+                        return new CheckoutRun(false, false, TrxCounts.None, setup.Result!, null, config.Commands.Test, SetupFailed: true);
+                    }
                 }
             }
 
@@ -597,4 +607,5 @@ public sealed record CheckoutRun(
     string TestCommand,
     bool FromCache = false,
     TestPlan? Plan = null,
-    IReadOnlyList<string>? FlakyTests = null);
+    IReadOnlyList<string>? FlakyTests = null,
+    bool SetupFailed = false);
