@@ -205,7 +205,7 @@ public static class ConfigLoader
 
         ValidateWebhook(config.Notifications?.Webhook, problems);
         ValidatePool(config, problems);
-        ValidateModelSettings("",config.Model, config.Effort, problems);
+        ValidateModelSettings("", config.Model, config.Effort, problems);
         ValidateModelSettings("pool.", config.Pool?.Model, config.Pool?.Effort, problems);
 
         if (config.Gate is null)

@@ -224,7 +224,7 @@ public sealed class PoolRunner(
         }
 
         // Deliveries run beside the pool: a slow or failing webhook never holds a slot or fails a task.
-        var deliveries = new List<Task>();
+        var deliveries = new System.Collections.Concurrent.ConcurrentBag<Task>();
         void Notify(string taskId, string state, string? link)
         {
             if (_options.Notifier is not { } notifier)
@@ -635,7 +635,7 @@ public sealed class PoolRunner(
                     Notify(doneId, outcome.Bucket switch
                     {
                         BucketDone => WebhookEvents.Done,
-                        BucketNeedsHuman => WebhookEvents.NeedsHuman,
+                        BucketNeedsHuman or BucketParked => WebhookEvents.NeedsHuman,
                         _ => WebhookEvents.Failed,
                     }, outcome.Result!.Location);
                     break;
@@ -658,7 +658,8 @@ public sealed class PoolRunner(
             }
         }
 
-        await Task.WhenAll(deliveries).ConfigureAwait(false);
+        // A slow webhook gets a short grace period at the end of the run, never more.
+        await Process.ProcessRunner.WaitAtMostAsync(Task.WhenAll(deliveries), TimeSpan.FromSeconds(15)).ConfigureAwait(false);
         await recheckTask.ConfigureAwait(false);
         await aheadCts.CancelAsync().ConfigureAwait(false);
         await aheadTask.ConfigureAwait(false);

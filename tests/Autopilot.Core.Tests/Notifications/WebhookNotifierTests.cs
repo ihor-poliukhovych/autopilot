@@ -63,14 +63,14 @@ public class WebhookNotifierTests
     public void Webhook_settings_are_read_from_autopilot_json()
     {
         var config = ConfigLoader.Parse("""
-            { "notifications": { "webhook": { "url": "https://hooks.example/x", "events": ["failed"], "secretEnv": "HOOK_SECRET" } } }
+            { "notifications": { "webhook": { "url": "https://hooks.example/x", "events": ["failed"], "secretEnvVar": "HOOK_SECRET" } } }
             """);
 
         var webhook = config.Notifications.Webhook;
         Assert.True(webhook.Enabled);
         Assert.Equal("https://hooks.example/x", webhook.Url);
         Assert.Equal(["failed"], webhook.Events);
-        Assert.Equal("HOOK_SECRET", webhook.SecretEnv);
+        Assert.Equal("HOOK_SECRET", webhook.SecretEnvVar);
         Assert.Empty(ConfigLoader.Validate(config));
     }
 

@@ -22,7 +22,7 @@ public sealed record WebhookConfig
 
     /// <summary>Name of the environment variable that holds the shared secret. Never the secret itself.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? SecretEnv { get; init; }
+    public string? SecretEnvVar { get; init; }
 
     public bool Enabled => !string.IsNullOrWhiteSpace(Url);
 
