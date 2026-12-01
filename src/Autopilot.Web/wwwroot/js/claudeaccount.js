@@ -56,6 +56,22 @@ export function notSignedInBanner(message) {
 }
 
 /**
+ * What the agents use, for a person whose sign-in is not seen: the program, the config folder and, while not signed
+ * in, the command that signs in for that folder.
+ */
+export function agentSetup(account) {
+  const setup = h('div', { class: 'stack', 'data-part': 'claude-setup' });
+  if (!account.configFolder) return setup;
+  const from = account.configFolderVariable ? `set by ${account.configFolderVariable} where Autopilot runs` : 'the default';
+  setup.append(h('p', { class: 'muted' }, `The agents start ${account.executable || 'claude (not found on PATH)'} and read the config folder ${account.configFolder} (${from}).`));
+  if (!account.loggedIn && account.signInCommand) {
+    setup.append(h('p', {}, 'Signed in and still see this? The sign-in may have gone to another program or config folder. Run this in a terminal on this computer, sign in, then press Check again:'),
+      commandBox(account.signInCommand));
+  }
+  return setup;
+}
+
+/**
  * The Settings block: the account, "Sign in again" and "Check again". Check again makes a real call the way the
  * agents do, so "signed in" is shown only when that works. After "Sign in again" it checks every few seconds.
  */
@@ -67,7 +83,9 @@ export function claudeAccountBlock() {
     status.append(account.loggedIn
       ? h('p', {}, badge('signed in', 'ok'), ' ', h('b', {}, account.email || 'unknown email'), account.plan || account.subscription ? ` (${account.plan || account.subscription})` : '')
       : h('p', {}, badge('not signed in', 'bad'), ' ', account.problem || 'Claude Code is not signed in on this computer.'));
-    if (!account.loggedIn && !guide.firstChild) guide.append(signInGuide({ started: false, command: 'claude auth login', problem: 'Sign in again with the button above, or run the command by hand.' }));
+    status.append(agentSetup(account));
+    // The setup above already has the exact command; without it the general one is shown.
+    if (!account.loggedIn && !account.signInCommand && !guide.firstChild) guide.append(signInGuide({ started: false, command: 'claude auth login', problem: 'Sign in again with the button above, or run the command by hand.' }));
     if (account.loggedIn) clear(guide);
   };
   const load = async () => {
