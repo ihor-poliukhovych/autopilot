@@ -1,0 +1,153 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Text.Json;
+
+namespace Autopilot.Web.Tests;
+
+/// <summary>The model behind the sectioned Settings page (settingsmodel.js, run in Node; skipped when Node is missing) and the shared wizard steps.</summary>
+public sealed class SettingsModelTests
+{
+    private const string Script = """
+        const { SECTIONS, createSettingsModel } = await import('./settingsmodel.js');
+        const make = () => ({
+          repositoryFolder: 'C:\\code\\app', key: 'app', displayName: 'App', baseBranch: 'main',
+          buildCommand: 'dotnet build', testCommand: 'dotnet test', writablePaths: ['src/**'], riskPaths: [], testPaths: [], context: [], trust: 'low',
+          taskSource: 'azure-devops',
+          ado: { organizationUrl: 'https://dev.azure.com/o', project: 'p', repository: 'r', auth: 'pat', query: '', tokenVariable: 'AUTOPILOT_PAT', tenantVariable: '', clientIdVariable: '', clientSecretVariable: '' },
+          identity: { name: 'Autopilot', email: 'a@localhost' }, maxFilesChanged: 6, maxSourceLinesChanged: 150, branchTemplate: 'autopilot/{id}',
+        });
+
+        // 1. the base branch dirties and saves only General
+        const d1 = make(); const m1 = createSettingsModel(d1);
+        const cleanAtStart = m1.dirtySections();
+        d1.baseBranch = 'develop';
+        d1.buildCommand = 'dotnet build -c Release'; // an unsaved edit in another section
+        const dirtyBoth = m1.dirtySections();
+        const general = m1.sectionPayload('general');
+        const generalSaved = { baseBranch: general.baseBranch, buildCommand: general.buildCommand };
+        m1.markSaved('general');
+        const afterSave = m1.dirtySections();
+        m1.undo('build');
+        const afterUndo = { build: d1.buildCommand, dirty: m1.dirtySections() };
+
+        // 2. the Azure DevOps variable names count as dirty and travel in the payload
+        const names = ['tokenVariable', 'tenantVariable', 'clientIdVariable', 'clientSecretVariable'];
+        const ado = {};
+        for (const n of names) {
+          const d = make(); const m = createSettingsModel(d);
+          d.ado[n] = 'AUTOPILOT_X';
+          ado[n] = { dirty: m.dirtySections(), sent: m.sectionPayload('tasks').ado[n], notInGeneral: m.sectionPayload('general').ado[n] };
+        }
+
+        // 3. status chips and the rest-of-settings section
+        const d3 = make(); const m3 = createSettingsModel(d3);
+        const okChip = m3.status('general');
+        d3.baseBranch = ''; const attention = m3.status('general');
+        d3.repositoryFolder = ''; d3.key = ''; const notSet = m3.status('general');
+        const d4 = make(); const m4 = createSettingsModel(d4);
+        d4.branchTemplate = 'x/{id}';
+        const naming = { dirty: m4.dirtySections(), sent: m4.sectionPayload('advanced').branchTemplate, generalSent: m4.sectionPayload('general').branchTemplate };
+
+        console.log(JSON.stringify({ cleanAtStart, dirtyBoth, generalSaved, afterSave, afterUndo, ado, okChip, attention, notSet, naming, ids: SECTIONS.map(s => s.id) }));
+        """;
+
+    private static string Wwwroot(string relative)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var path = Path.Combine(dir.FullName, "src", "Autopilot.Web", "wwwroot", relative);
+            if (File.Exists(path)) return path;
+            dir = dir.Parent;
+        }
+
+        throw new FileNotFoundException(relative);
+    }
+
+    private static JsonElement? RunNode()
+    {
+        var work = Path.Combine(Path.GetTempPath(), "autopilot-settings-model-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(work);
+        try
+        {
+            File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
+            File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
+            File.Copy(Wwwroot("js/settingsmodel.js"), Path.Combine(work, "settingsmodel.js"));
+            var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work, StandardOutputEncoding = System.Text.Encoding.UTF8 };
+            info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
+            Process process;
+            try { process = Process.Start(info)!; }
+            catch (Win32Exception) { return null; }
+            using (process)
+            {
+                var error = process.StandardError.ReadToEndAsync();
+                var output = process.StandardOutput.ReadToEnd();
+                process.WaitForExit();
+                Assert.True(process.ExitCode == 0, error.Result);
+                return JsonDocument.Parse(output).RootElement.Clone();
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(work, true); } catch (IOException) { }
+        }
+    }
+
+    private static string[] Strings(JsonElement e) => e.EnumerateArray().Select(x => x.GetString()!).ToArray();
+
+    [Fact]
+    public void Changing_the_base_branch_dirties_and_saves_only_General()
+    {
+        if (RunNode() is not { } r) return;
+        Assert.Empty(Strings(r.GetProperty("cleanAtStart")));
+        Assert.Equal(["general", "build"], Strings(r.GetProperty("dirtyBoth")));
+        var saved = r.GetProperty("generalSaved");
+        Assert.Equal("develop", saved.GetProperty("baseBranch").GetString());
+        Assert.Equal("dotnet build", saved.GetProperty("buildCommand").GetString()); // the unsaved Build edit is not sent
+        Assert.Equal(["build"], Strings(r.GetProperty("afterSave")));
+        var undo = r.GetProperty("afterUndo");
+        Assert.Equal("dotnet build", undo.GetProperty("build").GetString());
+        Assert.Empty(Strings(undo.GetProperty("dirty")));
+    }
+
+    [Theory]
+    [InlineData("tokenVariable")]
+    [InlineData("tenantVariable")]
+    [InlineData("clientIdVariable")]
+    [InlineData("clientSecretVariable")]
+    public void Azure_DevOps_variable_names_are_dirty_and_in_the_tasks_payload(string name)
+    {
+        if (RunNode() is not { } r) return;
+        var ado = r.GetProperty("ado").GetProperty(name);
+        Assert.Equal(["tasks"], Strings(ado.GetProperty("dirty")));
+        Assert.Equal("AUTOPILOT_X", ado.GetProperty("sent").GetString());
+        Assert.NotEqual("AUTOPILOT_X", ado.GetProperty("notInGeneral").GetString());
+    }
+
+    [Fact]
+    public void Status_chip_reads_ok_needs_attention_or_not_set_and_other_settings_fall_into_Advanced()
+    {
+        if (RunNode() is not { } r) return;
+        Assert.Equal("ok", r.GetProperty("okChip").GetString());
+        Assert.Equal("attention", r.GetProperty("attention").GetString());
+        Assert.Equal("notset", r.GetProperty("notSet").GetString());
+        var naming = r.GetProperty("naming");
+        Assert.Equal(["advanced"], Strings(naming.GetProperty("dirty")));
+        Assert.Equal("x/{id}", naming.GetProperty("sent").GetString());
+        Assert.NotEqual("x/{id}", naming.GetProperty("generalSent").GetString());
+        Assert.Equal(["general", "build", "access", "tasks", "agent", "advanced"], Strings(r.GetProperty("ids")));
+    }
+
+    [Fact]
+    public void Settings_and_the_wizard_share_the_STEPS_components_from_setupform()
+    {
+        var settings = File.ReadAllText(Wwwroot("js/settings.js"));
+        var wizard = File.ReadAllText(Wwwroot("js/wizard.js"));
+        Assert.Matches(@"import \{[^}]*\bSTEPS\b[^}]*\} from './setupform.js'", settings);
+        Assert.Matches(@"import \{[^}]*\bSTEPS\b[^}]*\} from './setupform.js'", wizard);
+        // The section bodies are the steps' own build functions, picked by the step ids the model lists.
+        Assert.Contains("STEPS.find(d => d.id === stepId)", settings);
+        Assert.Contains("def.build(draft, { mode: 'edit', projectKey: key })", settings);
+        Assert.Contains("steps: [1]", File.ReadAllText(Wwwroot("js/settingsmodel.js")));
+    }
+}

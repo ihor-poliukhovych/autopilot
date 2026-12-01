@@ -79,35 +79,29 @@ public sealed class SettingsLayoutTests
     }
 
     [Fact]
-    public void Page_has_no_title_and_uses_bands_a_stats_strip_and_the_two_column_layout()
+    public void Page_has_no_title_and_shows_one_section_band_at_a_time_in_the_two_column_layout()
     {
         var js = Wwwroot("js/settings.js");
         Assert.DoesNotContain("h('h1'", js);
         Assert.DoesNotContain("Project settings", js);
         Assert.DoesNotContain("page-head", js);
         Assert.Contains("class: 'set-band'", js);
-        Assert.Contains("class: 'stats-strip settings-stats'", js);
         Assert.Contains("class: 'app-layout settings-layout'", js);
         Assert.Contains("class: 'settings-page', 'data-page': 'settings'", js);
-        foreach (var title in new[] { "'Merging'", "'Task source'", "'Naming'", "'Context documents'" })
-            Assert.Contains("title: " + title, js);
-        // Every wizard step (1 to 5) sits in exactly one group.
-        var steps = Regex.Matches(js, @"steps: \[([\d, ]*)\]").SelectMany(m => m.Groups[1].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Select(int.Parse).OrderBy(i => i);
+        var model = Wwwroot("js/settingsmodel.js");
+        foreach (var title in new[] { "'General'", "'Build and tests'", "'Access and safety'", "'Tasks and tracker'", "'Agent'", "'Advanced'" })
+            Assert.Contains("title: " + title, model);
+        // Every wizard step (1 to 5) sits in exactly one section.
+        var steps = Regex.Matches(model, @"steps: \[([\d, ]*)\]").SelectMany(m => m.Groups[1].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Select(int.Parse).OrderBy(i => i);
         Assert.Equal(new[] { 1, 2, 3, 4, 5 }, steps);
     }
 
     [Fact]
-    public void Stats_strip_comes_from_the_loaded_setup_draft_without_a_new_endpoint()
+    public void Settings_reads_only_the_setup_draft_and_context_files_on_load_and_open()
     {
         var js = Wwwroot("js/settings.js");
         var gets = Regex.Matches(js, @"get\(`([^`]*)`").Select(m => m.Groups[1].Value).ToArray();
         Assert.All(gets, g => Assert.Matches(@"^\$\{base\(key\)\}/(setup|context|context/file\?path=.*)$", g));
-        var stats = Regex.Match(js, @"export function settingsStats\(draft\) \{(.*?)\n\}", RegexOptions.Singleline).Groups[1].Value;
-        Assert.NotEmpty(stats);
-        Assert.DoesNotContain("get(", stats);
-        Assert.DoesNotContain("fetch(", stats);
-        foreach (var label in new[] { "'Base branch'", "'Task source'", "'Trust'", "'Gate'", "'Context'" })
-            Assert.Contains(label, stats);
     }
 
     [Theory]

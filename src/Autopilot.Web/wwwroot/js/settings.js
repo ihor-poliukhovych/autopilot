@@ -1,157 +1,148 @@
 import { get, put } from './api.js';
 import { claudeAccountBlock } from './claudeaccount.js';
-import { h, clear, toast, busy, badge, field } from './dom.js';
-import { connectAzureDevOps } from './connect.js';
+import { h, clear, toast, busy, badge } from './dom.js';
 import { importPanel } from './importpanel.js';
 import { modelPanel } from './modelpanel.js';
 import { notifyPanel } from './notifypanel.js';
 import { settingsNamingBlock } from './naming.js';
 import { repoAssetsBlock } from './repoassets.js';
-import { STEPS, TRUST_LEVELS, trustField, runChecks, gateLimitProblems, MODEL_FIELDS, modelsSection, modelIdProblem } from './setupform.js';
+import { STEPS, trustField, runChecks, gateLimitProblems, MODEL_FIELDS, modelsSection, modelIdProblem } from './setupform.js';
 import { updateBlock } from './update.js';
+import { SECTIONS, STATUS_TEXT, createSettingsModel, getPath, sectionById } from './settingsmodel.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
+const CHIP_KIND = { ok: 'ok', attention: 'warn', notset: '' };
 
 /**
- * The groups of the Settings page, built from the existing sections: the Merging note, the wizard steps
- * (by step id) and the Context documents editor. Each group gets a header band on the right and a 36px row
- * in the left column.
+ * The Settings page: a left list of sections, one section on screen at a time. The body of a section is built
+ * from the same STEPS components as the setup wizard (setupform.js), and only when the section is opened, so
+ * nothing is read or checked for sections nobody looks at. Save is per section (settingsmodel.js).
  */
-export const SETTINGS_GROUPS = [
-  { id: 'merging', title: 'Merging', steps: [] },
-  { id: 'repository', title: 'Repository', steps: [1, 2] },
-  { id: 'task-source', title: 'Task source', steps: [4] },
-  { id: 'agent', title: 'Agent and paths', steps: [3, 5] },
-  { id: 'naming', title: 'Naming', steps: [] },
-  { id: 'models', title: 'Models', steps: [] },
-  { id: 'notifications', title: 'Notifications', steps: [] },
-  { id: 'claude', title: 'Claude Code account', steps: [] },
-  { id: 'repo-assets', title: 'Repository assets', steps: [] },
-  { id: 'updates', title: 'Autopilot version', steps: [] },
-  { id: 'context', title: 'Context documents', steps: [] },
-];
-
-const trustLabel = value => (TRUST_LEVELS.find(([v]) => v === value) || [value, value || 'not set'])[1];
-const sourceLabel = draft => (draft.taskSource === 'local' ? 'Local' : 'Azure DevOps');
-
-/** The stats strip items: [label, value], all taken from the loaded setup draft (no extra request). */
-export function settingsStats(draft) {
-  return [
-    ['Base branch', draft.baseBranch || 'not set'],
-    ['Task source', sourceLabel(draft)],
-    ['Trust', trustLabel(draft.trust)],
-    ['Gate', `${draft.maxFilesChanged} files, ${draft.maxSourceLinesChanged} lines outside tests`],
-    ['Context', `${(draft.context || []).length} paths`],
-  ];
-}
-
-/** The short value shown next to each group in the left column. */
-function groupValue(id, draft) {
-  switch (id) {
-    case 'merging': return 'by a person';
-    case 'repository': return draft.baseBranch || '';
-    case 'task-source': return sourceLabel(draft);
-    case 'agent': return `trust ${trustLabel(draft.trust).toLowerCase()}`;
-    case 'repo-assets': return draft.repoAssets || 'none';
-    case 'claude': return 'this computer';
-    case 'notifications': return 'webhook';
-    case 'naming': return draft.branchTemplate || 'defaults';
-    case 'models': return `${MODEL_FIELDS.filter(f => (f.path.split('.').reduce((o, k) => (o == null ? o : o[k]), draft) || '') !== '').length} of ${MODEL_FIELDS.length} set`;
-    case 'updates': return 'updates';
-    default: return `${(draft.context || []).length} paths`;
-  }
-}
-
-function statsStripFor(draft) {
-  return h('div', { class: 'stats-strip settings-stats', role: 'group', 'aria-label': 'Settings summary' },
-    ...settingsStats(draft).map(([label, value]) => h('span', { class: 'settings-stat' }, h('span', { class: 'settings-stat-label' }, label), h('b', {}, String(value)))));
-}
-
 export async function render({ view, key, refreshState }) {
   const draft = await get(`${base(key)}/setup`);
-  const mode = 'edit';
+  const model = createSettingsModel(draft);
   const original = { ...draft };
+  let knownModels = null;
+  let current = SECTIONS[0].id;
 
-  const bands = {};
   const right = h('div', { class: 'app-right settings-groups' });
-  for (const g of SETTINGS_GROUPS) {
-    const band = h('h2', { class: 'set-band', id: `settings-${g.id}`, tabindex: '-1' }, g.title);
-    const body = h('div', { class: 'set-group-body' });
-    bands[g.id] = { band, body };
-    right.append(h('section', { class: 'set-group', 'aria-labelledby': `settings-${g.id}` }, band, body));
+  const barBox = h('div', { class: 'set-bar-box', 'aria-live': 'polite' });
+  const navButtons = {};
+  const nav = h('nav', { class: 'card set-nav', 'aria-label': 'Settings sections' },
+    ...SECTIONS.map(s => {
+      const chip = h('span', { class: 'set-row-value' });
+      const button = h('button', { type: 'button', class: 'set-row', 'data-section': s.id, onclick: () => open(s.id) },
+        h('span', { class: 'set-row-name' }, s.title), chip);
+      navButtons[s.id] = { button, chip };
+      return button;
+    }));
+  const left = h('div', { class: 'app-left settings-left' }, nav,
+    h('p', { class: 'hint' }, 'The same pieces as the setup wizard. Each section is saved on its own.'));
+  view.append(h('div', { class: 'settings-page', 'data-page': 'settings' }, h('div', { class: 'app-layout settings-layout' }, left, right)));
+
+  /** Status chips and the dirty mark in the left list. */
+  function paintNav() {
+    for (const s of SECTIONS) {
+      const { button, chip } = navButtons[s.id];
+      const status = model.status(s.id);
+      button.classList.toggle('current', s.id === current);
+      if (s.id === current) button.setAttribute('aria-current', 'true'); else button.removeAttribute('aria-current');
+      button.classList.toggle('dirty', model.isDirty(s.id));
+      clear(chip);
+      chip.append(model.isDirty(s.id) ? '● ' : '', badge(STATUS_TEXT[status], CHIP_KIND[status]));
+    }
   }
 
-  bands.merging.body.append(h('section', { class: 'card' },
-    h('p', {}, badge('merged by a person', 'ok'), ' The agent never merges. It ends every run with a draft; a person reviews and merges it in their own tool. This cannot be switched off.')));
-  bands['task-source'].body.append(h('section', { class: 'card' },
-    h('h3', {}, 'Current source'),
-    h('p', {}, draft.taskSource === 'local'
-      ? 'Local tasks: written and kept in this tool.'
-      : `Azure DevOps: ${draft.ado.organizationUrl} / ${draft.ado.project}. Only names of environment variables are stored; the secrets are not.`),
-    draft.taskSource === 'local' ? connectAzureDevOps(draft) : h('div', { class: 'stack' }, h('p', { class: 'muted small' }, 'Change it in the section "Task source" below.'), importPanel(key))));
+  /** The unsaved-changes bar: shown only while the open section has changes. */
+  function paintBar() {
+    clear(barBox);
+    paintNav();
+    if (!model.isDirty(current)) return;
+    const s = sectionById(current);
+    const result = h('div');
+    const save = h('button', { class: 'primary', type: 'button' }, `Save ${s.title}`);
+    save.addEventListener('click', () => busy(save, () => saveSection(s.id, result)));
+    const undo = h('button', { type: 'button', onclick: () => { model.undo(s.id); open(s.id); } }, 'Undo');
+    barBox.append(h('div', { class: 'set-bar', role: 'group', 'aria-label': 'Unsaved changes' },
+      h('span', {}, h('b', {}, 'Unsaved changes'), ` in ${s.title}.`), undo, save), result);
+  }
 
-  bands.notifications.body.append(notifyPanel({ url: `${base(key)}/notifications` }));
-  bands.claude.body.append(claudeAccountBlock(key));
-  bands.updates.body.append(updateBlock());
+  async function saveSection(id, result) {
+    clear(result);
+    try {
+      const problems = id === 'agent'
+        ? [...gateLimitProblems(draft, original),
+          ...MODEL_FIELDS.map(f => modelIdProblem(f.key, getPath(draft, f.path), knownModels || [])).filter(Boolean)]
+        : [];
+      if (problems.length) {
+        result.append(h('div', { class: 'banner bad' }, h('b', {}, 'Not saved. '), ...problems.map(p => h('div', {}, p))));
+        return;
+      }
+      await put(`${base(key)}/setup`, model.sectionPayload(id));
+      model.markSaved(id);
+      await refreshState();
+      toast(`Saved ${sectionById(id).title}.`);
+      paintBar();
+    } catch (e) {
+      result.append(h('div', { class: 'banner bad' }, h('b', {}, 'Not saved. '), ...(e.problems || [e.message]).map(p => h('div', {}, p))));
+    }
+  }
 
-  bands.naming.body.append(h('section', { class: 'card stack' },
-    h('div', { class: 'purpose' }, 'How the agent names branches, commits and pull request titles. Saved in autopilot.json.'),
-    settingsNamingBlock(draft, { projectKey: key })));
-
-  let knownModels = [];
-  try { knownModels = await get('/models/known'); } catch { /* the selectors then offer Default and Other only */ }
-  bands.models.body.append(h('section', { class: 'card stack' },
-    h('div', { class: 'purpose' }, 'The model each agent role uses. Saved in autopilot.json; Default leaves the key null, so the claude CLI picks the model.'),
-    modelsSection(draft, knownModels, { projectKey: key })));
-  bands.models.body.append(modelPanel({ url: `${base(key)}/models`, level: 'project' }));
-
-  bands['repo-assets'].body.append(h('section', { class: 'card stack' },
-    h('div', { class: 'purpose' }, 'The repository\'s own agent files that were found, and which of them the agent may see. Nothing changes until you press Save.'),
-    repoAssetsBlock(draft, { projectKey: key })));
-
-  for (const def of STEPS) {
-    const group = SETTINGS_GROUPS.find(g => g.steps.includes(def.id));
+  /** A step of the wizard as a card; its Check button runs only when pressed. */
+  function stepCard(def) {
     const results = h('div', { 'aria-live': 'polite' });
     const checkBtn = h('button', { type: 'button' }, 'Check');
     checkBtn.addEventListener('click', () => busy(checkBtn, () => runChecks(def.id, draft, results, { projectKey: key })));
-    bands[group.id].body.append(h('section', { class: 'card stack' },
-      h('h3', {}, def.title), h('div', { class: 'purpose' }, def.purpose), def.build(draft, { mode, projectKey: key }),
-      def.id === 5 ? trustField(draft) : null,
-      h('div', {}, checkBtn), results));
+    return h('section', { class: 'card stack' },
+      h('div', { class: 'purpose' }, def.purpose), def.build(draft, { mode: 'edit', projectKey: key }),
+      def.id === 3 ? trustField(draft) : null,
+      h('div', {}, checkBtn), results);
   }
 
-  const nav = h('nav', { class: 'card set-nav', 'aria-label': 'Settings groups' },
-    ...SETTINGS_GROUPS.map(g => h('button', { type: 'button', class: 'set-row', onclick: () => { bands[g.id].band.scrollIntoView({ block: 'start' }); bands[g.id].band.focus({ preventScroll: true }); } },
-      h('span', { class: 'set-row-name' }, g.title), h('span', { class: 'set-row-value' }, groupValue(g.id, draft)))));
-  const left = h('div', { class: 'app-left settings-left' }, nav,
-    h('p', { class: 'hint' }, 'The same steps as the setup wizard. Each section can be checked on its own; nothing is saved until you press Save.'));
-  let strip = statsStripFor(draft);
-  view.append(h('div', { class: 'settings-page', 'data-page': 'settings' }, strip, h('div', { class: 'app-layout settings-layout' }, left, right)));
+  async function advancedBody(body) {
+    body.append(h('section', { class: 'card' },
+      h('p', {}, badge('merged by a person', 'ok'), ' The agent never merges. It ends every run with a draft; a person reviews and merges it in their own tool. This cannot be switched off.')));
+    body.append(h('section', { class: 'card stack' },
+      h('div', { class: 'purpose' }, 'How the agent names branches, commits and pull request titles. Saved in autopilot.json.'),
+      settingsNamingBlock(draft, { projectKey: key })));
+    body.append(notifyPanel({ url: `${base(key)}/notifications` }));
+    body.append(claudeAccountBlock(key));
+    body.append(h('section', { class: 'card stack' },
+      h('div', { class: 'purpose' }, 'The repository\'s own agent files that were found, and which of them the agent may see. Nothing changes until you press Save.'),
+      repoAssetsBlock(draft, { projectKey: key })));
+    body.append(updateBlock());
+    await contextEditor(body, key, draft);
+  }
 
-  const saveResult = h('div');
-  const save = h('button', { class: 'primary', type: 'button' }, 'Save settings');
-  save.addEventListener('click', () => busy(save, async () => {
-    clear(saveResult);
-    try {
-      const limitProblems = [...gateLimitProblems(draft, original),
-        ...MODEL_FIELDS.map(f => modelIdProblem(f.key, f.path.split('.').reduce((o, k) => (o == null ? o : o[k]), draft), knownModels)).filter(Boolean)];
-      if (limitProblems.length) {
-        saveResult.append(h('div', { class: 'banner bad' }, h('b', {}, 'Not saved. '), ...limitProblems.map(p => h('div', {}, p))));
-        return;
+  async function open(id) {
+    current = id;
+    const s = sectionById(id);
+    const body = h('div', { class: 'set-group-body' });
+    const band = h('h2', { class: 'set-band', id: `settings-${id}`, tabindex: '-1' }, s.title);
+    clear(right);
+    right.append(h('section', { class: 'set-group', 'aria-labelledby': `settings-${id}` },
+      band, h('p', { class: 'set-sentence' }, s.sentence), body));
+    right.append(barBox);
+    paintBar();
+    for (const stepId of s.steps) body.append(stepCard(STEPS.find(d => d.id === stepId)));
+    if (id === 'tasks' && draft.taskSource !== 'local') body.append(importPanel(key));
+    if (id === 'agent') {
+      if (knownModels === null) {
+        try { knownModels = await get('/models/known'); } catch { knownModels = []; /* the selectors then offer Default and Other only */ }
       }
-      await put(`${base(key)}/setup`, draft);
-      await refreshState();
-      const next = statsStripFor(draft);
-      strip.replaceWith(next);
-      strip = next;
-      toast('Saved.');
-    } catch (e) {
-      saveResult.append(h('div', { class: 'banner bad' }, h('b', {}, 'Not saved. '), ...(e.problems || [e.message]).map(p => h('div', {}, p))));
+      if (current !== id) return;
+      body.append(h('section', { class: 'card stack' },
+        h('div', { class: 'purpose' }, 'The model each agent role uses. Saved in autopilot.json; Default leaves the key null, so the claude CLI picks the model.'),
+        modelsSection(draft, knownModels, { projectKey: key })), modelPanel({ url: `${base(key)}/models`, level: 'project' }));
     }
-  }));
-  left.append(h('div', { class: 'card set-save stack' }, save, saveResult));
+    if (id === 'advanced') await advancedBody(body);
+  }
 
-  await contextEditor(bands.context.body, key, draft);
+  // Any edit in the open section updates the chips and the bar; the inputs write into the draft first.
+  const onEdit = () => paintBar();
+  right.addEventListener('input', onEdit);
+  right.addEventListener('change', onEdit);
+  await open(current);
 }
 
 async function contextEditor(view, key, draft) {
@@ -183,5 +174,5 @@ async function contextEditor(view, key, draft) {
     try { await put(`${base(key)}/context/file`, { path: current, text: editor.value }); toast(`Saved ${current}.`); }
     catch (e) { toast((e.problems || [e.message]).join(' '), true); }
   }));
-  if (!draft.context.length) card.append(h('p', { class: 'hint' }, 'To list a file here, first add its path or folder under "Context documents" in the Paths section and save.'));
+  if (!draft.context.length) card.append(h('p', { class: 'hint' }, 'To list a file here, first add its path or folder under "Context documents" in the Access and safety section and save.'));
 }

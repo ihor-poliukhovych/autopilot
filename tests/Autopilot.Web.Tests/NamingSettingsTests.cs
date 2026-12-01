@@ -217,7 +217,6 @@ public sealed class NamingSettingsTests
         var js = File.ReadAllText(Wwwroot("js/settings.js"));
         var naming = File.ReadAllText(Wwwroot("js/naming.js"));
 
-        Assert.Contains("{ id: 'naming', title: 'Naming', steps: [] }", js);
         Assert.Contains("settingsNamingBlock(draft, { projectKey: key })", js);
         Assert.Contains("/setup/naming-check", naming);
         Assert.Contains("'Check'", naming);
