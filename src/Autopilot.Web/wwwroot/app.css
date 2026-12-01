@@ -845,9 +845,10 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .rp .facts dd { margin: 0; overflow-wrap: anywhere; }
 .costs { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .costs td { padding: 5px 0; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
-.costs td.d { width: 150px; text-align: right; padding-right: 24px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); white-space: nowrap; }
-.costs td.n { width: 80px; text-align: right; font-family: var(--mono); font-size: 11.5px; }
-.costs .tok { display: block; font-family: var(--mono); font-size: 11px; color: var(--faint); }
+.costs td.d { width: 1%; text-align: right; padding-right: 16px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.costs td.n { width: 1%; white-space: nowrap; text-align: right; font-family: var(--mono); font-size: 11.5px; }
+.costs td.tok { font-family: var(--mono); font-size: 11px; color: var(--faint); padding-right: 12px; }
+.costs td.nm { padding-right: 12px; }
 .costs tr.tot td { border-bottom: 0; font-weight: 800; }
 .pdetail-cost > p { margin: 6px 0 0; }
 /* The gate report of the last run in the detail panel (D-056): it replaces the Runs page. */
@@ -875,10 +876,10 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .slog > summary span { font-weight: 400; font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--muted); }
 .slog.has-problem > summary { color: var(--red); }
 .slog .log { margin: 0; padding: 8px 12px; background: var(--log); border: 1px solid var(--line); border-radius: 6px; font: 12px/1.7 var(--mono); color: var(--muted); }
-.slog .log-line { display: grid; grid-template-columns: 64px 52px 64px 96px minmax(0, 1fr); gap: 12px; }
+.slog .log-line { display: grid; grid-template-columns: 64px 100px 130px 90px minmax(0, 1fr); gap: 12px; }
 .slog .log-line .lt { color: var(--faint); }
-.slog .log-line .la { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.slog .log-line .ls { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slog .log-line .la { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.slog .log-line .ls { overflow-wrap: anywhere; }
 .slog .log-line .s-wait { color: var(--red); }
 .slog .log-line .s-ok { color: var(--green); }
 .slog .log-line .lm { color: var(--text); overflow-wrap: anywhere; }
@@ -910,7 +911,6 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
   .qa li .w { display: none; }
   .slog .log-line { grid-template-columns: 64px minmax(0, 1fr); gap: 0 8px; }
   .slog .log-line .la, .slog .log-line .ls, .slog .log-line .lst { display: none; }
-  .costs td.d { display: none; }
 }
 
 .timing { max-width: var(--page-max); margin-inline: auto; padding: var(--s2) var(--page-pad); color: var(--faint); font: 400 11.5px/1.4 var(--mono); text-align: right; }

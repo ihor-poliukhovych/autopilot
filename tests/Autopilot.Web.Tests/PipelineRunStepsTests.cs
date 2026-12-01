@@ -189,7 +189,7 @@ public sealed class PipelineRunStepsTests
             """);
         if (r is not { } v) return;
         Assert.Equal(2, v.GetProperty("groups").GetInt32());
-        Assert.Equal([false, true], v.GetProperty("open").EnumerateArray().Select(x => x.GetBoolean()));
+        Assert.Equal([true, true], v.GetProperty("open").EnumerateArray().Select(x => x.GetBoolean()));
         Assert.Equal("Implement a – b", v.GetProperty("summaries")[0].GetString());
         Assert.Contains("tests failed", Assert.Single(v.GetProperty("problems").EnumerateArray()).GetString());
     }
@@ -240,6 +240,50 @@ public sealed class PipelineRunStepsTests
         Assert.Contains("1,010", rows[0]);
         Assert.True(v.GetProperty("note").GetBoolean());
         Assert.Equal(JsonValueKind.Null, v.GetProperty("none").ValueKind);
+    }
+
+    [Fact]
+    public void Each_cost_run_is_one_row_with_role_tokens_date_and_amount_and_no_second_line()
+    {
+        var r = Eval("""
+            const { costBlock } = await import('./pipeline.js');
+            const block = costBlock({ total: '$1.00', inputTokens: 1, outputTokens: 1, cacheTokens: 1, note: 'API-price equivalent, not a bill.',
+              rows: [{ name: 'implementer round 1', startedAt: '2026-11-29 11:50:00 UTC', amount: '$1.00', inputTokens: 100, outputTokens: 20, cacheReadTokens: 1000, cacheCreationTokens: 10 }] });
+            const row = find(block, e => e.attrs['data-row'] === 'cost-run')[0];
+            console.log(JSON.stringify({
+              cells: row.kids.map(c => ({ cls: c.attrs.class || '', text: text(c) })),
+              blocks: find(row, e => e.tag === 'br' || e.tag === 'div' || e.tag === 'p').length,
+              total: find(block, e => e.attrs['data-row'] === 'cost-total').length,
+              note: text(block).includes('not a bill'),
+            }));
+            """);
+        if (r is not { } v) return;
+        var cells = v.GetProperty("cells").EnumerateArray().Select(c => (Cls: c.GetProperty("cls").GetString()!, Text: c.GetProperty("text").GetString()!)).ToArray();
+        Assert.Equal(4, cells.Length);
+        Assert.Equal("implementer round 1", cells[0].Text);
+        Assert.Contains("tok", cells[1].Cls);
+        Assert.Equal("100 in · 20 out · 1,010 cache", cells[1].Text);
+        Assert.Contains("29 Nov 11:50", cells[2].Text);
+        Assert.Equal("$1.00", cells[3].Text);
+        Assert.Equal(0, v.GetProperty("blocks").GetInt32());
+        Assert.Equal(1, v.GetProperty("total").GetInt32());
+        Assert.True(v.GetProperty("note").GetBoolean());
+    }
+
+    [Fact]
+    public void Every_log_stage_is_open_by_default()
+    {
+        var r = Eval("""
+            const { logBlock } = await import('./pipeline.js');
+            const block = logBlock([
+              { stage: 'Qualify', lines: [{ time: 'a', actor: 'triage', state: 'done', message: 'ok' }] },
+              { stage: 'Implement', lines: [{ time: 'b', actor: 'implementer', state: 'done', message: 'ok' }] },
+              { stage: 'Review', lines: [{ time: 'c', actor: 'reviewer', state: 'running', message: 'x' }] },
+            ]);
+            console.log(JSON.stringify({ open: find(block, e => e.tag === 'details').map(g => !!g.open) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal([true, true, true], v.GetProperty("open").EnumerateArray().Select(x => x.GetBoolean()));
     }
 
     // #528
