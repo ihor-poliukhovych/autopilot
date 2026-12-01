@@ -23,7 +23,7 @@ export function connectAzureDevOps(draft, { analysis = null, wizard = false, onS
         h('b', {}, 'Connect Azure DevOps?'),
         h('p', {}, 'Tasks are local files you write in this tool. Connect Azure DevOps to read work items from there and open draft pull requests.')),
       h('div', { class: 'row' },
-        h('button', { type: 'button', class: 'primary', onclick: () => { draft.taskSource = 'azure-devops'; draw(); } }, 'Connect Azure DevOps')));
+        h('button', { type: 'button', class: 'primary', onclick: () => { draft.taskSource = 'azure-devops'; if (onSourceChange) onSourceChange('azure-devops'); else draw(); } }, 'Connect Azure DevOps')));
   };
 
   const draw = () => { clear(box); if (draft.taskSource === 'azure-devops') showConnected(); else showPrompt(); };

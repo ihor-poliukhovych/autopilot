@@ -179,6 +179,8 @@ Details: [docs/UI.md](docs/UI.md).
 | `docs/` | design, gate rules, evals, setup guides, roadmap |
 
 Design and decisions: [DESIGN.md](DESIGN.md), [DECISIONS.md](DECISIONS.md).
+Rules for building roles, prompts and skills (code first, the model only for judgement):
+[docs/RULES.md](docs/RULES.md).
 What comes next: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Licence

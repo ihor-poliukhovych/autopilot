@@ -34,7 +34,7 @@ public sealed class PipelineRunStepsTests
         Assert.Equal("implementer round 1", line.Actor);
         Assert.Equal("attempt 1", line.Step);
         Assert.Equal("done", line.State);
-        Assert.Equal("5 min · 1,130 tokens · $0.0100", line.Message);
+        Assert.Equal("5 min · 1,130 tokens · $0.01", line.Message);
         Assert.False(line.Problem);
         Assert.Equal(["gate", "publish"], log[3].Lines.Select(l => l.Actor));
     }
@@ -71,7 +71,7 @@ public sealed class PipelineRunStepsTests
             Run(3, AgentRunRoles.Gate, 5),
         ]);
 
-        Assert.Equal("$0.2500", cost.Total);
+        Assert.Equal("$0.25", cost.Total);
         Assert.Equal(0.25m, cost.CostUsd);
         Assert.Equal(200, cost.InputTokens);
         Assert.Equal(40, cost.OutputTokens);
@@ -79,7 +79,7 @@ public sealed class PipelineRunStepsTests
         Assert.Equal(1, cost.RunsWithoutCost);
         Assert.Contains("not a bill", cost.Note, StringComparison.Ordinal);
         Assert.Equal(["triage", "implementer round 1", "gate"], cost.Rows.Select(r => r.Name));
-        Assert.Equal(["$0.2500", "n/a", "$0.0000"], cost.Rows.Select(r => r.Amount));
+        Assert.Equal(["$0.25", "n/a", "$0.00"], cost.Rows.Select(r => r.Amount));
         Assert.Equal("2026-11-29 10:02:00 UTC", cost.Rows[1].StartedAt);
 
         var none = PipelineRunView.CostOf([]);
@@ -101,7 +101,7 @@ public sealed class PipelineRunStepsTests
 
         var group = Assert.Single(body.GetProperty("log").EnumerateArray());
         Assert.Equal("Qualify", group.GetProperty("stage").GetString());
-        Assert.Equal("$0.5000", body.GetProperty("cost").GetProperty("total").GetString());
+        Assert.Equal("$0.50", body.GetProperty("cost").GetProperty("total").GetString());
         Assert.Single(body.GetProperty("cost").GetProperty("rows").EnumerateArray());
 
         var (_, empty) = await ui.GetAsync("/api/projects/demo/tasks/99/steps");
@@ -117,7 +117,7 @@ public sealed class PipelineRunStepsTests
         {
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), "export const get = () => {}; export const post = () => {}; export const put = () => {};");
-            foreach (var name in new[] { "pipeline.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js" })
+            foreach (var name in new[] { "pipeline.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js", "task-row.js" })
                 File.Copy(WwwrootFiles.FullPath("js/" + name), Path.Combine(work, name));
             File.WriteAllText(Path.Combine(work, "check.mjs"), FakeDom + body);
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work, StandardOutputEncoding = System.Text.Encoding.UTF8 };
@@ -189,9 +189,31 @@ public sealed class PipelineRunStepsTests
             """);
         if (r is not { } v) return;
         Assert.Equal(2, v.GetProperty("groups").GetInt32());
-        Assert.Equal([false, true], v.GetProperty("open").EnumerateArray().Select(x => x.GetBoolean()));
+        Assert.Equal([true, true], v.GetProperty("open").EnumerateArray().Select(x => x.GetBoolean()));
         Assert.Equal("Implement a – b", v.GetProperty("summaries")[0].GetString());
         Assert.Contains("tests failed", Assert.Single(v.GetProperty("problems").EnumerateArray()).GetString());
+    }
+
+    [Fact]
+    public void The_log_block_shows_Open_log_only_on_a_step_with_a_log()
+    {
+        var r = Eval("""
+            const { logBlock } = await import('./pipeline.js');
+            const block = logBlock([
+              { stage: 'Implement', lines: [
+                { time: 'a', actor: 'implementer round 1', state: 'done', message: 'ok', logDir: 'runs/7/1-implementer' },
+                { time: 'b', actor: 'reviewer round 1', state: 'done', message: 'ok' } ] },
+              { stage: 'Gate', lines: [{ time: 'c', actor: 'gate', state: 'failed', message: 'x', problem: true }] },
+            ], { key: 'demo', taskId: '7' });
+            const noCtx = logBlock([{ stage: 'Gate', lines: [{ time: 'c', actor: 'x', logDir: 'runs/7/1-implementer' }] }]);
+            const links = find(block, e => e.attrs['data-action'] === 'open-log');
+            console.log(JSON.stringify({ links: links.map(text), noCtx: find(noCtx, e => e.attrs['data-action'] === 'open-log').length,
+              rowsWithLink: find(block, e => has(e, 'log-line')).map(row => find(row, e => e.attrs['data-action'] === 'open-log').length) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(["Open log"], v.GetProperty("links").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, v.GetProperty("noCtx").GetInt32());
+        Assert.Equal([1, 0, 0], v.GetProperty("rowsWithLink").EnumerateArray().Select(x => x.GetInt32()));
     }
 
     [Fact]
@@ -218,6 +240,50 @@ public sealed class PipelineRunStepsTests
         Assert.Contains("1,010", rows[0]);
         Assert.True(v.GetProperty("note").GetBoolean());
         Assert.Equal(JsonValueKind.Null, v.GetProperty("none").ValueKind);
+    }
+
+    [Fact]
+    public void Each_cost_run_is_one_row_with_role_tokens_date_and_amount_and_no_second_line()
+    {
+        var r = Eval("""
+            const { costBlock } = await import('./pipeline.js');
+            const block = costBlock({ total: '$1.00', inputTokens: 1, outputTokens: 1, cacheTokens: 1, note: 'API-price equivalent, not a bill.',
+              rows: [{ name: 'implementer round 1', startedAt: '2026-11-29 11:50:00 UTC', amount: '$1.00', inputTokens: 100, outputTokens: 20, cacheReadTokens: 1000, cacheCreationTokens: 10 }] });
+            const row = find(block, e => e.attrs['data-row'] === 'cost-run')[0];
+            console.log(JSON.stringify({
+              cells: row.kids.map(c => ({ cls: c.attrs.class || '', text: text(c) })),
+              blocks: find(row, e => e.tag === 'br' || e.tag === 'div' || e.tag === 'p').length,
+              total: find(block, e => e.attrs['data-row'] === 'cost-total').length,
+              note: text(block).includes('not a bill'),
+            }));
+            """);
+        if (r is not { } v) return;
+        var cells = v.GetProperty("cells").EnumerateArray().Select(c => (Cls: c.GetProperty("cls").GetString()!, Text: c.GetProperty("text").GetString()!)).ToArray();
+        Assert.Equal(4, cells.Length);
+        Assert.Equal("implementer round 1", cells[0].Text);
+        Assert.Contains("tok", cells[1].Cls);
+        Assert.Equal("100 in · 20 out · 1,010 cache", cells[1].Text);
+        Assert.Contains("29 Nov 11:50", cells[2].Text);
+        Assert.Equal("$1.00", cells[3].Text);
+        Assert.Equal(0, v.GetProperty("blocks").GetInt32());
+        Assert.Equal(1, v.GetProperty("total").GetInt32());
+        Assert.True(v.GetProperty("note").GetBoolean());
+    }
+
+    [Fact]
+    public void Every_log_stage_is_open_by_default()
+    {
+        var r = Eval("""
+            const { logBlock } = await import('./pipeline.js');
+            const block = logBlock([
+              { stage: 'Qualify', lines: [{ time: 'a', actor: 'triage', state: 'done', message: 'ok' }] },
+              { stage: 'Implement', lines: [{ time: 'b', actor: 'implementer', state: 'done', message: 'ok' }] },
+              { stage: 'Review', lines: [{ time: 'c', actor: 'reviewer', state: 'running', message: 'x' }] },
+            ]);
+            console.log(JSON.stringify({ open: find(block, e => e.tag === 'details').map(g => !!g.open) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal([true, true, true], v.GetProperty("open").EnumerateArray().Select(x => x.GetBoolean()));
     }
 
     // #528

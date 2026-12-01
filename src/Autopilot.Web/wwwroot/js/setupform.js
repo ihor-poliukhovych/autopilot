@@ -1,6 +1,6 @@
 // The setup steps, shared by the add-project wizard (one step at a time) and the settings page (all at once).
 import { get, post } from './api.js';
-import { h, clear, field, badge, toast, busy } from './dom.js';
+import { h, clear, put, field, badge, toast, busy } from './dom.js';
 import { contextPicker } from './contextpicker.js';
 
 const getPath = (obj, path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), obj);
@@ -360,12 +360,46 @@ export function trustField(draft) {
   return box;
 }
 
-export function renderChecks(result) {
+/** A check's detail as trimmed, non-empty lines. */
+const detailLines = detail => String(detail || '').split('\n').map(l => l.trim()).filter(Boolean);
+
+/**
+ * The detail of a check. One line stays a plain line. A longer one (a failed command with its output) shows the
+ * first line and the explanations ("> ..." lines) at once, and the whole text in an expandable block with a Copy
+ * button, so the output is never cut to one line. `clipboard` is injectable for tests.
+ */
+export function outputBlock(detail, { clipboard } = {}) {
+  const lines = detailLines(detail);
+  if (lines.length <= 1) return h('div', { class: 'detail' }, lines.join('\n'));
+  const full = lines.join('\n');
+  const explained = lines.filter(l => l.startsWith('>')).map(l => l.replace(/^>\s*/, ''));
+  const status = h('span', { class: 'muted small', 'data-part': 'copy-status', role: 'status' }, '');
+  const copy = h('button', { type: 'button', class: 'sm', 'data-part': 'copy-output' }, 'Copy output');
+  copy.addEventListener('click', async () => {
+    const target = clipboard ?? globalThis.navigator?.clipboard;
+    try {
+      if (!target) throw new Error('no clipboard');
+      await target.writeText(full);
+      status.textContent = 'Copied';
+    } catch {
+      status.textContent = 'Copy failed, select the text and copy it by hand';
+    }
+  });
+  return h('div', { class: 'detail' },
+    h('div', { 'data-part': 'check-headline' }, lines[0]),
+    ...explained.map(e => h('div', { class: 'explain', 'data-part': 'check-explanation' }, e)),
+    h('details', { class: 'output-block', 'data-part': 'check-output' },
+      h('summary', {}, `Full output (${lines.length} lines)`),
+      h('div', { class: 'row' }, copy, status),
+      h('pre', { class: 'mono output-text', 'data-part': 'output-text' }, full)));
+}
+
+export function renderChecks(result, options = {}) {
   const box = h('div', {});
   for (const c of result.checks) {
     box.append(h('div', { class: `check ${c.status}` },
       h('span', { class: 'name' }, c.name), h('span', {}, badge(c.status, c.status === 'ok' ? 'ok' : c.status === 'fail' ? 'bad' : c.status === 'warn' ? 'warn' : '')),
-      c.detail ? h('div', { class: 'detail' }, c.detail.split('\n').map(l => l.trim()).filter(Boolean).join('\n')) : null,
+      c.detail ? outputBlock(c.detail, options) : null,
       c.fix && c.status !== 'ok' ? h('div', { class: 'fix' }, h('b', {}, 'How to fix: '), c.fix) : null));
   }
   if (!result.checks.length) box.append(h('p', { class: 'muted' }, 'No checks for this step.'));
@@ -380,7 +414,7 @@ export function elapsedText(ms) {
 }
 
 /** Runs the checks of a step and shows them in `target`. Resolves to the result (or null on a transport error). */
-export async function runChecks(step, draft, target, { projectKey } = {}) {
+export async function runChecks(step, draft, target, { projectKey, force = false } = {}) {
   clear(target);
   // The progress line shows how long the checks have been running; the timer stops when they end or fail.
   const started = Date.now();
@@ -389,10 +423,12 @@ export async function runChecks(step, draft, target, { projectKey } = {}) {
   target.append(h('p', {}, h('span', { class: 'spinner' }), ' Checking… ', elapsed, ' ', step === 2 || step === 6 ? h('span', { class: 'muted' }, 'The build and the tests run, this can take a few minutes.') : null));
   try {
     const result = projectKey
-      ? await post(`/projects/${encodeURIComponent(projectKey)}/setup/check`, { step, draft })
-      : await post('/wizard/check', { step, draft });
+      ? await post(`/projects/${encodeURIComponent(projectKey)}/setup/check`, { step, draft, force })
+      : await post('/wizard/check', { step, draft, force });
     clear(target);
-    target.append(h('p', {}, result.passed ? badge('All checks passed', 'ok') : badge('Something needs fixing', 'bad')), renderChecks(result));
+    put(target, h('p', {}, result.passed ? badge('All checks passed', 'ok') : badge('Something needs fixing', 'bad')),
+      result.reused ? h('p', { class: 'muted', 'data-part': 'reused-note' }, 'The build and the tests were not run again: the last passed result is reused because nothing they depend on changed. Press "Run the checks again" (or "Check this step") to run them for real.') : null,
+      renderChecks(result));
     return result;
   } catch (e) {
     clear(target);

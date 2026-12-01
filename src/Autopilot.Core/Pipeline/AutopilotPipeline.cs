@@ -58,6 +58,12 @@ public sealed record AutopilotPipelineOptions
     public Func<string, string, CancellationToken, Task<SliceCommandResult>>? RunSliceCommand { get; init; }
 
     /// <summary>
+    /// Runs the build and the tests for the red check after the red-test step. Null runs the configured commands like
+    /// <see cref="RunSliceCommand"/> (the shell by default).
+    /// </summary>
+    public ITestRunner? TestRunner { get; init; }
+
+    /// <summary>
     /// <c>--model</c> and <c>--effort</c> of the command. They win over the task's labels, the pool and project settings.
     /// Only the implementer runs use them; the other roles keep their own configured model.
     /// </summary>
@@ -587,6 +593,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     private async Task<TriageItemResult> TriageOneAsync(WorkItem item, string worktree, string baseCommit, ProjectContext context, CancellationToken ct)
     {
         Write($"{item.Id}: triage");
+        var tests = Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body).Items;
         var dependencies = await ReadDependenciesAsync(item, baseCommit, ct).ConfigureAwait(false);
         var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, MergeGate.ProtectedPaths.Concat(ContextPaths.ProtectedPatterns(_config.Context)).ToList(), context, dependencies);
         var images = (item.Images ?? []).Concat(dependencies.SelectMany(d => d.Images ?? [])).ToList();
@@ -596,7 +603,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             return new TriageItemResult(item.Id, item.Title, null, $"The triage agent failed: {run.Error}");
         }
 
-        var parsed = OutputParser.TryParseTriage(run, out var triage, out var error);
+        var parsed = OutputParser.TryParseTriage(run, out var triage, out var error, tests);
         if (!parsed && error.StartsWith(OutputParser.SlicePlanRefused, StringComparison.Ordinal))
         {
             // A plan of layers (or too many slices) is refused once with the reason; triage answers again.
@@ -607,7 +614,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 return new TriageItemResult(item.Id, item.Title, null, $"The triage agent failed: {run.Error}");
             }
 
-            parsed = OutputParser.TryParseTriage(run, out triage, out error);
+            parsed = OutputParser.TryParseTriage(run, out triage, out error, tests);
         }
 
         if (!parsed || triage is null)
@@ -832,6 +839,19 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         return new SliceCommandResult(tests.Succeeded, tests.Output);
     }
+
+    /// <summary>The configured build and test commands, run through <see cref="RunCommandAsync"/>.</summary>
+    private sealed class ConfiguredTestRunner(AutopilotPipeline p) : ITestRunner
+    {
+        public Task<SliceCommandResult?> BuildAsync(string worktree, CancellationToken ct) => RunAsync(p._config.Commands?.Build, worktree, ct);
+
+        public Task<SliceCommandResult?> TestAsync(string worktree, CancellationToken ct) => RunAsync(p._config.Commands?.Test, worktree, ct);
+
+        private async Task<SliceCommandResult?> RunAsync(string? command, string worktree, CancellationToken ct) =>
+            string.IsNullOrWhiteSpace(command) ? null : await p.RunCommandAsync(command.Trim(), worktree, ct).ConfigureAwait(false);
+    }
+
+    private ITestRunner TestRunner => options.TestRunner ?? new ConfiguredTestRunner(this);
 
     private Task<SliceCommandResult> RunCommandAsync(string command, string worktree, CancellationToken ct) =>
         options.RunSliceCommand is { } run ? run(command, worktree, ct) : RunShellAsync(command, worktree, ct);

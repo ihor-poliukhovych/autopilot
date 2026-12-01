@@ -96,9 +96,38 @@ public sealed class PipelineListTests
         Assert.Equal(["Review draft"], v.GetProperty("next").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("Slot 2", v.GetProperty("runNext").GetString());
         Assert.Contains("is-running", v.GetProperty("runCls").GetString());
-        Assert.Equal(["top", "tt", "ap", "stg wait"], v.GetProperty("it").EnumerateArray().Select(x => x.GetString()));
+        // The compact item is the shared one-line tree row: gap, #id, title, ring (no step dots, no label line).
+        Assert.Equal(["tt-twist-gap", "tt-id", "tt-ttl", "dot ring wait"], v.GetProperty("it").EnumerateArray().Select(x => x.GetString()));
         Assert.Contains("cur", v.GetProperty("itCls").GetString());
         Assert.Equal("true", v.GetProperty("itCurrent").GetString());
+    }
+
+    [Fact]
+    public void The_Pipeline_list_renders_the_shared_one_line_row_with_the_ring()
+    {
+        var r = Run("""
+            const tr = await import('./task-row.js');
+            const shared = tr.treeTaskRow({ id: 527, title: items[1].title, ring: tr.ringOf(cards[527], undefined) });
+            const it = pl.listItem('k', items[1], cards[527], { now });
+            const run = pl.listItem('k', items[0], cards[338], { running: running.get('338'), now });
+            const shape = e => [e.tag, ...e.kids.filter(k => k && k.tag).map(k => cls(k))].join('|');
+            const ring = e => find(e, x => has(x, 'ring'))[0];
+            console.log(JSON.stringify({
+              same: shape(it) === shape(shared), itCls: cls(it),
+              dots: find(it, e => has(e, 'ap')).length + find(it, e => has(e, 'stg')).length + find(it, e => has(e, 'top')).length,
+              dotCount: find(it, e => has(e, 'dot')).length,
+              ring: [ring(it).attrs['data-state'], ring(it).attrs.title], runRing: [ring(run).attrs['data-state'], ring(run).attrs.title],
+              text: text(it),
+            }));
+            """);
+        if (r is not { } v) return;
+        Assert.True(v.GetProperty("same").GetBoolean());
+        Assert.Contains("tree-row", v.GetProperty("itCls").GetString());
+        Assert.Equal(0, v.GetProperty("dots").GetInt32());
+        Assert.Equal(1, v.GetProperty("dotCount").GetInt32());
+        Assert.Equal(["wait", "Step 2 of 7: Qualify · failed"], v.GetProperty("ring").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal("now", v.GetProperty("runRing")[0].GetString());
+        Assert.Contains("#527", v.GetProperty("text").GetString());
     }
 
     [Fact]

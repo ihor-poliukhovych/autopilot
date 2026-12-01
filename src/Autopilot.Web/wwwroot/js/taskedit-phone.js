@@ -44,7 +44,7 @@ export function moreItems({ tracker = false, closed = false } = {}) {
   const items = [
     { id: 'add-pool', label: 'Add to pool' },
     { id: 'triage', label: 'Triage again' },
-    { id: 'close', label: closed ? 'Reopen task' : 'Close task' },
+    { id: 'close', label: tracker ? 'Close in tracker' : closed ? 'Reopen task' : 'Close task' },
   ];
   if (tracker) items.push({ id: 'tracker', label: 'Open in tracker' });
   return items;
@@ -89,7 +89,9 @@ export function phoneLayout({ head, store, editor, panel, history, comments, tra
 
   const triage = h('button', { type: 'button', class: 'te-bar-triage', 'data-part': 'te-bar-triage', onclick: () => p.triage.click() }, 'Triage');
   const more = h('button', { type: 'button', class: 'te-more', 'data-part': 'te-more', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' }, 'More');
-  const bar = h('div', { class: 'te-bottombar', 'data-part': 'te-bottombar' }, p.discard, triage, p.save, more);
+  // Tracker projects have no Save or Discard: the primary action is the link to the tracker.
+  const bar = h('div', { class: 'te-bottombar', 'data-part': 'te-bottombar' },
+    ...(tracker ? [triage, p.tracker, more] : [p.discard, triage, p.save, more]));
 
   const list = h('div', { class: 'te-sheet-list' });
   const cancel = h('button', { type: 'button', class: 'te-sheet-cancel', 'data-part': 'te-sheet-cancel' }, 'Cancel');

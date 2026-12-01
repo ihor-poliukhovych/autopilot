@@ -76,7 +76,7 @@ public sealed class TaskEditPhoneTests
     {
         var r = Run("const l = o => P.moreItems(o).map(i => i.label); console.log(JSON.stringify([l({}), l({ tracker: true }), l({ closed: true })]));");
         if (r is null) return;
-        Assert.Equal("[[\"Add to pool\",\"Triage again\",\"Close task\"],[\"Add to pool\",\"Triage again\",\"Close task\",\"Open in tracker\"],[\"Add to pool\",\"Triage again\",\"Reopen task\"]]",
+        Assert.Equal("[[\"Add to pool\",\"Triage again\",\"Close task\"],[\"Add to pool\",\"Triage again\",\"Close in tracker\",\"Open in tracker\"],[\"Add to pool\",\"Triage again\",\"Reopen task\"]]",
             r.Value.GetRawText());
     }
 
@@ -160,7 +160,7 @@ public sealed class TaskEditPhoneTests
             + " console.log(JSON.stringify([t.readOnly, e.editor.textarea.readOnly, s.isDirty(), texts(e.find('te-sheet').children[0]), link.tagName, link.getAttribute('href'),"
             + " e.find('te-sheet-triage').disabled, e.find('te-sheet-add-pool').disabled, e.find('te-bar-triage').disabled]));");
         if (r is null) return;
-        Assert.Equal("[true,true,false,[\"Add to pool\",\"Triage again\",\"Close task\",\"Open in tracker\"],\"a\",\"https://tracker.example/7\",false,false,false]", r.Value.GetRawText());
+        Assert.Equal("[true,true,false,[\"Add to pool\",\"Triage again\",\"Close in tracker\",\"Open in tracker\"],\"a\",\"https://tracker.example/7\",false,false,false]", r.Value.GetRawText());
     }
 
     [Fact]

@@ -110,6 +110,9 @@ public sealed record AutopilotConfig
     /// <summary>Unattended mode, the pool master, budget, concurrency and the integration branch.</summary>
     public PoolConfig Pool { get; init; } = new();
 
+    /// <summary>Outgoing notifications. Off until <c>notifications.webhook.url</c> is set.</summary>
+    public NotificationsConfig Notifications { get; init; } = new();
+
     public GateConfig Gate { get; init; } = new();
 
     public RolesConfig Roles { get; init; } = new();
@@ -158,6 +161,9 @@ public static class TrustLevels
 
 public sealed record CommandsConfig
 {
+    /// <summary>Optional. Prepares a clean checkout (install dependencies); runs before build and test.</summary>
+    public string? Setup { get; init; }
+
     public string Build { get; init; } = "dotnet build";
     public string Test { get; init; } = "dotnet test";
 }

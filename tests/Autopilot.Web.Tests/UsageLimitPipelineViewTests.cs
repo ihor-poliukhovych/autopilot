@@ -34,7 +34,7 @@ public sealed class UsageLimitPipelineViewTests
         var pause = new PoolPause(UsageLimit.Reason, At.AddMinutes(30), At.AddSeconds(2));
         var step = Step(AgentRunRoles.Implementer, "Claude usage limit reached");
 
-        string Message(PoolPause? p) => PipelineRunView.LogOf([step], p, TimeZoneInfo.Utc)[0].Lines[0].Message!;
+        string Message(PoolPause? p) => PipelineRunView.LogOf([step], pause: p, zone: TimeZoneInfo.Utc)[0].Lines[0].Message!;
 
         Assert.StartsWith("Paused: usage limit, resumes at 16:52", Message(pause), StringComparison.Ordinal);
         Assert.StartsWith("Paused: usage limit · ", Message(null), StringComparison.Ordinal);

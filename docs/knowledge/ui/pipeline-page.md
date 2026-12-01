@@ -22,7 +22,10 @@ table row, the compact list item, the mini stepper and its label, the stats, the
 - **Table** (no task open): Work item, Next, Autopilot steps, Cost, Last. The header sorts by column and the choice is
   kept per project (`autopilot.pipeline.columns.<key>`); with no choice the activity order applies. A refresh keeps the
   row order; only a page load or a header click sorts again.
-- **Compact list** (a task open): 340 px beside the panel; the clicked task keeps its place on the screen.
+- **Compact list** (a task open): 340 px beside the panel; the clicked task keeps its place on the screen. Each item is
+  the one-line tree row of the Tasks list (`treeTaskRow` in `js/task-row.js`, task 586, `listItem` calls it): `#id`, the
+  title on one line, and the status ring at the right end (fills by steps done, colour of the current step, tooltip
+  "Step 3 of 8: Gate · failed"). No step dots, label line or time in it. The wide table keeps the mini stepper.
 
 The dot states: done green, the current one pulses green while an agent runs it (also over a failed stage being
 retried), red while it waits for a person, otherwise empty. The label under the dots: "Implement · Gate" while it

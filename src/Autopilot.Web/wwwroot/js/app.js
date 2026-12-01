@@ -15,6 +15,8 @@ import { headerSwitch, refreshMode } from './settingsautopilot.js';
 import { parseRoute, projectPage } from './routes.js';
 import { watchBuild } from './build.js';
 import { updateBanner } from './update.js';
+import { projectSwitch } from './projectswitch.js';
+import { rememberProject, startRedirect, touchRecent } from './projectswitchkeys.js';
 import './feedback.js';
 import { pauseBanner } from './pausebanner.js';
 headerSwitch();
@@ -32,7 +34,12 @@ const LEGACY = { needs: needs };
 // Pages drawn in the shared two-column layout.
 const view = document.getElementById('view');
 const tabs = document.getElementById('tabs');
-const switcher = document.getElementById('project-switch');
+let currentKey = null;
+const switcher = projectSwitch(document.getElementById('project-switch'), {
+  onPick: (key) => go(`p/${encodeURIComponent(key)}/${lastTab}`),
+  onAdd: () => go('new'),
+  loadCounts: (key) => get(`/projects/${encodeURIComponent(key)}/counts`),
+});
 const statusChip = document.getElementById('status-chip');
 let state = { projects: [] };
 let cleanup = null;
@@ -75,18 +82,9 @@ export function go(path) { location.hash = '#/' + path; }
 
 export async function refreshState() {
   state = await get('/state');
-  clear(switcher);
-  switcher.append(h('option', { value: '' }, state.projects.length ? 'Choose a project' : 'No projects yet'));
-  for (const p of state.projects) switcher.append(h('option', { value: p.key }, p.displayName));
-  switcher.append(h('option', { value: '+new' }, '+ Add a project'));
+  switcher.update(state.projects, currentKey);
   return state;
 }
-
-switcher.addEventListener('change', () => {
-  if (switcher.value === '+new') go('new');
-  else if (switcher.value) go(`p/${encodeURIComponent(switcher.value)}/${lastTab}`);
-  else go('projects');
-});
 
 let generation = 0;
 let shownPage = '';
@@ -163,7 +161,9 @@ async function route() {
   if (mine !== generation) { if (stop) stop(); return; }
   cleanup = stop;
   headerPause.setPage(r.name === 'project' ? r.key : null);
-  switcher.value = r.name === 'project' ? r.key : '';
+  currentKey = r.name === 'project' ? r.key : null;
+  if (currentKey && state.projects.some(p => p.key === currentKey)) { rememberProject(localStorage, currentKey); touchRecent(localStorage, currentKey); }
+  switcher.update(state.projects, currentKey);
   if (r.name !== 'project') statusChip.hidden = true;
   clear(tabs).append(tabBar);
   view.replaceChildren(stage);
@@ -204,4 +204,9 @@ try {
 }
 build = watchBuild(state.build, async () => (await get('/state')).build, newBuild);
 addEventListener('visibilitychange', () => { if (!document.hidden && build) build.check(); });
+// A bare start (no address) opens the project chosen last time; '#/projects' still shows the home.
+{
+  const target = startRedirect(location.hash, localStorage, state.projects);
+  if (target) location.replace(target);
+}
 route();

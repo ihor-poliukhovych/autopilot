@@ -276,7 +276,20 @@ public static class PromptLibrary
             text.AppendLine();
         }
 
-        AppendWorkItem(text, item, triage.AcceptanceCriteria);
+        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
+        if (HasAcceptanceTests(item, triage))
+        {
+            text.AppendLine("## Report a status per acceptance test");
+            text.AppendLine();
+            text.AppendLine("Write an automatic test for each acceptance test you can. In `acceptanceTestResults` give one entry per acceptance test above, with `acceptanceTest` (its text), `status` and `detail`:");
+            text.AppendLine("- `passed`: a test covers it and passed in your run. `detail` is the exact name of that test. The reviewer rejects a `passed` whose test does not exist.");
+            text.AppendLine("- `failed`: a test covers it and it fails. `detail` is the test name.");
+            text.AppendLine("- `manual`: it cannot be automated (special data, an outside system, a manual check). `detail` is the reason; a person verifies it.");
+            text.AppendLine("- `not-covered`: you did not address it.");
+            text.AppendLine("Never claim `passed` for something you did not test.");
+            text.AppendLine();
+        }
+
         text.AppendLine("## Writable paths");
         text.AppendLine();
         text.AppendLine("You may create or change files only where one of these glob patterns matches (relative to the worktree root). Never under `.autopilot/`.");
@@ -309,7 +322,7 @@ public static class PromptLibrary
         var text = new StringBuilder();
         text.AppendLine("Write the failing tests for this work item. Do not implement it.");
         text.AppendLine();
-        AppendWorkItem(text, item, triage.AcceptanceCriteria);
+        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
         text.AppendLine("## Test paths");
         text.AppendLine();
         text.AppendLine("You may create or change files only where one of these glob patterns matches (relative to the worktree root). Every other write is denied and fails the step. Never under `.autopilot/`.");
@@ -328,6 +341,25 @@ public static class PromptLibrary
         text.AppendLine("The build must pass. The new tests must fail because the behaviour is missing, not because of a typing or compile error.");
         text.AppendLine();
         text.Append(context?.Render(AgentRole.RedTest));
+        return text.ToString();
+    }
+
+    /// <summary>Added to the red-test prompt for the one retry: every new test passed, so none proves the behaviour is missing.</summary>
+    public static string RedTestRetryPrompt(string basePrompt, IReadOnlyList<string> testFiles)
+    {
+        ArgumentNullException.ThrowIfNull(basePrompt);
+        ArgumentNullException.ThrowIfNull(testFiles);
+        var text = new StringBuilder(basePrompt);
+        text.AppendLine();
+        text.AppendLine("## Your tests all passed");
+        text.AppendLine();
+        text.AppendLine("The harness built the project and ran the tests: every new test passed, so none of them proves that the behaviour is missing. Change or add a test so that at least one fails on the current code, with an assertion that the missing behaviour makes fail. Do not write production code. A compile error, a crash or a run with no tests is not a failing test.");
+        text.AppendLine();
+        foreach (var file in testFiles)
+        {
+            text.AppendLine($"- `{file}`");
+        }
+
         return text.ToString();
     }
 
@@ -359,7 +391,15 @@ public static class PromptLibrary
             text.AppendLine();
         }
 
-        AppendWorkItem(text, item, triage.AcceptanceCriteria);
+        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
+        if (HasAcceptanceTests(item, triage))
+        {
+            text.AppendLine("Check the diff against each acceptance test above, one by one. For every acceptance test that the diff does not clearly satisfy or prove with a test, add a finding that names it.");
+            text.AppendLine();
+            text.AppendLine("Also confirm or correct the status of each acceptance test from the diff and the test run. In `acceptanceTestResults` give one entry per acceptance test, with `acceptanceTest` (its text), `status` (`passed`, `failed`, `manual` or `not-covered`) and `detail` (the test name for passed and failed, the reason for manual). The implementer's statuses may be wrong: a `passed` needs a test that exists in the diff or the repo and that passed; if the named test does not exist, correct it to `not-covered`. A `manual` needs a real reason why it cannot be automated.");
+            text.AppendLine();
+        }
+
         text.AppendLine("## Diff");
         text.AppendLine();
         var shown = diff.Length > MaxDiffChars
@@ -378,16 +418,36 @@ public static class PromptLibrary
         return text.ToString();
     }
 
-    private static void AppendWorkItem(StringBuilder text, WorkItem item, IReadOnlyList<string>? criteria)
+    private static bool HasAcceptanceTests(WorkItem item, TriageResult triage) =>
+        triage.AcceptanceTests is { Count: > 0 } || Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body).Items.Count > 0;
+
+    private static void AppendWorkItem(StringBuilder text, WorkItem item, IReadOnlyList<string>? criteria, IReadOnlyList<string>? givenTests = null)
     {
+        var parsed = Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body);
+        var tests = givenTests is { Count: > 0 } ? givenTests : parsed.Items;
+        var story = parsed.Items.Count > 0 ? parsed.Story : item.Body;
         text.AppendLine($"## Work item {item.Id}: {item.Title}");
         text.AppendLine();
-        text.AppendLine(string.IsNullOrWhiteSpace(item.Body) ? "(no description)" : item.Body.Trim());
+        text.AppendLine(string.IsNullOrWhiteSpace(story) ? "(no description)" : story.Trim());
         text.AppendLine();
         AppendImages(text, item.Images, "## Images of this work item");
         if (item.Labels.Count > 0)
         {
             text.AppendLine($"Labels: {string.Join(", ", item.Labels)}");
+            text.AppendLine();
+        }
+
+        if (tests.Count > 0)
+        {
+            text.AppendLine("## Acceptance tests");
+            text.AppendLine();
+            text.AppendLine("Written by a person. They are the first source of \"done\": the change is done when each one holds. Do not reinterpret them; the criteria from triage below come second.");
+            text.AppendLine();
+            foreach (var test in tests)
+            {
+                text.AppendLine($"- {test}");
+            }
+
             text.AppendLine();
         }
 

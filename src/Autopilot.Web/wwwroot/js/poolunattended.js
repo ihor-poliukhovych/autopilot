@@ -1,7 +1,6 @@
 import { get, post, put, del } from './api.js';
-import { h, clear, put as place, toast, badge, field, ask, ago } from './dom.js';
+import { h, clear, put as place, toast, badge, field, ask } from './dom.js';
 import { overrides } from './poolstatus.js';
-import { mergesList } from './poolintegration.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}/pool`;
 
@@ -9,27 +8,17 @@ const DAYS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['
 
 /**
  * The part of the Pool page for unattended runs: the settings panel (agents at once, the unattended switch, the
- * budget, the integration branch, the scheduled run) and, on the right, the final PR, parked tasks and the pool
- * master's decisions. `reload` redraws the whole page after a change.
+ * budget, the integration branch, the scheduled run). The parked, answered and master-decision tables are gone from
+ * the Pool page (#613): their actions are in the Inbox and on the Needs you page. `reload` redraws the page after a change.
  */
 export async function render({ key, reload }) {
   const holder = h('div', { class: 'stack' });
-  const live = h('div', { class: 'stack pool-live' });
   const [status, schedule] = await Promise.all([get(`${base(key)}/status`), get(`${base(key)}/schedule`)]);
-  paint(holder, live, key, status, schedule, reload);
-  // refreshLive redraws only the parts that change while a run is active, from the status the page just read;
-  // the settings the person may be typing in stay.
-  const refreshLive = next => paintLive(live, key, next, reload);
-  // element: the left column (the settings panel). right: the wide right area (final PR, parked, decisions).
-  return { element: holder, right: live, refreshLive };
+  paint(holder, key, status, schedule, reload);
+  return { element: holder };
 }
 
-function paintLive(live, key, status, reload) {
-  clear(live);
-  place(live, finalPrCard(key, status, reload), parkedCard(key, status, reload), selfAnsweredCard(key, status, reload), decisionsCard(key, status, reload));
-}
-
-function paint(holder, live, key, status, schedule, reload) {
+function paint(holder, key, status, schedule, reload) {
   clear(holder);
   const s = status.settings;
   const save = async change => {
@@ -37,7 +26,6 @@ function paint(holder, live, key, status, schedule, reload) {
     catch (e) { toast(e.message, true); await reload(); }
   };
 
-  paintLive(live, key, status, reload);
   place(holder, h('section', { class: 'card', 'data-part': 'pool-selfcheck-settings' }, selfCheckField(s, save)), settingsPanel(key, s, status, schedule, save, reload));
 }
 
@@ -147,87 +135,8 @@ function settingsPanel(key, s, status, schedule, save, reload) {
     sched.form);
 }
 
-function selfAnsweredCard(key, status, reload) {
-  const list = status.selfAnswered || [];
-  return h('section', { class: 'card stack', 'data-part': 'self-answered' },
-    h('h2', {}, 'Answered in Autopilot mode'),
-    h('p', { class: 'muted' }, 'Questions meant for a person that the master answered. Undo reopens the question and parks the task for you.'),
-    !list.length ? h('p', { class: 'muted' }, 'Nothing was answered for you.') : h('div', { class: 'table-wrap' }, h('table', { class: 'stack-sm' },
-      h('thead', {}, h('tr', {}, ['Task', 'Category', 'Answer', 'Why', 'When', ''].map(t => h('th', {}, t)))),
-      h('tbody', {}, list.map(d => h('tr', {},
-        h('td', { 'data-label': 'Task' }, `#${d.workItemId}`),
-        h('td', { 'data-label': 'Category' }, d.category ? badge(d.category, 'warn') : ''),
-        h('td', { 'data-label': 'Answer' }, d.answer),
-        h('td', { 'data-label': 'Why' }, d.reason),
-        h('td', { 'data-label': 'When' }, ago(d.createdAt)),
-        h('td', { class: 'actions' }, h('button', { type: 'button', onclick: async () => {
-          try { await post(`${base(key)}/decisions/${d.id}/revert`); toast('Undone. The question is open for you.'); await reload(); } catch (e) { toast(e.message, true); }
-        } }, 'Undo'))))))));
-}
-
-function decisionsCard(key, status, reload) {
-  const list = status.decisions;
-  return h('section', { class: 'card stack' },
-    h('h2', {}, 'Decisions of the pool master'),
-    h('p', { class: 'muted' }, `${status.revertedDecisions} undone by a person so far. Undo takes the answer out of the task and puts the task back in the pool.`),
-    !list.length ? h('p', { class: 'muted' }, 'The pool master has not decided anything yet.') : h('div', { class: 'table-wrap' }, h('table', { class: 'stack-sm' },
-      h('thead', {}, h('tr', {}, ['Task', 'Kind', 'Answer', 'Why', ''].map(t => h('th', {}, t)))),
-      h('tbody', {}, list.map(d => h('tr', {},
-        h('td', { 'data-label': 'Task' }, `#${d.workItemId}`),
-        h('td', { 'data-label': 'Kind' }, d.kind),
-        h('td', { 'data-label': 'Answer' }, d.answer, d.revertedAt ? [' ', badge('undone', 'warn')] : null),
-        h('td', { 'data-label': 'Why' }, d.reason),
-        h('td', { class: 'actions' }, d.revertedAt ? null : h('button', { type: 'button', onclick: async () => {
-          const putBack = d.kind === 'put-back';
-          const ok = await ask(putBack
-            ? { title: 'Undo this put-back?', confirm: 'Undo', body: h('p', {}, `Task #${d.workItemId} leaves the pool and is parked again. The pool does not put it back until you do.`) }
-            : { title: 'Undo this decision?', confirm: 'Undo and rebuild', body: h('p', {}, `The answer is removed from task #${d.workItemId}, which goes back in the pool. Triage it again before the next run.`) });
-          if (!ok) return;
-          try {
-            const result = await post(`${base(key)}/decisions/${d.id}/revert`);
-            if (result && result.reverted === false) toast(putBack ? `Not undone. #${d.workItemId} may be running: pause the pool first.` : 'Not undone.', true);
-            else toast('Undone.');
-            await reload();
-          } catch (e) { toast(e.message, true); }
-        } }, d.kind === 'put-back' ? 'Undo' : 'Undo and rebuild'))))))));
-}
-
-function parkedCard(key, status, reload) {
-  const list = status.parked;
-  return h('section', { class: 'card stack' },
-    h('h2', {}, 'Parked for you'),
-    !list.length ? h('p', { class: 'muted' }, 'Nothing is parked. Tasks end up here when the pool must not decide for you, or gave up.') : h('div', { class: 'table-wrap' }, h('table', { class: 'stack-sm' },
-      h('thead', {}, h('tr', {}, ['Task', 'Topic', 'Why', 'Since', ''].map(t => h('th', {}, t)))),
-      h('tbody', {}, list.map(p => h('tr', {},
-        h('td', { 'data-label': 'Task' }, `#${p.workItemId}`),
-        h('td', { 'data-label': 'Topic' }, p.category ? badge(p.category, 'warn') : ''),
-        h('td', { 'data-label': 'Why' }, p.reason),
-        h('td', { 'data-label': 'Since' }, ago(p.parkedAt)),
-        h('td', { class: 'actions' }, h('button', { type: 'button', onclick: async () => {
-          try { await post(`${base(key)}/parked/${encodeURIComponent(p.workItemId)}/unpark`); await reload(); } catch (e) { toast(e.message, true); }
-        } }, 'Back to the pool'))))))));
-}
-
-/** Shown once the integration branch has merged tasks or a final PR: what it holds and the button to open the final PR. */
-function finalPrCard(key, status, reload) {
-  const i = status.integration;
-  if (!i.enabled || !i.branch || (!i.merges.length && !i.finalPrUrl)) return null;
-  return h('section', { class: 'card stack', 'data-part': 'final-pr' },
-    h('h2', {}, 'Integration branch'),
-    h('p', {}, h('code', {}, i.branch), ` collects the finished tasks, each merged after build and tests passed. You merge one final PR into ${i.baseBranch}.`),
-    mergesList(i.merges),
-    i.finalPrUrl ? h('p', {}, 'Final PR (draft): ', h('a', { href: i.finalPrUrl, target: '_blank', rel: 'noopener noreferrer' }, i.finalPrUrl)) : null,
-    !i.finalPrUrl ? h('div', { class: 'row' }, h('button', { type: 'button', onclick: async () => {
-      const ok = await ask({ title: 'Open the final PR?', confirm: 'Open as draft', body: [
-        h('p', {}, `Pushes ${i.branch} and opens a draft PR into ${i.baseBranch} with the gh program.`),
-        h('p', { class: 'muted small' }, 'It stays a draft. You mark it ready and merge it yourself.')] });
-      if (!ok) return;
-      try { const r = await post(`${base(key)}/integration/pr`); toast('Draft PR opened: ' + r.url); await reload(); } catch (e) { toast(e.message, true); }
-    } }, 'Open the final PR (draft)…')) : null);
-}
-
 /** The schedule row (state and a button) and the form it opens below the rows. */
-function scheduleBlock(key, s, schedule, reload) {
+export function scheduleBlock(key, s, schedule, reload) {
   const now = new Date();
   const pad = n => String(n).padStart(2, '0');
   const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;

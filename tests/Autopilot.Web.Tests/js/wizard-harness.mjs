@@ -115,13 +115,20 @@ const D = await import(new URL('wizard-draft.js', base).href);
 const calls = [];
 const starts = [];  // the bodies of POST /projects/demo/onboarding/start
 let checkRound = 0;
+let failStep = null;  // the step number whose check fails
+let failDetail = 'nope';  // the detail text of the failing check
 let holdChecks = false;  // when set, each check call waits until release() answers it
 let holdProjects = false;  // when set, POST /projects waits until release() answers it
+let holdAccount = false;  // when set, GET /claude/account waits until releaseAccount() answers it
+const heldAccount = [];
+const releaseAccount = async () => { while (heldAccount.length) heldAccount.shift()(); await settle(); };
+let account = { loggedIn: true, email: 'me@example.com' };  // the answer of GET /claude/account; an Error is thrown
 const held = [];
 const release = async () => { while (held.length) held.shift()(); await settle(); };
 globalThis.__api = {
   get: async path => {
     calls.push('GET ' + path);
+    if (path === '/claude/account') { if (holdAccount) await new Promise(r => heldAccount.push(r)); if (account instanceof Error) throw account; return account; }
     if (path === '/onboarding/estimate') return { agentRuns: 1, maxSteps: 30, maxTokens: 200000 };
     throw new Error('unexpected ' + path);
   },
@@ -140,6 +147,7 @@ globalThis.__api = {
       };
     }
     if (path === '/wizard/check' && holdChecks) await new Promise(r => held.push(r));
+    if (path === '/wizard/check' && body.step === failStep) { checkRound++; return { passed: false, checks: [{ name: 'Broken check', status: 'fail', detail: failDetail, fix: 'fix it' }] }; }
     if (path === '/wizard/check') { checkRound++; return { passed: true, checks: [{ name: `Round ${checkRound}`, status: 'ok' }] }; }
     if (path === '/projects' && holdProjects) await new Promise(r => held.push(r));
     if (path === '/projects') return {};
@@ -164,9 +172,12 @@ const goes = [];
 const mount = async () => {
   const view = new FakeElement('div');
   stop = await wizard.render({ view, go: p => goes.push(p), refreshState: async () => ({}) });
+  await settle(); // the account check answers before a scenario clicks Analyze
   return view;
 };
 const analyze = async (view, folder) => { type(folderInput(view), folder); await click(button(view, 'Analyze the folder')); };
+const toReview = view => click(button(view, 'Show everything on one page'));
+const toSteps = view => click(button(view, 'Go through the settings step by step'));
 const saved = folder => { const v = store.get(D.draftKey(folder)); return v ? JSON.parse(v) : null; };
 
 let result;
@@ -175,6 +186,8 @@ switch (scenario) {
     let view = await mount();
     const offerAtFirst = !!button(view, 'Continue where you left off');
     await analyze(view, 'C:\\code\\Demo\\');
+    const firstMode = saved('c:/code/demo')?.mode;
+    await toReview(view);
     const first = saved('c:/code/demo');
     type(fieldInput(view, 'Display name'), 'Edited name');
     const afterEdit = saved('C:/Code/Demo')?.draft?.displayName;
@@ -193,7 +206,7 @@ switch (scenario) {
     // Create runs the checks again first, then POST /projects; the saved draft and the guard are gone.
     await click(button(view, 'Add this project'));
     result = {
-      offerAtFirst, first: first && { mode: first.mode, folder: first.folder, displayName: first.draft.displayName, hasAnalysis: !!first.analysis, checkSteps: first.checks.map(c => c[0]) },
+      offerAtFirst, firstMode, first: first && { mode: first.mode, folder: first.folder, displayName: first.draft.displayName, hasAnalysis: !!first.analysis, checkSteps: first.checks.map(c => c[0]) },
       afterEdit, before, restored,
       afterCreate: { checks: count('POST /wizard/check'), projects: count('POST /projects'), order: calls.slice(-2), saved: saved('c:/code/demo'), last: store.get(D.LAST_FOLDER) ?? null, listeners: listeners(), goes },
     };
@@ -253,6 +266,7 @@ switch (scenario) {
     failWrites = true;
     let view = await mount();
     await analyze(view, 'C:\\code\\demo');
+    await toReview(view);
     const review = !!button(view, 'Add this project');
     type(fieldInput(view, 'Display name'), 'In memory');
     stop(); stop = null;
@@ -267,6 +281,7 @@ switch (scenario) {
     // The first full run passes; a field edit then marks the shown results out of date and disables Create.
     const view = await mount();
     await analyze(view, 'C:\\code\\demo');
+    await toReview(view);
     const create = () => button(view, 'Add this project');
     const text = () => view.textContent;
     const afterRun = { outdated: text().includes('Out of date'), createEnabled: !create().disabled, round: text().includes('Round 1') };
@@ -307,7 +322,6 @@ switch (scenario) {
   case 'summary-running': {
     const view = await mount();
     await analyze(view, 'C:\\code\\demo');
-    await click(button(view, 'Advanced: go through the settings step by step'));
     for (let i = 0; i < 4; i++) await click(button(view, 'Check and continue'));
     holdChecks = true;
     const toSummary = fire(button(view, 'Check and go to the summary'), 'click');
@@ -333,8 +347,8 @@ switch (scenario) {
     // Create passes its checks and POST /projects is held: Create (and Run the checks again) stay disabled, a second press does nothing.
     const view = await mount();
     await analyze(view, 'C:\\code\\demo');
+    if (scenario === 'review-create-posting') await toReview(view);
     if (scenario === 'summary-create-posting') {
-      await click(button(view, 'Advanced: go through the settings step by step'));
       for (let i = 0; i < 4; i++) await click(button(view, 'Check and continue'));
       await click(button(view, 'Check and go to the summary'));
     }
@@ -359,27 +373,223 @@ switch (scenario) {
     break;
   }
   case 'analysis-skip':
-  case 'analysis-confirm':
-  case 'summary-analysis-confirm': {
-    // The estimate is shown above Create; only a ticked confirm box starts the analysis, after the project exists.
+  case 'summary-analysis-skip': {
+    // The wizard has no analysis block on the review page or the summary; adding the project starts no analysis.
     const view = await mount();
     await analyze(view, 'C:\\code\\demo');
-    if (scenario === 'summary-analysis-confirm') {
-      await click(button(view, 'Advanced: go through the settings step by step'));
+    if (scenario !== 'summary-analysis-skip') await toReview(view);
+    if (scenario === 'summary-analysis-skip') {
       for (let i = 0; i < 4; i++) await click(button(view, 'Check and continue'));
       await click(button(view, 'Check and go to the summary'));
     }
-    const box = all(view).find(e => e.attrs['data-part'] === 'analysis-confirm');
-    const estimate = all(view).find(e => e.attrs['data-part'] === 'analysis-estimate')?.textContent ?? null;
-    const o = { estimate, boxChecked: box?.checked ?? null, boxEnabled: box ? !box.disabled : null, estimateCalls: count('GET /onboarding/estimate') };
-    if (scenario !== 'analysis-skip') { box.checked = true; fire(box, 'change'); await settle(); }
-    o.createEnabledAfterTick = !button(view, 'Add this project').disabled;
-    o.outdatedAfterTick = view.textContent.includes('Out of date');
+    const parts = all(view).map(e => e.attrs['data-part']);
+    const o = {
+      analysisParts: parts.filter(p => typeof p === 'string' && p.includes('analysis')),
+      analysisText: /Analysis of the repository|onboarding analysis/i.test(view.textContent),
+      estimateCalls: count('GET /onboarding/estimate'),
+    };
     await click(button(view, 'Add this project'));
     o.projects = count('POST /projects');
     o.starts = starts;
     o.order = calls.filter(c => c.startsWith('POST /projects'));
     o.goes = goes;
+    result = o;
+    break;
+  }
+  case 'views': {
+    // Default step by step; switching keeps the draft and the results; the summary links to a failing step; new drafts open in the stored view.
+    const view = await mount();
+    await analyze(view, 'C:\\code\\demo');
+    const li = () => all(view).filter(e => e.tagName === 'li' && e.parentNode?.className === 'steps').map(e => e.textContent);
+    const o = {
+      defaultSteps: { stepCount: view.textContent.includes('Step 1 of 6'), strip: li(), link: !!button(view, 'Show everything on one page'), addButton: !!button(view, 'Add this project'), stored: store.get('autopilot.wizard.view') ?? null, checks: count('POST /wizard/check') },
+    };
+    // the check result renders right below the step's fields, before the buttons
+    await click(button(view, 'Check this step'));
+    const live = all(view).find(e => e.attrs['aria-live'] === 'polite');
+    const sibling = live.parentNode.children[live.parentNode.children.indexOf(live) + 1];
+    o.resultBelowFields = { hasResult: live.textContent.includes('Round 1'), nextIsButtons: sibling?.className === 'row' };
+    type(fieldInput(view, 'Display name'), 'Kept name');
+    await toReview(view);
+    o.review = { displayName: fieldInput(view, 'Display name')?.value, backLink: !!button(view, 'Go through the settings step by step'), stored: store.get('autopilot.wizard.view') };
+    await toSteps(view);
+    o.back = { displayName: fieldInput(view, 'Display name')?.value, lastResult: view.textContent.includes('Last check passed') && view.textContent.includes('Round 1'), stored: store.get('autopilot.wizard.view') };
+    await click(button(view, 'Check and continue'));
+    o.back.passedStrip = all(view).some(e => e.tagName === 'li' && e.className === 'done');
+    // a failing check blocks "Check and continue" and shows next to the fields
+    failStep = 2;
+    await click(button(view, 'Check and continue'));
+    await click(button(view, 'Check and continue'));
+    o.failing = { stillStep2: view.textContent.includes('Step 2 of 6'), shown: view.textContent.includes('Broken check') && view.textContent.includes('Something needs fixing') };
+    stop();
+    result = o;
+    break;
+  }
+  case 'views-summary': {
+    // A restored draft whose step 3 last failed: the summary lists it with a link to that step and no Add button.
+    let view = await mount();
+    await analyze(view, 'C:\\code\\demo');
+    for (let i = 0; i < 5; i++) await click(button(view, i < 4 ? 'Check and continue' : 'Check and go to the summary'));
+    const allPass = { addEnabled: !button(view, 'Add this project').disabled, todo: all(view).some(e => e.attrs['data-part'] === 'summary-todo') };
+    stop(); stop = null;
+    const key = D.draftKey('c:/code/demo');
+    const record = JSON.parse(store.get(key));
+    record.checks = record.checks.map(([id, r]) => (id === 3 ? [id, { passed: false, checks: [{ name: 'Broken check', status: 'fail', detail: 'nope', fix: 'fix it' }] }] : [id, r]));
+    record.passed = record.passed.filter(id => id !== 3);
+    record.step = 6;
+    store.set(key, JSON.stringify(record));
+    view = await mount();
+    await click(button(view, 'Continue where you left off'));
+    const todo = all(view).find(e => e.attrs['data-part'] === 'summary-todo');
+    const links = todo ? all(todo).filter(e => e.tagName === 'button').map(e => e.textContent) : [];
+    const o = { allPass, links, addButton: !!button(view, 'Add this project'), reason: view.textContent.includes('Last check failed') };
+    await click(all(todo).find(e => e.tagName === 'button'));
+    o.jumped = { onStep3: view.textContent.includes('Step 3 of 6'), failureShown: view.textContent.includes('Broken check') };
+    stop();
+    result = o;
+    break;
+  }
+  case 'views-new-draft': {
+    // The stored view (review) is used by a new draft; with storage that throws, and with nothing stored, it is step by step.
+    const view = await mount();
+    await analyze(view, 'C:\\code\\demo');
+    const first = !!button(view, 'Show everything on one page');
+    await toReview(view);
+    const pending = fire(button(view, 'Choose another folder'), 'click');
+    await settle();
+    await click(button(elements.dialog, 'Start again'));
+    await Promise.all(pending); await settle();
+    await analyze(view, 'C:\\code\\other');
+    const inReview = !!button(view, 'Go through the settings step by step') && !!button(view, 'Add this project');
+    store.delete('autopilot.wizard.view');
+    const p2 = fire(button(view, 'Choose another folder'), 'click');
+    await settle();
+    await click(button(elements.dialog, 'Start again'));
+    await Promise.all(p2); await settle();
+    await analyze(view, 'C:\\code\\third');
+    const noneStored = !!button(view, 'Show everything on one page');
+    // a throwing localStorage: no error, step by step
+    Object.defineProperty(globalThis, 'localStorage', { get() { throw new Error('SecurityError'); }, configurable: true });
+    await toReview(view);
+    const switched = !!button(view, 'Go through the settings step by step');
+    stop();
+    result = { first, inReview, noneStored, switched };
+    break;
+  }
+  case 'check-output':
+  case 'check-output-no-clipboard': {
+    // A failing check with a long detail: headline and explanation show at once, the full output is in a closed block with a Copy button.
+    const copied = [];
+    const clipboard = scenario === 'check-output' ? { writeText: async t => { copied.push(t); } } : undefined;
+    Object.defineProperty(globalThis, 'navigator', { value: { clipboard }, configurable: true, writable: true });
+    failStep = 2;
+    failDetail = [
+      'python -m pytest failed (exit code 3) on a clean checkout',
+      '        | INTERNALERROR> ModuleNotFoundError: No module named \'requests\'',
+      '        | second output line',
+      '        > pytest exit code 3: internal error',
+      '        > dependencies are probably not installed, add a setup command',
+      '        Full log: C:\\logs\\test.log',
+    ].join('\n');
+    const view = await mount();
+    await analyze(view, 'C:\\code\\demo');
+    await click(button(view, 'Check and continue'));
+    await click(button(view, 'Check and continue'));
+    const part = name => all(view).filter(e => e.attrs['data-part'] === name);
+    const block = part('check-output')[0];
+    const copyButton = part('copy-output')[0];
+    const before = part('copy-status')[0]?.textContent;
+    if (copyButton) await click(copyButton);
+    result = {
+      headline: part('check-headline')[0]?.textContent,
+      explanations: part('check-explanation').map(e => e.textContent),
+      blockTag: block?.tagName, blockOpen: block ? !!block.attrs.open : null,
+      summary: block?.children[0]?.textContent,
+      outputText: part('output-text')[0]?.textContent,
+      copyLabel: copyButton?.textContent, statusBefore: before, statusAfter: part('copy-status')[0]?.textContent, copied,
+    };
+    stop();
+    break;
+  }
+  case 'account-held': {
+    // The /claude/account answer is pending: Analyze is off and a click or Enter sends nothing.
+    holdAccount = true;
+    const view = await mount();
+    const btn = () => button(view, 'Analyze the folder');
+    const o = { duringDisabled: btn().disabled, duringReason: all(view).find(e => e.attrs['data-part'] === 'analyze-reason').textContent };
+    type(folderInput(view), 'C:\\code\\demo');
+    await click(btn());
+    const enter = { type: 'keydown', target: folderInput(view), key: 'Enter', preventDefault() {}, stopPropagation() {} };
+    for (const fn of folderInput(view).listeners.keydown) await fn(enter);
+    await settle();
+    o.duringAnalyzePosts = count('POST /wizard/analyze');
+    o.duringMessage = all(view).find(e => e.attrs['data-part'] === 'analyze-blocked')?.textContent ?? '';
+    o.duringStillDisabled = btn().disabled;
+    o.accountCallsDuring = count('GET /claude/account');
+    holdAccount = false;
+    await releaseAccount();
+    o.afterDisabled = btn().disabled;
+    o.afterMessage = !!all(view).find(e => e.attrs['data-part'] === 'analyze-blocked');
+    o.afterNotice = !!all(view).find(e => e.attrs['data-part'] === 'account-notice')?.firstChild;
+    o.accountCalls = count('GET /claude/account');
+    await click(btn());
+    o.analyzed = count('POST /wizard/analyze');
+    stop();
+    result = o;
+    break;
+  }
+  case 'account-blocked-click': {
+    // Signed out: a click or Enter on Analyze shows the reason and sends no request; Analyze stays disabled.
+    account = { loggedIn: false, problem: 'Claude Code is not signed in on this computer.', signInCommand: 'claude auth login' };
+    const view = await mount();
+    const btn = button(view, 'Analyze the folder');
+    type(folderInput(view), 'C:\\code\\demo');
+    await click(btn);
+    const enter = { type: 'keydown', target: folderInput(view), key: 'Enter', preventDefault() {}, stopPropagation() {} };
+    for (const fn of folderInput(view).listeners.keydown) await fn(enter);
+    await settle();
+    result = {
+      disabled: btn.disabled, posts: count('POST /wizard/analyze'),
+      message: all(view).find(e => e.attrs['data-part'] === 'analyze-blocked')?.textContent ?? '',
+    };
+    stop();
+    break;
+  }
+  case 'account-signed-in':
+  case 'account-not-signed-in':
+  case 'account-unknown':
+  case 'account-check-again':
+  case 'account-status-timeout':
+  case 'account-probe-timeout':
+  case 'account-cli-missing':
+  case 'account-not-boolean':
+  case 'account-real-call-failed': {
+    if (scenario === 'account-not-signed-in' || scenario === 'account-check-again') account = { loggedIn: false, problem: 'Claude Code is not signed in on this computer.', signInCommand: 'claude auth login' };
+    if (scenario === 'account-status-timeout') account = { loggedIn: false, problem: '"claude auth status" did not answer in 30 seconds.' };
+    if (scenario === 'account-probe-timeout') account = { loggedIn: false, problem: 'The profile says signed in, but a real call failed: Claude Code did not answer in 90 seconds.' };
+    if (scenario === 'account-cli-missing') account = { loggedIn: false, problem: 'Claude Code was not found ("claude"). Install it or put claude on PATH.' };
+    if (scenario === 'account-not-boolean') account = { loggedIn: 'true', email: 'me@example.com' };
+    if (scenario === 'account-real-call-failed') account = { loggedIn: false, problem: 'The profile says signed in, but a real call failed: Invalid API key · Please run /login' };
+    if (scenario === 'account-unknown') account = new Error('claude was not found on PATH');
+    const view = await mount();
+    await settle();
+    const text = () => view.textContent;
+    const part = name => all(view).find(e => e.attrs['data-part'] === name);
+    const state = () => ({
+      notice: !!part('account-notice')?.firstChild, text: part('account-notice')?.textContent ?? '', reason: part('analyze-reason')?.textContent ?? '',
+      analyzeDisabled: button(view, 'Analyze the folder').disabled, checkAgain: !!button(view, 'Check again'), signIn: !!button(view, 'Sign in'),
+      commandBox: all(view).some(e => e.className === 'copy-box'), claimsSignedIn: /is signed in|signed in\./i.test(part('account-notice')?.textContent ?? ''),
+    });
+    const o = { first: state(), accountCalls: count('GET /claude/account'), otherCalls: calls.filter(c => c !== 'GET /claude/account') };
+    if (scenario === 'account-check-again') {
+      account = { loggedIn: true, email: 'me@example.com' };
+      await click(button(view, 'Check again'));
+      o.after = state();
+      o.accountCallsAfter = count('GET /claude/account');
+      await analyze(view, 'C:\\code\\demo');
+      o.analyzed = count('POST /wizard/analyze');
+    }
+    stop();
     result = o;
     break;
   }

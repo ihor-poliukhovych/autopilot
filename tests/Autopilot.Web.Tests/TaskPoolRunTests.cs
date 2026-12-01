@@ -116,6 +116,20 @@ public sealed class TaskPoolRunTests
     }
 
     [Fact]
+    public async Task Implement_now_is_refused_a_second_time_while_a_job_runs_on_the_task()
+    {
+        await using var ui = await WithProjectAsync();
+        await ui.PostAsync(Tasks(), new { title = "One" });
+        var (first, _) = await ui.PostAsync(Tasks() + "/1/start");
+        Assert.Equal(HttpStatusCode.OK, first);
+
+        var (second, body) = await ui.PostAsync(Tasks() + "/1/start");
+        Assert.Equal(HttpStatusCode.Conflict, second);
+        Assert.Contains("already running", body.GetProperty("error").GetString(), StringComparison.Ordinal);
+        Assert.Single(ui.Launcher.Launched);
+    }
+
+    [Fact]
     public async Task The_pool_list_shows_an_order_changed_outside_the_page_on_the_next_read()
     {
         await using var ui = await WithProjectAsync();
@@ -195,7 +209,10 @@ public sealed class TaskPoolRunTests
 
         var (_, shown) = await ui.PostAsync("/api/projects/demo/pool/schedule", new { at = "02:30", limit = 3, confirmed = true });
         Assert.True(shown.GetProperty("installedInOs").GetBoolean());
-        var job = Assert.Single(ui.Scheduler.Jobs.Values);
+        Assert.Equal(2, ui.Scheduler.Jobs.Count);
+        var keeper = ui.Scheduler.Jobs["autopilot-demo-keeper"];
+        Assert.EndsWith("kb keeper --trigger daily", keeper.Command, StringComparison.Ordinal);
+        var job = Assert.Single(ui.Scheduler.Jobs.Values, j => j.Name == "autopilot-demo");
         Assert.EndsWith("pool run --limit 3", job.Command, StringComparison.Ordinal);
         Assert.Contains("--project demo", job.Command, StringComparison.Ordinal);
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(job.Command, "pool run"));
