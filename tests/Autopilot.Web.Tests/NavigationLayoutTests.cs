@@ -87,7 +87,7 @@ public sealed class NavigationLayoutTests
     {
         var js = Wwwroot("js/inbox.js");
         Assert.Contains("/inbox`", js);
-        Assert.Contains("/inbox/answered`", js);
+        Assert.Contains("/inbox/answered?all=true`", js);
         Assert.Contains("/pool/parked/", js);
         Assert.Contains("'Retry'", js);
         Assert.Contains("Nothing waits for you", js);

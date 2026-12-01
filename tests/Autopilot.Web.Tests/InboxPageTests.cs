@@ -19,13 +19,15 @@ public sealed class InboxPageTests
         const answered = [{ id: 9, workItemId: '524', title: 'Gate rule', kind: 'failure', question: 'The merge gate rejected the change (1 finding).', answer: 'Task problem, not Autopilot', reason: 'r', createdAt: '2026-11-29T15:28:00Z' }];
         export const get = async url => {
           calls.push({ method: 'GET', url });
-          if (url.endsWith('/inbox/answered')) return answered;
+          if (url.includes('/inbox/answered')) return answered;
           if (url.endsWith('/inbox')) return items;
           return {};
         };
         export const post = async (url, body) => {
           calls.push({ method: 'POST', url, body });
           if (url.endsWith('/answer-and-continue')) items = items.filter(i => !url.includes('/tasks/' + i.id + '/'));
+          if (url.endsWith('/unpark')) items = items.filter(i => !url.includes('/parked/' + i.id + '/'));
+          if (url.includes('/decisions/') && url.endsWith('/revert')) answered.length = 0;
           return { triageJob: null, note: null };
         };
         export const put = async () => ({});

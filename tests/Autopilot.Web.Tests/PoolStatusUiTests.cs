@@ -48,7 +48,9 @@ public sealed class PoolStatusUiTests
         Assert.DoesNotContain("export function stepper(", js);
         var pool = Wwwroot("js/pool.js");
         Assert.DoesNotContain("pool-steps", pool);
-        Assert.Contains("'pool-eta'", pool);
+        Assert.DoesNotContain("pool-eta", pool);
+        Assert.Contains("est.range", pool); // the finish time and the range stay in the Done tile
+        Assert.Contains("est.main", pool);
         Assert.DoesNotContain(".pool-step", Wwwroot("app.css"));
     }
 
@@ -125,8 +127,25 @@ public sealed class PoolStatusUiTests
         Assert.Contains("put(editor, extra.element)", js);
         Assert.Contains("'aria-controls': 'pool-editor'", js);
         Assert.Contains("h('details', { class: 'card pool-panel', open: true", unattended);
-        Assert.Contains("place(live, finalPrCard(key, status, reload), parkedCard(key, status, reload), selfAnsweredCard(key, status, reload), decisionsCard(key, status, reload))", unattended);
-        Assert.Contains("right: live", unattended);
+        Assert.Contains("return { element: holder };", unattended);
+        Assert.Contains("extra.element", js);
+    }
+
+    [Fact]
+    public void The_parked_answered_and_master_decision_tables_are_gone_and_no_text_names_them()
+    {
+        // #613: the Pool page has no tables under its columns. Their actions are in the Inbox and on the Needs you page.
+        var files = new[] { "js/pool.js", "js/poolunattended.js", "js/settingsautopilot.js" }.ToDictionary(f => f, Wwwroot);
+        foreach (var (file, js) in files)
+        {
+            foreach (var old in new[] { "Parked for you", "Answered in Autopilot mode", "Decisions of the pool master", "parkedCard", "selfAnsweredCard", "decisionsCard", "extraRight", "refreshLive", "data-part': 'self-answered'" })
+            {
+                Assert.False(js.Contains(old, StringComparison.Ordinal), $"{file} still names '{old}'");
+            }
+        }
+
+        // The Autopilot mode confirmation points to where the answers (and Undo) now are.
+        Assert.Contains("listed in the Inbox under \"Answered by the master\" with an Undo button", files["js/settingsautopilot.js"], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -151,11 +170,42 @@ public sealed class PoolStatusUiTests
         Assert.Contains("'Show fewer'", js);
         Assert.Contains("tasks'} merged", js);
         Assert.Contains("#${m.workItemId} (${m.taskBranch})", js);
-        Assert.Contains("mergesList(i.merges)", Wwwroot("js/poolunattended.js"));
+        Assert.Contains("mergesList(merges)", js);
         var css = Wwwroot("app.css");
         var block = css[css.IndexOf("/* Integration branch block", StringComparison.Ordinal)..css.IndexOf("/* Pool page on a tablet and a phone", StringComparison.Ordinal)];
         Assert.DoesNotContain("max-height", block);
         Assert.DoesNotContain("overflow", block);
+    }
+
+    [Fact]
+    public void Integration_branch_card_is_gone_and_the_final_pr_and_merged_tasks_are_in_the_header()
+    {
+        var unattended = Wwwroot("js/poolunattended.js");
+        Assert.DoesNotContain("finalPrCard", unattended);
+        Assert.DoesNotContain("data-part': 'final-pr'", unattended);
+        Assert.DoesNotContain("mergesList", unattended);
+        var pool = Wwwroot("js/pool.js");
+        Assert.Contains("finalPrControl(key, i,", pool);
+        Assert.Contains("mergedTasks(i)", pool);
+        Assert.Contains("h('code', { class: 'pool-branch' }, branch)", pool);
+        var js = Wwwroot("js/poolintegration.js");
+        // Open PR: the link. Otherwise the way to prepare it (needs merged tasks) stays.
+        Assert.Contains("if (i.finalPrUrl) return h('a'", js);
+        Assert.Contains("if (!(i.merges || []).length) return null;", js);
+        Assert.Contains("'Open the final PR (draft)…'", js);
+        Assert.Contains("/pool/integration/pr", js);
+        Assert.Contains("'data-part': 'pool-merged'", js);
+    }
+
+    [Fact]
+    public void The_task_branch_is_in_the_detail_panel_on_every_tab()
+    {
+        var js = Wwwroot("js/pipeline.js");
+        Assert.Contains("item.lastRun && item.lastRun.branch", js);
+        Assert.Contains("'data-row': 'task-branch'", js);
+        // The meta line sits above the tab body, so the Task and the Pipeline tab both show it.
+        Assert.True(js.IndexOf("meta.length ? h('div', { class: 'meta pdetail-meta' }, meta)", StringComparison.Ordinal)
+            < js.IndexOf("body || h('div', { class: 'pdetail-pipeline' }", StringComparison.Ordinal));
     }
 
     [Fact]
