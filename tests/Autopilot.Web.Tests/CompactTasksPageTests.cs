@@ -87,7 +87,7 @@ public sealed class CompactTasksPageTests
               progress: find(rows[0], e => e.attrs.role === 'progressbar').map(e => e.attrs['aria-valuenow'] + '/' + e.attrs['aria-valuemax']),
               openMeta: text(find(rows[1], e => has(e, 'tt-meta'))[0]),
               openTriage: cell(rows[1], 'tt-c1'),
-              openStage: text(find(rows[1], e => e.attrs['data-part'] === 'stage')[0]),
+              openStage: find(rows[1], e => has(e, 'ring'))[0].attrs.title,
               openLabels: find(rows[1], e => has(e, 'tt-label')).map(e => e.attrs.class),
               closedStage: text(find(rows[2], e => e.attrs['data-part'] === 'stage')[0]),
               closedRow: has(rows[2], 'tt-closed'),
@@ -104,7 +104,7 @@ public sealed class CompactTasksPageTests
         Assert.Equal(["1/2"], v.GetProperty("progress").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("queue #3 · depends on #12", v.GetProperty("openMeta").GetString());
         Assert.Equal("Agent-readystale", v.GetProperty("openTriage").GetString());
-        Assert.Equal("Qualify · Answer", v.GetProperty("openStage").GetString());
+        Assert.Equal("Step 2 of 7: Qualify · waits for you", v.GetProperty("openStage").GetString());
         Assert.Equal(["tt-label p1", "tt-label "], v.GetProperty("openLabels").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("Done · closed", v.GetProperty("closedStage").GetString());
         Assert.True(v.GetProperty("closedRow").GetBoolean());
@@ -157,7 +157,7 @@ public sealed class CompactTasksPageTests
         // The table fills the centred page width (1400 px), like the header (D-048).
         Assert.Contains("max-width: 100%", Rule(".tasks-layout:not(.has-detail):not(.split)"));
         Assert.Contains("display: none", Rule(".tasks-layout:not(.has-detail):not(.split) > .app-right"));
-        Assert.Contains("min-height: 32px", Rule(".tt-row"));
+        Assert.Contains("min-height: var(--h-control)", Rule(".tt-row"));
         Assert.Contains("min-height: var(--h-control)", Rule(".tb-stat"));
         Assert.Contains("min-height: var(--h-control)", Rule(".tb-btn"));
         var phone = Regex.Match(css, @"@media \(max-width: 640px\) \{\s*\.tasks-toolbar \{.*?\n\}", RegexOptions.Singleline).Value;

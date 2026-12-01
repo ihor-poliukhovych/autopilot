@@ -4,7 +4,7 @@ import { filterChip } from './ui.js';
 import { modelPanel } from './modelpanel.js';
 import { defaultFilter, isChanged, isFiltered, taskEntries, matches, chipOptions, pruneTree, sortNodes, plainLabels, dependsOn } from './tasks-filter.js';
 import { expandedStore, findNode } from './tree.js';
-import { parseEditRoute, renderShell } from './taskedit.js';
+import { parseEditRoute, renderShell, shellOptions } from './taskedit.js';
 import { taskActions } from './taskedit-actions.js';
 import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel, runningOf, poolStateOf } from './pipeline.js';
 import { descriptionNodes, imageInput } from './attachments.js';
@@ -32,10 +32,12 @@ export async function render(ctx) {
   ctx.view.append(top, layout);
 
   const select = async id => {
+    const wasNarrow = !!sel.id;
     sel.id = id === null ? null : String(id);
     paintLayout();
     replaceHash(`#/p/${encodeURIComponent(ctx.key)}/tasks${sel.id ? '/' + encodeURIComponent(sel.id) : ''}`);
-    sel.paintList();
+    // The narrow list has other rows than the table: draw them again when the list changes shape.
+    if (wasNarrow !== !!sel.id && sel.data && sel.repaint) sel.repaint(); else sel.paintList();
     await sel.loadDetail();
     // The task opens level with the view; the list is not moved (D-045, panelOffset( in pipeline.js).
     if (sel.id) placePanel(right);
@@ -45,7 +47,11 @@ export async function render(ctx) {
     if (!sel.id) return;
     right.append(h('div', { class: 'tt-close-row' },
       h('button', { type: 'button', class: 'link tt-close', 'data-action': 'close-task', 'aria-label': 'Close the task and show the whole table', onclick: () => select(null) }, 'Close')));
-    if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) { right.append(renderShell(sel.id, { actions: taskActions(ctx.key), imageProject: ctx.key, onBack: () => select(null) })); return; }
+    if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) {
+      const opts = await shellOptions(ctx.key, sel.id, get, { actions: taskActions(ctx.key), imageProject: ctx.key, onBack: () => select(null) });
+      right.append(renderShell(sel.id, opts));
+      return;
+    }
     const group = findNode(sel.tree || [], sel.id);
     const box = h('div', { class: 'stack' });
     right.append(box);
@@ -320,7 +326,7 @@ async function renderList(ctx, sel, select) {
       : filtered ? pruneTree(base0, keep) : base0;
     const rows = treeRows(sortNodes(nodes, sort, byId, cards, jobs), byId, expanded);
     renderTable(box, rows, {
-      cards, jobs, triageJobs: data.triageJobs || {}, expanded, nodes: tree || [],
+      narrow: !!sel.id, cards, jobs, triageJobs: data.triageJobs || {}, expanded, nodes: tree || [],
       onSelect: select, onRepaint: paint, check, sort,
       onSort: next => { sort = next; paint(); },
       onMove: tree && data.localTasks ? (id, parentId) => moveTo([id], parentId) : null,
@@ -362,6 +368,7 @@ async function renderList(ctx, sel, select) {
   const loadAndSync = load;
   load = async () => { const d = await loadAndSync(); syncPoll(d); return d; };
 
+  sel.repaint = paint;
   sel.reloadList = () => load().catch(() => {});
   await load();
   return () => { stopped = true; if (timer) clearInterval(timer); timer = null; clearTimeout(debounce); live.stop(); };

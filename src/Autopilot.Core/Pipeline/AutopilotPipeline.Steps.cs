@@ -182,8 +182,22 @@ public sealed partial class AutopilotPipeline
             var testPaths = RedTestPlan.TestPaths(p._config);
             await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { RedTestUnfinished = true }, ct).ConfigureAwait(false);
             p.Write($"{id}: red test");
-            var result = await p.RunAgentAsync(id, AgentRole.RedTest, run.Worktree,
-                PromptLibrary.RedTestPrompt(run.Item, run.Triage, testPaths, p._config.Commands, run.Context), testPaths, ct,
+            var prompt = PromptLibrary.RedTestPrompt(run.Item, run.Triage, testPaths, p._config.Commands, run.Context);
+            var result = await WriteTestsAsync(run, prompt, testPaths, ct).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                return await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The red-test step failed: {result.Error}").ConfigureAwait(false);
+            }
+
+            await SnapshotAsync(run, testPaths, ct).ConfigureAwait(false);
+            await CheckRedAsync(run, prompt, testPaths, ct).ConfigureAwait(false);
+            await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { RedTestUnfinished = false }, ct).ConfigureAwait(false);
+            return null;
+        }
+
+        // The red-test agent, which may only write inside the test paths.
+        private Task<AgentRunResult> WriteTestsAsync(StepRun run, string prompt, IReadOnlyList<string> testPaths, CancellationToken ct) =>
+            p.RunAgentAsync(run.Id, AgentRole.RedTest, run.Worktree, prompt, testPaths, ct,
                 Runs.AgentRunRoles.RedTest, images: run.Item.Images, postCheck: async () =>
                 {
                     var outside = RedTestPlan.OutsideTestPaths(await AutopilotPipeline.ChangedFilesAsync(run.Worktree, ct).ConfigureAwait(false), testPaths);
@@ -195,12 +209,12 @@ public sealed partial class AutopilotPipeline
                     // The files are put back as they were at the last commit, so the branch holds no production change from this step.
                     await AutopilotPipeline.RevertFilesAsync(run.Worktree, outside, ct).ConfigureAwait(false);
                     return $"The red-test step wrote outside the test paths: {string.Join(", ", outside)}. It may only write tests. Those files were reverted.";
-                }).ConfigureAwait(false);
-            if (!result.Succeeded)
-            {
-                return await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The red-test step failed: {result.Error}").ConfigureAwait(false);
-            }
+                });
 
+        // Commits what the agent wrote and keeps the red snapshot: the test files this step wrote, as they are now. The green step compares them after the fix.
+        private async Task SnapshotAsync(StepRun run, IReadOnlyList<string> testPaths, CancellationToken ct)
+        {
+            var id = run.Id;
             var message = string.Equals(p._config.CommitStyle, CommitStyles.Plain, StringComparison.Ordinal)
                 ? $"{id}: failing tests for {run.Item.Title}"
                 : $"test: failing tests for {run.Item.Title}\n\nRefs: #{id}";
@@ -209,7 +223,6 @@ public sealed partial class AutopilotPipeline
                 p.Write($"{id}: the red-test step wrote no test, going on to the implementer");
             }
 
-            // The red snapshot: the test files this step wrote, as they are now. The green step compares them after the fix.
             var head = await p._git.GetCommitAsync(run.Branch, ct).ConfigureAwait(false);
             var changes = await p._git.GetChangesAsync(run.BaseCommit, head, ct).ConfigureAwait(false);
             var files = changes
@@ -218,9 +231,69 @@ public sealed partial class AutopilotPipeline
                 .ToList();
             run.RedTests = RedTestSnapshot.Take(run.Worktree, files);
             await run.RedTests.SaveAsync(run.RunFolder, ct).ConfigureAwait(false);
-            await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { RedTestUnfinished = false }, ct).ConfigureAwait(false);
-            return null;
         }
+
+        /// <summary>
+        /// Test first, step 2: builds and runs the tests on the worktree and requires that at least one new test really fails.
+        /// When every test passes, the red-test agent is asked once for a real failing test and the check runs again. A result
+        /// that is still not red goes on with a warning; the result and the failing test names are stored on the Red Test step.
+        /// </summary>
+        private async Task CheckRedAsync(StepRun run, string prompt, IReadOnlyList<string> testPaths, CancellationToken ct)
+        {
+            var id = run.Id;
+            if (run.RedTests is not { Count: > 0 })
+            {
+                var none = new RedCheckResult(RedKind.NoTests, [], "The red-test step wrote no test file, so there is nothing to check.");
+                Record(id, none);
+                p.Write($"{id}: warning: red not proven: {none.Message}");
+                return;
+            }
+
+            var check = await RunCheckAsync(run, ct).ConfigureAwait(false);
+            if (check.Kind == RedKind.RedNotProven)
+            {
+                p.Write($"{id}: red not proven: every test passed. Asking the red-test agent once for a real failing test");
+                var before = await p._git.GetCommitAsync(run.Branch, ct).ConfigureAwait(false);
+                var retry = await WriteTestsAsync(run, PromptLibrary.RedTestRetryPrompt(prompt, [.. run.RedTests.Paths.Order(StringComparer.Ordinal)]), testPaths, ct).ConfigureAwait(false);
+                if (retry.Succeeded)
+                {
+                    await SnapshotAsync(run, testPaths, ct).ConfigureAwait(false);
+                    check = await RunCheckAsync(run, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    // The retry's edits are dropped, so the tests stay as the first run left them.
+                    await p._git.ResetHardAsync(run.Worktree, before, ct).ConfigureAwait(false);
+                    check = check with { Message = $"{check.Message} The second request to the red-test agent failed: {retry.Error}" };
+                }
+
+                if (!check.Proven && check.Kind == RedKind.RedNotProven)
+                {
+                    check = check with { Message = $"{check.Message} The red-test agent was asked once more." };
+                }
+            }
+
+            Record(id, check);
+            p.Write(check.Proven
+                ? $"{id}: red proven: {check.Message}"
+                : $"{id}: warning: red not proven ({check.Outcome}): {check.Message} Going on to the implementer.");
+        }
+
+        private async Task<RedCheckResult> RunCheckAsync(StepRun run, CancellationToken ct)
+        {
+            try
+            {
+                return await RedCheck.RunAsync(p.TestRunner, run.Worktree, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return new RedCheckResult(RedKind.HostCrash, [], $"The build or test command could not run: {ex.Message}");
+            }
+        }
+
+        private void Record(string id, RedCheckResult check) =>
+            p.AgentRunRecorder?.RecordOutcome(id, Runs.AgentRunRoles.RedTest, check.Outcome,
+                check.Proven ? string.Join("\n", check.FailingTests) : check.Message);
     }
 
     /// <summary>

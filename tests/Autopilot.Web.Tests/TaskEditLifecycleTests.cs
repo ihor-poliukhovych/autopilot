@@ -196,7 +196,8 @@ public sealed class TaskEditLifecycleTests
         var js = File.ReadAllText(WwwrootFiles.FullPath("js/tasks.js"));
         Assert.Contains("import { taskActions } from './taskedit-actions.js';", js);
         // The phone task bar's back button returns to the task list.
-        Assert.Contains("renderShell(sel.id, { actions: taskActions(ctx.key), imageProject: ctx.key, onBack: () => select(null) })", js);
+        Assert.Contains("{ actions: taskActions(ctx.key), imageProject: ctx.key, onBack: () => select(null) }", js);
+        Assert.Contains("renderShell(sel.id, opts)", js);
     }
 
     [Fact]

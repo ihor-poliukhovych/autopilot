@@ -24,13 +24,13 @@ public sealed class GreenTestStepTests
         WritablePaths = ["src/**", "tests/**"],
     };
 
-    private sealed class PassingFacts : IGateFactsCollector
+    internal sealed class PassingFacts : IGateFactsCollector
     {
         public Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct) =>
             Task.FromResult(new GateInput([], new TestFacts(true, true, 1, 2, 0, "fake log"), evidence));
     }
 
-    private sealed class ScriptedAgent(Func<AgentRunRequest, AgentRunResult> respond) : IAgentRunner
+    internal sealed class ScriptedAgent(Func<AgentRunRequest, AgentRunResult> respond) : IAgentRunner
     {
         public Task<AgentRunResult> RunAsync(AgentRunRequest request, CancellationToken ct) => Task.FromResult(respond(request));
 
@@ -52,7 +52,7 @@ public sealed class GreenTestStepTests
     }
 
     /// <summary>A temporary git repository with one commit, deleted on dispose.</summary>
-    private sealed class Repo : IDisposable
+    internal sealed class Repo : IDisposable
     {
         private readonly string _folder = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
 

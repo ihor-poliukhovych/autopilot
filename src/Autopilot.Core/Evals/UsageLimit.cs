@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Autopilot.Core.Pool;
 
 namespace Autopilot.Core.Evals;
 
@@ -22,6 +23,21 @@ public static partial class UsageLimit
 
     [GeneratedRegex(@"usage limit|limit will reset|hit your\s+(?:[\w-]+\s+){0,2}limit", RegexOptions.IgnoreCase)]
     private static partial Regex LimitPhrase();
+
+    /// <summary>What a run or a step stopped by a usage limit shows instead of "failed", for example "Paused: usage limit, resumes at 19:00".</summary>
+    public static string PausedText(DateTimeOffset? resetAt, TimeZoneInfo zone) =>
+        resetAt is { } at ? $"Paused: usage limit, resumes at {PoolPause.ResetTime(at, zone)}" : "Paused: usage limit";
+
+    /// <summary>The reset time in a message that was written at <paramref name="writtenAt"/>, or null.</summary>
+    public static DateTimeOffset? ResetTimeAt(string? message, DateTimeOffset writtenAt, TimeZoneInfo zone) =>
+        ParseResetTime(message, new FixedClock(writtenAt, zone));
+
+    private sealed class FixedClock(DateTimeOffset now, TimeZoneInfo zone) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now.ToUniversalTime();
+
+        public override TimeZoneInfo LocalTimeZone => zone;
+    }
 
     /// <summary>
     /// The reset time in the message as UTC, or null when there is none or it cannot be read. Local times

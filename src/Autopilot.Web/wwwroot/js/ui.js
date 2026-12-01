@@ -100,8 +100,8 @@ export function sortHeader({ columns = [], sort = { key: null, dir: 'asc' }, onS
   return el;
 }
 
-/** Dot states: ok = done, now = the agent works (pulses), wait = waits for you or failed, human = asks a person, skip, '' = not reached. */
-export const DOT_STATES = ['ok', 'now', 'wait', 'human', 'skip'];
+/** Dot states: ok = done, now = the agent works (pulses), wait = waits for you or failed, human = asks a person, paused = a usage limit, skip, '' = not reached. */
+export const DOT_STATES = ['ok', 'now', 'wait', 'human', 'paused', 'skip'];
 
 /** A 12px status dot with an accessible label. */
 export function statusDot(state = '', label = '') {
