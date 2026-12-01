@@ -78,7 +78,16 @@ export async function render(ctx) {
     renderKbTree(treeBox, { groups: page.groups, selected: page.selected, expanded, onSelect: path => select(path) });
   }
 
+  // The number of proposals that wait, shown on the Proposals button.
+  async function loadWaiting() {
+    try {
+      const items = await get(`${api(key)}/proposals`);
+      proposalsBtn.textContent = items.length ? `Proposals (${items.length})` : 'Proposals';
+    } catch { /* the proposals view shows the error */ }
+  }
+
   async function loadTree() {
+    loadWaiting();
     try {
       const tree = await get(`${api(key)}/tree`);
       page.entries = flattenEntries(tree.roots);

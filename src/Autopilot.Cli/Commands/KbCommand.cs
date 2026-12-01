@@ -55,7 +55,124 @@ public static class KbCommand
             return ExitCodes.Ok;
         });
 
-        return new Command("kb", "Search the project knowledge base.") { index, search, ProposalsCommand(projectOption, context), MigrateContextCommand(projectOption, context) };
+        return new Command("kb", "Search the project knowledge base.") { index, search, ProposalsCommand(projectOption, context), MigrateContextCommand(projectOption, context), KeeperCommand(projectOption, context) };
+    }
+
+    private static Command KeeperCommand(ProjectOptions projectOption, CliContext context)
+    {
+        var trigger = new Option<string>("--trigger")
+        {
+            Description = "What started this run: manual, pool-run or daily. Recorded with the outcome.",
+            DefaultValueFactory = _ => KbKeeperTriggers.Manual,
+            Hidden = true,
+        };
+        var run = new Command("keeper", "Run the knowledge keeper now: it reads the tasks merged since its last run and stores proposals. It skips when nothing was merged and stops when the pool's agent run budget is used up. It never writes knowledge base files.") { trigger };
+        run.SetAction(async (parse, ct) =>
+        {
+            var target = projectOption.Resolve(parse);
+            await RunKeeperAsync(target, context, parse.GetValue(trigger) ?? KbKeeperTriggers.Manual, ct).ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+        return run;
+    }
+
+    /// <summary>
+    /// The one hook <c>pool run</c> calls once its report is written. Nothing merged: no keeper run. Otherwise the keeper runs, the
+    /// proposals that wait are added to POOL-REPORT.md, and any trouble is only printed, so the pool's exit code never changes.
+    /// </summary>
+    internal static async Task AfterPoolRunAsync(ProjectTarget target, CliContext context, int merged, CancellationToken ct)
+    {
+        if (merged == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await RunKeeperAsync(target, context, KbKeeperTriggers.AfterPoolRun, ct).ConfigureAwait(false);
+            var (project, workspace) = target.RequireRegistered();
+            var report = Path.Combine(workspace.ProjectFolder(project.Key), Autopilot.Core.Pool.PoolRunner.ReportFileName);
+            if (File.Exists(report))
+            {
+                await File.AppendAllTextAsync(report, "\n" + KbKeeperTrigger.WaitingLine(new KbProposalStore(workspace, project.Key)) + "\n", ct).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            await context.Error.WriteLineAsync("Knowledge keeper did not run: " + ex.Message).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>One keeper run for a trigger. It reads merged tasks, spends one agent run of the pool's budget, stores proposals and records the outcome with its reason. No knowledge base file is written.</summary>
+    internal static async Task<KbKeeperRunRecord> RunKeeperAsync(ProjectTarget target, CliContext context, string trigger, CancellationToken ct)
+    {
+        {
+            var (project, workspace) = target.RequireRegistered();
+            var config = Autopilot.Core.Config.ConfigLoader.Load(target.RepoRoot, target.DataFolder);
+            var tasks = target.LocalTasks;
+            Autopilot.Core.Roles.FinishedTask Describe(string id)
+            {
+                var title = "Task " + id;
+                var text = "";
+                if (tasks is not null && Autopilot.Core.Tasks.LocalTaskService.TryParseNumber(id, out var number) && tasks.Get(number) is { } task)
+                {
+                    title = task.Title;
+                    text = task.Body;
+                }
+
+                var (stat, paths) = MergedDiff(target.RepoRoot, id);
+                return new Autopilot.Core.Roles.FinishedTask(id, title, "")
+                {
+                    Text = text,
+                    DiffSummary = stat,
+                    ChangedPaths = paths,
+                };
+            }
+
+            var keeper = new Autopilot.Core.Roles.ClaudeKnowledgeKeeper(
+                ProjectServices.CreateRunner(context, config), target.RepoRoot, Path.Combine(workspace.ProjectFolder(project.Key), "kb-keeper"));
+            var maintenance = new KbMaintenanceRun(
+                new PoolMergedTaskSource(new Autopilot.Core.Pool.PoolRunEventStore(workspace), Describe),
+                keeper,
+                new KbProposalStore(workspace, project.Key),
+                new WorkspaceKbLastRunMarker(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key),
+                new PoolAgentRunBudget(new Autopilot.Core.Pool.PoolStateStore(workspace, project.Key), config.Pool.Budget.MaxAgentRuns, TimeProvider.System),
+                () => KnowledgeScanner.Scan(target.RepoRoot).Entries);
+            var record = await new KbKeeperTrigger(maintenance, new WorkspaceKbKeeperRunLog(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key))
+                .RunAsync(trigger, ct).ConfigureAwait(false);
+            await context.Out.WriteLineAsync("Knowledge keeper: " + KbKeeperTrigger.Describe(record)).ConfigureAwait(false);
+            await context.Out.WriteLineAsync(KbKeeperTrigger.WaitingLine(new KbProposalStore(workspace, project.Key))).ConfigureAwait(false);
+            return record;
+        }
+    }
+
+    /// <summary>The stat and the changed paths of the pool's merge commit for a task ("merge task N"); empty when git finds none.</summary>
+    private static (string Stat, IReadOnlyList<string> Paths) MergedDiff(string repoRoot, string taskId)
+    {
+        string Git(params string[] args)
+        {
+            try
+            {
+                var info = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = repoRoot, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+                foreach (var a in args) info.ArgumentList.Add(a);
+                using var process = System.Diagnostics.Process.Start(info);
+                if (process is null) return "";
+                var output = process.StandardOutput.ReadToEnd();
+                process.WaitForExit();
+                return process.ExitCode == 0 ? output : "";
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+            {
+                return "";
+            }
+        }
+
+        var grep = "^chore: merge task " + System.Text.RegularExpressions.Regex.Escape(taskId.TrimStart('#')) + "$";
+        var commit = Git("log", "-1", "--format=%H", "--grep=" + grep, "-E").Trim();
+        if (commit.Length == 0) return ("", []);
+        var stat = Git("diff", "--stat", commit + "^1", commit).Trim();
+        var paths = Git("diff", "--name-only", commit + "^1", commit).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return (stat, paths);
     }
 
     private static Command MigrateContextCommand(ProjectOptions projectOption, CliContext context)
