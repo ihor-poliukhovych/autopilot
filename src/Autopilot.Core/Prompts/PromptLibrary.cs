@@ -344,6 +344,25 @@ public static class PromptLibrary
         return text.ToString();
     }
 
+    /// <summary>Added to the red-test prompt for the one retry: every new test passed, so none proves the behaviour is missing.</summary>
+    public static string RedTestRetryPrompt(string basePrompt, IReadOnlyList<string> testFiles)
+    {
+        ArgumentNullException.ThrowIfNull(basePrompt);
+        ArgumentNullException.ThrowIfNull(testFiles);
+        var text = new StringBuilder(basePrompt);
+        text.AppendLine();
+        text.AppendLine("## Your tests all passed");
+        text.AppendLine();
+        text.AppendLine("The harness built the project and ran the tests: every new test passed, so none of them proves that the behaviour is missing. Change or add a test so that at least one fails on the current code, with an assertion that the missing behaviour makes fail. Do not write production code. A compile error, a crash or a run with no tests is not a failing test.");
+        text.AppendLine();
+        foreach (var file in testFiles)
+        {
+            text.AppendLine($"- `{file}`");
+        }
+
+        return text.ToString();
+    }
+
     /// <summary>The section of the implementer prompt for the green step: the red tests are fixed.</summary>
     private static void AppendRedTests(StringBuilder text, IReadOnlyList<string> redTests)
     {

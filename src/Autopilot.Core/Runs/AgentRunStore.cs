@@ -41,7 +41,9 @@ public sealed record AgentRunRecord(
     TokenUsage Usage,
     decimal? CostUsd,
     string? Model,
-    string? Error)
+    string? Error,
+    string? Outcome = null,
+    string? Details = null)
 {
     public bool Running => EndedAt is null;
 
@@ -66,7 +68,7 @@ public sealed record AgentRunTotals(int Runs, TokenUsage Usage, decimal CostUsd,
 public sealed class AgentRunStore(Workspace.Workspace workspace, string projectKey)
 {
     private const string Columns =
-        "id, task_id, pipeline_run_id, role, round, attempt, started_at, ended_at, succeeded, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, model, error";
+        "id, task_id, pipeline_run_id, role, round, attempt, started_at, ended_at, succeeded, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, model, error, outcome, details";
 
     private const string CreateTable = """
         CREATE TABLE IF NOT EXISTS agent_runs (
@@ -127,6 +129,18 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
             ("$e", Db.Stamp(at)), ("$err", reason), ("$id", id), ("$k", projectKey));
     }
 
+    /// <summary>
+    /// Stores the result of the harness's check on the newest step of this role of the task: a short outcome word
+    /// (the Red Test sub-step: red-proven, red-not-proven or an error kind) and details (the failing test names).
+    /// </summary>
+    public void SetOutcome(string taskId, string role, string outcome, string? details)
+    {
+        using var connection = Open();
+        Db.Execute(connection,
+            "UPDATE agent_runs SET outcome = $o, details = $d WHERE id = (SELECT id FROM agent_runs WHERE project_key = $k AND task_id = $t AND role = $r ORDER BY id DESC LIMIT 1)",
+            ("$o", outcome), ("$d", details), ("$k", projectKey), ("$t", taskId), ("$r", role));
+    }
+
     /// <summary>The steps of a task, oldest first.</summary>
     public IReadOnlyList<AgentRunRecord> ForTask(string taskId)
     {
@@ -175,6 +189,7 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
         try
         {
             Db.Execute(connection, CreateTable);
+            EnsureResultColumns(connection);
             return connection;
         }
         catch
@@ -184,12 +199,44 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
         }
     }
 
+    // The result columns came after the table: added in place, so there is still no numbered migration (D-030). An older
+    // binary names its columns, so it keeps working with them.
+    private static void EnsureResultColumns(SqliteConnection connection)
+    {
+        var have = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var info = Db.Command(connection, "PRAGMA table_info(agent_runs)"))
+        using (var reader = info.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                have.Add(reader.GetString(1));
+            }
+        }
+
+        foreach (var column in new[] { "outcome", "details" })
+        {
+            if (have.Contains(column))
+            {
+                continue;
+            }
+
+            try
+            {
+                Db.Execute(connection, $"ALTER TABLE agent_runs ADD COLUMN {column} TEXT NULL");
+            }
+            catch (SqliteException)
+            {
+                // Another process added it first.
+            }
+        }
+    }
+
     private static AgentRunRecord Read(SqliteDataReader r) => new(
         r.GetInt64(0), r.GetString(1), Db.StringOrNull(r, 2), r.GetString(3),
         r.IsDBNull(4) ? null : r.GetInt32(4), r.IsDBNull(5) ? null : r.GetInt32(5),
         Db.ParseStamp(r.GetString(6)), Db.ParseStampOrNull(r, 7), r.IsDBNull(8) ? null : r.GetInt32(8) != 0,
         new TokenUsage(r.GetInt64(9), r.GetInt64(10), r.GetInt64(11), r.GetInt64(12)),
-        r.IsDBNull(13) ? null : (decimal)r.GetDouble(13), Db.StringOrNull(r, 14), Db.StringOrNull(r, 15));
+        r.IsDBNull(13) ? null : (decimal)r.GetDouble(13), Db.StringOrNull(r, 14), Db.StringOrNull(r, 15), Db.StringOrNull(r, 16), Db.StringOrNull(r, 17));
 }
 
 /// <summary>
@@ -228,6 +275,18 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
         try
         {
             store.Finish(id, _clock.GetUtcNow(), succeeded, usage, cost, model, error);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+        }
+    }
+
+    /// <summary>Stores the harness's result on the newest step of the role. A failing write never stops a run.</summary>
+    public void RecordOutcome(string taskId, string role, string outcome, string? details)
+    {
+        try
+        {
+            store.SetOutcome(taskId, role, outcome, details);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
