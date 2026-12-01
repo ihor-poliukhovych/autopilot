@@ -47,6 +47,18 @@ if (scenario === 'recent') {
   console.log(JSON.stringify({ none, both, again, bad: names(m.switcherItems(three, null, k.readRecent({ getItem: () => 'x{' }))) }));
 }
 
+if (scenario === 'search') {
+  const many = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta'].map((n) => ({ key: n.toLowerCase(), displayName: n }));
+  const names = (list) => list.map((i) => i.name);
+  const items = m.switcherItems(many, 'alpha');
+  console.log(JSON.stringify({
+    five: m.showSearch(5), six: m.showSearch(6), two: m.showSearch(2),
+    all: names(m.filterItems(items, '')),
+    filtered: names(m.filterItems(items, ' ET ')),
+    none: names(m.filterItems(items, 'zzz')),
+  }));
+}
+
 if (scenario === 'items') {
   console.log(JSON.stringify({
     items: m.switcherItems(projects, 'shop-site'),

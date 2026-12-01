@@ -33,6 +33,19 @@ export function switcherItems(projects, currentKey, recent) {
   }));
 }
 
+// The search field shows only above this many projects.
+export const SEARCH_ABOVE = 5;
+
+export function showSearch(count) {
+  return count > SEARCH_ABOVE;
+}
+
+// Filters the rows by name, case-insensitive; an empty query keeps all.
+export function filterItems(items, query) {
+  const q = String(query ?? '').trim().toLowerCase();
+  return q ? (items ?? []).filter((i) => i.name.toLowerCase().includes(q)) : (items ?? []);
+}
+
 // The button text: the current project, else the first line of what to do. Never a "Choose" option.
 export function buttonLabel(projects, currentKey) {
   const cur = (projects ?? []).find((p) => p.key === currentKey);

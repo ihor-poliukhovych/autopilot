@@ -111,6 +111,7 @@ pre { background: var(--log); border: 1px solid var(--line); border-radius: var(
 .ps-check { width: 14px; color: var(--link); font-weight: 700; }
 .ps-divider { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
 .ps-add { width: 100%; justify-content: center; }
+.ps-search { width: 100%; box-sizing: border-box; margin-bottom: 6px; }
 .chip { min-height: 26px; display: inline-flex; align-items: center; gap: 7px; padding: 0 10px; border-radius: var(--radius-pill); font-size: var(--fs-sm); font-weight: 600; background: var(--raised); color: var(--muted); text-decoration: none; white-space: nowrap; }
 .chip:hover { text-decoration: none; }
 .chip .dot { width: 7px; height: 7px; border: 0; background: currentColor; }

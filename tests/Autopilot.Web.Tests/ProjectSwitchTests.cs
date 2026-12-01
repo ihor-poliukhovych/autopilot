@@ -69,6 +69,19 @@ public sealed class ProjectSwitchTests
     }
 
     [Fact]
+    public void Search_shows_only_above_five_projects_and_filters_the_list_by_name()
+    {
+        if (Run("search") is not { } r) return;
+        string[] Names(string p) => r.GetProperty(p).EnumerateArray().Select(x => x.GetString()!).ToArray();
+        Assert.False(r.GetProperty("five").GetBoolean());
+        Assert.True(r.GetProperty("six").GetBoolean());
+        Assert.False(r.GetProperty("two").GetBoolean());
+        Assert.Equal(6, Names("all").Length);
+        Assert.Equal(["Beta", "Zeta"], Names("filtered"));
+        Assert.Empty(Names("none"));
+    }
+
+    [Fact]
     public void The_header_has_a_button_and_add_project_is_a_button_below_a_divider_not_an_option()
     {
         var html = WwwrootFiles.Read("index.html");

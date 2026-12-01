@@ -1,7 +1,7 @@
 // The header project switcher: a button (dot or initial, name, chevron) and a popover with the projects and,
 // under a divider, a separate "Add project" button. Data rules are in projectswitchmodel.js.
 import { h, clear } from './dom.js';
-import { switcherItems, buttonLabel, initial, hue } from './projectswitchmodel.js';
+import { switcherItems, buttonLabel, initial, hue, showSearch, filterItems } from './projectswitchmodel.js';
 import { isOpenShortcut, listKeyAction, readRecent } from './projectswitchkeys.js';
 
 const CHEVRON = 'M3 6l5 5 5-5';
@@ -31,6 +31,7 @@ function mark(item) {
 export function projectSwitch(host, { onPick, onAdd }) {
   let projects = [];
   let current = null;
+  let query = '';
   const listId = 'project-switch-list';
   const button = h('button', { type: 'button', class: 'ps-btn', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': listId, 'aria-label': 'Project' });
   const pop = h('div', { class: 'ps-pop', role: 'dialog', 'aria-label': 'Projects', hidden: true });
@@ -54,7 +55,24 @@ export function projectSwitch(host, { onPick, onAdd }) {
   }
 
   function draw() {
-    const items = switcherItems(projects, current, readRecent(localStorage));
+    const all = switcherItems(projects, current, readRecent(localStorage));
+    const searchable = showSearch(all.length);
+    if (!searchable) query = '';
+    const items = filterItems(all, query);
+    const search = searchable
+      ? h('input', {
+        type: 'search', class: 'ps-search', placeholder: 'Search projects', 'aria-label': 'Search projects', value: query,
+        oninput: (e) => { query = e.target.value; redrawList(); },
+        onkeydown: (e) => {
+          if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); pop.querySelector('[role="option"]')?.focus(); }
+          else if (e.key === 'Enter') {
+            e.preventDefault(); e.stopPropagation();
+            const first = pop.querySelector('[role="option"]');
+            if (first) { close(false); onPick(first.dataset.key); }
+          }
+        },
+      })
+      : null;
     const list = h('ul', { class: 'ps-list', id: listId, role: 'listbox', 'aria-label': 'Projects' },
       items.map((it) => h('li', {
         role: 'option', class: 'ps-row', tabindex: '-1', 'aria-selected': it.current ? 'true' : 'false', 'data-key': it.key,
@@ -62,7 +80,18 @@ export function projectSwitch(host, { onPick, onAdd }) {
         onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); close(false); onPick(it.key); } },
       }, mark(it), h('span', { class: 'ps-name' }, it.name), h('span', { class: 'ps-check', 'aria-hidden': 'true' }, it.current ? '✓' : ''))));
     const add = h('button', { type: 'button', class: 'ps-add', onclick: () => { close(false); onAdd(); } }, '+ Add project');
-    clear(pop).append(list, h('hr', { class: 'ps-divider' }), add);
+    clear(pop);
+    if (search) pop.append(search);
+    pop.append(list, h('hr', { class: 'ps-divider' }), add);
+  }
+
+  // Typing redraws only the list, so the search field keeps focus.
+  function redrawList() {
+    const old = pop.querySelector('.ps-list');
+    const field = pop.querySelector('.ps-search');
+    draw();
+    const fresh = pop.querySelector('.ps-search');
+    if (old && field && fresh) { fresh.focus(); fresh.setSelectionRange(query.length, query.length); }
   }
 
   function drawButton() {
