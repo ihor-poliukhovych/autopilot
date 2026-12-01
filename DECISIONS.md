@@ -1101,6 +1101,22 @@ Consequences: the CLI test project is slower (rough figures are in that note). A
 never happens now ends after three minutes with its description. Whether the suite is stable next to other copies is
 checked by a person after the merge.
 
+## D-065 A continued task keeps its work over a conflict, and an open slice review (accepted, 2026-12-01)
+
+Context: a retry whose merge with the base conflicted started clean, even with every slice committed. A slice counts
+as done before its review, so a run stopped during that review or its fix went on to the next slice without the
+findings; a usage limit during the fix undid it.
+
+Decision:
+- On a conflict an implementer run resolves it, then build and tests run. Only an unresolved conflict starts clean;
+  the kept branch stays. A failed command after a resolved conflict is a finding for the next round, not a reason to
+  start clean: the kept work may have been unfinished. A limit or a lost sign-in ends the attempt and drops nothing.
+- The checkpoint holds the open slice review. Without an answer the slice is reviewed again; findings go to the next
+  slice, and into `REJECTED.md` when that slice is rejected. A limit during the fix keeps the edits and ends the run.
+
+Consequences: a retry after a conflict can cost one agent run and one build and test before it fails over to a clean
+start. A fix that ran and did not pass the checks is still undone; the final review reads the whole change.
+
 ## D-066 The sign-in, the account check and the agent runs read the same Claude Code sign-in (accepted, 2026-12-01)
 
 Context: on 1 Dec 2026 a colleague on a Mac signed in from Settings and still got "Not logged in" from triage; the
