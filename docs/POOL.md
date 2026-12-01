@@ -37,6 +37,7 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | `selfCheckMinutes` | How often the pool checks itself while Autopilot mode is on, in minutes. Default 20, at least 5. Each check writes one `SelfCheck` pool event ("Self-check: ok/warning/problem. ..."); a problem shows as a banner on the Pool page. The check only reads. |
 | `onFailure` | A task that failed for its own reasons is tried again `retries` times with the master's notes, then parked. `pauseMinutes` is how long an infrastructure failure pauses the pool. |
 | `retry.continue` | `true` (default): a retry starts from the previous attempt's kept branch (`<prefix><id>-attempt-N`, the latest), merged with the current base, and its prompt lists the earlier reviewer and gate findings. If the merge conflicts the retry starts clean and the log says so. `false`: every attempt starts clean. |
+| `retry.resumeSession` | `true` (default, needs `retry.continue`): Claude Code keeps the conversation of an implementer run on this machine (`~/.claude/projects`), and an interrupted run is resumed. `false`: nothing is kept, the next run starts a new conversation on the saved code. |
 | `triage.concurrency` | Default 3, at least 1. While a pool run works, queued tasks without a valid stored triage are triaged in the background, in queue order, this many at a time. Each triage counts against the budget. Two triages of one task never run at once. A task still untriaged keeps the whole-project path and waits as before. |
 | `alwaysAsk` | Topics the master never decides. A question about one of them parks the task. |
 | `budget` | `maxAgentRuns` is the most agent runs (implement attempts and master calls) in a rolling 24 hours. `stopAtUsagePercent` stops the pool when the subscription usage is known and at or above it. |
@@ -111,12 +112,32 @@ that cannot start). The pool pauses with the reason and a retry time. Other fail
 
 A pause blocks new runs until its retry time or until `autopilot pool resume`.
 
-A person can pause the pool too: `autopilot pool pause` (or `POST /pool/pause`). The run finishes the agent
-steps already started and starts no new task, also when the pause comes while the run is going. The status
+**A usage limit starts the pool again by itself.** When an unattended run ends because the subscription's usage
+limit is reached, the pool installs a job `autopilot-<project>-resume` in the operating system's scheduler for the
+first minute after the reset (D-062). It is apart from the schedule you set. The job runs `pool run --unattended
+--resume-limit` (with what is left of `--limit`, and `--until`), and it removes itself once no usage limit pause is
+left: you resumed, started the pool, or paused it. Nothing is scheduled for a lost sign-in or when the reset is
+after `--until`. The job runs only while you are signed in to the computer; if it was off or asleep at that time,
+the job tries again at the same time on the next day. Windows may not start it on battery power. If the job cannot
+be installed, the run says so and you start the pool by hand. **Resume now** only lifts the pause; if no pool run
+is working, start it with **Run pool**.
+
+**What you see while it lasts** (D-063). A step the limit ended reads "Paused: usage limit, resumes at 19:00" in
+amber, not "failed", and uses no retry. The pause event and the report give the length ("until 19:00, 158
+minutes"). Every page has a banner under the header with the account, the reset time, a countdown, **Resume now**
+and **Sign in with another account**. It says a start is scheduled only when the job exists. A lost sign-in shows
+the same banner without a countdown.
+
+A person can pause the pool too, in two ways. **Pause now** (`autopilot pool pause --now`, or `POST /pool/pause`
+with `{"now": true}`) stops the running agents within seconds: their edits are committed on the task branches, the
+run ends, no retry is used, and the next run goes on from the saved work as after Ctrl+C (see the table under
+"Restarting the pool or the site"). **Pause pool** (`autopilot pool pause`, or `POST /pool/pause`) finishes the
+agent steps already started and starts no new task, also when the pause comes while the run is going. The status
 shows Paused with the reason "Paused by a person" and the sub-status "finishing current tasks" while tasks
-still run; once none runs, the sub-status goes away. This pause has no retry time and never expires: only
-`autopilot pool resume` (or the web resume) lifts it. Pausing twice changes nothing, and a budget or
-infrastructure pause keeps its retry time.
+still run; once none runs, the sub-status goes away. A person pause has no retry time and never expires: only
+`autopilot pool resume` (or the web resume) lifts it. Pausing twice changes nothing. Pause pool replaces a usage
+limit pause (so nothing starts at the reset) and leaves a budget or other infrastructure pause with its retry
+time; Pause now replaces any pause.
 
 A used-up budget is not a failure. When `maxAgentRuns` or the usage limit is reached, the pool stops,
 the task that was about to run stays queued (no failure decision, no retry used, nothing parked), and
@@ -139,7 +160,9 @@ its verdict, an ordered list of 2 to 6 slices, each with a `title` and a `descri
   the triage. An empty plan or a single slice means no plan.
 - **One branch, one commit per slice.** The implement stage runs one implementer round per slice, in
   order, on the task's one branch. After each round it commits the slice and runs the project's build
-  and test commands; the next slice starts only when both pass.
+  and test commands; the next slice starts only when both pass. A `dotnet test` run that fails on 10 tests
+  or fewer runs those tests once more, alone, as the gate does; when they pass, the check passes and the run
+  log names them as flaky (D-061). The check after a fix (the green-test step) does the same.
 - **One review, one gate, one merge.** The reviewer reads the whole change after the last slice, or
   after each slice when `reviewEachSlice` is `true`. Then the task gets exactly one gate and one merge.
 - **A failed slice keeps the earlier ones.** When slice 3 fails (the run, its build or its tests), slices
@@ -172,10 +195,47 @@ A running pool records a heartbeat every 30 seconds. If the process is killed, c
 restarts, its slots and locks would stay forever. Instead, a run with no heartbeat for 3 minutes (or
 whose process is gone) is dead. The next pool run, `autopilot pool status` and the Pool page release
 what it owned: its project lock and task locks (even when the process id was reused), and its
-running slots, which show as "interrupted" ("The run was interrupted ... The task is still in the pool
-and starts again with the next run"). Before a task starts, the pool also cleans up what the dead run left
-for it: the worktree is removed, an empty task branch is deleted, and a branch with commits is renamed
-to `<branch>-attempt-N` so nothing is lost and the name is free again. The pool report lists both.
+running slots, which show as "interrupted" ("The run was interrupted ... The task is still in the pool;
+the next run continues from the work saved so far"). Before a task starts, the pool also cleans up what
+the dead run left for it: edits the agent had not committed are committed on the task branch, the
+worktree is removed, an empty task branch is deleted, and a branch with commits is renamed to
+`<branch>-attempt-N`, from which the run continues. The pool report lists both.
+
+## Restarting the pool or the site
+
+**The pool.** `autopilot pool pause --now` ends a run within seconds and keeps the saved work (see the table
+below). The way that also repeats no step is to pause, wait and restart:
+
+```
+autopilot pool pause     # no new task starts; the started ones finish, then the process ends
+autopilot pool resume    # after the restart: a pause by a person does not expire
+autopilot pool run
+```
+
+Waiting can take as long as the longest running task. A pool that is stopped at once (Ctrl+C, a closed
+window, a killed process, a reboot) goes on with its work too (D-059):
+
+| Stopped during | Kept | Done again |
+| --- | --- | --- |
+| triage | a finished triage | an unfinished one |
+| implementer | the edits (as a commit) and the agent's conversation | the rest of the work, in the resumed conversation |
+| a slice of a plan | the finished slices, and the edits and conversation of the current one | the rest of the current slice |
+| the red-test step | nothing | the whole attempt, on a clean start |
+| a review fix or a conflict run | the commits and edits | an implementer run over the saved code, in a new conversation |
+| review | the implementer's change | the review |
+| gate | the change and the review | the gate (no agent) |
+| merge | the change and the review; a merge that landed counts | if it did not land: the gate, publish and the merge (no agent) |
+
+Ctrl+C commits the edits before the process ends. After a kill or a reboot the next run does it. A run
+starts over when the task text changed, when merging the base into the kept branch conflicts, or with
+`retry.continue: false`. A repeated agent run counts against `budget.maxAgentRuns`. A restart uses no
+retry. If only the pool process was killed, check that none of its `claude` processes still runs before
+you start the pool again.
+
+**The site.** `autopilot ui restart` stops the UI only: a pool or a job started from the UI keeps
+working. **Update** is different: its helper script kills the UI with every process it started,
+including a pool started with **Run pool**. Pause the pool and wait before an update; if you do not, the
+tasks continue as after any kill.
 
 Every decision is stored (task, question, answer, reason, topic, time). `autopilot pool decisions`
 lists them; `pool decisions revert <id>` (or the button in the UI) takes the answer out of the task,

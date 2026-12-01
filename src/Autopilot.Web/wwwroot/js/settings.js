@@ -4,6 +4,7 @@ import { h, clear, toast, busy, badge, field } from './dom.js';
 import { connectAzureDevOps } from './connect.js';
 import { importPanel } from './importpanel.js';
 import { modelPanel } from './modelpanel.js';
+import { notifyPanel } from './notifypanel.js';
 import { settingsNamingBlock } from './naming.js';
 import { repoAssetsBlock } from './repoassets.js';
 import { STEPS, TRUST_LEVELS, trustField, runChecks, gateLimitProblems, MODEL_FIELDS, modelsSection, modelIdProblem } from './setupform.js';
@@ -23,6 +24,7 @@ export const SETTINGS_GROUPS = [
   { id: 'agent', title: 'Agent and paths', steps: [3, 5] },
   { id: 'naming', title: 'Naming', steps: [] },
   { id: 'models', title: 'Models', steps: [] },
+  { id: 'notifications', title: 'Notifications', steps: [] },
   { id: 'claude', title: 'Claude Code account', steps: [] },
   { id: 'repo-assets', title: 'Repository assets', steps: [] },
   { id: 'updates', title: 'Autopilot version', steps: [] },
@@ -52,6 +54,7 @@ function groupValue(id, draft) {
     case 'agent': return `trust ${trustLabel(draft.trust).toLowerCase()}`;
     case 'repo-assets': return draft.repoAssets || 'none';
     case 'claude': return 'this computer';
+    case 'notifications': return 'webhook';
     case 'naming': return draft.branchTemplate || 'defaults';
     case 'models': return `${MODEL_FIELDS.filter(f => (f.path.split('.').reduce((o, k) => (o == null ? o : o[k]), draft) || '') !== '').length} of ${MODEL_FIELDS.length} set`;
     case 'updates': return 'updates';
@@ -87,7 +90,8 @@ export async function render({ view, key, refreshState }) {
       : `Azure DevOps: ${draft.ado.organizationUrl} / ${draft.ado.project}. Only names of environment variables are stored; the secrets are not.`),
     draft.taskSource === 'local' ? connectAzureDevOps(draft) : h('div', { class: 'stack' }, h('p', { class: 'muted small' }, 'Change it in the section "Task source" below.'), importPanel(key))));
 
-  bands.claude.body.append(claudeAccountBlock());
+  bands.notifications.body.append(notifyPanel({ url: `${base(key)}/notifications` }));
+  bands.claude.body.append(claudeAccountBlock(key));
   bands.updates.body.append(updateBlock());
 
   bands.naming.body.append(h('section', { class: 'card stack' },

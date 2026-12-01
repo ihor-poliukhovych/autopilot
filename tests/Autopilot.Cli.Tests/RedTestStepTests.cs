@@ -17,6 +17,15 @@ public sealed class RedTestStepTests
             Task.FromResult(new GateInput([], new TestFacts(true, true, 1, 2, 0, "fake log"), evidence));
     }
 
+    // The red check runs the tests after the red-test step; a fake runner answers like a red run (one failing assertion).
+    private sealed class RedRunner : ITestRunner
+    {
+        public Task<SliceCommandResult?> BuildAsync(string worktree, CancellationToken ct) => Task.FromResult<SliceCommandResult?>(new SliceCommandResult(true, "built"));
+
+        public Task<SliceCommandResult?> TestAsync(string worktree, CancellationToken ct) =>
+            Task.FromResult<SliceCommandResult?>(new SliceCommandResult(false, "  Failed CalcTests.Add [3 ms]\nFailed!  - Failed: 1, Passed: 0, Skipped: 0, Total: 1"));
+    }
+
     private static AutopilotConfig ConfigWith(bool testPaths = true, bool testCommand = true) => new()
     {
         Commands = new CommandsConfig { Build = "echo build", Test = testCommand ? "echo test" : string.Empty },
@@ -76,6 +85,7 @@ public sealed class RedTestStepTests
             Facts = new PassingFacts(),
             WorktreeRoot = repo.WorktreeRoot,
             EvaluateGate = (_, _) => new GateDecision(GateOutcome.Passed, []),
+            TestRunner = new RedRunner(),
             ResolvePipeline = c => redTest ? WithRedTest(PipelineRegistry.Resolve(c)) : PipelineRegistry.Resolve(c),
         });
 

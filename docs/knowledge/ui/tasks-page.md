@@ -46,9 +46,11 @@ one table (D-042) in the new look (D-050, D-053). It builds on the shared base (
 - **Task:** `#id` and title; a meta line only when there is something to say (assignee, `queue #n`, parked,
   `depends on #n`). Triage pill (22 px, dot): Agent-ready green, Needs a person amber, Not triaged dashed; "stale" or
   the triage job under it.
-- **Steps:** the shared 12 px dots joined by 20 px lines: done green, the agent works green and pulsing, waits for you
-  or failed red with a ring, waiting its turn a blue ring (`.dot.cur`). The line under it names the step and what waits
-  ("Merge · Review draft"); green while an agent works, red when it waits for you.
+- **Status ring (task 586):** one small ring (`.dot.ring`, `ringOf` / `ringEl` in `js/task-row.js`) replaces the line
+  of step dots. It fills by the share of steps done and takes the colour of the current step from the dot palette: done
+  and running green (running pulses), failed or waits-for-you-in-the-pool red, human amber, not reached `--unlit`, waiting
+  its turn a blue border (`.dot.cur`). The tooltip names the step and the state ("Step 3 of 8: Gate · failed"). A task
+  whose last step failed shows a red ring. No new colours.
 - **Phone (640 px and below):** each row is a card (title, steps under it, updated on the right), 44 px targets.
 
 ## A task open
@@ -56,8 +58,13 @@ one table (D-042) in the new look (D-050, D-053). It builds on the shared base (
 - A row click or Enter opens the shared panel (D-036) on its Task tab and sets `#/p/{key}/tasks/{id}`. The grid is
   `minmax(380px, 1fr) minmax(0, 2fr)` inside the centred width: the list takes 1 part, the panel 2 (D-053). Below
   900 px the panel replaces the list.
-- The list is compact: `#id` and updated on the first line, a two-line title, the dots; no checkboxes, triage, labels
-  or meta. The selected row has the `--sel` tint and a 4 px blue edge. "Close" goes back to the whole table.
+- The list is a one-line tree (task 586), drawn by `treeTaskRow` in `js/task-row.js` on `.tree-row` (height
+  `var(--h-control)`, indent lines from `::before`): chevron or indent, `#id` (mono, muted), the title on one line with
+  an ellipsis (full title in the tooltip), the status ring at the right end. A task under a group is indented one level;
+  nested groups indent further. A group row has the chevron, the count of its open tasks and, when something waits, a
+  small red "needs you" chip; clicking the chevron collapses it as on the Knowledge page. No checkboxes, triage, labels,
+  meta, step dots or updated time (the time is only in the full table). The selected row has the `--sel` tint and a blue
+  edge. "Close" goes back to the whole table. The Pipeline page list uses the same row.
 
 ## The Task tab (`renderDetail`)
 

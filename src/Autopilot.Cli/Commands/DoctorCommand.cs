@@ -281,6 +281,7 @@ public static partial class DoctorCommand
             }
 
             await Report(NamingCheck(config)).ConfigureAwait(false);
+            await Report(RawApiCommandsCheck(config)).ConfigureAwait(false);
         }
 
         // Build and tests.
@@ -435,6 +436,58 @@ public static partial class DoctorCommand
                 "Set the templates to match your history (the add-project review page proposes them), or accept the defaults.");
     }
 
+    /// <summary>Name of the doctor line about raw API commands in the roles' allowedCommands.</summary>
+    public const string RawApiCheckName = "raw api commands";
+
+    /// <summary>Commands that call an API directly; agents must use the registry tools instead.</summary>
+    public static IReadOnlyList<string> RawApiCommands { get; } =
+        ["az", "gh", "curl", "wget", "Invoke-RestMethod", "irm", "Invoke-WebRequest", "iwr"];
+
+    /// <summary>
+    /// Warns when roles.triage, roles.implementer or roles.reviewer may run a command that calls an API directly
+    /// (az, gh, curl, wget, Invoke-RestMethod, irm, Invoke-WebRequest, iwr), naming each role and entry.
+    /// </summary>
+    public static CheckResult RawApiCommandsCheck(AutopilotConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var roles = new (string Name, RoleConfig Role)[]
+        {
+            ("roles.triage", config.Roles.Triage),
+            ("roles.implementer", config.Roles.Implementer),
+            ("roles.reviewer", config.Roles.Reviewer),
+        };
+        var offending = roles
+            .SelectMany(r => r.Role.AllowedCommands.Where(IsRawApiCommand).Select(entry => $"{r.Name}: \"{entry}\""))
+            .ToList();
+        return offending.Count == 0
+            ? new CheckResult(CheckStatus.Ok, RawApiCheckName, "no role may run az, gh, curl, wget or a PowerShell web request")
+            : new CheckResult(CheckStatus.Warn, RawApiCheckName,
+                $"allowedCommands let agents call an API directly: {string.Join(", ", offending)}",
+                "Remove these commands from allowedCommands in .autopilot/autopilot.json; agents must use the registry tools, never call an API themselves.");
+    }
+
+    /// <summary>
+    /// True when the command's program is a raw API command: ignoring case, a path in front and a trailing .exe,
+    /// for example "curl", "CURL.EXE", "gh pr list" or "C:\tools\curl.exe -s".
+    /// </summary>
+    public static bool IsRawApiCommand(string? entry)
+    {
+        var trimmed = (entry ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            return false;
+        }
+
+        var program = trimmed.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries)[0].Trim('"', '\'');
+        program = program[(program.LastIndexOfAny(['/', '\\']) + 1)..];
+        if (program.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            program = program[..^4];
+        }
+
+        return RawApiCommands.Contains(program, StringComparer.OrdinalIgnoreCase);
+    }
+
     private static async Task<CheckResult> ContextCheckAsync(string projectRoot, AutopilotConfig config, GitClient? git, ResolvedBranch? baseBranch, CancellationToken ct)
     {
         const string Name = "context";
@@ -493,6 +546,17 @@ public static partial class DoctorCommand
         if (options.InPlace)
         {
             where = "in the project folder";
+            if (!string.IsNullOrWhiteSpace(config.Commands.Setup))
+            {
+                await output.WriteLineAsync("running setup in the project folder ...").ConfigureAwait(false);
+                var inPlaceSetup = await SetupStep.RunAsync(config.Commands.Setup, projectRoot, ProjectPaths.SetupCacheFolder(projectRoot, options.DataFolder),
+                    BuildTimeout, GateFactsCollector.CommandEnvironment, config.PassEnvironment, ct).ConfigureAwait(false);
+                if (!inPlaceSetup.Ok)
+                {
+                    return await SetupFailedAsync(config, inPlaceSetup.Result!, where, logFolder, ct).ConfigureAwait(false);
+                }
+            }
+
             await output.WriteLineAsync("running build in the project folder (can take minutes; use --skip-build to skip) ...").ConfigureAwait(false);
             build = await WithProgressAsync(output, interval, "running build",
                 () => ShellRunner.RunAsync(config.Commands.Build, projectRoot, BuildTimeout, GateFactsCollector.CommandEnvironment, ct, config.PassEnvironment), ct).ConfigureAwait(false);
@@ -518,10 +582,19 @@ public static partial class DoctorCommand
 
             where = $"on a clean checkout of {(resolution?.UsesOrigin == true ? "origin/" : string.Empty)}{config.BaseBranch} ({Short(baseBranch.Commit)}), like the gate";
             var worktreeRoot = options.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(projectRoot);
-            var collector = new GateFactsCollector(git, config, worktreeRoot) { CommandTimeout = BuildTimeout };
+            var collector = new GateFactsCollector(git, config, worktreeRoot)
+            {
+                CommandTimeout = BuildTimeout,
+                SetupCacheFolder = ProjectPaths.SetupCacheFolder(projectRoot, options.DataFolder),
+            };
             await output.WriteLineAsync("running build and tests on a clean checkout (can take minutes; use --skip-build to skip) ...").ConfigureAwait(false);
             var run = await WithProgressAsync(output, interval, "running build and tests",
                 () => collector.BuildAndTestCommitAsync(CheckoutName, "check", baseBranch.Commit, new StringBuilder(), ct), ct).ConfigureAwait(false);
+            if (run.SetupFailed)
+            {
+                return await SetupFailedAsync(config, run.Build!, where, logFolder, ct).ConfigureAwait(false);
+            }
+
             build = run.Build!;
             test = run.Test;
             counts = run.Counts;
@@ -572,12 +645,32 @@ public static partial class DoctorCommand
         return checks;
     }
 
+    /// <summary>A failing setup stops the check: build and test are not run, and the message names the setup command and its output.</summary>
+    private static async Task<IReadOnlyList<CheckResult>> SetupFailedAsync(AutopilotConfig config, ProcessResult setup, string where, string logFolder, CancellationToken ct)
+    {
+        var setupLog = Path.Combine(logFolder, "setup.log");
+        await File.WriteAllTextAsync(setupLog, setup.Output, ct).ConfigureAwait(false);
+        const string Skipped = "the setup command failed";
+        return
+        [
+            new CheckResult(CheckStatus.Fail, "setup command", FailureDetail(config.Commands.Setup!, setup, where, setupLog),
+                "Fix commands.setup so it prepares a clean checkout (install the dependencies), or remove it."),
+            new CheckResult(CheckStatus.Skip, "build command", Skipped),
+            new CheckResult(CheckStatus.Skip, "test command", Skipped),
+        ];
+    }
+
     private static string FailureDetail(string command, ProcessResult result, string where, string logFile)
     {
         var text = new StringBuilder($"{command} {Failure(result)} {where}");
         foreach (var line in RelevantLines(result.Output))
         {
             text.Append(Environment.NewLine).Append("        | ").Append(line);
+        }
+
+        foreach (var line in Autopilot.Core.Analysis.FailureExplainer.Explain(command, result.ExitCode, result.Output))
+        {
+            text.Append(Environment.NewLine).Append("        > ").Append(line);
         }
 
         text.Append(Environment.NewLine).Append("        Full log: ").Append(logFile);

@@ -9,11 +9,21 @@ import { wizardDrafts } from './wizard-draft.js';
 
 // The wizard has three views of one draft:
 //   folder   - the only thing a person has to do: choose the repository folder and press Analyze.
-//   review   - one page: every detected value (editable, with its evidence), what is still unknown, the live
-//              checks, and the 'Add this project' button.
-//   advanced - the same settings one step at a time, each step with its own check.
+//   advanced - the default after an analysis: the settings one step at a time, each step with its own fields,
+//              evidence and check result, then a short summary with 'Add this project'.
+//   review   - the secondary view ('Show everything on one page'): every detected value on one page, what is still
+//              unknown, the live checks, and the 'Add this project' button.
+// The chosen view is remembered in localStorage (VIEW_KEY); without it the wizard opens step by step.
 // After an analysis the draft is saved in the browser per folder (wizard-draft.js) and offered again on the folder
 // step; while there is a draft that is not a project yet, leaving the page asks first.
+export const VIEW_KEY = 'autopilot.wizard.view';
+const readView = () => {
+  try { return globalThis.localStorage?.getItem(VIEW_KEY) === 'review' ? 'review' : 'advanced'; } catch { return 'advanced'; }
+};
+const writeView = mode => {
+  try { globalThis.localStorage?.setItem(VIEW_KEY, mode === 'review' ? 'review' : 'steps'); } catch { /* storage unavailable: the choice lasts until reload */ }
+};
+
 export async function render({ view, go, refreshState, drafts = wizardDrafts, win = globalThis.window }) {
   let draft = null;
   let analysis = null;
@@ -69,7 +79,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     last.clear();
     earlier.clear();
     for (const [id, result] of record.checks || []) { last.set(id, result); earlier.add(id); }
-    mode = record.mode === 'advanced' ? 'advanced' : 'review';
+    mode = record.mode === 'review' || record.mode === 'advanced' ? record.mode : readView();
     step = Number(record.step) || 1;
     draw();
   };
@@ -127,6 +137,24 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       h('label', { class: 'row' }, box, ' Yes, run the analysis at this cost after the project is added'));
   }
 
+  // Switching views keeps the draft, the passed steps and the last check results; the choice is remembered.
+  const switchView = to => {
+    mode = to;
+    writeView(to);
+    if (to === 'advanced') step = 1;
+    else if (last.has(6)) earlier.add(6);
+    draw();
+  };
+
+  const chooseAnotherButton = () => h('button', { type: 'button', onclick: async () => {
+    if (await ask({ title: 'Start again?', body: 'Your changes on this page and the draft saved in this browser are dropped, and the folder is analyzed again.', confirm: 'Start again' })) {
+      drafts.remove(folderText);
+      draft = null;
+      mode = 'folder';
+      draw();
+    }
+  } }, 'Choose another folder');
+
   const earlierNote = () => h('p', {}, badge('From earlier', 'info'), ' ', h('span', { class: 'muted' }, 'These results were saved when you were here before. The checks run again before the project is created.'));
 
   // ----- 1. the folder -----
@@ -151,7 +179,8 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
         passed.clear();
         last.clear();
         earlier.clear();
-        mode = 'review';
+        mode = readView();
+        step = 1;
         draw();
       } catch (e) {
         clear(message);
@@ -264,7 +293,8 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
 
     holder.append(
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Review the project'),
-        h('p', {}, 'Everything below was found in the folder. Change anything that is wrong, then create the project once the checks pass.'))),
+        h('p', {}, 'Everything below was found in the folder. Change anything that is wrong, then create the project once the checks pass.'),
+        h('button', { type: 'button', class: 'link view-link', 'data-part': 'view-link', onclick: () => switchView('advanced') }, 'Go through the settings step by step'))),
       h('section', { class: 'card stack' }, h('h2', {}, 'What still needs you'), needsBox(analysis)),
       section('Project', 'The repository, the branch the agent starts from, and the name of the project.', 'folder', identityFields(draft)),
       section('Build and test', 'The commands that must pass on the base branch. The checks below run them on a clean copy of that branch, like the merge gate, so this can take a few minutes.', 'commands', build(2)),
@@ -279,16 +309,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
         h('div', { class: 'purpose' }, 'Every required check runs on these values: the folder, the base branch, the build and the tests on a clean checkout, the paths, the task source and its connection. The project can be created only when none fails.'),
         h('div', { class: 'row' }, recheck, create),
         results),
-      h('div', { class: 'row' },
-        h('button', { type: 'button', onclick: () => { mode = 'advanced'; step = 1; draw(); } }, 'Advanced: go through the settings step by step'),
-        h('button', { type: 'button', onclick: async () => {
-          if (await ask({ title: 'Start again?', body: 'Your changes on this page and the draft saved in this browser are dropped, and the folder is analyzed again.', confirm: 'Start again' })) {
-            drafts.remove(folderText);
-            draft = null;
-            mode = 'folder';
-            draw();
-          }
-        } }, 'Choose another folder')));
+      h('div', { class: 'row' }, chooseAnotherButton()));
     // Restored from a saved draft: show the earlier results (labelled) once instead of running the long checks again.
     if (earlier.has(6) && last.has(6)) {
       const prior = last.get(6);
@@ -303,11 +324,14 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
 
   // ----- the advanced view: the old step by step wizard, with the detected evidence on top -----
   function drawAdvanced() {
+    const titles = [...STEPS.map(s => s.title), 'Summary'];
     holder.append(
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Add a project: step by step'),
-        h('p', {}, 'Each step explains what it is for, checks the value live, and says how to fix a problem.'))),
-      h('ol', { class: 'steps' }, [...STEPS.map(s => s.title), 'Summary'].map((title, i) =>
-        h('li', { class: i + 1 === step ? 'current' : passed.has(i + 1) ? 'done' : '' }, `${i + 1}. ${title}`))));
+        h('p', {}, 'Each step explains what it is for, checks the value live, and says how to fix a problem.'),
+        h('button', { type: 'button', class: 'link view-link', 'data-part': 'view-link', onclick: () => switchView('review') }, 'Show everything on one page'))),
+      h('p', { class: 'step-count muted', 'data-part': 'step-count' }, `Step ${step} of ${titles.length}`),
+      h('ol', { class: 'steps', 'aria-label': 'Progress' }, titles.map((title, i) =>
+        h('li', { class: i + 1 === step ? 'current' : passed.has(i + 1) ? 'done' : '', 'aria-current': i + 1 === step ? 'step' : null }, `${i + 1}. ${title}`))));
     if (step <= STEPS.length) drawStep(STEPS[step - 1]); else drawSummary();
   }
 
@@ -334,15 +358,28 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       h('div', { class: 'purpose' }, def.purpose),
       group ? evidenceBox(analysis, group) : null,
       def.id === 1 ? identityFields(draft) : def.build(draft, { mode: 'new', analysis, contextWarning, onSourceChange: () => run() }),
+      results,
       h('div', { class: 'row' },
-        step > 1 ? h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back') : h('button', { type: 'button', onclick: () => { mode = 'review'; draw(); } }, 'Back to the review page'),
-        checkOnly, next),
-      results));
+        step > 1 ? h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back') : chooseAnotherButton(),
+        checkOnly, next)));
   }
 
   async function drawSummary() {
     const results = h('div', { 'aria-live': 'polite' });
     const create = h('button', { class: 'primary', type: 'button', disabled: true }, 'Add this project');
+    // Steps whose last check failed or never ran: each is listed with a link to that step, instead of a disabled button.
+    const open = STEPS.filter(s => !last.get(s.id)?.passed);
+    if (open.length) {
+      holder.append(h('section', { class: 'card stack', 'data-part': 'summary' },
+        h('h2', {}, 'Summary'),
+        h('div', { class: 'purpose' }, 'The project can be added when every step has passed its check. These steps still need a passing check:'),
+        h('ul', { class: 'summary-todo', 'data-part': 'summary-todo' }, open.map(s => h('li', {},
+          h('button', { type: 'button', class: 'link', 'data-step': String(s.id), onclick: () => { step = s.id; draw(); } }, `${s.id}. ${s.title}`),
+          ' ', last.has(s.id) ? badge('Last check failed', 'bad') : badge('Not checked yet', 'warn')))),
+        summaryList(),
+        h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back'))));
+      return;
+    }
     holder.append(analysisBlock(), h('section', { class: 'card stack' },
       h('h2', {}, 'Summary'),
       h('div', { class: 'purpose' }, 'Every required check runs once more on the whole setup. The project can be created only when none of them fails.'),

@@ -16,8 +16,12 @@ import { parseRoute, projectPage } from './routes.js';
 import { watchBuild } from './build.js';
 import { updateBanner } from './update.js';
 import './feedback.js';
+import { pauseBanner } from './pausebanner.js';
 headerSwitch();
-updateBanner(document.getElementById('update-banner'));
+// The account pause banner under the header (D-063).
+const headerPause = pauseBanner({ host: document.getElementById('pause-host') });
+headerPause.start();
+updateBanner(document.getElementById('update-host'));
 
 const TABS = [
   ['inbox', 'Inbox', inbox], ['tasks', 'Tasks', tasks], ['pipeline', 'Pipeline', pipeline], ['pool', 'Pool', pool],
@@ -142,7 +146,7 @@ async function route() {
     } else if (r.name === 'not-found') {
       document.title = 'Not found · Autopilot';
       stage.append(notFound(r.path, '#/projects', 'Go to Projects'));
-    } else if (r.name === 'home') {
+    } else if (r.name === 'needs') {
       document.title = 'Needs you · Autopilot';
       await refreshState();
       stop = await home.render({ view: stage, state, go }) || null;
@@ -158,6 +162,7 @@ async function route() {
   }
   if (mine !== generation) { if (stop) stop(); return; }
   cleanup = stop;
+  headerPause.setPage(r.name === 'project' ? r.key : null);
   switcher.value = r.name === 'project' ? r.key : '';
   if (r.name !== 'project') statusChip.hidden = true;
   clear(tabs).append(tabBar);

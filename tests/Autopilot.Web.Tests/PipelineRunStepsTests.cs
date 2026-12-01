@@ -34,7 +34,7 @@ public sealed class PipelineRunStepsTests
         Assert.Equal("implementer round 1", line.Actor);
         Assert.Equal("attempt 1", line.Step);
         Assert.Equal("done", line.State);
-        Assert.Equal("5 min · 1,130 tokens · $0.0100", line.Message);
+        Assert.Equal("5 min · 1,130 tokens · $0.01", line.Message);
         Assert.False(line.Problem);
         Assert.Equal(["gate", "publish"], log[3].Lines.Select(l => l.Actor));
     }
@@ -71,7 +71,7 @@ public sealed class PipelineRunStepsTests
             Run(3, AgentRunRoles.Gate, 5),
         ]);
 
-        Assert.Equal("$0.2500", cost.Total);
+        Assert.Equal("$0.25", cost.Total);
         Assert.Equal(0.25m, cost.CostUsd);
         Assert.Equal(200, cost.InputTokens);
         Assert.Equal(40, cost.OutputTokens);
@@ -79,7 +79,7 @@ public sealed class PipelineRunStepsTests
         Assert.Equal(1, cost.RunsWithoutCost);
         Assert.Contains("not a bill", cost.Note, StringComparison.Ordinal);
         Assert.Equal(["triage", "implementer round 1", "gate"], cost.Rows.Select(r => r.Name));
-        Assert.Equal(["$0.2500", "n/a", "$0.0000"], cost.Rows.Select(r => r.Amount));
+        Assert.Equal(["$0.25", "n/a", "$0.00"], cost.Rows.Select(r => r.Amount));
         Assert.Equal("2026-11-29 10:02:00 UTC", cost.Rows[1].StartedAt);
 
         var none = PipelineRunView.CostOf([]);
@@ -101,7 +101,7 @@ public sealed class PipelineRunStepsTests
 
         var group = Assert.Single(body.GetProperty("log").EnumerateArray());
         Assert.Equal("Qualify", group.GetProperty("stage").GetString());
-        Assert.Equal("$0.5000", body.GetProperty("cost").GetProperty("total").GetString());
+        Assert.Equal("$0.50", body.GetProperty("cost").GetProperty("total").GetString());
         Assert.Single(body.GetProperty("cost").GetProperty("rows").EnumerateArray());
 
         var (_, empty) = await ui.GetAsync("/api/projects/demo/tasks/99/steps");
@@ -117,7 +117,7 @@ public sealed class PipelineRunStepsTests
         {
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), "export const get = () => {}; export const post = () => {}; export const put = () => {};");
-            foreach (var name in new[] { "pipeline.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js" })
+            foreach (var name in new[] { "pipeline.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js", "task-row.js" })
                 File.Copy(WwwrootFiles.FullPath("js/" + name), Path.Combine(work, name));
             File.WriteAllText(Path.Combine(work, "check.mjs"), FakeDom + body);
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work, StandardOutputEncoding = System.Text.Encoding.UTF8 };
@@ -192,6 +192,28 @@ public sealed class PipelineRunStepsTests
         Assert.Equal([false, true], v.GetProperty("open").EnumerateArray().Select(x => x.GetBoolean()));
         Assert.Equal("Implement a – b", v.GetProperty("summaries")[0].GetString());
         Assert.Contains("tests failed", Assert.Single(v.GetProperty("problems").EnumerateArray()).GetString());
+    }
+
+    [Fact]
+    public void The_log_block_shows_Open_log_only_on_a_step_with_a_log()
+    {
+        var r = Eval("""
+            const { logBlock } = await import('./pipeline.js');
+            const block = logBlock([
+              { stage: 'Implement', lines: [
+                { time: 'a', actor: 'implementer round 1', state: 'done', message: 'ok', logDir: 'runs/7/1-implementer' },
+                { time: 'b', actor: 'reviewer round 1', state: 'done', message: 'ok' } ] },
+              { stage: 'Gate', lines: [{ time: 'c', actor: 'gate', state: 'failed', message: 'x', problem: true }] },
+            ], { key: 'demo', taskId: '7' });
+            const noCtx = logBlock([{ stage: 'Gate', lines: [{ time: 'c', actor: 'x', logDir: 'runs/7/1-implementer' }] }]);
+            const links = find(block, e => e.attrs['data-action'] === 'open-log');
+            console.log(JSON.stringify({ links: links.map(text), noCtx: find(noCtx, e => e.attrs['data-action'] === 'open-log').length,
+              rowsWithLink: find(block, e => has(e, 'log-line')).map(row => find(row, e => e.attrs['data-action'] === 'open-log').length) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(["Open log"], v.GetProperty("links").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, v.GetProperty("noCtx").GetInt32());
+        Assert.Equal([1, 0, 0], v.GetProperty("rowsWithLink").EnumerateArray().Select(x => x.GetInt32()));
     }
 
     [Fact]

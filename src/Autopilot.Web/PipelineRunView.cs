@@ -43,7 +43,8 @@ public static class PipelineRunView
     /// Steps in time order; consecutive steps of one stage make one group, so a second attempt starts new groups and the
     /// newest stage is last. A step that ended without success is a problem line; a running step has no end yet.
     /// </summary>
-    public static IReadOnlyList<PipelineLogGroup> LogOf(IReadOnlyList<AgentRunRecord> runs)
+    public static IReadOnlyList<PipelineLogGroup> LogOf(IReadOnlyList<AgentRunRecord> runs, IReadOnlyDictionary<long, string>? logDirs = null,
+        Autopilot.Core.Pool.PoolPause? pause = null, TimeZoneInfo? zone = null)
     {
         var groups = new List<(string Stage, List<AgentRunRecord> Runs)>();
         foreach (var run in runs.OrderBy(r => r.StartedAt).ThenBy(r => r.Id))
@@ -60,7 +61,7 @@ public static class PipelineRunView
         return groups.Select(g =>
         {
             var to = g.Runs.Any(r => r.Running) ? null : g.Runs.Max(r => r.EndedAt);
-            return new PipelineLogGroup(g.Stage, Stamp(g.Runs[0].StartedAt), to is { } end ? Stamp(end) : null, g.Runs.Select(Line).ToList());
+            return new PipelineLogGroup(g.Stage, Stamp(g.Runs[0].StartedAt), to is { } end ? Stamp(end) : null, g.Runs.Select(r => Line(r, logDirs is not null && logDirs.TryGetValue(r.Id, out var dir) ? dir : null, pause, zone ?? TimeZoneInfo.Local)).ToList());
         }).ToList();
     }
 
@@ -70,23 +71,25 @@ public static class PipelineRunView
         var totals = AgentRunStore.Total(ordered);
         var anyCost = ordered.Any(r => r.CostUsd is not null);
         return new PipelineCost(
-            anyCost ? Amount(totals.CostUsd) : "n/a",
+            anyCost ? FormatCost(totals.CostUsd) : "n/a",
             totals.CostUsd,
             totals.Usage.InputTokens,
             totals.Usage.OutputTokens,
             totals.Usage.CacheReadInputTokens + totals.Usage.CacheCreationInputTokens,
             totals.RunsWithoutCost,
             CostNote,
-            ordered.Select(r => new PipelineCostRow(r.Name, Stamp(r.StartedAt), r.CostUsd, r.Running ? "running" : Amount(r.CostUsd),
+            ordered.Select(r => new PipelineCostRow(r.Name, Stamp(r.StartedAt), r.CostUsd, r.Running ? "running" : FormatCost(r.CostUsd),
                 r.Usage.InputTokens, r.Usage.OutputTokens, r.Usage.CacheReadInputTokens, r.Usage.CacheCreationInputTokens, r.Running)).ToList());
     }
 
     /// <summary>The log, the cost and the live chips of a task, from the store and the task's pool slot (null when none runs).</summary>
-    public static PipelineRunSteps For(AgentRunStore store, string taskId, Autopilot.Core.Pool.PoolSlot? slot = null, string? runsLog = null)
+    public static PipelineRunSteps For(AgentRunStore store, string taskId, Autopilot.Core.Pool.PoolSlot? slot = null, string? runsLog = null, string? runFolder = null,
+        Autopilot.Core.Pool.PoolPause? pause = null)
     {
         var runs = store.ForTask(taskId);
         var stages = PipelineLiveSteps.StagesOf(runs, slot);
-        return new PipelineRunSteps(LogOf(runs), CostOf(runs), stages, PipelineLiveSteps.IsLive(stages), runsLog is null ? [] : ModelsOf(runsLog));
+        var logDirs = runFolder is null ? null : StepLogs.Map(runFolder, taskId, runs);
+        return new PipelineRunSteps(LogOf(runs, logDirs, pause), CostOf(runs), stages, PipelineLiveSteps.IsLive(stages), runsLog is null ? [] : ModelsOf(runsLog));
     }
 
     public const string DefaultModel = "default";
@@ -148,16 +151,36 @@ public static class PipelineRunView
     public static IReadOnlyList<PipelineStage> StagesOf(IReadOnlyList<AgentRunRecord> runs, Autopilot.Core.Pool.PoolSlot? slot) =>
         PipelineLiveSteps.StagesOf(runs, slot);
 
-    /// <summary>A task's total in the list: whole dollars from $10, cents below, as the GoOps Autopilot list reads.</summary>
-    public static string Money(decimal cost) =>
-        "$" + (cost >= 10m ? Math.Round(cost, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture) : cost.ToString("0.00", CultureInfo.InvariantCulture));
-
-    public static string Amount(decimal? cost) => cost is { } c ? "$" + c.ToString("0.0000", CultureInfo.InvariantCulture) : "n/a";
-
-    private static PipelineLogLine Line(AgentRunRecord run)
+    /// <summary>The one cost format: dollars with two decimals, "&lt;$0.01" below a cent, "n/a" when unknown.</summary>
+    public static string FormatCost(decimal? cost) => cost switch
     {
-        var state = run.Running ? "running" : run.Succeeded == true ? "done" : "failed";
+        null => "n/a",
+        <= 0m => "$0.00",
+        < 0.01m => "<$0.01",
+        { } c => "$" + c.ToString("0.00", CultureInfo.InvariantCulture),
+    };
+
+    /// <summary>
+    /// When the limit that ended a step resets: the time in its message, else the retry time of the usage limit pause
+    /// the pool set when the step ended. Null when neither is known.
+    /// </summary>
+    private static DateTimeOffset? ResetOf(AgentRunRecord run, Autopilot.Core.Pool.PoolPause? pause, TimeZoneInfo zone)
+    {
+        var ended = run.EndedAt ?? run.StartedAt;
+        return Autopilot.Core.Evals.UsageLimit.ResetTimeAt(run.Error, ended, zone)
+            ?? (pause is { IsUsageLimit: true } && pause.CreatedAt >= run.StartedAt && pause.CreatedAt <= ended.AddMinutes(5) ? pause.RetryAt : null);
+    }
+
+    private static PipelineLogLine Line(AgentRunRecord run, string? logDir, Autopilot.Core.Pool.PoolPause? pause, TimeZoneInfo zone)
+    {
+        var paused = run.StoppedByUsageLimit;
+        var state = run.Running ? "running" : run.Succeeded == true ? "done" : paused ? DotState.Paused : "failed";
         var parts = new List<string>();
+        if (paused)
+        {
+            parts.Add(Autopilot.Core.Evals.UsageLimit.PausedText(ResetOf(run, pause, zone), zone));
+        }
+
         if (run.EndedAt is { } end)
         {
             parts.Add(Duration(end - run.StartedAt));
@@ -167,16 +190,16 @@ public static class PipelineRunView
         {
             var tokens = run.Usage.InputTokens + run.Usage.OutputTokens + run.Usage.CacheReadInputTokens + run.Usage.CacheCreationInputTokens;
             parts.Add(tokens.ToString("N0", CultureInfo.InvariantCulture) + " tokens");
-            parts.Add(Amount(run.CostUsd));
+            parts.Add(FormatCost(run.CostUsd));
         }
 
-        if (!string.IsNullOrWhiteSpace(run.Error))
+        if (!paused && !string.IsNullOrWhiteSpace(run.Error))
         {
             parts.Add(run.Error!.Length > 300 ? run.Error[..300] + "…" : run.Error);
         }
 
         return new PipelineLogLine(Stamp(run.StartedAt), run.Name, run.Attempt is { } a ? $"attempt {a}" : null, state,
-            parts.Count > 0 ? string.Join(" · ", parts) : null, Problem: state == "failed");
+            parts.Count > 0 ? string.Join(" · ", parts) : null, Problem: state == "failed", LogDir: logDir);
     }
 
     private static string Duration(TimeSpan span) =>

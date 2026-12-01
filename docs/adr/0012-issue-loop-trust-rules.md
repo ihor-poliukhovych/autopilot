@@ -10,7 +10,7 @@ proposed
 
 ## Context
 
-Work item 178 asks for an autopilot loop that picks issues with a label and turns them into
+A work item asks for an autopilot loop that picks issues with a label and turns them into
 changes. The repository is public (ADR 0010), so anyone can open an issue, and the text of
 an issue is written by someone we do not know.
 

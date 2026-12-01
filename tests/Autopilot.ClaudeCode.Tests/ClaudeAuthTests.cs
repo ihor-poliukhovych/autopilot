@@ -54,7 +54,7 @@ public class ClaudeAuthTests
         Assert.Contains("exit code 3", ClaudeAuth.Parse("", 3).Problem);
     }
 
-    private const string StatusSignedIn = """{ "loggedIn": true, "email": "yen@example.com", "subscriptionType": "pro" }""";
+    private const string StatusSignedIn = """{ "loggedIn": true, "email": "user@example.com", "subscriptionType": "pro" }""";
     private const string NotLoggedInCall = """{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}""";
     private const string GoodCall = """{"type":"result","subtype":"success","is_error":false,"result":"OK"}""";
 
@@ -88,7 +88,7 @@ public class ClaudeAuthTests
         var status = await ClaudeAuth.StatusAsync(FakeClaudeFile(), default, fake.Run);
 
         Assert.True(status.LoggedIn);
-        Assert.Equal("yen@example.com", status.Email);
+        Assert.Equal("user@example.com", status.Email);
         Assert.Equal(2, fake.Calls.Count);
         Assert.StartsWith("-p ", fake.Calls[1]);
     }

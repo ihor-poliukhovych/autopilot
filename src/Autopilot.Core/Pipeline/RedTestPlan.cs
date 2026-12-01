@@ -37,7 +37,8 @@ public static class RedTestPlan
             return "the task changes no code or test path";
         }
 
-        if (triage.AcceptanceCriteria.Count(c => !string.IsNullOrWhiteSpace(c)) == 0)
+        if (triage.AcceptanceCriteria.Count(c => !string.IsNullOrWhiteSpace(c)) == 0
+            && (triage.AcceptanceTests ?? []).Count(c => !string.IsNullOrWhiteSpace(c)) == 0)
         {
             return "nothing testable: triage gave no acceptance criterion";
         }

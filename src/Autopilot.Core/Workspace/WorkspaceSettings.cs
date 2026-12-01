@@ -20,6 +20,9 @@ public sealed class WorkspaceSettings(Workspace workspace)
 
     public void SetAutopilotMode(bool on) => Set(AutopilotMode, on ? "true" : "false");
 
+    /// <summary>Name of the project's webhook secret. It lives here and never in autopilot.json.</summary>
+    public static string WebhookSecretName(string projectKey) => "notifications.webhook.secret." + projectKey;
+
     public string? Get(string name)
     {
         using var connection = workspace.Open();

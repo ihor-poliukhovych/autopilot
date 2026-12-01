@@ -29,6 +29,10 @@ public static class CommitMessages
         return first + "\n\nRefs: #" + item.Id;
     }
 
+    /// <summary>The message of the commit that keeps what an agent had not committed when its run stopped.</summary>
+    public static string Unfinished(string? style, string workItemId) =>
+        IsPlain(style) ? $"{workItemId}: save unfinished work" : $"chore: save unfinished work\n\nRefs: #{workItemId}";
+
     /// <summary>The first line of the conventional commit, also used as the pull request title.</summary>
     public static string Subject(WorkItem item)
     {

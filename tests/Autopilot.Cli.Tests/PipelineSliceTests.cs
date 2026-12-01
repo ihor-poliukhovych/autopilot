@@ -22,6 +22,17 @@ public sealed partial class PipelineSliceTests
         /// <summary>The tests fail while the worktree has the file of this slice (0: never).</summary>
         public int FailTestsAtSlice { get; set; }
 
+        /// <summary>The first full test run with the file of this slice reports failed tests in its TRX file (0: never).</summary>
+        public int FlakyAtSlice { get; set; }
+
+        /// <summary>How many tests that run reports as failed.</summary>
+        public int FlakyCount { get; set; } = 1;
+
+        /// <summary>True when the failed tests fail again when run alone.</summary>
+        public bool FailsAgain { get; set; }
+
+        public List<string> TestCommands { get; } = [];
+
         public bool LayersFirst { get; set; }
         public bool ReviewEachSlice { get; set; }
         public int TriageCalls { get; set; }
@@ -113,14 +124,76 @@ public sealed partial class PipelineSliceTests
             Log = log,
             RunSliceCommand = (command, worktree, _) =>
             {
-                var name = command.EndsWith("test", StringComparison.Ordinal) ? "test" : "build";
+                var alone = command.Contains("--filter", StringComparison.Ordinal);
+                var name = !command.StartsWith("dotnet test", StringComparison.Ordinal) ? "build" : alone ? "test alone" : "test";
                 world.Events.Add(name);
+                if (name != "build")
+                {
+                    world.TestCommands.Add(command);
+                }
+
+                if (world.FlakyAtSlice > 0 && name != "build" && File.Exists(Path.Combine(worktree, "src", $"Slice{world.FlakyAtSlice}.cs"))
+                    && (alone || world.Events.Count(e => e == "test alone") == 0))
+                {
+                    var fails = !alone || world.FailsAgain;
+                    WriteTrx(command, fails ? world.FlakyCount : 0);
+                    return Task.FromResult(new SliceCommandResult(!fails, fails ? "a test failed" : "ok"));
+                }
+
                 var failing = world.FailTestsAtSlice > 0 && name == "test" && File.Exists(Path.Combine(worktree, "src", $"Slice{world.FailTestsAtSlice}.cs"));
                 return Task.FromResult(new SliceCommandResult(!failing, failing ? "1 test failed" : "ok"));
             },
         });
         pipeline.StageReporter = (_, stage) => world.Stages.Add(stage);
         return pipeline;
+    }
+
+    // The result file dotnet test would write into the results folder named by the command.
+    private static void WriteTrx(string command, int failed)
+    {
+        var folder = ResultsFolder().Match(command).Groups[1].Value;
+        var results = string.Concat(Enumerable.Range(1, failed).Select(i => $"<UnitTestResult testName=\"Calc.Tests.Slow{i}\" outcome=\"Failed\" />"));
+        File.WriteAllText(Path.Combine(folder, "run.trx"),
+            $"<TestRun><Results>{results}</Results><ResultSummary><Counters total=\"20\" failed=\"{failed}\" notExecuted=\"0\" /></ResultSummary></TestRun>");
+    }
+
+    [GeneratedRegex("--results-directory \"([^\"]+)\"")]
+    private static partial Regex ResultsFolder();
+
+    [Fact]
+    public async Task A_test_that_fails_after_a_slice_and_passes_alone_does_not_stop_the_plan()
+    {
+        using var repo = await ProjectAsync();
+        var world = new World { FlakyAtSlice = 2 };
+        var log = new StringWriter();
+        var pipeline = Pipeline(repo, world, log);
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal("test alone", Assert.Single(world.Events, e => e == "test alone"));
+        Assert.Contains("--filter \"FullyQualifiedName~Calc.Tests.Slow1\"", Assert.Single(world.TestCommands, c => c.Contains("--filter", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.Contains("001: slice 2 of 4: " + Titles[1] + ": flaky, passed when run again alone: Calc.Tests.Slow1", log.ToString(), StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), "slice-2-test-flaky.txt")));
+    }
+
+    [Theory]
+    [InlineData(1, true, 1)]
+    [InlineData(GateFactsCollector.MaxRetriedTests + 1, false, 0)]
+    public async Task A_test_that_fails_twice_or_too_many_failures_stop_the_plan(int failures, bool failsAgain, int runsAlone)
+    {
+        using var repo = await ProjectAsync();
+        var world = new World { FlakyAtSlice = 2, FlakyCount = failures, FailsAgain = failsAgain };
+        var pipeline = Pipeline(repo, world, new StringWriter());
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains("stopped at slice 2 of 4", result.Message, StringComparison.Ordinal);
+        Assert.Equal(runsAlone, world.Events.Count(e => e == "test alone"));
+        Assert.Contains("a test failed", File.ReadAllText(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), "slice-2-test.txt")), StringComparison.Ordinal);
     }
 
     private static async Task<IReadOnlyList<string>> SubjectsAsync(TestRepo repo, string branch) =>

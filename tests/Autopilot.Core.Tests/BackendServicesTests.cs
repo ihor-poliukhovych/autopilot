@@ -477,6 +477,23 @@ public sealed class BackendServicesTests : IDisposable
         Assert.Null(list.Single().LastRun);
     }
 
+    [Fact]
+    public async Task Triage_summary_carries_the_triage_acceptance_criteria_for_the_task_page()
+    {
+        var store = new TriageStore(Path.Combine(_temp, "repo"), Path.Combine(_temp, "data"));
+        var item = new WorkItem("1", "Fix it", "body", []);
+        await store.SaveAsync(item, new TriageResult(TriageLabel.AgentReady, "small", ["It builds", "It has tests"], RiskLevel.Low), CancellationToken.None);
+        await store.SaveAsync(new WorkItem("2", "Bare", "text", []), new TriageResult(TriageLabel.AgentReady, "small", [], RiskLevel.Low), CancellationToken.None);
+
+        var summary = await WorkItemListService.SummarizeAsync(store, item, CancellationToken.None);
+        var bare = await WorkItemListService.SummarizeAsync(store, new WorkItem("2", "Bare", "text", []), CancellationToken.None);
+
+        Assert.Equal(["It builds", "It has tests"], summary!.AcceptanceCriteria);
+        Assert.Empty(bare!.AcceptanceCriteria!);
+        Assert.Contains("\"acceptanceCriteria\":[\"It builds\",\"It has tests\"]",
+            System.Text.Json.JsonSerializer.Serialize(summary, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
+    }
+
     private static ProcessResult Proc(int exit, string stdout) => new(exit, stdout, string.Empty, stdout, false, TimeSpan.Zero);
 
     // ---------- schedule ----------

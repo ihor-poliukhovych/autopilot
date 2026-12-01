@@ -19,6 +19,7 @@ public static class TaskCommand
         CreateList(options, context),
         CreateShow(options, context),
         CreateComment(options, context),
+        CreateUpdate(options, context),
         CreateState(options, context, "close", "Close a task.", close: true),
         CreateState(options, context, "reopen", "Reopen a closed task.", close: false),
         CreateLabel(options, context),
@@ -40,14 +41,44 @@ public static class TaskCommand
 
     private static Task Print(CliContext context, string text) => context.Out.WriteLineAsync(text);
 
+    private static Option<string[]> AtOption() => new("--at") { Description = "An acceptance test. Repeat for more. Replaces the whole list." };
+
+    private static Option<string?> AtFileOption() => new("--at-file") { Description = "Read the acceptance tests from a file, one per line. Replaces the whole list." };
+
+    /// <summary>The AT given by --at and --at-file, or null when neither is given.</summary>
+    private static async Task<List<string>?> ReadAt(string[]? at, string? file)
+    {
+        if ((at is null || at.Length == 0) && file is null)
+        {
+            return null;
+        }
+
+        var list = new List<string>(at ?? []);
+        if (file is not null)
+        {
+            if (!File.Exists(file))
+            {
+                throw new UsageException($"The acceptance tests file {file} does not exist.");
+            }
+
+            var lines = await File.ReadAllLinesAsync(file).ConfigureAwait(false);
+            list.AddRange(lines.Select(l => l.Trim()).Where(l => l.Length > 0));
+        }
+
+        return list;
+    }
+
     private static Command CreateAdd(ProjectOptions options, CliContext context)
     {
         var title = new Argument<string>("title") { Description = "Short title." };
         var body = new Option<string?>("--body") { Description = "Description in markdown." };
         var bodyFile = new Option<string?>("--body-file") { Description = "Read the description from a file ('-' reads standard input)." };
         var label = new Option<string[]>("--label") { Description = "A label. Repeat or separate with commas.", AllowMultipleArgumentsPerToken = true };
+        var image = new Option<string[]>("--image") { Description = $"An image file ({TaskAttachments.AllowedTypesText}) to keep with the task and add to the end of the description. Repeat for more." };
+        var at = AtOption();
+        var atFile = AtFileOption();
         var json = JsonOption();
-        var command = new Command("add", "Create a task.") { title, body, bodyFile, label, json };
+        var command = new Command("add", "Create a task.") { title, body, bodyFile, label, image, at, atFile, json };
         command.SetAction(async (parse, ct) =>
         {
             var service = Service(options, parse);
@@ -63,7 +94,22 @@ public static class TaskCommand
                 text = file == "-" ? await context.In.ReadToEndAsync(ct).ConfigureAwait(false) : await File.ReadAllTextAsync(file, ct).ConfigureAwait(false);
             }
 
-            var task = service.Add(parse.GetRequiredValue(title), text?.Trim(), parse.GetValue(label));
+            text = text?.Trim();
+            var images = parse.GetValue(image) ?? [];
+            if (images.Length > 0)
+            {
+                // Every file is stored before the task is created, so a refused image leaves no half-made task.
+                var lines = images.Select(path => TaskAttachments.Markdown(Path.GetFileNameWithoutExtension(path), service.Attachments.SaveFile(path))).ToList();
+                text = string.Join("\n\n", new[] { text }.Where(t => !string.IsNullOrEmpty(t)).Concat(lines));
+            }
+
+            var ats = await ReadAt(parse.GetValue(at), parse.GetValue(atFile)).ConfigureAwait(false);
+            if (ats is not null)
+            {
+                text = AcceptanceTestsSection.Compose(AcceptanceTestsSection.Parse(text).Story, ats.Select(a => a.Trim()).Where(a => a.Length > 0).ToList());
+            }
+
+            var task = service.Add(parse.GetRequiredValue(title), text, parse.GetValue(label));
             await Print(context, parse.GetValue(json) ? JsonSerializer.Serialize(task, Json) : $"Created task {task.Number}: {task.Title}").ConfigureAwait(false);
             return ExitCodes.Ok;
         });
@@ -110,10 +156,14 @@ public static class TaskCommand
         command.SetAction(async (parse, _) =>
         {
             var number = Number(parse.GetRequiredValue(id));
-            var detail = Service(options, parse).Show(number) ?? throw new UsageException($"There is no task {number}.");
+            var service = Service(options, parse);
+            var detail = service.Show(number) ?? throw new UsageException($"There is no task {number}.");
+            var references = TaskAttachments.ReferencedNames(detail.Task.Body)
+                .Select(name => (Name: name, Path: service.Attachments.Find(name))).ToList();
             if (parse.GetValue(json))
             {
-                await Print(context, JsonSerializer.Serialize(detail, Json)).ConfigureAwait(false);
+                var shown = new { detail.Task, detail.Comments, detail.History, Images = references.Select(r => new { r.Name, r.Path }) };
+                await Print(context, JsonSerializer.Serialize(shown, Json)).ConfigureAwait(false);
                 return ExitCodes.Ok;
             }
 
@@ -125,10 +175,46 @@ public static class TaskCommand
                 await Print(context, $"External: {t.ExternalId} {t.ExternalUrl}").ConfigureAwait(false);
             }
 
-            if (t.Body.Length > 0)
+            var story = t.UserStory;
+            if (story.Length > 0)
             {
                 await Print(context, string.Empty).ConfigureAwait(false);
-                await Print(context, t.Body).ConfigureAwait(false);
+                await Print(context, story).ConfigureAwait(false);
+            }
+
+            if (t.AcceptanceTests.Count > 0)
+            {
+                await Print(context, string.Empty).ConfigureAwait(false);
+                await Print(context, "Acceptance tests:").ConfigureAwait(false);
+                foreach (var at in t.AcceptanceTests)
+                {
+                    await Print(context, $"  - {at}").ConfigureAwait(false);
+                }
+            }
+
+            if (t.AcceptanceTests.Count > 0)
+            {
+                var target = options.Resolve(parse);
+                var results = AtResultReader.Read(target.RepoRoot, t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture), target.DataFolder);
+                if (results.Count > 0)
+                {
+                    await Print(context, string.Empty).ConfigureAwait(false);
+                    await Print(context, "Acceptance test results:").ConfigureAwait(false);
+                    foreach (var line in AtResultReader.Lines(results))
+                    {
+                        await Print(context, line).ConfigureAwait(false);
+                    }
+                }
+            }
+
+            if (references.Count > 0)
+            {
+                await Print(context, string.Empty).ConfigureAwait(false);
+                await Print(context, "Images:").ConfigureAwait(false);
+                foreach (var (name, path) in references)
+                {
+                    await Print(context, $"  {TaskAttachments.Scheme}{name} -> {path ?? "(the file is missing)"}").ConfigureAwait(false);
+                }
             }
 
             if (detail.Comments.Count > 0)
@@ -167,6 +253,78 @@ public static class TaskCommand
             var number = Number(parse.GetRequiredValue(id));
             Service(options, parse).Comment(number, parse.GetRequiredValue(text));
             await Print(context, $"Commented on task {number}.").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+        return command;
+    }
+
+    private static Command CreateUpdate(ProjectOptions options, CliContext context)
+    {
+        var id = IdArgument();
+        var title = new Option<string?>("--title") { Description = "The new title." };
+        var description = new Option<string?>("--description") { Description = "The new description (the user story, without the acceptance tests section). The acceptance tests stay." };
+        var descriptionFile = new Option<string?>("--description-file") { Description = "Read the new description from this file." };
+        var by = new Option<string?>("--by") { Description = "Who makes the change, for the history line. Default: the CLI user." };
+        var at = AtOption();
+        var atFile = AtFileOption();
+        var addAt = new Option<string[]>("--add-at") { Description = "Append one acceptance test. Repeat for more." };
+        var removeAt = new Option<int[]>("--remove-at") { Description = "Remove the acceptance test with this number. Repeat for more." };
+        var clearAt = new Option<bool>("--clear-at") { Description = "Remove every acceptance test." };
+        var json = JsonOption();
+        var command = new Command("update", "Change the title, description or acceptance tests of an existing task that is waiting or parked. Refused for a missing, merged or running task.") { id, title, description, descriptionFile, at, atFile, addAt, removeAt, clearAt, by, json };
+        command.SetAction(async (parse, _) =>
+        {
+            var number = Number(parse.GetRequiredValue(id));
+            var newTitle = parse.GetValue(title);
+            var newDescription = parse.GetValue(description);
+            var file = parse.GetValue(descriptionFile);
+            if (newDescription is not null && file is not null)
+            {
+                throw new UsageException("Give --description or --description-file, not both.");
+            }
+
+            if (file is not null)
+            {
+                if (!File.Exists(file))
+                {
+                    throw new UsageException($"The description file {file} does not exist.");
+                }
+
+                newDescription = await File.ReadAllTextAsync(file).ConfigureAwait(false);
+            }
+
+            var replace = await ReadAt(parse.GetValue(at), parse.GetValue(atFile)).ConfigureAwait(false);
+            var adds = parse.GetValue(addAt) ?? [];
+            var removes = parse.GetValue(removeAt) ?? [];
+            var clear = parse.GetValue(clearAt);
+            if (replace is not null && (adds.Length > 0 || removes.Length > 0 || clear))
+            {
+                throw new UsageException("--at and --at-file replace the whole list; do not combine them with --add-at, --remove-at or --clear-at.");
+            }
+
+            var change = new AcceptanceTestsChange { Replace = replace, Add = adds, Remove = removes, Clear = clear };
+            if (newTitle is null && newDescription is null && change.IsEmpty)
+            {
+                throw new UsageException("Give something to change, such as --title, --description or --at.");
+            }
+
+            var task = Service(options, parse).UpdateTask(number, newTitle, parse.GetValue(by), newDescription, change);
+            if (parse.GetValue(json))
+            {
+                var shown = new
+                {
+                    id = task.Number,
+                    title = task.Title,
+                    description = task.UserStory,
+                    acceptanceTests = task.AcceptanceTests.Select((text, i) => new { number = i + 1, text, status = "open" }),
+                };
+                await Print(context, JsonSerializer.Serialize(shown, Json)).ConfigureAwait(false);
+            }
+            else
+            {
+                await Print(context, $"Updated task {task.Number}: {task.Title}").ConfigureAwait(false);
+            }
+
             return ExitCodes.Ok;
         });
         return command;

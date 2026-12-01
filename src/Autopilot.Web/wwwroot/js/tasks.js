@@ -4,9 +4,11 @@ import { filterChip } from './ui.js';
 import { modelPanel } from './modelpanel.js';
 import { defaultFilter, isChanged, isFiltered, taskEntries, matches, chipOptions, pruneTree, sortNodes, plainLabels, dependsOn } from './tasks-filter.js';
 import { expandedStore, findNode } from './tree.js';
-import { parseEditRoute, renderShell } from './taskedit.js';
+import { parseEditRoute, renderShell, shellOptions } from './taskedit.js';
 import { taskActions } from './taskedit-actions.js';
-import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel } from './pipeline.js';
+import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel, runningOf, poolStateOf } from './pipeline.js';
+import { descriptionNodes, imageInput } from './attachments.js';
+import { parseAcceptance, composeBody, acceptanceField, acceptanceBlock } from './acceptance.js';
 import { renderTable, treeRows, triagePill, labelClass, dayTime } from './tasks-table.js';
 
 const TRACKER_NOTE = /live in its tracker/i;
@@ -30,10 +32,12 @@ export async function render(ctx) {
   ctx.view.append(top, layout);
 
   const select = async id => {
+    const wasNarrow = !!sel.id;
     sel.id = id === null ? null : String(id);
     paintLayout();
     replaceHash(`#/p/${encodeURIComponent(ctx.key)}/tasks${sel.id ? '/' + encodeURIComponent(sel.id) : ''}`);
-    sel.paintList();
+    // The narrow list has other rows than the table: draw them again when the list changes shape.
+    if (wasNarrow !== !!sel.id && sel.data && sel.repaint) sel.repaint(); else sel.paintList();
     await sel.loadDetail();
     // The task opens level with the view; the list is not moved (D-045, panelOffset( in pipeline.js).
     if (sel.id) placePanel(right);
@@ -43,7 +47,11 @@ export async function render(ctx) {
     if (!sel.id) return;
     right.append(h('div', { class: 'tt-close-row' },
       h('button', { type: 'button', class: 'link tt-close', 'data-action': 'close-task', 'aria-label': 'Close the task and show the whole table', onclick: () => select(null) }, 'Close')));
-    if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) { right.append(renderShell(sel.id, { actions: taskActions(ctx.key) })); return; }
+    if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) {
+      const opts = await shellOptions(ctx.key, sel.id, get, { actions: taskActions(ctx.key), imageProject: ctx.key, onBack: () => select(null) });
+      right.append(renderShell(sel.id, opts));
+      return;
+    }
     const group = findNode(sel.tree || [], sel.id);
     const box = h('div', { class: 'stack' });
     right.append(box);
@@ -93,11 +101,13 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
     clear(form);
     const title = h('input', { type: 'text', maxlength: 300, required: true });
     const body = withBody ? h('textarea', { rows: 4, placeholder: 'What should change, and how will you know it works?' }) : null;
+    const images = body ? imageInput(body, { key }) : null;
     const f = h('form', { class: 'card stack' },
-      h('h3', {}, heading), field('Title', title), body ? field('Description', body) : null,
+      h('h3', {}, heading), field('Title', title), body ? field('Description', body) : null, images,
       h('div', { class: 'row' }, h('button', { class: 'primary', type: 'submit' }, 'Add'), h('button', { type: 'button', onclick: () => clear(form) }, 'Cancel')));
     f.addEventListener('submit', async ev => {
       ev.preventDefault();
+      await images?.settled();
       try { await done(title.value, body ? body.value : ''); toast('Added.'); } catch (e) { toast(e.message, true); }
     });
     form.append(f);
@@ -127,7 +137,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
       h('div', { class: 'row' }, h('span', { class: 'chip tree-kind' }, group.kind || 'group'), h('span', { class: 'inbox-id' }, `#${group.id}`)),
       h('h1', {}, group.title))),
     h('div', { class: 'card stack' },
-      h('p', { class: 'prewrap group-description' }, description || 'No description.'),
+      h('p', { class: 'prewrap group-description' }, description ? descriptionNodes(description, key) : 'No description.'),
       h('div', { class: 'row' },
         h('span', { class: 'tree-progress group-progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(c.done) },
           h('span', { class: 'tree-progress-fill', style: `width:${total ? Math.round(100 * c.done / total) : 0}%` })),
@@ -316,7 +326,7 @@ async function renderList(ctx, sel, select) {
       : filtered ? pruneTree(base0, keep) : base0;
     const rows = treeRows(sortNodes(nodes, sort, byId, cards, jobs), byId, expanded);
     renderTable(box, rows, {
-      cards, jobs, triageJobs: data.triageJobs || {}, expanded, nodes: tree || [],
+      narrow: !!sel.id, cards, jobs, triageJobs: data.triageJobs || {}, expanded, nodes: tree || [],
       onSelect: select, onRepaint: paint, check, sort,
       onSort: next => { sort = next; paint(); },
       onMove: tree && data.localTasks ? (id, parentId) => moveTo([id], parentId) : null,
@@ -358,6 +368,7 @@ async function renderList(ctx, sel, select) {
   const loadAndSync = load;
   load = async () => { const d = await loadAndSync(); syncPoll(d); return d; };
 
+  sel.repaint = paint;
   sel.reloadList = () => load().catch(() => {});
   await load();
   return () => { stopped = true; if (timer) clearInterval(timer); timer = null; clearTimeout(debounce); live.stop(); };
@@ -427,22 +438,49 @@ export async function startTriage(button, key, id, after) {
   });
 }
 
+/** Starts the implement job of one task (the CLI's `implement <id>`); the page follows the job on the steps. The server refuses a second start. */
+export async function startImplement(button, key, id, after) {
+  await busy(button, async () => {
+    try {
+      await post(`${base(key)}/tasks/${encodeURIComponent(id)}/start`);
+      toast('Implementation started. Follow it on the steps.');
+    } catch (e) { toast(e.message, true); }
+    if (after) await after();
+  });
+}
+
+/** Puts one task at the end of the pool queue. */
+export async function addToPool(button, key, id, after) {
+  await busy(button, async () => {
+    try {
+      await post(`${base(key)}/pool`, { id: String(id) });
+      toast(`Task ${id} is in the pool.`);
+    } catch (e) { toast(e.message, true); }
+    if (after) await after();
+  });
+}
+
 function showAddForm(ctx, holder, reload) {
   const title = h('input', { type: 'text', maxlength: 300, required: true });
   const body = h('textarea', { rows: 6, placeholder: 'What should change, and how will you know it works?' });
   const labels = h('input', { type: 'text', placeholder: 'optional, comma separated' });
+  const images = imageInput(body, { key: ctx.key });
+  const at = acceptanceField();
   const form = h('form', { class: 'card stack' },
     h('h2', {}, 'New task'),
     field('Title', title),
     field('Description', body, 'The agent reads this text. Say what done looks like: it makes triage and the gate far more reliable.'),
+    images,
+    at.label,
     field('Labels', labels),
     h('div', { class: 'row' },
       h('button', { class: 'primary', type: 'submit' }, 'Add task'),
       h('button', { type: 'button', onclick: () => form.remove() }, 'Cancel')));
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
+    await images.settled();
     try {
-      await post(`${base(ctx.key)}/tasks`, { title: title.value, body: body.value, labels: labels.value.split(',').map(s => s.trim()).filter(Boolean) });
+      await post(`${base(ctx.key)}/tasks`, { title: title.value, body: composeBody(body.value, at.input.value), labels: labels.value.split(',').map(s => s.trim()).filter(Boolean) });
       toast('Task added.');
       await reload();
     } catch (e) { toast(e.message, true); }
@@ -469,16 +507,26 @@ async function renderTaskPanel(ctx, sel, changed) {
   const state = { tab: null };
   let steps = null;
   let question = null;
-  const reload = async () => { await changed?.(); };
+  let pool = null;
+  let jobs = [];
+  // The task's background jobs and the pool state, read again on every reload so the banner never goes stale.
+  const refresh = async () => {
+    const [runs, status] = await Promise.all([get(`${base(key)}/runs`).catch(() => null), get(`${base(key)}/pool/status`).catch(() => null)]);
+    if (runs && Array.isArray(runs.jobs)) jobs = runs.jobs;
+    if (status) pool = poolStateOf(status);
+  };
+  const reload = async () => { await refresh(); paint(); await changed?.(); };
   const paint = () => {
     if (String(sel.id) !== id) return;
+    const running = runningOf(sel.data, jobs).get(id) || null;
     if (state.tab === 'progress' && !question && needsAnswer(item, card)) {
       question = { element: null };
       questionBlock(key, item, reload).then(q => { question = q; paint(); }).catch(e => toast(e.message, true));
     }
-    clear(view).append(detailPanel(key, item, card, state, paint, [], reload, steps, question && question.element, { from: 'tasks', taskTab: taskBody, hash: null }));
+    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, taskTab: taskBody, hash: null }));
   };
   paint();
+  refresh().then(paint).catch(() => {});
   await renderDetail({ ...ctx, view: taskBody }, id, changed, { inPanel: true, titles: treeTitles(sel.tree), open: sel.open });
   try { steps = await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`); } catch { steps = null; }
   // Repaint only when the steps show: on the Pipeline tab, or a running step that adds it. The Task tab keeps its form.
@@ -520,15 +568,19 @@ function treeTitles(tree, out = new Map()) {
  */
 export function editTaskForm({ key, task, onSaved, onCancel }) {
   const title = h('input', { type: 'text', value: task.title, maxlength: 300 });
-  const body = h('textarea', { rows: 10 }); body.value = task.body || '';
+  const parsed = parseAcceptance(task.body);
+  const body = h('textarea', { rows: 10 }); body.value = parsed.story;
+  const at = acceptanceField(parsed.items);
   const labels = h('input', { type: 'text', value: task.labels.join(', ') });
+  const images = imageInput(body, { key });
   const form = h('form', { class: 'stack task-edit', 'data-part': 'task-edit-form' },
-    field('Title', title), field('Description', body), field('Labels', labels, 'Comma separated. depends-on:N makes the task wait for task N.'),
+    field('Title', title), field('Description', body), images, at.label, field('Labels', labels, 'Comma separated. depends-on:N makes the task wait for task N.'),
     h('div', { class: 'row' }, h('button', { class: 'primary', type: 'submit' }, 'Save changes'), h('button', { type: 'button', onclick: onCancel }, 'Cancel')));
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
+    await images.settled();
     try {
-      await put(`${base(key)}/tasks/${task.number}`, { title: title.value, body: body.value, labels: labels.value.split(',').map(s => s.trim()).filter(Boolean) });
+      await put(`${base(key)}/tasks/${task.number}`, { title: title.value, body: composeBody(body.value, at.input.value), labels: labels.value.split(',').map(s => s.trim()).filter(Boolean) });
       toast('Saved. Triage is now stale: triage again.');
       await onSaved();
     } catch (e) { toast(e.message, true); }
@@ -571,6 +623,7 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
     const comment = h('textarea', { rows: 3, placeholder: 'Write a comment', 'aria-label': 'Comment' });
     const act = async (button, path, done) => busy(button, async () => { try { await post(`${base(key)}/tasks/${encodeURIComponent(t.number)}/${path}`); toast(done); await load(); } catch (e) { toast(e.message, true); } });
     const fact = (label, ...value) => [h('dt', {}, label), h('dd', {}, ...value)];
+    const { story, items: atItems } = parseAcceptance(t.body);
     clear(holder);
     append(holder, [
       inPanel ? null : h('h1', {}, `#${t.number} ${t.title}`),
@@ -593,7 +646,8 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
       modelPanel({ url: `${base(key)}/tasks/${t.number}/models`, level: 'task', onSaved: () => load() }),
       editing
         ? editTaskForm({ key, task: t, onSaved: async () => { editing = false; await load(); }, onCancel: () => { editing = false; load(); } })
-        : (t.body ? h('div', { class: 'task-body prewrap', 'data-part': 'task-body' }, t.body) : h('p', { class: 'muted task-nobody' }, 'No description.')),
+        : (story ? h('div', { class: 'task-body prewrap', 'data-part': 'task-body' }, descriptionNodes(story, key)) : h('p', { class: 'muted task-nobody' }, 'No description.')),
+      editing ? null : acceptanceBlock(atItems, tr && tr.acceptanceCriteria),
       h('section', { class: 'task-comments', 'data-part': 'task-comments' },
         h('h3', { class: 'task-sec' }, `Comments · ${detail.comments.length}`),
         detail.comments.map(c => h('div', { class: 'cmt' }, h('span', { class: 'cwho' }, c.author), h('span', { class: 'when' }, dayTime(c.createdAt)), h('p', { class: 'prewrap' }, c.body))),
