@@ -48,7 +48,18 @@ public sealed class SettingsModelTests
         d4.branchTemplate = 'x/{id}';
         const naming = { dirty: m4.dirtySections(), sent: m4.sectionPayload('advanced').branchTemplate, generalSent: m4.sectionPayload('general').branchTemplate };
 
-        console.log(JSON.stringify({ cleanAtStart, dirtyBoth, generalSaved, afterSave, afterUndo, ado, okChip, attention, notSet, naming, ids: SECTIONS.map(s => s.id) }));
+        // 5. raw JSON of Advanced
+        const d5 = make(); const m5 = createSettingsModel(d5);
+        const shown = JSON.parse(m5.rawJson());
+        const okApply = m5.applyRawJson(JSON.stringify({ branchTemplate: 'x/{id}' }));
+        const applied = { branchTemplate: d5.branchTemplate };
+        const rawDirty = m5.dirtySections();
+        const badJson = m5.applyRawJson('{nope').ok;
+        const foreign = m5.applyRawJson(JSON.stringify({ baseBranch: 'evil' })).ok;
+        const d6 = make(); const m6 = createSettingsModel(d6); d6.repoAssets = { include: ['x'] };
+        const raw = { shown, applied, dirty: rawDirty, badJson, foreign, baseBranchAfter: d5.baseBranch, repoAssetsDirty: m6.dirtySections() };
+
+        console.log(JSON.stringify({ raw, cleanAtStart, dirtyBoth, generalSaved, afterSave, afterUndo, ado, okChip, attention, notSet, naming, ids: SECTIONS.map(s => s.id) }));
         """;
 
     private static string Wwwroot(string relative)
@@ -135,7 +146,45 @@ public sealed class SettingsModelTests
         Assert.Equal(["advanced"], Strings(naming.GetProperty("dirty")));
         Assert.Equal("x/{id}", naming.GetProperty("sent").GetString());
         Assert.NotEqual("x/{id}", naming.GetProperty("generalSent").GetString());
-        Assert.Equal(["general", "build", "access", "tasks", "pool", "agent", "advanced"], Strings(r.GetProperty("ids")));
+        Assert.Equal(["general", "build", "access", "tasks", "pool", "agent", "context", "advanced"], Strings(r.GetProperty("ids")));
+    }
+
+    [Fact]
+    public void Raw_JSON_edits_only_Advanced_keys_and_other_sections_are_refused()
+    {
+        if (RunNode() is not { } r) return;
+        var raw = r.GetProperty("raw");
+        Assert.Equal("autopilot/{id}", raw.GetProperty("shown").GetProperty("branchTemplate").GetString());
+        Assert.False(raw.GetProperty("shown").TryGetProperty("baseBranch", out _)); // General's setting is not in the Advanced JSON
+        Assert.Equal("x/{id}", raw.GetProperty("applied").GetProperty("branchTemplate").GetString());
+        Assert.Equal(["advanced"], Strings(raw.GetProperty("dirty")));
+        Assert.False(raw.GetProperty("badJson").GetBoolean());
+        Assert.False(raw.GetProperty("foreign").GetBoolean());
+        Assert.Equal("main", raw.GetProperty("baseBranchAfter").GetString());
+        Assert.Equal(["context"], Strings(raw.GetProperty("repoAssetsDirty")));
+    }
+
+    [Fact]
+    public void Agent_section_keeps_the_model_pickers_and_the_effort_and_effective_model_panel_and_Advanced_is_collapsed()
+    {
+        var settings = File.ReadAllText(Wwwroot("js/settings.js"));
+        var model = File.ReadAllText(Wwwroot("js/settingsmodel.js"));
+        var form = File.ReadAllText(Wwwroot("js/setupform.js"));
+        // The pickers (modelsSection) and the effort / effective-model panel (modelPanel) sit in the Agent section, saved with it.
+        Assert.Contains("modelsSection(draft, knownModels, { projectKey: key })", settings);
+        Assert.Contains("modelPanel({ url: `${base(key)}/models`, level: 'project' })", settings);
+        Assert.Contains("'triage.model', 'implementer.model', 'reviewer.model', 'masterModel'", model);
+        Assert.Contains("MODEL_FIELDS.map(f => modelIdProblem(", settings);
+        Assert.Contains("export function modelsSection", form);
+        var panel = File.ReadAllText(Wwwroot("js/modelpanel.js"));
+        Assert.Contains("'Effort'", panel);
+        Assert.Contains("effortSource", panel);
+        // Context and skills is its own section; Advanced starts collapsed (a details without `open`) and has a raw JSON view.
+        Assert.Contains("id: 'context', title: 'Context and skills'", model);
+        Assert.Contains("repoAssetsBlock(draft", settings);
+        Assert.Matches(@"h\('details', \{ class: 'set-more set-advanced'[^)]*\}, h\('summary', \{\}, 'Show advanced settings'\)", settings);
+        Assert.DoesNotContain("set-advanced', open", settings);
+        Assert.Contains("'Raw JSON'", settings);
     }
 
     [Fact]

@@ -232,19 +232,41 @@ export async function render({ view, key, refreshState }) {
       h('div', { class: 'row' }, checkBtn, detectBtn), results);
   }
 
-  async function advancedBody(body) {
-    body.append(h('section', { class: 'card' },
-      h('p', {}, badge('merged by a person', 'ok'), ' The agent never merges. It ends every run with a draft; a person reviews and merges it in their own tool. This cannot be switched off.')));
-    body.append(h('section', { class: 'card stack' },
-      h('div', { class: 'purpose' }, 'How the agent names branches, commits and pull request titles. Saved in autopilot.json.'),
-      settingsNamingBlock(draft, { projectKey: key })));
-    body.append(notifyPanel({ url: `${base(key)}/notifications` }));
-    body.append(claudeAccountBlock(key));
+  /** Context and skills: the repository's agent files and the context documents. */
+  async function contextBody(body) {
     body.append(h('section', { class: 'card stack' },
       h('div', { class: 'purpose' }, 'The repository\'s own agent files that were found, and which of them the agent may see. Nothing changes until you press Save.'),
       repoAssetsBlock(draft, { projectKey: key })));
-    body.append(updateBlock());
     await contextEditor(body, key, draft);
+  }
+
+  /** Advanced: everything rare, collapsed until opened, with a raw JSON view for experts. */
+  function advancedBody(body) {
+    body.append(h('section', { class: 'card' },
+      h('p', {}, badge('merged by a person', 'ok'), ' The agent never merges. It ends every run with a draft; a person reviews and merges it in their own tool. This cannot be switched off.')));
+    const rare = h('details', { class: 'set-more set-advanced', 'data-advanced': 'rare' }, h('summary', {}, 'Show advanced settings'));
+    rare.append(h('section', { class: 'card stack' },
+      h('div', { class: 'purpose' }, 'How the agent names branches, commits and pull request titles. Saved in autopilot.json.'),
+      settingsNamingBlock(draft, { projectKey: key })));
+    rare.append(notifyPanel({ url: `${base(key)}/notifications` }));
+    rare.append(claudeAccountBlock(key));
+    rare.append(updateBlock());
+    const area = h('textarea', { class: 'mono', rows: 14, spellcheck: 'false', 'aria-label': 'Advanced settings as JSON' });
+    area.value = model.rawJson();
+    const result = h('div', { 'aria-live': 'polite' });
+    const apply = h('button', { type: 'button', 'data-raw-apply': 'true' }, 'Apply JSON');
+    apply.addEventListener('click', () => {
+      clear(result);
+      const r = model.applyRawJson(area.value);
+      if (!r.ok) { result.append(h('div', { class: 'banner bad' }, ...r.problems.map(p => h('div', {}, p)))); return; }
+      paintBar();
+      area.value = model.rawJson();
+      result.append(h('p', { class: 'hint' }, 'Applied. Press Save Advanced to keep it.'));
+    });
+    body.append(rare, h('details', { class: 'set-more set-raw', 'data-advanced': 'raw' }, h('summary', {}, 'Raw JSON'),
+      h('section', { class: 'card stack' },
+        h('div', { class: 'purpose' }, 'The Advanced settings as JSON, for experts. Settings of other sections are edited in their own section.'),
+        area, h('div', { class: 'row' }, apply), result)));
   }
 
   async function open(id) {
@@ -272,7 +294,8 @@ export async function render({ view, key, refreshState }) {
       try { await poolBody(body); } catch (e) { body.append(h('div', { class: 'banner bad' }, `The pool settings could not be read: ${e.message}`)); }
       paintBar();
     }
-    if (id === 'advanced') await advancedBody(body);
+    if (id === 'context') await contextBody(body);
+    if (id === 'advanced') advancedBody(body);
   }
 
   // Any edit in the open section updates the chips and the bar; the inputs write into the draft first.

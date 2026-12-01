@@ -25,7 +25,9 @@ export const SECTIONS = [
     fields: ['identity.name', 'identity.email', 'triage.model', 'implementer.model', 'reviewer.model', 'masterModel',
       'triage.maxToolCalls', 'implementer.maxToolCalls', 'reviewer.maxToolCalls',
       'implementer.allowedCommands', 'reviewer.allowedCommands', 'maxFilesChanged', 'maxSourceLinesChanged', 'requireTestChange'] },
-  { id: 'advanced', title: 'Advanced', sentence: 'Everything rare: naming, notifications, account, repository assets, context documents and updates.',
+  { id: 'context', title: 'Context and skills', sentence: 'The documents and repository agent files the agent may read before it works.',
+    steps: [], fields: ['repoAssets'], required: [] },
+  { id: 'advanced', title: 'Advanced', sentence: 'Everything rare: naming, notifications, account and updates. Collapsed until you open it.',
     steps: [], fields: [], required: [], rest: true },
 ];
 
@@ -81,6 +83,28 @@ export function createSettingsModel(draft) {
     saved: () => clone(saved),
     isDirty,
     dirtyFields,
+    /** The draft paths a section owns (for Advanced: every top-level key no other section names). */
+    fieldsOf,
+    /**
+     * The raw JSON of the Advanced section: its keys only, as an expert would edit them.
+     */
+    rawJson() {
+      const out = {};
+      for (const k of fieldsOf('advanced')) if (draft[k] !== undefined) out[k] = draft[k];
+      return JSON.stringify(out, null, 2);
+    },
+    /** Applies edited raw JSON to the draft. Only Advanced keys are accepted; returns { ok, problems }. */
+    applyRawJson(text) {
+      let parsed;
+      try { parsed = JSON.parse(text); } catch (e) { return { ok: false, problems: [`Not valid JSON: ${e.message}`] }; }
+      if (parsed == null || typeof parsed !== 'object' || Array.isArray(parsed)) return { ok: false, problems: ['The JSON must be an object.'] };
+      const allowed = new Set(fieldsOf('advanced'));
+      const foreign = Object.keys(parsed).filter(k => !allowed.has(k) && claimed.has(k));
+      if (foreign.length) return { ok: false, problems: [`These belong to other sections: ${foreign.join(', ')}. Change them there.`] };
+      for (const k of allowed) if (!(k in parsed)) delete draft[k];
+      for (const [k, v] of Object.entries(parsed)) draft[k] = v;
+      return { ok: true, problems: [] };
+    },
     dirtySections: () => SECTIONS.filter(s => isDirty(s.id)).map(s => s.id),
     sectionPayload,
     /** After a successful save: the section's values become the saved ones. */
