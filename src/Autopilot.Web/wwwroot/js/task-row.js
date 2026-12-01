@@ -12,7 +12,8 @@ import { h, append } from './dom.js';
 export function ringOf(card, job) {
   const dots = (card && card.dots) || [];
   const total = dots.length;
-  const done = dots.filter(d => d.state === 'done').length;
+  const done = dots.filter(d => d.state === 'done' || d.state === 'skipped').length;
+  const skipped = dots.filter(d => d.state === 'skipped');
   const failed = dots.findIndex(d => d.state === 'problem');
   const curAt = failed >= 0 ? failed : dots.findIndex(d => d.state === 'current');
   const cur = curAt >= 0 ? dots[curAt] : null;
@@ -23,7 +24,10 @@ export function ringOf(card, job) {
   else if (cur && job) { state = 'now'; word = 'running'; }
   else if (cur && card.actionDue) { state = 'human'; word = 'waits for you'; }
   else if (cur && cur.step !== 'Start') { blue = true; word = 'waiting'; }
+  else if (!cur && skipped.length) { state = 'skip'; word = 'skipped'; }
+  const lastSkip = skipped[skipped.length - 1];
   const title = allDone ? `All ${total} steps done`
+    : !cur && lastSkip ? `Step ${dots.indexOf(lastSkip) + 1} of ${total}: ${lastSkip.step} · skipped`
     : cur && cur.step !== 'Start' ? `Step ${curAt + 1} of ${total}: ${cur.step} · ${word}`
       : 'Not started';
   return { state, fill: total ? Math.round(100 * done / total) : 0, blue, title };

@@ -107,6 +107,7 @@ public sealed class TaskRowTests
               person: o({ dots: dots('done', 'done', 'current'), actionDue: true }),
               waiting: o({ dots: dots('done', 'done', 'current') }),
               done: o({ dots: dots('done', 'done', 'done', 'done', 'done', 'done', 'done', 'done') }),
+              skipped: o({ dots: dots('done', 'skipped') }),
               fresh: o(undefined),
             }));
             """);
@@ -119,6 +120,8 @@ public sealed class TaskRowTests
         Assert.Equal("human", S("person"));
         Assert.Equal("", S("waiting"));
         Assert.True(v.GetProperty("waiting").GetProperty("blue").GetBoolean());
+        Assert.Equal("skip", S("skipped"));
+        Assert.Equal("Step 2 of 8: Qualify · skipped", v.GetProperty("skipped").GetProperty("title").GetString());
         Assert.Equal("ok", S("done"));
         Assert.Equal(100, v.GetProperty("done").GetProperty("fill").GetInt32());
         Assert.Equal("", S("fresh"));
@@ -170,6 +173,17 @@ public sealed class TaskRowTests
         Assert.Equal(["dot ring wait|Step 3 of 8: Implement · failed"], v.GetProperty("ring").EnumerateArray().Select(x => x.GetString()).Select(s => s!.Replace(" cur", "")));
         Assert.NotEqual("", v.GetProperty("lastFull").GetString());
         Assert.Equal(0, v.GetProperty("lastNarrow").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(@"^\.tt \{[^}]*\}")]
+    [InlineData(@"^\.pipeline-page \.plist\.panel \{[^}]*\}")]
+    [InlineData(@"^\.tree \{[^}]*\}")]
+    public void The_containers_that_hold_tree_rows_define_the_indent_width(string pattern)
+    {
+        var rule = Regex.Match(WwwrootFiles.Read("app.css"), pattern, RegexOptions.Multiline).Value;
+        Assert.Matches(@"--tree-indent:\s*\d+px", rule);
+        Assert.Contains("--depth: 0", rule);
     }
 
     [Fact]
