@@ -119,11 +119,13 @@ let failStep = null;  // the step number whose check fails
 let failDetail = 'nope';  // the detail text of the failing check
 let holdChecks = false;  // when set, each check call waits until release() answers it
 let holdProjects = false;  // when set, POST /projects waits until release() answers it
+let account = { loggedIn: true, email: 'me@example.com' };  // the answer of GET /claude/account; an Error is thrown
 const held = [];
 const release = async () => { while (held.length) held.shift()(); await settle(); };
 globalThis.__api = {
   get: async path => {
     calls.push('GET ' + path);
+    if (path === '/claude/account') { if (account instanceof Error) throw account; return account; }
     if (path === '/onboarding/estimate') return { agentRuns: 1, maxSteps: 30, maxTokens: 200000 };
     throw new Error('unexpected ' + path);
   },
@@ -503,6 +505,34 @@ switch (scenario) {
       copyLabel: copyButton?.textContent, statusBefore: before, statusAfter: part('copy-status')[0]?.textContent, copied,
     };
     stop();
+    break;
+  }
+  case 'account-signed-in':
+  case 'account-not-signed-in':
+  case 'account-unknown':
+  case 'account-check-again': {
+    if (scenario === 'account-not-signed-in' || scenario === 'account-check-again') account = { loggedIn: false, problem: 'Not logged in', signInCommand: 'claude auth login' };
+    if (scenario === 'account-unknown') account = new Error('claude was not found on PATH');
+    const view = await mount();
+    await settle();
+    const text = () => view.textContent;
+    const part = name => all(view).find(e => e.attrs['data-part'] === name);
+    const state = () => ({
+      notice: !!part('account-notice')?.firstChild, text: part('account-notice')?.textContent ?? '', reason: part('analyze-reason')?.textContent ?? '',
+      analyzeDisabled: button(view, 'Analyze the folder').disabled, checkAgain: !!button(view, 'Check again'), signIn: !!button(view, 'Sign in'),
+      commandBox: all(view).some(e => e.className === 'copy-box'), claimsSignedIn: /is signed in|signed in\./i.test(part('account-notice')?.textContent ?? ''),
+    });
+    const o = { first: state(), accountCalls: count('GET /claude/account'), otherCalls: calls.filter(c => c !== 'GET /claude/account') };
+    if (scenario === 'account-check-again') {
+      account = { loggedIn: true, email: 'me@example.com' };
+      await click(button(view, 'Check again'));
+      o.after = state();
+      o.accountCallsAfter = count('GET /claude/account');
+      await analyze(view, 'C:\\code\\demo');
+      o.analyzed = count('POST /wizard/analyze');
+    }
+    stop();
+    result = o;
     break;
   }
   default: throw new Error('unknown scenario ' + scenario);

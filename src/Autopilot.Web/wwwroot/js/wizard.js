@@ -1,4 +1,5 @@
-import { post } from './api.js';
+import { get, post } from './api.js';
+import { signInButton, signInGuide, commandBox } from './claudeaccount.js';
 import { h, clear, toast, busy, badge, field, ask } from './dom.js';
 import { connectAzureDevOps } from './connect.js';
 import { repoAssetsBlock } from './repoassets.js';
@@ -127,7 +128,46 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     input.value = folderText;
     const message = h('div', { 'aria-live': 'polite' });
     const analyze = h('button', { class: 'primary', type: 'button' }, 'Analyze the folder');
+    // The agent CLI account (task 614): checked once when the step opens, by the same read as Settings (607).
+    // Analyze is disabled only while the answer is "not signed in" or "could not check"; the reason is shown.
+    const accountNotice = h('div', { 'aria-live': 'polite', 'data-part': 'account-notice' });
+    const analyzeReason = h('p', { class: 'muted', 'data-part': 'analyze-reason' });
+    let accountBlocked = false;
+    const showAccount = (state, account) => {
+      clear(accountNotice); clear(analyzeReason);
+      accountBlocked = state !== 'ok';
+      analyze.disabled = accountBlocked;
+      if (!accountBlocked) return;
+      const check = h('button', { type: 'button', 'data-part': 'account-check' }, 'Check again');
+      check.addEventListener('click', () => busy(check, checkAccount));
+      const guide = h('div');
+      const body = h('div', { class: 'stack' });
+      if (state === 'no') {
+        body.append(h('p', {}, h('b', {}, 'The agent CLI is not signed in. '), account.problem || 'Sign in to Claude Code on this computer before adding a project.'));
+        const command = account.signInCommand || 'claude auth login';
+        const signIn = signInButton('primary sm', 'Sign in', start => { clear(guide); guide.append(signInGuide(start)); });
+        body.append(h('div', { class: 'row' }, signIn, check), guide,
+          h('p', { class: 'muted' }, 'If the sign-in cannot be started from here, run this in a terminal on this computer, sign in, then press Check again:'), commandBox(command));
+        analyzeReason.append('Analyze the folder is off until the agent CLI is signed in.');
+      } else {
+        body.append(h('p', {}, h('b', {}, 'Could not check the agent CLI sign-in. '), account.problem || 'The check did not answer.'),
+          h('p', {}, 'Make sure the claude program is installed and on PATH (run "claude --version" in a terminal), then press Check again. If it is installed, run "claude auth login" and sign in.'),
+          h('div', { class: 'row' }, check));
+        analyzeReason.append('Analyze the folder is off until the sign-in of the agent CLI can be checked.');
+      }
+      accountNotice.append(h('div', { class: 'banner warn', role: 'alert' }, body));
+    };
+    const checkAccount = async () => {
+      let account;
+      try { account = await get('/claude/account'); }
+      catch (e) { showAccount('unknown', { problem: e.message }); return; }
+      if (!account || typeof account.loggedIn !== 'boolean') showAccount('unknown', {});
+      else if (account.loggedIn) showAccount('ok', account);
+      else if (/not found|timed out|timeout|could not (run|start|read)|cannot read/i.test(account.problem || '') && !/not (logged|signed) in/i.test(account.problem || '')) showAccount('unknown', account);
+      else showAccount('no', account);
+    };
     const run = () => busy(analyze, async () => {
+      if (accountBlocked) return;
       folderText = input.value.trim();
       clear(message);
       if (!folderText) { message.append(h('div', { class: 'banner bad' }, 'Type or paste the full path of the repository folder first.')); return; }
@@ -171,13 +211,16 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Add a project'),
         h('p', {}, 'Choose the repository folder. Autopilot reads it and fills in every setting for you to review.'))),
       h('section', { class: 'card stack' },
+        accountNotice,
         h('h2', {}, 'Step 1: the repository folder'),
         h('div', { class: 'purpose' }, 'Only reads the folder: it never writes into it, uses no model and sends nothing anywhere. A folder inside a repository is treated as the whole repository.'),
         field('Repository folder', input, 'The top folder of the git repository (the one that contains .git).'),
         resume,
         h('div', { class: 'row' }, analyze),
+        analyzeReason,
         message));
     input.focus();
+    checkAccount();
   }
 
   // ----- 2. one page to review and finish -----
