@@ -127,13 +127,17 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     const input = h('input', { type: 'text', class: 'mono', placeholder: 'C:\\code\\my-app  or  /home/me/my-app', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Repository folder' });
     input.value = folderText;
     const message = h('div', { 'aria-live': 'polite' });
-    const analyze = h('button', { class: 'primary', type: 'button' }, 'Analyze the folder');
+    const analyze = h('button', { class: 'primary', type: 'button', disabled: true }, 'Analyze the folder');
     // The agent CLI account (task 614): checked once when the step opens, by the same read as Settings (607).
-    // Analyze is disabled only while the answer is "not signed in" or "could not check"; the reason is shown.
+    // Analyze is disabled from the start and enabled only when the answer says signed in; the reason is shown.
     const accountNotice = h('div', { 'aria-live': 'polite', 'data-part': 'account-notice' });
-    const analyzeReason = h('p', { class: 'muted', 'data-part': 'analyze-reason' });
-    let accountBlocked = false;
+    const analyzeReason = h('p', { class: 'muted', 'data-part': 'analyze-reason' }, 'Checking the agent CLI sign-in…');
+    let accountBlocked = true; // off until /claude/account says signed in
+    let checking = true;
+    let blockedNote = null; // the message of a blocked Analyze click, removed when the check answers
     const showAccount = (state, account) => {
+      checking = false;
+      blockedNote?.remove(); blockedNote = null;
       clear(accountNotice); clear(analyzeReason);
       accountBlocked = state !== 'ok';
       analyze.disabled = accountBlocked;
@@ -167,6 +171,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       return p.length > 0 && !/sign|log ?in|auth/i.test(p);
     };
     const checkAccount = async () => {
+      checking = true;
       let account;
       try { account = await get('/claude/account'); }
       catch (e) { showAccount('unknown', { problem: e.message }); return; }
@@ -175,8 +180,19 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       else if (isUnknownProblem(account.problem)) showAccount('unknown', account);
       else showAccount('no', account);
     };
-    const run = () => busy(analyze, async () => {
-      if (accountBlocked) return;
+    const run = async () => {
+      if (accountBlocked) {
+        clear(message);
+        blockedNote = h('div', { class: 'banner warn', 'data-part': 'analyze-blocked' }, checking
+          ? 'Checking the agent CLI sign-in. Wait for the check to finish.'
+          : 'Sign in to the agent CLI first. Analyze the folder works after the sign-in is confirmed.');
+        message.append(blockedNote);
+        return;
+      }
+      await busy(analyze, analyzeNow);
+      analyze.disabled = accountBlocked; // busy() re-enables the button in its finally block
+    };
+    const analyzeNow = async () => {
       folderText = input.value.trim();
       clear(message);
       if (!folderText) { message.append(h('div', { class: 'banner bad' }, 'Type or paste the full path of the repository folder first.')); return; }
@@ -199,7 +215,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
         clear(message);
         message.append(h('div', { class: 'banner bad' }, e.message));
       }
-    });
+    };
     analyze.addEventListener('click', run);
     input.addEventListener('keydown', ev => { if (ev.key === 'Enter') run(); });
     // A saved draft of the typed folder, or else of the most recent folder, can be continued without a new analysis.

@@ -119,13 +119,16 @@ let failStep = null;  // the step number whose check fails
 let failDetail = 'nope';  // the detail text of the failing check
 let holdChecks = false;  // when set, each check call waits until release() answers it
 let holdProjects = false;  // when set, POST /projects waits until release() answers it
+let holdAccount = false;  // when set, GET /claude/account waits until releaseAccount() answers it
+const heldAccount = [];
+const releaseAccount = async () => { while (heldAccount.length) heldAccount.shift()(); await settle(); };
 let account = { loggedIn: true, email: 'me@example.com' };  // the answer of GET /claude/account; an Error is thrown
 const held = [];
 const release = async () => { while (held.length) held.shift()(); await settle(); };
 globalThis.__api = {
   get: async path => {
     calls.push('GET ' + path);
-    if (path === '/claude/account') { if (account instanceof Error) throw account; return account; }
+    if (path === '/claude/account') { if (holdAccount) await new Promise(r => heldAccount.push(r)); if (account instanceof Error) throw account; return account; }
     if (path === '/onboarding/estimate') return { agentRuns: 1, maxSteps: 30, maxTokens: 200000 };
     throw new Error('unexpected ' + path);
   },
@@ -169,6 +172,7 @@ const goes = [];
 const mount = async () => {
   const view = new FakeElement('div');
   stop = await wizard.render({ view, go: p => goes.push(p), refreshState: async () => ({}) });
+  await settle(); // the account check answers before a scenario clicks Analyze
   return view;
 };
 const analyze = async (view, folder) => { type(folderInput(view), folder); await click(button(view, 'Analyze the folder')); };
@@ -503,6 +507,50 @@ switch (scenario) {
       summary: block?.children[0]?.textContent,
       outputText: part('output-text')[0]?.textContent,
       copyLabel: copyButton?.textContent, statusBefore: before, statusAfter: part('copy-status')[0]?.textContent, copied,
+    };
+    stop();
+    break;
+  }
+  case 'account-held': {
+    // The /claude/account answer is pending: Analyze is off and a click or Enter sends nothing.
+    holdAccount = true;
+    const view = await mount();
+    const btn = () => button(view, 'Analyze the folder');
+    const o = { duringDisabled: btn().disabled, duringReason: all(view).find(e => e.attrs['data-part'] === 'analyze-reason').textContent };
+    type(folderInput(view), 'C:\\code\\demo');
+    await click(btn());
+    const enter = { type: 'keydown', target: folderInput(view), key: 'Enter', preventDefault() {}, stopPropagation() {} };
+    for (const fn of folderInput(view).listeners.keydown) await fn(enter);
+    await settle();
+    o.duringAnalyzePosts = count('POST /wizard/analyze');
+    o.duringMessage = all(view).find(e => e.attrs['data-part'] === 'analyze-blocked')?.textContent ?? '';
+    o.duringStillDisabled = btn().disabled;
+    o.accountCallsDuring = count('GET /claude/account');
+    holdAccount = false;
+    await releaseAccount();
+    o.afterDisabled = btn().disabled;
+    o.afterMessage = !!all(view).find(e => e.attrs['data-part'] === 'analyze-blocked');
+    o.afterNotice = !!all(view).find(e => e.attrs['data-part'] === 'account-notice')?.firstChild;
+    o.accountCalls = count('GET /claude/account');
+    await click(btn());
+    o.analyzed = count('POST /wizard/analyze');
+    stop();
+    result = o;
+    break;
+  }
+  case 'account-blocked-click': {
+    // Signed out: a click or Enter on Analyze shows the reason and sends no request; Analyze stays disabled.
+    account = { loggedIn: false, problem: 'Claude Code is not signed in on this computer.', signInCommand: 'claude auth login' };
+    const view = await mount();
+    const btn = button(view, 'Analyze the folder');
+    type(folderInput(view), 'C:\\code\\demo');
+    await click(btn);
+    const enter = { type: 'keydown', target: folderInput(view), key: 'Enter', preventDefault() {}, stopPropagation() {} };
+    for (const fn of folderInput(view).listeners.keydown) await fn(enter);
+    await settle();
+    result = {
+      disabled: btn.disabled, posts: count('POST /wizard/analyze'),
+      message: all(view).find(e => e.attrs['data-part'] === 'analyze-blocked')?.textContent ?? '',
     };
     stop();
     break;

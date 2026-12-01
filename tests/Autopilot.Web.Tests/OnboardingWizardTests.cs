@@ -100,6 +100,33 @@ public sealed class OnboardingWizardTests
         Assert.Equal(1, r.GetProperty("analyzed").GetInt32());
     }
 
+    [Fact]
+    public void While_the_account_check_is_pending_analyze_is_disabled_and_a_click_sends_nothing()
+    {
+        if (Page("account-held") is not { } r) return;
+        Assert.True(r.GetProperty("duringDisabled").GetBoolean());
+        Assert.True(r.GetProperty("duringStillDisabled").GetBoolean());
+        Assert.NotEqual("", r.GetProperty("duringReason").GetString());
+        Assert.Equal(0, r.GetProperty("duringAnalyzePosts").GetInt32());
+        Assert.Contains("Wait for the check", r.GetProperty("duringMessage").GetString());
+        Assert.Equal(1, r.GetProperty("accountCallsDuring").GetInt32());
+        // The answer says signed in: Analyze is enabled, the blocked message is gone, one read in total.
+        Assert.False(r.GetProperty("afterDisabled").GetBoolean());
+        Assert.False(r.GetProperty("afterMessage").GetBoolean());
+        Assert.False(r.GetProperty("afterNotice").GetBoolean());
+        Assert.Equal(1, r.GetProperty("accountCalls").GetInt32());
+        Assert.Equal(1, r.GetProperty("analyzed").GetInt32());
+    }
+
+    [Fact]
+    public void A_click_on_analyze_while_signed_out_shows_the_reason_and_sends_nothing()
+    {
+        if (Page("account-blocked-click") is not { } r) return;
+        Assert.True(r.GetProperty("disabled").GetBoolean());
+        Assert.Equal(0, r.GetProperty("posts").GetInt32());
+        Assert.Contains("Sign in to the agent CLI first", r.GetProperty("message").GetString());
+    }
+
     [Theory]
     [InlineData("analysis-skip")]
     [InlineData("summary-analysis-skip")]
