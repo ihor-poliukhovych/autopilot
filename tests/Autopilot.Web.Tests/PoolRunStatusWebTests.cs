@@ -3,6 +3,7 @@ using Autopilot.Core.Local;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Tasks;
+using Autopilot.TestSupport;
 
 namespace Autopilot.Web.Tests;
 
@@ -142,7 +143,7 @@ public sealed class PoolRunStatusWebTests
             },
             new PoolRunOptions { Config = () => new Autopilot.Core.Config.PoolConfig(), Events = new PoolRunEventStore(ui.Workspace), PollInterval = TimeSpan.FromMilliseconds(20) });
         var run = runner.RunAsync(null, Path.Combine(ui.Workspace.ProjectFolder("demo"), "report"), CancellationToken.None);
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await Wait.ForAsync(started.Task, "the pool to start the task");
 
         var (_, body) = await ui.GetAsync(StatusUrl);
 

@@ -2,6 +2,7 @@ using Autopilot.Core.Config;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
+using Autopilot.TestSupport;
 using Microsoft.Data.Sqlite;
 using E = Autopilot.Core.Pool.PoolRunEvent;
 using Ws = Autopilot.Core.Workspace.Workspace;
@@ -97,7 +98,7 @@ public sealed class PoolRunStatusFolderTests : IDisposable
         var events = new PoolRunEventStore(workspace);
         var runner = new PoolRunner(pool, new RunStore(workspace, "demo"), new ProjectRunLock(workspace, _ => false), "demo",
             (id, _) => Task.FromResult(new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id)),
-            new PoolRunOptions { Config = () => new PoolConfig(), Tasks = tasks, Events = events, Clock = new FakeClock(T0), PollInterval = TimeSpan.FromMilliseconds(20) });
+            new PoolRunOptions { Config = () => new PoolConfig(), Tasks = tasks, Events = events, Clock = TestClock.At(T0), PollInterval = TimeSpan.FromMilliseconds(20) });
 
         await runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
 
@@ -121,7 +122,7 @@ public sealed class PoolRunStatusFolderTests : IDisposable
         var events = new PoolRunEventStore(workspace);
         var runner = new PoolRunner(pool, new RunStore(workspace, "demo"), new ProjectRunLock(workspace, _ => false), "demo",
             (id, _) => Task.FromResult(new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id)),
-            new PoolRunOptions { Config = () => new PoolConfig(), Events = events, Clock = new FakeClock(T0), AppContainerDetector = () => inAppContainer });
+            new PoolRunOptions { Config = () => new PoolConfig(), Events = events, Clock = TestClock.At(T0), AppContainerDetector = () => inAppContainer });
 
         await runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
 

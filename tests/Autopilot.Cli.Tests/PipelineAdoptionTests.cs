@@ -192,6 +192,24 @@ public sealed class PipelineAdoptionTests
         Assert.Contains("- A fee of 0.125 rounds to 0.13", text[fromTriage..], StringComparison.Ordinal);
         Assert.DoesNotContain("\nAcceptance criteria:\n", text, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Pull_request_text_publishes_the_persons_acceptance_tests_apart_from_triage_criteria()
+    {
+        var item = new WorkItem("8", "Fees", "Story only.", []);
+        var triage = new TriageResult(TriageLabel.AgentReady, "Clear.", ["own criterion"], RiskLevel.Low, AcceptanceTests: ["given a, when b, then c", "second"]);
+        var request = new PublishRequest(item, "autopilot/8", "diff", new GateDecision(GateOutcome.Passed, []),
+            new Evidence("8", triage, new SelfReview("Done.", ["T.One"], []), new ReviewResult(ReviewVerdict.Approve, [])));
+
+        var text = LocalPublisher.PullRequestText(request).Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        var tests = text.IndexOf("## Acceptance tests\n", StringComparison.Ordinal);
+        var criteria = text.IndexOf("## Acceptance criteria from triage\n", StringComparison.Ordinal);
+        Assert.True(tests >= 0 && criteria > tests);
+        Assert.Contains("- given a, when b, then c\n- second", text[tests..criteria], StringComparison.Ordinal);
+        Assert.DoesNotContain("own criterion", text[tests..criteria], StringComparison.Ordinal);
+        Assert.Contains("- own criterion", text[criteria..], StringComparison.Ordinal);
+    }
 }
 
 public sealed class ProjectContextTests

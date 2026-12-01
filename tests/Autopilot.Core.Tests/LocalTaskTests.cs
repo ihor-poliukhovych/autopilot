@@ -100,6 +100,27 @@ public sealed class LocalTaskTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_work_item_source_reads_the_updated_title_description_and_at_on_the_next_read()
+    {
+        var tasks = Service();
+        var number = tasks.Add("Old title", "Old story\n\n## Acceptance tests\n1. old one", ["a"]).Number;
+        var source = new LocalTaskWorkItemSource(tasks, new TriageStore(Path.Combine(_temp, "repo"), Path.Combine(_temp, "data")));
+        var before = (await source.GetAsync(number.ToString(), default))!;
+        Assert.Equal("Old title", before.Title);
+        Assert.Contains("old one", before.Body);
+
+        tasks.UpdateTask(number, "New title", "cli", "New story", new AcceptanceTestsChange { Replace = ["fresh one"] });
+
+        var after = (await source.GetAsync(number.ToString(), default))!;
+        Assert.Equal("New title", after.Title);
+        Assert.Contains("New story", after.Body);
+        Assert.Contains("fresh one", after.Body);
+        Assert.DoesNotContain("Old story", after.Body);
+        Assert.DoesNotContain("old one", after.Body);
+        Assert.Equal(["a"], after.Labels);
+    }
+
+    [Fact]
     public async Task Work_item_source_reads_open_tasks_and_records_triage_in_history()
     {
         var root = Path.Combine(_temp, "repo");

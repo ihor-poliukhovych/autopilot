@@ -325,6 +325,11 @@ public sealed class TaskOperations(WebUiOptions options)
         }
 
         RequireIdle(scope);
+        if (scope.Jobs.List().FirstOrDefault(j => j.IsActive && string.Equals(j.WorkItemId, id, StringComparison.Ordinal)) is { } busy)
+        {
+            throw new ConflictException($"A {busy.Kind} job is already running on task {id}. Wait for it to end.");
+        }
+
         return scope.Jobs.Start(
             id,
             options.Launcher,
@@ -399,10 +404,25 @@ public sealed class TaskOperations(WebUiOptions options)
             .Where(p => PoolWaiting.Classify(p.WorkItemId, "parked", p, null, null, false).Group == PoolWaitGroup.You)
             .Select(p => new InboxItem(InboxKinds.Parked, p.WorkItemId, titles.GetValueOrDefault(p.WorkItemId, p.WorkItemId), p.ParkedAt, p.Reason, null));
         // A pause the pool set itself is one item for the whole pause; a pause a person set needs nobody.
-        var pause = store.CurrentPause() is { } current && !PoolStateStore.IsPersonPause(current)
-            ? new[] { new InboxItem(InboxKinds.Paused, InboxKinds.PausedId, "The pool is paused", current.CreatedAt, current.Reason, null, current) }
+        var pause = await PoolRestarts.MarkAsync(scope, store.CurrentPause(), ct).ConfigureAwait(false) is { } current && !PoolStateStore.IsPersonPause(current)
+            ? new[] { new InboxItem(InboxKinds.Paused, InboxKinds.PausedId, PausedTitle(current), current.CreatedAt, current.Reason, null, current) }
             : [];
         return [.. pause.Concat(questions.Concat(parked).OrderBy(i => i.CreatedAt))];
+    }
+
+    /// <summary>
+    /// The title of the one Inbox item of a pause the pool set itself. A usage limit names its reset time, and says
+    /// the pool starts again by itself only when that start is scheduled (D-062).
+    /// </summary>
+    public static string PausedTitle(PoolPause pause, TimeZoneInfo? zone = null)
+    {
+        if (pause is not { IsUsageLimit: true, RetryAt: { } retry })
+        {
+            return "The pool is paused";
+        }
+
+        var until = $"The Claude Code account is out of usage until {PoolPause.ResetTime(retry, zone ?? TimeZoneInfo.Local)}.";
+        return until + (pause.RestartScheduled ? " The pool is paused and starts again by itself." : " The pool is paused.");
     }
 
     /// <summary>
@@ -496,6 +516,19 @@ public sealed class TaskOperations(WebUiOptions options)
     private static string Author() => LocalTaskService.DefaultAuthor();
 }
 
+/// <summary>The read-only summary of a pool run for one task group (task 269).</summary>
+public sealed record GroupSummaryView(
+    int GroupId, string Title, int TaskCount, int OpenCount, int DoneCount, int ToAddCount, int EstimatedAgentRuns,
+    string? IntegrationBranch, GroupPoolSettingsView Settings)
+{
+    /// <summary>Why a run would start nothing (no tasks, or all done); null when there is something to run.</summary>
+    public string? Message { get; init; }
+}
+
+public sealed record GroupPoolSettingsView(
+    int Concurrency, int Retries, string Overlap, bool Unattended, string? Model, string? Effort,
+    int? MaxAgentRuns, int StopAtUsagePercent, bool IntegrationEnabled, string BaseBranch);
+
 public sealed record PoolItemView(string Id, string Title, int Position, string? Triage, string? Risk, bool Stale);
 
 public sealed record SchedulePlanView(string ProjectKey, string JobName, string AtTime, int? Limit, string Command, string Scheduler, string Summary, IReadOnlyList<PoolItemView> Items)
@@ -583,6 +616,52 @@ public sealed record PoolOverrideBody(bool? Unattended, int? Concurrency, bool? 
 /// <param name="Attempt">The attempt number; null when unknown.</param>
 /// <param name="StageSince">When the stage began; null when unknown.</param>
 public sealed record PoolSlotView(string Id, string Title, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null);
+
+/// <summary>Tells the UI whether a usage limit pause has a start scheduled, so it promises a restart only then.</summary>
+internal static class PoolRestarts
+{
+    public static async Task<PoolPause?> MarkAsync(ProjectScope scope, PoolPause? pause, CancellationToken ct)
+    {
+        if (pause is not { Reason: Autopilot.Core.Evals.UsageLimit.Reason })
+        {
+            return pause;
+        }
+
+        try
+        {
+            return pause with { RestartScheduled = await scope.Schedule.Create().ResumeInstalledAsync(ct).ConfigureAwait(false) };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The scheduler could not be asked: the UI then promises nothing.
+            return pause;
+        }
+    }
+}
+
+/// <summary>A project whose pool is paused because of the Claude Code account (usage limit or sign-in).</summary>
+public sealed record AccountPauseView(string Key, string Name, PoolPause Pause);
+
+/// <summary>The account pauses the site header shows. It reads only the stored pauses, so the page may ask often.</summary>
+internal static class AccountPauses
+{
+    public static async Task<IReadOnlyList<AccountPauseView>> ListAsync(WebUiOptions options, ProjectScopes scopes, CancellationToken ct)
+    {
+        var list = new List<AccountPauseView>();
+        foreach (var project in new ProjectRegistry(options.Workspace).List())
+        {
+            if (new PoolStateStore(options.Workspace, project.Key).CurrentPause() is not { AccountProblem: true } stored)
+            {
+                continue;
+            }
+
+            var pause = await PoolRestarts.MarkAsync(scopes.Get(project.Key), stored, ct).ConfigureAwait(false);
+            list.Add(new AccountPauseView(project.Key, project.DisplayName, pause!));
+        }
+
+        return list;
+    }
+}
 
 /// <summary>Why the agent of a pool run could not run (the banner of the Pool page).</summary>
 public sealed record PoolAgentFailureView(string? TaskId, string Reason, bool SignIn);
@@ -820,14 +899,36 @@ public sealed class PoolOperations(WebUiOptions options)
     /// A paused pool would stop at once, so (D-049): a person pause is refused unless <paramref name="resume"/> lifts it
     /// first ("Resume and run"); a timed pause (a usage limit) is refused until its time, with the time and the reason.
     /// </summary>
-    public int RunNow(ProjectScope scope, int? limit, bool resume = false)
+    public int RunNow(ProjectScope scope, int? limit, bool resume = false) => Start(scope, limit, resume, null);
+
+    /// <summary>
+    /// Confirm of the group summary (task 269): adds the open descendant tasks of the group that are not in the pool yet and
+    /// starts the pool with the same checks as <see cref="RunNow"/> (idle, pause). Every check runs before the first add, so a
+    /// refused run leaves the pool as it was.
+    /// </summary>
+    public int RunGroup(ProjectScope scope, int groupId, int? limit, bool resume = false)
+    {
+        var local = scope.LocalTasks ?? throw new ConflictException("The tasks of this project live in its tracker; groups exist only for local tasks.");
+        var group = FindGroup(local.Tree(), groupId) ?? throw new ArgumentException($"Task #{groupId} is not a group.");
+        var leaves = new List<LocalTask>();
+        CollectLeaves(group, leaves);
+        var open = leaves.Where(t => !t.Closed).Select(t => t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        if (open.Count == 0)
+        {
+            throw new ConflictException(leaves.Count == 0 ? "This group has no tasks. Nothing was started." : "Every task in this group is done. Nothing was started.");
+        }
+
+        return Start(scope, limit, resume, open, GroupBranch(scope, groupId));
+    }
+
+    private int Start(ProjectScope scope, int? limit, bool resume, IReadOnlyList<string>? add, string? integrationBranch = null)
     {
         if (limit is <= 0)
         {
             throw new ArgumentException("The limit must be greater than 0.");
         }
 
-        if (scope.Pool.List().Count == 0)
+        if (add is null && scope.Pool.List().Count == 0)
         {
             throw new ConflictException("The pool is empty. Add tasks to it first.");
         }
@@ -851,13 +952,94 @@ public sealed class PoolOperations(WebUiOptions options)
             }
         }
 
+        foreach (var id in add ?? [])
+        {
+            scope.Pool.Add(id);   // false when it is already in the pool
+        }
+
         List<string> args = [.. options.Program.Arguments, "pool", "run", "--project", scope.Project.Key, "--workspace", scope.Workspace.Root];
         if (limit is { } n)
         {
             args.AddRange(["--limit", n.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
         }
 
+        if (integrationBranch is not null)
+        {
+            args.AddRange(["--integration-branch", integrationBranch]);
+        }
+
         return options.Launcher.Launch(options.Program.File, args, scope.Project.RepositoryFolder);
+    }
+
+    /// <summary>The integration branch a run of this group uses: the stored one when the project has one, else the group's name. Null when integration is off.</summary>
+    private static string? GroupBranch(ProjectScope scope, int groupId)
+    {
+        var pool = ReadPool(scope);
+        return !pool.Integration.Enabled ? null
+            : IntegrationService.StoredBranch(scope.Workspace, scope.Project.Key) ?? IntegrationService.GroupBranchName(pool.Integration, groupId, DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>
+    /// What a pool run of one task group would do (task 269, read only): the leaf tasks below it (every depth), how many are
+    /// open and done, how many of the open ones the pool would add, the agent runs that takes, the integration branch the
+    /// run would use and the pool settings in effect. Changes nothing: no pool entry, no run, no branch.
+    /// </summary>
+    public GroupSummaryView GroupSummary(ProjectScope scope, int groupId)
+    {
+        var local = scope.LocalTasks ?? throw new ConflictException("The tasks of this project live in its tracker; groups exist only for local tasks.");
+        var group = FindGroup(local.Tree(), groupId) ?? throw new ArgumentException($"Task #{groupId} is not a group.");
+
+        var leaves = new List<LocalTask>();
+        CollectLeaves(group, leaves);
+        var open = leaves.Where(t => !t.Closed).ToList();
+        var inPool = scope.Pool.List().Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
+        var toAdd = open.Count(t => !inPool.Contains(t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        var pool = ReadPool(scope);
+        var branch = GroupBranch(scope, groupId);
+
+        return new GroupSummaryView(group.Task.Number, group.Task.Title, leaves.Count, open.Count, leaves.Count - open.Count, toAdd,
+            open.Count * AgentRunsPerTask, branch,
+            new GroupPoolSettingsView(pool.Concurrency, pool.OnFailure.Retries, pool.Overlap, pool.Unattended, pool.Model, pool.Effort,
+                pool.Budget.MaxAgentRuns, pool.Budget.StopAtUsagePercent, pool.Integration.Enabled, pool.Integration.BaseBranch ?? scope.Settings.Read().Config.BaseBranch))
+        {
+            Message = open.Count == 0 ? (leaves.Count == 0 ? "This group has no tasks." : "Every task in this group is done.") : null,
+        };
+    }
+
+    /// <summary>Agent runs one open task takes in a clean pass: the implementer and the reviewer. Retries and the pool master are not counted.</summary>
+    public const int AgentRunsPerTask = 2;
+
+    private static TaskNode? FindGroup(IEnumerable<TaskNode> nodes, int id)
+    {
+        foreach (var n in nodes)
+        {
+            if (n.Task.Number == id)
+            {
+                return n.IsGroup ? n : null;
+            }
+
+            if (FindGroup(n.Children, id) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static void CollectLeaves(TaskNode node, List<LocalTask> into)
+    {
+        foreach (var child in node.Children)
+        {
+            if (child.IsGroup)
+            {
+                CollectLeaves(child, into);
+            }
+            else
+            {
+                into.Add(child.Task);
+            }
+        }
     }
 
     public async Task<SchedulePlanView> PlanAsync(ProjectScope scope, ScheduleBody body, CancellationToken ct)
@@ -948,7 +1130,7 @@ public sealed class PoolOperations(WebUiOptions options)
         var allSlots = state.Slots();
         var leftOver = alive ? 0 : allSlots.Count(s => s.State is "running" or "interrupted");
         var slotList = allSlots.Where(s => alive || s.State != "running").ToList();
-        var currentPause = state.CurrentPause();
+        var currentPause = await PoolRestarts.MarkAsync(scope, state.CurrentPause(), ct).ConfigureAwait(false);
         var personPause = PersonPauseStatus(currentPause, slotList);
         var now = DateTimeOffset.UtcNow;
 
@@ -1232,10 +1414,13 @@ public sealed class PoolOperations(WebUiOptions options)
         return true;
     }
 
-    /// <summary>Pauses the pool at a person's request. Idempotent; returns the same status as the other pool endpoints.</summary>
-    public Task<PoolStatusView> PauseAsync(ProjectScope scope, CancellationToken ct)
+    /// <summary>
+    /// Pauses the pool at a person's request; with <paramref name="now"/> the running tasks are stopped too.
+    /// Idempotent; returns the same status as the other pool endpoints.
+    /// </summary>
+    public Task<PoolStatusView> PauseAsync(ProjectScope scope, bool now, CancellationToken ct)
     {
-        new PoolStateStore(scope.Workspace, scope.Project.Key).PauseByPerson(DateTimeOffset.UtcNow);
+        new PoolStateStore(scope.Workspace, scope.Project.Key).PauseByPerson(DateTimeOffset.UtcNow, now);
         return StatusAsync(scope, ct);
     }
 

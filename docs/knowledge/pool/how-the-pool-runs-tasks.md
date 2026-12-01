@@ -33,6 +33,13 @@ the integration branch. This entry is the short picture; the settings are in `do
   clash without a text conflict, such as numbered migrations.
 - **Slots:** a free slot gets the lowest slot number.
 
+## Run for a task group
+
+"Run pool for this group" shows a read-only summary; Confirm adds the group's open descendant tasks and starts the
+pool (`PoolOperations.RunGroup`). The run is started with `--integration-branch`, the name from
+`IntegrationService.GroupBranchName` (`integration/<date>-group-<id>`); `EnsureBranchAsync` uses it only when it
+creates the branch, a stored branch always wins, and the summary shows that same name.
+
 ## Big tasks
 
 A task that is too big runs as a plan of vertical slices on one branch, not as new items (D-025, task 565).
@@ -43,6 +50,9 @@ A slice goes through every layer it needs and builds and passes on its own; laye
 When the merge gate's full test run fails on 10 tests or fewer, it runs just those tests once more, alone.
 If they pass, the branch is green and the gate log names them as flaky. Under the load of four agents,
 tests that depend on timing failed on good branches and parked them (D-029).
+
+The tests after each slice and in the green-test step follow the same rule (D-061). The run log names the
+flaky tests, and `slice-N-test-flaky.txt` (or `green-test-test-flaky.txt`) in the run folder keeps the output.
 
 ## Tests do not count toward the size limits
 

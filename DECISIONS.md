@@ -1028,3 +1028,118 @@ Why not in the database: the agent needs a file to open. Why not copied into the
 Limits: an image that no description refers to any more is not deleted; comments do not take images; the pool master
 sees the text only; a draft or pull request description that quotes a task shows the `attachment:` reference, not the
 picture.
+
+## D-061 The tests after a slice and after a fix get the gate's rerun of failed tests (accepted, 2026-11-30)
+
+Context: D-029 reruns failed tests only in the gate. The checks after a slice ran the test command once. On 30 Nov,
+with four full suites running side by side, tasks 591, 592, 599, 602, 604 and 605 were parked after slice test runs
+in which one to four of several thousand tests had failed; where the log names them they were different tests.
+
+Decision: the test command of the slice checks and of the green-test step runs through the same code as the gate's
+(`GateFactsCollector.RunTestsAsync`): a TRX logger into a folder outside the worktree and, when at most 10 failed
+tests are named, one run of only those tests. When all pass, the check passes, the run log names them and their
+output is kept next to the run (`*-test-flaky.txt`). Builds, other test commands and configured test reports are
+unchanged.
+
+Consequences: the same as D-029, a change that breaks a test only now and then can pass a slice; the gate still
+builds and tests the whole change afterwards. The flaky tests themselves are not fixed by this.
+
+## D-062 "Pause now" stops the agents, and a usage limit schedules the next start (accepted, 2026-11-30)
+
+Context: a pause only stopped new tasks, so the pool kept working for as long as the longest task. After a usage
+limit the run ended and nothing started the pool again, although the Inbox said it would start by itself; task 569
+had been closed as done without that part.
+
+Decision (owner):
+- "Pause now" exists next to the pause that lets tasks finish. The running pool sees it within its poll interval and
+  cancels the running tasks, the same way as Ctrl+C: agents are killed, edits committed, sessions kept (D-059). No
+  retry is used. It is stored as its own pause reason, without a database migration.
+- After a usage limit the pool does not wait in its process. It installs a one-off job of its own in the operating
+  system's scheduler for the reset time and ends. The job is daily until it has served, guarded by the command
+  itself (`--resume-limit`): it does nothing before the reset and removes itself when no limit pause is left. The
+  person's own schedule is not touched.
+- The UI promises a start only when that job exists.
+
+Consequences: a start needs a signed-in user and a computer that is on; a missed one comes a day later. An older
+binary does not know the "Pause now" reason and would treat it as a pause that has passed.
+
+## D-063 A usage limit is shown as a pause, with a banner in the site header (accepted, 2026-11-30)
+
+Context: after D-041 and D-062 a usage limit paused the pool, but the log, the Pipeline and the pool run still showed
+it as failed, and nothing on every page said so (task 569).
+
+Decision:
+- A step or run the limit ended reads "Paused: usage limit, resumes at HH:mm" in amber. It is derived from the stored
+  message, with no database change. A harness step and a run that reached the gate are never read this way.
+- An unattended pool writes no AgentFailed, Fail or WorkFinished event for a limit; the run stays paused. The pause
+  event and the report name the reason and the length ("until HH:mm, N minutes").
+- The header shows a banner for account pauses (GET /api/pauses), and the Pool page's own box is left for other
+  pauses. It reads the account once per pause, because that read makes a real Claude Code call. It promises a restart
+  only when one is scheduled (also in the Inbox title). "Resume now" only lifts the pause. A sign-in pause has no
+  countdown and waits for a person.
+
+Consequences: a message with no reset time shows the pause's retry time while that pause is stored, else no time.
+
+## D-064 Tests wait for states and signals, and each test host runs at most eight tests at once (accepted, 2026-12-01)
+
+Context: under the load of several agents, full test runs failed on good branches (task 568; task 524 fixed single
+tests and did not finish). The reruns of D-029 and D-061 hide this. The causes are in
+`docs/knowledge/testing/why-tests-were-unstable.md`.
+
+Decision:
+- A test asserts no elapsed time and needs no sleep to pass. `tests/Shared/TestWait.cs` is the one place that waits,
+  and `FakeTimeProvider` is the clock of tests; the hand-made `FakeClock` is gone. The rules are in
+  `docs/TESTING.md`.
+- Where "nothing happens" has to be shown, the product offers a signal. `PoolRunOptions.TriageAheadIdle` reports a
+  turn of the background triage in which it started nothing. Production code does not set it.
+- Tests that change PATH or environment variables run alone in their test host (`ProcessState`), and so does the
+  long-input test of the secret redactor (`RunsAlone`).
+- `tests/xunit.runner.json` limits each test host to eight threads. The owner approved the edits of the test
+  project files and the `Microsoft.Extensions.TimeProvider.Testing` package for this task.
+
+Consequences: the CLI test project is slower (rough figures are in that note). A wait for something that
+never happens now ends after three minutes with its description. Whether the suite is stable next to other copies is
+checked by a person after the merge.
+
+## D-065 A continued task keeps its work over a conflict, and an open slice review (accepted, 2026-12-01)
+
+Context: a retry whose merge with the base conflicted started clean, even with every slice committed. A slice counts
+as done before its review, so a run stopped during that review or its fix went on to the next slice without the
+findings; a usage limit during the fix undid it.
+
+Decision:
+- On a conflict an implementer run resolves it, then build and tests run. Only an unresolved conflict starts clean;
+  the kept branch stays. A failed command after a resolved conflict is a finding for the next round, not a reason to
+  start clean: the kept work may have been unfinished. A limit or a lost sign-in ends the attempt and drops nothing.
+- The checkpoint holds the open slice review. Without an answer the slice is reviewed again; findings go to the next
+  slice, and into `REJECTED.md` when that slice is rejected. A limit during the fix keeps the edits and ends the run.
+
+Consequences: a retry after a conflict can cost one agent run and one build and test before it fails over to a clean
+start. A fix that ran and did not pass the checks is still undone; the final review reads the whole change.
+
+## D-066 The sign-in, the account check and the agent runs read the same Claude Code sign-in (accepted, 2026-12-01)
+
+Context: on 1 Dec 2026 a colleague on a Mac signed in from Settings and still got "Not logged in" from triage; the
+account block said "not signed in". "Sign in again" opens a Terminal, which has everything the shell profile sets.
+The check and the agent runs start `claude` with an allow-list environment that dropped `CLAUDE_CONFIG_DIR`,
+`CLAUDE_SECURESTORAGE_CONFIG_DIR`, `USER` and `LOGNAME`. In Claude Code the config folder variables move the stored
+sign-in (on macOS they change the name of the keychain entry). The report does not show which of this happened there.
+
+Decision:
+- Every `claude` process also gets those four variables (`ClaudeEnvironment.AccountVariables`). None holds a
+  secret. Build and test commands do not get them.
+- On macOS the Terminal command sets or clears the two config folder variables as Autopilot has them, so a shell
+  profile cannot send the sign-in elsewhere. A folder set only in a shell profile is not used: Autopilot must be
+  started with the variable. On Windows and Linux the sign-in already inherits the environment of the site.
+- The real call of the account check has `--setting-sources ""`, like an agent run.
+- The account block names the program the agents start, their config folder and, while not signed in, the sign-in
+  command for exactly these. A sign-in error of an agent run ends with the same facts. `GET /api/claude/account`
+  has the new fields `executable`, `configFolder`, `configFolderVariable` and `signInCommand`.
+
+Passing the whole environment to `claude` was rejected: it would give agent shells the person's tokens and switch
+runs to API billing.
+
+Consequences: a person who set `CLAUDE_CONFIG_DIR` where Autopilot runs now has the agents on that folder instead
+of `~/.claude`. A sign-in that exists only through a user settings file now shows as not signed in, as the agent
+runs already saw it. The running pool and the site get this only after a restart with this build. The Mac behaviour
+is covered by tests of the commands and the environment; it was not run on a Mac.

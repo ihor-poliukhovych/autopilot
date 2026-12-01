@@ -15,16 +15,18 @@ namespace Autopilot.Cli.Commands;
 internal static class PoolUnattendedCommands
 {
     /// <summary>The options of <c>pool run</c> that this feature adds.</summary>
-    public sealed record RunOptions(Option<bool> Unattended, Option<string?> Until, Option<string?> OnlyOn, Option<bool> Scheduled)
+    public sealed record RunOptions(Option<bool> Unattended, Option<string?> Until, Option<string?> OnlyOn, Option<bool> Scheduled, Option<bool> ResumeLimit, Option<string?> IntegrationBranch)
     {
         public static RunOptions Create() => new(
             new Option<bool>("--unattended") { Description = "Run without a person: the pool master answers questions and classifies failures; what it must not decide is parked. Overrides pool.unattended." },
             new Option<string?>("--until") { Description = "Start no new task after this time of day, HH:mm (local time)." },
             new Option<string?>("--only-on") { Description = "Run only on this date, yyyy-MM-dd (used by one-time schedules).", Hidden = true },
-            new Option<bool>("--scheduled") { Description = "Marks a run started by the schedule, so a missed run is not started twice.", Hidden = true });
+            new Option<bool>("--scheduled") { Description = "Marks a run started by the schedule, so a missed run is not started twice.", Hidden = true },
+            new Option<bool>("--resume-limit") { Description = "Marks the start scheduled for the end of a usage limit: it runs only once that pause has passed.", Hidden = true },
+            new Option<string?>("--integration-branch") { Description = "Name for a new integration branch (a run of one task group puts the group id in it). Ignored when the project already has one.", Hidden = true });
     }
 
-    public static async Task<int> RunPoolAsync(ProjectTarget target, CliContext context, RunOptions run, int? limit, bool unattended, string? until, string? onlyOn, bool scheduled, CancellationToken ct)
+    public static async Task<int> RunPoolAsync(ProjectTarget target, CliContext context, RunOptions run, int? limit, bool unattended, string? until, string? onlyOn, bool scheduled, bool resumeLimit, string? integrationBranch, CancellationToken ct)
     {
         var (project, workspace) = target.RequireRegistered();
         var clock = TimeProvider.System;
@@ -46,6 +48,20 @@ internal static class PoolUnattendedCommands
         if (scheduled)
         {
             schedule.MarkStarted();
+        }
+
+        if (resumeLimit)
+        {
+            switch (UsageLimitRestart.Decide(new PoolStateStore(workspace, project.Key).CurrentPause(), clock.GetUtcNow()))
+            {
+                case LimitRestart.TooEarly:
+                    await context.Out.WriteLineAsync("The usage limit has not reset yet, so this start does nothing.").ConfigureAwait(false);
+                    return ExitCodes.Ok;
+                case LimitRestart.Obsolete:
+                    await schedule.RemoveResumeAsync(ct).ConfigureAwait(false);
+                    await context.Out.WriteLineAsync("There is no usage limit pause to resume from. The scheduled start is removed.").ConfigureAwait(false);
+                    return ExitCodes.Ok;
+            }
         }
 
         AutopilotConfig config;
@@ -72,7 +88,7 @@ internal static class PoolUnattendedCommands
         string? branch;
         try
         {
-            branch = await integration.EnsureBranchAsync(clock.GetUtcNow(), ct).ConfigureAwait(false);
+            branch = await integration.EnsureBranchAsync(clock.GetUtcNow(), ct, integrationBranch).ConfigureAwait(false);
         }
         catch (GitException ex)
         {
@@ -103,6 +119,7 @@ internal static class PoolUnattendedCommands
         // Autopilot mode is one workspace switch now: the old per-project key moves there (D-036).
         AutopilotModeMigration.MoveToWorkspace(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), settings.Path);
         var current = config;
+        var webhook = config.Notifications.Webhook;
         PoolConfig ReadPool()
         {
             // Read again each time: a person may move the concurrency slider while the pool runs.
@@ -148,8 +165,49 @@ internal static class PoolUnattendedCommands
                 IntegrationBranch = () => branch,
                 FinalPrUrl = () => integration.Info().FinalPrUrl,
                 AppContainerDetector = () => inAppContainer,
+                ScheduleRestart = async (at, left, token) =>
+                {
+                    var command = BackendCommands.ProgramCommandLine(context, project.Key, workspace) + " pool run --unattended --resume-limit"
+                        + (left is { } n ? $" --limit {n}" : string.Empty)
+                        + (stopAt is { } stop ? $" --until {stop:HH\\:mm}" : string.Empty);
+                    try
+                    {
+                        await schedule.InstallResumeAsync(at, command, token).ConfigureAwait(false);
+                        return null;
+                    }
+                    catch (Autopilot.Core.Workspace.WorkspaceException ex)
+                    {
+                        return ex.Message;
+                    }
+                },
                 AgentRuns = agentRuns,
                 ResolveModels = id => ModelFlags.ResolveImplementer(target, context, id),
+                Notifier = new Autopilot.Core.Notifications.WebhookNotifier(
+                    new HttpClient { Timeout = Autopilot.Core.Notifications.WebhookNotifier.Timeout },
+                    () =>
+                    {
+                        // Its own read: no shared state with ReadPool, which the run loop uses. A bad file keeps the last good webhook.
+                        try
+                        {
+                            webhook = ConfigLoader.Load(target.RepoRoot, target.DataFolder).Notifications.Webhook;
+                        }
+                        catch (ConfigException)
+                        {
+                            // Keep the last good settings.
+                        }
+
+                        return webhook;
+                    },
+                    async (id, token) => (await items.GetAsync(id, token).ConfigureAwait(false))?.Title,
+                    clock,
+                    (id, state, delivery) =>
+                    {
+                        context.Error.WriteLine($"Task {id}: {Autopilot.Core.Notifications.WebhookFailure.Summary(state, delivery)}");
+                        Autopilot.Core.Notifications.WebhookFailure.Record(target.LocalTasks, id, state, delivery);
+                    },
+                    null,
+                    w => Autopilot.Core.Notifications.WebhookSecret.Resolve(w,
+                        new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key)),
             });
 
         pipeline.StageReporter = runner.ReportStage;
@@ -166,6 +224,12 @@ internal static class PoolUnattendedCommands
         if (result.StoppedBecause is not null)
         {
             await context.Error.WriteLineAsync(result.StoppedBecause).ConfigureAwait(false);
+        }
+
+        // The start after a limit has done its work once no limit pause is left; a new one replaced the job already.
+        if (resumeLimit && UsageLimitRestart.Decide(state.CurrentPause(), clock.GetUtcNow()) == LimitRestart.Obsolete)
+        {
+            await schedule.RemoveResumeAsync(ct).ConfigureAwait(false);
         }
 
         await context.Out.WriteLineAsync($"Report: {result.ReportPath}").ConfigureAwait(false);
@@ -312,14 +376,19 @@ internal static class PoolUnattendedCommands
 
     private static Command Pause(ProjectOptions options, CliContext context)
     {
-        var command = new Command("pause", "Pause the pool: tasks already started finish, no new task starts. 'pool resume' lifts it.");
+        var now = new Option<bool>("--now") { Description = "Also stop the tasks already running. Their work is saved and the next run goes on from it." };
+        var command = new Command("pause", "Pause the pool: no new task starts, started ones finish (with --now they stop at once). 'pool resume' lifts it.") { now };
         command.SetAction(async (parse, _) =>
         {
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
             var state = new PoolStateStore(workspace, project.Key);
-            if (state.PauseByPerson(DateTimeOffset.UtcNow))
+            var stopRunning = parse.GetValue(now);
+            if (state.PauseByPerson(DateTimeOffset.UtcNow, stopRunning))
             {
-                await context.Out.WriteLineAsync("The pool is paused. Tasks already started finish; no new task starts. Run 'autopilot pool resume' to continue.").ConfigureAwait(false);
+                var what = stopRunning
+                    ? "A running pool stops its agents within seconds, saves their work and ends."
+                    : "Tasks already started finish; no new task starts.";
+                await context.Out.WriteLineAsync($"The pool is paused. {what} Run 'autopilot pool resume' to continue.").ConfigureAwait(false);
             }
             else
             {

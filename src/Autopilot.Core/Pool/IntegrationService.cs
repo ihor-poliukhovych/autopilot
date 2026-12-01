@@ -34,16 +34,22 @@ public sealed class IntegrationService(
 
     private static readonly string[] NeverMergedInto = ["main", "master"];
 
-    private readonly Func<string, CancellationToken, Task<(bool Ok, string Message)>> _verify = verify ?? ((path, ct) => BuildAndTestAsync(config, path, ct));
+    private readonly Func<string, CancellationToken, Task<(bool Ok, string Message)>> _verify = verify ?? ((path, ct) => BuildAndTestAsync(config, path, ct, Local.ProjectPaths.SetupCacheFolder(git.RepositoryPath)));
 
     public bool Enabled => config.Pool.Integration.Enabled;
 
     public string BaseBranch => string.IsNullOrWhiteSpace(config.Pool.Integration.BaseBranch) ? config.BaseBranch : config.Pool.Integration.BaseBranch!;
 
     /// <summary>The branch name for a new integration branch: the configured one, with <c>{date}</c> filled in, or <c>integration/{date}</c>.</summary>
-    public string NewBranchName(DateTimeOffset now)
+    public string NewBranchName(DateTimeOffset now) => BranchNameFor(config.Pool.Integration, now);
+
+    /// <summary>The name a pool run of one task group gets: the usual name with <c>-group-&lt;id&gt;</c> added, so two groups never share a branch.</summary>
+    public static string GroupBranchName(IntegrationConfig integration, int groupId, DateTimeOffset now) =>
+        BranchNameFor(integration, now) + "-group-" + groupId.ToString(CultureInfo.InvariantCulture);
+
+    private static string BranchNameFor(IntegrationConfig integration, DateTimeOffset now)
     {
-        var template = string.IsNullOrWhiteSpace(config.Pool.Integration.Branch) ? IntegrationConfig.BranchPrefix + "{date}" : config.Pool.Integration.Branch!.Trim();
+        var template = string.IsNullOrWhiteSpace(integration.Branch) ? IntegrationConfig.BranchPrefix + "{date}" : integration.Branch!.Trim();
         return template.Replace("{date}", now.ToLocalTime().ToString("yyyyMMdd", CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
@@ -59,16 +65,16 @@ public sealed class IntegrationService(
 
     /// <summary>
     /// Makes sure the integration branch exists, creating it from the base branch the first time, and returns its name.
-    /// Returns null when integration is switched off.
+    /// Returns null when integration is switched off. A stored branch always wins; <paramref name="newBranchName"/> (a group run) only names a branch created now.
     /// </summary>
-    public async Task<string?> EnsureBranchAsync(DateTimeOffset now, CancellationToken ct)
+    public async Task<string?> EnsureBranchAsync(DateTimeOffset now, CancellationToken ct, string? newBranchName = null)
     {
         if (!Enabled)
         {
             return null;
         }
 
-        var branch = CurrentBranch() ?? NewBranchName(now);
+        var branch = CurrentBranch() ?? (string.IsNullOrWhiteSpace(newBranchName) ? NewBranchName(now) : newBranchName.Trim());
         Guard(branch);
         if (!await git.BranchExistsAsync(branch, ct).ConfigureAwait(false))
         {
@@ -475,8 +481,17 @@ public sealed class IntegrationService(
     /// The final PR check and the post-merge check: always the configured build and test commands in
     /// full. <c>gate.scope</c> only applies to the gate of a single task, never here.
     /// </summary>
-    public static async Task<(bool Ok, string Message)> BuildAndTestAsync(AutopilotConfig config, string path, CancellationToken ct)
+    public static async Task<(bool Ok, string Message)> BuildAndTestAsync(AutopilotConfig config, string path, CancellationToken ct, string? setupCacheFolder = null)
     {
+        if (!string.IsNullOrWhiteSpace(config.Commands.Setup))
+        {
+            var setup = await Facts.SetupStep.RunAsync(config.Commands.Setup, path, setupCacheFolder, TimeSpan.FromMinutes(30), null, config.PassEnvironment, ct).ConfigureAwait(false);
+            if (!setup.Ok)
+            {
+                return (false, $"{Facts.SetupStep.FailureMessage(config.Commands.Setup)}\n{setup.Result!.StandardOutput}\n{setup.Result.StandardError}".Trim());
+            }
+        }
+
         foreach (var (name, command) in new[] { ("build", config.Commands.Build), ("test", config.Commands.Test) })
         {
             var result = await ShellRunner.RunAsync(command, path, TimeSpan.FromMinutes(30), null, ct, config.PassEnvironment).ConfigureAwait(false);

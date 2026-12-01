@@ -48,8 +48,28 @@ public sealed record PoolSlot(string WorkItemId, string State, string? Detail, D
 
 public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeOffset CreatedAt)
 {
+    /// <summary>"Pause now": the running tasks are stopped too.</summary>
+    public bool StopsRunning => PoolStateStore.StopsRunningTasks(this);
+
+    /// <summary>A start is installed in the operating system's scheduler for the end of this pause. Filled in for the UI.</summary>
+    public bool RestartScheduled { get; init; }
+
     /// <summary>The pause is about the Claude Code account (usage limit, sign-in): the UI offers to sign in with another account.</summary>
     public bool AccountProblem => Evals.InfrastructureErrors.IsAccountProblem(Reason);
+
+    /// <summary>The pause is a usage limit of the account: it ends at <see cref="RetryAt"/>. A sign-in error needs a person.</summary>
+    public bool IsUsageLimit => string.Equals(Reason, Evals.UsageLimit.Reason, StringComparison.Ordinal);
+
+    /// <summary>How long a pause lasts, as the pool events and the report name it: "until 19:00, 97 minutes".</summary>
+    public static string Length(DateTimeOffset retryAt, DateTimeOffset from, TimeZoneInfo zone)
+    {
+        var minutes = Math.Max(0, (int)Math.Ceiling((retryAt - from).TotalMinutes));
+        return $"until {ResetTime(retryAt, zone)}, {minutes} minute{(minutes == 1 ? string.Empty : "s")}";
+    }
+
+    /// <summary>The reset time as HH:mm in <paramref name="zone"/>.</summary>
+    public static string ResetTime(DateTimeOffset retryAt, TimeZoneInfo zone) =>
+        TimeZoneInfo.ConvertTime(retryAt, zone).ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
 }
 
 /// <summary>
@@ -471,18 +491,27 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     /// <summary>The reason of a pause a person asked for. Such a pause has no retry time and never expires.</summary>
     public const string PersonPauseReason = "Paused by a person";
 
+    /// <summary>The reason of a person pause that also stops the tasks already running ("Pause now").</summary>
+    public const string PersonPauseNowReason = "Paused by a person, running tasks stopped";
+
     /// <summary>The sub-status shown while a person pause waits for the tasks that already started.</summary>
     public const string FinishingCurrentTasks = "finishing current tasks";
 
     /// <summary>
-    /// Records a pause a person asked for. Does nothing when the pool is already paused: a budget or infrastructure
-    /// pause keeps its retry time, a person pause stays as it is. Returns true when the pause was newly set.
+    /// Records a pause a person asked for. With <paramref name="now"/> the tasks already running are stopped too,
+    /// and it takes the place of any other pause. Without it, it takes the place of a usage limit pause only (so the
+    /// start scheduled for the reset does nothing); a budget or other infrastructure pause keeps its retry time, and
+    /// a person pause stays as it is. Returns true when the pause was newly set or changed.
     /// </summary>
-    public bool PauseByPerson(DateTimeOffset at)
+    public bool PauseByPerson(DateTimeOffset at, bool now = false)
     {
         using var connection = workspace.Open();
-        return Db.Execute(connection, "INSERT OR IGNORE INTO pool_pause (project_key, reason, retry_at, created_at) VALUES ($k, $r, NULL, $t)",
-            ("$k", projectKey), ("$r", PersonPauseReason), ("$t", Db.Stamp(at))) > 0;
+        return Db.Execute(connection,
+            "INSERT INTO pool_pause (project_key, reason, retry_at, created_at) VALUES ($k, $r, NULL, $t) "
+            + "ON CONFLICT(project_key) DO UPDATE SET reason = $r, retry_at = NULL, created_at = $t "
+            + "WHERE pool_pause.reason = $limit OR ($now = 1 AND pool_pause.reason <> $r)",
+            ("$k", projectKey), ("$r", now ? PersonPauseNowReason : PersonPauseReason), ("$t", Db.Stamp(at)),
+            ("$limit", Evals.UsageLimit.Reason), ("$now", now ? 1 : 0)) > 0;
     }
 
     public void Pause(string reason, DateTimeOffset? retryAt, DateTimeOffset at)
@@ -499,7 +528,11 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     }
 
     public static bool IsPersonPause(PoolPause pause) =>
-        pause.RetryAt is null && string.Equals(pause.Reason, PersonPauseReason, StringComparison.Ordinal);
+        pause.RetryAt is null && (string.Equals(pause.Reason, PersonPauseReason, StringComparison.Ordinal) || StopsRunningTasks(pause));
+
+    /// <summary>True for "Pause now": a running pool stops its agents instead of letting the started tasks finish.</summary>
+    public static bool StopsRunningTasks(PoolPause pause) =>
+        pause.RetryAt is null && string.Equals(pause.Reason, PersonPauseNowReason, StringComparison.Ordinal);
 
     public PoolPause? CurrentPause()
     {

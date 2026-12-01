@@ -67,6 +67,17 @@ public sealed class SettingsLayoutTests
     }
 
     [Fact]
+    public void Settings_styles_use_theme_tokens_only_so_light_and_dark_both_work_and_the_page_stacks_on_phones()
+    {
+        var section = Regex.Replace(Section(), @"/\*.*?\*/", "", RegexOptions.Singleline);
+        // No hard-coded colour: every colour comes from a token that the light and dark blocks define.
+        Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(", section);
+        Assert.Contains("@media (max-width: 760px)", Normalize(Wwwroot("app.css")));
+        // Load time: opening the page reads one setup document and no live check (see SettingsModelTests).
+        Assert.DoesNotContain("setInterval", Wwwroot("js/settings.js"));
+    }
+
+    [Fact]
     public void Every_settings_rule_is_scoped_to_the_settings_page()
     {
         var section = Regex.Replace(Section(), @"/\*.*?\*/", "", RegexOptions.Singleline);
@@ -79,35 +90,44 @@ public sealed class SettingsLayoutTests
     }
 
     [Fact]
-    public void Page_has_no_title_and_uses_bands_a_stats_strip_and_the_two_column_layout()
+    public void Page_has_no_title_and_shows_one_section_band_at_a_time_in_the_two_column_layout()
     {
         var js = Wwwroot("js/settings.js");
         Assert.DoesNotContain("h('h1'", js);
         Assert.DoesNotContain("Project settings", js);
         Assert.DoesNotContain("page-head", js);
         Assert.Contains("class: 'set-band'", js);
-        Assert.Contains("class: 'stats-strip settings-stats'", js);
         Assert.Contains("class: 'app-layout settings-layout'", js);
         Assert.Contains("class: 'settings-page', 'data-page': 'settings'", js);
-        foreach (var title in new[] { "'Merging'", "'Task source'", "'Naming'", "'Context documents'" })
-            Assert.Contains("title: " + title, js);
-        // Every wizard step (1 to 5) sits in exactly one group.
-        var steps = Regex.Matches(js, @"steps: \[([\d, ]*)\]").SelectMany(m => m.Groups[1].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Select(int.Parse).OrderBy(i => i);
+        var model = Wwwroot("js/settingsmodel.js");
+        foreach (var title in new[] { "'General'", "'Build and tests'", "'Access and safety'", "'Tasks and tracker'", "'Agent'", "'Advanced'" })
+            Assert.Contains("title: " + title, model);
+        // Every wizard step (1 to 5) sits in exactly one section.
+        var steps = Regex.Matches(model, @"steps: \[([\d, ]*)\]").SelectMany(m => m.Groups[1].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Select(int.Parse).OrderBy(i => i);
         Assert.Equal(new[] { 1, 2, 3, 4, 5 }, steps);
     }
 
     [Fact]
-    public void Stats_strip_comes_from_the_loaded_setup_draft_without_a_new_endpoint()
+    public void Tasks_section_shows_the_current_source_and_the_connect_panel_for_a_local_project()
+    {
+        var js = Wwwroot("js/settings.js");
+        Assert.Contains("import { connectAzureDevOps } from './connect.js'", js);
+        Assert.Contains("'data-current-source': 'true'", js);
+        Assert.Contains("Current source: ", js);
+        Assert.Contains("if (draft.taskSource === 'local')", js);
+        Assert.Contains("connectAzureDevOps(draft, { onSourceChange: () => open(id) })", js);
+    }
+
+    [Fact]
+    public void Settings_reads_only_the_setup_draft_and_context_files_on_load_and_open()
     {
         var js = Wwwroot("js/settings.js");
         var gets = Regex.Matches(js, @"get\(`([^`]*)`").Select(m => m.Groups[1].Value).ToArray();
-        Assert.All(gets, g => Assert.Matches(@"^\$\{base\(key\)\}/(setup|context|context/file\?path=.*)$", g));
-        var stats = Regex.Match(js, @"export function settingsStats\(draft\) \{(.*?)\n\}", RegexOptions.Singleline).Groups[1].Value;
-        Assert.NotEmpty(stats);
-        Assert.DoesNotContain("get(", stats);
-        Assert.DoesNotContain("fetch(", stats);
-        foreach (var label in new[] { "'Base branch'", "'Task source'", "'Trust'", "'Gate'", "'Context'" })
-            Assert.Contains(label, stats);
+        Assert.All(gets, g => Assert.Matches(@"^\$\{base\(key\)\}/(setup|context|context/file\?path=.*|pool/status|pool/schedule)$", g));
+        // The two pool reads sit in poolBody, which only open('pool') calls: nothing is read for the Pool section on load.
+        Assert.Equal(2, gets.Count(g => g.Contains("/pool/")));
+        var pool = js[js.IndexOf("async function poolBody", StringComparison.Ordinal)..];
+        Assert.Equal(2, Regex.Matches(pool[..pool.IndexOf("/** The default hint", StringComparison.Ordinal)], @"get\(`\$\{base\(key\)\}/pool/").Count);
     }
 
     [Theory]

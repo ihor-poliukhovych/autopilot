@@ -6,6 +6,12 @@ namespace Autopilot.Core.Pipeline;
 public sealed record AgentSession(string Step, string Id);
 
 /// <summary>
+/// The review of a committed slice that is not worked off yet. <paramref name="Findings"/> is what the reviewer asked
+/// for; null while the review has not answered.
+/// </summary>
+public sealed record PendingSliceReview(int Slice, IReadOnlyList<string>? Findings = null);
+
+/// <summary>
 /// How far the run of a task got, kept in its run folder so that a run after a restart goes on from there
 /// (<c>pool.retry.continue</c>). It is written while the run goes, because a killed process writes nothing at the
 /// end. It is removed when the run reaches a verdict about the change (rejected, or published and through the
@@ -21,6 +27,12 @@ public sealed record RunCheckpoint(string TextHash)
 
     /// <summary>The implementer run that is not finished. Null when none is.</summary>
     public AgentSession? Session { get; init; }
+
+    /// <summary>
+    /// The open review of the last committed slice (<c>reviewEachSlice</c>). The slice counts as done before its review
+    /// and fix, so a stopped run would otherwise lose what the reviewer asked for. Null when nothing is open.
+    /// </summary>
+    public PendingSliceReview? SliceReview { get; init; }
 
     /// <summary>True while the red-test step works: its half-written tests are not continued.</summary>
     public bool RedTestUnfinished { get; init; }

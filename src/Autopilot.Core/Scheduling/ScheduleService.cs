@@ -163,6 +163,24 @@ public sealed partial class ScheduleService(Workspace.Workspace workspace, strin
     /// <summary>The job name used before the product was renamed. Jobs installed under it still run, and are found and removed.</summary>
     public static string LegacyJobName(string projectKey) => "dev-autopilot-" + projectKey;
 
+    /// <summary>The job that starts the pool again after a usage limit. It is apart from the schedule a person set.</summary>
+    public static string ResumeJobName(string projectKey) => JobName(projectKey) + "-resume";
+
+    /// <summary>
+    /// Installs the start after a usage limit, at the first full minute after <paramref name="at"/>. The job repeats
+    /// daily, so a computer that was off or asleep, or a reset days away, is still served; the command itself does
+    /// nothing before the reset and removes the job once there is nothing to resume.
+    /// </summary>
+    public Task InstallResumeAsync(DateTimeOffset at, string command, CancellationToken ct)
+    {
+        var start = TimeZoneInfo.ConvertTime(at, _clock.LocalTimeZone).AddMinutes(1);
+        return scheduler.InstallAsync(new ScheduledJob(ResumeJobName(projectKey), start.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture), command), ct);
+    }
+
+    public Task<bool> RemoveResumeAsync(CancellationToken ct) => scheduler.RemoveAsync(ResumeJobName(projectKey), ct);
+
+    public Task<bool> ResumeInstalledAsync(CancellationToken ct) => scheduler.ExistsAsync(ResumeJobName(projectKey), ct);
+
     /// <summary>"HH:mm" (24 hours) or null when the text is not a time of day.</summary>
     public static string? NormalizeTime(string? text)
     {

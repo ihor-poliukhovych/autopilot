@@ -7,7 +7,8 @@ Thanks for helping. This page is short on purpose.
 1. Open an issue first for anything bigger than a small fix (use the templates).
 2. Branch from `main`: `feat/<topic>`, `fix/<topic>`, `docs/<topic>`.
 3. Keep a change focused: one idea per pull request.
-4. Run `dotnet build` and `dotnet test` before you push.
+4. Run `dotnet build` and `dotnet test` before you push. Tests follow [docs/TESTING.md](docs/TESTING.md): they never
+   assert elapsed time and never wait on a sleep.
 5. Open a pull request; the template asks for what changed, why, and how you checked it.
 
 Pull requests are squash-merged, so the **pull request title** becomes the commit on `main`

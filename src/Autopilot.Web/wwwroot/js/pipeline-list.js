@@ -2,6 +2,7 @@
 // label, the stats, the filter options and the column sorting. Pure builders: pipeline.js draws the page with them.
 import { h, ago } from './dom.js';
 import { statusDot } from './ui.js';
+import { treeTaskRow, ringOf } from './task-row.js';
 
 export const STAGE_NAMES = ['Start', 'Qualify', 'Implement', 'Merge', 'Verify dev', 'Verify prod', 'Done'];
 
@@ -31,7 +32,7 @@ const isDone = c => { const d = dotsOf(c); return d.length > 0 && d[d.length - 1
 export function stageOf(c) {
   const d = dotsOf(c);
   if (isDone(c)) return 'Done';
-  const at = d.find(x => x.state === 'problem') || d.find(x => x.state === 'current');
+  const at = d.find(x => x.state === 'problem') || d.find(x => x.state === 'paused') || d.find(x => x.state === 'current');
   return at ? at.step : 'Start';
 }
 
@@ -45,6 +46,7 @@ export function stepLabel(c, running) {
     const action = (c && c.actionLabel) ? (ACTION_TEXT[c.actionLabel] || c.actionLabel) : 'needs you';
     return { text: `${stage} · ${action}`, cls: 'wait' };
   }
+  if (dotsOf(c).some(x => x.state === 'paused')) return { text: `${stage} · paused: usage limit`, cls: 'hold' };
   if (stage === 'Start' || (c && c.outsideAutopilot)) return { text: 'Not started', cls: 'idle' };
   return { text: stage, cls: 'idle' };
 }
@@ -57,6 +59,7 @@ export function miniSteps(dots, running = null, c = null) {
   const d = dots || [];
   const waits = c && c.actionDue;
   const stateOf = x => x.state === 'done' ? 'ok'
+    : x.state === 'paused' ? (running ? 'now' : 'paused')
     // A new run over a failed stage: the agent works there again, so the dot pulses instead of staying red.
     : x.state === 'problem' ? (running ? 'now' : 'wait')
       : x.state === 'current' ? (running ? 'now' : waits ? 'wait' : '') : '';
@@ -133,15 +136,16 @@ export function tableRow(key, item, c, opts = {}) {
     h('span', { class: 'num' }, ageText(item, now)));
 }
 
-/** One item of the compact list beside the panel: id and age, the title in two lines, the mini stepper and its label. */
+/** One item of the compact list beside the panel: the shared one-line tree row of the Tasks list (task 586): #id, title, status ring. */
 export function listItem(key, item, c, opts = {}) {
-  const { running = null, now = new Date() } = opts;
-  const label = stepLabel(c, running);
-  return h('div', rowAttrs(item, 'it', opts),
-    h('div', { class: 'top' }, h('span', {}, `#${item.id}`), h('span', {}, ageText(item, now))),
-    h('div', { class: 'tt', title: item.title }, item.title),
-    miniSteps(c.dots, running, c),
-    h('div', { class: `stg ${label.cls}` }, label.text));
+  const { running = null, selected = false, moved = false, onSelect } = opts;
+  const attrs = rowAttrs(item, 'it', opts);
+  return treeTaskRow({
+    id: item.id, title: item.title, depth: 0, selected, ring: ringOf(c, running),
+    extra: `it${running ? ' is-running' : ''}${moved ? ' moved' : ''}${selected ? ' cur' : ''}`,
+    attrs: { 'aria-current': selected ? 'true' : null },
+    onclick: attrs.onclick, onkeydown: attrs.onkeydown,
+  });
 }
 
 /** The counts of the bar. "Needs you" is the Inbox count when it is known, so the bar and the Inbox badge agree. */

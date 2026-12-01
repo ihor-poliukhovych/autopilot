@@ -117,7 +117,7 @@ public sealed class PipelineRunStepsTests
         {
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), "export const get = () => {}; export const post = () => {}; export const put = () => {};");
-            foreach (var name in new[] { "pipeline.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js" })
+            foreach (var name in new[] { "pipeline.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js", "task-row.js" })
                 File.Copy(WwwrootFiles.FullPath("js/" + name), Path.Combine(work, name));
             File.WriteAllText(Path.Combine(work, "check.mjs"), FakeDom + body);
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work, StandardOutputEncoding = System.Text.Encoding.UTF8 };
@@ -192,6 +192,28 @@ public sealed class PipelineRunStepsTests
         Assert.Equal([false, true], v.GetProperty("open").EnumerateArray().Select(x => x.GetBoolean()));
         Assert.Equal("Implement a – b", v.GetProperty("summaries")[0].GetString());
         Assert.Contains("tests failed", Assert.Single(v.GetProperty("problems").EnumerateArray()).GetString());
+    }
+
+    [Fact]
+    public void The_log_block_shows_Open_log_only_on_a_step_with_a_log()
+    {
+        var r = Eval("""
+            const { logBlock } = await import('./pipeline.js');
+            const block = logBlock([
+              { stage: 'Implement', lines: [
+                { time: 'a', actor: 'implementer round 1', state: 'done', message: 'ok', logDir: 'runs/7/1-implementer' },
+                { time: 'b', actor: 'reviewer round 1', state: 'done', message: 'ok' } ] },
+              { stage: 'Gate', lines: [{ time: 'c', actor: 'gate', state: 'failed', message: 'x', problem: true }] },
+            ], { key: 'demo', taskId: '7' });
+            const noCtx = logBlock([{ stage: 'Gate', lines: [{ time: 'c', actor: 'x', logDir: 'runs/7/1-implementer' }] }]);
+            const links = find(block, e => e.attrs['data-action'] === 'open-log');
+            console.log(JSON.stringify({ links: links.map(text), noCtx: find(noCtx, e => e.attrs['data-action'] === 'open-log').length,
+              rowsWithLink: find(block, e => has(e, 'log-line')).map(row => find(row, e => e.attrs['data-action'] === 'open-log').length) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(["Open log"], v.GetProperty("links").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, v.GetProperty("noCtx").GetInt32());
+        Assert.Equal([1, 0, 0], v.GetProperty("rowsWithLink").EnumerateArray().Select(x => x.GetInt32()));
     }
 
     [Fact]

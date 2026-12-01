@@ -36,7 +36,7 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | `master.stayHuman` | Categories that always stay with a person in Autopilot mode. Default `["secrets", "paid"]`. |
 | `selfCheckMinutes` | How often the pool checks itself while Autopilot mode is on, in minutes. Default 20, at least 5. Each check writes one `SelfCheck` pool event ("Self-check: ok/warning/problem. ..."); a problem shows as a banner on the Pool page. The check only reads. |
 | `onFailure` | A task that failed for its own reasons is tried again `retries` times with the master's notes, then parked. `pauseMinutes` is how long an infrastructure failure pauses the pool. |
-| `retry.continue` | `true` (default): a retry starts from the previous attempt's kept branch (`<prefix><id>-attempt-N`, the latest), merged with the current base, and its prompt lists the earlier reviewer and gate findings. If the merge conflicts the retry starts clean and the log says so. `false`: every attempt starts clean. |
+| `retry.continue` | `true` (default): a retry starts from the previous attempt's kept branch (`<prefix><id>-attempt-N`, the latest), merged with the current base, and its prompt lists the earlier reviewer and gate findings. If the merge conflicts, an implementer run resolves it and then the build and test commands run; a command that fails is a finding for the next implementer round. Only a conflict that stays unresolved makes the retry start clean: the log says so and the kept branch stays (D-065). A usage limit or a lost sign-in during that run ends the attempt without a clean start. `false`: every attempt starts clean. |
 | `retry.resumeSession` | `true` (default, needs `retry.continue`): Claude Code keeps the conversation of an implementer run on this machine (`~/.claude/projects`), and an interrupted run is resumed. `false`: nothing is kept, the next run starts a new conversation on the saved code. |
 | `triage.concurrency` | Default 3, at least 1. While a pool run works, queued tasks without a valid stored triage are triaged in the background, in queue order, this many at a time. Each triage counts against the budget. Two triages of one task never run at once. A task still untriaged keeps the whole-project path and waits as before. |
 | `alwaysAsk` | Topics the master never decides. A question about one of them parks the task. |
@@ -112,12 +112,32 @@ that cannot start). The pool pauses with the reason and a retry time. Other fail
 
 A pause blocks new runs until its retry time or until `autopilot pool resume`.
 
-A person can pause the pool too: `autopilot pool pause` (or `POST /pool/pause`). The run finishes the agent
-steps already started and starts no new task, also when the pause comes while the run is going. The status
+**A usage limit starts the pool again by itself.** When an unattended run ends because the subscription's usage
+limit is reached, the pool installs a job `autopilot-<project>-resume` in the operating system's scheduler for the
+first minute after the reset (D-062). It is apart from the schedule you set. The job runs `pool run --unattended
+--resume-limit` (with what is left of `--limit`, and `--until`), and it removes itself once no usage limit pause is
+left: you resumed, started the pool, or paused it. Nothing is scheduled for a lost sign-in or when the reset is
+after `--until`. The job runs only while you are signed in to the computer; if it was off or asleep at that time,
+the job tries again at the same time on the next day. Windows may not start it on battery power. If the job cannot
+be installed, the run says so and you start the pool by hand. **Resume now** only lifts the pause; if no pool run
+is working, start it with **Run pool**.
+
+**What you see while it lasts** (D-063). A step the limit ended reads "Paused: usage limit, resumes at 19:00" in
+amber, not "failed", and uses no retry. The pause event and the report give the length ("until 19:00, 158
+minutes"). Every page has a banner under the header with the account, the reset time, a countdown, **Resume now**
+and **Sign in with another account**. It says a start is scheduled only when the job exists. A lost sign-in shows
+the same banner without a countdown.
+
+A person can pause the pool too, in two ways. **Pause now** (`autopilot pool pause --now`, or `POST /pool/pause`
+with `{"now": true}`) stops the running agents within seconds: their edits are committed on the task branches, the
+run ends, no retry is used, and the next run goes on from the saved work as after Ctrl+C (see the table under
+"Restarting the pool or the site"). **Pause pool** (`autopilot pool pause`, or `POST /pool/pause`) finishes the
+agent steps already started and starts no new task, also when the pause comes while the run is going. The status
 shows Paused with the reason "Paused by a person" and the sub-status "finishing current tasks" while tasks
-still run; once none runs, the sub-status goes away. This pause has no retry time and never expires: only
-`autopilot pool resume` (or the web resume) lifts it. Pausing twice changes nothing, and a budget or
-infrastructure pause keeps its retry time.
+still run; once none runs, the sub-status goes away. A person pause has no retry time and never expires: only
+`autopilot pool resume` (or the web resume) lifts it. Pausing twice changes nothing. Pause pool replaces a usage
+limit pause (so nothing starts at the reset) and leaves a budget or other infrastructure pause with its retry
+time; Pause now replaces any pause.
 
 A used-up budget is not a failure. When `maxAgentRuns` or the usage limit is reached, the pool stops,
 the task that was about to run stays queued (no failure decision, no retry used, nothing parked), and
@@ -140,9 +160,13 @@ its verdict, an ordered list of 2 to 6 slices, each with a `title` and a `descri
   the triage. An empty plan or a single slice means no plan.
 - **One branch, one commit per slice.** The implement stage runs one implementer round per slice, in
   order, on the task's one branch. After each round it commits the slice and runs the project's build
-  and test commands; the next slice starts only when both pass.
+  and test commands; the next slice starts only when both pass. A `dotnet test` run that fails on 10 tests
+  or fewer runs those tests once more, alone, as the gate does; when they pass, the check passes and the run
+  log names them as flaky (D-061). The check after a fix (the green-test step) does the same.
 - **One review, one gate, one merge.** The reviewer reads the whole change after the last slice, or
-  after each slice when `reviewEachSlice` is `true`. Then the task gets exactly one gate and one merge.
+  after each slice when `reviewEachSlice` is `true`. Then the task gets exactly one gate and one merge. A slice is
+  committed before its review. A review or fix that a stop or a usage limit interrupted is not lost: without an
+  answer the reviewer reads the slice again, and its findings go to the next slice, which must fix them (D-065).
 - **A failed slice keeps the earlier ones.** When slice 3 fails (the run, its build or its tests), slices
   1 and 2 stay committed on the kept branch, and the retry (with `retry.continue`) starts at slice 3.
 - **Shown while it runs.** The run log writes `implementer, slice 2 of 4: <title>` and the Pool page
@@ -181,7 +205,8 @@ worktree is removed, an empty task branch is deleted, and a branch with commits 
 
 ## Restarting the pool or the site
 
-**The pool.** The way that loses nothing is to pause, wait and restart:
+**The pool.** `autopilot pool pause --now` ends a run within seconds and keeps the saved work (see the table
+below). The way that also repeats no step is to pause, wait and restart:
 
 ```
 autopilot pool pause     # no new task starts; the started ones finish, then the process ends
@@ -199,13 +224,14 @@ window, a killed process, a reboot) goes on with its work too (D-059):
 | a slice of a plan | the finished slices, and the edits and conversation of the current one | the rest of the current slice |
 | the red-test step | nothing | the whole attempt, on a clean start |
 | a review fix or a conflict run | the commits and edits | an implementer run over the saved code, in a new conversation |
+| the review or fix of one slice | the slice, the edits and what the reviewer asked for | the review (if it had not answered), else the next slice fixes the findings too |
 | review | the implementer's change | the review |
 | gate | the change and the review | the gate (no agent) |
 | merge | the change and the review; a merge that landed counts | if it did not land: the gate, publish and the merge (no agent) |
 
 Ctrl+C commits the edits before the process ends. After a kill or a reboot the next run does it. A run
-starts over when the task text changed, when merging the base into the kept branch conflicts, or with
-`retry.continue: false`. A repeated agent run counts against `budget.maxAgentRuns`. A restart uses no
+starts over when the task text changed, when a conflict between the base and the kept branch stays unresolved, or
+with `retry.continue: false`. A repeated agent run counts against `budget.maxAgentRuns`. A restart uses no
 retry. If only the pool process was killed, check that none of its `claude` processes still runs before
 you start the pool again.
 
@@ -266,6 +292,10 @@ With `integration.enabled` (the default) the pool does not send each task to the
 
 1. The first pool run creates `integration/<date>` (or `integration.branch`; `{date}` becomes
    `yyyyMMdd`) from the base branch and remembers it.
+   A run started from a task group ("Run pool for this group", then Confirm) names a branch it creates
+   `integration/<date>-group-<id>` (the usual name plus `-group-<id>`); the summary shows the same name.
+   If the project already has a stored integration branch, the group run uses it and the summary shows it.
+   A whole-pool run keeps the usual name.
 2. Task branches start from the integration branch, so a task can build on the one before it.
 3. After a task passes the gate and the review, the pool merges it into the integration branch with
    a merge commit in a temporary worktree, then runs the project's build and test commands. If the
