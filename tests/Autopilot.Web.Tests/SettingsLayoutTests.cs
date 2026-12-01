@@ -67,6 +67,17 @@ public sealed class SettingsLayoutTests
     }
 
     [Fact]
+    public void Settings_styles_use_theme_tokens_only_so_light_and_dark_both_work_and_the_page_stacks_on_phones()
+    {
+        var section = Regex.Replace(Section(), @"/\*.*?\*/", "", RegexOptions.Singleline);
+        // No hard-coded colour: every colour comes from a token that the light and dark blocks define.
+        Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(", section);
+        Assert.Contains("@media (max-width: 760px)", Normalize(Wwwroot("app.css")));
+        // Load time: opening the page reads one setup document and no live check (see SettingsModelTests).
+        Assert.DoesNotContain("setInterval", Wwwroot("js/settings.js"));
+    }
+
+    [Fact]
     public void Every_settings_rule_is_scoped_to_the_settings_page()
     {
         var section = Regex.Replace(Section(), @"/\*.*?\*/", "", RegexOptions.Singleline);

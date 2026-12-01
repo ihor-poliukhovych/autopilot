@@ -44,6 +44,14 @@ export function setPath(obj, path, value) {
   o[last] = value;
 }
 
+export function deletePath(obj, path) {
+  const keys = path.split('.');
+  const last = keys.pop();
+  let o = obj;
+  for (const k of keys) { if (o == null || typeof o !== 'object') return; o = o[k]; }
+  if (o != null && typeof o === 'object') delete o[last];
+}
+
 const clone = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const blank = v => v == null || v === '' || (Array.isArray(v) && v.length === 0);
@@ -73,6 +81,7 @@ export function createSettingsModel(draft) {
     for (const p of fieldsOf(id)) {
       const value = getPath(draft, p);
       if (value !== undefined) setPath(payload, p, clone(value));
+      else deletePath(payload, p);
     }
     return payload;
   }
@@ -112,6 +121,7 @@ export function createSettingsModel(draft) {
       for (const p of fieldsOf(id)) {
         const value = getPath(draft, p);
         if (value !== undefined) setPath(saved, p, clone(value));
+        else deletePath(saved, p);
       }
     },
     /** Undo: the section's values go back to the saved ones. The caller draws the section again. */
@@ -119,6 +129,7 @@ export function createSettingsModel(draft) {
       for (const p of fieldsOf(id)) {
         const value = getPath(saved, p);
         if (value !== undefined) setPath(draft, p, clone(value));
+        else deletePath(draft, p);
       }
     },
     /** 'ok', 'attention' (something required is empty) or 'notset' (all of it empty). */

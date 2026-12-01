@@ -59,7 +59,23 @@ public sealed class SettingsModelTests
         const d6 = make(); const m6 = createSettingsModel(d6); d6.repoAssets = { include: ['x'] };
         const raw = { shown, applied, dirty: rawDirty, badJson, foreign, baseBranchAfter: d5.baseBranch, repoAssetsDirty: m6.dirtySections() };
 
-        console.log(JSON.stringify({ raw, cleanAtStart, dirtyBoth, generalSaved, afterSave, afterUndo, ado, okChip, attention, notSet, naming, ids: SECTIONS.map(s => s.id) }));
+        // 7. keys removed or added in Advanced
+        const d7 = make(); d7.extra = 'x'; const m7 = createSettingsModel(d7);
+        m7.applyRawJson(JSON.stringify({ branchTemplate: 'autopilot/{id}' })); // removes `extra`
+        const removedDirty = m7.dirtySections();
+        const removedSent = 'extra' in m7.sectionPayload('advanced');
+        m7.markSaved('advanced');
+        const removedAfterSave = { dirty: m7.dirtySections(), savedHas: 'extra' in m7.saved() };
+        const d8 = make(); const m8 = createSettingsModel(d8); d8.extra = 'new';
+        const addedDirty = m8.dirtySections();
+        m8.undo('advanced');
+        const addedUndo = { has: 'extra' in d8, dirty: m8.dirtySections() };
+        const d9 = make(); d9.extra = 'x'; const m9 = createSettingsModel(d9);
+        m9.applyRawJson('{}'); m9.undo('advanced');
+        const removedUndo = d9.extra;
+        const keys = { removedDirty, removedSent, removedAfterSave, addedDirty, addedUndo, removedUndo };
+
+        console.log(JSON.stringify({ keys, raw, cleanAtStart, dirtyBoth, generalSaved, afterSave, afterUndo, ado, okChip, attention, notSet, naming, ids: SECTIONS.map(s => s.id) }));
         """;
 
     private static string Wwwroot(string relative)
@@ -162,6 +178,21 @@ public sealed class SettingsModelTests
         Assert.False(raw.GetProperty("foreign").GetBoolean());
         Assert.Equal("main", raw.GetProperty("baseBranchAfter").GetString());
         Assert.Equal(["context"], Strings(raw.GetProperty("repoAssetsDirty")));
+    }
+
+    [Fact]
+    public void Keys_removed_or_added_in_Advanced_are_saved_marked_saved_and_undone()
+    {
+        if (RunNode() is not { } r) return;
+        var k = r.GetProperty("keys");
+        Assert.Equal(["advanced"], Strings(k.GetProperty("removedDirty")));
+        Assert.False(k.GetProperty("removedSent").GetBoolean());
+        Assert.Empty(Strings(k.GetProperty("removedAfterSave").GetProperty("dirty")));
+        Assert.False(k.GetProperty("removedAfterSave").GetProperty("savedHas").GetBoolean());
+        Assert.Equal(["advanced"], Strings(k.GetProperty("addedDirty")));
+        Assert.False(k.GetProperty("addedUndo").GetProperty("has").GetBoolean());
+        Assert.Empty(Strings(k.GetProperty("addedUndo").GetProperty("dirty")));
+        Assert.Equal("x", k.GetProperty("removedUndo").GetString()); // undo brings a removed key back
     }
 
     [Fact]
