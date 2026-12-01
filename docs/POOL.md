@@ -339,6 +339,18 @@ need more rights for sign-in triggers) you get a note, and you can run `schedule
 The Pool page has the same: date, time, repeat, stop time, limit, a confirmation that describes
 what will happen, the next run, and a button to cancel.
 
+## The knowledge keeper after a run
+
+When a pool run merged something, the knowledge keeper reads the merged tasks and stores proposals (new entry,
+change as a diff, possibly stale, and an ADR when a default, a rule or a rejected option is not in the code). A
+second run happens once a day by the project schedule (`kb keeper --trigger daily`). It is skipped when nothing was
+merged since its last run, and it stops, with the reason recorded, when the pool's agent run budget is used up. It
+shares that budget with the pool.
+
+The end of a pool run prints how many proposals wait ("N knowledge proposal(s) wait for a person"), and the
+Proposals button on the Knowledge page shows the same count. Nothing is written to `docs/knowledge` or `docs/adr`
+until a person accepts a proposal.
+
 ## Running the pool from an app container
 
 On Windows, a process started from a packaged (MSIX) app, such as the Claude desktop app, runs in an

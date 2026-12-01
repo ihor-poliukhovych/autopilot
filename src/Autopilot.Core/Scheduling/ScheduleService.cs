@@ -143,6 +143,23 @@ public sealed partial class ScheduleService(Workspace.Workspace workspace, strin
     /// <summary>The job that starts a missed run when the user signs in.</summary>
     public static string CatchUpJobName(string projectKey) => JobName(projectKey) + "-catchup";
 
+    /// <summary>The job that runs the knowledge keeper once a day.</summary>
+    public static string KeeperJobName(string projectKey) => JobName(projectKey) + "-keeper";
+
+    /// <summary>The keeper runs 12 hours after the pool's start time, so it does not compete with a night run for agent runs.</summary>
+    public static string KeeperTime(string poolAtTime)
+    {
+        var time = TimeOnly.ParseExact(poolAtTime, "HH:mm", System.Globalization.CultureInfo.InvariantCulture).AddHours(12);
+        return time.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>The command of the daily keeper job: the plan's program and project, <c>kb keeper</c> instead of <c>pool run</c>.</summary>
+    public static string KeeperCommand(SchedulePlan plan)
+    {
+        var at = plan.Command.IndexOf(" pool run", StringComparison.Ordinal);
+        return (at < 0 ? plan.Command : plan.Command[..at]) + " kb keeper --trigger daily";
+    }
+
     /// <summary>The job name used before the product was renamed. Jobs installed under it still run, and are found and removed.</summary>
     public static string LegacyJobName(string projectKey) => "dev-autopilot-" + projectKey;
 
@@ -278,6 +295,20 @@ public sealed partial class ScheduleService(Workspace.Workspace workspace, strin
             }
         }
 
+        // A one-time run does not leave a daily job behind; the keeper then runs after that pool run only.
+        if (plan.Repeat != ScheduleRepeats.None)
+        {
+            try
+            {
+                await scheduler.InstallAsync(new ScheduledJob(KeeperJobName(projectKey), KeeperTime(plan.AtTime), KeeperCommand(plan)), ct).ConfigureAwait(false);
+            }
+            catch (WorkspaceException ex)
+            {
+                note = (note is null ? string.Empty : note + " ")
+                    + $"The run is installed, but the daily knowledge keeper job was not: {ex.Message} You can run 'autopilot kb keeper' by hand.";
+            }
+        }
+
         using var connection = workspace.Open();
         Db.Execute(connection, "DELETE FROM schedules WHERE project_key = $k", ("$k", projectKey));
         Db.Execute(connection,
@@ -338,6 +369,7 @@ public sealed partial class ScheduleService(Workspace.Workspace workspace, strin
         var inOs = await scheduler.RemoveAsync(JobName(projectKey), ct).ConfigureAwait(false);
         inOs |= await scheduler.RemoveAsync(LegacyJobName(projectKey), ct).ConfigureAwait(false);
         await scheduler.RemoveAsync(CatchUpJobName(projectKey), ct).ConfigureAwait(false);
+        await scheduler.RemoveAsync(KeeperJobName(projectKey), ct).ConfigureAwait(false);
         using var connection = workspace.Open();
         var stored = Db.Execute(connection, "DELETE FROM schedules WHERE project_key = $k", ("$k", projectKey)) > 0;
         return inOs || stored;
