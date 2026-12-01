@@ -48,7 +48,9 @@ public sealed class PoolStatusUiTests
         Assert.DoesNotContain("export function stepper(", js);
         var pool = Wwwroot("js/pool.js");
         Assert.DoesNotContain("pool-steps", pool);
-        Assert.Contains("'pool-eta'", pool);
+        Assert.DoesNotContain("pool-eta", pool);
+        Assert.Contains("est.range", pool); // the finish time and the range stay in the Done tile
+        Assert.Contains("est.main", pool);
         Assert.DoesNotContain(".pool-step", Wwwroot("app.css"));
     }
 

@@ -102,15 +102,11 @@ export function headerSwitch() {
   return btn;
 }
 
-/** The state on the Pool page: the badge with Back to normal while on, one quiet line while off. */
+/** The state on the Pool page: no banner while on (the header switch shows it), one quiet line while off. */
 export function poolBanner() {
-  const on = h('div', { class: 'apm-banner', 'data-part': 'autopilot-pool-badge', role: 'status' },
-    h('span', { class: 'apm-badge' }, BADGE_TEXT),
-    h('span', {}, 'The agent answers questions for you, in every project.'),
-    h('button', { type: 'button', class: 'sm', onclick: () => backToNormal() }, 'Back to normal'));
   const off = h('p', { class: 'autopilot-off', 'data-part': 'autopilot-pool-off' }, 'Autopilot mode is off. Questions wait for you; switch it on in the header.');
-  const box = h('div', {}, on, off);
-  follow(box, isOn => { const v = visibleParts(isOn); on.hidden = !v.poolBadge; off.hidden = v.poolBadge; });
+  const box = h('div', {}, off);
+  follow(box, isOn => { off.hidden = !!isOn; });
   return box;
 }
 

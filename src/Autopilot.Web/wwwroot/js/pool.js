@@ -213,7 +213,7 @@ export async function render({ view, key, rest = [] }) {
     put(tiles,
       tile('Running', `${workingSlots(status).length} / ${s.concurrency ?? 1}`, 'slots busy'),
       tile('This run', counts ? `${counts.thisRunMerged} / ${counts.thisRunPlanned}` : `${doneCounts(status).inRun} / ${status?.progress?.total ?? 0}`, 'done'),
-      tile('Done', est?.percent ?? '–', est ? est.main.split(', around')[0] : `${doneCounts(status).total} merged`, ' pct'),
+      tile('Done', est?.percent ?? '–', est ? (est.range ? [est.main, h('br'), h('span', { class: 'muted' }, est.range)] : est.main) : `${doneCounts(status).total} merged`, ' pct'),
       tile('Queue', String(w ? w.slot : readinessCounts(status?.queue).ready), 'waiting for a slot'),
       tile('Waiting for you', String(w ? w.you : status?.parked?.length ?? 0), youSub, (w ? w.you : status?.parked?.length) ? ' red' : ''),
       tile('Agent runs today', String(status?.agentRunsToday ?? 0), s.maxAgentRuns ? `of ${s.maxAgentRuns} allowed` : 'no daily limit'));
@@ -232,8 +232,7 @@ export async function render({ view, key, rest = [] }) {
     put(progress,
       panelHead('Progress', null, null),
       h('div', { class: 'pool-progress-body' },
-        // Owner, 30 Nov: the five-step stepper is gone; the progress leads with the percent done and the time left.
-        est ? h('div', { class: 'pool-eta' }, h('b', { class: 'pool-eta-pct' }, est.percent), h('span', {}, ` done · ${est.main}`), est.range ? h('span', { class: 'muted' }, ` (${est.range})`) : null) : null,
+        // Owner, 30 Nov: the percent and the time left are in the Done tile only; the panel does not repeat them.
         h('div', { class: 'pool-chips' }, h('span', { class: 'pool-lead' }, lead),
           // The waiting chips of #523 replace the run's own "waiting for a slot" count.
           chips.filter(c => !(status?.waitCounts && c.text.endsWith('waiting for a slot'))).map(c => h('span', { class: (CHIP_OF[c.tone] ?? 'chip') + ' sm', title: c.title ?? null }, c.tone === 'run' ? h('span', { class: 'dot', 'aria-hidden': 'true' }) : null, c.text)),
