@@ -2,6 +2,7 @@
 // under a divider, a separate "Add project" button. Data rules are in projectswitchmodel.js.
 import { h, clear } from './dom.js';
 import { switcherItems, buttonLabel, initial, hue } from './projectswitchmodel.js';
+import { isOpenShortcut, listKeyAction } from './projectswitchkeys.js';
 
 const CHEVRON = 'M3 6l5 5 5-5';
 
@@ -72,7 +73,22 @@ export function projectSwitch(host, { onPick, onAdd }) {
   }
 
   button.addEventListener('click', () => (isOpen() ? close() : open()));
-  host.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isOpen()) { e.stopPropagation(); close(); } });
+  document.addEventListener('keydown', (e) => {
+    if (isOpenShortcut(e)) { e.preventDefault(); if (isOpen()) close(); else open(); }
+  });
+  host.addEventListener('keydown', (e) => {
+    if (!isOpen()) return;
+    const rows = [...pop.querySelectorAll('[role="option"]')];
+    const add = pop.querySelector('.ps-add');
+    const at = rows.indexOf(document.activeElement);
+    const act = listKeyAction(e.key, at, rows.length);
+    if (!act) return;
+    if (act.close) { e.stopPropagation(); e.preventDefault(); close(); return; }
+    if (e.target === add || e.target === button) return;
+    e.preventDefault();
+    if (act.move !== undefined) rows[act.move].focus();
+    else if (act.pick !== undefined) { close(false); onPick(rows[act.pick].dataset.key); }
+  });
 
   return {
     update(list, key) {

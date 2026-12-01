@@ -9,6 +9,29 @@ const projects = [
   { key: 'shop-site', displayName: 'Shop' },
 ];
 
+if (scenario === 'keys') {
+  const k = await import(pathToFileURL(join(jsDir, 'projectswitchkeys.js')).href);
+  const mem = new Map();
+  const store = { getItem: (x) => mem.get(x) ?? null, setItem: (x, v) => mem.set(x, v) };
+  k.rememberProject(store, 'shop-site');
+  const gone = { getItem: () => 'old', setItem() {} };
+  console.log(JSON.stringify({
+    down: k.listKeyAction('ArrowDown', 0, 3),
+    wrap: k.listKeyAction('ArrowDown', 2, 3),
+    up: k.listKeyAction('ArrowUp', 0, 3),
+    first: k.listKeyAction('ArrowDown', -1, 3),
+    enter: k.listKeyAction('Enter', 1, 3),
+    enterNone: k.listKeyAction('Enter', -1, 3),
+    esc: k.listKeyAction('Escape', 1, 3),
+    other: k.listKeyAction('a', 1, 3),
+    ctrlK: k.isOpenShortcut({ key: 'k', ctrlKey: true }),
+    altP: k.isOpenShortcut({ key: 'P', altKey: true }),
+    plainK: k.isOpenShortcut({ key: 'k' }),
+    remembered: k.rememberedProject(store, projects),
+    forgotten: k.rememberedProject(gone, projects),
+  }));
+}
+
 if (scenario === 'items') {
   console.log(JSON.stringify({
     items: m.switcherItems(projects, 'shop-site'),

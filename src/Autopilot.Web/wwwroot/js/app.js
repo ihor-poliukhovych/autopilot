@@ -16,6 +16,7 @@ import { parseRoute, projectPage } from './routes.js';
 import { watchBuild } from './build.js';
 import { updateBanner } from './update.js';
 import { projectSwitch } from './projectswitch.js';
+import { rememberProject, rememberedProject } from './projectswitchkeys.js';
 import './feedback.js';
 import { pauseBanner } from './pausebanner.js';
 headerSwitch();
@@ -160,6 +161,7 @@ async function route() {
   cleanup = stop;
   headerPause.setPage(r.name === 'project' ? r.key : null);
   currentKey = r.name === 'project' ? r.key : null;
+  if (currentKey && state.projects.some(p => p.key === currentKey)) rememberProject(localStorage, currentKey);
   switcher.update(state.projects, currentKey);
   if (r.name !== 'project') statusChip.hidden = true;
   clear(tabs).append(tabBar);
@@ -201,4 +203,9 @@ try {
 }
 build = watchBuild(state.build, async () => (await get('/state')).build, newBuild);
 addEventListener('visibilitychange', () => { if (!document.hidden && build) build.check(); });
+// A bare start (no address) opens the project chosen last time; '#/projects' still shows the home.
+{
+  const last = location.hash === '' ? rememberedProject(localStorage, state.projects) : null;
+  if (last) location.replace(`#/p/${encodeURIComponent(last)}/inbox`);
+}
 route();

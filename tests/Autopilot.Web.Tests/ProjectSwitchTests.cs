@@ -39,6 +39,25 @@ public sealed class ProjectSwitchTests
     }
 
     [Fact]
+    public void Arrows_move_Enter_picks_Esc_closes_a_shortcut_opens_and_the_choice_is_remembered()
+    {
+        if (Run("keys") is not { } r) return;
+        Assert.Equal(1, r.GetProperty("down").GetProperty("move").GetInt32());
+        Assert.Equal(0, r.GetProperty("wrap").GetProperty("move").GetInt32());
+        Assert.Equal(2, r.GetProperty("up").GetProperty("move").GetInt32());
+        Assert.Equal(0, r.GetProperty("first").GetProperty("move").GetInt32());
+        Assert.Equal(1, r.GetProperty("enter").GetProperty("pick").GetInt32());
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("enterNone").ValueKind);
+        Assert.True(r.GetProperty("esc").GetProperty("close").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("other").ValueKind);
+        Assert.True(r.GetProperty("ctrlK").GetBoolean());
+        Assert.True(r.GetProperty("altP").GetBoolean());
+        Assert.False(r.GetProperty("plainK").GetBoolean());
+        Assert.Equal("shop-site", r.GetProperty("remembered").GetString());
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("forgotten").ValueKind);
+    }
+
+    [Fact]
     public void The_header_has_a_button_and_add_project_is_a_button_below_a_divider_not_an_option()
     {
         var html = WwwrootFiles.Read("index.html");
