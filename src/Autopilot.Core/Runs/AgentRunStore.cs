@@ -172,6 +172,15 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
             .ToDictionary(x => x.Task, x => x.Cost, StringComparer.Ordinal);
     }
 
+    /// <summary>When the project's latest step started, or null when it has none (the home card's "last activity").</summary>
+    public DateTimeOffset? LastActivity()
+    {
+        using var connection = Open();
+        var latest = Db.Query(connection, r => r.GetString(0),
+            "SELECT started_at FROM agent_runs WHERE project_key = $k ORDER BY started_at DESC LIMIT 1", ("$k", projectKey));
+        return latest.Count == 0 ? null : DateTimeOffset.Parse(latest[0], System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     /// <summary>Totals over the given steps. A harness step (cost 0) and a running step do not count as "without cost".</summary>
     public static AgentRunTotals Total(IEnumerable<AgentRunRecord> runs)
     {
