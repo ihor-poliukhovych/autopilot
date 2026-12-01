@@ -1,4 +1,4 @@
-import { h } from './dom.js';
+import { h, append } from './dom.js';
 
 /**
  * The one-line row of a task list (task 586): chevron or indent, #number, the title on one line, a status ring at the right.
@@ -49,7 +49,8 @@ export function treeTaskRow(o) {
     role: 'row', tabindex: '0', 'data-id': String(id), style: `--depth:${depth}`, title,
     ...(o.attrs || {}), onclick: o.onclick, onkeydown: o.onkeydown,
   });
-  row.append(
+  // dom.js append skips null: native append would write the text "null" for a missing chip or ring.
+  append(row, [
     group
       ? h('button', {
         type: 'button', class: 'tt-twist', 'aria-expanded': String(group.open), 'aria-label': `${group.open ? 'Collapse' : 'Expand'} #${id}`,
@@ -60,6 +61,6 @@ export function treeTaskRow(o) {
     h('span', { class: 'tt-ttl', title }, title),
     group && group.needsYou ? h('span', { class: 'tt-need', title: `${group.needsYou} need${group.needsYou === 1 ? 's' : ''} you` }, 'needs you') : null,
     group ? h('span', { class: 'tt-open', title: `${group.openCount} open` }, String(group.openCount)) : null,
-    ring ? ringEl(ring) : null);
+    ring ? ringEl(ring) : null]);
   return row;
 }

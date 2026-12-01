@@ -2,6 +2,7 @@
 // label, the stats, the filter options and the column sorting. Pure builders: pipeline.js draws the page with them.
 import { h, ago } from './dom.js';
 import { statusDot } from './ui.js';
+import { treeTaskRow, ringOf } from './task-row.js';
 
 export const STAGE_NAMES = ['Start', 'Qualify', 'Implement', 'Merge', 'Verify dev', 'Verify prod', 'Done'];
 
@@ -133,15 +134,16 @@ export function tableRow(key, item, c, opts = {}) {
     h('span', { class: 'num' }, ageText(item, now)));
 }
 
-/** One item of the compact list beside the panel: id and age, the title in two lines, the mini stepper and its label. */
+/** One item of the compact list beside the panel: the shared one-line tree row of the Tasks list (task 586): #id, title, status ring. */
 export function listItem(key, item, c, opts = {}) {
-  const { running = null, now = new Date() } = opts;
-  const label = stepLabel(c, running);
-  return h('div', rowAttrs(item, 'it', opts),
-    h('div', { class: 'top' }, h('span', {}, `#${item.id}`), h('span', {}, ageText(item, now))),
-    h('div', { class: 'tt', title: item.title }, item.title),
-    miniSteps(c.dots, running, c),
-    h('div', { class: `stg ${label.cls}` }, label.text));
+  const { running = null, selected = false, moved = false, onSelect } = opts;
+  const attrs = rowAttrs(item, 'it', opts);
+  return treeTaskRow({
+    id: item.id, title: item.title, depth: 0, selected, ring: ringOf(c, running),
+    extra: `it${running ? ' is-running' : ''}${moved ? ' moved' : ''}${selected ? ' cur' : ''}`,
+    attrs: { 'aria-current': selected ? 'true' : null },
+    onclick: attrs.onclick, onkeydown: attrs.onkeydown,
+  });
 }
 
 /** The counts of the bar. "Needs you" is the Inbox count when it is known, so the bar and the Inbox badge agree. */

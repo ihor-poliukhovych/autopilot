@@ -712,18 +712,14 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .ap { display: flex; align-items: center; }
 .ap b { width: 20px; height: 2px; background: var(--unlit); flex: none; }
 .ap b.ok { background: var(--green); }
-.plist .it .ap b { width: 14px; }
 .stg { margin-top: 5px; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stg.now { color: var(--green); }
 .stg.wait { color: var(--red); }
 .stg.done { color: var(--text); }
 .stg.idle { color: var(--muted); font-weight: 400; }
 .plist .list-head { display: flex; justify-content: space-between; padding: 9px 12px; background: var(--raised); border-bottom: 1px solid var(--line); font: 800 11.5px/1.2 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-.plist .it { padding: 10px 12px; border-bottom: 1px solid var(--line-soft); cursor: pointer; }
-.plist .it .top { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
-.plist .it .top span:first-child { color: var(--link); }
-.plist .it .tt { font-weight: 600; font-size: 13.5px; line-height: 1.35; margin: 2px 0 7px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.plist .it .stg { margin-top: 4px; }
+/* The compact list is the shared one-line .tree-row (task 586): its height, indent and ring come from .tree-row and .dot.ring. */
+.plist .it.tree-row { border-bottom: 1px solid var(--line-soft); }
 @media (max-width: 900px) {
   .plist .sort-head { display: none; }
   .plist .prow.g { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
