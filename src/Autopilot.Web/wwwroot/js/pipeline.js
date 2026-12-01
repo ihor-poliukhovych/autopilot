@@ -3,14 +3,14 @@ import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepSticky
 import { filterChip, sortHeader } from './ui.js';
 
 // The sign-in helpers load on demand: only a task whose run failed with "Not logged in" needs them.
-const signedOutText = text => /not logged in|\/login|not signed in|could not authenticate/i.test(text || '');
-function signInBannerFor(groups, note) {
-  let message = null;
-  for (const g of groups || []) for (const l of g.lines || []) if (!message && signedOutText(l.message)) message = l.message;
-  if (!message && signedOutText(note)) message = note;
-  if (!message) return null;
+// The one test for "not signed in" text lives in claudeaccount.js; the slot fills once it has loaded.
+export function signInBannerFor(groups, note) {
   const slot = h('div', { 'data-part': 'not-signed-in' });
-  import('./claudeaccount.js').then(m => slot.append(m.notSignedInBanner(message))).catch(() => slot.append(h('div', { class: 'banner bad' }, message)));
+  const ready = import('./claudeaccount.js').then(m => {
+    const message = m.signInMessageFor(groups, note);
+    if (message) slot.append(m.notSignedInBanner(message));
+  }).catch(() => {});
+  slot.ready = ready;
   return slot;
 }
 import { tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows } from './pipeline-list.js';

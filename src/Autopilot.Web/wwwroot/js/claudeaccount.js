@@ -12,6 +12,24 @@ export function isNotSignedInText(text) {
   return /not logged in|\/login|not signed in|could not authenticate/i.test(text || '');
 }
 
+const DONE_STATE = /^(done|passed|merged|answered|created|succeeded|ok)$/i;
+
+/**
+ * The not-signed-in message of a task's LATEST failure, or null. Only the newest problem line counts, and only when no
+ * line after it succeeded, so a task that failed before the person signed in again does not keep the banner.
+ * With no log lines at all the stored note is used.
+ */
+export function signInMessageFor(groups, note) {
+  const lines = [];
+  for (const g of groups || []) for (const l of g.lines || []) lines.push(l);
+  if (!lines.length) return isNotSignedInText(note) ? note : null;
+  let last = -1;
+  lines.forEach((l, i) => { if (l.problem) last = i; });
+  if (last < 0 || !isNotSignedInText(lines[last].message)) return null;
+  if (lines.slice(last + 1).some(l => DONE_STATE.test(l.state || ''))) return null;
+  return lines[last].message;
+}
+
 /** The not-signed-in message of the pool's last agent failure (pool status), or null. */
 export function poolSignInProblem(status) {
   const f = status && status.agentFailure;

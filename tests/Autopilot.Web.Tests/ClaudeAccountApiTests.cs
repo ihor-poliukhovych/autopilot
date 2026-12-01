@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 
 namespace Autopilot.Web.Tests;
 
@@ -121,12 +122,39 @@ public sealed class ClaudeAccountApiTests
     [Fact]
     public void Settings_and_the_task_page_show_the_sign_in_button_for_a_run_failure()
     {
-        var account = WwwrootFiles.Read("js/claudeaccount.js");
+        var r = PipelineLiveStepsTests.RunNode("""
+            const { poolSignInProblem, signInMessageFor } = await import('./claudeaccount.js');
+            const { signInBannerFor } = await import('./pipeline.js');
+            const out = {};
+            out.pool = poolSignInProblem({ agentFailure: { signIn: true, reason: 'Not logged in - Please run /login' } });
+            out.poolViaText = poolSignInProblem({ agentFailure: { reason: 'Claude Code reported an error: Not logged in' } });
+            out.poolOther = poolSignInProblem({ agentFailure: { reason: 'usage limit reached' } });
+            out.poolNone = poolSignInProblem({});
+            const line = (state, message, problem) => ({ time: 't', actor: 'triage', state, message, problem });
+            const banner = async (groups, note) => {
+              const slot = signInBannerFor(groups, note);
+              await slot.ready;
+              return { text: text(slot), buttons: find(slot, e => e.tag === 'button').map(text) };
+            };
+            out.failed = await banner([{ stage: 'Qualify', lines: [line('failed', 'Not logged in - Please run /login', true)] }], '');
+            out.unrelated = await banner([{ stage: 'Qualify', lines: [line('failed', 'tests failed', true)] }], 'tests failed');
+            out.healed = await banner([{ stage: 'Qualify', lines: [line('failed', 'Not logged in', true), line('done', 'triage ok', false)] }], '');
+            out.later = await banner([{ stage: 'Qualify', lines: [line('failed', 'Not logged in', true), line('failed', 'tests failed', true)] }], '');
+            out.noteOnly = await banner([], 'Not logged in - Please run /login');
+            console.log(JSON.stringify(out));
+            """);
+        if (r is not { } v) return;
 
-        Assert.Contains("export function poolSignInProblem", account);
-        Assert.Contains("failure.append(notSignedInBanner(", account);
-        Assert.Contains("claudeAccountBlock(key)", WwwrootFiles.Read("js/settings.js"));
-        Assert.Contains("m.notSignedInBanner(message)", WwwrootFiles.Read("js/pipeline.js"));
+        Assert.Contains("Not logged in", v.GetProperty("pool").GetString(), StringComparison.Ordinal);
+        Assert.Contains("Not logged in", v.GetProperty("poolViaText").GetString(), StringComparison.Ordinal);
+        Assert.Equal(JsonValueKind.Null, v.GetProperty("poolOther").ValueKind);
+        Assert.Equal(JsonValueKind.Null, v.GetProperty("poolNone").ValueKind);
+        var failed = v.GetProperty("failed");
+        Assert.Contains("Claude Code is not signed in", failed.GetProperty("text").GetString(), StringComparison.Ordinal);
+        Assert.Contains("Sign in again", failed.GetProperty("buttons").EnumerateArray().Select(b => b.GetString()));
+        Assert.Contains("Claude Code is not signed in", v.GetProperty("noteOnly").GetProperty("text").GetString(), StringComparison.Ordinal);
+        foreach (var none in new[] { "unrelated", "healed", "later" })
+            Assert.Equal("", v.GetProperty(none).GetProperty("text").GetString());
     }
 
     [Fact]
