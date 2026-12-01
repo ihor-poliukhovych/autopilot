@@ -41,9 +41,15 @@ public sealed class IntegrationService(
     public string BaseBranch => string.IsNullOrWhiteSpace(config.Pool.Integration.BaseBranch) ? config.BaseBranch : config.Pool.Integration.BaseBranch!;
 
     /// <summary>The branch name for a new integration branch: the configured one, with <c>{date}</c> filled in, or <c>integration/{date}</c>.</summary>
-    public string NewBranchName(DateTimeOffset now)
+    public string NewBranchName(DateTimeOffset now) => BranchNameFor(config.Pool.Integration, now);
+
+    /// <summary>The name a pool run of one task group gets: the usual name with <c>-group-&lt;id&gt;</c> added, so two groups never share a branch.</summary>
+    public static string GroupBranchName(IntegrationConfig integration, int groupId, DateTimeOffset now) =>
+        BranchNameFor(integration, now) + "-group-" + groupId.ToString(CultureInfo.InvariantCulture);
+
+    private static string BranchNameFor(IntegrationConfig integration, DateTimeOffset now)
     {
-        var template = string.IsNullOrWhiteSpace(config.Pool.Integration.Branch) ? IntegrationConfig.BranchPrefix + "{date}" : config.Pool.Integration.Branch!.Trim();
+        var template = string.IsNullOrWhiteSpace(integration.Branch) ? IntegrationConfig.BranchPrefix + "{date}" : integration.Branch!.Trim();
         return template.Replace("{date}", now.ToLocalTime().ToString("yyyyMMdd", CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 

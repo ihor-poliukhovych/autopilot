@@ -95,6 +95,11 @@ const richTree = [
 globalThis.__api = {
   get: async path => {
     calls.push('GET ' + path.replace('/projects/k', ''));
+    if (path.endsWith('/pool/group/10/summary')) {
+      return { groupId: 10, title: 'Feedback loop', taskCount: 2, openCount: 2, doneCount: 0, toAddCount: 2, estimatedAgentRuns: 4,
+        integrationBranch: 'integration/20261201-group-10', message: null,
+        settings: { concurrency: 3, retries: 1, overlap: 'off', unattended: false, model: null, effort: null, maxAgentRuns: null, stopAtUsagePercent: 80, integrationEnabled: true, baseBranch: 'main' } };
+    }
     if (state.rich && path.endsWith('/tasks/tree')) return richTree;
     if (state.rich && (path.includes('/tasks?') || path.endsWith('/tasks'))) {
       return { page: 1, pageSize: 200, total: 4, items: richItems, counts: { all: 4, needsHuman: 1, agentReady: 2, notTriaged: 1, stale: 1 },
@@ -337,6 +342,24 @@ switch (scenario) {
     const without = sent.at(-1).body.body;
     stop();
     result = { fields, withAt, without };
+    break;
+  }
+  case 'group-run-summary': {
+    // Task 269: the group panel has "Run pool for this group"; it opens a read-only summary with Cancel only and writes nothing.
+    state.rich = true;
+    const { view, stop } = await mount(['10']);
+    const button = walk(view).find(e => e.getAttribute('data-action') === 'run-pool-group');
+    const before = view.querySelectorAll('.card').filter(c => c.getAttribute('data-part') === 'group-run-summary').length;
+    button?.fire('click'); await settle();
+    const box = walk(view).find(e => e.getAttribute('data-part') === 'group-run-summary');
+    const buttons = box ? walk(box).filter(e => e.tagName === 'button').map(b => b.textContent) : [];
+    const writes = calls.filter(c => c.startsWith('POST') || c.startsWith('PUT'));
+    const text = box ? box.textContent : '';
+    const cancel = box ? walk(box).find(e => e.getAttribute('data-action') === 'cancel-group-run') : null;
+    cancel?.fire('click'); await settle();
+    const afterCancel = walk(view).filter(e => e.getAttribute('data-part') === 'group-run-summary').length;
+    stop();
+    result = { label: button?.textContent ?? null, before, buttons, text, writes, afterCancel, summaryCalls: calls.filter(c => c.includes('/pool/group/10/summary')) };
     break;
   }
   default: throw new Error('unknown scenario ' + scenario);

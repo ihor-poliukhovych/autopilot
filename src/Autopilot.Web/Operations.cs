@@ -516,6 +516,19 @@ public sealed class TaskOperations(WebUiOptions options)
     private static string Author() => LocalTaskService.DefaultAuthor();
 }
 
+/// <summary>The read-only summary of a pool run for one task group (task 269).</summary>
+public sealed record GroupSummaryView(
+    int GroupId, string Title, int TaskCount, int OpenCount, int DoneCount, int ToAddCount, int EstimatedAgentRuns,
+    string? IntegrationBranch, GroupPoolSettingsView Settings)
+{
+    /// <summary>Why a run would start nothing (no tasks, or all done); null when there is something to run.</summary>
+    public string? Message { get; init; }
+}
+
+public sealed record GroupPoolSettingsView(
+    int Concurrency, int Retries, string Overlap, bool Unattended, string? Model, string? Effort,
+    int? MaxAgentRuns, int StopAtUsagePercent, bool IntegrationEnabled, string BaseBranch);
+
 public sealed record PoolItemView(string Id, string Title, int Position, string? Triage, string? Risk, bool Stale);
 
 public sealed record SchedulePlanView(string ProjectKey, string JobName, string AtTime, int? Limit, string Command, string Scheduler, string Summary, IReadOnlyList<PoolItemView> Items)
@@ -924,6 +937,69 @@ public sealed class PoolOperations(WebUiOptions options)
         }
 
         return options.Launcher.Launch(options.Program.File, args, scope.Project.RepositoryFolder);
+    }
+
+    /// <summary>
+    /// What a pool run of one task group would do (task 269, read only): the leaf tasks below it (every depth), how many are
+    /// open and done, how many of the open ones the pool would add, the agent runs that takes, the integration branch the
+    /// run would use and the pool settings in effect. Changes nothing: no pool entry, no run, no branch.
+    /// </summary>
+    public GroupSummaryView GroupSummary(ProjectScope scope, int groupId)
+    {
+        var local = scope.LocalTasks ?? throw new ConflictException("The tasks of this project live in its tracker; groups exist only for local tasks.");
+        var group = FindGroup(local.Tree(), groupId) ?? throw new ArgumentException($"Task #{groupId} is not a group.");
+
+        var leaves = new List<LocalTask>();
+        CollectLeaves(group, leaves);
+        var open = leaves.Where(t => !t.Closed).ToList();
+        var inPool = scope.Pool.List().Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
+        var toAdd = open.Count(t => !inPool.Contains(t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        var pool = ReadPool(scope);
+        var branch = pool.Integration.Enabled ? IntegrationService.GroupBranchName(pool.Integration, groupId, DateTimeOffset.UtcNow) : null;
+
+        return new GroupSummaryView(group.Task.Number, group.Task.Title, leaves.Count, open.Count, leaves.Count - open.Count, toAdd,
+            open.Count * AgentRunsPerTask, branch,
+            new GroupPoolSettingsView(pool.Concurrency, pool.OnFailure.Retries, pool.Overlap, pool.Unattended, pool.Model, pool.Effort,
+                pool.Budget.MaxAgentRuns, pool.Budget.StopAtUsagePercent, pool.Integration.Enabled, pool.Integration.BaseBranch ?? scope.Settings.Read().Config.BaseBranch))
+        {
+            Message = open.Count == 0 ? (leaves.Count == 0 ? "This group has no tasks." : "Every task in this group is done.") : null,
+        };
+    }
+
+    /// <summary>Agent runs one open task takes in a clean pass: the implementer and the reviewer. Retries and the pool master are not counted.</summary>
+    public const int AgentRunsPerTask = 2;
+
+    private static TaskNode? FindGroup(IEnumerable<TaskNode> nodes, int id)
+    {
+        foreach (var n in nodes)
+        {
+            if (n.Task.Number == id)
+            {
+                return n.IsGroup ? n : null;
+            }
+
+            if (FindGroup(n.Children, id) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static void CollectLeaves(TaskNode node, List<LocalTask> into)
+    {
+        foreach (var child in node.Children)
+        {
+            if (child.IsGroup)
+            {
+                CollectLeaves(child, into);
+            }
+            else
+            {
+                into.Add(child.Task);
+            }
+        }
     }
 
     public async Task<SchedulePlanView> PlanAsync(ProjectScope scope, ScheduleBody body, CancellationToken ct)
