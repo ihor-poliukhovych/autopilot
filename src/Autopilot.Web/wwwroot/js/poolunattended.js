@@ -1,7 +1,6 @@
 import { get, post, put, del } from './api.js';
 import { h, clear, put as place, toast, badge, field, ask, ago } from './dom.js';
 import { overrides } from './poolstatus.js';
-import { mergesList } from './poolintegration.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}/pool`;
 
@@ -26,7 +25,7 @@ export async function render({ key, reload }) {
 
 function paintLive(live, key, status, reload) {
   clear(live);
-  place(live, finalPrCard(key, status, reload), parkedCard(key, status, reload), selfAnsweredCard(key, status, reload), decisionsCard(key, status, reload));
+  place(live, parkedCard(key, status, reload), selfAnsweredCard(key, status, reload), decisionsCard(key, status, reload));
 }
 
 function paint(holder, live, key, status, schedule, reload) {
@@ -198,24 +197,6 @@ function parkedCard(key, status, reload) {
         h('td', { class: 'actions' }, h('button', { type: 'button', onclick: async () => {
           try { await post(`${base(key)}/parked/${encodeURIComponent(p.workItemId)}/unpark`); await reload(); } catch (e) { toast(e.message, true); }
         } }, 'Back to the pool'))))))));
-}
-
-/** Shown once the integration branch has merged tasks or a final PR: what it holds and the button to open the final PR. */
-function finalPrCard(key, status, reload) {
-  const i = status.integration;
-  if (!i.enabled || !i.branch || (!i.merges.length && !i.finalPrUrl)) return null;
-  return h('section', { class: 'card stack', 'data-part': 'final-pr' },
-    h('h2', {}, 'Integration branch'),
-    h('p', {}, h('code', {}, i.branch), ` collects the finished tasks, each merged after build and tests passed. You merge one final PR into ${i.baseBranch}.`),
-    mergesList(i.merges),
-    i.finalPrUrl ? h('p', {}, 'Final PR (draft): ', h('a', { href: i.finalPrUrl, target: '_blank', rel: 'noopener noreferrer' }, i.finalPrUrl)) : null,
-    !i.finalPrUrl ? h('div', { class: 'row' }, h('button', { type: 'button', onclick: async () => {
-      const ok = await ask({ title: 'Open the final PR?', confirm: 'Open as draft', body: [
-        h('p', {}, `Pushes ${i.branch} and opens a draft PR into ${i.baseBranch} with the gh program.`),
-        h('p', { class: 'muted small' }, 'It stays a draft. You mark it ready and merge it yourself.')] });
-      if (!ok) return;
-      try { const r = await post(`${base(key)}/integration/pr`); toast('Draft PR opened: ' + r.url); await reload(); } catch (e) { toast(e.message, true); }
-    } }, 'Open the final PR (draft)…')) : null);
 }
 
 /** The schedule row (state and a button) and the form it opens below the rows. */

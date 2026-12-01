@@ -1137,7 +1137,10 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .autopilot-hold.holding::before { transform: scaleX(1); transition: transform 2s linear; }
 @media (prefers-reduced-motion: reduce) { .autopilot-hold.holding::before { transition: none; opacity: .6; } }
 
-/* Integration branch block: compact merge rows, no inner scrollbar. */
+/* Integration branch block: compact merge rows, no inner scrollbar. In the Pool header: the final PR and the merged list. */
+.pool-merged { display: inline-block; vertical-align: top; }
+.pool-merged > summary { cursor: pointer; display: inline; }
+.pool-final-pr { margin-inline: 2px; }
 .integration-list { margin: 0; padding-left: 1.1rem; }
 .integration-row { line-height: 1.4; }
 .integration-day-heading { margin: .5rem 0 .15rem; font-size: .85rem; font-weight: 600; }

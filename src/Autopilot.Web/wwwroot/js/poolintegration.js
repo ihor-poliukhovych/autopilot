@@ -1,4 +1,32 @@
-import { h, ago } from './dom.js';
+import { h, ago, ask, toast } from './dom.js';
+import { post } from './api.js';
+
+/**
+ * The final PR in the Pool header (it was in the Integration branch card). While the PR is open: a link to it.
+ * Otherwise, when the integration branch holds merged tasks: the button that opens it as a draft. Null when there
+ * is nothing to open yet or integration is off.
+ */
+export function finalPrControl(key, i, reload) {
+  if (!i || !i.enabled || !i.branch) return null;
+  if (i.finalPrUrl) return h('a', { class: 'pool-final-pr', 'data-part': 'final-pr', href: i.finalPrUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Final PR (draft) ↗');
+  if (!(i.merges || []).length) return null;
+  return h('button', { type: 'button', class: 'sm pool-final-pr', 'data-part': 'final-pr', onclick: async () => {
+    const ok = await ask({ title: 'Open the final PR?', confirm: 'Open as draft', body: [
+      h('p', {}, `Pushes ${i.branch} and opens a draft PR into ${i.baseBranch} with the gh program.`),
+      h('p', { class: 'muted small' }, 'It stays a draft. You mark it ready and merge it yourself.')] });
+    if (!ok) return;
+    try { const r = await post(`/projects/${encodeURIComponent(key)}/pool/integration/pr`); toast('Draft PR opened: ' + r.url); await reload(); } catch (e) { toast(e.message, true); }
+  } }, 'Open the final PR (draft)…');
+}
+
+/** The merged tasks of the integration branch behind a "N merged" disclosure in the Pool header. Null when none. */
+export function mergedTasks(i) {
+  const merges = (i && i.enabled && i.merges) || [];
+  if (!merges.length) return null;
+  return h('details', { class: 'pool-merged', 'data-part': 'pool-merged' },
+    h('summary', {}, `${merges.length} ${merges.length === 1 ? 'task' : 'tasks'} merged`),
+    mergesList(merges));
+}
 
 /** How many merged tasks the collapsed Integration branch block shows. */
 export const COLLAPSED_COUNT = 5;

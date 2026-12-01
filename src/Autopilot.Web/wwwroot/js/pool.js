@@ -7,6 +7,7 @@ import { modelPanel } from './modelpanel.js';
 import { selfCheckLine, selfCheckBanner } from './poolselfcheck.js';
 import { runPoolButton } from './poolrun.js';
 import { signInButton } from './claudeaccount.js';
+import { finalPrControl, mergedTasks } from './poolintegration.js';
 import { poolBanner } from './settingsautopilot.js';
 import {
   statePill, subChips, progressSegments, rowPill, queueWindow, eventView, eventWindow,
@@ -153,6 +154,8 @@ export async function render({ view, key, rest = [] }) {
     const started = startedAt(status);
     const i = status?.integration;
     const branch = i?.enabled ? (i.branch ?? `new branch from ${i.baseBranch}`) : `no integration branch, PRs go to ${i?.baseBranch ?? 'the base branch'}`;
+    const finalPr = finalPrControl(key, i, () => refresh(true));
+    const merged = mergedTasks(i);
     const run = runPoolButton(items.length, status?.pause);
     // While a run works, "Pause pool" stops new tasks and lets the started ones finish; "Pause now" stops those too.
     // Resume is in the pause block.
@@ -170,7 +173,9 @@ export async function render({ view, key, rest = [] }) {
         h('span', { class: CHIP_OF[p.tone] ?? 'chip', title: summarySentence(status) }, h('span', { class: 'dot', 'aria-hidden': 'true' }), p.text + sub),
         h('span', { class: 'pool-meta' },
           started ? `started ${hhmm(started)}` : plural(total, 'task') + ' in the pool',
-          ` · ${plural(status?.settings?.concurrency ?? 1, 'slot')} · `, h('code', { class: 'pool-branch' }, branch))),
+          ` · ${plural(status?.settings?.concurrency ?? 1, 'slot')} · `, h('code', { class: 'pool-branch' }, branch),
+          finalPr ? [' · ', finalPr] : null,
+          merged ? [' · ', merged] : null)),
       h('div', { class: 'pool-actions' }, live, action,
         kebab('More pool actions', [
           { label: 'Add tasks', run: () => { location.hash = `#/p/${encodeURIComponent(key)}/tasks`; } },
