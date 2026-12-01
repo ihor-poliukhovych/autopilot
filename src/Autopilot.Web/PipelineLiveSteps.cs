@@ -133,7 +133,8 @@ public static class PipelineLiveSteps
         }
 
         // A skipped step (it has its reason in Error) did not run: it shows as off, not as a problem.
-        var state = run.Running ? DotState.Current : run.Skipped ? Off : run.Succeeded == true ? DotState.Done : DotState.Problem;
+        var state = run.Running ? DotState.Current : run.Skipped ? Off : run.Succeeded == true ? DotState.Done
+            : run.StoppedByUsageLimit ? DotState.Paused : DotState.Problem;
         return new PipelineSubStep(name, state, run.EndedAt is { } end ? Duration(end - run.StartedAt) : null, run.Running ? run.StartedAt : null);
     }
 

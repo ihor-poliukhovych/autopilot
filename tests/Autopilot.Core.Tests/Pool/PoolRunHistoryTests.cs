@@ -2,7 +2,9 @@ using Autopilot.Core.Config;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
+using Autopilot.TestSupport;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
 using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
@@ -29,12 +31,12 @@ public sealed class PoolRunHistoryTests : IDisposable
         }
     }
 
-    private PoolRunner Runner(PoolService pool, FakeClock clock, PoolRunOptions options, Func<string, ImplementResult>? implement = null) =>
+    private PoolRunner Runner(PoolService pool, FakeTimeProvider clock, PoolRunOptions options, Func<string, ImplementResult>? implement = null) =>
         new(pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, _ => false), "demo",
             (id, _) => Task.FromResult(implement?.Invoke(id) ?? new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id)),
             options);
 
-    private PoolRunOptions Options(FakeClock clock, Func<PoolConfig>? config = null, PoolStateStore? state = null, Func<double?>? usage = null) => new()
+    private PoolRunOptions Options(FakeTimeProvider clock, Func<PoolConfig>? config = null, PoolStateStore? state = null, Func<double?>? usage = null) => new()
     {
         Config = config ?? (() => new PoolConfig()),
         Unattended = false,
@@ -62,7 +64,7 @@ public sealed class PoolRunHistoryTests : IDisposable
     [Fact]
     public async Task A_finished_run_writes_one_record_with_all_fields()
     {
-        var clock = new FakeClock(T0);
+        var clock = TestClock.At(T0);
         var pool = Pool("1", "2");
         var runner = Runner(pool, clock, Options(clock, usage: () => 12.5),
             id => id == "2" ? new ImplementResult(id, ImplementOutcome.Rejected, "no") : new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id));
@@ -86,7 +88,7 @@ public sealed class PoolRunHistoryTests : IDisposable
     [Fact]
     public async Task Optional_fields_are_null_when_unknown()
     {
-        var clock = new FakeClock(T0);
+        var clock = TestClock.At(T0);
         var options = new PoolRunOptions { Config = () => new PoolConfig(), History = _history, Clock = clock };
         await Runner(Pool("1"), clock, options).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
 
@@ -99,7 +101,7 @@ public sealed class PoolRunHistoryTests : IDisposable
     [Fact]
     public async Task A_run_that_finishes_its_queue_ends_Done()
     {
-        var clock = new FakeClock(T0);
+        var clock = TestClock.At(T0);
         await Runner(Pool("1"), clock, Options(clock)).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
         Assert.Equal(PoolRunEnd.Done, Assert.Single(_history.List("demo")).EndState);
     }
@@ -107,7 +109,7 @@ public sealed class PoolRunHistoryTests : IDisposable
     [Fact]
     public async Task A_run_that_hits_the_budget_ends_Stopped()
     {
-        var clock = new FakeClock(T0);
+        var clock = TestClock.At(T0);
         await Runner(Pool("1"), clock, Options(clock, usage: () => 99)).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
         var record = Assert.Single(_history.List("demo"));
         Assert.Equal(PoolRunEnd.Stopped, record.EndState);
@@ -117,7 +119,7 @@ public sealed class PoolRunHistoryTests : IDisposable
     [Fact]
     public async Task A_run_under_a_pause_ends_Paused()
     {
-        var clock = new FakeClock(T0);
+        var clock = TestClock.At(T0);
         var state = new PoolStateStore(_workspace, "demo");
         state.PauseByPerson(T0);
         await Runner(Pool("1"), clock, Options(clock, state: state)).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
@@ -127,7 +129,7 @@ public sealed class PoolRunHistoryTests : IDisposable
     [Fact]
     public async Task A_run_stopped_by_the_budget_while_an_unrelated_pause_is_active_ends_Stopped()
     {
-        var clock = new FakeClock(T0);
+        var clock = TestClock.At(T0);
         var state = new PoolStateStore(_workspace, "demo");
         var used = false;
         var runner = Runner(Pool("1", "2"), clock, Options(clock, state: state, usage: () => used ? 99 : 1), id =>
@@ -147,7 +149,7 @@ public sealed class PoolRunHistoryTests : IDisposable
     [Fact]
     public async Task A_run_that_dies_on_an_unexpected_error_ends_Failed()
     {
-        var clock = new FakeClock(T0);
+        var clock = TestClock.At(T0);
         await Runner(Pool("1"), clock, Options(clock, config: () => throw new InvalidOperationException("boom")))
             .RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
         var record = Assert.Single(_history.List("demo"));
@@ -158,7 +160,7 @@ public sealed class PoolRunHistoryTests : IDisposable
     [Fact]
     public async Task Two_runs_keep_separate_records_and_reports_and_POOL_REPORT_still_holds_the_latest()
     {
-        var clock = new FakeClock(T0);
+        var clock = TestClock.At(T0);
         var reports = Path.Combine(_temp, "report");
         await Runner(Pool("1"), clock, Options(clock)).RunAsync(null, reports, CancellationToken.None);
         var first = Assert.Single(_history.List("demo"));

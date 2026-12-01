@@ -33,13 +33,16 @@ public sealed record ScheduleBody(string? At, int? Limit, bool Confirmed, string
 
 public sealed record DecisionBody(string? Decision);
 
-public sealed record StepBody(int Step, ProjectDraft Draft);
+/// <summary><paramref name="Force"/> only turns reuse off ("Run the checks again"); nothing in the body can turn it on.</summary>
+public sealed record StepBody(int Step, ProjectDraft Draft, bool Force = false);
 
 public sealed record PreviewBody(ProjectDraft Draft, int? Skip);
 
 public sealed record ImportBody(bool DryRun, int? Limit);
 
 public sealed record FolderBody(string? Folder, string? BaseBranch);
+
+public sealed record NameBody(string? DisplayName);
 
 public sealed record ContextFileBody(string? Path, string? Text);
 
@@ -56,7 +59,7 @@ internal static class Endpoints
         api.MapGet("/state", (WebUiOptions o) =>
         {
             var projects = new ProjectRegistry(o.Workspace).List();
-            return new { version = WebUi.Version, build = EmbeddedSite.BuildId, workspace = o.Workspace.Root, azureDevOps = o.AzureDevOps is not null, projects = projects.Select(Summary) };
+            return new { version = WebUi.Version, build = EmbeddedSite.BuildId, workspace = o.Workspace.Root, azureDevOps = o.AzureDevOps is not null, projects = projects.Select(SummaryWith(o)) };
         });
 
         // ----- Autopilot mode: one switch for the whole workspace (the site header) -----
@@ -68,6 +71,9 @@ internal static class Endpoints
             o.ClaudeAccount?.StatusAsync(ct) ?? Task.FromResult(ClaudeAccountView.NotAvailable));
         api.MapPost("/claude/login", (WebUiOptions o) =>
             o.ClaudeAccount?.StartLogin() ?? new ClaudeLoginStart(false, "claude auth login", ClaudeAccountView.NotAvailable.Problem));
+
+        // ----- the pools paused because of the account, for the banner in the site header -----
+        api.MapGet("/pauses", (WebUiOptions o, ProjectScopes p, CancellationToken ct) => AccountPauses.ListAsync(o, p, ct));
 
         // ----- Update button: the version, the daily check of the latest release tag, and the update itself -----
         api.MapGet("/update", (UpdateOperations o, CancellationToken ct) => o.StatusAsync(false, ct));
@@ -89,7 +95,7 @@ internal static class Endpoints
         api.MapPost("/wizard/proposal", (FolderBody b, SetupService s, CancellationToken ct) => s.ProposalAsync(b.Folder ?? string.Empty, ct));
         api.MapPost("/wizard/naming", (NamingBody b) => SetupService.NamingPreviewOf(b));
         api.MapPost("/wizard/repo-assets", (FolderBody b) => SetupService.RepoAssetsOf(b.Folder ?? string.Empty));
-        api.MapPost("/wizard/check",(StepBody b, SetupService s, CancellationToken ct) => s.CheckAsync(b.Step, b.Draft, ct));
+        api.MapPost("/wizard/check",(StepBody b, SetupService s, CancellationToken ct) => s.CheckAsync(b.Step, b.Draft, ct, b.Force));
         api.MapPost("/wizard/models", (ProjectDraft draft, SetupService s) => s.EffectiveModels(draft));
         api.MapGet("/models/known", () => Autopilot.Core.Models.KnownModels.Default.Ids);
         api.MapPost("/wizard/azure-devops/preview", (PreviewBody b, SetupService s, CancellationToken ct) => s.PreviewAsync(b.Draft, b.Skip ?? 0, ct));
@@ -98,6 +104,18 @@ internal static class Endpoints
 
         var project = api.MapGroup("/projects/{key}");
         project.MapGet("/", (string key, ProjectScopes p) => Summary(p.Get(key).Project));
+        // Renames only the display name (the key, which names folders, never changes).
+        project.MapPut("/name", (string key, NameBody b, ProjectScopes p, WebUiOptions o) =>
+        {
+            var name = (b.DisplayName ?? string.Empty).Trim();
+            if (name.Length == 0 || name.Length > 80)
+            {
+                throw new Autopilot.Core.Workspace.WorkspaceException("The project name must be 1 to 80 characters.");
+            }
+
+            p.Get(key);
+            return Summary(new ProjectRegistry(o.Workspace).Update(key, new ProjectUpdate(DisplayName: name)));
+        });
         project.MapGet("/setup", (string key, ProjectScopes p, SetupService s) => s.Load(p.Get(key)));
         project.MapPut("/setup", (string key, ProjectDraft draft, ProjectScopes p, SetupService s) => s.Save(p.Get(key), draft with { Key = key }));
         project.MapPost("/setup/models", (string key, ProjectDraft draft, ProjectScopes p, SetupService s) =>
@@ -115,7 +133,7 @@ internal static class Endpoints
         project.MapPost("/setup/naming-check", (string key, ProjectDraft draft, ProjectScopes p, SetupService s, CancellationToken ct) =>
             s.NamingCheckAsync(p.Get(key), draft with { Key = key }, ct));
         project.MapPost("/setup/check",(string key, StepBody b, ProjectScopes p, SetupService s, CancellationToken ct) =>
-            s.CheckAsync(b.Step, b.Draft with { Key = key, RepositoryFolder = p.Get(key).Project.RepositoryFolder }, ct));
+            s.CheckAsync(b.Step, b.Draft with { Key = key, RepositoryFolder = p.Get(key).Project.RepositoryFolder }, ct, b.Force));
 
         // ----- onboarding analysis: estimate, start (only with an explicit confirm; runs in the background) and state -----
         api.MapGet("/onboarding/estimate", () => OnboardingOperations.Estimate());
@@ -185,7 +203,8 @@ internal static class Endpoints
             var runFolder = Autopilot.Core.Local.ProjectPaths.IsValidId(id)
                 ? Autopilot.Core.Local.ProjectPaths.RunFolder(scope.Project.RepositoryFolder, id, scope.DataFolder)
                 : null;
-            return PipelineRunView.For(scope.AgentRuns, id, slot, runsLog, runFolder) with { Questions = TaskQuestions.For(scope, id) };
+            return PipelineRunView.For(scope.AgentRuns, id, slot, runsLog, runFolder,
+                new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).CurrentPause()) with { Questions = TaskQuestions.For(scope, id) };
         });
         tasks.MapPost("/{id}/start", (string key, string id, ProjectScopes p, TaskOperations t) => t.Start(p.Get(key), id));
         tasks.MapPost("/{id}/triage", (string key, string id, ProjectScopes p, TaskOperations t) =>
@@ -200,7 +219,14 @@ internal static class Endpoints
         project.MapGet("/needs-human", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.NeedsHumanAsync(p.Get(key), ct));
 
         project.MapGet("/inbox", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAsync(p.Get(key), ct));
-        project.MapGet("/inbox/answered", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAnsweredAsync(p.Get(key), ct));
+        // The switcher's small counters: what waits for a person (the Inbox list) and what the pool runs now.
+        project.MapGet("/counts", async (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
+        {
+            var scope = p.Get(key);
+            var inbox = await t.InboxAsync(scope, ct).ConfigureAwait(false);
+            return new { inbox = inbox.Count, running = TaskOperations.PoolRunning(scope).Count };
+        });
+        project.MapGet("/inbox/answered", (string key, bool? all, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAnsweredAsync(p.Get(key), ct, all == true));
 
         // ----- knowledge base proposals -----
         var kb = project.MapGroup("/kb/proposals");
@@ -226,7 +252,9 @@ internal static class Endpoints
         pool.MapDelete("/{id}", (string key, string id, ProjectScopes p, PoolOperations o) => new { removed = o.Remove(p.Get(key), id) });
         pool.MapPost("/{id}/move", (string key, string id, MoveBody b, ProjectScopes p, PoolOperations o) => new { moved = o.Move(p.Get(key), id, b.Position) });
         pool.MapPost("/run", (string key, LimitBody b, ProjectScopes p, PoolOperations o) => new { pid = o.RunNow(p.Get(key), b.Limit, b.Resume ?? false) });
-        pool.MapGet("/schedule", (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ShowAsync(p.Get(key), ct));
+        pool.MapPost("/group/{id:int}/run", (string key, int id, LimitBody? b, ProjectScopes p, PoolOperations o) => new { pid = o.RunGroup(p.Get(key), id, b?.Limit, b?.Resume ?? false) });
+        pool.MapGet("/group/{id:int}/summary", (string key, int id, ProjectScopes p, PoolOperations o) => o.GroupSummary(p.Get(key), id));
+        pool.MapGet("/schedule",(string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ShowAsync(p.Get(key), ct));
         pool.MapPost("/schedule/plan", (string key, ScheduleBody b, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
             o.PlanAsync(p.Get(key), b, ct));
         pool.MapPost("/schedule", async (string key, ScheduleBody b, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
@@ -294,6 +322,23 @@ internal static class Endpoints
             p.Get(key).Settings.WriteContext(b.Path ?? string.Empty, b.Text ?? string.Empty);
             return new { saved = true };
         });
+    }
+
+    private static Func<ProjectRecord, object> SummaryWith(WebUiOptions o) => p => new
+    {
+        p.Key,
+        p.DisplayName,
+        p.RepositoryFolder,
+        p.BaseBranch,
+        p.TaskSource,
+        p.CreatedAt,
+        LastActivity = LastActivityOf(o, p.Key),
+    };
+
+    private static DateTimeOffset? LastActivityOf(WebUiOptions o, string key)
+    {
+        try { return new Autopilot.Core.Runs.AgentRunStore(o.Workspace, key).LastActivity(); }
+        catch (Exception) { return null; }
     }
 
     private static object Summary(ProjectRecord p) => new

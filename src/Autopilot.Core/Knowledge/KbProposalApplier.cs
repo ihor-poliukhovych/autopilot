@@ -33,7 +33,10 @@ public static partial class KbProposalApplier
                     throw new KbProposalException($"'{proposal.TargetPath}' already exists; a new entry would overwrite it.");
                 }
 
-                text = WithFrontMatter(proposal.Content, proposal.TargetPath, proposal.SourceTaskIds, today, setUpdated: true);
+                // An ADR follows docs/adr/template.md, which has no front matter: write it as proposed.
+                text = IsAdrPath(proposal.TargetPath)
+                    ? proposal.Content.TrimEnd() + "\n"
+                    : WithFrontMatter(proposal.Content, proposal.TargetPath, proposal.SourceTaskIds, today, setUpdated: true);
                 break;
             case KbProposalKind.ChangeEntry:
                 text = WithFrontMatter(ApplyDiff(ReadExisting(full, proposal.TargetPath, exists), proposal.Content), proposal.TargetPath, proposal.SourceTaskIds, today, setUpdated: true);
@@ -91,8 +94,9 @@ public static partial class KbProposalApplier
         var kbRel = KnowledgeScanner.Normalize(string.IsNullOrWhiteSpace(kbPath) ? KnowledgeScanner.DefaultKbPath : kbPath);
         var kbFull = KnowledgeScanner.Resolve(root, kbRel);
         var full = KnowledgeScanner.Resolve(root, relative);
+        var adrFull = KnowledgeScanner.Resolve(root, KnowledgeScanner.AdrPath);
         if (kbFull is null || full is null
-            || !full.StartsWith(kbFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            || !(Inside(full, kbFull) || (IsAdrPath(relative) && adrFull is not null && Inside(full, adrFull))))
         {
             throw new KbProposalException($"The target path '{targetPath}' is outside the knowledge base folder '{kbRel}'.");
         }
@@ -104,6 +108,13 @@ public static partial class KbProposalApplier
 
         return full;
     }
+
+    /// <summary>True for a file directly under docs/adr, where decision records live.</summary>
+    public static bool IsAdrPath(string path) =>
+        KnowledgeScanner.Normalize(path).StartsWith(KnowledgeScanner.AdrPath + "/", StringComparison.OrdinalIgnoreCase);
+
+    private static bool Inside(string full, string folder) =>
+        full.StartsWith(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     private static string ReadExisting(string full, string target, bool exists) =>
         exists ? File.ReadAllText(full) : throw new KbProposalException($"The knowledge base file '{target}' does not exist.");

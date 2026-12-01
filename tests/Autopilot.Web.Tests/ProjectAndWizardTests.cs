@@ -28,6 +28,29 @@ public sealed class ProjectAndWizardTests
     }
 
     [Fact]
+    public async Task Renaming_a_project_changes_the_display_name_and_never_the_key()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+
+        var (status, body) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/name", new { displayName = "  Autopilot  " });
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("Autopilot", body.GetProperty("displayName").GetString());
+        Assert.Equal("demo", body.GetProperty("key").GetString());
+
+        var (_, state) = await ui.GetAsync("/api/state");
+        var listed = state.GetProperty("projects")[0];
+        Assert.Equal("Autopilot", listed.GetProperty("displayName").GetString());
+        Assert.Equal("demo", listed.GetProperty("key").GetString());
+        Assert.True(listed.TryGetProperty("lastActivity", out _));
+        Assert.Equal("Autopilot", new ProjectRegistry(ui.Workspace).Get("demo")!.DisplayName);
+
+        var (blankStatus, _) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/name", new { displayName = "   " });
+        Assert.Equal(HttpStatusCode.BadRequest, blankStatus);
+        Assert.Equal("Autopilot", new ProjectRegistry(ui.Workspace).Get("demo")!.DisplayName);
+    }
+
+    [Fact]
     public async Task A_duplicate_key_and_a_bad_key_are_refused_with_plain_words()
     {
         await using var ui = new UiFixture();

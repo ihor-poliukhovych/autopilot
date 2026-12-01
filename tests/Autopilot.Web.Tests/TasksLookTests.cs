@@ -65,9 +65,9 @@ public sealed class TasksLookTests
         var css = WwwrootFiles.Read("app.css");
         Assert.Matches(@"\.tasks-layout\.has-detail \{[^}]*grid-template-columns: minmax\(380px, 1fr\) minmax\(0, 2fr\)", css);
         Assert.DoesNotMatch(@"\.tasks-layout\.has-detail \{ --left-col: 520px; \}", css);
-        // The compact list: no triage or label column, a two-line title, the steps under it.
-        Assert.Matches(@"\.tasks-layout\.has-detail \.tt-c1, \.tasks-layout\.has-detail \.tt-c3[^{]*\{[^}]*display: none", css);
-        Assert.Matches(@"\.tasks-layout\.has-detail \.tt-ttl \{[^}]*-webkit-line-clamp: 2", css);
+        // The narrow list is a one-line tree: the head has no triage, step or label column, and no two-line title is left.
+        Assert.Matches(@"\.tasks-layout\.has-detail \.tt-c1, \.tasks-layout\.has-detail \.tt-c2, \.tasks-layout\.has-detail \.tt-c3[^{]*\{[^}]*display: none", css);
+        Assert.DoesNotContain(".tasks-layout.has-detail .tt-ttl", css);
     }
 
     [Fact]
@@ -76,7 +76,7 @@ public sealed class TasksLookTests
         var page = WwwrootFiles.Read("js/tasks.js") + WwwrootFiles.Read("js/tasks-table.js");
         Assert.Contains("filterChip(", page);
         Assert.Contains("sortHeader(", page);
-        Assert.Contains("statusDot(", page);
+        Assert.Contains("ringEl(", page);
         Assert.Contains("liveIndicator(", page);
         Assert.DoesNotMatch(new Regex(@"^\.tt-dot\b", RegexOptions.Multiline), WwwrootFiles.Read("app.css"));
     }

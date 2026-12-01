@@ -1,0 +1,79 @@
+# Testing rules
+
+These rules keep the suite stable on a computer that runs several agents, each with its own test run.
+The reasons are in [why tests were unstable](knowledge/testing/why-tests-were-unstable.md).
+
+## Time
+
+- **A test never asserts elapsed time.** No `Stopwatch` limit and no "finished in under N ms": a busy computer is
+  not a bug. When speed matters, assert the work done (calls made, items read).
+- **A test never waits on a sleep.** No `Thread.Sleep` and no `Task.Delay` to give the code under test time to do
+  something, and no time budget that a pass depends on.
+- Code that reads the time takes a `TimeProvider`. The test passes `TestClock.At(...)` (a `FakeTimeProvider`) and
+  moves it with `Advance`.
+
+To wait, use the shared helper in `tests/Shared/TestWait.cs` (namespace `Autopilot.TestSupport`, compiled into every
+test project). Do not write a wait loop in a test class.
+
+| To wait for | Use |
+|---|---|
+| a signal that a test or a fake completes | `Wait.ForAsync(task, what)` |
+| several things that must run at the same time | `Meeting` |
+| a state, when the code under test has no signal | `Wait.UntilAsync(condition, what)`, also for an awaited condition |
+| code that waits on its `TimeProvider` | `Wait.UntilAsync(condition, what, clock, step)` |
+
+The helper pauses briefly between two looks at a condition and gives up after three minutes with the text of
+`what`. Neither decides a result: the first keeps a waiting test off the processor, the second turns a hang into a
+clear failure.
+
+**To show that something does not happen**, wait for a signal that the code had its chance and passed, then assert.
+For the pool's background triage that signal is `PoolRunOptions.TriageAheadIdle`, used through `IdleTurns` in the
+Core tests. A waiting slot in the pool status says the same for a task the pool did not start.
+
+## Pauses that remain
+
+A test never needs a pause to pass. These pauses are in the suite on purpose; do not add another without the same
+reason, and say it in a comment.
+
+- A fake that stays slow so that a bug has time to show: the test passes whatever the length is, and a longer or
+  shorter pause only changes how likely a broken product is caught. `PoolAnswerAheadTests` (one answer at a time),
+  `RestartContinuationTests` (a cancelled pool waits for its tasks to save) and the `ping` in the build of
+  `GateFactsCollectorTests` (two gates meet on one base).
+- A fake agent that works until it is cancelled (`Timeout.InfiniteTimeSpan`).
+- A retry while a temporary folder is deleted: Windows lets go of files a moment after a process ends.
+
+## Shared process state
+
+A test class that changes PATH (`FakeDotnetOnPath`), an environment variable or the current folder is in the
+`ProcessState` collection (`[Collection(ProcessStateCollection.Name)]`), which runs with no other test of its test
+host, and it restores the value.
+
+A fake that stands in for a program writes new files. On Windows `copy` keeps the source file's time stamp, and code
+that reads only files written during a run then ignores the copy: write with `type source > target`.
+
+SQLite keeps connections in a pool, which keeps `autopilot.db` open. Call `SqliteConnection.ClearAllPools()` before
+a test deletes a folder that holds a database.
+
+Find files of the repository by walking up from the test's folder (`KnowledgePageTests.Find`), not by cutting the
+path at a folder name: a clone's own path may contain that name.
+
+## CPU-bound tests
+
+A test of work that the product itself limits by time (the regex match timeout of the secret redactor) is in the
+`RunsAlone` collection, and its input is no larger than the check needs. Other programs on the computer can still
+slow it down.
+
+## Parallel runs
+
+`tests/xunit.runner.json`, copied into every test project, limits each test host to eight threads
+(`maxParallelThreads`). `dotnet test` of the solution can still run several test hosts at once. On a busy computer
+`dotnet test Autopilot.slnx -m:1` runs the projects one at a time.
+
+## Real processes
+
+Prefer an in-memory fake to starting `git`, `dotnet` or `claude`. Tests of the git client, of the gate and of the
+command line do start real programs, because the program is what they test; each uses its own temporary folder.
+
+## Repeats
+
+Do not commit repeat tests, loop scripts or diagnostic messages. Run repeats locally and report the pass counts.

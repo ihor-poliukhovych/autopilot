@@ -10,6 +10,9 @@ public static class DotState
     public const string Pending = "pending";
     public const string Current = "current";
     public const string Problem = "problem";
+
+    /// <summary>Stopped by a usage limit: shown in the amber pause style, not as a problem.</summary>
+    public const string Paused = "paused";
 }
 
 /// <summary>What the dot-state function needs to know about one work item. Plain values, so it is easy to test.</summary>
@@ -22,7 +25,8 @@ public sealed record PipelineInput(
     string? GateVerdict = null,
     string? HumanDecision = null,
     bool JobActive = false,
-    bool InPool = false);
+    bool InPool = false,
+    bool StoppedByUsageLimit = false);
 
 /// <summary>One dot: the stage name and its state.</summary>
 public sealed record PipelineDot(string Step, string State);
@@ -76,7 +80,7 @@ public static class PipelineSteps
         var run = item.LastRun;
         var input = new PipelineInput(
             item.State, item.Labels, item.Triage?.Label, run is not null, run?.Outcome, run?.GateVerdict,
-            run?.HumanDecision?.ToString().ToLowerInvariant(), jobActive, item.InPool);
+            run?.HumanDecision?.ToString().ToLowerInvariant(), jobActive, item.InPool, run?.StoppedByUsageLimit == true);
         var dots = Dots(input);
         var (due, label) = ActionDue(dots);
         return new PipelineCard(dots, IsOutsideAutopilot(input), ReleaseOf(item.Labels), due, label, item.Labels ?? [], Stages(dots), DetailOf(item, eventCount), hasSystemDiff && run is not null, byPool || item.InPool, costUsd is { } cost ? PipelineRunView.FormatCost(cost) : null);
@@ -98,11 +102,12 @@ public static class PipelineSteps
 
         var result = run is null ? "" : string.Join(" · ", new[]
         {
-            run.Outcome,
+            run.OutcomeText,
             string.IsNullOrEmpty(run.GateVerdict) ? null : $"gate {run.GateVerdict}",
             run.HumanDecision is { } d ? $"person {d.ToString().ToLowerInvariant()}" : null,
         }.Where(x => !string.IsNullOrEmpty(x)));
-        var note = !string.IsNullOrWhiteSpace(item.Triage?.Reason) ? item.Triage!.Reason : run?.Message ?? "";
+        var note = !string.IsNullOrWhiteSpace(item.Triage?.Reason) ? item.Triage!.Reason
+            : run is { StoppedByUsageLimit: true } ? run.OutcomeText : run?.Message ?? "";
         return new PipelineDetail(meta, result.Length > 0 ? result : "–", string.IsNullOrWhiteSpace(note) ? "–" : note, LogOf(item));
     }
 
@@ -120,8 +125,10 @@ public static class PipelineSteps
 
         var implement = new List<PipelineLogLine>();
         if (!string.IsNullOrWhiteSpace(run.Outcome))
-            implement.Add(new PipelineLogLine(Stamp(run.StartedAt), "agent", "Implement", run.Outcome,
-                string.IsNullOrWhiteSpace(run.Message) ? null : run.Message));
+            implement.Add(run.StoppedByUsageLimit
+                ? new PipelineLogLine(Stamp(run.StartedAt), "agent", "Implement", DotState.Paused, run.OutcomeText)
+                : new PipelineLogLine(Stamp(run.StartedAt), "agent", "Implement", run.Outcome,
+                    string.IsNullOrWhiteSpace(run.Message) ? null : run.Message));
         if (!string.IsNullOrWhiteSpace(run.GateVerdict))
             implement.Add(new PipelineLogLine(Stamp(run.FinishedAt), "gate", "Gate", run.GateVerdict, null));
         if (implement.Count > 0) groups.Add(new PipelineLogGroup("Implement", Stamp(run.StartedAt), Stamp(run.FinishedAt), implement));
@@ -149,7 +156,8 @@ public static class PipelineSteps
 
     /// <summary>
     /// Maps an item to its seven dots (Start, Qualify, Implement, Merge, Verify dev, Verify prod, Done).
-    /// Each dot is <c>done</c>, <c>pending</c>, <c>current</c> or <c>problem</c>.
+    /// Each dot is <c>done</c>, <c>pending</c>, <c>current</c>, <c>problem</c> or <c>paused</c> (Implement only, when a
+    /// usage limit stopped the last run; no human step is due).
     /// <para>
     /// Label convention (compared without regard to case), because the tracker has no fields for these steps:
     /// <c>release:&lt;name&gt;</c> names the release the item ships in; <c>verified:dev</c> says a person checked it on
@@ -182,8 +190,10 @@ public static class PipelineSteps
         var merged = string.Equals(i.HumanDecision, "merged", StringComparison.OrdinalIgnoreCase) || closed || dev;
         var rejectedByPerson = string.Equals(i.HumanDecision, "rejected", StringComparison.OrdinalIgnoreCase) && !merged;
         var gateRejected = string.Equals(i.GateVerdict, "rejected", StringComparison.OrdinalIgnoreCase);
-        var failed = string.Equals(i.RunOutcome, "failed", StringComparison.OrdinalIgnoreCase);
-        var draft = hasRun && !gateRejected && !failed && !merged && !rejectedByPerson;
+        // A run a usage limit stopped is neither a failure nor a draft: the task waits to run again.
+        var paused = i.StoppedByUsageLimit && !merged;
+        var failed = string.Equals(i.RunOutcome, "failed", StringComparison.OrdinalIgnoreCase) && !paused;
+        var draft = hasRun && !gateRejected && !failed && !paused && !merged && !rejectedByPerson;
 
         var started = !string.IsNullOrEmpty(i.TriageLabel) || hasRun || i.InPool || i.JobActive || merged;
         var start = started ? DotState.Done : DotState.Current;
@@ -195,6 +205,7 @@ public static class PipelineSteps
         if (merged) implement = DotState.Done;
         else if (i.JobActive) implement = DotState.Current;
         else if (gateRejected || failed || rejectedByPerson) implement = DotState.Problem;
+        else if (paused) implement = DotState.Paused;
         else if (hasRun) implement = DotState.Done;
         else if (ready) implement = DotState.Current;
         else implement = DotState.Pending;

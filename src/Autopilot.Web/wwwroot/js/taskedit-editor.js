@@ -1,6 +1,7 @@
 import { h } from './dom.js';
 import { attachmentName, attachmentUrl, imageInput } from './attachments.js';
 import { HelperBar, ReadStrip } from './taskedit-lines.js';
+import { lockIcon } from './taskedit-lock.js';
 
 /** Escapes &, <, >, " and ' so the text can never become live HTML. */
 export function escapeHtml(text) {
@@ -101,7 +102,8 @@ export function TextEditor({ store, readOnly = false, value, helper, project } =
   const tab = (label, mode) => h('button', { type: 'button', class: 'te-mode', 'data-mode': mode, role: 'tab', onclick: () => show(mode) }, label);
   const write = tab('Write', 'write');
   const view = tab('Preview', 'preview');
-  const bar = h('div', { class: 'te-modes', role: 'tablist' }, write, view);
+  const bar = h('div', { class: 'te-modes', role: 'tablist' }, write, view, readOnly ? lockIcon('te-text-lock') : null);
+  if (readOnly) area.className += ' is-locked';
   let helperBar = null;
   let readStrip = null;
   if (helper) {

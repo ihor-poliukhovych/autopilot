@@ -2,9 +2,11 @@ using Autopilot.Core;
 using Autopilot.Core.Config;
 using Autopilot.Core.Facts;
 using Autopilot.Core.Gate;
+using Autopilot.TestSupport;
 
 namespace Autopilot.Cli.Tests;
 
+[Collection(ProcessStateCollection.Name)]
 public sealed class GateFactsCollectorTests
 {
     private static readonly Evidence NoEvidence = new("001", null, null, null);
@@ -13,6 +15,9 @@ public sealed class GateFactsCollectorTests
     /// A stand-in for dotnet, put first on PATH: "dotnet test ..." runs this script. It copies result.trx
     /// of the checked-out commit (the current folder) into the --results-directory it was given and prints
     /// a misleading summary line that must not be used for counting.
+    /// The TRX is written with <c>type</c>, not <c>copy</c>: copy keeps the time stamp of the checked-out file, and
+    /// the collector counts only TRX files written after the test command started (with two seconds of slack). A
+    /// build slower than that, on a busy machine, made the result look old and the counts unknown.
     /// </summary>
     private const string FakeDotnet = """
         @echo off
@@ -26,7 +31,7 @@ public sealed class GateFactsCollectorTests
         echo Passed!  - Failed: 0, Passed: 999, Skipped: 0, Total: 999
         if exist "%CD%\two.template" copy /y "%CD%\two.template" "%CD%\out.xml" >nul
         if "%RD%"=="" exit /b 7
-        copy /y "%CD%\result.trx" "%RD%\r.trx" >nul
+        type "%CD%\result.trx" > "%RD%\r.trx"
         """;
 
     internal static string Trx(int total, int notExecuted, int failed = 0) => $"""
@@ -41,18 +46,16 @@ public sealed class GateFactsCollectorTests
     private static Dictionary<string, string> Files(string trx) => new() { ["result.trx"] = trx };
 
     /// <summary>
-    /// Puts the fake dotnet first on PATH until disposed. PATH is shared by the whole test process, so
-    /// only one test at a time may hold it; no other test of this assembly runs dotnet.
+    /// Puts the fake dotnet first on PATH until disposed. PATH is shared by the whole test process, so every test
+    /// class that uses this is in the <see cref="ProcessStateCollection"/>: its tests run one at a time and alone.
     /// </summary>
     internal sealed class FakeDotnetOnPath : IDisposable
     {
-        private static readonly SemaphoreSlim PathLock = new(1, 1);
         private readonly TempFolder _tools;
         private readonly string? _path;
 
         public FakeDotnetOnPath()
         {
-            PathLock.Wait();
             _tools = new TempFolder();
             _path = Environment.GetEnvironmentVariable("PATH");
             _tools.Write("dotnet.cmd", FakeDotnet.Replace("\n", "\r\n", StringComparison.Ordinal));
@@ -63,7 +66,6 @@ public sealed class GateFactsCollectorTests
         {
             Environment.SetEnvironmentVariable("PATH", _path);
             _tools.Dispose();
-            PathLock.Release();
         }
     }
 
@@ -239,13 +241,13 @@ public sealed class GateFactsCollectorTests
             heads.Add(await repo.Git.GetCommitAsync(name));
         }
 
-        // Every build appends a line; the build is slow enough that both gates reach the base while it runs. It
-        // touches result.trx after the wait, so the copy the fake dotnet makes is newer than the test run's start.
+        // Every build leaves a file. The ping keeps the base build open long enough for the other gate to arrive
+        // while it runs; the result does not depend on it (a gate that arrives later reads the cached result).
         var builds = cache.Combine("builds");
         Directory.CreateDirectory(builds);
         var config = new AutopilotConfig
         {
-            Commands = new CommandsConfig { Build = $"ping -n 3 127.0.0.1 >nul & copy /b result.trx +,, >nul & for %I in (.) do echo built> \"{builds}{Path.DirectorySeparatorChar}%~nxI.txt\"", Test = "dotnet test" },
+            Commands = new CommandsConfig { Build = $"ping -n 3 127.0.0.1 >nul & for %I in (.) do echo built> \"{builds}{Path.DirectorySeparatorChar}%~nxI.txt\"", Test = "dotnet test" },
         };
         var cacheFolder = cache.Combine("gate-base");
         GateFactsCollector Collector() => new(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cacheFolder };

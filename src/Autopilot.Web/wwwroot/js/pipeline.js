@@ -1,6 +1,18 @@
 import { get, post } from './api.js';
 import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, svgIcon } from './dom.js';
 import { filterChip, sortHeader } from './ui.js';
+
+// The sign-in helpers load on demand: only a task whose run failed with "Not logged in" needs them.
+// The one test for "not signed in" text lives in claudeaccount.js; the slot fills once it has loaded.
+export function signInBannerFor(groups, note) {
+  const slot = h('div', { 'data-part': 'not-signed-in' });
+  const ready = import('./claudeaccount.js').then(m => {
+    const message = m.signInMessageFor(groups, note);
+    if (message) slot.append(m.notSignedInBanner(message));
+  }).catch(() => {});
+  slot.ready = ready;
+  return slot;
+}
 import { tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows } from './pipeline-list.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -136,7 +148,7 @@ export function activityRank(item, card, job) {
   if (job) return 0;
   const r = item.lastRun;
   if (card && card.actionDue) return 1;
-  if (r && r.humanDecision !== 'merged' && /fail|error|cancel/i.test(String(r.outcome || ''))) return 5;
+  if (r && r.humanDecision !== 'merged' && !r.stoppedByUsageLimit && /fail|error|cancel/i.test(String(r.outcome || ''))) return 5;
   if (/park/i.test(String(item.state || ''))) return 5;
   const stage = stageOf(item, null);
   if (stage === 'person') return 1;
@@ -200,7 +212,7 @@ export function liveStages(stages, steps) {
   });
 }
 
-const CHIP_LABEL = { off: 'not run', current: 'running', problem: 'problem', done: 'done', pending: 'pending' };
+const CHIP_LABEL = { off: 'not run', current: 'running', problem: 'problem', paused: 'paused', done: 'done', pending: 'pending' };
 
 /** A model id as people say it: "claude-opus-5-5" becomes "Opus 5.5"; other ids stay as they are, none is "default model". */
 export function shortModel(id) {
@@ -354,17 +366,18 @@ export function logBlock(log, ctx) {
     groups.map((g, n) => {
       const range = [g.from, g.to].filter(Boolean).map(dayOf).filter((x, i, a) => a.indexOf(x) === i).join(' – ');
       const problem = g.lines.some(l => l.problem);
+      const paused = g.lines.some(l => l.state === 'paused');
       const last = n === groups.length - 1;
-      // The track of a stage is green when it passed, red when a line failed; the newest stage that still runs stays grey.
-      const track = problem ? 'wait' : !last || g.lines.every(l => l.state !== 'running') ? 'done' : 'now';
-      return h('details', { class: `slog log-group ${track}${problem ? ' has-problem' : ''}`, 'data-stage': g.stage, open: last || problem },
+      // The track of a stage is green when it passed, red when a line failed, amber when a usage limit paused it; the newest stage that still runs stays grey.
+      const track = problem ? 'wait' : paused ? 'hold' : !last || g.lines.every(l => l.state !== 'running') ? 'done' : 'now';
+      return h('details', { class: `slog log-group ${track}${problem ? ' has-problem' : ''}`, 'data-stage': g.stage, open: true },
         h('summary', { class: 'log-heading' }, g.stage, range ? h('span', {}, ` ${range}`) : null),
         h('div', { class: 'log' }, g.lines.map(l => {
-          const state = l.problem ? 's-wait' : /^(done|passed|merged|answered|created|succeeded|ok)$/i.test(l.state || '') ? 's-ok' : '';
+          const state = l.state === 'paused' ? 's-hold' : l.problem ? 's-wait' : /^(done|passed|merged|answered|created|succeeded|ok)$/i.test(l.state || '') ? 's-ok' : '';
           const cell = (x, c) => h('span', { class: c, title: x || null }, x || '');
           let row = null;
           const openLog = openLogLink(l, ctx, () => row);
-          row = h('div', { class: `log-line${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}` },
+          row = h('div', { class: `log-line${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}${l.state === 'paused' ? ' paused' : ''}` },
             l.problem ? h('span', { class: 'sr-only' }, 'Problem: ') : null,
             h('span', { class: 'lt', title: l.time || null }, clockOf(l.time)), ' ', cell(l.actor, 'la'), ' ', cell(l.step, 'ls'), ' ', cell(l.state, `lst ${state}`.trim()), ' ',
             h('span', { class: 'lm' }, l.message || '', l.href ? [' ', h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link')] : null, openLog ? [' ', openLog] : null));
@@ -395,10 +408,11 @@ export function costBlock(cost) {
     secHead('Cost', h('span', { class: 'c' }, h('b', { class: 'mono', 'data-row': 'cost-total' }, cost.total), ' at API prices')),
     h('table', { class: 'costs' }, h('tbody', {},
       cost.rows.map(r => h('tr', { 'data-row': 'cost-run' },
-        h('td', {}, r.name, ' ', h('span', { class: 'tok' },
-          `${fmt(r.inputTokens)} in · ${fmt(r.outputTokens)} out · ${fmt((r.cacheReadTokens || 0) + (r.cacheCreationTokens || 0))} cache`)),
+        h('td', { class: 'nm' }, r.name),
+        h('td', { class: 'tok' },
+          `${fmt(r.inputTokens)} in · ${fmt(r.outputTokens)} out · ${fmt((r.cacheReadTokens || 0) + (r.cacheCreationTokens || 0))} cache`),
         h('td', { class: 'd', title: r.startedAt || null }, dayOf(r.startedAt), ' '), h('td', { class: 'n' }, r.amount))),
-      h('tr', { class: 'tot' }, h('td', {}, 'Total'), h('td', { class: 'd' }), h('td', { class: 'n' }, cost.total)))),
+      h('tr', { class: 'tot' }, h('td', { class: 'nm' }, 'Total'), h('td', { class: 'tok' }), h('td', { class: 'd' }), h('td', { class: 'n' }, cost.total)))),
     h('p', { class: 'muted small' }, `${fmt(cost.inputTokens)} in · ${fmt(cost.outputTokens)} out · ${fmt(cost.cacheTokens)} cache tokens`,
       cost.runsWithoutCost ? ` · ${cost.runsWithoutCost} run${cost.runsWithoutCost === 1 ? '' : 's'} without a cost (n/a)` : '',
       cost.note ? ` · ${cost.note}` : ''));
@@ -697,6 +711,9 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   c = c || { dots: [], stages: [] };
   const d = c.detail || { meta: [], result: '–', note: '–' };
   const meta = d.meta.map(p => h('span', {}, p.href ? h('a', { href: p.href, target: '_blank', rel: 'noopener' }, p.text) : p.text));
+  // The task's own branch, on every tab of the panel (Tasks page and Pipeline page).
+  const taskBranch = item.lastRun && item.lastRun.branch;
+  if (taskBranch) meta.push(h('span', { 'data-row': 'task-branch', title: 'The branch of this task' }, 'Branch ', h('code', {}, taskBranch)));
   const { result, note } = d;
   const tabs = panelTabs(item, c, steps, jobs);
   const active = resolveTab(item, c, tabState.tab, from, steps, jobs);
@@ -724,6 +741,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
         h('button', { type: 'button', class: 'link', 'data-action': 'edit-task', onclick: () => choose('task') }, 'Edit task'), triageAgain) : null),
     meta.length ? h('div', { class: 'meta pdetail-meta' }, meta) : null,
     body || h('div', { class: 'pdetail-pipeline' },
+      signInBannerFor(panelLog(steps, d.log), note),
       nextBanner(key, item, jobs, reload, { pool: opts.pool, running: opts.running, edit: () => choose('task') }),
       stepper(stages, steps && steps.models, (nextState(item, jobs, { pool: opts.pool, running: opts.running }) || {}).reason),
       pipelineEmpty(item, steps, jobs),
@@ -884,7 +902,7 @@ export async function render({ view, key, rest, go }) {
       const empty = rows.length ? null : emptyState(filters.running ? 'Nothing runs right now.' : 'No work item matches these filters.', null, 'Nothing to show');
       list.className = compact ? 'plist panel compact' : 'plist panel';
       clear(list);
-      list.append(compact ? h('div', { class: 'list-head' }, h('span', {}, 'Work item'), h('span', {}, 'Last')) : ui.head, ...built, ...(empty ? [empty] : []));
+      list.append(compact ? h('div', { class: 'list-head' }, h('span', {}, 'Work item')) : ui.head, ...built, ...(empty ? [empty] : []));
     };
     const clearAll = () => {
       for (const name of Object.keys(picks)) { picks[name] = []; ui.chips[name].choose([]); }
@@ -944,6 +962,9 @@ function rowTop(list, id) {
   return row && typeof row.getBoundingClientRect === 'function' ? row.getBoundingClientRect().top : null;
 }
 
+/** True when a job's message says the account hit its usage limit (the phrases of UsageLimit in the core). */
+export const isUsageLimitText = text => /usage limit|limit will reset|hit your\s+(?:[\w-]+\s+){0,2}limit/i.test(text || '');
+
 // ---- one job, live ----
 async function renderJob({ view, key }, id) {
   const holder = h('div', {}, loading());
@@ -959,7 +980,8 @@ async function renderJob({ view, key }, id) {
       ['Build, tests and gate', /gate|build|test/i.test(job.step || '') ? 'active' : (job.isActive ? 'pending' : 'done'), ''],
       ['Draft PR', job.status === 'succeeded' ? 'done' : 'pending', ''],
     ];
-    if (job.status === 'failed' || job.status === 'cancelled') steps.push([job.status === 'failed' ? 'Failed' : 'Cancelled', 'fail', job.message || '']);
+    if (job.status === 'failed' && isUsageLimitText(job.message)) steps.push(['Paused: usage limit', 'wait', job.message]);
+    else if (job.status === 'failed' || job.status === 'cancelled') steps.push([job.status === 'failed' ? 'Failed' : 'Cancelled', 'fail', job.message || '']);
     holder.append(
       h('p', { class: 'crumbs' }, h('a', { href: link(key, 'pipeline') }, 'Pipeline'), ' / task #', job.workItemId),
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, `Task #${job.workItemId}`),

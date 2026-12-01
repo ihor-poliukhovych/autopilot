@@ -11,9 +11,7 @@
   <header class="topbar">
     <a class="brand" href="#/" aria-label="Autopilot home"><span class="brand-ring" aria-hidden="true"></span><span>Autopilot</span></a>
     <div class="topbar-end">
-      <label class="switcher"><span>Project</span>
-        <select id="project-switch" aria-label="Project"></select>
-      </label>
+      <div class="pswitch" id="project-switch"></div>
       <a id="status-chip" class="chip" href="#/projects" hidden></a>
       <button id="autopilot-toggle" class="apm" type="button" role="switch" aria-checked="false" data-part="autopilot-header-switch" title="Autopilot mode: let the agent answer questions for you (every project)"><span class="knob" aria-hidden="true"></span><span>Autopilot mode</span></button>
       <div class="theme-icons" role="group" aria-label="Theme" data-part="theme">
@@ -25,6 +23,7 @@
       <div id="update-host" class="update-host" hidden></div>
     </div>
   </header>
+  <div id="pause-host" class="pause-host" hidden></div>
   <nav id="tabs" class="tabs" aria-label="Sections"></nav>
   <main id="view" tabindex="-1"></main>
   <footer class="timing"><span id="app-version"></span><span id="timing" role="status"></span></footer>

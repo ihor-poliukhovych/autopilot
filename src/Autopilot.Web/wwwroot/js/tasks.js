@@ -4,7 +4,7 @@ import { filterChip } from './ui.js';
 import { modelPanel } from './modelpanel.js';
 import { defaultFilter, isChanged, isFiltered, taskEntries, matches, chipOptions, pruneTree, sortNodes, plainLabels, dependsOn } from './tasks-filter.js';
 import { expandedStore, findNode } from './tree.js';
-import { parseEditRoute, renderShell } from './taskedit.js';
+import { parseEditRoute, renderShell, shellOptions } from './taskedit.js';
 import { taskActions } from './taskedit-actions.js';
 import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel, runningOf, poolStateOf } from './pipeline.js';
 import { descriptionNodes, imageInput } from './attachments.js';
@@ -32,10 +32,12 @@ export async function render(ctx) {
   ctx.view.append(top, layout);
 
   const select = async id => {
+    const wasNarrow = !!sel.id;
     sel.id = id === null ? null : String(id);
     paintLayout();
     replaceHash(`#/p/${encodeURIComponent(ctx.key)}/tasks${sel.id ? '/' + encodeURIComponent(sel.id) : ''}`);
-    sel.paintList();
+    // The narrow list has other rows than the table: draw them again when the list changes shape.
+    if (wasNarrow !== !!sel.id && sel.data && sel.repaint) sel.repaint(); else sel.paintList();
     await sel.loadDetail();
     // The task opens level with the view; the list is not moved (D-045, panelOffset( in pipeline.js).
     if (sel.id) placePanel(right);
@@ -45,7 +47,11 @@ export async function render(ctx) {
     if (!sel.id) return;
     right.append(h('div', { class: 'tt-close-row' },
       h('button', { type: 'button', class: 'link tt-close', 'data-action': 'close-task', 'aria-label': 'Close the task and show the whole table', onclick: () => select(null) }, 'Close')));
-    if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) { right.append(renderShell(sel.id, { actions: taskActions(ctx.key), imageProject: ctx.key, onBack: () => select(null) })); return; }
+    if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) {
+      const opts = await shellOptions(ctx.key, sel.id, get, { actions: taskActions(ctx.key), imageProject: ctx.key, onBack: () => select(null) });
+      right.append(renderShell(sel.id, opts));
+      return;
+    }
     const group = findNode(sel.tree || [], sel.id);
     const box = h('div', { class: 'stack' });
     right.append(box);
@@ -126,6 +132,38 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
     form.append(h('div', { class: 'card row' }, picker, h('button', { type: 'button', onclick: () => clear(form) }, 'Cancel')));
   };
 
+  // Read only (task 269): the summary of a pool run for this group. It adds nothing and starts nothing; there is only Cancel.
+  const openRunSummary = async () => {
+    clear(form);
+    let s;
+    try { s = await get(`${base(key)}/pool/group/${encodeURIComponent(group.id)}/summary`); }
+    catch (e) { toast(e.message, true); return; }
+    const st = s.settings;
+    const row = (label, value) => h('div', { class: 'row' }, h('span', { class: 'muted' }, label), h('span', { 'data-field': label }, String(value)));
+    form.append(h('section', { class: 'card stack', 'data-part': 'group-run-summary' },
+      h('h3', {}, `Run pool for group #${s.groupId}`),
+      row('Tasks', s.taskCount), row('Open', s.openCount), row('Done', s.doneCount),
+      row('Estimated agent runs', s.estimatedAgentRuns),
+      row('Integration branch', s.integrationBranch ?? 'none (integration is off)'),
+      row('Agents at once', st.concurrency), row('Retries', st.retries), row('Overlap', st.overlap),
+      row('Without a person', st.unattended ? 'yes' : 'no'),
+      row('Stops at usage', `${st.stopAtUsagePercent}%`),
+      row('Daily agent runs', st.maxAgentRuns ?? 'no limit'),
+      s.message ? h('p', { class: 'muted', 'data-part': 'group-run-message' }, s.message) : null,
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'primary', 'data-action': 'confirm-group-run', onclick: confirmRun }, 'Confirm'),
+        h('button', { type: 'button', 'data-action': 'cancel-group-run', onclick: () => clear(form) }, 'Cancel'))));
+  };
+
+  // Only this click adds the open tasks to the pool and starts it; the server checks idle and pause like Run pool.
+  const confirmRun = async () => {
+    try {
+      await post(`${base(key)}/pool/group/${encodeURIComponent(group.id)}/run`, {});
+      toast('Pool started for this group.');
+      clear(form);
+    } catch (e) { toast(e.message, true); }
+  };
+
   holder.append(
     h('div', { class: 'page-head' }, h('div', {},
       h('div', { class: 'row' }, h('span', { class: 'chip tree-kind' }, group.kind || 'group'), h('span', { class: 'inbox-id' }, `#${group.id}`)),
@@ -139,7 +177,8 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
     h('div', { class: 'row group-actions' },
       h('button', { type: 'button', class: 'primary', onclick: () => openForm('New task in this group', true, createIn) }, '+ New task in this group'),
       h('button', { type: 'button', onclick: () => openForm('New sub-group', false, (t) => createIn(t, '')) }, '+ New sub-group'),
-      h('button', { type: 'button', onclick: openMove }, 'Move group...')),
+      h('button', { type: 'button', onclick: openMove }, 'Move group...'),
+      h('button', { type: 'button', 'data-action': 'run-pool-group', onclick: openRunSummary }, 'Run pool for this group')),
     form,
     h('section', { class: 'card stack', 'data-part': 'group-children' },
       h('h2', {}, 'Inside this group'),
@@ -320,7 +359,7 @@ async function renderList(ctx, sel, select) {
       : filtered ? pruneTree(base0, keep) : base0;
     const rows = treeRows(sortNodes(nodes, sort, byId, cards, jobs), byId, expanded);
     renderTable(box, rows, {
-      cards, jobs, triageJobs: data.triageJobs || {}, expanded, nodes: tree || [],
+      narrow: !!sel.id, cards, jobs, triageJobs: data.triageJobs || {}, expanded, nodes: tree || [],
       onSelect: select, onRepaint: paint, check, sort,
       onSort: next => { sort = next; paint(); },
       onMove: tree && data.localTasks ? (id, parentId) => moveTo([id], parentId) : null,
@@ -362,6 +401,7 @@ async function renderList(ctx, sel, select) {
   const loadAndSync = load;
   load = async () => { const d = await loadAndSync(); syncPoll(d); return d; };
 
+  sel.repaint = paint;
   sel.reloadList = () => load().catch(() => {});
   await load();
   return () => { stopped = true; if (timer) clearInterval(timer); timer = null; clearTimeout(debounce); live.stop(); };

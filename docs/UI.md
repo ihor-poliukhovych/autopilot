@@ -159,6 +159,19 @@ page, *Review the project*, shows all of it at once:
   branch exists, the build and the tests pass on a clean checkout of the base branch (this can take
   a few minutes), the paths exist, and for Azure DevOps the variables are set and the connection works.
   *Create the project* is enabled only when none fails; the server checks again when you create it.
+- **The build and the tests run once.** The server keeps the last *passed* build and test result,
+  keyed by the build command, the test command, the folder, the base branch and the head commit of
+  the base branch (`SetupService`). Opening the review page, pressing *Add*, and the step by step
+  route (step 2, summary, *Add*) reuse it, so they run once. A changed value or a new commit on the
+  base branch runs them again; a failed or skipped result is never kept. The page says "the last
+  passed result is reused", and *Run the checks again* (in the step view *Check this step*) always runs
+  them for real. The decision is made on the server; the browser can only ask for a real run
+  (`force`), a result or flag it sends is ignored. The cheap checks run every time.
+- **No analysis in the wizard.** The agent analysis of the repository (knowledge base proposals) is not
+  part of adding a project. It is a button on the Knowledge page, *Analyze the repository*: it reads the
+  estimate (`GET /onboarding/estimate`), shows the cost (agent runs, steps, tokens) and asks. Only the
+  confirm calls `POST /onboarding/start` with `{ "confirm": true }`; Cancel sends nothing. While it runs
+  the page reads `GET /onboarding/state`, and when it finishes it links to the proposals.
 
 What the analysis looks for is described in the decision record D-017 (stacks, commands, writable and
 risk paths, rule documents, the task source from the remote). A folder inside a repository means the
