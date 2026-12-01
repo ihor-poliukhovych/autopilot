@@ -36,7 +36,7 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | `master.stayHuman` | Categories that always stay with a person in Autopilot mode. Default `["secrets", "paid"]`. |
 | `selfCheckMinutes` | How often the pool checks itself while Autopilot mode is on, in minutes. Default 20, at least 5. Each check writes one `SelfCheck` pool event ("Self-check: ok/warning/problem. ..."); a problem shows as a banner on the Pool page. The check only reads. |
 | `onFailure` | A task that failed for its own reasons is tried again `retries` times with the master's notes, then parked. `pauseMinutes` is how long an infrastructure failure pauses the pool. |
-| `retry.continue` | `true` (default): a retry starts from the previous attempt's kept branch (`<prefix><id>-attempt-N`, the latest), merged with the current base, and its prompt lists the earlier reviewer and gate findings. If the merge conflicts the retry starts clean and the log says so. `false`: every attempt starts clean. |
+| `retry.continue` | `true` (default): a retry starts from the previous attempt's kept branch (`<prefix><id>-attempt-N`, the latest), merged with the current base, and its prompt lists the earlier reviewer and gate findings. If the merge conflicts, an implementer run resolves it and then the build and test commands run; a command that fails is a finding for the next implementer round. Only a conflict that stays unresolved makes the retry start clean: the log says so and the kept branch stays (D-065). A usage limit or a lost sign-in during that run ends the attempt without a clean start. `false`: every attempt starts clean. |
 | `retry.resumeSession` | `true` (default, needs `retry.continue`): Claude Code keeps the conversation of an implementer run on this machine (`~/.claude/projects`), and an interrupted run is resumed. `false`: nothing is kept, the next run starts a new conversation on the saved code. |
 | `triage.concurrency` | Default 3, at least 1. While a pool run works, queued tasks without a valid stored triage are triaged in the background, in queue order, this many at a time. Each triage counts against the budget. Two triages of one task never run at once. A task still untriaged keeps the whole-project path and waits as before. |
 | `alwaysAsk` | Topics the master never decides. A question about one of them parks the task. |
@@ -164,7 +164,9 @@ its verdict, an ordered list of 2 to 6 slices, each with a `title` and a `descri
   or fewer runs those tests once more, alone, as the gate does; when they pass, the check passes and the run
   log names them as flaky (D-061). The check after a fix (the green-test step) does the same.
 - **One review, one gate, one merge.** The reviewer reads the whole change after the last slice, or
-  after each slice when `reviewEachSlice` is `true`. Then the task gets exactly one gate and one merge.
+  after each slice when `reviewEachSlice` is `true`. Then the task gets exactly one gate and one merge. A slice is
+  committed before its review. A review or fix that a stop or a usage limit interrupted is not lost: without an
+  answer the reviewer reads the slice again, and its findings go to the next slice, which must fix them (D-065).
 - **A failed slice keeps the earlier ones.** When slice 3 fails (the run, its build or its tests), slices
   1 and 2 stay committed on the kept branch, and the retry (with `retry.continue`) starts at slice 3.
 - **Shown while it runs.** The run log writes `implementer, slice 2 of 4: <title>` and the Pool page
@@ -222,13 +224,14 @@ window, a killed process, a reboot) goes on with its work too (D-059):
 | a slice of a plan | the finished slices, and the edits and conversation of the current one | the rest of the current slice |
 | the red-test step | nothing | the whole attempt, on a clean start |
 | a review fix or a conflict run | the commits and edits | an implementer run over the saved code, in a new conversation |
+| the review or fix of one slice | the slice, the edits and what the reviewer asked for | the review (if it had not answered), else the next slice fixes the findings too |
 | review | the implementer's change | the review |
 | gate | the change and the review | the gate (no agent) |
 | merge | the change and the review; a merge that landed counts | if it did not land: the gate, publish and the merge (no agent) |
 
 Ctrl+C commits the edits before the process ends. After a kill or a reboot the next run does it. A run
-starts over when the task text changed, when merging the base into the kept branch conflicts, or with
-`retry.continue: false`. A repeated agent run counts against `budget.maxAgentRuns`. A restart uses no
+starts over when the task text changed, when a conflict between the base and the kept branch stays unresolved, or
+with `retry.continue: false`. A repeated agent run counts against `budget.maxAgentRuns`. A restart uses no
 retry. If only the pool process was killed, check that none of its `claude` processes still runs before
 you start the pool again.
 
