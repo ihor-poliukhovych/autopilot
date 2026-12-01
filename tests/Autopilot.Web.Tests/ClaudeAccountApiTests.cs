@@ -52,7 +52,7 @@ public sealed class ClaudeAccountApiTests
         var settings = WwwrootFiles.Read("js/settings.js");
         var account = WwwrootFiles.Read("js/claudeaccount.js");
 
-        Assert.Contains("{ id: 'claude', title: 'Claude Code account'", settings);
+        Assert.Contains("claudeAccountBlock(key)", settings);
         Assert.Contains("post('/claude/login')", account);
         Assert.Contains("get('/claude/account')", account);
     }
