@@ -97,8 +97,20 @@ pre { background: var(--log); border: 1px solid var(--line); border-radius: var(
 .brand:hover { text-decoration: none; }
 .brand-ring { width: 20px; height: 20px; border-radius: 50%; border: 5px solid var(--blue); background: var(--surface); flex: none; }
 .topbar-end { margin-left: auto; display: flex; align-items: center; gap: 12px; font-size: 13px; flex-wrap: wrap; }
-.switcher { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); }
-.switcher select { max-width: 46vw; height: 32px; min-height: 32px; padding: 0 10px; font-size: 13px; }
+/* Project switcher (#195): button + popover, a bottom sheet at phone width. */
+.pswitch { --ps-hue: 210; position: relative; display: inline-flex; }
+.ps-btn { display: inline-flex; align-items: center; gap: 8px; max-width: 46vw; padding: 0 10px; }
+.ps-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ps-mark { flex: none; width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; font-weight: 700; line-height: 1; color: var(--surface); background: hsl(var(--ps-hue) 55% 42%); }
+.ps-pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; min-width: 240px; max-width: 90vw; padding: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
+.ps-pop[hidden] { display: none; }
+.ps-list { list-style: none; margin: 0; padding: 0; }
+.ps-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
+.ps-row:hover, .ps-row:focus-visible { background: var(--sel); }
+.ps-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ps-check { width: 14px; color: var(--link); font-weight: 700; }
+.ps-divider { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
+.ps-add { width: 100%; justify-content: center; }
 .chip { min-height: 26px; display: inline-flex; align-items: center; gap: 7px; padding: 0 10px; border-radius: var(--radius-pill); font-size: var(--fs-sm); font-weight: 600; background: var(--raised); color: var(--muted); text-decoration: none; white-space: nowrap; }
 .chip:hover { text-decoration: none; }
 .chip .dot { width: 7px; height: 7px; border: 0; background: currentColor; }
@@ -654,8 +666,9 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
   .update-pill-label { display: none; }
   .update-pop { width: min(340px, 100%); }
   .brand { font-size: 18px; }
-  .switcher > span:first-child { display: none; }
-  .switcher select { max-width: 52vw; min-width: 0; }
+  .ps-btn { max-width: 52vw; min-width: 0; }
+  .ps-pop { position: fixed; left: 0; right: 0; bottom: 0; top: auto; max-width: none; border-radius: 12px 12px 0 0; padding: 10px 12px 16px; }
+  .ps-row { min-height: 44px; }
   .apm { padding-right: 9px; }
   .tabs { padding: 0 var(--page-pad); flex-wrap: wrap; }
   .tabs a { flex-shrink: 0; white-space: nowrap; padding: 8px 10px 10px; }
