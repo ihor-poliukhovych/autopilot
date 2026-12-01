@@ -70,7 +70,7 @@ export async function render({ view, key }) {
     const stat = (label, value, hot) => h('span', { class: hot ? 'hot' : null }, label, h('b', {}, String(value)));
     clear(stats).append(
       stat('Waits for you', items.length, items.length > 0),
-      stat('Parked', items.filter(i => i.kind === 'parked' || (i.kind === 'question' && i.parkReason)).length),
+      stat('Parked', items.filter(i => i.kind === 'parked' || i.kind === 'done' || (i.kind === 'question' && i.parkReason)).length),
       stat('Open questions', questions().length),
       stat('Answered by the master today', answered.length));
   }
@@ -145,6 +145,21 @@ export async function render({ view, key }) {
       return { el: li, age };
     }
 
+    if (item.kind === 'done') {
+      const local = item.question?.canAnswer !== false;
+      const busy = working.has(item.id);
+      put(li,
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, item.proven ? 'Done: proven' : 'Done?'), idLink, title,
+          h('span', { class: 'w-end' }, age, h('a', { class: 'lnk', href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
+        h('div', { class: 'w-why wrap done-evidence' }, String(item.parkReason || '').split('\n').map(line => h('div', {}, line))),
+        local
+          ? h('div', { class: 'w-acts' },
+            h('button', { type: 'button', class: item.proven ? 'primary sm' : 'outline sm', disabled: busy, onclick: () => closeDone(item) }, 'Close task'),
+            h('button', { type: 'button', class: 'outline sm', disabled: busy, onclick: () => buildAnyway(item) }, 'Not done, build it'))
+          : h('p', { class: 'qfoot' }, 'This task lives in the tracker. Close it there, or say in a comment what is missing.'));
+      return { el: li, age };
+    }
+
     // A question.
     const q = item.question || {};
     const parkedChip = item.parkReason ? h('span', { class: 'kind act', title: item.parkReason }, 'Parked') : null;
@@ -167,6 +182,30 @@ export async function render({ view, key }) {
         : answerForm(item, q));
     return { el: li, age };
   }
+
+  async function act(item, work) {
+    const id = item.id;
+    if (working.has(id)) return;
+    working.add(id); paint();
+    try { await work(); } catch (e) { toast(e.message, true); }
+    working.delete(id);
+    await load().catch(() => paint());
+  }
+
+  const closeDone = item => act(item, async () => {
+    await post(`${base(key)}/tasks/${encodeURIComponent(item.id)}/close`);
+    toast(`#${item.id} is closed. Reopen it on the Tasks page if that was wrong.`);
+  });
+
+  const buildAnyway = item => act(item, async () => {
+    const result = await post(`${base(key)}/tasks/${encodeURIComponent(item.id)}/answer-and-continue`,
+      { text: 'This is not done yet. Check each acceptance criterion and build what is missing.' });
+    toast(`#${item.id} is in the pool and triage runs again.`);
+    if (result && result.note) {
+      toast(result.note, true);
+      triageAndWait(key, item.id, () => stopped, () => {}).then(() => load()).catch(e => toast(e.message, true));
+    }
+  });
 
   function noteFor(id) {
     let note = notes.get(id);
@@ -225,7 +264,7 @@ export async function render({ view, key }) {
   function paintAnswered() {
     answeredCount.textContent = String(answered.length);
     if (!answered.length) {
-      clear(answeredBody).append(h('p', { class: 'dec-empty' }, 'Nothing answered by the master today.'));
+      clear(answeredBody).append(h('p', { class: 'dec-empty' }, 'Nothing answered or put back by the master today.'));
       return;
     }
     // Many answers on a busy day: the newest 20 first, the rest behind "Show all".
@@ -236,9 +275,17 @@ export async function render({ view, key }) {
       h('span', { class: 'w', title: d.question }, firstLine(d.question)),
       h('span', { class: 'a', title: d.reason || '' }, d.answer),
       h('button', { type: 'button', class: 'link undo', onclick: async () => {
-        const ok = await ask({ title: 'Undo this answer?', confirm: 'Undo', body: h('p', {}, `The master's answer leaves task #${d.workItemId}, which goes back in the pool. A question meant for you opens here again.`) });
+        const putBack = d.kind === 'put-back';
+        const ok = await ask(putBack
+          ? { title: 'Undo this put-back?', confirm: 'Undo', body: h('p', {}, `Task #${d.workItemId} leaves the pool and is parked again. The pool does not put it back until you do.`) }
+          : { title: 'Undo this answer?', confirm: 'Undo', body: h('p', {}, `The master's answer leaves task #${d.workItemId}, which goes back in the pool. A question meant for you opens here again.`) });
         if (!ok) return;
-        try { await post(`${base(key)}/pool/decisions/${d.id}/revert`); toast('Undone.'); await load(); } catch (e) { toast(e.message, true); }
+        try {
+          const result = await post(`${base(key)}/pool/decisions/${d.id}/revert`);
+          if (result && result.reverted === false) toast(putBack ? `Not undone. #${d.workItemId} may be running: pause the pool first.` : 'Not undone.', true);
+          else toast('Undone.');
+          await load();
+        } catch (e) { toast(e.message, true); }
       } }, 'Undo'))));
     if (visible.length < answered.length) {
       answeredBody.append(h('div', { class: 'dec-more' }, h('button', { type: 'button', class: 'link', onclick: () => { showAllAnswered = true; paintAnswered(); } }, `Show all ${answered.length}`)));

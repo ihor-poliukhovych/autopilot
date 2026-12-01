@@ -7,7 +7,7 @@ import { waited } from './inbox.js';
 // today (inbox/answered) are a count with a link to that project's Inbox, so they can be reviewed.
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
-const KIND = { paused: 'Paused', parked: 'Parked', question: 'Question' };
+const KIND = { paused: 'Paused', parked: 'Parked', question: 'Question', done: 'Done?' };
 
 /** Reads every project's inbox; one failing project becomes an error entry and does not hide the others. */
 export async function loadHome(projects) {
@@ -60,7 +60,7 @@ export async function render({ view, state }) {
     let action;
     if (item.kind === 'paused') action = h('button', { type: 'button', class: 'outline sm', 'data-action': 'resume', onclick: () => act('/pool/resume', 'Pause lifted. If no pool run is working, start it with Run pool.') }, 'Resume');
     else if (item.kind === 'parked') action = h('button', { type: 'button', class: 'outline sm', 'data-action': 'retry', onclick: () => act(`/pool/parked/${encodeURIComponent(item.id)}/unpark`, `#${item.id} is back in the pool.`) }, 'Retry');
-    else action = h('a', { class: 'btn outline sm', 'data-action': 'answer', href: `#/p/${encodeURIComponent(key)}/inbox` }, 'Answer');
+    else action = h('a', { class: 'btn outline sm', 'data-action': 'answer', href: `#/p/${encodeURIComponent(key)}/inbox` }, item.kind === 'done' ? 'Review' : 'Answer');
     const why = item.kind === 'question' ? (item.question?.question || '').split(/\r?\n/).find(l => l.trim()) || item.parkReason : item.parkReason;
     return h('li', { class: 'w-row', 'data-kind': item.kind, 'data-project': key, 'data-id': item.id ?? '' },
       h('div', { class: 'w-line' },

@@ -178,10 +178,18 @@ function decisionsCard(key, status, reload) {
         h('td', { 'data-label': 'Answer' }, d.answer, d.revertedAt ? [' ', badge('undone', 'warn')] : null),
         h('td', { 'data-label': 'Why' }, d.reason),
         h('td', { class: 'actions' }, d.revertedAt ? null : h('button', { type: 'button', onclick: async () => {
-          const ok = await ask({ title: 'Undo this decision?', confirm: 'Undo and rebuild', body: h('p', {}, `The answer is removed from task #${d.workItemId}, which goes back in the pool. Triage it again before the next run.`) });
+          const putBack = d.kind === 'put-back';
+          const ok = await ask(putBack
+            ? { title: 'Undo this put-back?', confirm: 'Undo', body: h('p', {}, `Task #${d.workItemId} leaves the pool and is parked again. The pool does not put it back until you do.`) }
+            : { title: 'Undo this decision?', confirm: 'Undo and rebuild', body: h('p', {}, `The answer is removed from task #${d.workItemId}, which goes back in the pool. Triage it again before the next run.`) });
           if (!ok) return;
-          try { await post(`${base(key)}/decisions/${d.id}/revert`); toast('Undone.'); await reload(); } catch (e) { toast(e.message, true); }
-        } }, 'Undo and rebuild'))))))));
+          try {
+            const result = await post(`${base(key)}/decisions/${d.id}/revert`);
+            if (result && result.reverted === false) toast(putBack ? `Not undone. #${d.workItemId} may be running: pause the pool first.` : 'Not undone.', true);
+            else toast('Undone.');
+            await reload();
+          } catch (e) { toast(e.message, true); }
+        } }, d.kind === 'put-back' ? 'Undo' : 'Undo and rebuild'))))))));
 }
 
 function parkedCard(key, status, reload) {
