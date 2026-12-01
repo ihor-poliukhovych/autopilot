@@ -63,9 +63,9 @@ public sealed partial class RulesDocTests
     }
 
     [Fact]
-    public void Readme_links_to_the_rules()
+    public void Contributing_links_to_the_rules()
     {
-        Assert.Contains("(docs/RULES.md)", File.ReadAllText(Path.Combine(Root, "README.md")), StringComparison.Ordinal);
+        Assert.Contains("(docs/RULES.md)", File.ReadAllText(Path.Combine(Root, "CONTRIBUTING.md")), StringComparison.Ordinal);
     }
 
     [GeneratedRegex(@"^### (\d+)\. ", RegexOptions.Multiline)]
