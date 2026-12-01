@@ -3,6 +3,7 @@ import { TRUST_DEFAULT, rulesOf, defaultFor, defaultText, detectedFrom, isDetect
 import { claudeAccountBlock } from './claudeaccount.js';
 import { h, clear, toast, busy, badge, ask } from './dom.js';
 import { importPanel } from './importpanel.js';
+import { connectAzureDevOps } from './connect.js';
 import { modelPanel } from './modelpanel.js';
 import { notifyPanel } from './notifypanel.js';
 import { settingsNamingBlock } from './naming.js';
@@ -304,6 +305,18 @@ export async function render({ view, key, refreshState }) {
       band, h('p', { class: 'set-sentence' }, s.sentence), body));
     right.append(barBox);
     paintBar();
+    if (id === 'tasks') {
+      const ado = draft.ado || {};
+      const where = draft.taskSource === 'azure-devops'
+        ? `Azure DevOps: ${ado.organizationUrl || 'organization not set'} / ${ado.project || 'project not set'}`
+        : 'Local tasks, written in this tool';
+      body.append(h('section', { class: 'card', 'data-current-source': 'true' },
+        h('p', {}, h('b', {}, 'Current source: '), where)));
+      if (draft.taskSource === 'local') {
+        body.append(h('section', { class: 'card', 'data-connect-panel': 'true' },
+          connectAzureDevOps(draft, { onSourceChange: () => open(id) })));
+      }
+    }
     for (const stepId of s.steps) body.append(stepCard(STEPS.find(d => d.id === stepId), id));
     if (id === 'tasks' && draft.taskSource !== 'local') body.append(importPanel(key));
     if (id === 'agent') {

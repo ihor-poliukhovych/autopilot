@@ -97,6 +97,17 @@ public sealed class SettingsLayoutTests
     }
 
     [Fact]
+    public void Tasks_section_shows_the_current_source_and_the_connect_panel_for_a_local_project()
+    {
+        var js = Wwwroot("js/settings.js");
+        Assert.Contains("import { connectAzureDevOps } from './connect.js'", js);
+        Assert.Contains("'data-current-source': 'true'", js);
+        Assert.Contains("Current source: ", js);
+        Assert.Contains("if (draft.taskSource === 'local')", js);
+        Assert.Contains("connectAzureDevOps(draft, { onSourceChange: () => open(id) })", js);
+    }
+
+    [Fact]
     public void Settings_reads_only_the_setup_draft_and_context_files_on_load_and_open()
     {
         var js = Wwwroot("js/settings.js");
