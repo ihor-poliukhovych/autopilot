@@ -159,7 +159,10 @@ Details: [docs/UI.md](docs/UI.md).
 - The hook controls the agent's tools, but code the agent writes runs during build and
   test with your user's rights. Use a machine or OS user without access to secrets you
   care about. A container sandbox is planned.
-- Tested on Windows; Linux and macOS paths exist but are less tested.
+- Supported on Windows and macOS. CI builds on Windows, macOS and Linux; the test suite runs
+  there only when the workflow is started by hand (D-028), so day-to-day testing is on Windows.
+  On macOS the Claude Code sign-in opens in Terminal and schedules use crontab instead of
+  Windows Task Scheduler. Linux works the same way as macOS but is less tested.
 
 ## Repository
 
