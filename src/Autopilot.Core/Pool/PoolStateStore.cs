@@ -56,6 +56,20 @@ public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeO
 
     /// <summary>The pause is about the Claude Code account (usage limit, sign-in): the UI offers to sign in with another account.</summary>
     public bool AccountProblem => Evals.InfrastructureErrors.IsAccountProblem(Reason);
+
+    /// <summary>The pause is a usage limit of the account: it ends at <see cref="RetryAt"/>. A sign-in error needs a person.</summary>
+    public bool IsUsageLimit => string.Equals(Reason, Evals.UsageLimit.Reason, StringComparison.Ordinal);
+
+    /// <summary>How long a pause lasts, as the pool events and the report name it: "until 19:00, 97 minutes".</summary>
+    public static string Length(DateTimeOffset retryAt, DateTimeOffset from, TimeZoneInfo zone)
+    {
+        var minutes = Math.Max(0, (int)Math.Ceiling((retryAt - from).TotalMinutes));
+        return $"until {ResetTime(retryAt, zone)}, {minutes} minute{(minutes == 1 ? string.Empty : "s")}";
+    }
+
+    /// <summary>The reset time as HH:mm in <paramref name="zone"/>.</summary>
+    public static string ResetTime(DateTimeOffset retryAt, TimeZoneInfo zone) =>
+        TimeZoneInfo.ConvertTime(retryAt, zone).ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
 }
 
 /// <summary>
