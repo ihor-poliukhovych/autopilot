@@ -6,6 +6,9 @@ import { TextEditor } from './taskedit-editor.js';
 import { sidePanel, SECTION_NAMES } from './taskedit-panel.js';
 import { createSaveFlow } from './taskedit-save.js';
 import { isPhoneLayout, phoneLayout } from './taskedit-phone.js';
+import { lockIcon, trackerBannerText, trackerProps } from './taskedit-lock.js';
+
+export { trackerProps, trackerBannerText };
 
 /**
  * Parses the rest of a tasks route (the parts after #/p/<project>/tasks/).
@@ -36,9 +39,16 @@ export function isSaveKey(ev) {
 export function renderShell(id, { store, state = 'open', readOnly = false, onSave, history = [], comments = [], project, postComment,
   isNew = false, actions = {}, onCreated, onTriage, onAddToPool, confirm, version = null, onReload,
   clipboard = globalThis.navigator?.clipboard, phone = isPhoneLayout(), tracker = readOnly, trackerUrl = null, onBack,
-  markers = {}, imageProject = project } = {}) {
+  markers = {}, imageProject = project, lastSyncedAt = null, openTracker } = {}) {
   const changes = store || createChangeStore({ title: { label: 'Title', value: '' }, text: { label: 'Text', value: '' } });
-  const panel = sidePanel({ isNew });
+  const labelList = changes.get('labels');
+  const panel = sidePanel({ isNew, readOnly,
+    ...(Array.isArray(labelList) ? { labels: labelList, onLabels: list => changes.set('labels', list) } : {}) });
+  // Tracker projects: an info banner says where title, text and labels are edited, and when the tracker was last read.
+  const info = readOnly
+    ? h('div', { class: 'te-info', 'data-part': 'te-tracker-banner', role: 'status' }, lockIcon('te-info-lock'),
+      h('span', { class: 'te-info-text', 'data-part': 'te-tracker-banner-text' }, trackerBannerText(lastSyncedAt)))
+    : null;
   const page = h('div', { class: 'te-page', 'data-part': 'task-edit', 'data-task': isNew ? 'new' : String(id), 'aria-busy': 'false' });
   let head = null;
   const saver = store && actions.save
@@ -46,6 +56,7 @@ export function renderShell(id, { store, state = 'open', readOnly = false, onSav
     : null;
   head = editHeader({
     store: changes, number: isNew ? null : id, state, readOnly, onSave, isNew, onTriage, onAddToPool, confirm, saver, multiline: phone,
+    trackerUrl, ...(openTracker ? { openTracker } : {}),
     onCreate: actions.create && (() => actions.create({ title: changes.get('title'), text: changes.get('text'), labels: changes.get('labels') })),
     onCreated: task => {
       panel.setNew(false);
@@ -102,6 +113,7 @@ export function renderShell(id, { store, state = 'open', readOnly = false, onSav
     page.append(
       h('header', { class: 'te-header te-header-phone', 'data-part': 'te-header' }, phoneView.top),
       progress,
+      ...(info ? [info] : []),
       banner,
       phoneView.body,
       phoneView.bar,
@@ -113,6 +125,7 @@ export function renderShell(id, { store, state = 'open', readOnly = false, onSav
     page.append(
       header,
       progress,
+      ...(info ? [info] : []),
       banner,
       columns,
       h('footer', { class: 'te-strip', 'data-part': 'te-strip' },
