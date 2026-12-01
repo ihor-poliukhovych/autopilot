@@ -86,14 +86,96 @@ public sealed class GroupRunSummaryTests
         Assert.Equal(HttpStatusCode.BadRequest, status);
     }
 
+    private const string Run = "/api/projects/demo/pool/group/{0}/run";
+
+    private static async Task<List<string>> PoolIdsAsync(UiFixture ui)
+    {
+        var (_, pool) = await ui.GetAsync("/api/projects/demo/pool");
+        return [.. pool.EnumerateArray().Select(e => e.GetProperty("id").GetString()!)];
+    }
+
     [Fact]
-    public void The_group_panel_button_opens_a_read_only_summary_with_cancel_only()
+    public async Task Confirm_adds_only_open_descendants_not_already_in_the_pool_and_starts_the_run()
+    {
+        await using var ui = await NestedAsync();
+        await ui.PostAsync("/api/projects/demo/pool", new { id = "5" });   // already in the pool
+
+        var (status, body) = await ui.PostAsync(string.Format(Run, 1), new { });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.True(body.GetProperty("pid").GetInt32() > 0);
+        // 3, 5, 6 are open leaves; 4 is done, 1 and 2 are groups, 7 is outside the group. 5 stays once.
+        Assert.Equal(["3", "5", "6"], (await PoolIdsAsync(ui)).Order(StringComparer.Ordinal));
+        Assert.Contains("pool", Assert.Single(ui.Launcher.Launched).Arguments);
+    }
+
+    [Fact]
+    public async Task Confirm_on_an_empty_or_fully_done_group_is_a_conflict_and_starts_nothing()
+    {
+        await using var ui = await NestedAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        tasks.Close(5);
+        tasks.Close(6);
+
+        var (done, doneBody) = await ui.PostAsync(string.Format(Run, 2), new { });
+        Assert.Equal(HttpStatusCode.Conflict, done);
+        Assert.Contains("done", doneBody.GetProperty("error").GetString());
+
+        // a task that is not a group is refused as a bad request, not started
+        var (notGroup, _) = await ui.PostAsync(string.Format(Run, 7), new { });
+        Assert.Equal(HttpStatusCode.BadRequest, notGroup);
+
+        Assert.Empty(await PoolIdsAsync(ui));
+        Assert.Empty(ui.Launcher.Launched);
+    }
+
+    [Fact]
+    public async Task Confirm_on_a_busy_project_is_a_conflict_and_leaves_the_pool_alone()
+    {
+        await using var ui = await NestedAsync();
+        ui.AliveProcesses.Add(777);
+        new Autopilot.Core.Pool.ProjectRunLock(ui.Workspace, pid => pid == 777, () => 777).Acquire("demo", "pool run");
+
+        var (status, _) = await ui.PostAsync(string.Format(Run, 1), new { });
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Empty(await PoolIdsAsync(ui));
+        Assert.Empty(ui.Launcher.Launched);
+    }
+
+    [Fact]
+    public async Task Confirm_during_a_pause_is_a_conflict_and_leaves_the_pool_alone()
+    {
+        await using var ui = await NestedAsync();
+        new Autopilot.Core.Pool.PoolStateStore(ui.Workspace, "demo").PauseByPerson(DateTimeOffset.UtcNow);
+
+        var (status, body) = await ui.PostAsync(string.Format(Run, 1), new { });
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Contains("paused", body.GetProperty("error").GetString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await PoolIdsAsync(ui));
+        Assert.Empty(ui.Launcher.Launched);
+    }
+
+    [Fact]
+    public void Nothing_is_sent_before_the_confirm_click_and_confirm_posts_to_the_group_run_endpoint()
+    {
+        if (TasksHarness.Run("group-run-confirm") is not { } r) return;
+
+        Assert.Empty(r.GetProperty("writesBefore").EnumerateArray());
+        var after = r.GetProperty("writesAfter").EnumerateArray().Select(w => w.GetString()).ToList();
+        Assert.Equal(["POST /pool/group/10/run"], after);
+        Assert.Equal(0, r.GetProperty("afterConfirm").GetInt32());
+    }
+
+    [Fact]
+    public void The_group_panel_button_opens_a_read_only_summary_with_confirm_and_cancel()
     {
         if (TasksHarness.Run("group-run-summary") is not { } r) return;
 
         Assert.Equal("Run pool for this group", r.GetProperty("label").GetString());
         Assert.Equal(0, r.GetProperty("before").GetInt32());                       // closed until the click
-        Assert.Equal(["Cancel"], r.GetProperty("buttons").EnumerateArray().Select(b => b.GetString()));
+        Assert.Equal(["Confirm", "Cancel"], r.GetProperty("buttons").EnumerateArray().Select(b => b.GetString()));
         var text = r.GetProperty("text").GetString()!;
         Assert.Contains("integration/20261201-group-10", text);
         Assert.Contains("Estimated agent runs", text);

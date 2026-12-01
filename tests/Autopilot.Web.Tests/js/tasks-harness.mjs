@@ -362,6 +362,21 @@ switch (scenario) {
     result = { label: button?.textContent ?? null, before, buttons, text, writes, afterCancel, summaryCalls: calls.filter(c => c.includes('/pool/group/10/summary')) };
     break;
   }
+  case 'group-run-confirm': {
+    // Task 269, slice 2: opening the summary sends nothing; only the Confirm click posts the run.
+    state.rich = true;
+    const { view, stop } = await mount(['10']);
+    const button = walk(view).find(e => e.getAttribute('data-action') === 'run-pool-group');
+    button?.fire('click'); await settle();
+    const writesBefore = calls.filter(c => c.startsWith('POST') || c.startsWith('PUT'));
+    const confirm = walk(view).find(e => e.getAttribute('data-action') === 'confirm-group-run');
+    confirm?.fire('click'); await settle();
+    const writesAfter = calls.filter(c => c.startsWith('POST') || c.startsWith('PUT'));
+    const afterConfirm = walk(view).filter(e => e.getAttribute('data-part') === 'group-run-summary').length;
+    stop();
+    result = { writesBefore, writesAfter, afterConfirm };
+    break;
+  }
   default: throw new Error('unknown scenario ' + scenario);
 }
 console.log(JSON.stringify(result));

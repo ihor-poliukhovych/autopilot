@@ -899,14 +899,36 @@ public sealed class PoolOperations(WebUiOptions options)
     /// A paused pool would stop at once, so (D-049): a person pause is refused unless <paramref name="resume"/> lifts it
     /// first ("Resume and run"); a timed pause (a usage limit) is refused until its time, with the time and the reason.
     /// </summary>
-    public int RunNow(ProjectScope scope, int? limit, bool resume = false)
+    public int RunNow(ProjectScope scope, int? limit, bool resume = false) => Start(scope, limit, resume, null);
+
+    /// <summary>
+    /// Confirm of the group summary (task 269): adds the open descendant tasks of the group that are not in the pool yet and
+    /// starts the pool with the same checks as <see cref="RunNow"/> (idle, pause). Every check runs before the first add, so a
+    /// refused run leaves the pool as it was.
+    /// </summary>
+    public int RunGroup(ProjectScope scope, int groupId, int? limit, bool resume = false)
+    {
+        var local = scope.LocalTasks ?? throw new ConflictException("The tasks of this project live in its tracker; groups exist only for local tasks.");
+        var group = FindGroup(local.Tree(), groupId) ?? throw new ArgumentException($"Task #{groupId} is not a group.");
+        var leaves = new List<LocalTask>();
+        CollectLeaves(group, leaves);
+        var open = leaves.Where(t => !t.Closed).Select(t => t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        if (open.Count == 0)
+        {
+            throw new ConflictException(leaves.Count == 0 ? "This group has no tasks. Nothing was started." : "Every task in this group is done. Nothing was started.");
+        }
+
+        return Start(scope, limit, resume, open);
+    }
+
+    private int Start(ProjectScope scope, int? limit, bool resume, IReadOnlyList<string>? add)
     {
         if (limit is <= 0)
         {
             throw new ArgumentException("The limit must be greater than 0.");
         }
 
-        if (scope.Pool.List().Count == 0)
+        if (add is null && scope.Pool.List().Count == 0)
         {
             throw new ConflictException("The pool is empty. Add tasks to it first.");
         }
@@ -928,6 +950,11 @@ public sealed class PoolOperations(WebUiOptions options)
             {
                 throw new ConflictException($"Paused until {until.ToLocalTime():HH:mm}: {pause.Reason}");
             }
+        }
+
+        foreach (var id in add ?? [])
+        {
+            scope.Pool.Add(id);   // false when it is already in the pool
         }
 
         List<string> args = [.. options.Program.Arguments, "pool", "run", "--project", scope.Project.Key, "--workspace", scope.Workspace.Root];

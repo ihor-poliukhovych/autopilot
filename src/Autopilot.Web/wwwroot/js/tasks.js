@@ -150,7 +150,18 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
       row('Stops at usage', `${st.stopAtUsagePercent}%`),
       row('Daily agent runs', st.maxAgentRuns ?? 'no limit'),
       s.message ? h('p', { class: 'muted', 'data-part': 'group-run-message' }, s.message) : null,
-      h('div', { class: 'row' }, h('button', { type: 'button', 'data-action': 'cancel-group-run', onclick: () => clear(form) }, 'Cancel'))));
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'primary', 'data-action': 'confirm-group-run', onclick: confirmRun }, 'Confirm'),
+        h('button', { type: 'button', 'data-action': 'cancel-group-run', onclick: () => clear(form) }, 'Cancel'))));
+  };
+
+  // Only this click adds the open tasks to the pool and starts it; the server checks idle and pause like Run pool.
+  const confirmRun = async () => {
+    try {
+      await post(`${base(key)}/pool/group/${encodeURIComponent(group.id)}/run`, {});
+      toast('Pool started for this group.');
+      clear(form);
+    } catch (e) { toast(e.message, true); }
   };
 
   holder.append(
