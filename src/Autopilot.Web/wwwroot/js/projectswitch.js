@@ -27,9 +27,55 @@ function mark(item) {
   return el;
 }
 
-/** host: the element to fill. onPick(key) and onAdd() navigate. Returns { update(projects, currentKey) }. */
-export function projectSwitch(host, { onPick, onAdd }) {
+// A small icon for where the tasks come from: a checklist (local tasks) or a cloud (Azure DevOps).
+function sourceIcon(source) {
+  const azure = source === 'azure';
+  const label = azure ? 'Azure DevOps' : 'Local tasks';
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', label);
+  const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+  title.textContent = label;
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', azure ? 'M4.5 12.5a3 3 0 0 1-.4-6 4 4 0 0 1 7.6-.5 3.3 3.3 0 0 1 .3 6.5z' : 'M3 4.5h10M3 8h10M3 11.5h6');
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.4');
+  path.setAttribute('stroke-linecap', 'round');
+  svg.append(title, path);
+  const wrap = h('span', { class: `ps-source ps-source-${source}` });
+  wrap.append(svg);
+  return wrap;
+}
+
+// Inbox items waiting for a person, and tasks the pool runs now.
+function counters(it) {
+  return h('span', { class: 'ps-counts' },
+    h('span', { class: `ps-count ps-inbox${it.inbox ? ' has' : ''}`, title: `${it.inbox} waiting in the Inbox`, 'aria-label': `${it.inbox} waiting in the Inbox` }, String(it.inbox)),
+    h('span', { class: `ps-count ps-running${it.running ? ' has' : ''}`, title: `${it.running} running now`, 'aria-label': `${it.running} running now` }, String(it.running)));
+}
+
+/** host: the element to fill. onPick(key) and onAdd() navigate; loadCounts(key) gives { inbox, running }. Returns { update(projects, currentKey) }. */
+export function projectSwitch(host, { onPick, onAdd, loadCounts }) {
   let projects = [];
+  let counts = {};
+  async function readCounts() {
+    if (!loadCounts) return;
+    await Promise.all(projects.map(async (p) => {
+      try { counts[p.key] = await loadCounts(p.key); } catch { /* keep the last count */ }
+    }));
+    if (isOpen()) redrawKeepingFocus();
+  }
+  function redrawKeepingFocus() {
+    const key = document.activeElement?.dataset?.key;
+    const field = document.activeElement?.classList?.contains('ps-search');
+    if (field) { redrawList(); return; }
+    draw();
+    if (key) pop.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus();
+  }
   let current = null;
   let query = '';
   const listId = 'project-switch-list';
@@ -52,10 +98,11 @@ export function projectSwitch(host, { onPick, onAdd }) {
     button.setAttribute('aria-expanded', 'true');
     document.addEventListener('mousedown', outside, true);
     (pop.querySelector('[aria-selected="true"]') ?? pop.querySelector('[role="option"]') ?? pop.querySelector('.ps-add'))?.focus();
+    readCounts();
   }
 
   function draw() {
-    const all = switcherItems(projects, current, readRecent(localStorage));
+    const all = switcherItems(projects, current, readRecent(localStorage), counts);
     const searchable = showSearch(all.length);
     if (!searchable) query = '';
     const items = filterItems(all, query);
@@ -78,7 +125,8 @@ export function projectSwitch(host, { onPick, onAdd }) {
         role: 'option', class: 'ps-row', tabindex: '-1', 'aria-selected': it.current ? 'true' : 'false', 'data-key': it.key,
         onclick: () => { close(false); onPick(it.key); },
         onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); close(false); onPick(it.key); } },
-      }, mark(it), h('span', { class: 'ps-name' }, it.name), h('span', { class: 'ps-check', 'aria-hidden': 'true' }, it.current ? '✓' : ''))));
+      }, mark(it), h('span', { class: 'ps-name' }, it.name), sourceIcon(it.source), counters(it),
+      h('span', { class: 'ps-check', 'aria-hidden': 'true' }, it.current ? '✓' : ''))));
     const add = h('button', { type: 'button', class: 'ps-add', onclick: () => { close(false); onAdd(); } }, '+ Add project');
     clear(pop);
     if (search) pop.append(search);

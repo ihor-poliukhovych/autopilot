@@ -1,3 +1,7 @@
+using Autopilot.Core;
+using Autopilot.Core.Local;
+using Autopilot.Core.Pool;
+using Autopilot.Core.Tasks;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
@@ -79,6 +83,49 @@ public sealed class ProjectSwitchTests
         Assert.Equal(6, Names("all").Length);
         Assert.Equal(["Beta", "Zeta"], Names("filtered"));
         Assert.Empty(Names("none"));
+    }
+
+    [Fact]
+    public void Rows_carry_the_source_and_the_counters_and_a_missing_count_is_zero()
+    {
+        if (Run("counts") is not { } r) return;
+        var items = r.GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal(["local", "azure", "local"], items.Select(i => i.GetProperty("source").GetString()!).ToArray());
+        Assert.Equal([2, 3, 0], items.Select(i => i.GetProperty("inbox").GetInt32()).ToArray());
+        Assert.Equal([1, 0, 0], items.Select(i => i.GetProperty("running").GetInt32()).ToArray());
+    }
+
+    [Fact]
+    public async Task The_counts_endpoint_matches_the_inbox_waiting_and_the_running_tasks_of_the_state()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var (_, empty) = await ui.GetAsync("/api/projects/demo/counts");
+        Assert.Equal(0, empty.GetProperty("inbox").GetInt32());
+        Assert.Equal(0, empty.GetProperty("running").GetInt32());
+
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        tasks.Add("asks");   // 1
+        tasks.Add("runs");   // 2
+        tasks.Add("runs too"); // 3
+        var triage = new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"));
+        await triage.SaveAsync(LocalTaskWorkItemSource.ToItem(tasks.Get(1)!),
+            new TriageResult(TriageLabel.NeedsHuman, "Which? (A) a, (B) b.", [], RiskLevel.Low, ["a", "b"], 0), CancellationToken.None);
+        var state = new PoolStateStore(ui.Workspace, "demo");
+        var t0 = DateTimeOffset.UtcNow;
+        state.SetSlot("2", "running", "slot 1", t0);
+        state.SetSlot("3", "running", "slot 2", t0);
+        state.Beat(4242, DateTimeOffset.UtcNow);
+        ui.AliveProcesses.Add(4242);
+
+        var (_, body) = await ui.GetAsync("/api/projects/demo/counts");
+        var (_, inbox) = await ui.GetAsync("/api/projects/demo/inbox");
+        var (_, list) = await ui.GetAsync("/api/projects/demo/tasks");
+
+        Assert.Equal(inbox.GetArrayLength(), body.GetProperty("inbox").GetInt32());
+        Assert.Equal(1, body.GetProperty("inbox").GetInt32());
+        Assert.Equal(list.GetProperty("poolRunning").EnumerateObject().Count(), body.GetProperty("running").GetInt32());
+        Assert.Equal(2, body.GetProperty("running").GetInt32());
     }
 
     [Fact]

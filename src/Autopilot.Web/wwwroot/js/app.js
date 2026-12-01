@@ -38,6 +38,7 @@ let currentKey = null;
 const switcher = projectSwitch(document.getElementById('project-switch'), {
   onPick: (key) => go(`p/${encodeURIComponent(key)}/${lastTab}`),
   onAdd: () => go('new'),
+  loadCounts: (key) => get(`/projects/${encodeURIComponent(key)}/counts`),
 });
 const statusChip = document.getElementById('status-chip');
 let state = { projects: [] };

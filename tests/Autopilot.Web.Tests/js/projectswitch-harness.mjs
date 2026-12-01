@@ -59,6 +59,11 @@ if (scenario === 'search') {
   }));
 }
 
+if (scenario === 'counts') {
+  const list = [{ key: 'a', displayName: 'A', taskSource: 'local' }, { key: 'b', displayName: 'B', taskSource: 'azure-devops' }, { key: 'c', displayName: 'C' }];
+  console.log(JSON.stringify({ items: m.switcherItems(list, 'a', {}, { a: { inbox: 2, running: 1 }, b: { inbox: '3', running: null } }) }));
+}
+
 if (scenario === 'items') {
   console.log(JSON.stringify({
     items: m.switcherItems(projects, 'shop-site'),

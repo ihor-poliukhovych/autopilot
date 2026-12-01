@@ -23,8 +23,21 @@ export function orderRecent(projects, recent) {
   return (projects ?? []).map((p, i) => ({ p, i })).sort((a, b) => used(b.p) - used(a.p) || a.i - b.i).map((x) => x.p);
 }
 
-export function switcherItems(projects, currentKey, recent) {
+// 'azure' for Azure DevOps, else 'local' (local tasks).
+export function sourceOf(p) {
+  return p?.taskSource === 'azure-devops' ? 'azure' : 'local';
+}
+
+// counts maps key -> { inbox, running }; a project not read yet shows 0 and 0.
+export function countsOf(counts, key) {
+  const c = counts?.[key];
+  return { inbox: Number(c?.inbox) || 0, running: Number(c?.running) || 0 };
+}
+
+export function switcherItems(projects, currentKey, recent, counts) {
   return orderRecent(projects, recent).map((p) => ({
+    ...countsOf(counts, p.key),
+    source: sourceOf(p),
     key: p.key,
     name: projectName(p),
     initial: initial(p),

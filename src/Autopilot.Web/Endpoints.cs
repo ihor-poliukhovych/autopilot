@@ -204,6 +204,13 @@ internal static class Endpoints
         project.MapGet("/needs-human", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.NeedsHumanAsync(p.Get(key), ct));
 
         project.MapGet("/inbox", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAsync(p.Get(key), ct));
+        // The switcher's small counters: what waits for a person (the Inbox list) and what the pool runs now.
+        project.MapGet("/counts", async (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
+        {
+            var scope = p.Get(key);
+            var inbox = await t.InboxAsync(scope, ct).ConfigureAwait(false);
+            return new { inbox = inbox.Count, running = TaskOperations.PoolRunning(scope).Count };
+        });
         project.MapGet("/inbox/answered", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAnsweredAsync(p.Get(key), ct));
 
         // ----- knowledge base proposals -----

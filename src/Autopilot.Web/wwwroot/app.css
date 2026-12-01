@@ -108,6 +108,11 @@ pre { background: var(--log); border: 1px solid var(--line); border-radius: var(
 .ps-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
 .ps-row:hover, .ps-row:focus-visible { background: var(--sel); }
 .ps-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ps-source { display: inline-flex; color: var(--muted); }
+.ps-counts { display: inline-flex; gap: 4px; }
+.ps-count { min-width: 20px; padding: 0 6px; border-radius: 999px; font: 600 11.5px/18px var(--mono); text-align: center; color: var(--faint); background: var(--raised); }
+.ps-count.has.ps-inbox { color: var(--red); background: var(--red-soft); }
+.ps-count.has.ps-running { color: var(--green); background: var(--green-soft); }
 .ps-check { width: 14px; color: var(--link); font-weight: 700; }
 .ps-divider { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
 .ps-add { width: 100%; justify-content: center; }
