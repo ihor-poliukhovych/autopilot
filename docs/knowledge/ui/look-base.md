@@ -50,6 +50,9 @@ border on hover. Add `primary` (blue fill, `--blue-hover`), `outline` (pill for 
 
 ## Shared components (`js/ui.js`, `js/dom.js`)
 
+- Parts that may be missing (`cond ? h(...) : null`) go into an element through `put(el, ...)` of dom.js (imported as
+  `fill` where `put` is the HTTP call), never through the browser's own `append`, `prepend`, `replaceChildren`,
+  `before` or `after`: those print a null as the text "null". `NoNullTextInPagesTests` fails on such a call.
 - `filterChip({ key, label, options: [{ value, text, count }], selected, allText, onChange })`: a 28px `.dd-btn`
   (uppercase `.dd-label` + value: All, one value, or "2 of 5"), `.set` when it narrows the list, and a 230px
   `.dd-menu` of checkboxes with mono counts; the first box is "all". Returns the element with `value()`,
@@ -75,4 +78,4 @@ border on hover. Add `primary` (blue fill, `--blue-hover`), `outline` (pill for 
 ## Tests
 
 `LookBaseTests` (components, header, fonts, buttons, column), `PaletteTests` (token values and contrast),
-`LiveIndicatorTests`, `NavigationLayoutTests` (column, phone header).
+`LiveIndicatorTests`, `NavigationLayoutTests` (column, phone header), `NoNullTextInPagesTests` (no "null" text).

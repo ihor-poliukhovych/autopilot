@@ -1,5 +1,5 @@
 import { get, post } from './api.js';
-import { h, clear, toast, busy, badge, field, ask } from './dom.js';
+import { h, clear, put, toast, busy, badge, field, ask } from './dom.js';
 import { connectAzureDevOps } from './connect.js';
 import { repoAssetsBlock } from './repoassets.js';
 import { STEPS, runChecks, analyzeFolder, renderChecks, evidenceBox, needsBox, identityFields } from './setupform.js';
@@ -313,7 +313,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
 
   function drawStep(def) {
     const results = h('div', { 'aria-live': 'polite' });
-    if (last.has(def.id)) results.append(earlier.has(def.id) ? earlierNote() : null, h('p', {}, last.get(def.id).passed ? badge('Last check passed', 'ok') : badge('Last check failed', 'bad')), renderChecks(last.get(def.id)));
+    if (last.has(def.id)) put(results, earlier.has(def.id) ? earlierNote() : null, h('p', {}, last.get(def.id).passed ? badge('Last check passed', 'ok') : badge('Last check failed', 'bad')), renderChecks(last.get(def.id)));
     const next = h('button', { class: 'primary', type: 'button' }, step === STEPS.length ? 'Check and go to the summary' : 'Check and continue');
     const checkOnly = h('button', { type: 'button' }, 'Check this step');
     const run = async () => {
