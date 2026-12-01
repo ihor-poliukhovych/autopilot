@@ -233,6 +233,9 @@ internal static class PoolUnattendedCommands
         }
 
         await context.Out.WriteLineAsync($"Report: {result.ReportPath}").ConfigureAwait(false);
+        // The only line outside the item's paths: the pool run is where "after a pool run" happens. The logic is in KbCommand.
+        await KbCommand.AfterPoolRunAsync(target, context, result.Done.Count, ct).ConfigureAwait(false);
+
         if (onlyOn is not null && (await schedule.ShowAsync(ct).ConfigureAwait(false))?.Plan.Repeat == ScheduleRepeats.None)
         {
             await schedule.RemoveAsync(ct).ConfigureAwait(false);
