@@ -1,6 +1,8 @@
 using Autopilot.Core.Config;
 using Autopilot.Core.Pool;
+using Autopilot.TestSupport;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
 using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
@@ -14,7 +16,7 @@ public sealed class PoolSelfCheckTests : IDisposable
     private readonly PoolService _pool;
     private readonly PoolStateStore _state;
     private readonly PoolRunEventStore _events;
-    private readonly FakeClock _clock = new(new DateTimeOffset(2026, 11, 28, 1, 0, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 11, 28, 1, 0, 0, TimeSpan.Zero));
     private PoolConfig _config = new() { Concurrency = 2, Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
     private readonly PoolSelfCheck _check;
 

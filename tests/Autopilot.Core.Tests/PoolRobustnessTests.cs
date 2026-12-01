@@ -5,7 +5,9 @@ using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
 using Autopilot.Core.Workspace;
+using Autopilot.TestSupport;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
 using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
@@ -17,7 +19,7 @@ public sealed class PoolRobustnessTests : IDisposable
     private readonly Ws _workspace;
     private readonly PoolService _pool;
     private readonly PoolStateStore _state;
-    private readonly FakeClock _clock = new(new DateTimeOffset(2026, 11, 28, 1, 0, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 11, 28, 1, 0, 0, TimeSpan.Zero));
     private readonly FakeMaster _master = new();
     private readonly FakeTasks _tasks = new();
     private PoolConfig _config = new() { Unattended = true };
@@ -74,15 +76,7 @@ public sealed class PoolRobustnessTests : IDisposable
         }
     }
 
-    private static async Task WaitAsync(Func<bool> condition)
-    {
-        for (var i = 0; i < 300 && !condition(); i++)
-        {
-            await Task.Delay(20);
-        }
-
-        Assert.True(condition(), "The condition did not become true in time.");
-    }
+    private static Task WaitAsync(Func<bool> condition) => Wait.UntilAsync(condition, "the pool to reach the state the test needs");
 
     // ---------- 259: the UI's triage lock, and a pool that never crashes ----------
 
@@ -452,7 +446,7 @@ public sealed class PoolRobustnessTests : IDisposable
                 together.TrySetResult();
             }
 
-            await Task.WhenAny(together.Task, Task.Delay(TimeSpan.FromSeconds(10)));
+            await Wait.ForAsync(together.Task, "both tasks to run at the same time");
             Interlocked.Decrement(ref running);
             return Result(id, ImplementOutcome.Published);
         });

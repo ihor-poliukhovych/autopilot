@@ -1,17 +1,34 @@
-using System.Diagnostics;
 using System.Net;
 using Autopilot.Core;
 using Autopilot.Core.Config;
 using Autopilot.Core.Local;
 using Autopilot.Core.Tasks;
 using Autopilot.Core.Workspace;
+using Autopilot.TestSupport;
 
 namespace Autopilot.Web.Tests;
 
-/// <summary>A tracker stand-in that counts its calls and takes a fixed time per list, like a slow Azure DevOps query.</summary>
-public sealed class SlowTracker(TimeSpan delay) : IWorkItemSourceFactory
+/// <summary>
+/// A tracker stand-in that counts its calls, like a slow Azure DevOps query. After <see cref="Hold"/> a list does not
+/// answer until <see cref="Release"/>, so the test decides when the tracker answers and nothing depends on a delay.
+/// </summary>
+public sealed class SlowTracker : IWorkItemSourceFactory
 {
     public int ListCalls;
+
+    private TaskCompletionSource? _held;
+    private TaskCompletionSource _asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Completes when a list is asked for after the last <see cref="Hold"/>.</summary>
+    public Task Asked => _asked.Task;
+
+    public void Hold()
+    {
+        _asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    public void Release() => _held?.TrySetResult();
 
     public IWorkItemSource Create(string repositoryFolder, AutopilotConfig config, string dataFolder, LocalTaskService? tasks) => new Source(this);
 
@@ -20,7 +37,12 @@ public sealed class SlowTracker(TimeSpan delay) : IWorkItemSourceFactory
         public async Task<IReadOnlyList<WorkItem>> ListOpenAsync(CancellationToken ct)
         {
             Interlocked.Increment(ref owner.ListCalls);
-            await Task.Delay(owner.Delay, ct);
+            owner._asked.TrySetResult();
+            if (owner._held is { } held)
+            {
+                await held.Task.WaitAsync(ct);
+            }
+
             return [new WorkItem("101", "From the tracker", "Body", [], null, "Active")];
         }
 
@@ -28,28 +50,20 @@ public sealed class SlowTracker(TimeSpan delay) : IWorkItemSourceFactory
 
         public Task RecordTriageAsync(string id, TriageResult result, CancellationToken ct) => Task.CompletedTask;
     }
-
-    private TimeSpan Delay { get; } = delay;
 }
 
 public sealed class PerformanceTests
 {
-    private const int Delay = 400;
-
     private static readonly string[] PageCalls = ["tasks", "needs-human", "pool", "runs"];
 
-    private static async Task<long> LoadPageAsync(UiFixture ui)
+    // What the pipeline page and its tab badges ask for at once.
+    private static async Task LoadPageAsync(UiFixture ui)
     {
-        var watch = Stopwatch.StartNew();
-        // What the pipeline page and its tab badges ask for at once.
         var calls = PageCalls.Select(p => ui.GetAsync($"/api/projects/azure/{p}")).ToArray();
-        await Task.WhenAll(calls);
-        foreach (var call in calls)
+        foreach (var (status, _) in await Wait.ForAsync(Task.WhenAll(calls), "the page's requests to be answered"))
         {
-            Assert.Equal(HttpStatusCode.OK, call.Result.Status);
+            Assert.Equal(HttpStatusCode.OK, status);
         }
-
-        return watch.ElapsedMilliseconds;
     }
 
     private static async Task AddTrackerProjectAsync(UiFixture ui)
@@ -61,30 +75,36 @@ public sealed class PerformanceTests
     [Fact]
     public async Task One_page_load_calls_the_tracker_once_and_the_next_load_not_at_all()
     {
-        var tracker = new SlowTracker(TimeSpan.FromMilliseconds(Delay));
-        await using var ui = new UiFixture(sources: tracker, withAdo: true);
+        var tracker = new SlowTracker();
+        // A cache that does not turn stale during the test, however slow the machine is.
+        await using var ui = new UiFixture(sources: tracker, withAdo: true, cacheTtl: TimeSpan.FromDays(1));
         await AddTrackerProjectAsync(ui);
         tracker.ListCalls = 0;
 
-        var first = await LoadPageAsync(ui);
+        // The tracker does not answer until the page has asked it: the page's requests share that one call.
+        tracker.Hold();
+        var first = LoadPageAsync(ui);
+        await Wait.ForAsync(tracker.Asked, "the page to ask the tracker");
+        tracker.Release();
+        await first;
         Assert.Equal(1, tracker.ListCalls);
-        Assert.InRange(first, Delay - 100, Delay * 3);
 
-        var second = await LoadPageAsync(ui);
+        // The next page comes from the cache: a page that asked the held tracker again would never be answered.
+        tracker.Hold();
+        await LoadPageAsync(ui);
         Assert.Equal(1, tracker.ListCalls);
-        Assert.True(second < 300, $"A cached page took {second} ms.");
     }
 
     [Fact]
     public async Task Without_the_cache_every_ask_calls_the_tracker()
     {
-        var tracker = new SlowTracker(TimeSpan.FromMilliseconds(Delay));
+        var tracker = new SlowTracker();
         await using var ui = new UiFixture(sources: tracker, cacheTtl: TimeSpan.Zero);
         await AddTrackerProjectAsync(ui);
         tracker.ListCalls = 0;
 
-        var one = await LoadPageAsync(ui);
-        var two = await LoadPageAsync(ui);
+        await LoadPageAsync(ui);
+        await LoadPageAsync(ui);
         Assert.Equal(4, tracker.ListCalls); // tasks and needs-human, twice (the pool asks only when it holds something)
     }
 
@@ -102,9 +122,9 @@ public sealed class PerformanceTests
     [Fact]
     public async Task A_stale_list_is_returned_at_once_while_one_refresh_runs()
     {
-        var now = DateTimeOffset.UtcNow;
+        var clock = TestClock.At(new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero));
         var calls = 0;
-        var cache = new WorkItemCache(TimeSpan.FromSeconds(30), () => now);
+        var cache = new WorkItemCache(TimeSpan.FromSeconds(30), clock.GetUtcNow);
         Task<IReadOnlyList<WorkItem>> Fetch(CancellationToken ct)
         {
             var n = Interlocked.Increment(ref calls);
@@ -115,10 +135,10 @@ public sealed class PerformanceTests
         Assert.Equal("v1", (await cache.GetAsync("p", Fetch, default))[0].Title);
         Assert.Equal(1, calls);
 
-        now = now.AddSeconds(31);
+        clock.Advance(TimeSpan.FromSeconds(31));
         Assert.Equal("v1", (await cache.GetAsync("p", Fetch, default))[0].Title); // stale, served at once
-        await Eventually(() => calls == 2);
-        await Eventually(() => cache.GetAsync("p", Fetch, default).Result[0].Title == "v2");
+        await Wait.UntilAsync(() => Volatile.Read(ref calls) == 2, "the refresh to ask the tracker");
+        await Wait.UntilAsync(async () => (await cache.GetAsync("p", Fetch, default))[0].Title == "v2", "the refreshed list to be served");
         Assert.Equal(2, calls);
     }
 
@@ -163,15 +183,5 @@ public sealed class PerformanceTests
     {
         await using var ui = new UiFixture();
         Assert.Contains("id=\"timing\"", await ui.Client.GetStringAsync("/"), StringComparison.Ordinal);
-    }
-
-    private static async Task Eventually(Func<bool> condition)
-    {
-        for (var i = 0; i < 100 && !condition(); i++)
-        {
-            await Task.Delay(20);
-        }
-
-        Assert.True(condition());
     }
 }

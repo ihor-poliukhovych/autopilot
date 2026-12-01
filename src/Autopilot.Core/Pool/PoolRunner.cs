@@ -73,6 +73,12 @@ public sealed class PoolRunOptions
     /// <summary>How often a pool with waiting tasks looks at the settings again while agents work.</summary>
     public TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(2);
 
+    /// <summary>
+    /// Called each time the background triage step has looked at the waiting tasks and starts nothing: with those
+    /// tasks and the number of its triages still running. A test waits for this instead of for a length of time.
+    /// </summary>
+    public Action<IReadOnlyList<string>, int>? TriageAheadIdle { get; init; }
+
     /// <summary>How often a running pool records that it is alive.</summary>
     public TimeSpan HeartbeatInterval { get; init; } = TimeSpan.FromSeconds(30);
 
@@ -819,10 +825,11 @@ public sealed class PoolRunner(
                 {
                     active.RemoveAll(t => t.IsCompleted);
                     var width = Math.Max(1, _options.Config().Triage.Concurrency);
+                    var queued = Volatile.Read(ref queuedNow);
                     var started = false;
                     if (active.Count < width)
                     {
-                        foreach (var id in Volatile.Read(ref queuedNow))
+                        foreach (var id in queued)
                         {
                             if (attempted.Contains(id) || await WaitsForDependencyAsync(id).ConfigureAwait(false))
                             {
@@ -863,6 +870,7 @@ public sealed class PoolRunner(
 
                     if (!started)
                     {
+                        _options.TriageAheadIdle?.Invoke(queued, active.Count(t => !t.IsCompleted));
                         await Task.Delay(Min(_options.PollInterval, TimeSpan.FromMilliseconds(200)), token).ConfigureAwait(false);
                     }
                 }
