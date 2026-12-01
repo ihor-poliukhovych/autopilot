@@ -1,7 +1,7 @@
 import { h, clear } from './dom.js';
 import { canMoveTo } from './tree.js';
 import { sortHeader } from './ui.js';
-import { ringEl, ringOf, treeTaskRow } from './task-row.js';
+import { ringEl, ringOf, treeTaskRow, chevronEl, needChipEl, openCountEl } from './task-row.js';
 
 /**
  * The Tasks page list as one table (task 436): columns Task, Triage, Autopilot steps, Labels and Last.
@@ -134,12 +134,14 @@ export function renderTable(box, rows, opts) {
     const onclick = () => onSelect(id);
     const onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onSelect(id); } };
     let row;
+    // The group pieces (chevron, open count, needs-you chip) are the same in both layouts.
+    const gc = isGroup ? node.counts : null;
+    const group = isGroup ? { open, openCount: gc.inProgress + gc.needsYou + gc.notStarted, needsYou: gc.needsYou, onToggle: () => { expanded.set(node.id, !open); opts.onRepaint?.(); } } : null;
     if (narrow) {
       // The narrow list beside the panel: the shared one-line tree row with the status ring (task 586).
-      const c = isGroup ? node.counts : null;
       row = treeTaskRow({
         id, title, depth, onclick, onkeydown, closed: !!(node && node.closed),
-        group: isGroup ? { open, openCount: c.inProgress + c.needsYou + c.notStarted, needsYou: c.needsYou, onToggle: () => { expanded.set(node.id, !open); opts.onRepaint?.(); } } : null,
+        group,
         ring: isGroup || (!item && node) ? null : ringOf(cards[id], jobs[id]),
         attrs: { draggable: onMove ? 'true' : null },
       });
@@ -154,10 +156,7 @@ export function renderTable(box, rows, opts) {
     });
 
     const lead = h('span', { class: 'tt-lead' }, check ? h('label', { class: 'tt-hit', onclick: ev => ev.stopPropagation() }, check(node || item)) : null,
-      isGroup ? h('button', {
-        type: 'button', class: 'tt-twist', 'aria-expanded': String(open), 'aria-label': `${open ? 'Collapse' : 'Expand'} #${id}`,
-        onclick: ev => { ev.stopPropagation(); expanded.set(node.id, !open); opts.onRepaint?.(); },
-      }, h('span', { 'aria-hidden': 'true' }, open ? '▾' : '▸')) : null);
+      isGroup ? chevronEl(id, group) : null);
 
     let metaLine;
     if (isGroup) {
@@ -174,7 +173,9 @@ export function renderTable(box, rows, opts) {
     const pill = item && !isGroup ? triagePill(item) : null;
     const stale = item && item.triage && item.triage.stale;
     // A group, or a closed task (the tree has it, the list of open items does not), shows its tree status instead of dots.
-    const status = n => h('div', { class: 'tt-steps' }, h('div', { class: `tt-stage ${n.status === 'needs you' ? 'wait' : n.status === 'done' ? 'ok' : 'idle'}`, 'data-part': 'stage' }, n.closed && !n.counts ? 'Done · closed' : n.status));
+    // A group's "needs you" is the red chip next to its title, so the stage text is left out for it.
+    const status = n => h('div', { class: 'tt-steps' }, n.counts && n.status === 'needs you' ? null
+      : h('div', { class: `tt-stage ${n.status === 'needs you' ? 'wait' : n.status === 'done' ? 'ok' : 'idle'}`, 'data-part': 'stage' }, n.closed && !n.counts ? 'Done · closed' : n.status));
     // A task shows the shared status ring in place of the step dots (task 586); no step-dot line is drawn.
     const steps = isGroup || (!item && node) ? status(node) : h('div', { class: 'tt-steps' }, ringEl(ringOf(cards[id], jobs[id])));
     const labels = ((item && item.labels) || []).filter(l => !DEPENDS.test(l));
@@ -182,7 +183,7 @@ export function renderTable(box, rows, opts) {
 
     row.append(lead,
       h('div', { class: 'tt-col tt-c0 tt-task' },
-        h('div', { class: 'tt-title' }, h('span', { class: 'tt-id' }, `#${id}`), h('span', { class: 'tt-ttl', title }, title), metaLine)),
+        h('div', { class: 'tt-title' }, h('span', { class: 'tt-id' }, `#${id}`), h('span', { class: 'tt-ttl', title }, title), needChipEl(group), openCountEl(group), metaLine)),
       h('div', { class: 'tt-col tt-c1' }, pill ? h('span', { class: `tt-tri ${pill.cls}` }, h('i', { 'aria-hidden': 'true' }), pill.text) : null,
         stale ? h('span', { class: 'tt-stale', title: 'The text changed since triage' }, 'stale') : null,
         triageNote(triageJobs[id])),

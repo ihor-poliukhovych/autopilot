@@ -175,6 +175,40 @@ public sealed class TaskRowTests
         Assert.Equal(0, v.GetProperty("lastNarrow").GetInt32());
     }
 
+    [Fact]
+    public void A_group_row_in_the_full_table_has_the_chevron_the_open_count_and_the_needs_you_chip()
+    {
+        var r = Run(Setup + """
+            const tree = [
+              { id: 1, title: 'Hot', counts: { done: 1, inProgress: 1, needsYou: 2, notStarted: 1 }, status: 'needs you', children: [] },
+              { id: 2, title: 'Calm', counts: { done: 0, inProgress: 1, needsYou: 0, notStarted: 0 }, status: 'in progress', children: [] }];
+            const box = document.createElement('div');
+            renderTable(box, treeRows(tree, {}, null), { narrow: false, expanded: new Map([[1, true], [2, true]]), onSelect() {}, nodes: tree });
+            const rows = find(box, e => has(e, 'tt-item'));
+            console.log(JSON.stringify({
+              chev: rows.map(e => find(e, x => has(x, 'tt-twist')).length),
+              open: rows.map(e => find(e, x => has(x, 'tt-open')).map(text)),
+              chips: rows.map(e => find(e, x => has(x, 'tt-need')).map(text)),
+              stage: rows.map(e => find(e, x => has(x, 'tt-stage')).map(text)),
+              chipInTitle: find(rows[0], x => has(x, 'tt-title'))[0].kids.some(k => k.attrs && /tt-need/.test(k.attrs.class)),
+            }));
+            """);
+        if (r is not { } v) return;
+        string[][] Arr(string k) => v.GetProperty(k).EnumerateArray().Select(a => a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.GetString()!).ToArray() : [a.GetInt32().ToString()]).ToArray();
+        Assert.Equal(["1", "1"], Arr("chev").Select(a => a[0]));
+        Assert.Equal(["4"], Arr("open")[0]);
+        Assert.Equal(["1"], Arr("open")[1]);
+        Assert.Equal(["needs you"], Arr("chips")[0]);
+        Assert.Empty(Arr("chips")[1]);
+        Assert.Empty(Arr("stage")[0]);
+        Assert.True(v.GetProperty("chipInTitle").GetBoolean());
+        // The steps column is wide enough for the stage text and the header; only the narrow row drops it.
+        var rule = Regex.Match(WwwrootFiles.Read("app.css"), @"^\.tt-row \{[^}]*\}", RegexOptions.Multiline).Value;
+        var cols = Regex.Match(rule, @"grid-template-columns:([^;]*);").Groups[1].Value.Trim().Split(' ');
+        Assert.DoesNotContain("48px", cols);
+        Assert.Contains("160px", cols);
+    }
+
     [Theory]
     [InlineData(@"^\.tt \{[^}]*\}")]
     [InlineData(@"^\.pipeline-page \.plist\.panel \{[^}]*\}")]

@@ -42,6 +42,26 @@ export function ringEl(ring) {
   });
 }
 
+/** The chevron button of a group row, or the gap of a task row (shared by the narrow row and the full table). */
+export function chevronEl(id, group) {
+  return group
+    ? h('button', {
+      type: 'button', class: 'tt-twist', 'aria-expanded': String(group.open), 'aria-label': `${group.open ? 'Collapse' : 'Expand'} #${id}`,
+      onclick: ev => { ev.stopPropagation(); group.onToggle?.(); },
+    }, h('span', { class: 'tt-chev', 'aria-hidden': 'true' }, group.open ? '▾' : '▸'))
+    : h('span', { class: 'tt-twist-gap', 'aria-hidden': 'true' });
+}
+
+/** The small red "needs you" chip of a group, or null. */
+export function needChipEl(group) {
+  return group && group.needsYou ? h('span', { class: 'tt-need', title: `${group.needsYou} need${group.needsYou === 1 ? 's' : ''} you` }, 'needs you') : null;
+}
+
+/** The count of open tasks of a group. */
+export function openCountEl(group) {
+  return group ? h('span', { class: 'tt-open', title: `${group.openCount} open` }, String(group.openCount)) : null;
+}
+
 /**
  * A tree row. `o`: id, title, depth, group (null, or { open, openCount, needsYou, onToggle }), ring ({state, fill, blue, title}),
  * selected, closed, extra (class names), attrs (more attributes) and the handlers onclick, onkeydown.
@@ -55,16 +75,11 @@ export function treeTaskRow(o) {
   });
   // dom.js append skips null: native append would write the text "null" for a missing chip or ring.
   append(row, [
-    group
-      ? h('button', {
-        type: 'button', class: 'tt-twist', 'aria-expanded': String(group.open), 'aria-label': `${group.open ? 'Collapse' : 'Expand'} #${id}`,
-        onclick: ev => { ev.stopPropagation(); group.onToggle?.(); },
-      }, h('span', { 'aria-hidden': 'true' }, group.open ? '▾' : '▸'))
-      : h('span', { class: 'tt-twist-gap', 'aria-hidden': 'true' }),
+    chevronEl(id, group),
     h('span', { class: 'tt-id' }, `#${id}`),
     h('span', { class: 'tt-ttl', title }, title),
-    group && group.needsYou ? h('span', { class: 'tt-need', title: `${group.needsYou} need${group.needsYou === 1 ? 's' : ''} you` }, 'needs you') : null,
-    group ? h('span', { class: 'tt-open', title: `${group.openCount} open` }, String(group.openCount)) : null,
+    needChipEl(group),
+    openCountEl(group),
     ring ? ringEl(ring) : null]);
   return row;
 }

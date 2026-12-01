@@ -1257,7 +1257,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 /* A task open (task 572): the list takes 1 part and the panel 2, both inside the centred page width. */
 .tasks-layout.has-detail { grid-template-columns: minmax(380px, 1fr) minmax(0, 2fr); gap: 14px; }
 .tt { --tree-indent: 18px; --depth: 0; padding: 0; overflow: hidden; }
-.tt-row { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr) 120px 48px minmax(0, 200px) 80px; align-items: center; gap: 16px; min-height: var(--h-control); padding: 4px 16px 4px var(--sp-6); border-top: 1px solid var(--line); font-size: var(--fs-body); cursor: pointer; }
+.tt-row { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr) 120px 160px minmax(0, 200px) 80px; align-items: center; gap: 16px; min-height: var(--h-control); padding: 4px 16px 4px var(--sp-6); border-top: 1px solid var(--line); font-size: var(--fs-body); cursor: pointer; }
 .tt-row:hover { background: var(--raised); }
 .tt-row.selected { background: var(--sel); box-shadow: inset 4px 0 0 var(--blue); }
 .tt-row:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
