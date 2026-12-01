@@ -219,7 +219,7 @@ function finalPrCard(key, status, reload) {
 }
 
 /** The schedule row (state and a button) and the form it opens below the rows. */
-function scheduleBlock(key, s, schedule, reload) {
+export function scheduleBlock(key, s, schedule, reload) {
   const now = new Date();
   const pad = n => String(n).padStart(2, '0');
   const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
