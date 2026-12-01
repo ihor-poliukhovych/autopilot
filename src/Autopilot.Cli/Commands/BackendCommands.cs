@@ -187,7 +187,7 @@ public static class BackendCommands
 
         var limit = new Option<int?>("--limit") { Description = "Try at most this many items; the rest stay in the pool." };
         var extra = PoolUnattendedCommands.RunOptions.Create();
-        var run = new Command("run", $"Implement the pool, up to pool.concurrency agents at a time. Stops on infrastructure errors. Task PRs go into the integration branch (pool.integration), never into the base branch. Writes {PoolRunner.ReportFileName} to the project's workspace folder. Exit code 0 when nothing was rejected or stopped.") { limit, extra.Unattended, extra.Until, extra.OnlyOn, extra.Scheduled, extra.ResumeLimit };
+        var run = new Command("run", $"Implement the pool, up to pool.concurrency agents at a time. Stops on infrastructure errors. Task PRs go into the integration branch (pool.integration), never into the base branch. Writes {PoolRunner.ReportFileName} to the project's workspace folder. Exit code 0 when nothing was rejected or stopped.") { limit, extra.Unattended, extra.Until, extra.OnlyOn, extra.Scheduled, extra.ResumeLimit, extra.IntegrationBranch };
         var flags = new ModelFlags();
         flags.AddTo(run);
         run.SetAction(async (parse, ct) =>
@@ -202,7 +202,7 @@ public static class BackendCommands
             var target = options.Resolve(parse);
             target.RequireRegistered();
             return await PoolUnattendedCommands.RunPoolAsync(target, runContext, extra, max, parse.GetValue(extra.Unattended), parse.GetValue(extra.Until),
-                parse.GetValue(extra.OnlyOn), parse.GetValue(extra.Scheduled), parse.GetValue(extra.ResumeLimit), ct).ConfigureAwait(false);
+                parse.GetValue(extra.OnlyOn), parse.GetValue(extra.Scheduled), parse.GetValue(extra.ResumeLimit), parse.GetValue(extra.IntegrationBranch), ct).ConfigureAwait(false);
         });
         command.Subcommands.Add(run);
         PoolUnattendedCommands.AddTo(command, options, context);

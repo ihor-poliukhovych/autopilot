@@ -33,6 +33,13 @@ the integration branch. This entry is the short picture; the settings are in `do
   clash without a text conflict, such as numbered migrations.
 - **Slots:** a free slot gets the lowest slot number.
 
+## Run for a task group
+
+"Run pool for this group" shows a read-only summary; Confirm adds the group's open descendant tasks and starts the
+pool (`PoolOperations.RunGroup`). The run is started with `--integration-branch`, the name from
+`IntegrationService.GroupBranchName` (`integration/<date>-group-<id>`); `EnsureBranchAsync` uses it only when it
+creates the branch, a stored branch always wins, and the summary shows that same name.
+
 ## Big tasks
 
 A task that is too big runs as a plan of vertical slices on one branch, not as new items (D-025, task 565).
