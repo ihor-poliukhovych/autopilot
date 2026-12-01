@@ -12,6 +12,12 @@ export function isNotSignedInText(text) {
   return /not logged in|\/login|not signed in|could not authenticate/i.test(text || '');
 }
 
+/** The not-signed-in message of the pool's last agent failure (pool status), or null. */
+export function poolSignInProblem(status) {
+  const f = status && status.agentFailure;
+  return f && (f.signIn || isNotSignedInText(f.reason)) ? (f.reason || 'Not logged in') : null;
+}
+
 /** The command to run by hand, in a box with a Copy button. */
 export function commandBox(command) {
   return h('div', { class: 'row' }, h('code', { class: 'copy-box' }, command), ' ',
@@ -59,7 +65,12 @@ export function notSignedInBanner(message) {
  * The Settings block: the account, "Sign in again" and "Check again". Check again makes a real call the way the
  * agents do, so "signed in" is shown only when that works. After "Sign in again" it checks every few seconds.
  */
-export function claudeAccountBlock() {
+export function claudeAccountBlock(projectKey) {
+  const failure = h('div', { 'aria-live': 'polite' });
+  if (projectKey) get(`/projects/${encodeURIComponent(projectKey)}/pool/status`).then(s => {
+    const problem = poolSignInProblem(s);
+    if (problem) failure.append(notSignedInBanner(`An agent run failed: ${problem}`));
+  }).catch(() => { /* no pool status: the account line below still checks */ });
   const status = h('div', { 'aria-live': 'polite' }, h('p', { class: 'muted' }, 'Checking that an agent can run...'));
   const guide = h('div', { 'aria-live': 'polite' });
   const show = account => {
@@ -96,5 +107,5 @@ export function claudeAccountBlock() {
   load();
   return h('section', { class: 'card stack' },
     h('div', { class: 'purpose' }, 'The Claude Code account of this computer. Every agent run of every project uses it, so when it hits a usage limit the pool stops. "Signed in" means a real Claude Code call worked here, the way the agents run it. Sign in with another account here; the password is entered only in the browser.'),
-    status, h('div', { class: 'row' }, login, check), guide);
+    failure, status, h('div', { class: 'row' }, login, check), guide);
 }

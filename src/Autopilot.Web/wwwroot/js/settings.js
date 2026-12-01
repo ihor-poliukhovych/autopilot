@@ -87,7 +87,7 @@ export async function render({ view, key, refreshState }) {
       : `Azure DevOps: ${draft.ado.organizationUrl} / ${draft.ado.project}. Only names of environment variables are stored; the secrets are not.`),
     draft.taskSource === 'local' ? connectAzureDevOps(draft) : h('div', { class: 'stack' }, h('p', { class: 'muted small' }, 'Change it in the section "Task source" below.'), importPanel(key))));
 
-  bands.claude.body.append(claudeAccountBlock());
+  bands.claude.body.append(claudeAccountBlock(key));
   bands.updates.body.append(updateBlock());
 
   bands.naming.body.append(h('section', { class: 'card stack' },
