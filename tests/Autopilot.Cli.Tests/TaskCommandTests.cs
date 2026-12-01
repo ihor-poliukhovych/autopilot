@@ -54,6 +54,70 @@ public sealed class TaskCommandTests : IDisposable
         Assert.Contains("2", (await RunAsync("task", "list", "--project", "demo")).Out);
     }
 
+    [Fact]
+    public async Task Upsert_creates_then_updates_the_same_task_and_a_repeat_changes_nothing()
+    {
+        using var repo = await AddProjectAsync();
+        var bodyFile = _temp.Combine("body.md");
+        await File.WriteAllTextAsync(bodyFile, "First body");
+
+        var created = await RunAsync("task", "upsert", "--external", "acme:42", "--title", "One", "--body-file", bodyFile, "--label", "a,b", "--project", "demo");
+        Assert.Equal(0, created.Exit);
+        Assert.Contains("Created task 1", created.Out);
+        var task = Tasks().FindByExternalId("acme:42")!;
+        Assert.Equal("First body", task.Body);
+        Assert.Equal(["a", "b"], task.Labels);
+
+        var repeat = await RunAsync("task", "upsert", "--external", "acme:42", "--title", "One", "--body-file", bodyFile, "--label", "a,b", "--project", "demo");
+        Assert.Equal(0, repeat.Exit);
+        Assert.Contains("Unchanged task 1", repeat.Out);
+        Assert.Single(Tasks().List(true));
+        var historyBefore = Tasks().Show(1)!.History.Count;
+
+        await File.WriteAllTextAsync(bodyFile, "Second body");
+        var updated = await RunAsync("task", "upsert", "--external", "acme:42", "--title", "Two", "--body-file", bodyFile, "--label", "c", "--state", "closed", "--project", "demo");
+        Assert.Equal(0, updated.Exit);
+        Assert.Contains("Updated task 1", updated.Out);
+        var after = Tasks().Get(1)!;
+        Assert.Equal("Two", after.Title);
+        Assert.Equal("Second body", after.Body);
+        Assert.Equal(["c"], after.Labels);
+        Assert.True(after.Closed);
+        Assert.Single(Tasks().List(true));
+        Assert.Equal(historyBefore + 1, Tasks().Show(1)!.History.Count);
+
+        Assert.Equal(0, (await RunAsync("task", "upsert", "--external", "acme:42", "--title", "Two", "--state", "closed", "--project", "demo")).Exit);
+        Assert.Equal(historyBefore + 1, Tasks().Show(1)!.History.Count);
+        Assert.Equal(0, (await RunAsync("task", "upsert", "--external", "acme:42", "--title", "Two", "--state", "open", "--project", "demo")).Exit);
+        Assert.False(Tasks().Get(1)!.Closed);
+        Assert.Contains("acme:42", (await RunAsync("task", "show", "1", "--project", "demo")).Out);
+    }
+
+    [Theory]
+    [InlineData("nocolon")]
+    [InlineData("ACME:1")]
+    [InlineData(":1")]
+    [InlineData("acme:")]
+    [InlineData("-acme:1")]
+    public async Task Upsert_rejects_a_malformed_external_id_and_creates_nothing(string external)
+    {
+        using var repo = await AddProjectAsync();
+        var result = await RunAsync("task", "upsert", "--external", external, "--title", "T", "--project", "demo");
+        Assert.NotEqual(0, result.Exit);
+        Assert.Empty(Tasks().List(true));
+    }
+
+    [Fact]
+    public async Task Upsert_rejects_a_bad_state_and_a_missing_body_file()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.NotEqual(0, (await RunAsync("task", "upsert", "--external", "acme:1", "--title", "T", "--state", "done", "--project", "demo")).Exit);
+        var missing = await RunAsync("task", "upsert", "--external", "acme:1", "--title", "T", "--body-file", _temp.Combine("none.md"), "--project", "demo");
+        Assert.NotEqual(0, missing.Exit);
+        Assert.Contains("does not exist", missing.Err);
+        Assert.Empty(Tasks().List(true));
+    }
+
     private Autopilot.Core.Tasks.LocalTaskService Tasks() => new(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")), "demo");
 
     [Fact]

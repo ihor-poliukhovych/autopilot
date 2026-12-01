@@ -24,7 +24,57 @@ public static class TaskCommand
         CreateState(options, context, "reopen", "Reopen a closed task.", close: false),
         CreateLabel(options, context),
         CreateImportFiles(options, context),
+        CreateUpsert(options, context),
     };
+
+    private static Command CreateUpsert(ProjectOptions options, CliContext context)
+    {
+        var external = new Option<string>("--external") { Description = "The task's id in the other system, <system>:<id>, such as jira:ABC-12.", Required = true };
+        var title = new Option<string>("--title") { Description = "The title.", Required = true };
+        var bodyFile = new Option<string?>("--body-file") { Description = "Read the description from a file ('-' reads standard input). Left out: the body stays." };
+        var label = new Option<string[]>("--label") { Description = "A label. Repeat or separate with commas. Left out: the labels stay.", AllowMultipleArgumentsPerToken = true };
+        var state = new Option<string?>("--state") { Description = "open or closed. Left out: the state stays (open for a new task)." };
+        var command = new Command("upsert", "Create the task with this external id, or update it. Safe to repeat: the same call changes nothing.") { external, title, bodyFile, label, state };
+        command.SetAction(async (parse, ct) =>
+        {
+            string id;
+            try
+            {
+                id = LocalTaskService.RequireExternalId(parse.GetRequiredValue(external));
+            }
+            catch (Autopilot.Core.Workspace.WorkspaceException ex)
+            {
+                throw new UsageException(ex.Message);
+            }
+
+            var wanted = parse.GetValue(state);
+            bool? closed = wanted switch
+            {
+                null => null,
+                "open" => false,
+                "closed" => true,
+                _ => throw new UsageException($"--state must be open or closed, not \"{wanted}\"."),
+            };
+            var file = parse.GetValue(bodyFile);
+            string? text = null;
+            if (file is not null)
+            {
+                if (file != "-" && !File.Exists(file))
+                {
+                    throw new UsageException($"The body file {file} does not exist.");
+                }
+
+                text = (file == "-" ? await context.In.ReadToEndAsync(ct).ConfigureAwait(false) : await File.ReadAllTextAsync(file, ct).ConfigureAwait(false)).Trim();
+            }
+
+            var labels = parse.GetValue(label);
+            var (task, outcome) = Service(options, parse).Upsert(id, parse.GetRequiredValue(title), text, labels is { Length: > 0 } ? labels : null, closed);
+            var verb = outcome switch { ImportOutcome.Created => "Created", ImportOutcome.Updated => "Updated", _ => "Unchanged" };
+            await Print(context, $"{verb} task {task.Number}: {task.Title} ({id})").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+        return command;
+    }
 
     private static Argument<string> IdArgument() => new("id") { Description = "Task number, such as 12 or #12." };
 
