@@ -683,8 +683,6 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
   .update-pop { width: min(340px, 100%); }
   .brand { font-size: 18px; }
   .ps-btn { max-width: 52vw; min-width: 0; }
-  .ps-pop { position: fixed; left: 0; right: 0; bottom: 0; top: auto; max-width: none; border-radius: 12px 12px 0 0; padding: 10px 12px 16px; }
-  .ps-row { min-height: 44px; }
   .apm { padding-right: 9px; }
   .tabs { padding: 0 var(--page-pad); flex-wrap: wrap; }
   .tabs a { flex-shrink: 0; white-space: nowrap; padding: 8px 10px 10px; }
@@ -1734,6 +1732,9 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .settings-page .set-more > summary { cursor: pointer; font-weight: 600; color: var(--link); margin-bottom: var(--sp-8); }
 .settings-page .set-more[open] { display: grid; gap: var(--sp-12); }
 .settings-page .set-search { width: 100%; box-sizing: border-box; }
+.settings-page .set-name { padding: 10px 12px; display: grid; gap: 6px; }
+.settings-page .set-name-row { display: flex; gap: 8px; }
+.settings-page .set-name-input { flex: 1; min-width: 0; box-sizing: border-box; }
 .settings-page .set-results { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); }
 .settings-page .set-results[hidden] { display: none; }
 .settings-page .set-results li { margin: 0; border-top: 1px solid var(--line-soft); padding: var(--sp-6) var(--sp-12); }

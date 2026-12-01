@@ -5,7 +5,7 @@ import { join } from 'node:path';
 const [, , scenario, jsDir] = process.argv;
 const m = await import(pathToFileURL(join(jsDir, 'projectswitchmodel.js')).href);
 const projects = [
-  { key: 'dev-autopilot', displayName: 'Dev Autopilot' },
+  { key: 'dev-autopilot', displayName: 'Autopilot' },
   { key: 'shop-site', displayName: 'Shop' },
 ];
 

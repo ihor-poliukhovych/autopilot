@@ -42,6 +42,13 @@ export function touchRecent(store, key, now = Date.now()) {
   try { store.setItem(RECENT_KEY, JSON.stringify({ ...readRecent(store), [key]: now })); } catch { /* not remembered */ }
 }
 
+/** The address a bare start (no hash) goes to: the project chosen last time. Null for any other address or no choice. */
+export function startRedirect(hash, store, projects) {
+  if (hash !== '' && hash !== undefined && hash !== null) return null;
+  const last = rememberedProject(store, projects);
+  return last ? `#/p/${encodeURIComponent(last)}/inbox` : null;
+}
+
 /** The remembered key when that project still exists, else null. */
 export function rememberedProject(store, projects) {
   try {

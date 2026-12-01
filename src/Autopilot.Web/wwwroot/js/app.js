@@ -16,7 +16,7 @@ import { parseRoute, projectPage } from './routes.js';
 import { watchBuild } from './build.js';
 import { updateBanner } from './update.js';
 import { projectSwitch } from './projectswitch.js';
-import { rememberProject, rememberedProject, touchRecent } from './projectswitchkeys.js';
+import { rememberProject, startRedirect, touchRecent } from './projectswitchkeys.js';
 import './feedback.js';
 import { pauseBanner } from './pausebanner.js';
 headerSwitch();
@@ -206,7 +206,7 @@ build = watchBuild(state.build, async () => (await get('/state')).build, newBuil
 addEventListener('visibilitychange', () => { if (!document.hidden && build) build.check(); });
 // A bare start (no address) opens the project chosen last time; '#/projects' still shows the home.
 {
-  const last = location.hash === '' ? rememberedProject(localStorage, state.projects) : null;
-  if (last) location.replace(`#/p/${encodeURIComponent(last)}/inbox`);
+  const target = startRedirect(location.hash, localStorage, state.projects);
+  if (target) location.replace(target);
 }
 route();

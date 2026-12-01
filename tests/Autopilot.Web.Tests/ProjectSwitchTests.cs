@@ -11,9 +11,9 @@ namespace Autopilot.Web.Tests;
 /// <summary>The header project switcher (#195): its model in Node, and the markup it replaces the select with.</summary>
 public sealed class ProjectSwitchTests
 {
-    private static JsonElement? Run(string scenario)
+    private static JsonElement? Run(string scenario, string file = "projectswitch-harness.mjs")
     {
-        var harness = KnowledgePageTests.Find("tests", "Autopilot.Web.Tests", "js", "projectswitch-harness.mjs");
+        var harness = KnowledgePageTests.Find("tests", "Autopilot.Web.Tests", "js", file);
         var js = KnowledgePageTests.Find("src", "Autopilot.Web", "wwwroot", "js");
         var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = System.Text.Encoding.UTF8 };
         foreach (var arg in new[] { harness, scenario, js }) info.ArgumentList.Add(arg);
@@ -35,7 +35,7 @@ public sealed class ProjectSwitchTests
     {
         if (Run("items") is not { } r) return;
         var items = r.GetProperty("items").EnumerateArray().ToArray();
-        Assert.Equal(["Dev Autopilot", "Shop"], items.Select(i => i.GetProperty("name").GetString()!).ToArray());
+        Assert.Equal(["Autopilot", "Shop"], items.Select(i => i.GetProperty("name").GetString()!).ToArray());
         Assert.Equal([false, true], items.Select(i => i.GetProperty("current").GetBoolean()).ToArray());
         Assert.Equal("S", items[1].GetProperty("initial").GetString());
         Assert.Equal("Shop", r.GetProperty("label").GetString());
@@ -66,10 +66,10 @@ public sealed class ProjectSwitchTests
     {
         if (Run("recent") is not { } r) return;
         string[] Names(string p) => r.GetProperty(p).EnumerateArray().Select(x => x.GetString()!).ToArray();
-        Assert.Equal(["Dev Autopilot", "Shop", "Blog"], Names("none"));
-        Assert.Equal(["Blog", "Shop", "Dev Autopilot"], Names("both"));
-        Assert.Equal(["Shop", "Blog", "Dev Autopilot"], Names("again"));
-        Assert.Equal(["Dev Autopilot", "Shop", "Blog"], Names("bad"));
+        Assert.Equal(["Autopilot", "Shop", "Blog"], Names("none"));
+        Assert.Equal(["Blog", "Shop", "Autopilot"], Names("both"));
+        Assert.Equal(["Shop", "Blog", "Autopilot"], Names("again"));
+        Assert.Equal(["Autopilot", "Shop", "Blog"], Names("bad"));
     }
 
     [Fact]
@@ -128,16 +128,99 @@ public sealed class ProjectSwitchTests
         Assert.Equal(2, body.GetProperty("running").GetInt32());
     }
 
+    private static readonly string Dom = "projectswitch-dom-harness.mjs";
+
     [Fact]
-    public void The_header_has_a_button_and_add_project_is_a_button_below_a_divider_not_an_option()
+    public void The_popover_toggles_aria_expanded_marks_the_current_row_and_Esc_returns_focus_to_the_button()
     {
-        var html = WwwrootFiles.Read("index.html");
-        Assert.DoesNotContain("<select id=\"project-switch\"", html);
-        var js = WwwrootFiles.Read("js/projectswitch.js");
-        Assert.Contains("class: 'ps-btn'", js);
-        Assert.Contains("role: 'listbox'", js);
-        Assert.Contains("'aria-selected'", js);
-        Assert.Contains("append(list, h('hr', { class: 'ps-divider' }), add)", js);
-        Assert.Contains("h('button', { type: 'button', class: 'ps-add'", js);
+        Assert.DoesNotContain("<select id=\"project-switch\"", WwwrootFiles.Read("index.html"));
+        if (Run("popover", Dom) is not { } r) return;
+        Assert.Equal("false", r.GetProperty("closedExpanded").GetString());
+        Assert.True(r.GetProperty("closedHidden").GetBoolean());
+        Assert.Equal("true", r.GetProperty("openExpanded").GetString());
+        Assert.False(r.GetProperty("openHidden").GetBoolean());
+        Assert.Equal("dialog", r.GetProperty("haspopup").GetString());
+        Assert.Equal("dialog", r.GetProperty("role").GetString());
+        Assert.Equal("listbox", r.GetProperty("listRole").GetString());
+        var rows = r.GetProperty("checks").EnumerateArray().ToArray();
+        Assert.Equal(["Autopilot", "Shop", "Blog"], rows.Select(x => x.GetProperty("name").GetString()!).ToArray());
+        Assert.Equal(["false", "true", "false"], rows.Select(x => x.GetProperty("selected").GetString()!).ToArray());
+        Assert.Equal(["", "✓", ""], rows.Select(x => x.GetProperty("check").GetString()!).ToArray());
+        Assert.Equal("shop-site", r.GetProperty("focusedOnOpen").GetString());
+        Assert.Equal("blog", r.GetProperty("afterDown").GetString());
+        Assert.Equal(["blog"], r.GetProperty("pickedByEnter").EnumerateArray().Select(x => x.GetString()!).ToArray());
+        Assert.True(r.GetProperty("closedByEnter").GetBoolean());
+        Assert.True(r.GetProperty("escHidden").GetBoolean());
+        Assert.Equal("false", r.GetProperty("escExpanded").GetString());
+        Assert.True(r.GetProperty("escFocus").GetBoolean());
+        Assert.DoesNotContain("Choose", r.GetProperty("placeholder").GetString()!);
+    }
+
+    [Fact]
+    public void Add_project_is_a_button_below_a_divider_and_not_a_list_option()
+    {
+        if (Run("popover", Dom) is not { } r) return;
+        Assert.False(r.GetProperty("addInList").GetBoolean());
+        Assert.Equal("BUTTON", r.GetProperty("addIsButton").GetString());
+        var parts = r.GetProperty("dividerBeforeAdd").GetString()!.Split('|');
+        Assert.Equal(["ps-list", "ps-divider", "ps-add"], parts);
+    }
+
+    [Fact]
+    public void The_keyboard_shortcut_opens_and_closes_the_popover()
+    {
+        if (Run("shortcut", Dom) is not { } r) return;
+        Assert.True(r.GetProperty("opened").GetBoolean());
+        Assert.True(r.GetProperty("closedAgain").GetBoolean());
+    }
+
+    [Fact]
+    public void A_bare_start_goes_to_the_remembered_project_and_any_other_address_stays()
+    {
+        if (Run("startup", Dom) is not { } r) return;
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("none").ValueKind);
+        Assert.Equal("#/p/shop-site/inbox", r.GetProperty("bare").GetString());
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("withHash").ValueKind);
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("gone").ValueKind);
+        Assert.Contains("startRedirect(location.hash, localStorage, state.projects)", WwwrootFiles.Read("js/app.js"));
+    }
+
+    [Fact]
+    public async Task Renaming_changes_only_the_display_name_and_the_switcher_list_shows_it()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var (status, body) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/name", new { displayName = "  Autopilot  " });
+        Assert.Equal(System.Net.HttpStatusCode.OK, status);
+        Assert.Equal("Autopilot", body.GetProperty("displayName").GetString());
+        Assert.Equal("demo", body.GetProperty("key").GetString());
+        var (_, list) = await ui.GetAsync("/api/projects");
+        Assert.Equal("Autopilot", list[0].GetProperty("displayName").GetString());
+        var (bad, _) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/name", new { displayName = "  " });
+        Assert.NotEqual(System.Net.HttpStatusCode.OK, bad);
+    }
+
+    [Fact]
+    public async Task The_old_product_name_is_renamed_to_Autopilot_at_start_and_other_names_are_kept()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync("old");
+        await ui.CreateProjectAsync("mine");
+        var registry = new Autopilot.Core.Workspace.ProjectRegistry(ui.Workspace);
+        registry.Update("old", new Autopilot.Core.Workspace.ProjectUpdate(DisplayName: "Dev Autopilot"));
+        registry.Update("mine", new Autopilot.Core.Workspace.ProjectUpdate(DisplayName: "My shop"));
+        Assert.Equal(["old"], registry.RenameLegacyDisplayNames());
+        Assert.Equal("Autopilot", registry.Get("old")!.DisplayName);
+        Assert.Equal("My shop", registry.Get("mine")!.DisplayName);
+        Assert.Empty(registry.RenameLegacyDisplayNames());
+    }
+
+    [Fact]
+    public void Project_settings_have_a_rename_field_that_saves_to_the_name_endpoint()
+    {
+        var js = WwwrootFiles.Read("js/settings.js");
+        Assert.Contains("id: 'project-display-name'", js);
+        Assert.Contains("put(`${base(key)}/name`, { displayName: name })", js);
+        Assert.Contains("'data-action': 'rename-project'", js);
     }
 }
