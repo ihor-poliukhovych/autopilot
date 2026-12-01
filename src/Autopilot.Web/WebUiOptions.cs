@@ -52,6 +52,9 @@ public sealed class WebUiOptions
     /// <summary>Gets one line per request (method, path, status, milliseconds). Null logs nothing.</summary>
     public Action<string>? RequestLog { get; init; }
 
+    /// <summary>Test seam: the head commit of a base branch (folder, branch). Null reads it with git.</summary>
+    public Func<string, string, CancellationToken, Task<string?>>? BaseCommit { get; init; }
+
     internal WorkItemCache ListCache => _cache.Value;
 
     private readonly Lazy<WorkItemCache> _cache;

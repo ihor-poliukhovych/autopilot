@@ -33,7 +33,8 @@ public sealed record ScheduleBody(string? At, int? Limit, bool Confirmed, string
 
 public sealed record DecisionBody(string? Decision);
 
-public sealed record StepBody(int Step, ProjectDraft Draft);
+/// <summary><paramref name="Force"/> only turns reuse off ("Run the checks again"); nothing in the body can turn it on.</summary>
+public sealed record StepBody(int Step, ProjectDraft Draft, bool Force = false);
 
 public sealed record PreviewBody(ProjectDraft Draft, int? Skip);
 
@@ -92,7 +93,7 @@ internal static class Endpoints
         api.MapPost("/wizard/proposal", (FolderBody b, SetupService s, CancellationToken ct) => s.ProposalAsync(b.Folder ?? string.Empty, ct));
         api.MapPost("/wizard/naming", (NamingBody b) => SetupService.NamingPreviewOf(b));
         api.MapPost("/wizard/repo-assets", (FolderBody b) => SetupService.RepoAssetsOf(b.Folder ?? string.Empty));
-        api.MapPost("/wizard/check",(StepBody b, SetupService s, CancellationToken ct) => s.CheckAsync(b.Step, b.Draft, ct));
+        api.MapPost("/wizard/check",(StepBody b, SetupService s, CancellationToken ct) => s.CheckAsync(b.Step, b.Draft, ct, b.Force));
         api.MapPost("/wizard/models", (ProjectDraft draft, SetupService s) => s.EffectiveModels(draft));
         api.MapGet("/models/known", () => Autopilot.Core.Models.KnownModels.Default.Ids);
         api.MapPost("/wizard/azure-devops/preview", (PreviewBody b, SetupService s, CancellationToken ct) => s.PreviewAsync(b.Draft, b.Skip ?? 0, ct));
@@ -118,7 +119,7 @@ internal static class Endpoints
         project.MapPost("/setup/naming-check", (string key, ProjectDraft draft, ProjectScopes p, SetupService s, CancellationToken ct) =>
             s.NamingCheckAsync(p.Get(key), draft with { Key = key }, ct));
         project.MapPost("/setup/check",(string key, StepBody b, ProjectScopes p, SetupService s, CancellationToken ct) =>
-            s.CheckAsync(b.Step, b.Draft with { Key = key, RepositoryFolder = p.Get(key).Project.RepositoryFolder }, ct));
+            s.CheckAsync(b.Step, b.Draft with { Key = key, RepositoryFolder = p.Get(key).Project.RepositoryFolder }, ct, b.Force));
 
         // ----- onboarding analysis: estimate, start (only with an explicit confirm; runs in the background) and state -----
         api.MapGet("/onboarding/estimate", () => OnboardingOperations.Estimate());
