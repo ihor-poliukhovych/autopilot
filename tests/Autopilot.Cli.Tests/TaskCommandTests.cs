@@ -118,6 +118,50 @@ public sealed class TaskCommandTests : IDisposable
         Assert.Empty(Tasks().List(true));
     }
 
+    [Fact]
+    public async Task Find_prints_number_and_state_on_a_hit_and_fails_on_a_miss()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "upsert", "--external", "acme:42", "--title", "One", "--project", "demo")).Exit);
+        Assert.Equal(0, (await RunAsync("task", "upsert", "--external", "acme:43", "--title", "Two", "--state", "closed", "--project", "demo")).Exit);
+
+        var hit = await RunAsync("task", "find", "--external", "acme:43", "--project", "demo");
+        Assert.Equal(0, hit.Exit);
+        Assert.Equal("2 closed", hit.Out.Trim());
+
+        var miss = await RunAsync("task", "find", "--external", "acme:99", "--project", "demo");
+        Assert.NotEqual(0, miss.Exit);
+        Assert.Contains("acme:99", miss.Err);
+        Assert.NotEqual(0, (await RunAsync("task", "find", "--external", "BAD", "--project", "demo")).Exit);
+    }
+
+    [Fact]
+    public async Task Show_and_list_json_have_the_stable_shape()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "upsert", "--external", "acme:42", "--title", "One", "--label", "x", "--project", "demo")).Exit);
+        string[] keys = ["number", "externalIds", "state", "labels", "poolState", "branch", "pullRequest"];
+
+        using var list = JsonDocument.Parse((await RunAsync("task", "list", "--json", "--project", "demo")).Out);
+        var item = Assert.Single(list.RootElement.EnumerateArray());
+        using var show = JsonDocument.Parse((await RunAsync("task", "show", "1", "--json", "--project", "demo")).Out);
+        foreach (var element in new[] { item, show.RootElement.GetProperty("task") })
+        {
+            foreach (var key in keys)
+            {
+                Assert.True(element.TryGetProperty(key, out _), $"missing {key}");
+            }
+
+            Assert.Equal(1, element.GetProperty("number").GetInt32());
+            Assert.Equal("acme:42", Assert.Single(element.GetProperty("externalIds").EnumerateArray()).GetString());
+            Assert.Equal("open", element.GetProperty("state").GetString());
+            Assert.Equal("x", element.GetProperty("labels")[0].GetString());
+            Assert.Equal("none", element.GetProperty("poolState").GetString());
+            Assert.Equal(JsonValueKind.Null, element.GetProperty("branch").ValueKind);
+            Assert.Equal(JsonValueKind.Null, element.GetProperty("pullRequest").ValueKind);
+        }
+    }
+
     private Autopilot.Core.Tasks.LocalTaskService Tasks() => new(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")), "demo");
 
     [Fact]

@@ -25,7 +25,36 @@ public static class TaskCommand
         CreateLabel(options, context),
         CreateImportFiles(options, context),
         CreateUpsert(options, context),
+        CreateFind(options, context),
     };
+
+    private static Command CreateFind(ProjectOptions options, CliContext context)
+    {
+        var external = new Option<string>("--external") { Description = "The task's id in the other system, <system>:<id>.", Required = true };
+        var json = JsonOption();
+        var command = new Command("find", "Find the task with an external id. Prints its number and state; exits non-zero when none matches.") { external, json };
+        command.SetAction(async (parse, _) =>
+        {
+            string id;
+            try
+            {
+                id = LocalTaskService.RequireExternalId(parse.GetRequiredValue(external));
+            }
+            catch (Autopilot.Core.Workspace.WorkspaceException ex)
+            {
+                throw new UsageException(ex.Message);
+            }
+
+            var (project, workspace) = options.Resolve(parse).RequireRegistered();
+            var task = new LocalTaskService(workspace, project.Key).FindByExternalId(id)
+                ?? throw new UsageException($"No task has the external id {id}.");
+            await Print(context, parse.GetValue(json)
+                ? JsonSerializer.Serialize(TaskView.Build(workspace, project.Key, [task])[0], Json)
+                : $"{task.Number} {task.State}").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+        return command;
+    }
 
     private static Command CreateUpsert(ProjectOptions options, CliContext context)
     {
@@ -177,7 +206,8 @@ public static class TaskCommand
             var tasks = Service(options, parse).List(parse.GetValue(all), parse.GetValue(label));
             if (parse.GetValue(json))
             {
-                await Print(context, JsonSerializer.Serialize(tasks, Json)).ConfigureAwait(false);
+                var (project, workspace) = options.Resolve(parse).RequireRegistered();
+                await Print(context, JsonSerializer.Serialize(TaskView.Build(workspace, project.Key, tasks), Json)).ConfigureAwait(false);
                 return ExitCodes.Ok;
             }
 
@@ -212,7 +242,9 @@ public static class TaskCommand
                 .Select(name => (Name: name, Path: service.Attachments.Find(name))).ToList();
             if (parse.GetValue(json))
             {
-                var shown = new { detail.Task, detail.Comments, detail.History, Images = references.Select(r => new { r.Name, r.Path }) };
+                var (project, workspace) = options.Resolve(parse).RequireRegistered();
+                var view = TaskView.Build(workspace, project.Key, [detail.Task])[0];
+                var shown = new { Task = view, detail.Comments, detail.History, Images = references.Select(r => new { r.Name, r.Path }) };
                 await Print(context, JsonSerializer.Serialize(shown, Json)).ConfigureAwait(false);
                 return ExitCodes.Ok;
             }
