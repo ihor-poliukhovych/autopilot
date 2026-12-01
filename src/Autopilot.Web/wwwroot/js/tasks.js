@@ -4,7 +4,7 @@ import { filterChip } from './ui.js';
 import { modelPanel } from './modelpanel.js';
 import { defaultFilter, isChanged, isFiltered, taskEntries, matches, chipOptions, pruneTree, sortNodes, plainLabels, dependsOn } from './tasks-filter.js';
 import { expandedStore, findNode } from './tree.js';
-import { parseEditRoute, renderShell } from './taskedit.js';
+import { parseEditRoute, renderShell, shellOptions } from './taskedit.js';
 import { taskActions } from './taskedit-actions.js';
 import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel, runningOf, poolStateOf } from './pipeline.js';
 import { descriptionNodes, imageInput } from './attachments.js';
@@ -47,7 +47,11 @@ export async function render(ctx) {
     if (!sel.id) return;
     right.append(h('div', { class: 'tt-close-row' },
       h('button', { type: 'button', class: 'link tt-close', 'data-action': 'close-task', 'aria-label': 'Close the task and show the whole table', onclick: () => select(null) }, 'Close')));
-    if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) { right.append(renderShell(sel.id, { actions: taskActions(ctx.key), imageProject: ctx.key, onBack: () => select(null) })); return; }
+    if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) {
+      const opts = await shellOptions(ctx.key, sel.id, get, { actions: taskActions(ctx.key), imageProject: ctx.key, onBack: () => select(null) });
+      right.append(renderShell(sel.id, opts));
+      return;
+    }
     const group = findNode(sel.tree || [], sel.id);
     const box = h('div', { class: 'stack' });
     right.append(box);

@@ -1,6 +1,18 @@
 import { get, post } from './api.js';
 import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, svgIcon } from './dom.js';
 import { filterChip, sortHeader } from './ui.js';
+
+// The sign-in helpers load on demand: only a task whose run failed with "Not logged in" needs them.
+// The one test for "not signed in" text lives in claudeaccount.js; the slot fills once it has loaded.
+export function signInBannerFor(groups, note) {
+  const slot = h('div', { 'data-part': 'not-signed-in' });
+  const ready = import('./claudeaccount.js').then(m => {
+    const message = m.signInMessageFor(groups, note);
+    if (message) slot.append(m.notSignedInBanner(message));
+  }).catch(() => {});
+  slot.ready = ready;
+  return slot;
+}
 import { tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows } from './pipeline-list.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -724,6 +736,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
         h('button', { type: 'button', class: 'link', 'data-action': 'edit-task', onclick: () => choose('task') }, 'Edit task'), triageAgain) : null),
     meta.length ? h('div', { class: 'meta pdetail-meta' }, meta) : null,
     body || h('div', { class: 'pdetail-pipeline' },
+      signInBannerFor(panelLog(steps, d.log), note),
       nextBanner(key, item, jobs, reload, { pool: opts.pool, running: opts.running, edit: () => choose('task') }),
       stepper(stages, steps && steps.models, (nextState(item, jobs, { pool: opts.pool, running: opts.running }) || {}).reason),
       pipelineEmpty(item, steps, jobs),

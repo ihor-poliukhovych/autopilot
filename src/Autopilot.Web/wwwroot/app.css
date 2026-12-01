@@ -583,6 +583,22 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 [data-part="task-edit"] .te-error, [data-part="task-edit"] .te-banner-title, [data-part="task-edit"] .te-unsaved.is-failed { color: var(--te-error); }
 [data-part="task-edit"] .te-pill:not(.te-pill-closed):not(.te-pill-draft) { color: var(--te-ok); }
 
+/* Task edit, tracker projects (step 12): info banner, dashed read-only title and text, lock icon, the Open in tracker link.
+   Warm tokens only, so it follows light and dark. */
+.te-info { display: flex; align-items: center; gap: var(--sp-8); padding: var(--sp-8) var(--sp-12); font-size: var(--fs-body); color: var(--text);
+  background: var(--blue-soft); border: 1px solid var(--blue); border-left-width: 4px; border-radius: var(--radius-panel); }
+.te-info-text { flex: 1 1 auto; min-width: 0; }
+.te-lock { display: inline-flex; align-items: center; flex: none; color: var(--muted); }
+.te-title.is-locked, .te-textarea.is-locked { background: transparent; border: 1px dashed var(--muted); }
+[data-part="task-edit"] .te-title.is-locked, [data-part="task-edit"] textarea.is-locked { border: 1px dashed var(--muted); }
+.te-tracker-link { display: inline-flex; align-items: center; justify-content: center; height: var(--h-control); padding: 0 var(--s3); border-radius: var(--radius-control);
+  background: var(--blue); color: var(--surface); font-weight: 600; font-size: 13px; text-decoration: none; white-space: nowrap; }
+.te-tracker-link:hover { background: var(--blue-hover); text-decoration: none; }
+.te-tracker-link[aria-disabled="true"] { background: var(--raised); color: var(--faint); pointer-events: none; }
+.te-tracker-link[hidden], .te-actions button[hidden] { display: none; }
+@media (max-width: 600px) { .te-tracker-link { min-height: var(--h-touch); min-width: var(--h-touch); } }
+.te-bottombar .te-tracker-link { flex: 2 1 0; min-height: var(--h-touch); min-width: var(--h-touch); }
+
 /* Task edit, phone layout (js/taskedit-phone.js; 375px or touch): one column, task bar, two accordions,
    a sticky bottom bar and the More sheet. Every rule is scoped to .te-page.is-phone, so the desktop layout is unchanged. */
 .te-page.is-phone { grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
