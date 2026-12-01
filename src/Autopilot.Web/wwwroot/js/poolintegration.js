@@ -1,4 +1,4 @@
-import { h, ago } from './dom.js';
+import { h, clear, put, ago } from './dom.js';
 
 /** How many merged tasks the collapsed Integration branch block shows. */
 export const COLLAPSED_COUNT = 5;
@@ -47,7 +47,7 @@ export function mergesList(merges) {
   const sorted = newestFirst(merges);
   let expanded = readExpanded() && sorted.length > COLLAPSED_COUNT;
   const draw = () => {
-    holder.replaceChildren(
+    put(clear(holder),
       h('p', { class: 'muted small', 'data-part': 'integration-count' }, `${sorted.length} ${sorted.length === 1 ? 'task' : 'tasks'} merged`),
       expanded
         ? h('div', {}, groupByDay(sorted).map(g => h('div', { class: 'integration-day' },
