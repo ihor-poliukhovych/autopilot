@@ -1189,7 +1189,7 @@ public sealed class PoolOperations(WebUiOptions options)
             AgentRunsToday = state.AgentRunsInLastDay(DateTimeOffset.UtcNow),
             MergedTaskIds = integration.Branch is null ? events.MergedTaskIds() : [],
             Warning = RunWarning(runEvents),
-            SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow),
+            SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow, alive, start),
             Waiting = [.. waiting.Select(PoolWaitView.Of)],
             WaitCounts = waitCounts,
             Estimate = estimate,
@@ -1255,7 +1255,7 @@ public sealed class PoolOperations(WebUiOptions options)
     }
 
     /// <summary>The self-check part of the status: null while Autopilot mode is off.</summary>
-    public static PoolSelfCheckView? SelfCheckView(Autopilot.Core.Config.PoolConfig pool, bool? workspaceMode, PoolRunEventStore events, DateTimeOffset now)
+    public static PoolSelfCheckView? SelfCheckView(Autopilot.Core.Config.PoolConfig pool, bool? workspaceMode, PoolRunEventStore events, DateTimeOffset now, bool poolAlive = false, DateTimeOffset? runStartedAt = null)
     {
         if (!PoolSelfCheck.ModeOn(pool, workspaceMode))
         {
@@ -1268,7 +1268,24 @@ public sealed class PoolOperations(WebUiOptions options)
             (int)interval.TotalMinutes,
             last is null ? null : new PoolSelfCheckEntryView(last.At, last.Verdict, last.Summary, last.Reason, last.Action),
             last is null ? null : last.At + interval,
-            last is null || now - last.At > interval * 2);
+            IsStale(last?.At, interval, now, poolAlive, runStartedAt));
+    }
+
+    /// <summary>
+    /// "No check since then" means the timer is not working. A live pool takes its first check one interval after it
+    /// starts, so the time since the last check counts from the later of that check and the start of this run: a pool
+    /// that started 10 minutes ago is not stale because the last check is from yesterday (task 613). A pool that is
+    /// not running has no timer: its check is stale after two intervals, as before.
+    /// </summary>
+    public static bool IsStale(DateTimeOffset? lastAt, TimeSpan interval, DateTimeOffset now, bool poolAlive, DateTimeOffset? runStartedAt)
+    {
+        if (!poolAlive)
+        {
+            return lastAt is not { } at || now - at > interval * 2;
+        }
+
+        var since = lastAt is { } l && runStartedAt is { } r ? (l > r ? l : r) : lastAt ?? runStartedAt;
+        return since is { } s && now - s > interval * 2;
     }
 
     /// <summary>The warning the Pool page status shows for a run: one that started inside an app container. Null otherwise.</summary>

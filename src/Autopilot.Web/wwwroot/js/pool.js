@@ -194,7 +194,8 @@ export async function render({ view, key, rest = [] }) {
         h('p', {}, h('b', {}, 'Self-check found a problem. '), problem.reason),
         problem.action ? h('p', { class: 'small' }, h('b', {}, 'Suggested: '), problem.action) : null) : null);
     notices.hidden = notices.childElementCount === 0;
-    const check = selfCheckLine(status, new Date());
+    // A problem shows once, as the banner; the line is for the other states.
+    const check = problem ? null : selfCheckLine(status, new Date());
     clear(selfCheck);
     if (check) put(selfCheck, h('p', { class: 'pool-selfcheck', 'data-part': 'pool-selfcheck', 'data-verdict': status.selfCheck.last?.verdict ?? 'none' }, check));
   }
