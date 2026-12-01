@@ -193,7 +193,7 @@ export async function render({ view, state }) {
     const actions = [];
     if (item.kind === 'paused') actions.push(h('button', { type: 'button', class: 'outline sm', 'data-action': 'resume', onclick: () => act('/pool/resume', 'Pause lifted. If no pool run is working, start it with Run pool.') }, 'Resume'));
     else if (item.kind === 'parked') {
-      actions.push(h('button', { type: 'button', class: 'outline sm', 'data-action': 'retry', onclick: () => act(`/pool/parked/${encodeURIComponent(item.id)}/unpark`, `#${item.id} is back in the pool.`) }, 'Retry'));
+      actions.push(h('button', { type: 'button', class: 'outline sm', 'data-action': 'retry', title: 'Back to the pool: put the task back in the pool', onclick: () => act(`/pool/parked/${encodeURIComponent(item.id)}/unpark`, `#${item.id} is back in the pool.`) }, 'Retry'));
       actions.push(h('a', { class: 'btn sm', 'data-action': 'open', href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(item.id)}` }, 'Open'));
     } else actions.push(h('a', { class: 'btn outline sm', 'data-action': 'answer', href: `#/p/${encodeURIComponent(key)}/inbox` }, 'Answer'));
 

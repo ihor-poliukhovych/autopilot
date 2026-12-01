@@ -23,7 +23,7 @@ export function createHold(onConfirm, { ms = HOLD_MS, setTimer = setTimeout, cle
 }
 
 /** Which Autopilot mode parts are visible for a mode: both badges and the Back to normal button follow it. */
-export const visibleParts = on => ({ topBadge: !!on, poolBadge: !!on, backToNormal: !!on });
+export const visibleParts = on => ({ topBadge: !!on, backToNormal: !!on });
 
 let afterSwitchOn = null;
 

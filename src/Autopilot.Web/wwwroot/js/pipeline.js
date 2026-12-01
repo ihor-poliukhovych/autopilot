@@ -710,6 +710,9 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   c = c || { dots: [], stages: [] };
   const d = c.detail || { meta: [], result: '–', note: '–' };
   const meta = d.meta.map(p => h('span', {}, p.href ? h('a', { href: p.href, target: '_blank', rel: 'noopener' }, p.text) : p.text));
+  // The task's own branch, on every tab of the panel (Tasks page and Pipeline page).
+  const taskBranch = item.lastRun && item.lastRun.branch;
+  if (taskBranch) meta.push(h('span', { 'data-row': 'task-branch', title: 'The branch of this task' }, 'Branch ', h('code', {}, taskBranch)));
   const { result, note } = d;
   const tabs = panelTabs(item, c, steps, jobs);
   const active = resolveTab(item, c, tabState.tab, from, steps, jobs);

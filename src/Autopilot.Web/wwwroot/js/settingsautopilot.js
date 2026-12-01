@@ -64,7 +64,7 @@ export function confirmAutopilot(stayHuman = current.stayHuman) {
         h('div', {}, h('b', {}, 'What the agent decides'),
           h('ul', {}, ['Which option to take when a task asks a question', 'Settings, stored data, contracts, rules and similar choices that normally wait for you'].map(t => h('li', {}, t)))),
         h('div', {}, h('b', {}, 'What stays with a person'), h('ul', {}, stays.map(t => h('li', {}, t)))),
-        h('p', {}, h('b', {}, 'Every answer can be undone. '), 'Each one is listed on the Pool page under "Answered in Autopilot mode" with an Undo button.'),
+        h('p', {}, h('b', {}, 'Every answer can be undone. '), 'Each one is listed in the Inbox under "Answered by the master" with an Undo button.'),
         h('label', { class: 'field' }, h('span', { class: 'lbl' }, `Type ${CONFIRM_WORD} to confirm`), typed),
         h('p', { class: 'hint', id: 'autopilot-confirm-hint' }, `Or hold the button for ${HOLD_MS / 1000} seconds.`),
         holdBtn),
@@ -102,15 +102,11 @@ export function headerSwitch() {
   return btn;
 }
 
-/** The state on the Pool page: the badge with Back to normal while on, one quiet line while off. */
+/** The state on the Pool page: no banner while on (the header switch shows it), one quiet line while off. */
 export function poolBanner() {
-  const on = h('div', { class: 'apm-banner', 'data-part': 'autopilot-pool-badge', role: 'status' },
-    h('span', { class: 'apm-badge' }, BADGE_TEXT),
-    h('span', {}, 'The agent answers questions for you, in every project.'),
-    h('button', { type: 'button', class: 'sm', onclick: () => backToNormal() }, 'Back to normal'));
   const off = h('p', { class: 'autopilot-off', 'data-part': 'autopilot-pool-off' }, 'Autopilot mode is off. Questions wait for you; switch it on in the header.');
-  const box = h('div', {}, on, off);
-  follow(box, isOn => { const v = visibleParts(isOn); on.hidden = !v.poolBadge; off.hidden = v.poolBadge; });
+  const box = h('div', {}, off);
+  follow(box, isOn => { off.hidden = !!isOn; });
   return box;
 }
 

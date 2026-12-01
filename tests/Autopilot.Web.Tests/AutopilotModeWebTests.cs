@@ -149,6 +149,9 @@ public sealed class AutopilotModeWebTests
         var mode = WwwrootFiles.Read("js/settingsautopilot.js");
         Assert.Contains("'/autopilot-mode'", mode);
         Assert.Contains("Back to normal", mode);
+        Assert.DoesNotContain("apm-banner", mode);
+        Assert.DoesNotContain("The agent answers questions for you, in every project.", mode);
+        Assert.Contains("autopilot-pool-off", mode);
         Assert.Contains("onSwitchedOn(", mode);
         Assert.Contains("from './warp.js'", mode);
     }
@@ -295,7 +298,7 @@ public sealed class AutopilotModeWebTests
         if (RunHarness() is not { } r) return;
         var on = r.GetProperty("parts").GetProperty("on");
         var off = r.GetProperty("parts").GetProperty("off");
-        foreach (var part in new[] { "topBadge", "poolBadge", "backToNormal" })
+        foreach (var part in new[] { "topBadge", "backToNormal" })
         {
             Assert.True(on.GetProperty(part).GetBoolean());
             Assert.False(off.GetProperty(part).GetBoolean());
