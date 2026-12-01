@@ -40,6 +40,16 @@ public interface IPoolMaster
     Task<MasterAnswer> DecideAsync(MasterQuestion question, CancellationToken ct);
 
     Task<FailureVerdict> ClassifyFailureAsync(FailureInfo failure, CancellationToken ct);
+
+    /// <summary>
+    /// Reads why a task with used-up retries failed and says whether one more attempt makes sense.
+    /// <see cref="ParkReviewGuard"/> checks the answer. A master that cannot do this leaves the task to a person.
+    /// </summary>
+    Task<ParkReview> ReviewParkAsync(ParkReviewQuestion question, CancellationToken ct) =>
+        Task.FromResult(new ParkReview(ParkVerdicts.Person, null, null, string.Empty, "The pool master cannot review failed tasks."));
+
+    /// <summary>Looks in the code for the proof of each acceptance criterion of a task triage calls already done.</summary>
+    Task<DoneCheck> VerifyDoneAsync(DoneQuestion question, CancellationToken ct) => Task.FromResult(new DoneCheck([]));
 }
 
 /// <summary>Code that checks the master's answer. The model suggests, the code decides what is allowed.</summary>
@@ -222,6 +232,128 @@ public sealed class ClaudePoolMaster(
            "bugTitle":{"type":["string","null"],"description":"for kind autopilot-defect: a short title for the bug task"}}}
         """;
 
+    private const string ReviewSchema = """
+        {"type":"object","additionalProperties":false,
+         "required":["verdict","commit","cites","notes","reason"],
+         "properties":{
+           "verdict":{"type":"string","enum":["base-fixed","unstable","real","person"]},
+           "commit":{"type":["string","null"],"description":"for base-fixed: the hash of the newer commit that fixed it, from the list given"},
+           "cites":{"type":["string","null"],"description":"for real: the full name of one failed test, or 'finding N' for the Nth review finding"},
+           "notes":{"type":"string","description":"for real: exactly what the next attempt must change"},
+           "reason":{"type":"string","description":"one line a person can act on"}}}
+        """;
+
+    private const string ReviewPrompt = """
+        You are the pool master of Autopilot. A task failed as often as it may, and it waits for a person. Read the
+        facts, which code collected, and the code if you need to. Give one verdict:
+        - base-fixed: the failed tests were broken in the base, and a newer commit from the list fixed them. Name it.
+        - unstable: the failed tests fail by chance, not because of this task.
+        - real: the task's change is wrong or unfinished, and you can say exactly what one more attempt must do.
+          Cite one failed test by its full name, or a review finding as "finding N". In the notes quote the failing
+          assertion or the finding and name the file to change; general advice is not enough.
+        - person: anything else. Always choose person when the task needs a secret, money, a step that cannot be
+          undone, a choice between sources that contradict each other, or a decision about security design, and when
+          you are not sure that one more attempt would succeed.
+        Code checks your verdict against the facts and refuses an attempt they do not support.
+        """;
+
+    private const string DoneSchema = """
+        {"type":"object","additionalProperties":false,
+         "required":["criteria"],
+         "properties":{
+           "criteria":{"type":"array","items":{"type":"object","additionalProperties":false,
+             "required":["criterion","met","file","line","test","note"],
+             "properties":{
+               "criterion":{"type":"integer","description":"the number of the criterion"},
+               "met":{"type":"boolean"},
+               "file":{"type":"string","description":"project-relative path of the file that meets it"},
+               "line":{"type":"integer"},
+               "test":{"type":"string","description":"full name of a test that shows it: Namespace.Class.Method; empty when there is none"},
+               "note":{"type":"string","description":"when not met or not shown by a test: what is missing"}}}}}}
+        """;
+
+    private const string DonePrompt = """
+        You are the pool master of Autopilot. Triage says a task is already done. Check each numbered acceptance
+        criterion in the code. For each one give the file and line that meet it and the full name of a test that
+        would fail without it. Say met only when you read that code and that test. A test that does not check the
+        criterion is no proof: say what is missing instead. Code checks that the files and tests exist and runs the tests.
+        """;
+
+    public async Task<ParkReview> ReviewParkAsync(ParkReviewQuestion question, CancellationToken ct)
+    {
+        var evidence = question.Evidence;
+        var prompt = new StringBuilder()
+            .AppendLine("Task " + question.WorkItemId + ": " + question.Title)
+            .AppendLine()
+            .AppendLine("Task text:").AppendLine(question.TaskText)
+            .AppendLine()
+            .AppendLine("Why it is parked:").AppendLine(question.ParkReason)
+            .AppendLine()
+            .AppendLine("Tests that failed (also when run again alone):");
+        if (evidence.FailedTests.Count == 0)
+        {
+            prompt.AppendLine("(none known)");
+        }
+
+        foreach (var test in evidence.FailedTests)
+        {
+            prompt.AppendLine($"- {test.Name}: the task {(test.ChangedByTask ? "changed its file" : "did not change its file")}; flaky in {test.FlakyElsewhere} other run(s)");
+            if (test.Message.Length > 0)
+            {
+                prompt.AppendLine("  what it printed:").AppendLine("    " + test.Message.ReplaceLineEndings("\n    "));
+            }
+            foreach (var commit in test.LaterCommits)
+            {
+                prompt.AppendLine($"    newer commit on the base that changed the file: {commit.Hash} {commit.Subject}");
+            }
+        }
+
+        prompt.AppendLine().AppendLine("Review findings:");
+        for (var i = 0; i < evidence.ReviewFindings.Count; i++)
+        {
+            prompt.AppendLine($"{i + 1}. {evidence.ReviewFindings[i]}");
+        }
+
+        prompt.AppendLine().AppendLine("Project rules:").AppendLine(string.IsNullOrWhiteSpace(rules) ? "(none given)" : rules);
+        var (result, error) = await RunAsync(ReviewPrompt, prompt.ToString(), ReviewSchema, "review-" + question.WorkItemId, question.WorkItemId, ct).ConfigureAwait(false);
+        if (result is not { } json)
+        {
+            return new ParkReview(ParkVerdicts.Person, null, null, string.Empty, "The master run failed or gave no structured answer.", error);
+        }
+
+        return new ParkReview(Text(json, "verdict"), NullIfEmpty(Text(json, "commit")), NullIfEmpty(Text(json, "cites")), Text(json, "notes"), Text(json, "reason"));
+    }
+
+    public async Task<DoneCheck> VerifyDoneAsync(DoneQuestion question, CancellationToken ct)
+    {
+        var prompt = new StringBuilder()
+            .AppendLine("Task " + question.WorkItemId + ": " + question.Title)
+            .AppendLine()
+            .AppendLine("Task text:").AppendLine(question.TaskText)
+            .AppendLine()
+            .AppendLine("What triage said:").AppendLine(question.TriageReason)
+            .AppendLine()
+            .AppendLine("Acceptance criteria:");
+        for (var i = 0; i < question.Criteria.Count; i++)
+        {
+            prompt.AppendLine($"{i + 1}. {question.Criteria[i]}");
+        }
+
+        var (result, error) = await RunAsync(DonePrompt, prompt.ToString(), DoneSchema, "done-" + question.WorkItemId, question.WorkItemId, ct, maxToolCalls: 40).ConfigureAwait(false);
+        if (result is not { } json || !json.TryGetProperty("criteria", out var list) || list.ValueKind != JsonValueKind.Array)
+        {
+            return new DoneCheck([], error);
+        }
+
+        return new DoneCheck([.. list.EnumerateArray().Where(c => c.ValueKind == JsonValueKind.Object).Select(c => new DoneClaim(
+            Number(c, "criterion"), Bool(c, "met"), Text(c, "file"), Number(c, "line"), Text(c, "test").Trim(), Text(c, "note")))]);
+    }
+
+    private static string? NullIfEmpty(string text) => text.Length == 0 ? null : text;
+
+    private static int Number(JsonElement json, string name) =>
+        json.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var n) ? n : 0;
+
     private const string AnswerPrompt = """
         You are the pool master of Autopilot. Nobody is watching. A task waits on a question. Choose the answer
         that is safest and easiest to undo, using the project rules and the task text. If the question lists
@@ -297,11 +429,11 @@ public sealed class ClaudePoolMaster(
         return new FailureVerdict(kind, Text(json, "notes"), Text(json, "reason"), json.TryGetProperty("bugTitle", out var title) && title.ValueKind == JsonValueKind.String ? title.GetString() : null);
     }
 
-    private async Task<(JsonElement? Output, string? Error)> RunAsync(string system, string prompt, string schema, string name, string taskId, CancellationToken ct)
+    private async Task<(JsonElement? Output, string? Error)> RunAsync(string system, string prompt, string schema, string name, string taskId, CancellationToken ct, int maxToolCalls = 12)
     {
         var folder = Path.Combine(runFolder, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}-{name}");
         Directory.CreateDirectory(folder);
-        var role = new RoleConfig { Model = config.Model, MaxToolCalls = 12, AllowedTools = ["Read", "Grep", "Glob"] };
+        var role = new RoleConfig { Model = config.Model, MaxToolCalls = maxToolCalls, AllowedTools = ["Read", "Grep", "Glob"] };
 
         // With an integration branch the master reads that branch (the code earlier pool tasks added), in its own
         // worktree outside the project. Without one it reads the project folder as before.

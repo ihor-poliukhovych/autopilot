@@ -40,7 +40,7 @@ export function mono(text) {
   return out;
 }
 
-const GROUP_ORDER = ['Paused', 'Needs an answer', 'Gate rejected', 'Slice failed', 'Merge undone', 'Triage stale', 'Parked'];
+const GROUP_ORDER = ['Paused', 'Needs an answer', 'Done?', 'Gate rejected', 'Slice failed', 'Merge undone', 'Triage stale', 'Parked'];
 const since = item => { const t = Date.parse(item.createdAt); return Number.isNaN(t) ? Infinity : t; };
 
 /** Entries ({ project, item, chip }) grouped by reason label in a fixed order; oldest first inside a group. */
@@ -195,7 +195,7 @@ export async function render({ view, state }) {
     else if (item.kind === 'parked') {
       actions.push(h('button', { type: 'button', class: 'outline sm', 'data-action': 'retry', title: 'Back to the pool: put the task back in the pool', onclick: () => act(`/pool/parked/${encodeURIComponent(item.id)}/unpark`, `#${item.id} is back in the pool.`) }, 'Retry'));
       actions.push(h('a', { class: 'btn sm', 'data-action': 'open', href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(item.id)}` }, 'Open'));
-    } else actions.push(h('a', { class: 'btn outline sm', 'data-action': 'answer', href: `#/p/${encodeURIComponent(key)}/inbox` }, 'Answer'));
+    } else actions.push(h('a', { class: 'btn outline sm', 'data-action': 'answer', href: `#/p/${encodeURIComponent(key)}/inbox` }, item.kind === 'done' ? 'Review' : 'Answer'));
 
     const why = reasonText(item);
     const chip = reasonChip(item);

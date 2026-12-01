@@ -3,7 +3,7 @@ title: Autopilot mode, the agent answers questions for a person
 kind: feature
 tags: [pool, pool-master, autopilot-mode, ui]
 status: current
-updated: 2026-11-29
+updated: 2026-12-01
 sources: [359, 360, 361, 431]
 roles: [triage, implementer, reviewer]
 ---
@@ -31,6 +31,11 @@ main stays with a person.
 - Each answer is a master decision with `selfAnsweredForHuman`, its category and reason.
 - The Pool page lists them under "Answered in Autopilot mode", each with Undo (it reopens the question and
   parks the task again, `SelfAnsweredAudit`). `POOL-REPORT.md` has the same section.
+
+## Parked tasks
+
+The mode also looks at parked tasks again, may give one extra attempt and verifies "already done" tasks:
+see [parked tasks](parked-recheck.md).
 
 ## The self-check
 

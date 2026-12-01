@@ -106,6 +106,9 @@ public static class InboxKinds
     public const string Question = "question";
     public const string Parked = "parked";
 
+    /// <summary>A task triage calls already done, after the pool master and code looked for the proof: a person closes it.</summary>
+    public const string Done = "done";
+
     /// <summary>The pool is paused by itself (usage limit, sign-in, infrastructure): one item for the whole pause, not one per task.</summary>
     public const string Paused = "paused";
 
@@ -115,9 +118,10 @@ public static class InboxKinds
 
 /// <summary>
 /// One entry of the Inbox. A question carries <see cref="Question"/>; a parked task carries <see cref="ParkReason"/>;
-/// the paused pool carries <see cref="Pause"/>.
+/// the paused pool carries <see cref="Pause"/>. An already-done item carries the evidence in <see cref="ParkReason"/>,
+/// and <see cref="Proven"/> says whether every criterion was proven.
 /// </summary>
-public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question, PoolPause? Pause = null);
+public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question, PoolPause? Pause = null, bool? Proven = null);
 
 /// <summary>One answer of the pool master today, for the Inbox's "Answered by the master" group (#573).</summary>
 public sealed record InboxAnsweredItem(long Id, string WorkItemId, string Title, string Kind, string Question, string Answer, string Reason, DateTimeOffset CreatedAt);
@@ -394,6 +398,7 @@ public sealed class TaskOperations(WebUiOptions options)
         var questions = items
             .Where(i => i.Triage is { Label: "needs-human" } && !WaitsForOpenTask(i) && !Answered(i))
             .Select(i => new InboxItem(InboxKinds.Question, i.Id, i.Title, i.Triage!.TriagedAt, reasons.GetValueOrDefault(i.Id), Needs(scope, i)))
+            .Select(item => Checked(store, item))
             .ToList();
         var questionIds = questions.Select(q => q.Id).ToHashSet(StringComparer.Ordinal);
         // A parked task whose question was answered after it was parked waits for triage, not for a person.
@@ -409,6 +414,12 @@ public sealed class TaskOperations(WebUiOptions options)
             : [];
         return [.. pause.Concat(questions.Concat(parked).OrderBy(i => i.CreatedAt))];
     }
+
+    // A question about a task that was checked as already done becomes an item that offers to close it.
+    private static InboxItem Checked(PoolStateStore store, InboxItem item) =>
+        item.ParkReason?.StartsWith(ParkTexts.AlreadyDonePrefix, StringComparison.Ordinal) == true && store.ParkReview(item.Id).DoneProven is { } proven
+            ? item with { Kind = InboxKinds.Done, Proven = proven }
+            : item;
 
     /// <summary>
     /// The title of the one Inbox item of a pause the pool set itself. A usage limit names its reset time, and says
@@ -463,6 +474,8 @@ public sealed class TaskOperations(WebUiOptions options)
     {
         Answer(scope, number, answer);
         var id = number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        // A person puts the task back: an old park goes, and what the re-check remembered about it goes with it.
+        new PoolStateStore(scope.Workspace, scope.Project.Key).Unpark(id);
         scope.Pool.Add(id);
         JobRecord? job = null;
         string? note = null;

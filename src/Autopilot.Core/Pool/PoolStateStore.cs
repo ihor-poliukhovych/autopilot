@@ -28,6 +28,21 @@ public sealed record PoolDecision(
 /// <summary>A task the pool left for a person.</summary>
 public sealed record ParkedTask(string WorkItemId, string? Category, string Reason, DateTimeOffset ParkedAt);
 
+/// <summary>
+/// What the re-check remembers about a parked task until a person puts it back. <paramref name="ExtraAttemptUsed"/>:
+/// it had its one automatic attempt after used-up retries. <paramref name="Held"/>: a person undid a put-back, so the
+/// pool leaves it. <paramref name="ReviewedParkedAt"/>: the park the master has looked at. <paramref name="Blocked"/>:
+/// the files the agents could not write. <paramref name="DoneProven"/>: for "already done", whether all of it was
+/// proven; null when it was not checked.
+/// </summary>
+public sealed record ParkReviewState(bool ExtraAttemptUsed, bool Held, DateTimeOffset? ReviewedParkedAt, IReadOnlyList<string> Blocked, bool? DoneProven)
+{
+    public static ParkReviewState None { get; } = new(false, false, null, [], null);
+}
+
+/// <summary>How a task stood before a put-back: its park, its counted failures and the note the put-back added.</summary>
+public sealed record PutBackUndo(string? Category, string Reason, int Failures, string? Note);
+
 /// <summary>The stage words a running slot carries. A reviewer stage reads "reviewer round N".</summary>
 public static class PoolStages
 {
@@ -306,12 +321,109 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             ("$k", projectKey), ("$i", workItemId), ("$c", category), ("$r", reason), ("$t", Db.Stamp(at)));
     }
 
-    /// <summary>A person puts the task back: it gets its retries again.</summary>
+    /// <summary>
+    /// A person puts the task back: it gets its retries again, and what the re-check remembers about it (the one
+    /// extra attempt, the hold of an undone put-back) is forgotten.
+    /// </summary>
     public bool Unpark(string workItemId)
     {
         ClearFailures(workItemId);
+        ClearParkReview(workItemId);
+        return RemoveParked(workItemId);
+    }
+
+    /// <summary>Takes the park entry away and nothing else. The re-check uses it: what it remembers about the task stays.</summary>
+    public bool RemoveParked(string workItemId)
+    {
         using var connection = workspace.Open();
         return Db.Execute(connection, "DELETE FROM pool_parked WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId)) > 0;
+    }
+
+    // ---------- what the re-check of parked tasks remembers ----------
+
+    // The store creates both tables itself, like pool_task_failures (D-030).
+    private const string CreateParkReviews = """
+        CREATE TABLE IF NOT EXISTS pool_park_reviews (
+            project_key  TEXT NOT NULL,
+            work_item_id TEXT NOT NULL,
+            extra_used   INTEGER NOT NULL,
+            held         INTEGER NOT NULL,
+            reviewed_at  TEXT NULL,
+            blocked      TEXT NOT NULL,
+            done_proven  INTEGER NULL,
+            PRIMARY KEY (project_key, work_item_id)
+        );
+        CREATE TABLE IF NOT EXISTS pool_put_back_undo (
+            project_key TEXT NOT NULL,
+            decision_id INTEGER NOT NULL,
+            category    TEXT NULL,
+            reason      TEXT NOT NULL,
+            failures    INTEGER NOT NULL,
+            note        TEXT NULL,
+            PRIMARY KEY (project_key, decision_id)
+        );
+        """;
+
+    /// <summary>What the re-check remembers about a task; <see cref="ParkReviewState.None"/> when it remembers nothing.</summary>
+    public ParkReviewState ParkReview(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateParkReviews);
+        return Db.Query(connection,
+            r => new ParkReviewState(
+                r.GetInt64(0) != 0, r.GetInt64(1) != 0, Db.ParseStampOrNull(r, 2),
+                r.GetString(3).Split('\n', StringSplitOptions.RemoveEmptyEntries),
+                r.IsDBNull(4) ? null : r.GetInt64(4) != 0),
+            "SELECT extra_used, held, reviewed_at, blocked, done_proven FROM pool_park_reviews WHERE project_key = $k AND work_item_id = $i",
+            ("$k", projectKey), ("$i", workItemId)).FirstOrDefault() ?? ParkReviewState.None;
+    }
+
+    public void SetParkReview(string workItemId, ParkReviewState review)
+    {
+        ArgumentNullException.ThrowIfNull(review);
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateParkReviews);
+        Db.Execute(connection,
+            "INSERT INTO pool_park_reviews (project_key, work_item_id, extra_used, held, reviewed_at, blocked, done_proven) VALUES ($k, $i, $e, $h, $r, $b, $d) "
+            + "ON CONFLICT (project_key, work_item_id) DO UPDATE SET extra_used = $e, held = $h, reviewed_at = $r, blocked = $b, done_proven = $d",
+            ("$k", projectKey), ("$i", workItemId), ("$e", review.ExtraAttemptUsed ? 1 : 0), ("$h", review.Held ? 1 : 0),
+            ("$r", review.ReviewedParkedAt is { } at ? Db.Stamp(at) : null), ("$b", string.Join('\n', review.Blocked)),
+            ("$d", review.DoneProven is { } proven ? (proven ? 1 : 0) : null));
+    }
+
+    private void ClearParkReview(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateParkReviews);
+        Db.Execute(connection, "DELETE FROM pool_park_reviews WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
+    }
+
+    /// <summary>Keeps how the task stood before a put-back, so Undo can restore it.</summary>
+    public void SetPutBackUndo(long decisionId, PutBackUndo undo)
+    {
+        ArgumentNullException.ThrowIfNull(undo);
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateParkReviews);
+        Db.Execute(connection,
+            "INSERT OR REPLACE INTO pool_put_back_undo (project_key, decision_id, category, reason, failures, note) VALUES ($k, $d, $c, $r, $f, $n)",
+            ("$k", projectKey), ("$d", decisionId), ("$c", undo.Category), ("$r", undo.Reason), ("$f", undo.Failures), ("$n", undo.Note));
+    }
+
+    public PutBackUndo? PutBackUndoOf(long decisionId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateParkReviews);
+        return Db.Query(connection, r => new PutBackUndo(Db.StringOrNull(r, 0), r.GetString(1), r.GetInt32(2), Db.StringOrNull(r, 3)),
+            "SELECT category, reason, failures, note FROM pool_put_back_undo WHERE project_key = $k AND decision_id = $d",
+            ("$k", projectKey), ("$d", decisionId)).FirstOrDefault();
+    }
+
+    /// <summary>Takes one note of a task away again, when the put-back that wrote it is undone.</summary>
+    public void RemoveNote(string workItemId, string note)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, "DELETE FROM pool_task_notes WHERE project_key = $k AND work_item_id = $i AND note = $n",
+            ("$k", projectKey), ("$i", workItemId), ("$n", note));
     }
 
     public IReadOnlyList<ParkedTask> Parked()

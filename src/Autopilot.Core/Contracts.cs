@@ -51,7 +51,8 @@ public sealed record TriageResult(
     IReadOnlyList<string>? WritePaths = null,
     IReadOnlyList<TriageSlice>? Slices = null,
     bool ReviewEachSlice = false,
-    IReadOnlyList<string>? AcceptanceTests = null)
+    IReadOnlyList<string>? AcceptanceTests = null,
+    bool AlreadyDone = false)
 {
     /// <summary>How many slices the plan has; 1 for a task without a plan.</summary>
     public int SliceCount => Slices is { Count: > 1 } s ? s.Count : 1;
