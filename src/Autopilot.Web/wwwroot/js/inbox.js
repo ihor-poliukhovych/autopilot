@@ -44,6 +44,7 @@ export async function render({ view, key }) {
   let openId = null;          // the question that is expanded; the oldest one unless a person opened another
   let stopped = false;
   let showAllAnswered = false;
+  const expandedAnswers = new Set();
   const chosen = new Map();   // question id -> picked option index
   const noteShown = new Set();
   const notes = new Map();    // question id -> its textarea, kept so typed text and focus survive a refresh
@@ -229,6 +230,43 @@ export async function render({ view, key }) {
     await load().catch(() => paint());
   }
 
+  /** One answer: a single line (time, task, question, short answer, Undo); click, Enter or Space shows it in full. */
+  function answeredRow(d) {
+    const id = String(d.id);
+    const detail = h('div', { class: 'dec-full' },
+      h('p', { class: 'dec-q' }, d.question),
+      h('p', { class: 'dec-a' }, d.answer),
+      d.reason ? h('p', { class: 'dec-r' }, d.reason) : null);
+    const row = h('div', { class: 'dec', 'data-id': id, role: 'button', tabindex: '0', 'aria-expanded': 'false' },
+      h('div', { class: 'dec-line' },
+        h('span', { class: 't', title: new Date(d.createdAt).toLocaleString() }, whenText(d.createdAt)),
+        h('a', { class: 'w-id', href: pipelineTaskHref(key, d.workItemId), title: d.title, onclick: e => e?.stopPropagation?.() }, `#${d.workItemId}`),
+        h('span', { class: 'w', title: d.question }, firstLine(d.question)),
+        h('span', { class: 'a', title: d.reason || '' }, d.answer),
+        h('button', { type: 'button', class: 'link undo', onclick: async e => {
+          e?.stopPropagation?.();
+          const ok = await ask({ title: 'Undo this answer?', confirm: 'Undo', body: h('p', {}, `The master's answer leaves task #${d.workItemId}, which goes back in the pool. A question meant for you opens here again.`) });
+          if (!ok) return;
+          try { await post(`${base(key)}/pool/decisions/${d.id}/revert`); toast('Undone.'); await load(); } catch (err) { toast(err.message, true); }
+        } }, 'Undo')),
+      detail);
+    const show = open => {
+      row.setAttribute('aria-expanded', open ? 'true' : 'false');
+      row.classList.toggle('open', open);
+      detail.hidden = !open;
+      if (open) expandedAnswers.add(id); else expandedAnswers.delete(id);
+    };
+    show(expandedAnswers.has(id));
+    const toggle = () => show(row.getAttribute('aria-expanded') !== 'true');
+    row.addEventListener('click', toggle);
+    row.addEventListener('keydown', e => {
+      if (e.target !== row || (e.key !== 'Enter' && e.key !== ' ')) return;
+      e.preventDefault?.();
+      toggle();
+    });
+    return row;
+  }
+
   function paintAnswered() {
     answeredCount.textContent = String(answered.length);
     if (!answered.length) {
@@ -237,16 +275,7 @@ export async function render({ view, key }) {
     }
     // Many answers on a busy day: the newest 20 first, the rest behind "Show all".
     const visible = showAllAnswered ? answered : answered.slice(0, 20);
-    clear(answeredBody).append(...visible.map(d => h('div', { class: 'dec', 'data-id': String(d.id) },
-      h('span', { class: 't', title: new Date(d.createdAt).toLocaleString() }, whenText(d.createdAt)),
-      h('a', { class: 'w-id', href: pipelineTaskHref(key, d.workItemId), title: d.title }, `#${d.workItemId}`),
-      h('span', { class: 'w', title: d.question }, firstLine(d.question)),
-      h('span', { class: 'a', title: d.reason || '' }, d.answer),
-      h('button', { type: 'button', class: 'link undo', onclick: async () => {
-        const ok = await ask({ title: 'Undo this answer?', confirm: 'Undo', body: h('p', {}, `The master's answer leaves task #${d.workItemId}, which goes back in the pool. A question meant for you opens here again.`) });
-        if (!ok) return;
-        try { await post(`${base(key)}/pool/decisions/${d.id}/revert`); toast('Undone.'); await load(); } catch (e) { toast(e.message, true); }
-      } }, 'Undo'))));
+    clear(answeredBody).append(...visible.map(answeredRow));
     if (visible.length < answered.length) {
       answeredBody.append(h('div', { class: 'dec-more' }, h('button', { type: 'button', class: 'link', onclick: () => { showAllAnswered = true; paintAnswered(); } }, `Show all ${answered.length}`)));
     }

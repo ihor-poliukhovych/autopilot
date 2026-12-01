@@ -117,6 +117,119 @@ public sealed class InboxPageTests
         Assert.Equal(["321"], v.GetProperty("after").GetProperty("open").EnumerateArray().Select(x => x.GetString()));
     }
 
+    private const string DecSetup = """
+        const dialog = document.createElement('div');
+        let shown = 0;
+        dialog.showModal = () => { shown++; };
+        dialog.close = () => {};
+        document.getElementById = () => dialog;
+        const dec = () => find(view, e => has(e, 'dec'))[0];
+        const key = (k, target) => { let prevented = false; dec().listeners.keydown({ key: k, target, preventDefault: () => { prevented = true; } }); return prevented; };
+        const state = () => ({ expanded: dec().attrs['aria-expanded'], full: find(dec(), e => has(e, 'dec-full'))[0].hidden === false });
+
+        """;
+
+    [Fact]
+    public void An_answer_is_one_collapsed_line_with_time_task_question_answer_and_Undo()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + DecSetup + """
+            const row = dec();
+            const line = find(row, e => has(e, 'dec-line'))[0];
+            const result = {
+              cells: line.kids.map(k => (k.attrs.class || '') + '|' + text(k)),
+              href: find(row, e => e.tag === 'a')[0].attrs.href,
+              role: row.attrs.role, tabindex: row.attrs.tabindex, state: state(),
+              fullText: text(find(row, e => has(e, 'dec-full'))[0]),
+            };
+            stop();
+            console.log(JSON.stringify(result));
+            """, Api);
+        if (r is not { } v) return;
+        Assert.Equal(["t|", "w-id|#524", "w|The merge gate rejected the change (1 finding).", "a|Task problem, not Autopilot", "link undo|Undo"],
+            v.GetProperty("cells").EnumerateArray().Select(x => x.GetString()!).Select((c, i) => i == 0 ? "t|" : c));
+        Assert.Contains("524", v.GetProperty("href").GetString(), StringComparison.Ordinal);
+        Assert.Equal("button", v.GetProperty("role").GetString());
+        Assert.Equal("0", v.GetProperty("tabindex").GetString());
+        Assert.Equal("false", v.GetProperty("state").GetProperty("expanded").GetString());
+        Assert.False(v.GetProperty("state").GetProperty("full").GetBoolean());
+    }
+
+    [Fact]
+    public void Click_Enter_and_Space_open_the_full_answer_and_again_close_it_but_a_key_inside_a_control_does_not()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + DecSetup + """
+            const steps = [];
+            dec().listeners.click({ target: dec() }); steps.push(state());
+            dec().listeners.click({ target: dec() }); steps.push(state());
+            const enterPrevented = key('Enter', dec()); steps.push(state());
+            key(' ', dec()); steps.push(state());
+            key('Enter', find(dec(), e => e.tag === 'button')[0]); steps.push(state());
+            key('a', dec()); steps.push(state());
+            key('Enter', dec());
+            const full = text(find(dec(), e => has(e, 'dec-full'))[0]);
+            const opened = has(dec(), 'open');
+            stop();
+            console.log(JSON.stringify({ steps, enterPrevented, full, opened }));
+            """, Api);
+        if (r is not { } v) return;
+        var steps = v.GetProperty("steps").EnumerateArray().Select(s => s.GetProperty("expanded").GetString() + "/" + s.GetProperty("full").GetBoolean()).ToArray();
+        Assert.Equal(["true/True", "false/False", "true/True", "false/False", "false/False", "false/False"], steps);
+        Assert.True(v.GetProperty("enterPrevented").GetBoolean());
+        Assert.Contains("The merge gate rejected the change (1 finding).", v.GetProperty("full").GetString(), StringComparison.Ordinal);
+        Assert.Contains("Task problem, not Autopilot", v.GetProperty("full").GetString(), StringComparison.Ordinal);
+        Assert.True(v.GetProperty("opened").GetBoolean());
+    }
+
+    [Fact]
+    public void Undo_asks_first_works_collapsed_and_expanded_and_never_toggles_the_row()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + DecSetup + """
+            const undo = () => find(dec(), e => has(e, 'undo'))[0];
+            const reverts = () => api.calls.filter(c => c.method === 'POST' && c.url.endsWith('/revert')).length;
+            let stopped = 0;
+            const ev = { stopPropagation: () => { stopped++; } };
+            const click = async (confirmIt) => {
+              const pending = undo().listeners.click(ev);
+              const buttons = find(dialog, e => e.tag === 'button');
+              buttons[confirmIt ? 1 : 0].listeners.click();
+              await pending; await flush();
+            };
+            const out = {};
+            await click(false); out.cancelled = reverts();
+            dec().listeners.click({ target: dec() });
+            out.expandedBefore = state().expanded;
+            await click(false); out.cancelledExpanded = reverts(); out.stillExpanded = state().expanded;
+            await click(true); out.confirmed = reverts();
+            out.rowsLeft = find(view, e => has(e, 'dec')).length;
+            out.linkStops = (() => { const a = find(view, e => e.tag === 'a' && has(e, 'w-id'))[0]; return !!a; })();
+            out.shown = shown; out.stopped = stopped;
+            stop();
+            console.log(JSON.stringify(out));
+            """, Api);
+        if (r is not { } v) return;
+        Assert.Equal(0, v.GetProperty("cancelled").GetInt32());
+        Assert.Equal("true", v.GetProperty("expandedBefore").GetString());
+        Assert.Equal(0, v.GetProperty("cancelledExpanded").GetInt32());
+        Assert.Equal("true", v.GetProperty("stillExpanded").GetString());
+        Assert.Equal(1, v.GetProperty("confirmed").GetInt32());
+        Assert.Equal(0, v.GetProperty("rowsLeft").GetInt32());
+        Assert.Equal(3, v.GetProperty("shown").GetInt32());
+        Assert.Equal(3, v.GetProperty("stopped").GetInt32());
+    }
+
+    [Fact]
+    public void The_answer_row_and_its_Undo_are_44px_high_at_375px_without_horizontal_overflow()
+    {
+        var css = File.ReadAllText(WwwrootFiles.FullPath("app.css")).Replace("\r\n", "\n", StringComparison.Ordinal);
+        var phone = css[css.IndexOf("@media (max-width: 640px) {\n  .inbox .w-line", StringComparison.Ordinal)..];
+        phone = phone[..phone.IndexOf("\n}", StringComparison.Ordinal)];
+        Assert.Matches(@"\.inbox \.dec-line \{[^}]*min-height: 44px", phone);
+        Assert.Matches(@"\.inbox \.dec \.undo \{[^}]*min-height: 44px[^}]*min-width: 44px", phone);
+        Assert.Matches(@"\.inbox \.dec \.w \{[^}]*text-overflow: ellipsis", css);
+        Assert.Matches(@"\.inbox \.dec-line \{[^}]*minmax\(0, 1fr\)", css);
+        Assert.Matches(@"\.inbox \.dec-full\[hidden\] \{ display: none", css);
+    }
+
     [Fact]
     public void Answer_opens_another_question_and_the_page_reads_itself_every_10_s()
     {
