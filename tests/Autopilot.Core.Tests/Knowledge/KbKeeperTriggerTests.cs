@@ -82,6 +82,18 @@ public sealed class KbKeeperTriggerTests : IDisposable
     }
 
     [Fact]
+    public async Task The_pool_run_summary_shows_how_many_proposals_wait_after_a_run_that_merged_tasks()
+    {
+        var store = new KbProposalStore(NewWorkspace(), "demo");
+        Assert.Equal("No knowledge proposals wait.", KbKeeperTrigger.WaitingLine(store));
+
+        await NewTrigger(new FakeKnowledgeKeeper([AdrForChangedDefault]), new FakeSource(Merged("1")), new CountingAgentRunBudget(3), new InMemoryKbKeeperRunLog(), store)
+            .RunAsync(KbKeeperTriggers.AfterPoolRun);
+
+        Assert.Contains("1 knowledge proposal(s) wait", KbKeeperTrigger.WaitingLine(store));
+    }
+
+    [Fact]
     public async Task Daily_run_skips_without_calling_the_agent_when_nothing_was_merged()
     {
         var keeper = new FakeKnowledgeKeeper();

@@ -114,6 +114,7 @@ public static class KbCommand
             var record = await new KbKeeperTrigger(maintenance, new WorkspaceKbKeeperRunLog(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key))
                 .RunAsync(trigger, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync("Knowledge keeper: " + KbKeeperTrigger.Describe(record)).ConfigureAwait(false);
+            await context.Out.WriteLineAsync(KbKeeperTrigger.WaitingLine(new KbProposalStore(workspace, project.Key))).ConfigureAwait(false);
             return record;
         }
     }

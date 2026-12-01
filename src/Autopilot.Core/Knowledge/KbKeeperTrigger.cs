@@ -94,6 +94,13 @@ public sealed class KbKeeperTrigger(KbMaintenanceRun run, IKbKeeperRunLog log, T
         return record;
     }
 
+    /// <summary>The line of the Pool run summary: how many proposals wait for a person.</summary>
+    public static string WaitingLine(KbProposalStore store)
+    {
+        var count = store.List(KbProposalStatus.Pending).Count;
+        return count == 0 ? "No knowledge proposals wait." : $"{count} knowledge proposal(s) wait for a person (Knowledge page).";
+    }
+
     public static string Describe(KbKeeperRunRecord record) =>
         record.Outcome is nameof(KbMaintenanceOutcome.Completed)
             ? $"Read {record.TasksRead} merged task(s); stored {record.Added} proposal(s), {record.Dropped} already known. No file was changed."
