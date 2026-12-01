@@ -149,6 +149,30 @@ public sealed class TaskRowTests
     }
 
     [Fact]
+    public void The_full_table_row_has_the_ring_and_no_step_dot_line_and_the_updated_time_only_there()
+    {
+        var r = Run(Setup + """
+            const tree = [{ id: 7, title: 'Task seven', counts: null, status: 'x', children: [] }];
+            const byId = { 7: { id: '7', title: 'Task seven', labels: [], lastRun: { finishedAt: '2026-11-20T10:00:00Z' } } };
+            const draw = narrow => { const box = document.createElement('div');
+              renderTable(box, treeRows(tree, byId, null), { narrow, cards: { 7: { dots: dots('done', 'done', 'problem') } }, onSelect() {}, nodes: tree });
+              return find(box, e => has(e, 'tt-item'))[0]; };
+            const full = draw(false), narrow = draw(true);
+            console.log(JSON.stringify({
+              dots: find(full, e => has(e, 'tt-dots') || has(e, 'tt-step') || has(e, 'tt-stage')).length,
+              ring: find(full, e => has(e, 'ring')).map(e => e.attrs.class + '|' + e.attrs.title),
+              lastFull: text(find(full, e => has(e, 'tt-last'))[0]),
+              lastNarrow: find(narrow, e => has(e, 'tt-last')).length,
+            }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(0, v.GetProperty("dots").GetInt32());
+        Assert.Equal(["dot ring wait|Step 3 of 8: Implement · failed"], v.GetProperty("ring").EnumerateArray().Select(x => x.GetString()).Select(s => s!.Replace(" cur", "")));
+        Assert.NotEqual("", v.GetProperty("lastFull").GetString());
+        Assert.Equal(0, v.GetProperty("lastNarrow").GetInt32());
+    }
+
+    [Fact]
     public void The_ring_css_reuses_the_dot_palette_and_adds_no_colour()
     {
         var css = WwwrootFiles.Read("app.css");

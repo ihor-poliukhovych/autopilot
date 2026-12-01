@@ -1245,7 +1245,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 /* A task open (task 572): the list takes 1 part and the panel 2, both inside the centred page width. */
 .tasks-layout.has-detail { grid-template-columns: minmax(380px, 1fr) minmax(0, 2fr); gap: 14px; }
 .tt { padding: 0; overflow: hidden; }
-.tt-row { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr) 120px 236px 160px 80px; align-items: center; gap: 16px; min-height: 32px; padding: 10px 16px 10px var(--sp-6); border-top: 1px solid var(--line); font-size: var(--fs-body); cursor: pointer; }
+.tt-row { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr) 120px 48px minmax(0, 200px) 80px; align-items: center; gap: 16px; min-height: var(--h-control); padding: 4px 16px 4px var(--sp-6); border-top: 1px solid var(--line); font-size: var(--fs-body); cursor: pointer; }
 .tt-row:hover { background: var(--raised); }
 .tt-row.selected { background: var(--sel); box-shadow: inset 4px 0 0 var(--blue); }
 .tt-row:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
@@ -1264,7 +1264,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .tt-ttl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 14.5px; color: var(--text); }
 .tt-group .tt-ttl { font-weight: 800; }
 .tt-closed .tt-ttl { color: var(--muted); font-weight: 500; }
-.tt-meta { display: flex; align-items: center; gap: var(--sp-8); margin-top: 1px; color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tt-meta { display: flex; flex: 0 1 auto; align-items: center; gap: var(--sp-8); margin-left: var(--sp-8); color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tt-prog { display: inline-flex; align-items: center; gap: var(--sp-6); }
 .tt-prog s { display: inline-block; width: 56px; height: 4px; border-radius: var(--radius-pill); background: var(--line); overflow: hidden; }
 .tt-prog s span { display: block; height: 100%; background: var(--green); }
@@ -1316,6 +1316,8 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .dot.ring.human { --ring: var(--amber); }
 .dot.ring.cur { border-color: var(--blue); }
 .tt-open + .dot.ring { margin-left: 0; }
+.tt-steps .dot.ring { margin-left: 0; }
+.tt-title { align-items: center; }
 /* "needs you" of a group: a small red chip on the same row. */
 .tt-need { flex: none; padding: 0 6px; border-radius: var(--radius-pill); background: var(--red-soft); color: var(--red); font-size: var(--fs-xs); font-weight: 600; line-height: 18px; white-space: nowrap; }
 @media (max-width: 900px) {
@@ -1328,12 +1330,11 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
   .tb-searchbox { flex: 1 1 100%; width: auto; height: var(--h-touch); margin-left: 0; }
   .tb-btn, .tb-stat { min-height: var(--h-touch); }
   .tt-head { display: none; }
-  .tt-row { grid-template-columns: auto minmax(0, 1fr) auto; min-height: var(--h-touch); row-gap: 0; padding: 8px 10px 8px 0; }
+  .tt-row { grid-template-columns: auto minmax(0, 1fr) auto auto; min-height: var(--h-touch); row-gap: 0; padding: 8px 10px 8px 0; }
   .tt-kid .tt-task { padding-left: calc(var(--depth, 1) * 10px); }
   .tt-c1, .tt-c3 { display: none; }
-  .tt-c2 { grid-column: 2 / 4; grid-row: 2; }
-  .tt-c4 { grid-column: 3; grid-row: 1; }
-  .tt-ttl { white-space: normal; }
+  .tt-c2 { grid-column: 3; grid-row: 1; }
+  .tt-c4 { grid-column: 4; grid-row: 1; }
   .tt-hit { min-width: var(--h-touch); min-height: var(--h-touch); }
   .tt-lead { gap: 0; }
   .tt-twist { width: var(--h-touch); height: var(--h-touch); }

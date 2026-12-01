@@ -1,7 +1,7 @@
 import { h, clear } from './dom.js';
 import { canMoveTo } from './tree.js';
-import { sortHeader, statusDot } from './ui.js';
-import { ringOf, treeTaskRow } from './task-row.js';
+import { sortHeader } from './ui.js';
+import { ringEl, ringOf, treeTaskRow } from './task-row.js';
 
 /**
  * The Tasks page list as one table (task 436): columns Task, Triage, Autopilot steps, Labels and Last.
@@ -65,9 +65,6 @@ export function lastOf(item) {
 export const labelClass = l => /^P1$/i.test(l) ? 'p1' : /^P2$/i.test(l) ? 'p2' : '';
 const DEPENDS = /^depends-on[:-]/i;
 
-// The shared status dot (D-050) for each step: a failed step is "wait" (red), a step waiting its turn keeps an empty dot with a blue ring.
-const DOT_OF = { ok: 'ok', now: 'now', wait: 'wait', bad: 'wait' };
-
 /** Second line of a task row: the pool place, its parked mark and what it waits for. */
 function metaOf(item, node) {
   const parts = [];
@@ -84,16 +81,6 @@ function triageNote(job) {
   if (job.isActive) return h('span', { class: 'tt-note now' }, 'triage running');
   if (job.status === 'failed') return h('span', { class: 'tt-note bad', title: job.message || 'See the job log.' }, 'triage failed');
   return null;
-}
-
-function stepsCell(s) {
-  return h('div', { class: 'tt-steps' },
-    h('ol', { class: 'tt-dots', 'aria-label': 'Autopilot steps' }, s.dots.map(d => {
-      const dot = statusDot(DOT_OF[d.cls] || '', `${d.step}: ${d.state}`);
-      if (d.cls === 'cur') dot.classList.add('cur');
-      return h('li', { class: `tt-step ${d.cls}`, title: `${d.step}: ${d.state}` }, dot);
-    })),
-    h('div', { class: `tt-stage ${s.tone}`, 'data-part': 'stage' }, s.stage));
 }
 
 /**
@@ -188,14 +175,14 @@ export function renderTable(box, rows, opts) {
     const stale = item && item.triage && item.triage.stale;
     // A group, or a closed task (the tree has it, the list of open items does not), shows its tree status instead of dots.
     const status = n => h('div', { class: 'tt-steps' }, h('div', { class: `tt-stage ${n.status === 'needs you' ? 'wait' : n.status === 'done' ? 'ok' : 'idle'}`, 'data-part': 'stage' }, n.closed && !n.counts ? 'Done · closed' : n.status));
-    const steps = isGroup || (!item && node) ? status(node) : stepsCell(stepsOf(cards[id], jobs[id]));
+    // A task shows the shared status ring in place of the step dots (task 586); no step-dot line is drawn.
+    const steps = isGroup || (!item && node) ? status(node) : h('div', { class: 'tt-steps' }, ringEl(ringOf(cards[id], jobs[id])));
     const labels = ((item && item.labels) || []).filter(l => !DEPENDS.test(l));
     const when = isGroup ? null : lastOf(item);
 
     row.append(lead,
       h('div', { class: 'tt-col tt-c0 tt-task' },
-        h('div', { class: 'tt-title' }, h('span', { class: 'tt-id' }, `#${id}`), h('span', { class: 'tt-ttl', title }, title)),
-        metaLine),
+        h('div', { class: 'tt-title' }, h('span', { class: 'tt-id' }, `#${id}`), h('span', { class: 'tt-ttl', title }, title), metaLine)),
       h('div', { class: 'tt-col tt-c1' }, pill ? h('span', { class: `tt-tri ${pill.cls}` }, h('i', { 'aria-hidden': 'true' }), pill.text) : null,
         stale ? h('span', { class: 'tt-stale', title: 'The text changed since triage' }, 'stale') : null,
         triageNote(triageJobs[id])),
