@@ -67,7 +67,27 @@ export async function render({ view, key, refreshState }) {
     results.hidden = !results.children.length;
   });
   searchBox.addEventListener('keydown', e => { if (e.key === 'Enter') { const first = search(searchIndex, searchBox.value)[0]; if (first) jump(first); } });
-  const left = h('div', { class: 'app-left settings-left' }, searchBox, results, nav,
+  // The display name shown in the switcher and on the home cards; the key (folder names) never changes.
+  const nameInput = h('input', { type: 'text', class: 'set-name-input', id: 'project-display-name', maxlength: '80', autocomplete: 'off', value: draft.displayName ?? '' });
+  const nameResult = h('div', { 'aria-live': 'polite' });
+  const nameSave = h('button', { type: 'button', class: 'primary', 'data-action': 'rename-project' }, 'Save name');
+  nameSave.addEventListener('click', () => busy(nameSave, async () => {
+    clear(nameResult);
+    const name = nameInput.value.trim();
+    if (!name) { nameResult.append(h('div', { class: 'banner bad' }, 'The project name cannot be empty.')); return; }
+    try {
+      await put(`${base(key)}/name`, { displayName: name });
+      nameInput.value = name;
+      model.setSavedValue('displayName', name); original.displayName = name; // a later section save sends the saved copy, which must not undo the rename
+      await refreshState();
+      toast('Project renamed.');
+    } catch (e) { nameResult.append(h('div', { class: 'banner bad' }, e.message)); }
+  }));
+  nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); nameSave.click(); } });
+  const nameBlock = h('div', { class: 'card set-name', 'data-block': 'project-name' },
+    h('label', { for: 'project-display-name' }, h('b', {}, 'Project name')),
+    h('div', { class: 'set-name-row' }, nameInput, nameSave), nameResult);
+  const left = h('div', { class: 'app-left settings-left' }, searchBox, results, nameBlock, nav,
     h('p', { class: 'hint' }, 'The same pieces as the setup wizard. Each section is saved on its own.'));
   view.append(h('div', { class: 'settings-page', 'data-page': 'settings' }, h('div', { class: 'app-layout settings-layout' }, left, right)));
 

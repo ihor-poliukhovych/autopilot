@@ -42,6 +42,8 @@ public sealed record ImportBody(bool DryRun, int? Limit);
 
 public sealed record FolderBody(string? Folder, string? BaseBranch);
 
+public sealed record NameBody(string? DisplayName);
+
 public sealed record ContextFileBody(string? Path, string? Text);
 
 /// <summary>
@@ -57,7 +59,7 @@ internal static class Endpoints
         api.MapGet("/state", (WebUiOptions o) =>
         {
             var projects = new ProjectRegistry(o.Workspace).List();
-            return new { version = WebUi.Version, build = EmbeddedSite.BuildId, workspace = o.Workspace.Root, azureDevOps = o.AzureDevOps is not null, projects = projects.Select(Summary) };
+            return new { version = WebUi.Version, build = EmbeddedSite.BuildId, workspace = o.Workspace.Root, azureDevOps = o.AzureDevOps is not null, projects = projects.Select(SummaryWith(o)) };
         });
 
         // ----- Autopilot mode: one switch for the whole workspace (the site header) -----
@@ -102,6 +104,18 @@ internal static class Endpoints
 
         var project = api.MapGroup("/projects/{key}");
         project.MapGet("/", (string key, ProjectScopes p) => Summary(p.Get(key).Project));
+        // Renames only the display name (the key, which names folders, never changes).
+        project.MapPut("/name", (string key, NameBody b, ProjectScopes p, WebUiOptions o) =>
+        {
+            var name = (b.DisplayName ?? string.Empty).Trim();
+            if (name.Length == 0 || name.Length > 80)
+            {
+                throw new Autopilot.Core.Workspace.WorkspaceException("The project name must be 1 to 80 characters.");
+            }
+
+            p.Get(key);
+            return Summary(new ProjectRegistry(o.Workspace).Update(key, new ProjectUpdate(DisplayName: name)));
+        });
         project.MapGet("/setup", (string key, ProjectScopes p, SetupService s) => s.Load(p.Get(key)));
         project.MapPut("/setup", (string key, ProjectDraft draft, ProjectScopes p, SetupService s) => s.Save(p.Get(key), draft with { Key = key }));
         project.MapPost("/setup/models", (string key, ProjectDraft draft, ProjectScopes p, SetupService s) =>
@@ -205,6 +219,13 @@ internal static class Endpoints
         project.MapGet("/needs-human", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.NeedsHumanAsync(p.Get(key), ct));
 
         project.MapGet("/inbox", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAsync(p.Get(key), ct));
+        // The switcher's small counters: what waits for a person (the Inbox list) and what the pool runs now.
+        project.MapGet("/counts", async (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
+        {
+            var scope = p.Get(key);
+            var inbox = await t.InboxAsync(scope, ct).ConfigureAwait(false);
+            return new { inbox = inbox.Count, running = TaskOperations.PoolRunning(scope).Count };
+        });
         project.MapGet("/inbox/answered", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAnsweredAsync(p.Get(key), ct));
 
         // ----- knowledge base proposals -----
@@ -301,6 +322,23 @@ internal static class Endpoints
             p.Get(key).Settings.WriteContext(b.Path ?? string.Empty, b.Text ?? string.Empty);
             return new { saved = true };
         });
+    }
+
+    private static Func<ProjectRecord, object> SummaryWith(WebUiOptions o) => p => new
+    {
+        p.Key,
+        p.DisplayName,
+        p.RepositoryFolder,
+        p.BaseBranch,
+        p.TaskSource,
+        p.CreatedAt,
+        LastActivity = LastActivityOf(o, p.Key),
+    };
+
+    private static DateTimeOffset? LastActivityOf(WebUiOptions o, string key)
+    {
+        try { return new Autopilot.Core.Runs.AgentRunStore(o.Workspace, key).LastActivity(); }
+        catch (Exception) { return null; }
     }
 
     private static object Summary(ProjectRecord p) => new
