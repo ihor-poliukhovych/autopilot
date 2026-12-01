@@ -10,6 +10,7 @@ import { repoAssetsBlock } from './repoassets.js';
 import { STEPS, trustField, runChecks, gateLimitProblems, MODEL_FIELDS, modelsSection, modelIdProblem } from './setupform.js';
 import { updateBlock } from './update.js';
 import { createPoolModel, poolField, poolDefaultText, poolRiskWarnings } from './settingspool.js';
+import { buildIndex, search } from './settingssearch.js';
 import { SECTIONS, STATUS_TEXT, createSettingsModel, getPath, setPath, sectionById } from './settingsmodel.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -41,7 +42,31 @@ export async function render({ view, key, refreshState }) {
       navButtons[s.id] = { button, chip };
       return button;
     }));
-  const left = h('div', { class: 'app-left settings-left' }, nav,
+  // Search: covers every setting (settingssearch.js) and opens the section that holds the chosen one.
+  const searchIndex = buildIndex(draft);
+  const results = h('ul', { class: 'set-results', role: 'listbox', 'aria-label': 'Search results', hidden: true });
+  const searchBox = h('input', { type: 'search', class: 'set-search', placeholder: 'Search all settings', 'aria-label': 'Search all settings', autocomplete: 'off' });
+  async function jump(entry) {
+    searchBox.value = ''; clear(results); results.hidden = true;
+    await open(entry.section);
+    const sel = `[data-default-for="${entry.id}"], [data-pool-field="${entry.id.replace(/^pool\./, '')}"]`;
+    const hit = right.querySelector(sel);
+    const field = hit ? hit.closest('label.field, .field') || hit : right.querySelector('.set-band');
+    const more = field && field.closest('details'); if (more) more.open = true;
+    if (field) { field.classList.add('set-found'); field.scrollIntoView?.({ block: 'center' }); }
+  }
+  searchBox.addEventListener('input', () => {
+    clear(results);
+    const found = search(searchIndex, searchBox.value).slice(0, 8);
+    for (const e of found) {
+      results.append(h('li', {}, h('button', { type: 'button', class: 'set-result', role: 'option', 'data-setting': e.id, onclick: () => jump(e) },
+        h('span', {}, e.label), h('span', { class: 'muted' }, e.sectionTitle))));
+    }
+    if (searchBox.value.trim() && !found.length) results.append(h('li', { class: 'hint' }, 'No setting matches.'));
+    results.hidden = !results.children.length;
+  });
+  searchBox.addEventListener('keydown', e => { if (e.key === 'Enter') { const first = search(searchIndex, searchBox.value)[0]; if (first) jump(first); } });
+  const left = h('div', { class: 'app-left settings-left' }, searchBox, results, nav,
     h('p', { class: 'hint' }, 'The same pieces as the setup wizard. Each section is saved on its own.'));
   view.append(h('div', { class: 'settings-page', 'data-page': 'settings' }, h('div', { class: 'app-layout settings-layout' }, left, right)));
 
