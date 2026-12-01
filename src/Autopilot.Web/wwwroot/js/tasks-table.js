@@ -42,10 +42,11 @@ export function triagePill(item) {
  */
 export function stepsOf(card, job) {
   const dots = (card && card.dots) || [];
-  const cur = dots.find(d => d.state === 'problem') || dots.find(d => d.state === 'current');
+  const cur = dots.find(d => d.state === 'problem') || dots.find(d => d.state === 'paused') || dots.find(d => d.state === 'current');
   const tone = !cur ? 'idle'
     : cur.state === 'problem' ? 'bad'
       : job ? 'now'
+      : cur.state === 'paused' ? 'hold'
         : card.actionDue ? 'wait'
           : cur.step === 'Start' ? 'idle' : 'cur';
   const cls = d => d.state === 'done' ? 'ok' : (d === cur ? tone : '');

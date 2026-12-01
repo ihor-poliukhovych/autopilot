@@ -422,7 +422,11 @@ const EVENT_TEXT = {
   Start: () => ['The run started', 'run'],
   SlotUnavailable: () => ['Waiting for a free slot', 'idle'],
   SlotGranted: t => [`${t} started`, 'run'],
-  PauseInfrastructure: () => ['Paused: a tool or the network failed', 'idle'],
+  PauseInfrastructure: (t, detail) => {
+    if (!/usage limit/i.test(detail ?? '')) return ['Paused: a tool or the network failed', 'idle'];
+    const length = /Paused (until [^.]+)\.$/.exec(detail);
+    return [length ? `Paused: usage limit, ${length[1]}` : 'Paused: usage limit', 'need'];
+  },
   PauseBudget: () => ['Paused: the usage limit was reached', 'idle'],
   Resume: () => ['Resumed', 'run'],
   ParkTasks: () => ['Tasks are waiting for you', 'need'],
@@ -454,7 +458,7 @@ const EVENT_TEXT = {
 /** Text and dot tone of one timeline entry. `taskId` names the task when the event is about one. */
 export function eventView(entry) {
   const task = entry?.taskId ? '#' + entry.taskId : 'A task';
-  const [text, tone] = (EVENT_TEXT[entry?.event] ?? (() => [entry?.event ?? '', 'idle']))(task);
+  const [text, tone] = (EVENT_TEXT[entry?.event] ?? (() => [entry?.event ?? '', 'idle']))(task, entry?.detail);
   const detail = entry?.detail && entry.detail !== 'merged' ? entry.detail : '';
   return { text: detail && (entry.event === 'TaskParked' || entry.event === 'TaskMerged' || entry.event === 'SlotGranted' || entry.event === 'AgentFailed' || entry.event === 'Fail') ? `${text}: ${detail}` : text, tone };
 }

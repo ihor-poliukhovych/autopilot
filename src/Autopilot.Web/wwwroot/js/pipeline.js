@@ -148,7 +148,7 @@ export function activityRank(item, card, job) {
   if (job) return 0;
   const r = item.lastRun;
   if (card && card.actionDue) return 1;
-  if (r && r.humanDecision !== 'merged' && /fail|error|cancel/i.test(String(r.outcome || ''))) return 5;
+  if (r && r.humanDecision !== 'merged' && !r.stoppedByUsageLimit && /fail|error|cancel/i.test(String(r.outcome || ''))) return 5;
   if (/park/i.test(String(item.state || ''))) return 5;
   const stage = stageOf(item, null);
   if (stage === 'person') return 1;
@@ -212,7 +212,7 @@ export function liveStages(stages, steps) {
   });
 }
 
-const CHIP_LABEL = { off: 'not run', current: 'running', problem: 'problem', done: 'done', pending: 'pending' };
+const CHIP_LABEL = { off: 'not run', current: 'running', problem: 'problem', paused: 'paused', done: 'done', pending: 'pending' };
 
 /** A model id as people say it: "claude-opus-5-5" becomes "Opus 5.5"; other ids stay as they are, none is "default model". */
 export function shortModel(id) {
@@ -366,17 +366,18 @@ export function logBlock(log, ctx) {
     groups.map((g, n) => {
       const range = [g.from, g.to].filter(Boolean).map(dayOf).filter((x, i, a) => a.indexOf(x) === i).join(' – ');
       const problem = g.lines.some(l => l.problem);
+      const paused = g.lines.some(l => l.state === 'paused');
       const last = n === groups.length - 1;
-      // The track of a stage is green when it passed, red when a line failed; the newest stage that still runs stays grey.
-      const track = problem ? 'wait' : !last || g.lines.every(l => l.state !== 'running') ? 'done' : 'now';
-      return h('details', { class: `slog log-group ${track}${problem ? ' has-problem' : ''}`, 'data-stage': g.stage, open: last || problem },
+      // The track of a stage is green when it passed, red when a line failed, amber when a usage limit paused it; the newest stage that still runs stays grey.
+      const track = problem ? 'wait' : paused ? 'hold' : !last || g.lines.every(l => l.state !== 'running') ? 'done' : 'now';
+      return h('details', { class: `slog log-group ${track}${problem ? ' has-problem' : ''}`, 'data-stage': g.stage, open: last || problem || paused },
         h('summary', { class: 'log-heading' }, g.stage, range ? h('span', {}, ` ${range}`) : null),
         h('div', { class: 'log' }, g.lines.map(l => {
-          const state = l.problem ? 's-wait' : /^(done|passed|merged|answered|created|succeeded|ok)$/i.test(l.state || '') ? 's-ok' : '';
+          const state = l.state === 'paused' ? 's-hold' : l.problem ? 's-wait' : /^(done|passed|merged|answered|created|succeeded|ok)$/i.test(l.state || '') ? 's-ok' : '';
           const cell = (x, c) => h('span', { class: c, title: x || null }, x || '');
           let row = null;
           const openLog = openLogLink(l, ctx, () => row);
-          row = h('div', { class: `log-line${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}` },
+          row = h('div', { class: `log-line${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}${l.state === 'paused' ? ' paused' : ''}` },
             l.problem ? h('span', { class: 'sr-only' }, 'Problem: ') : null,
             h('span', { class: 'lt', title: l.time || null }, clockOf(l.time)), ' ', cell(l.actor, 'la'), ' ', cell(l.step, 'ls'), ' ', cell(l.state, `lst ${state}`.trim()), ' ',
             h('span', { class: 'lm' }, l.message || '', l.href ? [' ', h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link')] : null, openLog ? [' ', openLog] : null));
@@ -957,6 +958,9 @@ function rowTop(list, id) {
   return row && typeof row.getBoundingClientRect === 'function' ? row.getBoundingClientRect().top : null;
 }
 
+/** True when a job's message says the account hit its usage limit (the phrases of UsageLimit in the core). */
+export const isUsageLimitText = text => /usage limit|limit will reset|hit your\s+(?:[\w-]+\s+){0,2}limit/i.test(text || '');
+
 // ---- one job, live ----
 async function renderJob({ view, key }, id) {
   const holder = h('div', {}, loading());
@@ -972,7 +976,8 @@ async function renderJob({ view, key }, id) {
       ['Build, tests and gate', /gate|build|test/i.test(job.step || '') ? 'active' : (job.isActive ? 'pending' : 'done'), ''],
       ['Draft PR', job.status === 'succeeded' ? 'done' : 'pending', ''],
     ];
-    if (job.status === 'failed' || job.status === 'cancelled') steps.push([job.status === 'failed' ? 'Failed' : 'Cancelled', 'fail', job.message || '']);
+    if (job.status === 'failed' && isUsageLimitText(job.message)) steps.push(['Paused: usage limit', 'wait', job.message]);
+    else if (job.status === 'failed' || job.status === 'cancelled') steps.push([job.status === 'failed' ? 'Failed' : 'Cancelled', 'fail', job.message || '']);
     holder.append(
       h('p', { class: 'crumbs' }, h('a', { href: link(key, 'pipeline') }, 'Pipeline'), ' / task #', job.workItemId),
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, `Task #${job.workItemId}`),

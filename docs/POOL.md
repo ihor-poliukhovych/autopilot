@@ -122,6 +122,12 @@ the job tries again at the same time on the next day. Windows may not start it o
 be installed, the run says so and you start the pool by hand. **Resume now** only lifts the pause; if no pool run
 is working, start it with **Run pool**.
 
+**What you see while it lasts** (D-063). A step the limit ended reads "Paused: usage limit, resumes at 19:00" in
+amber, not "failed", and uses no retry. The pause event and the report give the length ("until 19:00, 158
+minutes"). Every page has a banner under the header with the account, the reset time, a countdown, **Resume now**
+and **Sign in with another account**. It says a start is scheduled only when the job exists. A lost sign-in shows
+the same banner without a countdown.
+
 A person can pause the pool too, in two ways. **Pause now** (`autopilot pool pause --now`, or `POST /pool/pause`
 with `{"now": true}`) stops the running agents within seconds: their edits are committed on the task branches, the
 run ends, no retry is used, and the next run goes on from the saved work as after Ctrl+C (see the table under

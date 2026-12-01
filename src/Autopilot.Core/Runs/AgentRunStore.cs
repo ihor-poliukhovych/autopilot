@@ -45,6 +45,12 @@ public sealed record AgentRunRecord(
 {
     public bool Running => EndedAt is null;
 
+    /// <summary>An agent step the account's usage limit ended: it is paused, not failed. A harness step is never one.</summary>
+    public bool StoppedByUsageLimit =>
+        Succeeded == false
+        && Role is AgentRunRoles.Triage or AgentRunRoles.RedTest or AgentRunRoles.Implementer or AgentRunRoles.Reviewer or AgentRunRoles.Conflicts or AgentRunRoles.Master
+        && Evals.UsageLimit.IsUsageLimit(Error);
+
     /// <summary>A step that did not run: it ended with no result, and <see cref="Error"/> holds the reason.</summary>
     public bool Skipped => EndedAt is not null && Succeeded is null;
 

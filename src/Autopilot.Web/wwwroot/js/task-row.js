@@ -6,7 +6,7 @@ import { h, append } from './dom.js';
  */
 
 /**
- * The ring of a task from its pipeline card: the state class (the .dot classes: ok, now, wait, human, '' = not reached),
+ * The ring of a task from its pipeline card: the state class (the .dot classes: ok, now, wait, human (also amber for a usage limit pause), '' = not reached),
  * the share of steps done, whether the current step is a waiting turn (blue border) and the tooltip.
  */
 export function ringOf(card, job) {
@@ -15,13 +15,15 @@ export function ringOf(card, job) {
   const done = dots.filter(d => d.state === 'done' || d.state === 'skipped').length;
   const skipped = dots.filter(d => d.state === 'skipped');
   const failed = dots.findIndex(d => d.state === 'problem');
-  const curAt = failed >= 0 ? failed : dots.findIndex(d => d.state === 'current');
+  const paused = dots.findIndex(d => d.state === 'paused');
+  const curAt = failed >= 0 ? failed : paused >= 0 ? paused : dots.findIndex(d => d.state === 'current');
   const cur = curAt >= 0 ? dots[curAt] : null;
   const allDone = total > 0 && done === total;
   let state = '', word = 'not started', blue = false;
   if (allDone) { state = 'ok'; word = 'done'; }
   else if (cur && cur.state === 'problem') { state = 'wait'; word = 'failed'; }
   else if (cur && job) { state = 'now'; word = 'running'; }
+  else if (cur && cur.state === 'paused') { state = 'human'; word = 'paused: usage limit'; }
   else if (cur && card.actionDue) { state = 'human'; word = 'waits for you'; }
   else if (cur && cur.step !== 'Start') { blue = true; word = 'waiting'; }
   else if (!cur && skipped.length) { state = 'skip'; word = 'skipped'; }

@@ -32,7 +32,7 @@ const isDone = c => { const d = dotsOf(c); return d.length > 0 && d[d.length - 1
 export function stageOf(c) {
   const d = dotsOf(c);
   if (isDone(c)) return 'Done';
-  const at = d.find(x => x.state === 'problem') || d.find(x => x.state === 'current');
+  const at = d.find(x => x.state === 'problem') || d.find(x => x.state === 'paused') || d.find(x => x.state === 'current');
   return at ? at.step : 'Start';
 }
 
@@ -46,6 +46,7 @@ export function stepLabel(c, running) {
     const action = (c && c.actionLabel) ? (ACTION_TEXT[c.actionLabel] || c.actionLabel) : 'needs you';
     return { text: `${stage} · ${action}`, cls: 'wait' };
   }
+  if (dotsOf(c).some(x => x.state === 'paused')) return { text: `${stage} · paused: usage limit`, cls: 'hold' };
   if (stage === 'Start' || (c && c.outsideAutopilot)) return { text: 'Not started', cls: 'idle' };
   return { text: stage, cls: 'idle' };
 }
@@ -58,6 +59,7 @@ export function miniSteps(dots, running = null, c = null) {
   const d = dots || [];
   const waits = c && c.actionDue;
   const stateOf = x => x.state === 'done' ? 'ok'
+    : x.state === 'paused' ? (running ? 'now' : 'paused')
     // A new run over a failed stage: the agent works there again, so the dot pulses instead of staying red.
     : x.state === 'problem' ? (running ? 'now' : 'wait')
       : x.state === 'current' ? (running ? 'now' : waits ? 'wait' : '') : '';
