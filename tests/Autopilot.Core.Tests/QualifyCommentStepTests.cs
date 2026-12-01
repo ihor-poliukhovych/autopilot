@@ -72,6 +72,26 @@ public sealed class QualifyCommentStepTests : IDisposable
         Assert.Contains("state line", QualifyCommentStep.Check(text));
     }
 
+    [Theory]
+    [InlineData("Autopilot state: qualified (run r1)\nUse token ghp_abcdefghijklmnopqrstuvwxyz0123456789 to log in.")]
+    [InlineData("Autopilot state: qualified (run r1)\npassword: hunter2hunter2")]
+    [InlineData("Autopilot state: needs-human (run r1)\nAKIAABCDEFGHIJKLMNOP is the key.")]
+    public void The_checker_rejects_a_comment_with_a_secret_looking_string(string text)
+    {
+        Assert.Contains("secret", QualifyCommentStep.Check(text));
+    }
+
+    [Fact]
+    public async Task A_comment_with_a_secret_is_not_posted()
+    {
+        var (run, tracker, step) = await DecidedAsync("Users need a login page with email and password.");
+
+        var result = await step.RunAsync(run.Id, CancellationToken.None, "Autopilot state: qualified (run r1)\nkey ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+
+        Assert.False(result.Succeeded);
+        Assert.Empty(tracker.Writes);
+    }
+
     [Fact]
     public void The_checker_accepts_a_comment_with_a_state_line()
     {

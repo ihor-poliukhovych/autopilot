@@ -1,3 +1,4 @@
+using Autopilot.Core.Redaction;
 using Autopilot.Core.Tasks;
 
 namespace Autopilot.Core.Runs;
@@ -12,7 +13,11 @@ public sealed record QualifyCommentResult(bool Posted, bool AlreadyPosted, strin
 /// Qualify step 3, Comment Task (task 576, slice 5). Writes the decision as one comment on the task, through the
 /// existing <see cref="IWorkItemTracker.WriteAsync"/> only. A checker rejects an empty comment or one without a state
 /// line before anything is posted. Each post is recorded in the run's event log, keyed by the decision it
-/// carried, so running Qualify again posts nothing even when the connector returns no comments. If the process dies
+/// carried, so running Qualify again posts nothing even when the connector returns no comments. A comment that
+/// holds a secret-looking string (judged by <see cref="SecretRedactor"/>) is rejected too.
+/// Limit: the comments the Read step records come from <see cref="TrackerItem.Comments"/>; the existing file connector
+/// fills none, so with it the run records no comments (a fake connector in the tests supplies them). Reading comments
+/// from a real connector needs access it does not have yet and is left to a later task. If the process dies
 /// between the write and the record, a retry can post once more (the write cannot be made atomic with the log).
 /// </summary>
 public sealed class QualifyCommentStep(IWorkItemTracker tracker, PipelineRunStore store, QualifyDecideStep decide)
@@ -40,7 +45,19 @@ public sealed class QualifyCommentStep(IWorkItemTracker tracker, PipelineRunStor
         var hasStateLine = comment.Split('\n')
             .Any(l => l.TrimStart().StartsWith(StateLinePrefix, StringComparison.OrdinalIgnoreCase)
                 && l.TrimStart()[StateLinePrefix.Length..].Trim().Length > 0);
-        return hasStateLine ? null : $"The comment has no state line (a line that starts with '{StateLinePrefix}' and names the state).";
+        if (!hasStateLine)
+        {
+            return $"The comment has no state line (a line that starts with '{StateLinePrefix}' and names the state).";
+        }
+
+        // The project's own redactor decides what looks like a secret. Only its secret markers count: paths, hosts
+        // and e-mail addresses are masked by it too, but a task comment may name them.
+        var redacted = SecretRedactor.Redact(comment);
+        string[] secretMarkers = [SecretRedactor.Token, SecretRedactor.PrivateKey, SecretRedactor.Secret,
+            SecretRedactor.ConnectionString, SecretRedactor.Credentials, SecretRedactor.Unprocessable];
+        return secretMarkers.Any(m => redacted.Contains(m, StringComparison.Ordinal))
+            ? "The comment contains a secret-looking string (token, key, password or connection string)."
+            : null;
     }
 
     /// <summary>Posts the comment of the recorded decision. <paramref name="commentOverride"/> is for callers with their own text; it goes through the same checker.</summary>
