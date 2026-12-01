@@ -91,7 +91,7 @@ export async function render({ view, key, refreshState }) {
     draft.taskSource === 'local' ? connectAzureDevOps(draft) : h('div', { class: 'stack' }, h('p', { class: 'muted small' }, 'Change it in the section "Task source" below.'), importPanel(key))));
 
   bands.notifications.body.append(notifyPanel({ url: `${base(key)}/notifications` }));
-  bands.claude.body.append(claudeAccountBlock());
+  bands.claude.body.append(claudeAccountBlock(key));
   bands.updates.body.append(updateBlock());
 
   bands.naming.body.append(h('section', { class: 'card stack' },
