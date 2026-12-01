@@ -251,7 +251,9 @@ internal static class Endpoints
         pool.MapDelete("/{id}", (string key, string id, ProjectScopes p, PoolOperations o) => new { removed = o.Remove(p.Get(key), id) });
         pool.MapPost("/{id}/move", (string key, string id, MoveBody b, ProjectScopes p, PoolOperations o) => new { moved = o.Move(p.Get(key), id, b.Position) });
         pool.MapPost("/run", (string key, LimitBody b, ProjectScopes p, PoolOperations o) => new { pid = o.RunNow(p.Get(key), b.Limit, b.Resume ?? false) });
-        pool.MapGet("/schedule", (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ShowAsync(p.Get(key), ct));
+        pool.MapPost("/group/{id:int}/run", (string key, int id, LimitBody? b, ProjectScopes p, PoolOperations o) => new { pid = o.RunGroup(p.Get(key), id, b?.Limit, b?.Resume ?? false) });
+        pool.MapGet("/group/{id:int}/summary", (string key, int id, ProjectScopes p, PoolOperations o) => o.GroupSummary(p.Get(key), id));
+        pool.MapGet("/schedule",(string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ShowAsync(p.Get(key), ct));
         pool.MapPost("/schedule/plan", (string key, ScheduleBody b, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
             o.PlanAsync(p.Get(key), b, ct));
         pool.MapPost("/schedule", async (string key, ScheduleBody b, ProjectScopes p, PoolOperations o, CancellationToken ct) =>

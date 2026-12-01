@@ -1,3 +1,5 @@
+using Autopilot.TestSupport;
+using Microsoft.Extensions.Time.Testing;
 using System.Text.Json;
 using Autopilot.Core.Config;
 using Autopilot.Core.Evals;
@@ -10,18 +12,6 @@ using Microsoft.Data.Sqlite;
 using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
-
-/// <summary>A clock a test moves by hand. Local time is UTC so dates are easy to read.</summary>
-internal sealed class FakeClock(DateTimeOffset start) : TimeProvider
-{
-    private DateTimeOffset _now = start;
-
-    public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
-
-    public override DateTimeOffset GetUtcNow() => _now;
-
-    public void Advance(TimeSpan by) => _now += by;
-}
 
 /// <summary>The pool master as a script: the tests say what it answers.</summary>
 internal sealed class FakeMaster : IPoolMaster
@@ -161,7 +151,7 @@ public sealed class PoolUnattendedTests : IDisposable
     private readonly Ws _workspace;
     private readonly PoolService _pool;
     private readonly PoolStateStore _state;
-    private readonly FakeClock _clock = new(new DateTimeOffset(2026, 11, 28, 1, 0, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 11, 28, 1, 0, 0, TimeSpan.Zero));
     private readonly FakeMaster _master = new();
     private readonly FakeTasks _tasks = new();
     private PoolConfig _config = new() { Unattended = true };
@@ -682,7 +672,7 @@ public sealed class PoolUnattendedTests : IDisposable
         _config = _config with { Concurrency = 2, Budget = new PoolBudgetConfig { MaxAgentRuns = 1 } };
         var calls = 0;
 
-        var result = await RunAsync(async id => { Interlocked.Increment(ref calls); await Task.Delay(50); return Result(id, ImplementOutcome.Published); });
+        var result = await RunAsync(async id => { Interlocked.Increment(ref calls); await Task.Yield(); return Result(id, ImplementOutcome.Published); });
 
         Assert.Equal(1, calls);
         Assert.Single(result.Done);
@@ -716,10 +706,13 @@ public sealed class PoolUnattendedTests : IDisposable
 
         private readonly TaskCompletionSource _together = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        /// <summary>When set, a task waits until this many tasks run at once (or ten seconds pass, so a serial pool fails instead of hanging).</summary>
+        /// <summary>When set, a task waits until this many tasks run at once; a pool that runs them one by one fails with the wait's message.</summary>
         public int WaitForTogether { get; init; }
 
-        public async Task<ImplementResult> RunAsync(string id, int millis = 50)
+        /// <summary>Without <see cref="WaitForTogether"/>: what a task waits for before it ends.</summary>
+        public Func<string, Task> Hold { get; init; } = _ => Task.CompletedTask;
+
+        public async Task<ImplementResult> RunAsync(string id)
         {
             lock (Log)
             {
@@ -733,11 +726,11 @@ public sealed class PoolUnattendedTests : IDisposable
 
             if (WaitForTogether > 0)
             {
-                await Task.WhenAny(_together.Task, Task.Delay(TimeSpan.FromSeconds(10)));
+                await Wait.ForAsync(_together.Task, "the tasks to run at the same time");
             }
             else
             {
-                await Task.Delay(millis);
+                await Hold(id);
             }
 
             lock (Log) { Log.Add("end " + id); _now--; }
@@ -769,7 +762,17 @@ public sealed class PoolUnattendedTests : IDisposable
         _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, ["src/shared/**"], []);
         _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/shared/Part/*.cs"], []);
         _tasks.Infos["3"] = new PoolTaskInfo("Three", string.Empty, ["docs/**"], ["2"]);
-        var peak = new Peak();
+        // A task ends only once the pool has given every other task still in the queue a waiting slot, so a task that
+        // was wrongly started next to it would be seen.
+        var ended = 0;
+        var peak = new Peak
+        {
+            Hold = async _ =>
+            {
+                await WaitAsync(() => _state.Slots().Count(s => s.State == "waiting") == 2 - Volatile.Read(ref ended));
+                Interlocked.Increment(ref ended);
+            },
+        };
 
         var result = await RunAsync(id => peak.RunAsync(id));
 
@@ -843,15 +846,7 @@ public sealed class PoolUnattendedTests : IDisposable
         await run;
     }
 
-    private static async Task WaitAsync(Func<bool> condition)
-    {
-        for (var i = 0; i < 300 && !condition(); i++)
-        {
-            await Task.Delay(20);
-        }
-
-        Assert.True(condition(), "The condition did not become true in time.");
-    }
+    private static Task WaitAsync(Func<bool> condition) => Wait.UntilAsync(condition, "the pool to reach the state the test needs");
 
     // ---------- locks, hints, decisions ----------
 

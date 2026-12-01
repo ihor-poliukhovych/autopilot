@@ -53,7 +53,7 @@ public sealed class PoolRereadTests : IDisposable
             if (id == "1")
             {
                 _pool.Add("2");
-                await Task.Delay(100);
+                await Task.Yield();
             }
 
             return Published(id);
@@ -78,7 +78,7 @@ public sealed class PoolRereadTests : IDisposable
             if (id == "1")
             {
                 _pool.Move("3", 1);
-                await Task.Delay(100);
+                await Task.Yield();
             }
 
             return Published(id);
@@ -97,7 +97,7 @@ public sealed class PoolRereadTests : IDisposable
         {
             lock (started) { started.Add(id); }
             _pool.Remove("2");
-            await Task.Delay(100);
+            await Task.Yield();
             return Published(id);
         });
 

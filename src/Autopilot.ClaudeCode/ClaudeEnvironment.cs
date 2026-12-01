@@ -8,11 +8,21 @@ public static class ClaudeEnvironment
     /// <summary>Variables that would switch Claude Code from the subscription login to API billing.</summary>
     public static IReadOnlyList<string> RemovedVariables { get; } = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 
+    /// <summary>The variables that move the config folder of Claude Code, and with it the stored sign-in.</summary>
+    public static IReadOnlyList<string> ConfigFolderVariables { get; } = ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"];
+
     /// <summary>
-    /// Keeps only the <see cref="ChildEnvironment"/> allow-list plus <paramref name="passEnvironment"/>,
-    /// in place. ANTHROPIC_* and AUTOPILOT_* are always removed. The hook and every shell command the
-    /// agent starts inherit this environment from Claude Code.
+    /// What every <c>claude</c> process gets besides the allow-list, so that the account check and the agent runs read
+    /// the sign-in the person made: the config folder variables, and the user name (a macOS keychain entry is stored
+    /// under an account name). None of them holds a secret. Build and test commands do not get them.
+    /// </summary>
+    public static IReadOnlyList<string> AccountVariables { get; } = [.. ConfigFolderVariables, "USER", "LOGNAME"];
+
+    /// <summary>
+    /// Keeps only the <see cref="ChildEnvironment"/> allow-list, <see cref="AccountVariables"/> and
+    /// <paramref name="passEnvironment"/>, in place. ANTHROPIC_* and AUTOPILOT_* are always removed. The hook and
+    /// every shell command the agent starts inherit this environment from Claude Code.
     /// </summary>
     public static void Apply(IDictionary<string, string?> environment, IEnumerable<string>? passEnvironment = null) =>
-        ChildEnvironment.Apply(environment, passEnvironment);
+        ChildEnvironment.Apply(environment, [.. AccountVariables, .. passEnvironment ?? []]);
 }

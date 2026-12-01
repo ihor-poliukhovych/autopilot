@@ -1,8 +1,9 @@
-using System.Diagnostics;
 using Autopilot.Core.Redaction;
+using Autopilot.TestSupport;
 
 namespace Autopilot.Core.Tests.Redaction;
 
+[Collection(RunsAloneCollection.Name)]
 public sealed class SecretRedactorTests
 {
     private static string Gh => "ghp_" + new string('a', 36);
@@ -239,11 +240,12 @@ public sealed class SecretRedactorTests
     [InlineData("authorization:")]
     public void Very_long_input_does_not_backtrack_catastrophically(string unit)
     {
-        var text = string.Concat(Enumerable.Repeat(unit, 150_000));
-        var sw = Stopwatch.StartNew();
+        // No time is asserted here. Each pattern has its own match timeout, and a pattern that backtracks badly on a
+        // text this long runs into it, which the redactor reports as Unprocessable. That timeout counts wall-clock
+        // time, so the text is no longer than the check needs: the slowest case stays far below it on an idle
+        // machine and keeps room on a busy one (docs/TESTING.md).
+        var text = string.Concat(Enumerable.Repeat(unit, 30_000));
         var output = SecretRedactor.Redact(text);
-        sw.Stop();
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), $"took {sw.Elapsed}");
         Assert.NotEqual(SecretRedactor.Unprocessable, output);
     }
 

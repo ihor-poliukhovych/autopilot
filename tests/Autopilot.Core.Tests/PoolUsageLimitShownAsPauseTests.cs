@@ -3,7 +3,9 @@ using Autopilot.Core.Evals;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
+using Autopilot.TestSupport;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
 using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
@@ -23,7 +25,7 @@ public sealed class PoolUsageLimitShownAsPauseTests : IDisposable
     private readonly PoolRunEventStore _events;
     private readonly PoolRunHistoryStore _history;
     private readonly FakeTasks _tasks = new();
-    private readonly FakeClock _clock = new(At1622);
+    private readonly FakeTimeProvider _clock = TestClock.At(At1622);
 
     public PoolUsageLimitShownAsPauseTests()
     {

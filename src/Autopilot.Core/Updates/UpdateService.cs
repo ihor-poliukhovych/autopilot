@@ -288,7 +288,11 @@ public sealed class UpdateService
         string[] lines;
         try
         {
-            lines = File.ReadAllLines(LogPath);
+            // The update adds lines while the page reads them. File.ReadAllLines would not let it write meanwhile,
+            // and the update would then fail with "the file is being used by another process".
+            using var stream = new FileStream(LogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            lines = reader.ReadToEnd().ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
         }
         catch (IOException)
         {

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using Autopilot.ClaudeCode.Hooks;
 using Autopilot.Core;
+using Autopilot.Core.Evals;
 using Autopilot.Core.Process;
 
 namespace Autopilot.ClaudeCode;
@@ -114,7 +115,20 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
             process.HasExited ? process.ExitCode : -1,
             clock.Elapsed,
             expectStructuredOutput: !string.IsNullOrWhiteSpace(request.OutputJsonSchema));
-        return CheckHookRan(result, files);
+        return CheckHookRan(ExplainSignIn(result, executable), files);
+    }
+
+    /// <summary>
+    /// Adds to a sign-in error which program the run started and which config folder it read, so a person can see why
+    /// a sign-in they made is not the one the agents use.
+    /// </summary>
+    public static AgentRunResult ExplainSignIn(AgentRunResult result, string executable)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        var reason = InfrastructureErrors.Classify(result.Error);
+        return reason != UsageLimit.Reason && InfrastructureErrors.IsAccountProblem(reason)
+            ? result with { Error = $"{result.Error!.TrimEnd().TrimEnd('.')}. {ClaudeAuth.Setup(executable).Explain()}" }
+            : result;
     }
 
     /// <summary>
