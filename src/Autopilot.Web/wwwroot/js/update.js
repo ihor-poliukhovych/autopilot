@@ -1,5 +1,5 @@
 import { get, post, put } from './api.js';
-import { h, clear, toast, busy, badge, ago } from './dom.js';
+import { h, clear, put as fill, toast, busy, badge, ago } from './dom.js';
 
 // The Update button. The page asks the server about the latest release at most once a day (the server decides);
 // "Check for updates" asks at once. Nothing is installed without a click on "Update".
@@ -204,7 +204,7 @@ export function updateBlock() {
 
     const where = status.install === 'tool' ? null : h('p', { class: 'small muted' },
       'This copy was not installed as a global .NET tool, so Autopilot cannot replace itself. Update shows the commands to run.');
-    clear(body).append(
+    fill(clear(body),
       h('p', {}, h('b', {}, versionLabel(status)), ' ', status.latest ? badge('behind main', 'warn') : badge('up to date', 'ok')),
       status.latest ? h('p', {}, releaseText(status)) : null,
       status.latest ? commitList(status) : null,

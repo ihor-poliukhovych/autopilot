@@ -1,0 +1,34 @@
+namespace Autopilot.Core.Tests.Docs;
+
+/// <summary>#615: the README says Windows and macOS are supported, so CI must build on both.</summary>
+public sealed class SupportStatementTests
+{
+    [Fact]
+    public void The_ci_matrix_builds_on_windows_macos_and_linux()
+    {
+        var workflow = File.ReadAllText(Path.Combine(RepositoryRoot(), ".github", "workflows", "build.yml"));
+
+        Assert.Contains("os: [windows-latest, ubuntu-latest, macos-latest]", workflow, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_readme_says_windows_and_macos_are_supported()
+    {
+        var readme = File.ReadAllText(Path.Combine(RepositoryRoot(), "README.md"));
+
+        Assert.Contains("Supported on Windows and macOS.", readme, StringComparison.Ordinal);
+    }
+
+    private static string RepositoryRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "Autopilot.slnx")))
+            {
+                return dir.FullName;
+            }
+        }
+
+        throw new DirectoryNotFoundException("Autopilot.slnx was not found above the test folder.");
+    }
+}
