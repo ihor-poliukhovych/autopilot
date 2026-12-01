@@ -571,6 +571,39 @@ switch (scenario) {
     result = { regions, treeAttrs, announced, readOrder, editOrder, editorLabel };
     break;
   }
+  case 'analysis': {
+    let polls = 0;
+    const running = { state: 'running', message: 'run', estimate: {} };
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/onboarding/state': () => [200, polls++ < 3 ? (calls.some(c => c.method === 'POST') ? running : { state: 'not-started', message: 'no', estimate: {} })
+        : { state: 'completed', message: 'The analysis finished with 4 new knowledge base proposals to review.', estimate: {} }],
+      'GET /projects/demo/onboarding/estimate': () => [200, { agentRuns: 1, maxSteps: 30, maxTokens: 200000 }],
+      'POST /projects/demo/onboarding/start': () => [202, { state: 'running', message: 'run', estimate: {} }],
+    };
+    const dialogButtons = () => dialog.querySelectorAll('button');
+    const starts = () => calls.filter(c => c.method === 'POST' && c.path.endsWith('/onboarding/start'));
+    const view = await page();
+    const btn = part(view, 'kb-analysis-btn');
+    const beforeClick = { starts: starts().length, estimates: calls.filter(c => c.path.endsWith('/onboarding/estimate')).length };
+    btn.click();
+    await tick();
+    const asked = { open: dialog.open === true, text: dialog.textContent, startsWhileAsking: starts().length };
+    dialogButtons()[0].click(); // Cancel
+    await tick();
+    const afterCancel = { starts: starts().length, enabled: btn.disabled === false };
+    btn.click();
+    await tick();
+    dialogButtons()[1].click(); // Confirm
+    await tick();
+    const startBody = starts().map(c => c.body);
+    const status = part(view, 'kb-analysis-status').textContent;
+    const link = part(view, 'kb-analysis-proposals');
+    link?.click();
+    await tick();
+    result = { beforeClick, asked, afterCancel, startBody, status, linked: link !== null, proposalsShown: part(view, 'kb-proposals-view') !== null, address: addresses.at(-1) };
+    break;
+  }
   case 'group': {
     const entries = kbTree.flattenEntries(sampleTree.roots);
     const groups = kbTree.groupByKind([...entries, { path: 'x.md', title: 'X', kind: 'zeta', tags: [] }]);

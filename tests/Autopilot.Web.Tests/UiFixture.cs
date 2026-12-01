@@ -157,6 +157,7 @@ public sealed class UiFixture : IAsyncDisposable
             Sources = sources ?? new FakeSources(),
             AzureDevOps = withAdo ? Ado : null,
             ClaudeAccount = withClaudeAccount ? ClaudeAccount : null,
+            BaseCommit = (_, _, _) => Task.FromResult(BaseCommit),
             Program = new ProgramInfo("autopilot", []),
             Launcher = Launcher,
             Killer = Killer,
@@ -181,6 +182,9 @@ public sealed class UiFixture : IAsyncDisposable
     }
 
     public string RepoFolder { get; }
+
+    /// <summary>The head commit of the base branch the setup service sees. Null (the default) means unknown, so nothing is reused.</summary>
+    public string? BaseCommit { get; set; }
 
     public Workspace Workspace { get; }
 
