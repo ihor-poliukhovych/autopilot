@@ -23,6 +23,66 @@ public sealed class TaskCommandTests : IDisposable
         return (exit, output.ToString(), error.ToString());
     }
 
+    private async Task<(int Exit, string Out, string Err)> RunWithInputAsync(string input, params string[] args)
+    {
+        var output = new StringWriter();
+        var error = new StringWriter();
+        var context = new CliContext(new StringReader(input), output, error) { DoctorChecksTools = false };
+        var exit = await CliApp.RunAsync([.. args, "--workspace", _temp.Combine("ws")], context);
+        return (exit, output.ToString(), error.ToString());
+    }
+
+    [Fact]
+    public async Task Upsert_from_json_file_creates_then_updates_the_same_task()
+    {
+        using var repo = await AddProjectAsync();
+        var file = _temp.Combine("task.json");
+        await File.WriteAllTextAsync(file, """{"external":"acme:7","title":"From file","body":"Body","labels":["a","b"],"state":"closed"}""");
+
+        var created = await RunAsync("task", "upsert", "--from-json", file, "--project", "demo");
+        Assert.Equal(0, created.Exit);
+        Assert.Contains("Created task 1", created.Out);
+        var task = Tasks().FindByExternalId("acme:7")!;
+        Assert.Equal("From file", task.Title);
+        Assert.Equal("Body", task.Body);
+        Assert.Equal(["a", "b"], task.Labels);
+        Assert.True(task.Closed);
+
+        var repeat = await RunAsync("task", "upsert", "--from-json", file, "--project", "demo");
+        Assert.Contains("Unchanged task 1", repeat.Out);
+        Assert.Single(Tasks().List(true));
+    }
+
+    [Fact]
+    public async Task Upsert_from_json_stdin_reads_the_task()
+    {
+        using var repo = await AddProjectAsync();
+        var result = await RunWithInputAsync("""{"external":"acme:8","title":"From stdin"}""", "task", "upsert", "--from-json", "-", "--project", "demo");
+        Assert.Equal(0, result.Exit);
+        Assert.Equal("From stdin", Tasks().FindByExternalId("acme:8")!.Title);
+    }
+
+    [Theory]
+    [InlineData("{not json")]
+    [InlineData("[]")]
+    [InlineData("""{"title":"No external"}""")]
+    [InlineData("""{"external":"acme:1"}""")]
+    [InlineData("""{"external":"BAD","title":"T"}""")]
+    [InlineData("""{"external":"acme:1","title":"T","state":"done"}""")]
+    [InlineData("""{"external":"acme:1","title":"T","labels":"x"}""")]
+    public async Task Upsert_from_json_rejects_invalid_json_and_missing_fields_and_creates_nothing(string json)
+    {
+        using var repo = await AddProjectAsync();
+        var result = await RunWithInputAsync(json, "task", "upsert", "--from-json", "-", "--project", "demo");
+        Assert.NotEqual(0, result.Exit);
+        Assert.NotEmpty(result.Err);
+        Assert.Empty(Tasks().List(true));
+
+        var missing = await RunAsync("task", "upsert", "--from-json", _temp.Combine("none.json"), "--project", "demo");
+        Assert.NotEqual(0, missing.Exit);
+        Assert.Contains("does not exist", missing.Err);
+    }
+
     private async Task<TestRepo> AddProjectAsync()
     {
         var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}" });
