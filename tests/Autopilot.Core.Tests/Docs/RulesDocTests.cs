@@ -81,9 +81,15 @@ public sealed partial class RulesDocTests
     }
 
     [Fact]
-    public void Contributing_links_to_the_rules()
+    public void Readme_links_to_the_rules()
     {
-        Assert.Contains("(docs/RULES.md)", File.ReadAllText(Path.Combine(Root, "CONTRIBUTING.md")), StringComparison.Ordinal);
+        Assert.Contains("(docs/RULES.md)", File.ReadAllText(Path.Combine(Root, "README.md")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Rules_file_is_not_empty()
+    {
+        Assert.False(string.IsNullOrWhiteSpace(Rules));
     }
 
     [GeneratedRegex(@"^### (\d+)\. ", RegexOptions.Multiline)]
