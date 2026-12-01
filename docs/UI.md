@@ -167,6 +167,11 @@ page, *Review the project*, shows all of it at once:
   passed result is reused", and *Run the checks again* (in the step view *Check this step*) always runs
   them for real. The decision is made on the server; the browser can only ask for a real run
   (`force`), a result or flag it sends is ignored. The cheap checks run every time.
+- **No analysis in the wizard.** The agent analysis of the repository (knowledge base proposals) is not
+  part of adding a project. It is a button on the Knowledge page, *Analyze the repository*: it reads the
+  estimate (`GET /onboarding/estimate`), shows the cost (agent runs, steps, tokens) and asks. Only the
+  confirm calls `POST /onboarding/start` with `{ "confirm": true }`; Cancel sends nothing. While it runs
+  the page reads `GET /onboarding/state`, and when it finishes it links to the proposals.
 
 What the analysis looks for is described in the decision record D-017 (stacks, commands, writable and
 risk paths, rule documents, the task source from the remote). A folder inside a repository means the
