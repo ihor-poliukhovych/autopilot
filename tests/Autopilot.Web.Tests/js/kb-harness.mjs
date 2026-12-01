@@ -161,6 +161,14 @@ switch (scenario) {
     };
     break;
   }
+  case 'waiting': {
+    routes = baseRoutes();
+    const none = part(await page(), 'kb-proposals-btn').textContent;
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/proposals': () => [200, [1, 2, 3].map(id => ({ id, kind: 'NewEntry', targetPath: `docs/knowledge/n${id}.md`, content: '# N', reason: '', sourceTaskIds: ['5'], createdAt: '2026-12-01T00:00:00Z' }))] };
+    const three = part(await page(), 'kb-proposals-btn').textContent;
+    result = { none, three };
+    break;
+  }
   case 'select': {
     routes = baseRoutes();
     const view = await page();

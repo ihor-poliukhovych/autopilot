@@ -76,6 +76,33 @@ public static class KbCommand
         return run;
     }
 
+    /// <summary>
+    /// The one hook <c>pool run</c> calls once its report is written. Nothing merged: no keeper run. Otherwise the keeper runs, the
+    /// proposals that wait are added to POOL-REPORT.md, and any trouble is only printed, so the pool's exit code never changes.
+    /// </summary>
+    internal static async Task AfterPoolRunAsync(ProjectTarget target, CliContext context, int merged, CancellationToken ct)
+    {
+        if (merged == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await RunKeeperAsync(target, context, KbKeeperTriggers.AfterPoolRun, ct).ConfigureAwait(false);
+            var (project, workspace) = target.RequireRegistered();
+            var report = Path.Combine(workspace.ProjectFolder(project.Key), Autopilot.Core.Pool.PoolRunner.ReportFileName);
+            if (File.Exists(report))
+            {
+                await File.AppendAllTextAsync(report, "\n" + KbKeeperTrigger.WaitingLine(new KbProposalStore(workspace, project.Key)) + "\n", ct).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            await context.Error.WriteLineAsync("Knowledge keeper did not run: " + ex.Message).ConfigureAwait(false);
+        }
+    }
+
     /// <summary>One keeper run for a trigger. It reads merged tasks, spends one agent run of the pool's budget, stores proposals and records the outcome with its reason. No knowledge base file is written.</summary>
     internal static async Task<KbKeeperRunRecord> RunKeeperAsync(ProjectTarget target, CliContext context, string trigger, CancellationToken ct)
     {

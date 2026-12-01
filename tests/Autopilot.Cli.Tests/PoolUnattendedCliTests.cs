@@ -696,6 +696,60 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.Contains("Agent runs used: 2.", Report(), StringComparison.Ordinal); // triage, implement
     }
 
+    private const string AdrContent = "# 0001. Default changed\n\n## Status\nProposed\n\n## Date\n2026-12-01\n\n## Context\nA default moved.\n\n## Decision\nKeep the new default.\n\n## Consequences\nOld setups change.\n\n## Alternatives considered\nKeep the old default.\n";
+
+    [Fact]
+    public async Task A_pool_run_that_merged_a_task_starts_the_keeper_and_prints_and_reports_how_many_proposals_wait()
+    {
+        using var repo = await AddProjectAsync();
+        await Cli("task", "add", "Add numbers", "--body", "Add(a, b) returns a + b.", "--project", "demo");
+        await Cli("pool", "add", "1", "--project", "demo");
+        var runner = new FakeAgentRunner((request, _) => IsKeeperRun(request)
+            ? FakeAgentRunner.Answer(new
+            {
+                proposals = new object[]
+                {
+                    new { kind = "new-entry", path = "docs/knowledge/add.md", content = "# Add\n\nAdd works.", reason = "new behaviour", sources = new[] { "1" } },
+                    new { kind = "new-entry", path = "docs/adr/0001-default-changed.md", content = AdrContent, reason = "a default changed", sources = new[] { "1" } },
+                },
+            })
+            : request.Role switch
+            {
+                AgentRole.Triage => FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "Add works" }, risk = "low" }),
+                AgentRole.Implementer => Implementing(request),
+                _ => FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() }),
+            });
+
+        var run = await PoolRunAsync(runner, "pool", "run", "--unattended", "--project", "demo");
+
+        Assert.True(run.Exit == 0, run.Out + run.Err);
+        Assert.Contains("Done 1", run.Out, StringComparison.Ordinal);
+        Assert.Single(runner.Requests, IsKeeperRun);
+        Assert.Contains("2 knowledge proposal(s) wait for a person", run.Out, StringComparison.Ordinal);
+        Assert.Contains("2 knowledge proposal(s) wait for a person", Report(), StringComparison.Ordinal);
+        var waiting = new Autopilot.Core.Knowledge.KbProposalStore(new Ws(WorkspacePath), "demo").List(Autopilot.Core.Knowledge.KbProposalStatus.Pending);
+        Assert.Contains(waiting, p => p.TargetPath == "docs/adr/0001-default-changed.md" && p.SourceTaskIds.SequenceEqual(["1"]));
+        Assert.False(File.Exists(Path.Combine(repo.Root, "docs", "adr", "0001-default-changed.md")));
+        Assert.False(File.Exists(Path.Combine(repo.Root, "docs", "knowledge", "add.md")));
+    }
+
+    [Fact]
+    public async Task A_pool_run_that_merged_nothing_does_not_start_the_keeper()
+    {
+        using var repo = await AddProjectAsync();
+        var runner = new FakeAgentRunner((request, _) => IsKeeperRun(request)
+            ? throw new InvalidOperationException("The keeper must not run when nothing was merged.")
+            : FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() }));
+
+        var run = await PoolRunAsync(runner, "pool", "run", "--unattended", "--project", "demo");
+
+        Assert.True(run.Exit == 0, run.Out + run.Err);
+        Assert.Contains("Done 0", run.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain(runner.Requests, IsKeeperRun);
+        Assert.DoesNotContain("knowledge proposal", run.Out, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Knowledge keeper", run.Err, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Two_untriaged_tasks_run_together_and_each_triage_counts_as_one_agent_run()
     {

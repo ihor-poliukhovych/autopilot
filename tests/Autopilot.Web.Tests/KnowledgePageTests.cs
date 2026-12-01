@@ -60,6 +60,14 @@ public sealed class KnowledgePageTests
     }
 
     [Fact]
+    public void The_proposals_button_shows_how_many_proposals_wait()
+    {
+        if (Run("waiting") is not { } r) return;
+        Assert.Equal("Proposals", r.GetProperty("none").GetString());
+        Assert.Equal("Proposals (3)", r.GetProperty("three").GetString());
+    }
+
+    [Fact]
     public void Picking_a_row_selects_it_changes_the_address_in_place_and_a_closed_group_is_remembered()
     {
         if (Run("select") is not { } r) return;
