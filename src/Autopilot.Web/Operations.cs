@@ -201,7 +201,34 @@ public sealed class TaskOperations(WebUiOptions options)
         var active = scope.Jobs.List().Any(j => j.IsActive && j.Kind == JobKinds.Implement && string.Equals(j.WorkItemId, id, StringComparison.Ordinal));
         var events = scope.Runs.List().Count(r => string.Equals(r.WorkItemId, id, StringComparison.Ordinal));
         return new TaskCardView(item, PipelineSteps.CardOf(item, active, events, item.LastRun is not null && HasSystemDiff(scope, id), new PoolRunEventStore(scope.Workspace).TaskIds().Contains(id, StringComparer.Ordinal),
-            scope.AgentRuns.CostByTask().TryGetValue(id, out var cost) ? cost : null));
+            scope.AgentRuns.CostByTask().TryGetValue(id, out var cost) ? cost : null, ParkedById(scope).GetValueOrDefault(id), DraftFilesMissing(scope, item)));
+    }
+
+    /// <summary>The tasks the pool has parked, by task id.</summary>
+    private static Dictionary<string, ParkedTask> ParkedById(ProjectScope scope) =>
+        new PoolStateStore(scope.Workspace, scope.Project.Key).Parked()
+            .ToDictionary(p => p.WorkItemId, StringComparer.Ordinal);
+
+    /// <summary>
+    /// True when the last run published a draft but its description is no longer in the run folder, where
+    /// <see cref="LocalPublisher"/> writes it (also ahead of a remote publisher).
+    /// </summary>
+    private static bool DraftFilesMissing(ProjectScope scope, WorkItemListEntry item)
+    {
+        if (!DraftOutcomes.Contains(item.LastRun?.Outcome))
+        {
+            return false;
+        }
+
+        try
+        {
+            return !File.Exists(Path.Combine(
+                ProjectPaths.RunFolder(scope.Project.RepositoryFolder, item.Id, scope.DataFolder), LocalPublisher.PullRequestFileName));
+        }
+        catch (ArgumentException)
+        {
+            return true;
+        }
     }
 
     /// <summary>True when a system diff page is stored for the work item's runs (the same file the endpoint serves).</summary>

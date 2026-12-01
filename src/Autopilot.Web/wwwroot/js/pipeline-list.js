@@ -86,10 +86,13 @@ export function ageText(item, now = new Date()) {
   return `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
-/** The NEXT column's value: Running, the card's action label, or None. */
+/** The one word of a card's action: the short form when the action text is long (a park reason, a run's problem). */
+const actionWord = c => (c && (c.actionShort || c.actionLabel)) || null;
+
+/** The NEXT column's value: Running, the card's action word, or None. */
 export function nextOf(c, running) {
   if (running) return 'Running';
-  return c && c.actionDue && c.actionLabel ? c.actionLabel : 'None';
+  return c && c.actionDue && actionWord(c) ? actionWord(c) : 'None';
 }
 
 const slotText = running => {
@@ -101,9 +104,12 @@ function nextCell(key, item, c, running) {
   if (running) return h('span', { class: 'next' }, h('span', { class: 'note' }, slotText(running)));
   if (!(c && c.actionDue)) return h('span', { class: 'next' });
   // A draft to review opens the task on its System diff tab when there is one; the Runs page is gone (D-056).
-  const tab = c.actionLabel !== 'Answer' && hasDiff(item, c) ? '/diff' : '';
-  const href = c.actionLabel === 'Answer' && item.url ? item.url : link(key, `pipeline/${encodeURIComponent(item.id)}${tab}`);
-  return h('span', { class: 'next' }, h('a', { class: 'btn outline sm', href, onclick: stopClick }, c.actionLabel || 'Open'));
+  // A parked task opens on its steps, where the park reason is; the long action text is the button's tooltip.
+  const word = actionWord(c);
+  const tab = word !== 'Answer' && word !== 'Parked' && hasDiff(item, c) ? '/diff' : '';
+  const href = word === 'Answer' && item.url ? item.url : link(key, `pipeline/${encodeURIComponent(item.id)}${tab}`);
+  const title = c.actionShort ? [c.actionLabel, c.actionHint].filter(Boolean).join('. ') : null;
+  return h('span', { class: 'next' }, h('a', { class: 'btn outline sm', href, title, onclick: stopClick }, word || 'Open'));
 }
 
 const hasDiff = (item, c) => !!(c && c.hasSystemDiff && item && item.lastRun);
@@ -148,14 +154,15 @@ export function listItem(key, item, c, opts = {}) {
   });
 }
 
-/** The counts of the bar. "Needs you" is the Inbox count when it is known, so the bar and the Inbox badge agree. */
-export function statsOf(items, cards, running, inboxCount = null, gate = null) {
+/** The counts of the bar. "Needs you" counts the rows with an action due; a draft is such a row whose Merge is current. */
+export function statsOf(items, cards, running, gate = null) {
   const card = i => (cards && cards[i.id]) || {};
-  const drafts = items.filter(i => { const c = card(i); return c.actionDue && stageOf(c) === 'Merge'; }).length;
+  // Not every row at Merge is a draft: a draft the person rejected is a problem there.
+  const drafts = items.filter(i => { const c = card(i); return c.actionDue && dotsOf(c).some(d => d.step === 'Merge' && d.state === 'current'); }).length;
   return [
     { label: 'Work items', n: items.length },
     { label: 'Running', n: items.filter(i => running.has(String(i.id))).length },
-    { label: 'Needs you', n: Number.isInteger(inboxCount) ? inboxCount : items.filter(i => card(i).actionDue).length, hot: true },
+    { label: 'Needs you', n: items.filter(i => card(i).actionDue).length, hot: true },
     // Shown only when a real draft waits: a count of 0 is noise, and a count with no draft behind it is wrong.
     ...(drafts > 0 ? [{ label: 'Drafts to review', n: drafts }] : []),
     { label: 'Not started', n: items.filter(i => card(i).outsideAutopilot).length },

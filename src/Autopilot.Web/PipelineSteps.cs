@@ -265,20 +265,24 @@ public static class PipelineSteps
     /// <summary>
     /// The action of a card: <see cref="ActionDue"/>, with the true problem named. A parked task gives the park reason
     /// and what unparks it; a person is due only when <see cref="PoolWaiting"/> says the park waits for a person (not for
-    /// another task or the pool, #523), the same rule as the Inbox. A run without a draft says how it ended.
+    /// another task or the pool, #523), the same rule as the Inbox. A parked task that also has a triage question keeps
+    /// its problem on Qualify and stays due: the question waits for a person. A run without a draft says how it ended.
     /// </summary>
     public static (bool Due, string? Label, string? Short, string? Hint) ActionOf(PipelineInput i, IReadOnlyList<PipelineDot> dots)
     {
         var (due, label) = ActionDue(dots);
-        var implementProblem = dots.First(d => d.Step == "Implement").State == DotState.Problem;
-        // The Implement dot of a parked item is a problem unless it is merged, a job runs it or it asks a question.
-        if (i.Parked is { } parked && implementProblem)
+        string StateOf(string step) => dots.First(d => d.Step == step).State;
+        // A merged item is past its park, and a running job is what happens to it now.
+        if (i.Parked is { } parked && StateOf("Merge") != DotState.Done && !i.JobActive)
         {
             var wait = PoolWaiting.Classify(parked.WorkItemId, "parked", parked, null, null, false);
             var (why, unpark) = ParkedText(wait);
-            return (wait.Group == PoolWaitGroup.You, why, "Parked", unpark);
+            return StateOf("Qualify") == DotState.Problem
+                ? (true, why, "Answer", "Answer its question, then it can run again.")
+                : (wait.Group == PoolWaitGroup.You, why, "Parked", unpark);
         }
 
+        var implementProblem = StateOf("Implement") == DotState.Problem;
         var rejectedByPerson = string.Equals(i.HumanDecision, "rejected", StringComparison.OrdinalIgnoreCase);
         return implementProblem && !rejectedByPerson
             ? (due, ProblemText(i), "Review", null)
