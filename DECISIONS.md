@@ -1143,3 +1143,50 @@ Consequences: a person who set `CLAUDE_CONFIG_DIR` where Autopilot runs now has 
 of `~/.claude`. A sign-in that exists only through a user settings file now shows as not signed in, as the agent
 runs already saw it. The running pool and the site get this only after a restart with this build. The Mac behaviour
 is covered by tests of the commands and the environment; it was not run on a Mac.
+
+## D-067 Autopilot mode works off more parked tasks, and every attempt it adds can be undone (accepted, 2026-12-01)
+
+Context: on 1 Dec 2026 the Inbox held parks nobody had to decide. The re-check of parked tasks (task 583) put a
+task back only when a task it waited for had merged, or once after an infrastructure error. One task failed on a
+test that a later commit of the base had fixed. Others needed files outside the writable paths (`AGENTS.md`,
+`DECISIONS.md`, `CONTRIBUTING.md`), where no number of attempts could pass. One was already done and could only
+wait. Undo of a put-back also added the task to the pool again, instead of parking it. The owner approved the
+four parts below.
+
+Decision, all of it only in Autopilot mode:
+
+- **One extra attempt.** A task with used-up retries gets at most one attempt the pool adds, until a person puts it
+  back (`pool unpark`, **Retry**, or an answer on the Inbox). The failure count stays at `onFailure.retries`, so
+  one more failure parks it. The pool looks at a new park at once, and at a given park only once.
+- **Facts come from code.** `ParkEvidenceCollector` reads the run folder and git: the tests that failed also when
+  run alone, whether the task changed their files, newer commits of the base on those files, other runs in which
+  they were flaky, the reviewer's findings, and whether the gate said high risk. A high-risk change stays with a
+  person.
+- **The master suggests, code decides.** The master answers `base-fixed`, `unstable`, `real` or `person`.
+  `ParkReviewGuard` gives the attempt only when the facts agree. `base-fixed`: no failed test is the task's own,
+  each has a newer commit, and the master names one of them. `unstable`: no failed test is the task's own, and
+  each was flaky in another run. `real`: there are notes that cite a failed test or a finding. Anything else
+  stays, with one line that says why.
+- **Blocked files need no model.** A file is blocked when the agents cannot write it now, the last implementer
+  answer names it, and the hook refused it or the review points to it; a refused delete counts when no delete
+  command is allowed. The park reason says so first. Autopilot never widens its own rights. When a person allows
+  the write, the task gets its one attempt.
+- **Already done is verified, not closed.** Triage has a new field `alreadyDone`. Such a task is not put to the
+  master as a question. The master names a file, a line and a test for each acceptance criterion; code checks
+  that they exist and runs the named tests in a detached checkout of the base. The Inbox shows the result with
+  **Close task** and **Not done, build it**. Only a person closes.
+- **Undo restores the park.** Undo of a put-back takes the task out of the pool, restores its reason, category and
+  failure count, removes the master's note, and holds the task until a person puts it back. A running task is not
+  touched: pause the pool first. The CLI and the site use the same code.
+
+Parks with a `stayHuman` or always-ask category, a secret value in the text, a master that did not decide, or a
+suspected defect in Autopilot are not reviewed. The merge gate is unchanged. Each master run counts against the
+budget and the decision limit.
+
+Rejected: retrying every used-up task once without reading the failure (it repeats real failures at full cost), and
+letting the master close a done task (a wrong close is hard to notice).
+
+Consequences: the tables `pool_park_reviews` and `pool_put_back_undo` are created by the pool state store (D-030).
+A new used-up park costs up to one master run, and an already-done check also one test run. "Already done" parks of
+older builds are recognised by their text and triaged once more to get criteria. Verification needs a
+`dotnet test` command; with another one the criteria stay unproven. The close button exists only for local tasks.

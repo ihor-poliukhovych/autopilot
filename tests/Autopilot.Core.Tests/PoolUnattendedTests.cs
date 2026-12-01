@@ -29,6 +29,27 @@ internal sealed class FakeMaster : IPoolMaster
     }
 
     public Task<FailureVerdict> ClassifyFailureAsync(FailureInfo failure, CancellationToken ct) => Task.FromResult(Classify(failure));
+
+    public Func<ParkReviewQuestion, ParkReview> Review { get; set; } =
+        _ => new ParkReview(ParkVerdicts.Person, null, null, string.Empty, "A person should look.");
+
+    public List<ParkReviewQuestion> Reviewed { get; } = [];
+
+    public Task<ParkReview> ReviewParkAsync(ParkReviewQuestion question, CancellationToken ct)
+    {
+        lock (Reviewed) { Reviewed.Add(question); }
+        return Task.FromResult(Review(question));
+    }
+
+    public Func<DoneQuestion, DoneCheck> Verify { get; set; } = _ => new DoneCheck([]);
+
+    public List<string> Verified { get; } = [];
+
+    public Task<DoneCheck> VerifyDoneAsync(DoneQuestion question, CancellationToken ct)
+    {
+        lock (Verified) { Verified.Add(question.WorkItemId); }
+        return Task.FromResult(Verify(question));
+    }
 }
 
 /// <summary>The tasks and the repository as a script.</summary>
@@ -37,6 +58,9 @@ internal sealed class FakeTasks : IPoolTasks
     public Dictionary<string, PoolTaskInfo> Infos { get; } = [];
 
     public Dictionary<string, string> Questions { get; } = [];
+
+    /// <summary>A whole stored triage, when the question text alone is not enough.</summary>
+    public Dictionary<string, PoolTriage> State { get; } = [];
 
     /// <summary>Tasks without a stored triage.</summary>
     public HashSet<string> Untriaged { get; } = [];
@@ -82,7 +106,8 @@ internal sealed class FakeTasks : IPoolTasks
         lock (Triaged)
         {
             return Task.FromResult(
-                Untriaged.Contains(id) ? new PoolTriage(PoolTriageState.Missing, "The task has not been triaged yet.")
+                State.TryGetValue(id, out var stored) ? stored
+                : Untriaged.Contains(id) ? new PoolTriage(PoolTriageState.Missing, "The task has not been triaged yet.")
                 : Questions.TryGetValue(id, out var q) ? new PoolTriage(PoolTriageState.NeedsHuman, q)
                 : new PoolTriage(PoolTriageState.AgentReady, "Clear."));
         }
@@ -131,6 +156,19 @@ internal sealed class FakeTasks : IPoolTasks
         lock (Retried) { Retried.Add(id); }
         return Task.CompletedTask;
     }
+
+    /// <summary>What code read about a failed task, by id; none by default.</summary>
+    public Dictionary<string, ParkEvidence> Evidence { get; } = [];
+
+    public Task<ParkEvidence?> ParkEvidenceAsync(string id, CancellationToken ct) => Task.FromResult(Evidence.GetValueOrDefault(id));
+
+    public Dictionary<string, DoneQuestion> DoneQuestions { get; } = [];
+
+    public Func<string, DoneCheck, DoneProof?> Prove { get; set; } = (_, _) => null;
+
+    public Task<DoneQuestion?> DoneQuestionAsync(string id, CancellationToken ct) => Task.FromResult(DoneQuestions.GetValueOrDefault(id));
+
+    public Task<DoneProof?> ProveDoneAsync(string id, IReadOnlyList<string> criteria, DoneCheck check, CancellationToken ct) => Task.FromResult(Prove(id, check));
 
     public Task<string> CreateBugAsync(string title, string body, CancellationToken ct)
     {
