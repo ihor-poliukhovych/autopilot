@@ -2,7 +2,9 @@ using Autopilot.Core.Config;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
+using Autopilot.TestSupport;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
 using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
@@ -13,7 +15,8 @@ public sealed class PoolTriageAheadTests : IDisposable
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
     private readonly Ws _workspace;
     private readonly PoolService _pool;
-    private readonly FakeClock _clock = new(new DateTimeOffset(2026, 11, 28, 1, 0, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 11, 28, 1, 0, 0, TimeSpan.Zero));
+    private readonly IdleTurns _idle = new();
     private readonly FakeTasks _tasks = new();
     private PoolConfig _config = new() { Unattended = true, Concurrency = 1 };
 
@@ -47,17 +50,8 @@ public sealed class PoolTriageAheadTests : IDisposable
                 Clock = _clock,
                 IsProcessAlive = locks is null ? null : _ => true,
                 PollInterval = TimeSpan.FromMilliseconds(20),
+                TriageAheadIdle = _idle.Turn,
             }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
-
-    private static async Task WaitAsync(Func<bool> condition)
-    {
-        for (var i = 0; i < 3000 && !condition(); i++)
-        {
-            await Task.Delay(20);
-        }
-
-        Assert.True(condition(), "The condition did not become true in time.");
-    }
 
     private int Triages(string id)
     {
@@ -74,6 +68,7 @@ public sealed class PoolTriageAheadTests : IDisposable
         _pool.Add("4");
         _tasks.Untriaged.UnionWith(["2", "3", "4"]);
         int active = 0, most = 0;
+        var together = new Meeting(triageConcurrency);
         _tasks.RetriageHook = async _ =>
         {
             var now = Interlocked.Increment(ref active);
@@ -82,15 +77,19 @@ public sealed class PoolTriageAheadTests : IDisposable
             {
             }
 
-            // Hold each triage until as many run at once as the setting allows (or 20 s pass), so a slow machine
-            // that starts the next triage late does not end the first one before the others begin.
-            var until = DateTime.UtcNow.AddSeconds(20);
-            while (Volatile.Read(ref active) < Math.Min(triageConcurrency, 3) && DateTime.UtcNow < until)
+            if (triageConcurrency > 1)
             {
-                await Task.Delay(20);
+                // Hold each triage until as many run at once as the setting allows, so a slow machine that starts
+                // the next one late does not end the first before the others begin.
+                await Wait.ForAsync(together.ArriveAsync(), "the triages to run at the same time");
+            }
+            else
+            {
+                // Keep the triage open until the background step has looked again with it running: a second triage
+                // that the step wrongly started would be counted by then.
+                await _idle.NextAsync((_, running) => running > 0, "the background step to look while a triage runs");
             }
 
-            await Task.Delay(300);
             Interlocked.Decrement(ref active);
         };
 
@@ -105,7 +104,7 @@ public sealed class PoolTriageAheadTests : IDisposable
             return Done(id);
         });
 
-        await WaitAsync(() => _tasks.Triaged.Count == 3);
+        await Wait.UntilAsync(() => Triages("2") + Triages("3") + Triages("4") == 3, "tasks 2 to 4 to be triaged");
         gate.SetResult();
         await run;
         return most;
@@ -153,8 +152,8 @@ public sealed class PoolTriageAheadTests : IDisposable
             return Done(id);
         });
 
-        await WaitAsync(() => Triages("3") == 1);
-        await Task.Delay(300);
+        await Wait.UntilAsync(() => Triages("3") == 1, "task 3 to be triaged");
+        await _idle.NextAsync((queued, running) => queued.Contains("2") && running == 0, "the background step to have passed over task 2");
         Assert.Equal(0, Triages("2")); // task 1 still runs: triage now could only ask to wait for it
         gate.SetResult();
         var result = await run;
@@ -190,7 +189,7 @@ public sealed class PoolTriageAheadTests : IDisposable
             return Done(id);
         });
 
-        await WaitAsync(() => Triages("2") == 1 && Triages("3") == 1);
+        await Wait.UntilAsync(() => Triages("2") == 1 && Triages("3") == 1, "tasks 2 and 3 to be triaged");
         gate.SetResult();
         return await run;
     }
@@ -204,11 +203,13 @@ public sealed class PoolTriageAheadTests : IDisposable
         _tasks.Untriaged.Add("2");
         _tasks.Infos["1"] = new PoolTaskInfo("1", "", ["src/**"], []);
         _tasks.Infos["2"] = new PoolTaskInfo("2", "", ["src/**"], []);
-        var entered = new TaskCompletionSource();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var state = new PoolStateStore(_workspace, "demo");
         _tasks.RetriageHook = async _ =>
         {
             entered.TrySetResult();
-            await Task.Delay(300);
+            // The triage stays open until task 2 has its slot, so the task's own run begins while it runs.
+            await Wait.UntilAsync(() => state.Slots().Any(s => s.WorkItemId == "2" && s.State == "running"), "task 2 to get its slot");
         };
 
         var result = await RunAsync(async id =>
@@ -244,10 +245,12 @@ public sealed class PoolTriageAheadTests : IDisposable
             return Done(id);
         }, new TaskRunLock(_workspace, _ => true, () => 1, _clock));
 
-        await Task.Delay(300);
+        await _idle.NextAsync((queued, running) => queued.Contains("2") && running == 0, "the background step to have passed over task 2");
+        Assert.Equal(0, Triages("2"));
         gate.SetResult();
         await run;
 
+        // Task 2's own run does not triage it either: the other process still holds it.
         Assert.Equal(0, Triages("2"));
     }
 
@@ -271,8 +274,7 @@ public sealed class PoolTriageAheadTests : IDisposable
         });
 
         // Task 1's implement run and the background triages share the two agent runs the budget allows.
-        await WaitAsync(() => Triages("2") == 1);
-        await Task.Delay(200);
+        await Wait.UntilAsync(() => Triages("2") == 1, "task 2 to be triaged");
         gate.SetResult();
         var result = await run;
 

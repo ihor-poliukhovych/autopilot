@@ -47,6 +47,42 @@ public sealed class ClaudeAccountApiTests
     }
 
     [Fact]
+    public async Task The_account_says_which_program_and_config_folder_the_agents_use()
+    {
+        await using var ui = new UiFixture();
+        ui.ClaudeAccount.Status = new ClaudeAccountView(false, null, null, null, "Claude Code is not signed in on this computer.",
+            "/opt/bin/claude", "/Users/a/.claude", null, "env '/opt/bin/claude' auth login");
+
+        var (_, body) = await ui.GetAsync("/api/claude/account");
+
+        Assert.Equal("/opt/bin/claude", body.GetProperty("executable").GetString());
+        Assert.Equal("/Users/a/.claude", body.GetProperty("configFolder").GetString());
+        Assert.Equal("env '/opt/bin/claude' auth login", body.GetProperty("signInCommand").GetString());
+    }
+
+    [Fact]
+    public void The_block_shows_what_the_agents_use_and_the_command_only_while_not_signed_in()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const { agentSetup } = await import('./claudeaccount.js');
+            const account = { loggedIn: false, executable: '/opt/bin/claude', configFolder: '/Users/a/.claude', signInCommand: 'env claude-here auth login' };
+            console.log(JSON.stringify({
+              out: text(agentSetup(account)),
+              moved: text(agentSetup({ ...account, configFolderVariable: 'CLAUDE_CONFIG_DIR' })),
+              signedIn: text(agentSetup({ ...account, loggedIn: true })),
+              unknown: text(agentSetup({ loggedIn: false })),
+            }));
+            """);
+        if (r is not { } v) return;
+        var signedOut = v.GetProperty("out").GetString()!;
+        Assert.Contains("The agents start /opt/bin/claude and read the config folder /Users/a/.claude (the default).", signedOut, StringComparison.Ordinal);
+        Assert.Contains("env claude-here auth login", signedOut, StringComparison.Ordinal);
+        Assert.Contains("(set by CLAUDE_CONFIG_DIR where Autopilot runs)", v.GetProperty("moved").GetString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("auth login", v.GetProperty("signedIn").GetString(), StringComparison.Ordinal);
+        Assert.Equal("", v.GetProperty("unknown").GetString());
+    }
+
+    [Fact]
     public void The_settings_page_has_the_account_group()
     {
         var settings = WwwrootFiles.Read("js/settings.js");

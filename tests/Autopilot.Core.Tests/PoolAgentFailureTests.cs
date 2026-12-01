@@ -2,7 +2,9 @@ using Autopilot.Core.Config;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
+using Autopilot.TestSupport;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
 using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
@@ -17,7 +19,7 @@ public sealed class PoolAgentFailureTests : IDisposable
     private readonly PoolService _pool;
     private readonly PoolStateStore _state;
     private readonly PoolRunEventStore _events;
-    private readonly FakeClock _clock = new(new DateTimeOffset(2026, 11, 30, 13, 0, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 11, 30, 13, 0, 0, TimeSpan.Zero));
 
     public PoolAgentFailureTests()
     {

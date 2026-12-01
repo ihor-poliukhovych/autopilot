@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Updates;
+using Autopilot.TestSupport;
 
 namespace Autopilot.Web.Tests;
 
@@ -68,6 +69,19 @@ public sealed class UpdateApiTests : IDisposable
         BuiltFrom = _clone,
         RunsInPlace = true,
     };
+
+    private static async Task<JsonElement> FinishedUpdateAsync(UiFixture ui)
+    {
+        JsonElement progress = default;
+        await Wait.UntilAsync(
+            async () =>
+            {
+                (_, progress) = await ui.GetAsync("/api/update/progress");
+                return !progress.GetProperty("running").GetBoolean() && progress.GetProperty("result").ValueKind == JsonValueKind.String;
+            },
+            "the update to end");
+        return progress;
+    }
 
     [Fact]
     public async Task The_page_reads_the_version_and_how_far_it_is_behind_main()
@@ -179,16 +193,7 @@ public sealed class UpdateApiTests : IDisposable
         var (status, _) = await ui.PostAsync("/api/update/start", new { force = true });
 
         Assert.Equal(HttpStatusCode.Accepted, status);
-        JsonElement progress = default;
-        for (var i = 0; i < 100; i++)
-        {
-            await Task.Delay(50);
-            (_, progress) = await ui.GetAsync("/api/update/progress");
-            if (!progress.GetProperty("running").GetBoolean() && progress.GetProperty("result").ValueKind == JsonValueKind.String)
-            {
-                break;
-            }
-        }
+        var progress = await FinishedUpdateAsync(ui);
 
         Assert.Equal("updated", progress.GetProperty("result").GetString());
         Assert.Contains(progress.GetProperty("lines").EnumerateArray(), l => l.GetString()!.StartsWith("Continuing although work runs", StringComparison.Ordinal));
@@ -205,16 +210,7 @@ public sealed class UpdateApiTests : IDisposable
         Assert.Equal(HttpStatusCode.Accepted, status);
         Assert.Equal("9f8e7d6", started.GetProperty("head").GetString());
 
-        JsonElement progress = default;
-        for (var i = 0; i < 100; i++)
-        {
-            await Task.Delay(50);
-            (_, progress) = await ui.GetAsync("/api/update/progress");
-            if (!progress.GetProperty("running").GetBoolean() && progress.GetProperty("result").ValueKind == JsonValueKind.String)
-            {
-                break;
-            }
-        }
+        var progress = await FinishedUpdateAsync(ui);
 
         Assert.Equal("updated", progress.GetProperty("result").GetString());
         Assert.Contains(runner.Calls, c => c is ["git", "pull", "--ff-only", "origin", "main"]);

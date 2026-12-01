@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Autopilot.Core.Onboarding;
+using Autopilot.TestSupport;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -65,13 +66,15 @@ public sealed class OnboardingAnalysisEndpointTests
 
         public async Task<JsonElement> WaitForStateAsync(string key, string state)
         {
-            var deadline = DateTime.UtcNow.AddSeconds(10);
-            while (true)
-            {
-                var (_, body) = await SendAsync(HttpMethod.Get, $"/api/projects/{key}/onboarding/state");
-                if (body.GetProperty("state").GetString() == state || DateTime.UtcNow > deadline) return body;
-                await Task.Delay(20);
-            }
+            JsonElement body = default;
+            await Wait.UntilAsync(
+                async () =>
+                {
+                    (_, body) = await SendAsync(HttpMethod.Get, $"/api/projects/{key}/onboarding/state");
+                    return body.GetProperty("state").GetString() == state;
+                },
+                $"the analysis to reach the state {state}");
+            return body;
         }
 
         public async ValueTask DisposeAsync()
@@ -124,7 +127,6 @@ public sealed class OnboardingAnalysisEndpointTests
             Assert.Contains("confirm", answer.GetProperty("error").GetString(), StringComparison.OrdinalIgnoreCase);
         }
 
-        await Task.Delay(50);
         Assert.Equal(0, analyst.Calls);
         var (_, state) = await host.SendAsync(HttpMethod.Get, "/api/projects/demo/onboarding/state");
         Assert.Equal("not-started", state.GetProperty("state").GetString());
@@ -142,7 +144,7 @@ public sealed class OnboardingAnalysisEndpointTests
         var (status, started) = await host.SendAsync(HttpMethod.Post, "/api/projects/demo/onboarding/start", new { confirm = true });
         Assert.Equal(HttpStatusCode.Accepted, status);
         Assert.Equal("running", started.GetProperty("state").GetString());
-        await analyst.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await Wait.ForAsync(analyst.Entered.Task, "the analyst to be called");
         Assert.Equal(new AnalystLimits(30, 200_000), analyst.LastLimits);
 
         // While it runs: the state says so and the other project endpoints keep working.

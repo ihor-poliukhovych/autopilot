@@ -3,7 +3,7 @@ title: The Claude Code account the agent runs use
 kind: feature
 tags: [setup, settings, claude-code, sign-in, usage-limit]
 status: current
-updated: 2026-11-29
+updated: 2026-12-01
 sources: [569, 209]
 roles: [implementer, reviewer, pool-master]
 ---
@@ -17,6 +17,19 @@ Settings, group "Claude Code account", shows the email and plan of that sign-in 
 from `claude auth status`; no tokens). "Sign in again" (`POST /api/claude/login`) opens `claude auth login`
 in a console window; the person signs in there and in the browser. The block reads the account again until
 it changes. The pool uses the new account from its next agent call.
+
+## When a sign-in is not seen
+
+The sign-in is stored for one config folder: `~/.claude`, or the one in `CLAUDE_CONFIG_DIR`. The check and the agent
+runs start `claude` with an allow-list environment (`ClaudeEnvironment`), so any variable that says where the sign-in
+is must be on `AccountVariables`: the two config folder variables, `USER` and `LOGNAME`. On macOS the sign-in
+Terminal is pinned to the same folder, because it loads the shell profile. A folder set only in the profile is not
+used: start Autopilot with the variable. A site started at sign-in (`autopilot ui install`) has no profile variables.
+
+The Settings block and the agent's sign-in error name the program, the config folder and the command that signs in
+for them. To find a mismatch, compare with the person's own terminal (none of these prints a secret):
+`which -a claude`, `claude --version`, `echo "$CLAUDE_CONFIG_DIR"`. Not passed on purpose: `ANTHROPIC_*` and token
+variables, so a sign-in that lives only in such a variable is not seen. See D-066.
 
 When the account hits its usage limit ("You've hit your 5-hour limit", "weekly limit") or loses its sign-in,
 the pool pauses at the first agent that meets the error, whether it is triage, the implementer or the pool

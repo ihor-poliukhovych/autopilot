@@ -9,7 +9,7 @@ namespace Autopilot.Cli.Tests;
 
 public sealed class PipelineTests
 {
-    private static readonly AutopilotConfig Config = new()
+    internal static readonly AutopilotConfig Config = new()
     {
         Commands = new CommandsConfig { Build = "echo build", Test = "echo test" },
         WritablePaths = ["src/**", "tests/**"],
@@ -27,7 +27,7 @@ public sealed class PipelineTests
         }
     }
 
-    private static async Task<TestRepo> CreateProjectAsync()
+    internal static async Task<TestRepo> CreateProjectAsync()
     {
         var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
         {
@@ -38,7 +38,7 @@ public sealed class PipelineTests
         return repo;
     }
 
-    private static FakeAgentRunner ScriptedRunner(bool reviewerAsksForChanges = true) => new((request, call) =>
+    internal static FakeAgentRunner ScriptedRunner(bool reviewerAsksForChanges = true) => new((request, call) =>
     {
         switch (request.Role)
         {
@@ -102,14 +102,15 @@ public sealed class PipelineTests
         try
         {
             var locks = new Autopilot.Core.Pool.TaskRunLock(new Autopilot.Core.Workspace.Workspace(workspaceFolder));
-            using var started = new ManualResetEventSlim();
-            using var release = new ManualResetEventSlim();
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var triageRuns = 0;
             var runner = new FakeAgentRunner((request, _) =>
             {
                 Interlocked.Increment(ref triageRuns);
-                started.Set();
-                Assert.True(release.Wait(TimeSpan.FromSeconds(30)));
+                started.TrySetResult();
+                // The fake runner answers synchronously, so it blocks here until the test releases it.
+                Autopilot.TestSupport.Wait.ForAsync(release.Task, "the test to release the first triage").GetAwaiter().GetResult();
                 return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "x" }, risk = "low" });
             });
             var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
@@ -126,7 +127,7 @@ public sealed class PipelineTests
             });
 
             var first = Task.Run(() => pipeline.TriageAsync("001", CancellationToken.None));
-            Assert.True(started.Wait(TimeSpan.FromSeconds(30)));
+            await Autopilot.TestSupport.Wait.ForAsync(started.Task, "the first triage to start");
 
             var second = await pipeline.TriageAsync("001", CancellationToken.None);
 
@@ -136,7 +137,7 @@ public sealed class PipelineTests
             Assert.Equal(1, triageRuns);
             Assert.NotNull(locks.TriageHolder("demo", "001"));
 
-            release.Set();
+            release.SetResult();
             var firstResult = Assert.Single(await first);
             Assert.True(firstResult.Succeeded);
             Assert.Null(locks.TriageHolder("demo", "001"));
@@ -239,43 +240,6 @@ public sealed class PipelineTests
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(workspaceFolder, recursive: true); } catch (IOException) { }
         }
-    }
-
-    [Fact]
-    public async Task Real_gate_and_facts_collector_pass_a_small_tested_change()
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            return; // The fake dotnet that writes TRX files is a cmd script.
-        }
-
-        using var fake = new GateFactsCollectorTests.FakeDotnetOnPath();
-        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
-        {
-            [".gitignore"] = ".autopilot/out/\n",
-            ["src/Calc.cs"] = "public static class Calc { }\n",
-            ["result.trx"] = GateFactsCollectorTests.Trx(2, 0),
-        });
-        repo.Write(".autopilot/tasks/001-add.md", "# Add numbers\nCalc.Add(a, b) should return a + b.\n");
-        var config = Config with { Commands = new CommandsConfig { Build = "echo build", Test = "dotnet test" } };
-        var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
-        {
-            ProjectRoot = repo.Root,
-            Config = config,
-            WorkItems = new LocalWorkItemSource(repo.Root),
-            Runner = ScriptedRunner(reviewerAsksForChanges: false),
-            Publisher = new LocalPublisher(repo.Root),
-            Git = repo.Git,
-            Facts = new GateFactsCollector(repo.Git, config, repo.WorktreeRoot),
-            WorktreeRoot = repo.WorktreeRoot,
-        });
-
-        var summary = await pipeline.RunAsync(1, CancellationToken.None);
-
-        var result = Assert.Single(summary.Implemented);
-        Assert.True(result.Outcome == ImplementOutcome.Published,
-            result.Message + string.Join("; ", result.Decision?.Findings.Select(f => f.RuleId + ": " + f.Message) ?? []));
-        Assert.Empty(Directory.GetDirectories(repo.WorktreeRoot));
     }
 
     [Fact]
