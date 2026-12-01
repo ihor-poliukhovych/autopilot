@@ -32,10 +32,12 @@ export async function render(ctx) {
   ctx.view.append(top, layout);
 
   const select = async id => {
+    const wasNarrow = !!sel.id;
     sel.id = id === null ? null : String(id);
     paintLayout();
     replaceHash(`#/p/${encodeURIComponent(ctx.key)}/tasks${sel.id ? '/' + encodeURIComponent(sel.id) : ''}`);
-    sel.paintList();
+    // The narrow list has other rows than the table: draw them again when the list changes shape.
+    if (wasNarrow !== !!sel.id && sel.data && sel.repaint) sel.repaint(); else sel.paintList();
     await sel.loadDetail();
     // The task opens level with the view; the list is not moved (D-045, panelOffset( in pipeline.js).
     if (sel.id) placePanel(right);
@@ -324,7 +326,7 @@ async function renderList(ctx, sel, select) {
       : filtered ? pruneTree(base0, keep) : base0;
     const rows = treeRows(sortNodes(nodes, sort, byId, cards, jobs), byId, expanded);
     renderTable(box, rows, {
-      cards, jobs, triageJobs: data.triageJobs || {}, expanded, nodes: tree || [],
+      narrow: !!sel.id, cards, jobs, triageJobs: data.triageJobs || {}, expanded, nodes: tree || [],
       onSelect: select, onRepaint: paint, check, sort,
       onSort: next => { sort = next; paint(); },
       onMove: tree && data.localTasks ? (id, parentId) => moveTo([id], parentId) : null,
@@ -366,6 +368,7 @@ async function renderList(ctx, sel, select) {
   const loadAndSync = load;
   load = async () => { const d = await loadAndSync(); syncPoll(d); return d; };
 
+  sel.repaint = paint;
   sel.reloadList = () => load().catch(() => {});
   await load();
   return () => { stopped = true; if (timer) clearInterval(timer); timer = null; clearTimeout(debounce); live.stop(); };

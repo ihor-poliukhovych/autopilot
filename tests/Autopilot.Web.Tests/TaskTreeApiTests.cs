@@ -88,10 +88,11 @@ public sealed class TaskTreeApiTests
         var dir = AppContext.BaseDirectory;
         var root = dir[..dir.IndexOf("tests", StringComparison.Ordinal)];
         var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"))
-            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks-table.js"));
+            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks-table.js"))
+            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "task-row.js"));
         var css = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "app.css"));
         Assert.Contains("/tasks/tree", js);
-        Assert.Contains("class: 'tt-twist', 'aria-expanded': String(open)", js); // the table's group chevron (task 436)
+        Assert.Contains("class: 'tt-twist', 'aria-expanded': String(group.open)", js); // the group chevron, shared by both layouts (task 586)
         Assert.Contains("`${c.done} of ${total} done`", js);
         Assert.Contains("expanded.set(node.id", js);
         Assert.Contains("n.status === 'needs you'", js); // a group row shows its tree status

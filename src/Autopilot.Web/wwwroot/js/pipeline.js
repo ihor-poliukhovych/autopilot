@@ -897,7 +897,7 @@ export async function render({ view, key, rest, go }) {
       const empty = rows.length ? null : emptyState(filters.running ? 'Nothing runs right now.' : 'No work item matches these filters.', null, 'Nothing to show');
       list.className = compact ? 'plist panel compact' : 'plist panel';
       clear(list);
-      list.append(compact ? h('div', { class: 'list-head' }, h('span', {}, 'Work item'), h('span', {}, 'Last')) : ui.head, ...built, ...(empty ? [empty] : []));
+      list.append(compact ? h('div', { class: 'list-head' }, h('span', {}, 'Work item')) : ui.head, ...built, ...(empty ? [empty] : []));
     };
     const clearAll = () => {
       for (const name of Object.keys(picks)) { picks[name] = []; ui.chips[name].choose([]); }
