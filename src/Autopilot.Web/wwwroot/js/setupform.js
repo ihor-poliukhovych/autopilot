@@ -1,6 +1,6 @@
 // The setup steps, shared by the add-project wizard (one step at a time) and the settings page (all at once).
 import { get, post } from './api.js';
-import { h, clear, field, badge, toast, busy } from './dom.js';
+import { h, clear, put, field, badge, toast, busy } from './dom.js';
 import { contextPicker } from './contextpicker.js';
 
 const getPath = (obj, path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), obj);
@@ -426,7 +426,7 @@ export async function runChecks(step, draft, target, { projectKey, force = false
       ? await post(`/projects/${encodeURIComponent(projectKey)}/setup/check`, { step, draft, force })
       : await post('/wizard/check', { step, draft, force });
     clear(target);
-    target.append(h('p', {}, result.passed ? badge('All checks passed', 'ok') : badge('Something needs fixing', 'bad')),
+    put(target, h('p', {}, result.passed ? badge('All checks passed', 'ok') : badge('Something needs fixing', 'bad')),
       result.reused ? h('p', { class: 'muted', 'data-part': 'reused-note' }, 'The build and the tests were not run again: the last passed result is reused because nothing they depend on changed. Press "Run the checks again" (or "Check this step") to run them for real.') : null,
       renderChecks(result));
     return result;
