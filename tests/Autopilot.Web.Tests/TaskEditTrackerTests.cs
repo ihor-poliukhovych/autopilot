@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using System.Net;
 using System.Text.Json;
+using Autopilot.Core;
+using Autopilot.Core.Tasks;
 
 namespace Autopilot.Web.Tests;
 
@@ -60,6 +63,76 @@ public sealed class TaskEditTrackerTests
         if (r is null) return;
         Assert.Equal("[{\"readOnly\":true,\"trackerUrl\":\"https://t/1\",\"lastSyncedAt\":\"2026-11-30T10:00:00Z\"},{\"readOnly\":true,\"trackerUrl\":\"https://t/2\",\"lastSyncedAt\":null},"
             + "{\"readOnly\":true,\"trackerUrl\":null,\"lastSyncedAt\":null},{\"readOnly\":false,\"trackerUrl\":null,\"lastSyncedAt\":null},{\"readOnly\":false,\"trackerUrl\":null,\"lastSyncedAt\":null}]", r.Value.GetRawText());
+    }
+
+    [Fact]
+    public async Task TrackerProps_reads_the_real_JSON_of_the_task_detail_endpoint()
+    {
+        await using var ui = new UiFixture();
+        var (created, _) = await ui.PostAsync("/api/projects", ui.Draft("shop", "azure-devops"));
+        Assert.Equal(HttpStatusCode.Created, created);
+        var tasks = new LocalTaskService(ui.Workspace, "shop");
+        tasks.Import(new TaskImport("7", "From the tracker", "Body", [], false, "https://tracker.example/7"));
+        tasks.Add("Local task");
+        var (s1, tracker) = await ui.GetAsync("/api/projects/shop/tasks/1");
+        var (s2, local) = await ui.GetAsync("/api/projects/shop/tasks/2");
+        Assert.Equal(HttpStatusCode.OK, s1);
+        Assert.Equal(HttpStatusCode.OK, s2);
+
+        var r = Run($"console.log(JSON.stringify([L.trackerProps({tracker.GetRawText()}), L.trackerProps({local.GetRawText()})]));");
+        if (r is null) return;
+        var first = r.Value[0];
+        Assert.True(first.GetProperty("readOnly").GetBoolean());
+        Assert.Equal("https://tracker.example/7", first.GetProperty("trackerUrl").GetString());
+        Assert.Equal(JsonValueKind.Null, first.GetProperty("lastSyncedAt").ValueKind);
+        Assert.False(r.Value[1].GetProperty("readOnly").GetBoolean());
+    }
+
+    [Fact]
+    public async Task TrackerProps_carries_the_sync_time_of_the_real_detail_JSON()
+    {
+        await using var ui = new UiFixture();
+        var (created, _) = await ui.PostAsync("/api/projects", ui.Draft("shop", "azure-devops"));
+        Assert.Equal(HttpStatusCode.Created, created);
+        var tasks = new LocalTaskService(ui.Workspace, "shop");
+        var importer = new TrackerImportService(tasks);
+        await importer.ImportAsync(new OneItemSource(new WorkItem("7", "From the tracker", "Body", [], "https://tracker.example/7", "Active")), null, dryRun: false, default);
+        var stored = Assert.NotNull(tasks.LastSyncedAt());
+        var (status, detail) = await ui.GetAsync("/api/projects/shop/tasks/1");
+        Assert.Equal(HttpStatusCode.OK, status);
+
+        var r = Run($"console.log(JSON.stringify(L.trackerProps({detail.GetRawText()})));");
+        if (r is null) return;
+        Assert.True(r.Value.GetProperty("readOnly").GetBoolean());
+        Assert.Equal(stored, r.Value.GetProperty("lastSyncedAt").GetDateTimeOffset());
+    }
+
+    private sealed class OneItemSource(WorkItem item) : IWorkItemSource
+    {
+        public Task<IReadOnlyList<WorkItem>> ListOpenAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<WorkItem>>([item]);
+
+        public Task<WorkItem?> GetAsync(string id, CancellationToken ct) => Task.FromResult<WorkItem?>(null);
+
+        public Task RecordTriageAsync(string id, TriageResult result, CancellationToken ct) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public void The_edit_page_loads_the_detail_and_gives_the_tracker_props_to_renderShell()
+    {
+        var r = Run(Mk + "const urls = []; const get = async u => { urls.push(u); return { task: { externalId: 'T-7', externalUrl: 'https://tracker.example/7' }, lastSyncedAt: '2026-11-30T14:05:00' }; };"
+            + " const o = await T.shellOptions('my proj', 7, get, { store: mk(), imageProject: 'my proj' }); const e = T.renderShell(7, o);"
+            + " const bad = await T.shellOptions('p', 8, async () => { throw new Error('x'); }, { imageProject: 'p' });"
+            + " console.log(JSON.stringify([urls, o.readOnly, o.trackerUrl, o.imageProject, e.find('te-tracker-banner-text').textContent, e.find('te-open-tracker').getAttribute('href'), e.find('te-save').hidden, bad.readOnly, bad.imageProject]));");
+        if (r is null) return;
+        Assert.Equal("[[\"/projects/my%20proj/tasks/7\"],true,\"https://tracker.example/7\",\"my proj\",\"Title, text and labels are edited in the tracker. Last sync: 2026-11-30 14:05.\",\"https://tracker.example/7\",true,false,\"p\"]", r.Value.GetRawText());
+    }
+
+    [Fact]
+    public void The_tasks_page_builds_the_edit_shell_from_shellOptions()
+    {
+        var js = File.ReadAllText(WwwrootFiles.FullPath("js/tasks.js"));
+        Assert.Contains("await shellOptions(ctx.key, sel.id, get,", js);
+        Assert.Contains("renderShell(sel.id, opts)", js);
     }
 
     [Fact]

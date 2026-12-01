@@ -33,3 +33,13 @@ export function trackerProps(detail) {
   const readOnly = !!(task.externalId || task.externalUrl);
   return { readOnly, trackerUrl: readOnly ? task.externalUrl || null : null, lastSyncedAt: readOnly ? detail?.lastSyncedAt ?? null : null };
 }
+
+/**
+ * The options the edit page passes to renderShell: the given ones plus the tracker props of the task's detail
+ * (GET /projects/<key>/tasks/<id>, read with the injected `get`). A detail that cannot be read leaves the page as it is.
+ */
+export async function shellOptions(key, id, get, options = {}) {
+  let detail = null;
+  try { detail = await get(`/projects/${encodeURIComponent(key)}/tasks/${encodeURIComponent(id)}`); } catch { detail = null; }
+  return { ...options, ...trackerProps(detail) };
+}

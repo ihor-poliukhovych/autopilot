@@ -6,9 +6,9 @@ import { TextEditor } from './taskedit-editor.js';
 import { sidePanel, SECTION_NAMES } from './taskedit-panel.js';
 import { createSaveFlow } from './taskedit-save.js';
 import { isPhoneLayout, phoneLayout } from './taskedit-phone.js';
-import { lockIcon, trackerBannerText, trackerProps } from './taskedit-lock.js';
+import { lockIcon, trackerBannerText, trackerProps, shellOptions } from './taskedit-lock.js';
 
-export { trackerProps, trackerBannerText };
+export { trackerProps, trackerBannerText, shellOptions };
 
 /**
  * Parses the rest of a tasks route (the parts after #/p/<project>/tasks/).
