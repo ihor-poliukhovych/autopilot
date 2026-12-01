@@ -116,6 +116,11 @@ export function createSettingsModel(draft) {
     },
     dirtySections: () => SECTIONS.filter(s => isDirty(s.id)).map(s => s.id),
     sectionPayload,
+    /** A value saved outside the sections (the project name): the draft and the saved copy both take it. */
+    setSavedValue(path, value) {
+      setPath(draft, path, value);
+      setPath(saved, path, value);
+    },
     /** After a successful save: the section's values become the saved ones. */
     markSaved(id) {
       for (const p of fieldsOf(id)) {
