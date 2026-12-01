@@ -2,7 +2,9 @@ using Autopilot.Core.Config;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
+using Autopilot.TestSupport;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
 using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
@@ -23,7 +25,7 @@ public sealed class PoolOverlapModeTests : IDisposable
     private readonly Ws _workspace;
     private readonly PoolService _pool;
     private readonly PoolStateStore _state;
-    private readonly FakeClock _clock = new(new DateTimeOffset(2026, 11, 29, 1, 0, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 11, 29, 1, 0, 0, TimeSpan.Zero));
     private readonly FakeMaster _master = new();
     private readonly FakeTasks _tasks = new();
     private PoolConfig _config = new() { Unattended = true };
@@ -153,15 +155,7 @@ public sealed class PoolOverlapModeTests : IDisposable
 
     private static ImplementResult Published(string id) => new(id, ImplementOutcome.Published, "ok", "autopilot/" + id);
 
-    private static async Task WaitAsync(Func<bool> condition)
-    {
-        var until = DateTime.UtcNow.AddSeconds(60); // a loaded build machine runs the whole suite at once
-        while (!condition())
-        {
-            Assert.True(DateTime.UtcNow < until, "The condition did not hold in time.");
-            await Task.Delay(10);
-        }
-    }
+    private static Task WaitAsync(Func<bool> condition) => Wait.UntilAsync(condition, "the pool to reach the state the test needs");
 
     [Fact]
     public async Task The_default_mode_starts_up_to_concurrency_tasks_with_broad_paths()
@@ -185,8 +179,9 @@ public sealed class PoolOverlapModeTests : IDisposable
             return Published(id);
         });
 
+        // The fourth task's waiting slot says the pool has looked at it and left it waiting.
         await WaitAsync(() => { lock (started) { return started.Count == 3; } });
-        await Task.Delay(100);
+        await WaitAsync(() => _state.Slots().Any(s => s.WorkItemId == "4" && s.State == "waiting"));
         lock (started) { Assert.Equal(3, started.Count); } // the fourth waits for a free slot, not for paths
         release.SetResult();
         Assert.Equal(4, (await run).Done.Count);

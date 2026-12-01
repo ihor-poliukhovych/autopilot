@@ -221,12 +221,11 @@ public class TextCaptureTests
     public async Task Returns_what_was_read_when_the_stream_never_ends()
     {
         var capture = Autopilot.Core.Process.TextCapture.Start(new HangingReader("partial output"));
-        var clock = System.Diagnostics.Stopwatch.StartNew();
 
-        string text = await capture.TextAfterAsync(TimeSpan.FromMilliseconds(200));
+        // The call must return although the stream never ends: one that waited for the end would hang here.
+        string text = await Autopilot.TestSupport.Wait.ForAsync(capture.TextAfterAsync(TimeSpan.FromMilliseconds(200)), "the text read so far");
 
         Assert.Equal("partial output", text);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5));
         Assert.False(capture.Completion.IsCompleted);
     }
 

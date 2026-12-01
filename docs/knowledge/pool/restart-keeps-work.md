@@ -3,7 +3,7 @@ title: A restart continues the work
 kind: feature
 tags: [pool, restart, resume, claude-session, integration-branch]
 status: current
-updated: 2026-11-30
+updated: 2026-12-01
 sources: [355]
 roles: [triage, implementer, reviewer]
 ---
@@ -24,6 +24,10 @@ A pool that stops (pause, Ctrl+C, kill, reboot) goes on with its tasks instead o
   `IPoolTasks.FinishedEarlierAsync` closes a task whose gated head is already on the branch.
 - **UI.** `autopilot ui restart` uses `SingleProcessKiller`: a pool or job started from the UI is its child
   process.
+
+- **Conflict with the base.** `CreateWorktreeAsync` has `ResolveConflictsAsync` (also used before the gate) resolve
+  it and `CheckAfterMergeAsync` run build and tests. See [Continuing after a conflict or a stopped slice
+  review](continue-without-losses.md).
 
 ## Traps
 

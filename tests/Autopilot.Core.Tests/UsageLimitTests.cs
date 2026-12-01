@@ -4,7 +4,9 @@ using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
 using Autopilot.Core.Workspace;
+using Autopilot.TestSupport;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
 using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
@@ -15,7 +17,7 @@ public sealed class UsageLimitTests : IDisposable
     private readonly Ws _workspace;
     private readonly PoolService _pool;
     private readonly PoolStateStore _state;
-    private readonly FakeClock _clock = new(new DateTimeOffset(2026, 11, 28, 1, 0, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 11, 28, 1, 0, 0, TimeSpan.Zero));
     private readonly PoolConfig _config = new() { Unattended = true };
 
     public UsageLimitTests()

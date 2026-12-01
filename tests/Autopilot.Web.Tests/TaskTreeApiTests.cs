@@ -85,8 +85,8 @@ public sealed class TaskTreeApiTests
     [Fact]
     public void Tasks_tab_renders_the_tree_with_chevrons_progress_and_tokens_only()
     {
-        var dir = AppContext.BaseDirectory;
-        var root = dir[..dir.IndexOf("tests", StringComparison.Ordinal)];
+        // The folder that holds src: found by walking up, because the clone's own path may contain "tests".
+        var root = Path.GetDirectoryName(KnowledgePageTests.Find("src"))!;
         var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"))
             + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks-table.js"))
             + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "task-row.js"));
@@ -105,8 +105,8 @@ public sealed class TaskTreeApiTests
     [Fact]
     public void Tasks_tab_has_row_checkboxes_a_selection_bar_bulk_move_pool_add_and_drag_to_group()
     {
-        var dir = AppContext.BaseDirectory;
-        var root = dir[..dir.IndexOf("tests", StringComparison.Ordinal)];
+        // The folder that holds src: found by walking up, because the clone's own path may contain "tests".
+        var root = Path.GetDirectoryName(KnowledgePageTests.Find("src"))!;
         var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"))
             + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks-table.js"));
         var css = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "app.css"));
@@ -130,8 +130,8 @@ public sealed class TaskTreeApiTests
     [Fact]
     public void Tasks_tab_shows_a_group_panel_with_children_and_three_buttons()
     {
-        var dir = AppContext.BaseDirectory;
-        var root = dir[..dir.IndexOf("tests", StringComparison.Ordinal)];
+        // The folder that holds src: found by walking up, because the clone's own path may contain "tests".
+        var root = Path.GetDirectoryName(KnowledgePageTests.Find("src"))!;
         var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"));
         var css = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "app.css"));
         Assert.Contains("group && group.counts", js);

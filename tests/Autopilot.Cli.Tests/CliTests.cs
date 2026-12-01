@@ -184,6 +184,7 @@ public sealed class CliTests
     }
 }
 
+[Collection(Autopilot.TestSupport.ProcessStateCollection.Name)]
 public sealed class ShellRunnerTests
 {
     [Fact]

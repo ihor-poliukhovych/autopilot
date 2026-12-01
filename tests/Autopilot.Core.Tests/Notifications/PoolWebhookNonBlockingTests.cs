@@ -3,7 +3,9 @@ using Autopilot.Core.Notifications;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
+using Autopilot.TestSupport;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
 using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests.Notifications;
@@ -13,7 +15,7 @@ public sealed class PoolWebhookNonBlockingTests : IDisposable
 {
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
     private readonly Ws _workspace;
-    private readonly FakeClock _clock = new(new DateTimeOffset(2026, 11, 30, 13, 0, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 11, 30, 13, 0, 0, TimeSpan.Zero));
 
     public PoolWebhookNonBlockingTests() => _workspace = new Ws(Path.Combine(_temp, "ws"));
 

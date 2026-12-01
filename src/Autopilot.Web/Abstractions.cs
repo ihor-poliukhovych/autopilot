@@ -42,8 +42,14 @@ public interface IAzureDevOpsProbe
     Task<TrackerImportReport> ImportAsync(ModuleConfig module, string repositoryFolder, LocalTaskService tasks, int? limit, bool dryRun, CancellationToken ct);
 }
 
-/// <summary>The Claude Code account of this computer: the one every agent run uses. Never holds a token.</summary>
-public sealed record ClaudeAccountView(bool LoggedIn, string? Email, string? Subscription, string? Plan, string? Problem)
+/// <summary>
+/// The Claude Code account of this computer: the one every agent run uses. Never holds a token. The last four say
+/// what the agents use: the program, the config folder, the variable that set it (null: the default folder) and the
+/// command that signs in for that folder.
+/// </summary>
+public sealed record ClaudeAccountView(
+    bool LoggedIn, string? Email, string? Subscription, string? Plan, string? Problem,
+    string? Executable = null, string? ConfigFolder = null, string? ConfigFolderVariable = null, string? SignInCommand = null)
 {
     public static readonly ClaudeAccountView NotAvailable = new(false, null, null, null, "This build cannot read the Claude Code sign-in.");
 }
