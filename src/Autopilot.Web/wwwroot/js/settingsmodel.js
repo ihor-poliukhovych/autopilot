@@ -74,6 +74,8 @@ export function createSettingsModel(draft) {
 
   return {
     draft,
+    /** A copy of the last saved settings (for the risky-switch check). */
+    saved: () => clone(saved),
     isDirty,
     dirtyFields,
     dirtySections: () => SECTIONS.filter(s => isDirty(s.id)).map(s => s.id),

@@ -1,6 +1,7 @@
-import { get, put } from './api.js';
+import { get, put, post } from './api.js';
+import { TRUST_DEFAULT, rulesOf, defaultFor, defaultText, detectedFrom, isDetectedValue, canReset, riskWarnings, confirmGate } from './settingsrules.js';
 import { claudeAccountBlock } from './claudeaccount.js';
-import { h, clear, toast, busy, badge } from './dom.js';
+import { h, clear, toast, busy, badge, ask } from './dom.js';
 import { importPanel } from './importpanel.js';
 import { modelPanel } from './modelpanel.js';
 import { notifyPanel } from './notifypanel.js';
@@ -8,7 +9,7 @@ import { settingsNamingBlock } from './naming.js';
 import { repoAssetsBlock } from './repoassets.js';
 import { STEPS, trustField, runChecks, gateLimitProblems, MODEL_FIELDS, modelsSection, modelIdProblem } from './setupform.js';
 import { updateBlock } from './update.js';
-import { SECTIONS, STATUS_TEXT, createSettingsModel, getPath, sectionById } from './settingsmodel.js';
+import { SECTIONS, STATUS_TEXT, createSettingsModel, getPath, setPath, sectionById } from './settingsmodel.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 const CHIP_KIND = { ok: 'ok', attention: 'warn', notset: '' };
@@ -23,6 +24,7 @@ export async function render({ view, key, refreshState }) {
   const model = createSettingsModel(draft);
   const original = { ...draft };
   let knownModels = null;
+  let detected = null; // filled only when "Detect from the repository" is pressed
   let current = SECTIONS[0].id;
 
   const right = h('div', { class: 'app-right settings-groups' });
@@ -60,6 +62,9 @@ export async function render({ view, key, refreshState }) {
     if (!model.isDirty(current)) return;
     const s = sectionById(current);
     const result = h('div');
+    for (const w of riskWarnings(current, draft, model.saved())) {
+      barBox.append(h('div', { class: 'banner warn', role: 'alert', 'data-risk': w.id }, h('b', {}, `${w.title}. `), w.text, ' You will be asked to confirm when you save.'));
+    }
     const save = h('button', { class: 'primary', type: 'button' }, `Save ${s.title}`);
     save.addEventListener('click', () => busy(save, () => saveSection(s.id, result)));
     const undo = h('button', { type: 'button', onclick: () => { model.undo(s.id); open(s.id); } }, 'Undo');
@@ -78,6 +83,7 @@ export async function render({ view, key, refreshState }) {
         result.append(h('div', { class: 'banner bad' }, h('b', {}, 'Not saved. '), ...problems.map(p => h('div', {}, p))));
         return;
       }
+      if (!await confirmGate(id, draft, model.saved(), ask)) return; // a risky switch needs a confirm; no is no save
       await put(`${base(key)}/setup`, model.sectionPayload(id));
       model.markSaved(id);
       await refreshState();
@@ -88,15 +94,63 @@ export async function render({ view, key, refreshState }) {
     }
   }
 
+  /** The default hint, the "detected" badge with its reason and the reset link under one setting. */
+  function defaultLine(sectionId, rule) {
+    const value = getPath(draft, rule.path);
+    const line = h('p', { class: 'hint set-default', 'data-default-for': rule.path }, defaultText(rule, detected));
+    if (isDetectedValue(rule, value, detected)) {
+      line.append(' ', badge('detected', 'info'), h('span', { class: 'muted' }, ` ${detected[rule.path].reason}`));
+    }
+    if (canReset(rule, value, detected)) {
+      line.append(' ', h('button', { type: 'button', class: 'link', 'data-reset': rule.path, onclick: () => {
+        setPath(draft, rule.path, defaultFor(rule, detected));
+        open(sectionId);
+      } }, 'Reset to default'));
+    }
+    return line;
+  }
+
+  /** Adds defaults and badges to the wizard fields of a section and moves the rare ones under "More options". */
+  function decorate(sectionId, root) {
+    const grid = root.querySelector('.form-grid');
+    const more = h('details', { class: 'set-more' }, h('summary', {}, 'More options'));
+    for (const rule of rulesOf(sectionId)) {
+      const f = [...root.querySelectorAll('label.field')].find(l => { const s = l.querySelector('.lbl'); return s && s.textContent === rule.label; });
+      if (!f) continue;
+      f.append(defaultLine(sectionId, rule));
+      if (rule.more) more.append(f);
+    }
+    if (grid && more.children.length > 1) grid.append(more);
+  }
+
+  /** The trust level's default and the reset link (the Trust fieldset has no label of its own). */
+  function trustDefault(sectionId) {
+    const line = h('p', { class: 'hint set-default', 'data-default-for': 'trust' }, `Default: ${TRUST_DEFAULT}`);
+    if (draft.trust !== TRUST_DEFAULT) {
+      line.append(' ', h('button', { type: 'button', class: 'link', 'data-reset': 'trust', onclick: () => { draft.trust = TRUST_DEFAULT; open(sectionId); } }, 'Reset to default'));
+    }
+    return line;
+  }
+
   /** A step of the wizard as a card; its Check button runs only when pressed. */
-  function stepCard(def) {
+  function stepCard(def, sectionId) {
     const results = h('div', { 'aria-live': 'polite' });
     const checkBtn = h('button', { type: 'button' }, 'Check');
     checkBtn.addEventListener('click', () => busy(checkBtn, () => runChecks(def.id, draft, results, { projectKey: key })));
+    const detectBtn = rulesOf(sectionId).some(r => r.detectable)
+      ? h('button', { type: 'button', 'data-detect': sectionId }, 'Detect from the repository') : null;
+    if (detectBtn) {
+      detectBtn.addEventListener('click', () => busy(detectBtn, async () => {
+        try { detected = detectedFrom(await post('/wizard/analyze', { folder: draft.repositoryFolder })); open(sectionId); }
+        catch (e) { toast(e.message, true); }
+      }));
+    }
+    const body = def.build(draft, { mode: 'edit', projectKey: key });
+    decorate(sectionId, body);
     return h('section', { class: 'card stack' },
-      h('div', { class: 'purpose' }, def.purpose), def.build(draft, { mode: 'edit', projectKey: key }),
-      def.id === 3 ? trustField(draft) : null,
-      h('div', {}, checkBtn), results);
+      h('div', { class: 'purpose' }, def.purpose), body,
+      def.id === 3 ? [trustField(draft), trustDefault(sectionId)] : null,
+      h('div', { class: 'row' }, checkBtn, detectBtn), results);
   }
 
   async function advancedBody(body) {
@@ -124,7 +178,7 @@ export async function render({ view, key, refreshState }) {
       band, h('p', { class: 'set-sentence' }, s.sentence), body));
     right.append(barBox);
     paintBar();
-    for (const stepId of s.steps) body.append(stepCard(STEPS.find(d => d.id === stepId)));
+    for (const stepId of s.steps) body.append(stepCard(STEPS.find(d => d.id === stepId), id));
     if (id === 'tasks' && draft.taskSource !== 'local') body.append(importPanel(key));
     if (id === 'agent') {
       if (knownModels === null) {

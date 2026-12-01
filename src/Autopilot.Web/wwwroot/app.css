@@ -1662,4 +1662,8 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .settings-page .set-bar-box { position: sticky; bottom: var(--sp-12); display: grid; gap: var(--sp-8); }
 .settings-page .set-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); padding: var(--sp-8) var(--sp-12); background: var(--surface); border: 1px solid var(--amber); border-radius: var(--radius-panel); }
 .settings-page .set-bar > span { flex: 1 1 12em; min-width: 0; }
+.settings-page .set-default { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); }
+.settings-page .set-more { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: var(--sp-8); }
+.settings-page .set-more > summary { cursor: pointer; font-weight: 600; color: var(--link); margin-bottom: var(--sp-8); }
+.settings-page .set-more[open] { display: grid; gap: var(--sp-12); }
 @media (max-width: 760px) { .settings-page .set-bar-box { bottom: 0; } .settings-page .set-bar button { flex: 1 1 auto; } .settings-page .set-row-value { max-width: 60%; } }
