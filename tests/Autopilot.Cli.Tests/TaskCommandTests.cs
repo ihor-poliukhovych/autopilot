@@ -325,11 +325,11 @@ public sealed class TaskCommandTests : IDisposable
     {
         using var repo = await AddProjectAsync();
         var file = _temp.Combine("body.md");
-        File.WriteAllText(file, "As Yen I want X.\n\n## Acceptance tests\n\n- given A, when B, then C\n- given D, when E, then F\n");
+        File.WriteAllText(file, "As a user I want X.\n\n## Acceptance tests\n\n- given A, when B, then C\n- given D, when E, then F\n");
         Assert.Equal(0, (await RunAsync("task", "add", "From file", "--body-file", file, "--project", "demo")).Exit);
 
         var show = (await RunAsync("task", "show", "1", "--project", "demo")).Out;
-        var storyAt = show.IndexOf("As Yen I want X.", StringComparison.Ordinal);
+        var storyAt = show.IndexOf("As a user I want X.", StringComparison.Ordinal);
         var listAt = show.IndexOf("Acceptance tests:", StringComparison.Ordinal);
         Assert.True(storyAt >= 0 && listAt > storyAt, "the story comes first, then the AT list");
         Assert.DoesNotContain("## Acceptance tests", show);
