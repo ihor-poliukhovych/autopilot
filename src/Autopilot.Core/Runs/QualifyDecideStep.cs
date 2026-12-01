@@ -67,7 +67,7 @@ public sealed class QualifyDecideStep(PipelineRunStore store)
             throw new IllegalTransitionException(run.State, RunState.Qualified);
         }
 
-        var task = new QualifyReadStep(null!, store).RecordedSnapshot(runId);
+        var task = QualifyReadStep.RecordedSnapshot(store, runId);
         if (task is null)
         {
             var error = $"Run {runId} has no read task to decide on.";
@@ -81,16 +81,15 @@ public sealed class QualifyDecideStep(PipelineRunStore store)
     }
 
     /// <summary>The decision as the latest Decide step recorded it, or null when none did.</summary>
-    public QualifyDecision? RecordedDecision(string runId)
-    {
-        var note = store.Events(runId)
-            .LastOrDefault(e => e.Note is not null && e.Note.StartsWith(Prefix, StringComparison.Ordinal) && e.ToState is RunState.Qualified or RunState.NeedsHuman)
-            ?.Note;
-        if (note is null)
-        {
-            return null;
-        }
+    public QualifyDecision? RecordedDecision(string runId) => LatestDecisionEvent(runId) is { } e ? Parse(e.Note!) : null;
 
+    /// <summary>The event of the latest Decide step. Each decision, including one made after a NeedsHuman run went back to Qualifying, is a separate event with its own id.</summary>
+    public RunEvent? LatestDecisionEvent(string runId) =>
+        store.Events(runId)
+            .LastOrDefault(e => e.Note is not null && e.Note.StartsWith(Prefix, StringComparison.Ordinal) && e.ToState is RunState.Qualified or RunState.NeedsHuman);
+
+    private static QualifyDecision Parse(string note)
+    {
         var body = note[Prefix.Length..];
         var split = body.IndexOf(": ", StringComparison.Ordinal);
         return new QualifyDecision(Enum.Parse<QualifyOutcome>(body[..split]), body[(split + 2)..]);

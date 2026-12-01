@@ -118,6 +118,81 @@ public sealed class QualifyCommentStepTests : IDisposable
         Assert.Single(tracker.Writes);
     }
 
+    /// <summary>Like the real file connector: it returns the task but never any comments, and writes nothing back.</summary>
+    private sealed class NoCommentTracker(TrackerItem item) : IWorkItemTracker
+    {
+        public int Writes { get; private set; }
+
+        public string Name => "no-comments";
+
+        public Task<IReadOnlyList<TrackerItem>> ReadAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<TrackerItem>>([item]);
+
+        public Task WriteAsync(string externalId, TrackerWrite write, CancellationToken ct)
+        {
+            Writes++;
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task Running_twice_posts_once_even_when_the_connector_returns_no_comments()
+    {
+        var tracker = new NoCommentTracker(new TrackerItem("1", "Add login", "Users need a login page with email and password.", [], false));
+        var run = _store.Create("1", T0);
+        await new QualifyReadStep(tracker, _store).RunAsync(run.Id, T0.AddMinutes(1), CancellationToken.None);
+        var decide = new QualifyDecideStep(_store);
+        decide.Run(run.Id, T0.AddMinutes(2));
+        var step = new QualifyCommentStep(tracker, _store, decide);
+
+        var first = await step.RunAsync(run.Id, CancellationToken.None, at: T0.AddMinutes(3));
+        var second = await step.RunAsync(run.Id, CancellationToken.None, at: T0.AddMinutes(4));
+
+        Assert.True(first.Posted);
+        Assert.True(second.AlreadyPosted);
+        Assert.Equal(1, tracker.Writes);
+        Assert.Contains(_store.Events(run.Id), e => e.Note is not null && e.Note.StartsWith("comment-posted:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_new_decision_after_needs_human_gets_its_own_comment_even_with_the_same_state_line()
+    {
+        var tracker = new NoCommentTracker(new TrackerItem("1", "Add login", " ", [], false));
+        var run = _store.Create("1", T0);
+        var decide = new QualifyDecideStep(_store);
+        var step = new QualifyCommentStep(tracker, _store, decide);
+
+        await new QualifyReadStep(tracker, _store).RunAsync(run.Id, T0.AddMinutes(1), CancellationToken.None);
+        decide.Run(run.Id, T0.AddMinutes(2));
+        await step.RunAsync(run.Id, CancellationToken.None, at: T0.AddMinutes(3));
+
+        // The run goes back to Qualifying and decides again with the same outcome: the state line text is identical.
+        await new QualifyReadStep(tracker, _store).RunAsync(run.Id, T0.AddMinutes(4), CancellationToken.None);
+        decide.Run(run.Id, T0.AddMinutes(5));
+        var again = await step.RunAsync(run.Id, CancellationToken.None, at: T0.AddMinutes(6));
+        var repeat = await step.RunAsync(run.Id, CancellationToken.None, at: T0.AddMinutes(7));
+
+        Assert.True(again.Posted);
+        Assert.True(repeat.AlreadyPosted);
+        Assert.Equal(2, tracker.Writes);
+    }
+
+    [Fact]
+    public async Task The_file_connector_returns_no_comments_so_the_read_records_none()
+    {
+        // Task files hold a title, labels, status and a body only; there is nowhere to read comments from.
+        var source = new Autopilot.Core.Local.LocalWorkItemSource(Path.Combine(_temp, "repo"));
+        Directory.CreateDirectory(source.TasksFolder);
+        await File.WriteAllTextAsync(Path.Combine(source.TasksFolder, "7-login.md"), "# Add login\nLabels: web\n\nUsers need a login page with email and password.");
+        var tracker = new FileTaskTracker(source);
+        var run = _store.Create("file:7", T0);
+
+        var read = await new QualifyReadStep(tracker, _store).RunAsync(run.Id, T0.AddMinutes(1), CancellationToken.None);
+
+        Assert.True(read.Succeeded);
+        Assert.Empty(read.Task!.Comments);
+        Assert.Equal("Add login", read.Task.Title);
+    }
+
     [Fact]
     public async Task A_rejected_comment_is_not_posted()
     {

@@ -27,7 +27,7 @@ public sealed class QualifyReadStep(IWorkItemTracker tracker, PipelineRunStore s
         if (run.State == RunState.Qualifying)
         {
             // Running the step again must not log a second read: return what was recorded.
-            var recorded = RecordedSnapshot(runId);
+            var recorded = RecordedSnapshot(store, runId);
             return recorded is null
                 ? new QualifyReadResult(run, null, $"Run {runId} is qualifying but has no recorded task.")
                 : new QualifyReadResult(run, recorded, null);
@@ -53,7 +53,7 @@ public sealed class QualifyReadStep(IWorkItemTracker tracker, PipelineRunStore s
     }
 
     /// <summary>The task as the latest Read Task step recorded it, or null when none did.</summary>
-    public QualifyTaskSnapshot? RecordedSnapshot(string runId)
+    public static QualifyTaskSnapshot? RecordedSnapshot(PipelineRunStore store, string runId)
     {
         var note = store.Events(runId)
             .LastOrDefault(e => e.ToState == RunState.Qualifying && e.Note is not null && e.Note.StartsWith(Prefix, StringComparison.Ordinal))

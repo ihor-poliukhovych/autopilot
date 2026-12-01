@@ -221,6 +221,19 @@ public sealed class PipelineRunStore(Workspace.Workspace workspace, string proje
         return run with { State = to, UpdatedAt = at };
     }
 
+    /// <summary>
+    /// Appends a note to the event log without moving the run (the event's from and to state are the current state).
+    /// Used to record that a side effect, such as a posted comment, happened.
+    /// </summary>
+    public RunEvent Annotate(string runId, DateTimeOffset at, string note)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(note);
+        var run = Get(runId) ?? throw new KeyNotFoundException($"No pipeline run {runId}.");
+        using var connection = Open();
+        AppendEvent(connection, runId, at, run.State, run.State, note);
+        return Events(runId)[^1];
+    }
+
     /// <summary>The event log of a run, oldest first.</summary>
     public IReadOnlyList<RunEvent> Events(string runId)
     {

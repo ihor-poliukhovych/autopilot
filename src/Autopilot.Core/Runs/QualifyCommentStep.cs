@@ -11,13 +11,15 @@ public sealed record QualifyCommentResult(bool Posted, bool AlreadyPosted, strin
 /// <summary>
 /// Qualify step 3, Comment Task (task 576, slice 5). Writes the decision as one comment on the task, through the
 /// existing <see cref="IWorkItemTracker.WriteAsync"/> only. A checker rejects an empty comment or one without a state
-/// line before anything is posted. The state line carries the run id, so the tracker's own comments tell whether
-/// this run already commented: running Qualify again posts nothing.
+/// line before anything is posted. Each post is recorded in the run's event log, keyed by the decision it
+/// carried, so running Qualify again posts nothing even when the connector returns no comments. If the process dies
+/// between the write and the record, a retry can post once more (the write cannot be made atomic with the log).
 /// </summary>
 public sealed class QualifyCommentStep(IWorkItemTracker tracker, PipelineRunStore store, QualifyDecideStep decide)
 {
     public const string StateLinePrefix = "Autopilot state:";
     public const string Author = "autopilot";
+    private const string PostedPrefix = "comment-posted: decision ";
 
     /// <summary>The state line for a run: its first line of the comment.</summary>
     public static string StateLine(string runId, QualifyOutcome outcome) =>
@@ -42,7 +44,7 @@ public sealed class QualifyCommentStep(IWorkItemTracker tracker, PipelineRunStor
     }
 
     /// <summary>Posts the comment of the recorded decision. <paramref name="commentOverride"/> is for callers with their own text; it goes through the same checker.</summary>
-    public async Task<QualifyCommentResult> RunAsync(string runId, CancellationToken ct, string? commentOverride = null)
+    public async Task<QualifyCommentResult> RunAsync(string runId, CancellationToken ct, string? commentOverride = null, DateTimeOffset? at = null)
     {
         var run = store.Get(runId) ?? throw new KeyNotFoundException($"No pipeline run {runId}.");
         var decision = decide.RecordedDecision(runId);
@@ -58,7 +60,16 @@ public sealed class QualifyCommentStep(IWorkItemTracker tracker, PipelineRunStor
             return new QualifyCommentResult(false, false, comment, problem);
         }
 
-        var stateLine = StateLine(runId, decision.Outcome);
+        // The run's own event log is the record of what was posted: the connector may return no comments at all
+        // (the file connector does not), and the state line text alone cannot tell two decisions apart. The key is
+        // the id of the decision's event, so a new decision after NeedsHuman gets its own comment.
+        var decisionEvent = decide.LatestDecisionEvent(runId)!;
+        var marker = PostedPrefix + decisionEvent.Id;
+        if (store.Events(runId).Any(e => e.Note == marker))
+        {
+            return new QualifyCommentResult(false, true, comment, null);
+        }
+
         var items = await tracker.ReadAsync(ct);
         var item = items.FirstOrDefault(i => i.ExternalId == run.TaskId);
         if (item is null)
@@ -66,12 +77,8 @@ public sealed class QualifyCommentStep(IWorkItemTracker tracker, PipelineRunStor
             return new QualifyCommentResult(false, false, comment, $"Task {run.TaskId} was not found in {tracker.Name}.");
         }
 
-        if ((item.Comments ?? []).Any(c => c.Text.Contains(stateLine, StringComparison.Ordinal)))
-        {
-            return new QualifyCommentResult(false, true, comment, null);
-        }
-
         await tracker.WriteAsync(run.TaskId, new TrackerWrite(Comments: [new TrackerComment(Author, comment)]), ct);
+        store.Annotate(runId, at ?? DateTimeOffset.UtcNow, marker);
         return new QualifyCommentResult(true, false, comment, null);
     }
 }

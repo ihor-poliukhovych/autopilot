@@ -56,7 +56,7 @@ public sealed class QualifyReadStepTests : IDisposable
         Assert.Equal(["ui", "p1"], result.Task.Tags);
         Assert.Equal("Ann", Assert.Single(result.Task.Comments).Author);
 
-        var recorded = new QualifyReadStep(tracker, _store).RecordedSnapshot(run.Id);
+        var recorded = QualifyReadStep.RecordedSnapshot(_store, run.Id);
         Assert.Equal("Add login", recorded!.Title);
         Assert.Equal("Please keep it simple", Assert.Single(recorded.Comments).Text);
         Assert.Equal(RunState.Qualifying, _store.Get(run.Id)!.State);
