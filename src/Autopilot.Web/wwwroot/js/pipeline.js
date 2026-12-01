@@ -781,8 +781,8 @@ export async function render({ view, key, rest, go }) {
 
   const live = liveIndicator({ every: 10, onRefresh: () => load().then(() => live.beat(true), e => { live.beat(false); throw e; }) });
   async function load() {
-    const [tasks, runs, inbox, poolStatus] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`),
-      get(`${base(key)}/inbox`).catch(() => null), get(`${base(key)}/pool/status`).catch(() => null), selected ? loadSteps(selected) : null]);
+    const [tasks, runs, poolStatus] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`),
+      get(`${base(key)}/pool/status`).catch(() => null), selected ? loadSteps(selected) : null]);
     const poolState = poolStateOf(poolStatus);
     jobs = runs.jobs;
     const running = runningOf(tasks, runs.jobs);
@@ -826,7 +826,7 @@ export async function render({ view, key, rest, go }) {
       for (const name of Object.keys(ui.chips)) ui.chips[name].update(options[name]);
     }
     const { list, detail } = ui;
-    ui.stats.replaceChildren(...statsOf(tasks.items, tasks.cards, running, Array.isArray(inbox) ? inbox.length : null, runs.stats)
+    ui.stats.replaceChildren(...statsOf(tasks.items, tasks.cards, running, runs.stats)
       .map(s => h('span', { class: s.hot && s.n ? 'hot' : null, title: s.title || null }, s.label, h('b', {}, String(s.n)))));
     const close = () => { selected = null; tabState.tab = null; replaceHash(link(key, 'pipeline')); paintList(); paintDetail(true); };
     // force: a person's action. A refresh (not forced) leaves an open diff frame alone, so it keeps its scroll.
