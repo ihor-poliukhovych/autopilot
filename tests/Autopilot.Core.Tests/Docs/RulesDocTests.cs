@@ -34,6 +34,24 @@ public sealed partial class RulesDocTests
         var numbers = RuleHeading().Matches(Rules).Select(m => int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)).ToList();
 
         Assert.Equal(Enumerable.Range(1, 10), numbers);
+        string[] titles =
+        [
+            "Code decides, the model advises",
+            "Every model answer has a schema and is validated",
+            "Every claim is backed by evidence code can re-check",
+            "Steps are idempotent and resumable",
+            "Least privilege per role",
+            "Prompts and skills are versioned",
+            "No secrets anywhere",
+            "Independent checks use fresh context",
+            "Provider and model independence",
+            "Cost and time are limited in code",
+        ];
+        for (var i = 0; i < titles.Length; i++)
+        {
+            Assert.Contains($"### {i + 1}. {titles[i]}", Rules, StringComparison.Ordinal);
+        }
+
         foreach (var section in sections.Where((_, i) => i % 2 == 1))
         {
             var body = section.Split("\n## ", 2)[0];
