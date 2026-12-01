@@ -118,6 +118,7 @@ internal static class PoolUnattendedCommands
         // Autopilot mode is one workspace switch now: the old per-project key moves there (D-036).
         AutopilotModeMigration.MoveToWorkspace(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), settings.Path);
         var current = config;
+        var webhook = config.Notifications.Webhook;
         PoolConfig ReadPool()
         {
             // Read again each time: a person may move the concurrency slider while the pool runs.
@@ -180,6 +181,32 @@ internal static class PoolUnattendedCommands
                 },
                 AgentRuns = agentRuns,
                 ResolveModels = id => ModelFlags.ResolveImplementer(target, context, id),
+                Notifier = new Autopilot.Core.Notifications.WebhookNotifier(
+                    new HttpClient { Timeout = Autopilot.Core.Notifications.WebhookNotifier.Timeout },
+                    () =>
+                    {
+                        // Its own read: no shared state with ReadPool, which the run loop uses. A bad file keeps the last good webhook.
+                        try
+                        {
+                            webhook = ConfigLoader.Load(target.RepoRoot, target.DataFolder).Notifications.Webhook;
+                        }
+                        catch (ConfigException)
+                        {
+                            // Keep the last good settings.
+                        }
+
+                        return webhook;
+                    },
+                    async (id, token) => (await items.GetAsync(id, token).ConfigureAwait(false))?.Title,
+                    clock,
+                    (id, state, delivery) =>
+                    {
+                        context.Error.WriteLine($"Task {id}: {Autopilot.Core.Notifications.WebhookFailure.Summary(state, delivery)}");
+                        Autopilot.Core.Notifications.WebhookFailure.Record(target.LocalTasks, id, state, delivery);
+                    },
+                    null,
+                    w => Autopilot.Core.Notifications.WebhookSecret.Resolve(w,
+                        new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key)),
             });
 
         pipeline.StageReporter = runner.ReportStage;

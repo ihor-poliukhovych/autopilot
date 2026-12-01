@@ -116,6 +116,20 @@ public sealed class TaskPoolRunTests
     }
 
     [Fact]
+    public async Task Implement_now_is_refused_a_second_time_while_a_job_runs_on_the_task()
+    {
+        await using var ui = await WithProjectAsync();
+        await ui.PostAsync(Tasks(), new { title = "One" });
+        var (first, _) = await ui.PostAsync(Tasks() + "/1/start");
+        Assert.Equal(HttpStatusCode.OK, first);
+
+        var (second, body) = await ui.PostAsync(Tasks() + "/1/start");
+        Assert.Equal(HttpStatusCode.Conflict, second);
+        Assert.Contains("already running", body.GetProperty("error").GetString(), StringComparison.Ordinal);
+        Assert.Single(ui.Launcher.Launched);
+    }
+
+    [Fact]
     public async Task The_pool_list_shows_an_order_changed_outside_the_page_on_the_next_read()
     {
         await using var ui = await WithProjectAsync();
