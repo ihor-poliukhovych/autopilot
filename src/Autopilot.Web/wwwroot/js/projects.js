@@ -7,7 +7,9 @@ export function render({ view, state, go }) {
     h('div', { class: 'page-head' },
       h('div', {}, h('h1', {}, 'Projects'),
         h('p', {}, `Workspace: ${state.workspace}`)),
-      h('button', { class: 'primary', type: 'button', onclick: () => go('new') }, 'Add a project')));
+      h('div', { class: 'row' },
+        h('a', { class: 'btn', href: '#/needs' }, 'Needs you'),
+        h('button', { class: 'primary', type: 'button', onclick: () => go('new') }, 'Add a project'))));
   if (!state.projects.length) {
     view.append(h('div', { class: 'card' }, emptyState('Point Autopilot at a git repository. The wizard checks each step before you go on, so nothing is saved half-configured.', { label: 'Add your first project', onclick: () => go('new') }, 'No projects yet')));
     return;

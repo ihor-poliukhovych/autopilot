@@ -41,6 +41,7 @@ public static partial class ProjectAnalyzer
 
         var stacks = StackDetector.Detect(index);
         var (build, test, checks) = StackDetector.Commands(index, stacks, warnings);
+        var setup = StackDetector.Setup(index, stacks);
         var writable = StackDetector.WritablePaths(index, stacks, warnings);
         var agentCommands = StackProfile.AgentCommands(index, stacks);
         var testPaths = StackProfile.TestPaths(index, stacks, warnings);
@@ -114,6 +115,7 @@ public static partial class ProjectAnalyzer
             Stacks = stacks,
             Build = build,
             Test = test,
+            Setup = setup,
             Checks = checks,
             WritablePaths = writable,
             AgentCommands = agentCommands,

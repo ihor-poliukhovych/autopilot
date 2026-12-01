@@ -48,6 +48,12 @@ public sealed record PoolSlot(string WorkItemId, string State, string? Detail, D
 
 public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeOffset CreatedAt)
 {
+    /// <summary>"Pause now": the running tasks are stopped too.</summary>
+    public bool StopsRunning => PoolStateStore.StopsRunningTasks(this);
+
+    /// <summary>A start is installed in the operating system's scheduler for the end of this pause. Filled in for the UI.</summary>
+    public bool RestartScheduled { get; init; }
+
     /// <summary>The pause is about the Claude Code account (usage limit, sign-in): the UI offers to sign in with another account.</summary>
     public bool AccountProblem => Evals.InfrastructureErrors.IsAccountProblem(Reason);
 }
@@ -235,6 +241,47 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         Db.Execute(connection, "DELETE FROM pool_task_failures WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
     }
 
+    // ---------- agent failures (the agent could not run) ----------
+
+    private const string CreateAgentFailures = """
+        CREATE TABLE IF NOT EXISTS pool_agent_failures (
+            project_key  TEXT NOT NULL,
+            work_item_id TEXT NOT NULL,
+            reason       TEXT NOT NULL,
+            at           TEXT NOT NULL,
+            PRIMARY KEY (project_key, work_item_id)
+        );
+        """;
+
+    /// <summary>Records that the agent of a task ended in an error (not signed in, claude missing, exit code), with the first useful line of it.</summary>
+    public void SetAgentFailure(string workItemId, string reason, DateTimeOffset at)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateAgentFailures);
+        Db.Execute(connection,
+            "INSERT INTO pool_agent_failures (project_key, work_item_id, reason, at) VALUES ($k, $i, $r, $t) " +
+            "ON CONFLICT (project_key, work_item_id) DO UPDATE SET reason = excluded.reason, at = excluded.at",
+            ("$k", projectKey), ("$i", workItemId), ("$r", reason), ("$t", Db.Stamp(at)));
+    }
+
+    /// <summary>Forgets the agent failure of a task: it is tried again, or it was merged.</summary>
+    public void ClearAgentFailure(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateAgentFailures);
+        Db.Execute(connection, "DELETE FROM pool_agent_failures WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
+    }
+
+    /// <summary>The reason the agent of each task could not run, by task id.</summary>
+    public IReadOnlyDictionary<string, string> AgentFailures()
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateAgentFailures);
+        return Db.Query(connection, r => (Id: r.GetString(0), Reason: r.GetString(1)),
+            "SELECT work_item_id, reason FROM pool_agent_failures WHERE project_key = $k", ("$k", projectKey))
+            .ToDictionary(x => x.Id, x => x.Reason, StringComparer.Ordinal);
+    }
+
     // ---------- parked ----------
 
     public void Park(string workItemId, string? category, string reason, DateTimeOffset at)
@@ -378,7 +425,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         {
             var seen = lastBeat ?? slot.Since;
             Db.Execute(connection, "UPDATE pool_status SET state = 'interrupted', detail = $d WHERE project_key = $k AND work_item_id = $i",
-                ("$d", $"The run was interrupted: no sign of life since {seen.ToLocalTime():HH:mm}. The task is still in the pool and starts again with the next run."),
+                ("$d", $"The run was interrupted: no sign of life since {seen.ToLocalTime():HH:mm}. The task is still in the pool; the next run continues from the work saved so far."),
                 ("$k", projectKey), ("$i", slot.Id));
             interrupted.Add(slot.Id);
         }
@@ -430,18 +477,27 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     /// <summary>The reason of a pause a person asked for. Such a pause has no retry time and never expires.</summary>
     public const string PersonPauseReason = "Paused by a person";
 
+    /// <summary>The reason of a person pause that also stops the tasks already running ("Pause now").</summary>
+    public const string PersonPauseNowReason = "Paused by a person, running tasks stopped";
+
     /// <summary>The sub-status shown while a person pause waits for the tasks that already started.</summary>
     public const string FinishingCurrentTasks = "finishing current tasks";
 
     /// <summary>
-    /// Records a pause a person asked for. Does nothing when the pool is already paused: a budget or infrastructure
-    /// pause keeps its retry time, a person pause stays as it is. Returns true when the pause was newly set.
+    /// Records a pause a person asked for. With <paramref name="now"/> the tasks already running are stopped too,
+    /// and it takes the place of any other pause. Without it, it takes the place of a usage limit pause only (so the
+    /// start scheduled for the reset does nothing); a budget or other infrastructure pause keeps its retry time, and
+    /// a person pause stays as it is. Returns true when the pause was newly set or changed.
     /// </summary>
-    public bool PauseByPerson(DateTimeOffset at)
+    public bool PauseByPerson(DateTimeOffset at, bool now = false)
     {
         using var connection = workspace.Open();
-        return Db.Execute(connection, "INSERT OR IGNORE INTO pool_pause (project_key, reason, retry_at, created_at) VALUES ($k, $r, NULL, $t)",
-            ("$k", projectKey), ("$r", PersonPauseReason), ("$t", Db.Stamp(at))) > 0;
+        return Db.Execute(connection,
+            "INSERT INTO pool_pause (project_key, reason, retry_at, created_at) VALUES ($k, $r, NULL, $t) "
+            + "ON CONFLICT(project_key) DO UPDATE SET reason = $r, retry_at = NULL, created_at = $t "
+            + "WHERE pool_pause.reason = $limit OR ($now = 1 AND pool_pause.reason <> $r)",
+            ("$k", projectKey), ("$r", now ? PersonPauseNowReason : PersonPauseReason), ("$t", Db.Stamp(at)),
+            ("$limit", Evals.UsageLimit.Reason), ("$now", now ? 1 : 0)) > 0;
     }
 
     public void Pause(string reason, DateTimeOffset? retryAt, DateTimeOffset at)
@@ -458,7 +514,11 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     }
 
     public static bool IsPersonPause(PoolPause pause) =>
-        pause.RetryAt is null && string.Equals(pause.Reason, PersonPauseReason, StringComparison.Ordinal);
+        pause.RetryAt is null && (string.Equals(pause.Reason, PersonPauseReason, StringComparison.Ordinal) || StopsRunningTasks(pause));
+
+    /// <summary>True for "Pause now": a running pool stops its agents instead of letting the started tasks finish.</summary>
+    public static bool StopsRunningTasks(PoolPause pause) =>
+        pause.RetryAt is null && string.Equals(pause.Reason, PersonPauseNowReason, StringComparison.Ordinal);
 
     public PoolPause? CurrentPause()
     {

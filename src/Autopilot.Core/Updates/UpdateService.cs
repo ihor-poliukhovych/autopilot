@@ -1,0 +1,447 @@
+using System.Reflection;
+using System.Text;
+using Autopilot.Core.Jobs;
+using Autopilot.Core.Workspace;
+
+namespace Autopilot.Core.Updates;
+
+/// <summary>How this copy of Autopilot was installed. Only a global .NET tool can be updated by the tool itself.</summary>
+public enum InstallKind
+{
+    GlobalTool,
+    Other,
+}
+
+public enum UpdateState
+{
+    /// <summary>The new version is installed. A restart loads it.</summary>
+    Updated,
+
+    /// <summary>The update continues after this program exits (Windows). The log says how it ended.</summary>
+    Scheduled,
+
+    /// <summary>Downloaded and checked, but this install cannot be updated from here. <see cref="UpdateResult.Command"/> is the command to run.</summary>
+    Manual,
+
+    /// <summary>Nothing was changed: work is running, the checksum did not match, or there is nothing newer.</summary>
+    Refused,
+
+    /// <summary>The update failed and the previous version is in place again.</summary>
+    RolledBack,
+
+    /// <summary>The update failed and the previous version could not be confirmed. The message says what to run.</summary>
+    Failed,
+}
+
+public sealed record UpdateResult(UpdateState State, string Message, string? Command = null);
+
+/// <summary>What the page and <c>autopilot update --check</c> show.</summary>
+public sealed record UpdateStatus(AppVersion Current, bool CheckEnabled, DateTimeOffset? CheckedAt, UpdateInfo? Latest, InstallKind Install, UpdateOutcome? Outcome, string? ClonePath, string? CloneSource);
+
+/// <summary>The program that starts Autopilot's UI again after an update, and a UI process that must be stopped first (Windows locks its files).</summary>
+public sealed record UpdateRestart(string File, IReadOnlyList<string> Arguments, int? StopPid = null);
+
+/// <summary>A snapshot of the update log: the lines so far and how it ended (null while it still runs).</summary>
+public sealed record UpdateProgress(IReadOnlyList<string> Lines, string? Result);
+
+/// <summary>
+/// Checks for a newer release once a day and installs it on request: download, checksum, <c>dotnet tool update</c>,
+/// and a way back when it fails. It never updates by itself.
+/// </summary>
+public sealed class UpdateService
+{
+    public const string ResultPrefix = "RESULT ";
+
+    private readonly Workspace.Workspace _workspace;
+    private readonly UpdateOptions _options;
+    private readonly UpdateSettings _settings;
+    private readonly CommitFeed _feed;
+    private readonly HttpClient _http;
+
+    public UpdateService(Workspace.Workspace workspace, UpdateOptions? options = null)
+    {
+        _workspace = workspace;
+        _options = options ?? new UpdateOptions();
+        _settings = new UpdateSettings(new WorkspaceSettings(workspace));
+        _http = _options.Http ?? new HttpClient();
+        _feed = new CommitFeed(_http, _options.Feed);
+    }
+
+    public UpdateSettings Settings => _settings;
+
+    public AppVersion Current => _options.Current ?? AppVersion.Current();
+
+    public string UpdatesFolder => _options.UpdatesFolder ?? Path.Combine(_workspace.Root, "updates");
+
+    public string LogPath => Path.Combine(UpdatesFolder, "update.log");
+
+    public bool RunsInPlace => _options.RunsInPlace ?? !OperatingSystem.IsWindows();
+
+    public InstallKind Install()
+    {
+        var path = _options.ProcessPath ?? Environment.ProcessPath;
+        if (string.IsNullOrEmpty(path))
+        {
+            return InstallKind.Other;
+        }
+
+        var tools = Path.GetFullPath(_options.ToolsFolderOrDefault()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        return Path.GetFullPath(path).StartsWith(tools, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+            ? InstallKind.GlobalTool
+            : InstallKind.Other;
+    }
+
+    // ---------- the check ----------
+
+    /// <summary>
+    /// The state of the update. Asks the feed only when <paramref name="force"/> is set or the daily check is due and switched
+    /// on; otherwise it answers from what the last check stored, and sends nothing.
+    /// </summary>
+    public async Task<UpdateStatus> StatusAsync(bool force, CancellationToken ct)
+    {
+        UpdateOutcome? outcome = null;
+        var now = _options.Now();
+        if (_settings.Cached() is { } old && !IsForThisBuild(old))
+        {
+            // Another build made this finding (an update or a rebuild since): ask again instead of showing it.
+            _settings.Forget();
+        }
+
+        if (force || _settings.Due(now))
+        {
+            var check = await _feed.CheckAsync(Current, ct).ConfigureAwait(false);
+            _settings.Record(check, now);
+            outcome = check.Outcome;
+        }
+
+        return Snapshot(outcome);
+    }
+
+    /// <summary>The state from what is stored. Never touches the network.</summary>
+    public UpdateStatus Snapshot(UpdateOutcome? outcome = null)
+    {
+        var cached = _settings.Cached();
+        var stillNewer = cached is not null && IsForThisBuild(cached);
+        var (clone, source) = ResolveClone();
+        return new UpdateStatus(Current, _settings.Enabled, _settings.CheckedAt, stillNewer ? cached : null, Install(), outcome, clone, source);
+    }
+
+    private bool IsForThisBuild(UpdateInfo info) =>
+        Current.Commit is { } commit && string.Equals(info.From, commit, StringComparison.OrdinalIgnoreCase);
+
+    // ---------- the update ----------
+
+    /// <summary>The clone this build came from, or the one chosen in Settings (which wins). Null when neither is known.</summary>
+    public (string? Path, string? Source) ResolveClone()
+    {
+        if (_settings.Clone is { } chosen)
+        {
+            return (chosen, "chosen");
+        }
+
+        var built = _options.BuiltFrom ?? typeof(UpdateService).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "AutopilotSourceRoot")?.Value;
+        return string.IsNullOrWhiteSpace(built) ? (null, null) : (built, "built");
+    }
+
+    /// <summary>The commands a person runs by hand to update from a clone.</summary>
+    public static string ManualCommands(string? clone) => string.Join(Environment.NewLine,
+        $"cd {Quote(clone ?? "<your clone of the repository>")}",
+        "git pull --ff-only origin main",
+        "dotnet pack src/Autopilot.Cli -c Release -o artifacts",
+        "dotnet tool update --global Autopilot --add-source artifacts");
+
+    /// <summary>The command that installs a packed version from a folder.</summary>
+    public static string CommandFor(string version, string folder) =>
+        $"dotnet tool update --global Autopilot --version {version} --add-source {Quote(folder)}";
+
+    /// <summary>
+    /// Does by program what a person does by hand: <c>git pull</c> of main in the clone, <c>dotnet pack</c>, then
+    /// <c>dotnet tool update</c>. Refuses while work runs or when the clone has local changes; shows the commands where it cannot run.
+    /// </summary>
+    /// <param name="restart">The program that starts the UI again after a deferred update; null when no UI runs.</param>
+    public Task<UpdateResult> ApplyAsync(UpdateInfo info, Action<string>? progress, UpdateRestart? restart, CancellationToken ct) =>
+        ApplyAsync(info, progress, restart, ignoreRunningWork: false, ct);
+
+    /// <param name="ignoreRunningWork">True when a person saw that work runs and chose to continue anyway.</param>
+    public async Task<UpdateResult> ApplyAsync(UpdateInfo info, Action<string>? progress, UpdateRestart? restart, bool ignoreRunningWork, CancellationToken ct)
+    {
+        Directory.CreateDirectory(UpdatesFolder);
+        File.WriteAllText(LogPath, string.Empty);
+        void Log(string line)
+        {
+            File.AppendAllText(LogPath, line + Environment.NewLine);
+            progress?.Invoke(line);
+        }
+
+        UpdateResult End(UpdateResult result, string tag)
+        {
+            Log(ResultPrefix + tag + " " + result.Message);
+            return result;
+        }
+
+        async Task<RunOutcome> Run(string file, IReadOnlyList<string> args, string cwd)
+        {
+            Log("> " + file + " " + string.Join(' ', args));
+            var run = await _options.Runner.RunAsync(file, args, cwd, ct).ConfigureAwait(false);
+            LogOutput(run.Output, Log);
+            return run;
+        }
+
+        try
+        {
+            if (Current.Commit is null)
+            {
+                return End(new UpdateResult(UpdateState.Refused, "This build does not know which commit it came from, so it cannot tell what to update."), "refused");
+            }
+
+            var running = UpdateGuard.Busy(_workspace, _options.IsProcessAlive, _options.Now());
+            if (ignoreRunningWork && running.Count > 0)
+            {
+                Log("Continuing although work runs, as chosen: " + string.Join("; ", running.Select(b => $"in project {b.Key} {b.Reason}")));
+            }
+            else if (UpdateGuard.Sentence(running) is { } busy)
+            {
+                return End(new UpdateResult(UpdateState.Refused, busy), "refused");
+            }
+
+            var (clone, _) = ResolveClone();
+            if (Install() != InstallKind.GlobalTool)
+            {
+                return End(new UpdateResult(UpdateState.Manual, "This copy of Autopilot was not installed as a global .NET tool, so it cannot update itself. Run:", ManualCommands(clone)), "manual");
+            }
+
+            if (clone is null || !Directory.Exists(clone) || !(Directory.Exists(Path.Combine(clone, ".git")) || File.Exists(Path.Combine(clone, ".git"))))
+            {
+                return End(new UpdateResult(UpdateState.Manual, clone is null
+                    ? "Autopilot does not know the clone it was built from. Choose it in Settings (Autopilot version), or run:"
+                    : $"The folder {clone} is not a git checkout any more. Choose the clone in Settings (Autopilot version), or run:", ManualCommands(clone)), "manual");
+            }
+
+            var status = await Run("git", ["status", "--porcelain"], clone).ConfigureAwait(false);
+            if (status.ExitCode != 0)
+            {
+                return End(new UpdateResult(UpdateState.Manual, "git could not read the clone. Run:", ManualCommands(clone)), "manual");
+            }
+
+            if (status.Output.Trim().Length > 0)
+            {
+                return End(new UpdateResult(UpdateState.Refused, $"The clone {clone} has local changes, so nothing was pulled. Commit or stash them, then update. Or run the commands yourself:", ManualCommands(clone)), "refused");
+            }
+
+            var branch = await Run("git", ["rev-parse", "--abbrev-ref", "HEAD"], clone).ConfigureAwait(false);
+            if (branch.ExitCode != 0 || branch.Output.Trim() != "main")
+            {
+                return End(new UpdateResult(UpdateState.Manual, $"The clone is on branch \"{branch.Output.Trim()}\", not main, so nothing was pulled. Switch it to main, or run:", ManualCommands(clone)), "manual");
+            }
+
+            var pull = await Run("git", ["pull", "--ff-only", "origin", "main"], clone).ConfigureAwait(false);
+            if (pull.ExitCode != 0)
+            {
+                return End(new UpdateResult(UpdateState.Failed, "git pull failed, so nothing was installed and the installed version is unchanged."), "failed");
+            }
+
+            var count = (await Run("git", ["rev-list", "--count", "HEAD"], clone).ConfigureAwait(false)).Output.Trim();
+            var version = $"{Current.BaseNumber}-main.{(count.Length > 0 && count.All(char.IsAsciiDigit) ? count : "0")}";
+            var folder = Path.Combine(UpdatesFolder, version);
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+
+            var pack = await Run("dotnet", ["pack", Path.Combine("src", "Autopilot.Cli"), "-c", "Release", "-o", folder, $"-p:Version={version}"], clone).ConfigureAwait(false);
+            if (pack.ExitCode != 0)
+            {
+                return End(new UpdateResult(UpdateState.Failed, "dotnet pack failed, so nothing was installed and the installed version is unchanged. The clone itself was updated."), "failed");
+            }
+
+            var command = CommandFor(version, folder);
+            var previous = SavePrevious(Current.Number, Log);
+            if (!RunsInPlace)
+            {
+                return Defer(version, folder, previous, restart, command, Log);
+            }
+
+            Log("Running: " + command);
+            var run = await Run("dotnet", UpdateArguments(version, folder), UpdatesFolder).ConfigureAwait(false);
+            if (run.ExitCode == 0)
+            {
+                return End(new UpdateResult(UpdateState.Updated, $"Autopilot {version} is installed. Restart Autopilot to use it."), "updated");
+            }
+
+            Log($"The update failed (exit code {run.ExitCode}). Checking that the previous version still works.");
+            return End(await RollBackAsync(previous, command, Log, ct).ConfigureAwait(false), "rollback");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return End(new UpdateResult(UpdateState.Failed, $"The update stopped: {ex.Message}"), "failed");
+        }
+    }
+
+    /// <summary>Reads the log of the last update, and its result line if it has one.</summary>
+    public UpdateProgress ReadProgress()
+    {
+        if (!File.Exists(LogPath))
+        {
+            return new UpdateProgress([], null);
+        }
+
+        string[] lines;
+        try
+        {
+            lines = File.ReadAllLines(LogPath);
+        }
+        catch (IOException)
+        {
+            return new UpdateProgress([], null);
+        }
+
+        var result = lines.LastOrDefault(l => l.StartsWith(ResultPrefix, StringComparison.Ordinal));
+        return new UpdateProgress([.. lines.Where(l => !l.StartsWith(ResultPrefix, StringComparison.Ordinal)).TakeLast(200)], result?[ResultPrefix.Length..]);
+    }
+
+    // ---------- steps ----------
+
+    private static string[] UpdateArguments(string version, string folder) =>
+        ["tool", "update", "--global", "Autopilot", "--version", version, "--add-source", folder];
+
+    /// <summary>Copies the package of the running version out of the tool store, so a failed update can go back to it.</summary>
+    private (string Version, string Folder)? SavePrevious(string version, Action<string> log)
+    {
+        var name = "autopilot";
+        var source = Path.Combine(_options.ToolsFolderOrDefault(), ".store", name, version, name, version, $"{name}.{version}.nupkg");
+        if (!File.Exists(source))
+        {
+            log($"The package of {version} is not in the tool store; a failed update cannot be rolled back from a copy.");
+            return null;
+        }
+
+        var folder = Path.Combine(UpdatesFolder, "previous");
+        if (Directory.Exists(folder))
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+
+        Directory.CreateDirectory(folder);
+        File.Copy(source, Path.Combine(folder, $"Autopilot.{version}.nupkg"));
+        log($"Kept the package of {version} to go back to.");
+        return (version, folder);
+    }
+
+    private async Task<UpdateResult> RollBackAsync((string Version, string Folder)? previous, string command, Action<string> log, CancellationToken ct)
+    {
+        var list = await _options.Runner.RunAsync("dotnet", ["tool", "list", "--global"], UpdatesFolder, ct).ConfigureAwait(false);
+        var installed = InstalledVersion(list.Output);
+        if (installed is not null && installed == Current.Number)
+        {
+            return new UpdateResult(UpdateState.RolledBack, $"The update failed. Autopilot {Current.Number} is still installed and nothing else changed. To try again by hand: {command}");
+        }
+
+        if (previous is not { } back)
+        {
+            return new UpdateResult(UpdateState.Failed, $"The update failed and Autopilot {Current.Number} could not be confirmed. Install it again with: {command}");
+        }
+
+        var restore = CommandFor(back.Version, back.Folder);
+        log("Putting the previous version back: " + restore);
+        var run = await _options.Runner.RunAsync("dotnet", UpdateArguments(back.Version, back.Folder), UpdatesFolder, ct).ConfigureAwait(false);
+        LogOutput(run.Output, log);
+        return run.ExitCode == 0
+            ? new UpdateResult(UpdateState.RolledBack, $"The update failed and Autopilot {back.Version} is installed again.")
+            : new UpdateResult(UpdateState.Failed, $"The update failed and the previous version could not be put back. Run: {restore}");
+    }
+
+    /// <summary>The version of the global tool Autopilot in the output of <c>dotnet tool list --global</c>.</summary>
+    public static string? InstalledVersion(string output)
+    {
+        foreach (var line in output.ReplaceLineEndings("\n").Split('\n'))
+        {
+            var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2 && parts[0].Equals("autopilot", StringComparison.OrdinalIgnoreCase))
+            {
+                var plus = parts[1].IndexOf('+', StringComparison.Ordinal);
+                return plus >= 0 ? parts[1][..plus] : parts[1];
+            }
+        }
+
+        return null;
+    }
+
+    private static void LogOutput(string output, Action<string> log)
+    {
+        foreach (var line in output.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            log(line.TrimEnd());
+        }
+    }
+
+    // ---------- Windows: a script that finishes the update once this program has exited ----------
+
+    private UpdateResult Defer(string version, string folder, (string Version, string Folder)? previous, UpdateRestart? restart, string command, Action<string> log)
+    {
+        var script = Path.Combine(UpdatesFolder, "update.cmd");
+        var unsafeText = new[] { UpdatesFolder, folder, previous?.Folder ?? string.Empty }.Any(p => p.Contains('%', StringComparison.Ordinal) || p.Contains('^', StringComparison.Ordinal) || p.Contains('!', StringComparison.Ordinal));
+        if (unsafeText)
+        {
+            return new UpdateResult(UpdateState.Manual, "The update folder has a character a script cannot handle (% ^ !). The package is built. Close Autopilot, then run:", command);
+        }
+
+        File.WriteAllText(script, Script(version, folder, previous, restart, _options.OwnPid ?? Environment.ProcessId, LogPath), new UTF8Encoding(false));
+        (_options.Launcher ?? new DetachedProcessLauncher()).Launch("cmd.exe", ["/c", script], UpdatesFolder);
+        log("Autopilot closes now. The update finishes in the background and the log is " + LogPath);
+        return new UpdateResult(UpdateState.Scheduled, $"Autopilot {version} is being installed. Autopilot closes for a moment and starts again.");
+    }
+
+    /// <summary>The text of the helper script: wait for the program to exit, update, go back on failure, start the UI.</summary>
+    public static string Script(string version, string folder, (string Version, string Folder)? previous, UpdateRestart? restart, int pid, string logPath)
+    {
+        var text = new StringBuilder();
+        text.AppendLine("@echo off");
+        text.AppendLine("setlocal");
+        text.AppendLine($"set \"LOG={logPath}\"");
+        text.AppendLine("set /a tries=0");
+        text.AppendLine(":wait");
+        text.AppendLine($"tasklist /FI \"PID eq {pid}\" 2>nul | find \" {pid} \" >nul");
+        text.AppendLine("if errorlevel 1 goto run");
+        text.AppendLine("set /a tries+=1");
+        text.AppendLine("if %tries% GEQ 60 goto run");
+        text.AppendLine("timeout /t 1 /nobreak >nul");
+        text.AppendLine("goto wait");
+        text.AppendLine(":run");
+        if (restart?.StopPid is { } stop)
+        {
+            text.AppendLine($">>\"%LOG%\" echo Stopping the running Autopilot UI (process {stop})");
+            text.AppendLine($"taskkill /PID {stop} /T /F >>\"%LOG%\" 2>&1");
+        }
+
+        text.AppendLine($">>\"%LOG%\" echo Running: {CommandFor(version, folder)}");
+        text.AppendLine($"dotnet tool update --global Autopilot --version {version} --add-source \"{folder}\" >>\"%LOG%\" 2>&1");
+        text.AppendLine("if errorlevel 1 goto failed");
+        text.AppendLine($">>\"%LOG%\" echo {ResultPrefix}updated Autopilot {version} is installed.");
+        text.AppendLine("goto restart");
+        text.AppendLine(":failed");
+        if (previous is { } back)
+        {
+            text.AppendLine($">>\"%LOG%\" echo The update failed. Putting {back.Version} back.");
+            text.AppendLine($"dotnet tool update --global Autopilot --version {back.Version} --add-source \"{back.Folder}\" >>\"%LOG%\" 2>&1");
+            text.AppendLine("if errorlevel 1 goto lost");
+            text.AppendLine($">>\"%LOG%\" echo {ResultPrefix}rollback The update failed and Autopilot {back.Version} is installed again.");
+            text.AppendLine("goto restart");
+            text.AppendLine(":lost");
+            text.AppendLine($">>\"%LOG%\" echo {ResultPrefix}failed The update failed and the previous version could not be put back. Run: {CommandFor(back.Version, back.Folder)}");
+        }
+        else
+        {
+            text.AppendLine($">>\"%LOG%\" echo {ResultPrefix}failed The update failed and no copy of the previous version was kept. Install it again with: {CommandFor(version, folder)}");
+        }
+
+        text.AppendLine(":restart");
+        if (restart is { } ui)
+        {
+            text.AppendLine($"start \"\" {string.Join(' ', new[] { ui.File }.Concat(ui.Arguments).Select(Quote))}");
+        }
+
+        return text.ToString().ReplaceLineEndings("\r\n");
+    }
+
+    private static string Quote(string part) => part.Length > 0 && part.All(c => !char.IsWhiteSpace(c) && c != '"') ? part : "\"" + part + "\"";
+}

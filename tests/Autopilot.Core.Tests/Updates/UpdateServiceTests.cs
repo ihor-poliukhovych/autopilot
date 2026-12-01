@@ -1,0 +1,720 @@
+using System.Net;
+using System.Text.Json;
+using Autopilot.Core.Jobs;
+using Autopilot.Core.Pool;
+using Autopilot.Core.Updates;
+using Autopilot.Core.Workspace;
+using Microsoft.Data.Sqlite;
+
+namespace Autopilot.Core.Tests.Updates;
+
+/// <summary>The check against a fake commits feed and the update with a fake git and dotnet, in a temporary workspace.</summary>
+public sealed class UpdateServiceTests : IDisposable
+{
+    private const string HeadUrl = "https://feed.test/commits/main";
+    private const string CompareBase = "https://feed.test/compare/";
+    private const string Head = "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432";
+
+    private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+    private readonly FakeFeed _feed = new();
+    private readonly FakeRunner _runner = new();
+    private readonly FakeLauncher _launcher = new();
+    private readonly HashSet<int> _alive = [];
+
+    public UpdateServiceTests()
+    {
+        Directory.CreateDirectory(Path.Combine(Clone, ".git"));
+        _runner.Answer = Healthy;
+    }
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_temp))
+        {
+            Directory.Delete(_temp, recursive: true);
+        }
+    }
+
+    // ---------- fakes ----------
+
+    private sealed class FakeFeed : HttpMessageHandler
+    {
+        public Dictionary<string, Func<HttpResponseMessage>> Routes { get; } = [];
+
+        public List<HttpRequestMessage> Requests { get; } = [];
+
+        public Exception? Failure { get; set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            if (Failure is not null)
+            {
+                throw Failure;
+            }
+
+            return Task.FromResult(Routes.TryGetValue(request.RequestUri!.ToString(), out var make) ? make() : new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
+    }
+
+    private sealed class FakeRunner : IUpdateRunner
+    {
+        /// <summary>Every call as program followed by its arguments.</summary>
+        public List<string[]> Calls { get; } = [];
+
+        public Func<string[], RunOutcome> Answer { get; set; } = _ => new RunOutcome(0, "ok");
+
+        public Task<RunOutcome> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory, CancellationToken ct)
+        {
+            string[] call = [file, .. arguments];
+            Calls.Add(call);
+            return Task.FromResult(Answer(call));
+        }
+
+        public bool Ran(string file, string firstArgument) => Calls.Any(c => c[0] == file && c.Length > 1 && c[1] == firstArgument);
+    }
+
+    private sealed class FakeLauncher : IJobLauncher
+    {
+        public List<(string File, string[] Arguments)> Launched { get; } = [];
+
+        public int Launch(string fileName, IReadOnlyList<string> arguments, string workingDirectory)
+        {
+            Launched.Add((fileName, [.. arguments]));
+            return 1;
+        }
+    }
+
+    /// <summary>A clean clone on main with a working git and dotnet.</summary>
+    private static RunOutcome Healthy(string[] call) => call switch
+    {
+        ["git", "status", ..] => new RunOutcome(0, string.Empty),
+        ["git", "rev-parse", ..] => new RunOutcome(0, "main\n"),
+        ["git", "rev-list", ..] => new RunOutcome(0, "1234\n"),
+        ["dotnet", "tool", "list", ..] => new RunOutcome(0, "Package Id   Version   Commands\nautopilot    0.9.0     autopilot\n"),
+        _ => new RunOutcome(0, "ok"),
+    };
+
+    // ---------- helpers ----------
+
+    private string Clone => Path.Combine(_temp, "clone");
+
+    private string ToolsFolder => Path.Combine(_temp, "tools");
+
+    private Workspace.Workspace NewWorkspace() => new(Path.Combine(_temp, "ws"));
+
+    private UpdateService Service(Workspace.Workspace? workspace = null, string? commit = "abc1234", bool inPlace = true, bool globalTool = true, DateTimeOffset? now = null, string? clone = null) =>
+        new(workspace ?? NewWorkspace(), new UpdateOptions
+        {
+            Current = new AppVersion("0.9.0", commit),
+            Feed = new CommitFeedOptions { HeadUrl = HeadUrl, CompareUrl = CompareBase + "{base}...{head}", CompareWebUrl = "https://feed.test/web/{base}...{head}" },
+            Http = new HttpClient(_feed),
+            Runner = _runner,
+            Launcher = _launcher,
+            IsProcessAlive = _alive.Contains,
+            ToolsFolder = ToolsFolder,
+            ProcessPath = globalTool ? Path.Combine(ToolsFolder, "autopilot.exe") : Path.Combine(_temp, "elsewhere", "autopilot.exe"),
+            RunsInPlace = inPlace,
+            OwnPid = 777,
+            BuiltFrom = clone ?? Clone,
+            Now = () => now ?? new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero),
+        });
+
+    private static HttpResponseMessage Json(object body) => new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(body)) };
+
+    /// <summary>Main is at <see cref="Head"/>, two commits ahead of abc1234.</summary>
+    private void MainIsAhead()
+    {
+        _feed.Routes[HeadUrl] = () => Json(new { sha = Head, commit = new { message = "fix: third\n\nbody" } });
+        _feed.Routes[$"{CompareBase}abc1234...{Head}"] = () => Json(new
+        {
+            status = "ahead",
+            ahead_by = 2,
+            commits = new object[]
+            {
+                new { sha = "1111111aaaa", commit = new { message = "feat: first" } },
+                new { sha = Head, commit = new { message = "fix: third" } },
+            },
+        });
+    }
+
+    private void MainIsAt(string sha) => _feed.Routes[HeadUrl] = () => Json(new { sha, commit = new { message = "x" } });
+
+    private static UpdateInfo Info() => new(Head, 2, [new CommitLine("9f8e7d6", "fix: third")], "https://feed.test/web/abc1234...9f8e7d6");
+
+    private void RegisterProject(Workspace.Workspace workspace, string key = "shop")
+    {
+        var repo = Path.Combine(_temp, "repo-" + key);
+        Directory.CreateDirectory(Path.Combine(repo, ".git"));
+        new ProjectRegistry(workspace).Add(new NewProject(key, repo));
+    }
+
+    private void StorePackage(string version)
+    {
+        var folder = Path.Combine(ToolsFolder, ".store", "autopilot", version, "autopilot", version);
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, $"autopilot.{version}.nupkg"), "old package");
+    }
+
+    private string UpdatesFolder(Workspace.Workspace w) => Path.Combine(w.Root, "updates");
+
+    // ---------- the check ----------
+
+    [Fact]
+    public async Task Commits_behind_main_are_found_newest_first_with_a_link_to_the_comparison()
+    {
+        MainIsAhead();
+
+        var status = await Service().StatusAsync(force: true, default);
+
+        Assert.Equal(UpdateOutcome.Available, status.Outcome);
+        Assert.Equal(2, status.Latest!.Behind);
+        Assert.Equal("9f8e7d6", status.Latest.HeadShort);
+        Assert.Equal(["fix: third", "feat: first"], status.Latest.Commits.Select(c => c.Subject));
+        Assert.Equal("https://feed.test/web/abc1234...9f8e7d6", status.Latest.CompareUrl);
+        Assert.Equal("0.9.0 (abc1234)", status.Current.Display);
+    }
+
+    [Fact]
+    public async Task The_same_commit_is_up_to_date()
+    {
+        MainIsAt("abc1234def5678abc1234def5678abc1234def56");
+
+        var status = await Service().StatusAsync(force: true, default);
+
+        Assert.Equal(UpdateOutcome.UpToDate, status.Outcome);
+        Assert.Null(status.Latest);
+        Assert.Single(_feed.Requests);
+    }
+
+    [Fact]
+    public async Task A_build_that_is_ahead_of_main_has_nothing_to_install()
+    {
+        _feed.Routes[HeadUrl] = () => Json(new { sha = Head, commit = new { message = "x" } });
+        _feed.Routes[$"{CompareBase}abc1234...{Head}"] = () => Json(new { status = "behind", ahead_by = 0, commits = Array.Empty<object>() });
+
+        Assert.Equal(UpdateOutcome.UpToDate, (await Service().StatusAsync(force: true, default)).Outcome);
+    }
+
+    [Fact]
+    public async Task A_commit_github_does_not_know_still_shows_that_main_differs()
+    {
+        _feed.Routes[HeadUrl] = () => Json(new { sha = Head, commit = new { message = "fix: third" } });
+
+        var status = await Service().StatusAsync(force: true, default);
+
+        Assert.Equal(UpdateOutcome.Available, status.Outcome);
+        Assert.Null(status.Latest!.Behind);
+        Assert.Equal("fix: third", Assert.Single(status.Latest.Commits).Subject);
+    }
+
+    [Fact]
+    public async Task A_build_without_a_commit_cannot_compare_and_asks_nothing()
+    {
+        MainIsAhead();
+
+        var status = await Service(commit: null).StatusAsync(force: true, default);
+
+        Assert.Equal(UpdateOutcome.Unknown, status.Outcome);
+        Assert.Empty(_feed.Requests);
+    }
+
+    [Fact]
+    public async Task Offline_is_silence_not_an_error()
+    {
+        _feed.Failure = new HttpRequestException("no network");
+
+        var status = await Service().StatusAsync(force: true, default);
+
+        Assert.Equal(UpdateOutcome.Unknown, status.Outcome);
+        Assert.Null(status.Latest);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.NotFound)]
+    public async Task A_rate_limited_or_broken_feed_is_silence_too(HttpStatusCode code)
+    {
+        _feed.Routes[HeadUrl] = () => new HttpResponseMessage(code);
+
+        Assert.Equal(UpdateOutcome.Unknown, (await Service().StatusAsync(force: true, default)).Outcome);
+    }
+
+    [Fact]
+    public async Task A_garbled_answer_is_silence_too()
+    {
+        _feed.Routes[HeadUrl] = () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>not json</html>") };
+
+        Assert.Equal(UpdateOutcome.Unknown, (await Service().StatusAsync(force: true, default)).Outcome);
+    }
+
+    [Fact]
+    public async Task Offline_keeps_what_the_last_check_found()
+    {
+        var workspace = NewWorkspace();
+        MainIsAhead();
+        await Service(workspace).StatusAsync(force: true, default);
+        _feed.Failure = new HttpRequestException("no network");
+
+        var status = await Service(workspace).StatusAsync(force: true, default);
+
+        Assert.Equal(2, status.Latest!.Behind);
+    }
+
+    [Fact]
+    public async Task The_check_sends_plain_requests_and_nothing_about_the_person_or_the_project()
+    {
+        var workspace = NewWorkspace();
+        RegisterProject(workspace, "secret-project");
+        MainIsAhead();
+
+        await Service(workspace).StatusAsync(force: true, default);
+
+        Assert.Equal([HeadUrl, $"{CompareBase}abc1234...{Head}"], _feed.Requests.Select(r => r.RequestUri!.ToString()));
+        foreach (var request in _feed.Requests)
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Null(request.Content);
+            Assert.Null(request.Headers.Authorization);
+            Assert.False(request.Headers.Contains("Cookie"));
+            Assert.Equal("autopilot-update-check", request.Headers.UserAgent.ToString());
+            Assert.DoesNotContain(Environment.UserName, request.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("secret-project", request.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain(_temp, request.ToString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task With_the_check_turned_off_nothing_is_sent()
+    {
+        MainIsAhead();
+        var service = Service();
+        service.Settings.SetEnabled(false);
+
+        var status = await service.StatusAsync(force: false, default);
+
+        Assert.Empty(_feed.Requests);
+        Assert.False(status.CheckEnabled);
+        Assert.Null(status.Latest);
+        Assert.Null(status.Outcome);
+    }
+
+    [Fact]
+    public async Task The_daily_check_asks_at_most_once_a_day()
+    {
+        var workspace = NewWorkspace();
+        MainIsAt("abc1234def");
+        var start = new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero);
+
+        await Service(workspace, now: start).StatusAsync(force: false, default);
+        await Service(workspace, now: start.AddHours(23)).StatusAsync(force: false, default);
+        Assert.Single(_feed.Requests);
+
+        await Service(workspace, now: start.AddHours(25)).StatusAsync(force: false, default);
+        Assert.Equal(2, _feed.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_failed_check_also_counts_for_the_day_so_offline_does_not_retry_on_every_page()
+    {
+        var workspace = NewWorkspace();
+        _feed.Failure = new HttpRequestException("no network");
+        var start = new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero);
+
+        await Service(workspace, now: start).StatusAsync(force: false, default);
+        await Service(workspace, now: start.AddMinutes(5)).StatusAsync(force: false, default);
+
+        Assert.Single(_feed.Requests);
+    }
+
+    [Fact]
+    public async Task The_button_checks_at_once_even_when_the_daily_check_is_off()
+    {
+        MainIsAhead();
+        var service = Service();
+        service.Settings.SetEnabled(false);
+
+        var status = await service.StatusAsync(force: true, default);
+
+        Assert.Equal(2, status.Latest!.Behind);
+    }
+
+    [Fact]
+    public async Task A_stored_finding_that_the_installed_build_has_caught_up_with_is_dropped()
+    {
+        var workspace = NewWorkspace();
+        MainIsAhead();
+        await Service(workspace).StatusAsync(force: true, default);
+
+        Assert.Null(Service(workspace, commit: "9f8e7d6").Snapshot().Latest);
+    }
+
+    [Fact]
+    public async Task A_finding_made_for_another_build_is_not_offered_to_a_newer_one()
+    {
+        var workspace = NewWorkspace();
+        MainIsAhead();
+        await Service(workspace).StatusAsync(force: true, default);
+
+        Assert.Null(Service(workspace, commit: "fff9999").Snapshot().Latest);
+    }
+
+    [Fact]
+    public async Task A_new_build_checks_again_at_once_and_offline_asks_only_once()
+    {
+        var workspace = NewWorkspace();
+        MainIsAhead();
+        await Service(workspace).StatusAsync(force: false, default);
+        _feed.Requests.Clear();
+        _feed.Failure = new HttpRequestException("no network");
+
+        var first = await Service(workspace, commit: "fff9999").StatusAsync(force: false, default);
+        await Service(workspace, commit: "fff9999").StatusAsync(force: false, default);
+
+        Assert.Null(first.Latest);
+        Assert.Single(_feed.Requests);
+    }
+
+    // ---------- the update ----------
+
+    [Fact]
+    public async Task The_update_pulls_packs_and_installs_what_a_person_does_by_hand()
+    {
+        var workspace = NewWorkspace();
+        StorePackage("0.9.0");
+        var lines = new List<string>();
+
+        var result = await Service(workspace).ApplyAsync(Info(), lines.Add, null, default);
+
+        Assert.Equal(UpdateState.Updated, result.State);
+        var folder = Path.Combine(UpdatesFolder(workspace), "0.9.0-main.1234");
+        Assert.Equal(
+            [
+                ["git", "status", "--porcelain"],
+                ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+                ["git", "pull", "--ff-only", "origin", "main"],
+                ["git", "rev-list", "--count", "HEAD"],
+                ["dotnet", "pack", Path.Combine("src", "Autopilot.Cli"), "-c", "Release", "-o", folder, "-p:Version=0.9.0-main.1234"],
+                ["dotnet", "tool", "update", "--global", "Autopilot", "--version", "0.9.0-main.1234", "--add-source", folder],
+            ],
+            _runner.Calls);
+        var progress = Service(workspace).ReadProgress();
+        Assert.StartsWith("updated ", progress.Result, StringComparison.Ordinal);
+        Assert.Contains("Kept the package of 0.9.0 to go back to.", progress.Lines);
+        Assert.Equal(lines.Count - 1, progress.Lines.Count);
+    }
+
+    [Fact]
+    public async Task A_clone_with_local_changes_is_refused_and_nothing_is_pulled()
+    {
+        _runner.Answer = c => c is ["git", "status", ..] ? new RunOutcome(0, " M src/File.cs\n") : Healthy(c);
+
+        var result = await Service().ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Refused, result.State);
+        Assert.Contains("local changes", result.Message, StringComparison.Ordinal);
+        Assert.Contains("git pull --ff-only origin main", result.Command, StringComparison.Ordinal);
+        Assert.False(_runner.Ran("git", "pull"));
+        Assert.False(_runner.Ran("dotnet", "pack"));
+    }
+
+    [Fact]
+    public async Task A_clone_on_another_branch_gets_the_commands()
+    {
+        _runner.Answer = c => c is ["git", "rev-parse", ..] ? new RunOutcome(0, "feature/x\n") : Healthy(c);
+
+        var result = await Service().ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Manual, result.State);
+        Assert.Contains("feature/x", result.Message, StringComparison.Ordinal);
+        Assert.False(_runner.Ran("git", "pull"));
+    }
+
+    [Fact]
+    public async Task Without_a_known_clone_the_commands_are_shown()
+    {
+        var result = await Service(clone: Path.Combine(_temp, "gone")).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Manual, result.State);
+        Assert.Contains("git pull --ff-only origin main", result.Command, StringComparison.Ordinal);
+        Assert.Contains("dotnet pack src/Autopilot.Cli -c Release -o artifacts", result.Command, StringComparison.Ordinal);
+        Assert.Contains("dotnet tool update --global Autopilot --add-source artifacts", result.Command, StringComparison.Ordinal);
+        Assert.Empty(_runner.Calls);
+    }
+
+    [Fact]
+    public async Task A_folder_that_is_not_a_git_checkout_gets_the_commands()
+    {
+        var plain = Path.Combine(_temp, "plain");
+        Directory.CreateDirectory(plain);
+
+        var result = await Service(clone: plain).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Manual, result.State);
+        Assert.Contains("not a git checkout", result.Message, StringComparison.Ordinal);
+        Assert.Empty(_runner.Calls);
+    }
+
+    [Fact]
+    public async Task A_chosen_clone_wins_over_the_one_the_build_came_from()
+    {
+        var workspace = NewWorkspace();
+        var other = Path.Combine(_temp, "other");
+        Directory.CreateDirectory(Path.Combine(other, ".git"));
+        var service = Service(workspace);
+        service.Settings.SetClone(other);
+
+        Assert.Equal((other, "chosen"), service.ResolveClone());
+        service.Settings.SetClone(null);
+        Assert.Equal((Clone, "built"), service.ResolveClone());
+    }
+
+    [Fact]
+    public async Task A_copy_that_is_not_a_global_tool_gets_the_commands_instead_of_a_failure()
+    {
+        var result = await Service(globalTool: false).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Manual, result.State);
+        Assert.Contains("dotnet tool update --global Autopilot --add-source artifacts", result.Command, StringComparison.Ordinal);
+        Assert.Empty(_runner.Calls);
+    }
+
+    [Fact]
+    public async Task A_failed_pull_stops_before_anything_is_built_or_installed()
+    {
+        _runner.Answer = c => c is ["git", "pull", ..] ? new RunOutcome(1, "fatal: not possible to fast-forward") : Healthy(c);
+
+        var result = await Service().ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Failed, result.State);
+        Assert.False(_runner.Ran("dotnet", "pack"));
+        Assert.False(_runner.Ran("dotnet", "tool"));
+    }
+
+    [Fact]
+    public async Task A_failed_pack_leaves_the_installed_tool_alone()
+    {
+        _runner.Answer = c => c is ["dotnet", "pack", ..] ? new RunOutcome(1, "error CS1002") : Healthy(c);
+
+        var result = await Service().ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Failed, result.State);
+        Assert.Contains("unchanged", result.Message, StringComparison.Ordinal);
+        Assert.False(_runner.Ran("dotnet", "tool"));
+    }
+
+    [Fact]
+    public async Task A_build_without_a_commit_is_not_updated()
+    {
+        var result = await Service(commit: null).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Refused, result.State);
+        Assert.Empty(_runner.Calls);
+    }
+
+    [Fact]
+    public async Task The_update_is_refused_while_the_pool_runs()
+    {
+        var workspace = NewWorkspace();
+        RegisterProject(workspace);
+        _alive.Add(4321);
+        new PoolStateStore(workspace, "shop").Beat(4321, DateTimeOffset.UtcNow);
+
+        var result = await Service(workspace, now: DateTimeOffset.UtcNow).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Refused, result.State);
+        Assert.Contains("shop", result.Message, StringComparison.Ordinal);
+        Assert.Contains("pool is running", result.Message, StringComparison.Ordinal);
+        Assert.Empty(_runner.Calls);
+    }
+
+    [Fact]
+    public async Task A_pool_whose_process_is_gone_does_not_block()
+    {
+        var workspace = NewWorkspace();
+        RegisterProject(workspace);
+        new PoolStateStore(workspace, "shop").Beat(4321, DateTimeOffset.UtcNow);
+
+        var result = await Service(workspace, now: DateTimeOffset.UtcNow).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Updated, result.State);
+    }
+
+    [Fact]
+    public async Task The_update_is_refused_while_a_job_runs()
+    {
+        var workspace = NewWorkspace();
+        RegisterProject(workspace);
+        var jobs = new JobService(workspace, "shop", _alive.Contains);
+        var job = jobs.Create("7");
+        _alive.Add(555);
+        jobs.MarkRunning(job.Id, 555);
+
+        var result = await Service(workspace).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Refused, result.State);
+        Assert.Contains("job is running", result.Message, StringComparison.Ordinal);
+        Assert.Empty(_runner.Calls);
+    }
+
+    [Fact]
+    public async Task The_update_is_refused_while_a_run_holds_the_project_lock()
+    {
+        var workspace = NewWorkspace();
+        RegisterProject(workspace);
+        _alive.Add(901);
+        new ProjectRunLock(workspace, _alive.Contains, () => 901).Acquire("shop", "implement 7");
+
+        var result = await Service(workspace).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Refused, result.State);
+        Assert.Contains("a run is active", result.Message, StringComparison.Ordinal);
+    }
+
+    // ---------- rollback ----------
+
+    [Fact]
+    public async Task A_failed_install_that_left_the_old_version_in_place_is_reported_as_rolled_back()
+    {
+        StorePackage("0.9.0");
+        _runner.Answer = c => c is ["dotnet", "tool", "update", ..] ? new RunOutcome(1, "error: could not install") : Healthy(c);
+
+        var result = await Service().ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.RolledBack, result.State);
+        Assert.Contains("0.9.0 is still installed", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_failed_install_that_broke_the_tool_puts_the_kept_package_back()
+    {
+        var workspace = NewWorkspace();
+        StorePackage("0.9.0");
+        _runner.Answer = c => c switch
+        {
+            ["dotnet", "tool", "list", ..] => new RunOutcome(0, "Package Id   Version   Commands\n"),
+            ["dotnet", "tool", "update", _, _, "--version", "0.9.0-main.1234", ..] => new RunOutcome(1, "error"),
+            _ => Healthy(c),
+        };
+
+        var result = await Service(workspace).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.RolledBack, result.State);
+        var previous = Path.Combine(UpdatesFolder(workspace), "previous");
+        Assert.Equal(["dotnet", "tool", "update", "--global", "Autopilot", "--version", "0.9.0", "--add-source", previous], _runner.Calls.Last());
+        Assert.True(File.Exists(Path.Combine(previous, "Autopilot.0.9.0.nupkg")));
+        Assert.StartsWith("rollback ", Service(workspace).ReadProgress().Result, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task When_the_old_version_cannot_be_put_back_the_message_gives_the_command()
+    {
+        StorePackage("0.9.0");
+        _runner.Answer = c => c switch
+        {
+            ["dotnet", "tool", "list", ..] => new RunOutcome(0, string.Empty),
+            ["dotnet", "tool", "update", ..] => new RunOutcome(1, "error"),
+            _ => Healthy(c),
+        };
+
+        var result = await Service().ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Failed, result.State);
+        Assert.Contains("dotnet tool update --global Autopilot --version 0.9.0", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_a_kept_package_a_broken_install_is_reported_with_the_command_to_repair_it()
+    {
+        _runner.Answer = c => c switch
+        {
+            ["dotnet", "tool", "list", ..] => new RunOutcome(0, string.Empty),
+            ["dotnet", "tool", "update", ..] => new RunOutcome(1, "error"),
+            _ => Healthy(c),
+        };
+
+        var result = await Service().ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Failed, result.State);
+        Assert.Contains("--version 0.9.0-main.1234", result.Message, StringComparison.Ordinal);
+    }
+
+    // ---------- Windows: finish after exit ----------
+
+    [Fact]
+    public async Task Where_files_are_locked_the_install_is_handed_to_a_script_that_waits_for_the_program_to_exit()
+    {
+        var workspace = NewWorkspace();
+        StorePackage("0.9.0");
+
+        var result = await Service(workspace, inPlace: false).ApplyAsync(Info(), null, new UpdateRestart("C:\\tools\\autopilot.exe", ["ui", "--no-open"], 31), default);
+
+        Assert.Equal(UpdateState.Scheduled, result.State);
+        Assert.False(_runner.Ran("dotnet", "tool"));
+        Assert.True(_runner.Ran("dotnet", "pack"));
+        var launched = Assert.Single(_launcher.Launched);
+        Assert.Equal("cmd.exe", launched.File);
+        var script = File.ReadAllText(launched.Arguments[1]);
+        Assert.Contains("tasklist /FI \"PID eq 777\"", script, StringComparison.Ordinal);
+        Assert.Contains("taskkill /PID 31 /T /F", script, StringComparison.Ordinal);
+        Assert.Contains("dotnet tool update --global Autopilot --version 0.9.0-main.1234 --add-source", script, StringComparison.Ordinal);
+        Assert.Contains("dotnet tool update --global Autopilot --version 0.9.0 --add-source", script, StringComparison.Ordinal);
+        Assert.Contains("start \"\" C:\\tools\\autopilot.exe ui --no-open", script, StringComparison.Ordinal);
+        Assert.Contains("RESULT updated", script, StringComparison.Ordinal);
+        Assert.Contains("RESULT rollback", script, StringComparison.Ordinal);
+        Assert.Contains("\r\n", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_log_of_a_script_that_is_still_running_has_no_result_yet()
+    {
+        var service = Service();
+        Directory.CreateDirectory(Path.GetDirectoryName(service.LogPath)!);
+        File.WriteAllLines(service.LogPath, ["> git pull", "Running: dotnet tool update"]);
+
+        var progress = service.ReadProgress();
+
+        Assert.Null(progress.Result);
+        Assert.Equal(2, progress.Lines.Count);
+    }
+
+    // ---------- small pieces ----------
+
+    [Fact]
+    public void The_version_is_read_with_its_short_commit()
+    {
+        Assert.Equal(new AppVersion("0.9.3", "7cf4dde"), AppVersion.Parse("0.9.3+7cf4dde80db6fd147577bcc22d9dbc5056e7f339"));
+        Assert.Equal(new AppVersion("0.9.3", null), AppVersion.Parse("0.9.3"));
+        Assert.Equal(new AppVersion("0.9.3", null), AppVersion.Parse("0.9.3+build.5"));
+        Assert.Equal("0.9.3 (7cf4dde)", AppVersion.Parse("0.9.3+7cf4dde80db6").Display);
+        Assert.Equal("0.9.0", AppVersion.Parse("0.9.0-main.1234+abc1234").BaseNumber);
+        Assert.Equal("0.0.0", AppVersion.Parse(null).Number);
+        Assert.Matches(@"^\d+\.\d+\.\d+", AppVersion.Current().Number);
+    }
+
+    [Fact]
+    public void The_installed_version_is_read_from_the_tool_list()
+    {
+        Assert.Equal("0.9.0", UpdateService.InstalledVersion("Package Id   Version   Commands\n-----\nautopilot    0.9.0     autopilot\nother   1.0.0   other\n"));
+        Assert.Null(UpdateService.InstalledVersion("Package Id   Version   Commands\n"));
+    }
+
+    [Fact]
+    public void A_program_inside_the_tools_folder_is_a_global_tool()
+    {
+        Assert.Equal(InstallKind.GlobalTool, Service().Install());
+        Assert.Equal(InstallKind.Other, Service(globalTool: false).Install());
+    }
+
+    [Fact]
+    public void The_build_knows_the_clone_it_came_from()
+    {
+        var built = new UpdateService(NewWorkspace(), new UpdateOptions()).ResolveClone();
+
+        Assert.Equal("built", built.Source);
+        Assert.True(File.Exists(Path.Combine(built.Path!, "Autopilot.slnx")), built.Path);
+    }
+}

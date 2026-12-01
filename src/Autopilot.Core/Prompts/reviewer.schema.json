@@ -2,7 +2,20 @@
   "type": "object",
   "properties": {
     "verdict": { "type": "string", "enum": ["approve", "request-changes"] },
-    "findings": { "type": "array", "items": { "type": "string" } }
+    "findings": { "type": "array", "items": { "type": "string" } },
+    "acceptanceTestResults": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "acceptanceTest": { "type": "string" },
+          "status": { "type": "string", "enum": ["passed", "failed", "manual", "not-covered"] },
+          "detail": { "type": "string" }
+        },
+        "required": ["acceptanceTest", "status"],
+        "additionalProperties": false
+      }
+    }
   },
   "required": ["verdict", "findings"],
   "additionalProperties": false

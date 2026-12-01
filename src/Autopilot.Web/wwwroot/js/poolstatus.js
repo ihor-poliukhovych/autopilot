@@ -442,6 +442,7 @@ const EVENT_TEXT = {
   PersonApproved: () => ['You approved the run', 'ok'],
   PersonRejected: () => ['You sent the run back', 'run'],
   Fail: () => ['The run failed', 'bad'],
+  AgentFailed: t => [`${t}: the agent failed`, 'bad'],
   Cancel: () => ['The run was cancelled', 'idle'],
   Retry: () => ['The run was retried', 'run'],
   TaskMerged: t => [`${t} merged into the integration branch`, 'ok'],
@@ -455,7 +456,7 @@ export function eventView(entry) {
   const task = entry?.taskId ? '#' + entry.taskId : 'A task';
   const [text, tone] = (EVENT_TEXT[entry?.event] ?? (() => [entry?.event ?? '', 'idle']))(task);
   const detail = entry?.detail && entry.detail !== 'merged' ? entry.detail : '';
-  return { text: detail && (entry.event === 'TaskParked' || entry.event === 'TaskMerged' || entry.event === 'SlotGranted') ? `${text}: ${detail}` : text, tone };
+  return { text: detail && (entry.event === 'TaskParked' || entry.event === 'TaskMerged' || entry.event === 'SlotGranted' || entry.event === 'AgentFailed' || entry.event === 'Fail') ? `${text}: ${detail}` : text, tone };
 }
 
 /** The event list: newest first, capped unless `all`. Returns the rows and how many are left out. */
@@ -476,4 +477,12 @@ export function overrides(settings) {
     if (settings[key] !== undefined && settings[key] !== value) changed[key] = value;
   }
   return changed;
+}
+
+/** The red banner text when the agent could not run: "The agent could not start: <reason>. Fix it and Run pool again". Null when it could. */
+export function agentFailureText(status) {
+  const f = status?.agentFailure;
+  if (!f) return null;
+  const reason = String(f.reason || 'the agent ended with an error').trim().replace(/[.\s]+$/, '');
+  return `The agent could not start: ${reason}. Fix it and Run pool again`;
 }

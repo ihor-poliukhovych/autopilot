@@ -170,9 +170,10 @@ public sealed record ProjectDraft
             RiskPaths = Clean(RiskPaths),
             Context = Clean(Context),
             Identity = new IdentityConfig { Name = Identity.Name.Trim(), Email = Identity.Email.Trim() },
-            BranchTemplate = Template(BranchTemplate),
-            CommitTemplate = Template(CommitTemplate),
-            PrTitleTemplate = Template(PrTitleTemplate),
+            // Null leaves the saved template alone; an empty value clears it (the default applies).
+            BranchTemplate = BranchTemplate is null ? current.BranchTemplate : Template(BranchTemplate),
+            CommitTemplate = CommitTemplate is null ? current.CommitTemplate : Template(CommitTemplate),
+            PrTitleTemplate = PrTitleTemplate is null ? current.PrTitleTemplate : Template(PrTitleTemplate),
             Trust = Trust,
             RepoAssets = RepoAssets,
             Gate = current.Gate with

@@ -96,7 +96,19 @@ public sealed class TriageStore(string projectRoot, string? dataFolder = null)
         text.AppendLine();
         text.AppendLine(result.Reason);
         text.AppendLine();
-        text.AppendLine("## Acceptance criteria");
+        if (result.AcceptanceTests is { Count: > 0 })
+        {
+            text.AppendLine("## Acceptance tests (from the person, unchanged)");
+            text.AppendLine();
+            foreach (var test in result.AcceptanceTests)
+            {
+                text.AppendLine($"- {test}");
+            }
+
+            text.AppendLine();
+        }
+
+        text.AppendLine("## Acceptance criteria (from triage)");
         text.AppendLine();
         if (result.AcceptanceCriteria.Count == 0)
         {

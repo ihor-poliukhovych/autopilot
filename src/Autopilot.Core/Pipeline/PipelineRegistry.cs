@@ -84,11 +84,11 @@ public static class PipelineRegistry
     private static PipelineDefinition CreateSimple() => new(
         Simple,
         "Simple",
-        "Triage the item, run the implementer once, review the change in one round, check it with the gate (build and tests) and publish a draft pull request. The default.",
+        "Triage the item, run the implementer once, review the change (a second implementer round and review when the reviewer asks for changes), check it with the gate (build and tests) and publish a draft pull request. The default.",
         [
             new("triage", "Triage", [new("triage", "Triage")]),
             new("implement", "Implement", [new("implement", "Implementer run", new Dictionary<string, string> { ["runs"] = "1" })]),
-            new("review", "Review", [new("review", "Review round", new Dictionary<string, string> { ["rounds"] = "1", ["reviewerDepth"] = "standard" })]),
+            new("review", "Review", [new("review", "Review round", new Dictionary<string, string> { ["rounds"] = "2", ["reviewerDepth"] = "standard" })]),
             new("gate", "Gate", [new(GateStepId, "Gate: build and tests", GateDefaults("build,tests"))]),
             new("publish", "Publish", [new("publish", "Publish")]),
         ]);

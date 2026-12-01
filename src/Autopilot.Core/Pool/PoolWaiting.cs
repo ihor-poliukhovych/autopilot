@@ -38,6 +38,7 @@ public static class PoolWaitCodes
     public const string DecisionLimit = "decision-limit";
     public const string Paused = "paused";
     public const string TriageElsewhere = "triage-elsewhere";
+    public const string AgentFailed = "agent-failed";
 }
 
 /// <summary>Why one task waits: its group, a reason code, the task it waits for (if any) and a short text.</summary>
@@ -66,11 +67,17 @@ public static partial class PoolWaiting
     /// <param name="slot">The pool slot of the task when it has one in state "waiting".</param>
     /// <param name="pause">The pool's current pause, if any.</param>
     /// <param name="masterAnswers">True when the pool master answers triage questions (unattended with the master on).</param>
-    public static PoolWaitReason Classify(string id, string? readiness, ParkedTask? parked, PoolSlot? slot, PoolPause? pause, bool masterAnswers)
+    /// <param name="agentFailure">The reason the agent of this task ended in an error in the last run, if it did.</param>
+    public static PoolWaitReason Classify(string id, string? readiness, ParkedTask? parked, PoolSlot? slot, PoolPause? pause, bool masterAnswers, string? agentFailure = null)
     {
         if (parked is not null)
         {
             return OfParked(id, parked);
+        }
+
+        if (agentFailure is not null)
+        {
+            return new(id, PoolWaitGroup.You, PoolWaitCodes.AgentFailed, null, "failed to start");
         }
 
         var word = readiness?.Trim() ?? string.Empty;
@@ -95,7 +102,7 @@ public static partial class PoolWaiting
 
         if (pause is not null)
         {
-            return new(id, PoolWaitGroup.Pool, PoolWaitCodes.Paused, null, pause.RetryAt is null ? "the pool is paused" : "the pool is paused and resumes by itself");
+            return new(id, PoolWaitGroup.Pool, PoolWaitCodes.Paused, null, pause.RetryAt is null ? "the pool is paused" : "the pool is paused until its retry time");
         }
 
         if (slot is { State: "waiting", Detail: { } held } && SharesFiles().Match(held) is { Success: true } files)
