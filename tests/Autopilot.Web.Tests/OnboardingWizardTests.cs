@@ -61,6 +61,32 @@ public sealed class OnboardingWizardTests
         Assert.NotEqual("", first.GetProperty("reason").GetString());
     }
 
+    [Theory]
+    [InlineData("account-status-timeout")]
+    [InlineData("account-probe-timeout")]
+    [InlineData("account-cli-missing")]
+    [InlineData("account-not-boolean")]
+    public void The_servers_timeout_missing_cli_and_malformed_answers_are_unknown_not_signed_out(string scenario)
+    {
+        if (Page(scenario) is not { } r) return;
+        var first = r.GetProperty("first");
+        Assert.Contains("Could not check", first.GetProperty("text").GetString());
+        Assert.False(first.GetProperty("claimsSignedIn").GetBoolean());
+        Assert.False(first.GetProperty("signIn").GetBoolean());
+        Assert.True(first.GetProperty("checkAgain").GetBoolean());
+        Assert.True(first.GetProperty("analyzeDisabled").GetBoolean());
+    }
+
+    [Fact]
+    public void A_failed_real_call_after_a_stored_profile_is_not_signed_in()
+    {
+        if (Page("account-real-call-failed") is not { } r) return;
+        var first = r.GetProperty("first");
+        Assert.Contains("not signed in", first.GetProperty("text").GetString());
+        Assert.True(first.GetProperty("signIn").GetBoolean());
+        Assert.True(first.GetProperty("analyzeDisabled").GetBoolean());
+    }
+
     [Fact]
     public void Check_again_after_signing_in_removes_the_notice_and_enables_analyze()
     {

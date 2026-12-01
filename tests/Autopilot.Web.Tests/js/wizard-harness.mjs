@@ -510,8 +510,18 @@ switch (scenario) {
   case 'account-signed-in':
   case 'account-not-signed-in':
   case 'account-unknown':
-  case 'account-check-again': {
-    if (scenario === 'account-not-signed-in' || scenario === 'account-check-again') account = { loggedIn: false, problem: 'Not logged in', signInCommand: 'claude auth login' };
+  case 'account-check-again':
+  case 'account-status-timeout':
+  case 'account-probe-timeout':
+  case 'account-cli-missing':
+  case 'account-not-boolean':
+  case 'account-real-call-failed': {
+    if (scenario === 'account-not-signed-in' || scenario === 'account-check-again') account = { loggedIn: false, problem: 'Claude Code is not signed in on this computer.', signInCommand: 'claude auth login' };
+    if (scenario === 'account-status-timeout') account = { loggedIn: false, problem: '"claude auth status" did not answer in 30 seconds.' };
+    if (scenario === 'account-probe-timeout') account = { loggedIn: false, problem: 'The profile says signed in, but a real call failed: Claude Code did not answer in 90 seconds.' };
+    if (scenario === 'account-cli-missing') account = { loggedIn: false, problem: 'Claude Code was not found ("claude"). Install it or put claude on PATH.' };
+    if (scenario === 'account-not-boolean') account = { loggedIn: 'true', email: 'me@example.com' };
+    if (scenario === 'account-real-call-failed') account = { loggedIn: false, problem: 'The profile says signed in, but a real call failed: Invalid API key · Please run /login' };
     if (scenario === 'account-unknown') account = new Error('claude was not found on PATH');
     const view = await mount();
     await settle();

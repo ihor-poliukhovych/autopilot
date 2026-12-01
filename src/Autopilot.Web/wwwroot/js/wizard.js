@@ -157,13 +157,22 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       }
       accountNotice.append(h('div', { class: 'banner warn', role: 'alert' }, body));
     };
+    // Server texts (ClaudeAuth.StatusAsync): "...did not answer in N seconds." (timeout) and "Claude Code was not found ..."
+    // (CLI missing) mean the check could not be done. "...is not signed in on this computer." and a failed real call
+    // after a stored profile mean not signed in. Anything else printed by the CLI is also not a sign-in answer.
+    const isUnknownProblem = problem => {
+      const p = problem || '';
+      if (/did not answer|was not found|ended with exit code/i.test(p)) return true;
+      if (/not signed in|not logged in|real call failed/i.test(p)) return false;
+      return p.length > 0 && !/sign|log ?in|auth/i.test(p);
+    };
     const checkAccount = async () => {
       let account;
       try { account = await get('/claude/account'); }
       catch (e) { showAccount('unknown', { problem: e.message }); return; }
       if (!account || typeof account.loggedIn !== 'boolean') showAccount('unknown', {});
       else if (account.loggedIn) showAccount('ok', account);
-      else if (/not found|timed out|timeout|could not (run|start|read)|cannot read/i.test(account.problem || '') && !/not (logged|signed) in/i.test(account.problem || '')) showAccount('unknown', account);
+      else if (isUnknownProblem(account.problem)) showAccount('unknown', account);
       else showAccount('no', account);
     };
     const run = () => busy(analyze, async () => {
