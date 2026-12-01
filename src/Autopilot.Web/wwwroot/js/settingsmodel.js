@@ -17,6 +17,9 @@ export const SECTIONS = [
     steps: [4], required: ['taskSource'],
     fields: ['taskSource', 'ado.organizationUrl', 'ado.project', 'ado.repository', 'ado.auth', 'ado.query',
       'ado.tokenVariable', 'ado.tenantVariable', 'ado.clientIdVariable', 'ado.clientSecretVariable'] },
+  // The pool settings are not in /setup: settingspool.js reads and saves them (PUT /pool/settings), so no draft fields here.
+  { id: 'pool', title: 'Pool', sentence: 'How many agents work at once, whether they run without a person, when, and on what budget.',
+    steps: [], fields: [], required: [], pool: true },
   { id: 'agent', title: 'Agent', sentence: 'Who the agent commits as, which model each role uses and its limits.',
     steps: [5], required: ['identity.name', 'identity.email'],
     fields: ['identity.name', 'identity.email', 'triage.model', 'implementer.model', 'reviewer.model', 'masterModel',

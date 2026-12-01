@@ -9,6 +9,7 @@ import { settingsNamingBlock } from './naming.js';
 import { repoAssetsBlock } from './repoassets.js';
 import { STEPS, trustField, runChecks, gateLimitProblems, MODEL_FIELDS, modelsSection, modelIdProblem } from './setupform.js';
 import { updateBlock } from './update.js';
+import { createPoolModel, poolField, poolDefaultText, poolRiskWarnings } from './settingspool.js';
 import { SECTIONS, STATUS_TEXT, createSettingsModel, getPath, setPath, sectionById } from './settingsmodel.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -26,6 +27,8 @@ export async function render({ view, key, refreshState }) {
   let knownModels = null;
   let detected = null; // filled only when "Detect from the repository" is pressed
   let current = SECTIONS[0].id;
+  let poolModel = null; // the pool settings are read only when the Pool section is first opened
+  const isDirty = id => (id === 'pool' ? !!poolModel && poolModel.isDirty() : model.isDirty(id));
 
   const right = h('div', { class: 'app-right settings-groups' });
   const barBox = h('div', { class: 'set-bar-box', 'aria-live': 'polite' });
@@ -49,9 +52,9 @@ export async function render({ view, key, refreshState }) {
       const status = model.status(s.id);
       button.classList.toggle('current', s.id === current);
       if (s.id === current) button.setAttribute('aria-current', 'true'); else button.removeAttribute('aria-current');
-      button.classList.toggle('dirty', model.isDirty(s.id));
+      button.classList.toggle('dirty', isDirty(s.id));
       clear(chip);
-      chip.append(model.isDirty(s.id) ? '● ' : '', badge(STATUS_TEXT[status], CHIP_KIND[status]));
+      chip.append(isDirty(s.id) ? '● ' : '', badge(STATUS_TEXT[status], CHIP_KIND[status]));
     }
   }
 
@@ -59,21 +62,23 @@ export async function render({ view, key, refreshState }) {
   function paintBar() {
     clear(barBox);
     paintNav();
-    if (!model.isDirty(current)) return;
+    if (!isDirty(current)) return;
     const s = sectionById(current);
     const result = h('div');
-    for (const w of riskWarnings(current, draft, model.saved())) {
+    const warnings = current === 'pool' ? poolRiskWarnings(poolModel.draft, poolModel.saved()) : riskWarnings(current, draft, model.saved());
+    for (const w of warnings) {
       barBox.append(h('div', { class: 'banner warn', role: 'alert', 'data-risk': w.id }, h('b', {}, `${w.title}. `), w.text, ' You will be asked to confirm when you save.'));
     }
     const save = h('button', { class: 'primary', type: 'button' }, `Save ${s.title}`);
     save.addEventListener('click', () => busy(save, () => saveSection(s.id, result)));
-    const undo = h('button', { type: 'button', onclick: () => { model.undo(s.id); open(s.id); } }, 'Undo');
+    const undo = h('button', { type: 'button', onclick: () => { if (s.id === 'pool') poolModel.undo(); else model.undo(s.id); open(s.id); } }, 'Undo');
     barBox.append(h('div', { class: 'set-bar', role: 'group', 'aria-label': 'Unsaved changes' },
       h('span', {}, h('b', {}, 'Unsaved changes'), ` in ${s.title}.`), undo, save), result);
   }
 
   async function saveSection(id, result) {
     clear(result);
+    if (id === 'pool') return savePool(result);
     try {
       const problems = id === 'agent'
         ? [...gateLimitProblems(draft, original),
@@ -92,6 +97,80 @@ export async function render({ view, key, refreshState }) {
     } catch (e) {
       result.append(h('div', { class: 'banner bad' }, h('b', {}, 'Not saved. '), ...(e.problems || [e.message]).map(p => h('div', {}, p))));
     }
+  }
+
+  /** Saves the Pool section: only the changed fields, under the names PUT /pool/settings accepts. */
+  async function savePool(result) {
+    try {
+      const problems = poolModel.problems();
+      if (problems.length) {
+        result.append(h('div', { class: 'banner bad' }, h('b', {}, 'Not saved. '), ...problems.map(p => h('div', {}, p))));
+        return;
+      }
+      if (poolRiskWarnings(poolModel.draft, poolModel.saved()).length) {
+        const ok = await ask({ title: 'Confirm a risky setting', confirm: 'Save anyway', danger: true,
+          body: poolRiskWarnings(poolModel.draft, poolModel.saved()).map(w => `${w.title}: ${w.text}`).join('\n\n') });
+        if (!ok) return;
+      }
+      await put(`${base(key)}/pool/settings`, poolModel.payload());
+      poolModel.markSaved();
+      toast('Saved Pool.');
+      paintBar();
+    } catch (e) {
+      result.append(h('div', { class: 'banner bad' }, h('b', {}, 'Not saved. '), ...(e.problems || [e.message]).map(p => h('div', {}, p))));
+    }
+  }
+
+  /** The Pool body. Read only now, when the section is opened. Edits go to the pool draft; the schedule saves on its own. */
+  async function poolBody(body) {
+    const [status, schedule, { scheduleBlock }] = await Promise.all([
+      get(`${base(key)}/pool/status`), get(`${base(key)}/pool/schedule`), import('./poolunattended.js')]);
+    if (current !== 'pool') return;
+    const s = status.settings;
+    if (!poolModel) poolModel = createPoolModel(s);
+    const d = poolModel.draft;
+    const maxC = s.maxConcurrency || 4;
+    const row = (f, control) => {
+      const line = h('p', { class: 'hint set-default', 'data-default-for': `pool.${f.key}` }, poolDefaultText(f));
+      if (poolModel.canReset(f.key)) {
+        line.append(' ', h('button', { type: 'button', class: 'link', 'data-reset': `pool.${f.key}`, onclick: () => { poolModel.reset(f.key); open('pool'); } }, 'Reset to default'));
+      }
+      return h('label', { class: 'field', 'data-pool-field': f.key }, h('span', { class: 'lbl' }, f.label), control, line);
+    };
+    const num = (f, placeholder) => {
+      const input = h('input', { type: 'number', inputmode: 'numeric', min: f.min, max: f.max, step: 1, placeholder: placeholder || '' });
+      input.value = d[f.key] ?? '';
+      input.addEventListener('input', () => { d[f.key] = input.value.trim() === '' ? null : Number(input.value); });
+      return input;
+    };
+    const check = f => {
+      const box = h('input', { type: 'checkbox', checked: !!d[f.key] });
+      box.addEventListener('change', () => { d[f.key] = box.checked; });
+      return box;
+    };
+    const f = poolField;
+    const slider = h('input', { type: 'range', min: 1, max: maxC, step: 1, value: d.concurrency, 'aria-label': 'Agents at once' });
+    const sliderOut = h('output', {}, String(d.concurrency));
+    slider.addEventListener('input', () => { d.concurrency = Number(slider.value); sliderOut.textContent = slider.value; });
+    const overlap = h('select', {}, [['off', 'Never wait'], ['serial-list', 'Hot files only'], ['strict', 'Any shared path']]
+      .map(([v, t]) => h('option', { value: v, selected: v === d.overlap }, t)));
+    overlap.addEventListener('change', () => { d.overlap = overlap.value; });
+    const serial = h('textarea', { rows: 4, class: 'mono', spellcheck: 'false' });
+    serial.value = (d.serialPaths || []).join('\n');
+    serial.addEventListener('input', () => { d.serialPaths = serial.value.split(/[\r\n,]+/).map(p => p.trim()).filter(Boolean); });
+    const sched = scheduleBlock(key, s, schedule, () => open('pool'));
+    const more = h('details', { class: 'set-more' }, h('summary', {}, 'More options'),
+      row(f('masterEnabled'), check(f('masterEnabled'))), row(f('overlap'), overlap), row(f('serialPaths'), serial), row(f('selfCheckMinutes'), num(f('selfCheckMinutes'))));
+    body.append(h('section', { class: 'card stack' },
+      h('div', { class: 'purpose' }, 'A change applies to the next task. Working agents finish first.'),
+      h('div', { class: 'form-grid' },
+        row(f('concurrency'), h('span', { class: 'row' }, slider, sliderOut, h('span', { class: 'muted' }, `of ${maxC}`))),
+        row(f('unattended'), check(f('unattended'))),
+        h('div', { class: 'field', 'data-pool-field': 'schedule' }, h('span', { class: 'lbl' }, 'Schedule'), sched.row, sched.form),
+        row(f('maxAgentRuns'), num(f('maxAgentRuns'), 'no limit')),
+        row(f('stopAtUsagePercent'), num(f('stopAtUsagePercent'), '80')),
+        row(f('integrationEnabled'), check(f('integrationEnabled'))),
+        more)));
   }
 
   /** The default hint, the "detected" badge with its reason and the reset link under one setting. */
@@ -188,6 +267,10 @@ export async function render({ view, key, refreshState }) {
       body.append(h('section', { class: 'card stack' },
         h('div', { class: 'purpose' }, 'The model each agent role uses. Saved in autopilot.json; Default leaves the key null, so the claude CLI picks the model.'),
         modelsSection(draft, knownModels, { projectKey: key })), modelPanel({ url: `${base(key)}/models`, level: 'project' }));
+    }
+    if (id === 'pool') {
+      try { await poolBody(body); } catch (e) { body.append(h('div', { class: 'banner bad' }, `The pool settings could not be read: ${e.message}`)); }
+      paintBar();
     }
     if (id === 'advanced') await advancedBody(body);
   }

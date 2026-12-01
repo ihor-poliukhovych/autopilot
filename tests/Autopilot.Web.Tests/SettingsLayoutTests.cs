@@ -101,7 +101,11 @@ public sealed class SettingsLayoutTests
     {
         var js = Wwwroot("js/settings.js");
         var gets = Regex.Matches(js, @"get\(`([^`]*)`").Select(m => m.Groups[1].Value).ToArray();
-        Assert.All(gets, g => Assert.Matches(@"^\$\{base\(key\)\}/(setup|context|context/file\?path=.*)$", g));
+        Assert.All(gets, g => Assert.Matches(@"^\$\{base\(key\)\}/(setup|context|context/file\?path=.*|pool/status|pool/schedule)$", g));
+        // The two pool reads sit in poolBody, which only open('pool') calls: nothing is read for the Pool section on load.
+        Assert.Equal(2, gets.Count(g => g.Contains("/pool/")));
+        var pool = js[js.IndexOf("async function poolBody", StringComparison.Ordinal)..];
+        Assert.Equal(2, Regex.Matches(pool[..pool.IndexOf("/** The default hint", StringComparison.Ordinal)], @"get\(`\$\{base\(key\)\}/pool/").Count);
     }
 
     [Theory]
