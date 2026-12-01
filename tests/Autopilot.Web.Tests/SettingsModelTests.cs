@@ -139,6 +139,24 @@ public sealed class SettingsModelTests
     }
 
     [Fact]
+    public void Live_checks_run_only_when_a_button_is_pressed_never_on_page_load_or_section_open()
+    {
+        var settings = File.ReadAllText(Wwwroot("js/settings.js"));
+        // The only read on page load is the setup draft; the model list is read only when the Agent section opens.
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(settings, @"await get\(`\$\{base\(key\)\}/setup`\)"));
+        // Checks, detection and the Azure DevOps preview are started from a click handler, never from open() or render().
+        Assert.Matches(@"checkBtn\.addEventListener\('click', \(\) => busy\(checkBtn, \(\) => runChecks\(", settings);
+        Assert.Matches(@"detectBtn\.addEventListener\('click', \(\) => busy\(detectBtn, async \(\) => \{\s*try \{ detected = detectedFrom\(await post\('/wizard/analyze'", settings);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(settings, @"runChecks\(")); // only the call in the click handler
+        var form = File.ReadAllText(Wwwroot("js/setupform.js"));
+        var step4 = form[form.IndexOf("id: 4, title: 'Task source'", StringComparison.Ordinal)..];
+        step4 = step4[..step4.IndexOf("id: 5", StringComparison.Ordinal)];
+        // The preview request lives inside showPage, which only the buttons call.
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(step4, @"post\('/wizard/azure-devops/preview'"));
+        Assert.DoesNotMatch(@"(?m)^\s*showPage\(", step4);
+    }
+
+    [Fact]
     public void Settings_and_the_wizard_share_the_STEPS_components_from_setupform()
     {
         var settings = File.ReadAllText(Wwwroot("js/settings.js"));
