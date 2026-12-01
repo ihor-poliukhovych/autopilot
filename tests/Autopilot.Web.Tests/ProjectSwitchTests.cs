@@ -58,6 +58,17 @@ public sealed class ProjectSwitchTests
     }
 
     [Fact]
+    public void Recently_used_projects_are_listed_first_and_unused_ones_keep_their_order()
+    {
+        if (Run("recent") is not { } r) return;
+        string[] Names(string p) => r.GetProperty(p).EnumerateArray().Select(x => x.GetString()!).ToArray();
+        Assert.Equal(["Dev Autopilot", "Shop", "Blog"], Names("none"));
+        Assert.Equal(["Blog", "Shop", "Dev Autopilot"], Names("both"));
+        Assert.Equal(["Shop", "Blog", "Dev Autopilot"], Names("again"));
+        Assert.Equal(["Dev Autopilot", "Shop", "Blog"], Names("bad"));
+    }
+
+    [Fact]
     public void The_header_has_a_button_and_add_project_is_a_button_below_a_divider_not_an_option()
     {
         var html = WwwrootFiles.Read("index.html");

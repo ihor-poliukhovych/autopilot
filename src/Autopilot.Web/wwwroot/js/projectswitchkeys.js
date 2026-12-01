@@ -26,6 +26,22 @@ export function rememberProject(store, key) {
   try { if (key) store.setItem(STORE_KEY, key); } catch { /* not remembered */ }
 }
 
+export const RECENT_KEY = 'autopilot-project-recent';
+
+/** key -> time of last use. */
+export function readRecent(store) {
+  try {
+    const v = JSON.parse(store.getItem(RECENT_KEY) ?? '{}');
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch { return {}; }
+}
+
+/** Stores that the project was used now, so it sorts first. */
+export function touchRecent(store, key, now = Date.now()) {
+  if (!key) return;
+  try { store.setItem(RECENT_KEY, JSON.stringify({ ...readRecent(store), [key]: now })); } catch { /* not remembered */ }
+}
+
 /** The remembered key when that project still exists, else null. */
 export function rememberedProject(store, projects) {
   try {

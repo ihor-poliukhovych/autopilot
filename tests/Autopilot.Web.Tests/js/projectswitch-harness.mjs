@@ -32,6 +32,21 @@ if (scenario === 'keys') {
   }));
 }
 
+if (scenario === 'recent') {
+  const k = await import(pathToFileURL(join(jsDir, 'projectswitchkeys.js')).href);
+  const three = [...projects, { key: 'blog', displayName: 'Blog' }];
+  const mem = new Map();
+  const store = { getItem: (x) => mem.get(x) ?? null, setItem: (x, v) => mem.set(x, v) };
+  const names = (list) => list.map((i) => i.name);
+  const none = names(m.switcherItems(three, 'blog', k.readRecent(store)));
+  k.touchRecent(store, 'shop-site', 100);
+  k.touchRecent(store, 'blog', 200);
+  const both = names(m.switcherItems(three, 'blog', k.readRecent(store)));
+  k.touchRecent(store, 'shop-site', 300);
+  const again = names(m.switcherItems(three, 'shop-site', k.readRecent(store)));
+  console.log(JSON.stringify({ none, both, again, bad: names(m.switcherItems(three, null, k.readRecent({ getItem: () => 'x{' }))) }));
+}
+
 if (scenario === 'items') {
   console.log(JSON.stringify({
     items: m.switcherItems(projects, 'shop-site'),

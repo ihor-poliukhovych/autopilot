@@ -17,8 +17,14 @@ export function hue(key) {
   return n;
 }
 
-export function switcherItems(projects, currentKey) {
-  return (projects ?? []).map((p) => ({
+// Most recently used first. recent maps key -> time of last use; projects never used keep their order, after the used ones.
+export function orderRecent(projects, recent) {
+  const used = (p) => Number(recent?.[p.key]) || 0;
+  return (projects ?? []).map((p, i) => ({ p, i })).sort((a, b) => used(b.p) - used(a.p) || a.i - b.i).map((x) => x.p);
+}
+
+export function switcherItems(projects, currentKey, recent) {
+  return orderRecent(projects, recent).map((p) => ({
     key: p.key,
     name: projectName(p),
     initial: initial(p),

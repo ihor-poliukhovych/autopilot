@@ -2,7 +2,7 @@
 // under a divider, a separate "Add project" button. Data rules are in projectswitchmodel.js.
 import { h, clear } from './dom.js';
 import { switcherItems, buttonLabel, initial, hue } from './projectswitchmodel.js';
-import { isOpenShortcut, listKeyAction } from './projectswitchkeys.js';
+import { isOpenShortcut, listKeyAction, readRecent } from './projectswitchkeys.js';
 
 const CHEVRON = 'M3 6l5 5 5-5';
 
@@ -54,7 +54,7 @@ export function projectSwitch(host, { onPick, onAdd }) {
   }
 
   function draw() {
-    const items = switcherItems(projects, current);
+    const items = switcherItems(projects, current, readRecent(localStorage));
     const list = h('ul', { class: 'ps-list', id: listId, role: 'listbox', 'aria-label': 'Projects' },
       items.map((it) => h('li', {
         role: 'option', class: 'ps-row', tabindex: '-1', 'aria-selected': it.current ? 'true' : 'false', 'data-key': it.key,
