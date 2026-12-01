@@ -127,8 +127,25 @@ public sealed class PoolStatusUiTests
         Assert.Contains("put(editor, extra.element)", js);
         Assert.Contains("'aria-controls': 'pool-editor'", js);
         Assert.Contains("h('details', { class: 'card pool-panel', open: true", unattended);
-        Assert.Contains("place(live, parkedCard(key, status, reload), selfAnsweredCard(key, status, reload), decisionsCard(key, status, reload))", unattended);
-        Assert.Contains("right: live", unattended);
+        Assert.Contains("return { element: holder };", unattended);
+        Assert.Contains("extra.element", js);
+    }
+
+    [Fact]
+    public void The_parked_answered_and_master_decision_tables_are_gone_and_no_text_names_them()
+    {
+        // #613: the Pool page has no tables under its columns. Their actions are in the Inbox and on the Needs you page.
+        var files = new[] { "js/pool.js", "js/poolunattended.js", "js/settingsautopilot.js" }.ToDictionary(f => f, Wwwroot);
+        foreach (var (file, js) in files)
+        {
+            foreach (var old in new[] { "Parked for you", "Answered in Autopilot mode", "Decisions of the pool master", "parkedCard", "selfAnsweredCard", "decisionsCard", "extraRight", "refreshLive", "data-part': 'self-answered'" })
+            {
+                Assert.False(js.Contains(old, StringComparison.Ordinal), $"{file} still names '{old}'");
+            }
+        }
+
+        // The Autopilot mode confirmation points to where the answers (and Undo) now are.
+        Assert.Contains("listed in the Inbox under \"Answered by the master\" with an Undo button", files["js/settingsautopilot.js"], StringComparison.Ordinal);
     }
 
     [Fact]

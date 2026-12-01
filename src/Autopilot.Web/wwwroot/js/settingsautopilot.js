@@ -64,7 +64,7 @@ export function confirmAutopilot(stayHuman = current.stayHuman) {
         h('div', {}, h('b', {}, 'What the agent decides'),
           h('ul', {}, ['Which option to take when a task asks a question', 'Settings, stored data, contracts, rules and similar choices that normally wait for you'].map(t => h('li', {}, t)))),
         h('div', {}, h('b', {}, 'What stays with a person'), h('ul', {}, stays.map(t => h('li', {}, t)))),
-        h('p', {}, h('b', {}, 'Every answer can be undone. '), 'Each one is listed on the Pool page under "Answered in Autopilot mode" with an Undo button.'),
+        h('p', {}, h('b', {}, 'Every answer can be undone. '), 'Each one is listed in the Inbox under "Answered by the master" with an Undo button.'),
         h('label', { class: 'field' }, h('span', { class: 'lbl' }, `Type ${CONFIRM_WORD} to confirm`), typed),
         h('p', { class: 'hint', id: 'autopilot-confirm-hint' }, `Or hold the button for ${HOLD_MS / 1000} seconds.`),
         holdBtn),

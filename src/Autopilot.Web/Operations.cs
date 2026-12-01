@@ -426,12 +426,13 @@ public sealed class TaskOperations(WebUiOptions options)
     }
 
     /// <summary>
-    /// What the pool master answered today (since local midnight), newest first, without the answers a person undid.
-    /// The Inbox shows them next to what waits for you, each with Undo.
+    /// What the pool master answered, newest first, without the answers a person undid. By default only today (since
+    /// local midnight); with <paramref name="all"/> the last 200 decisions, so an older answer can still be undone
+    /// (the Pool page's tables are gone, #613). The Inbox shows them next to what waits for you, each with Undo.
     /// </summary>
-    public async Task<IReadOnlyList<InboxAnsweredItem>> InboxAnsweredAsync(ProjectScope scope, CancellationToken ct)
+    public async Task<IReadOnlyList<InboxAnsweredItem>> InboxAnsweredAsync(ProjectScope scope, CancellationToken ct, bool all = false)
     {
-        var since = new DateTimeOffset(DateTime.Today);
+        var since = all ? DateTimeOffset.MinValue : new DateTimeOffset(DateTime.Today);
         var decisions = new PoolStateStore(scope.Workspace, scope.Project.Key).Decisions(200)
             .Where(d => d.RevertedAt is null && d.CreatedAt >= since)
             .ToList();

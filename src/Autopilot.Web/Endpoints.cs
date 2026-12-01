@@ -225,7 +225,7 @@ internal static class Endpoints
             var inbox = await t.InboxAsync(scope, ct).ConfigureAwait(false);
             return new { inbox = inbox.Count, running = TaskOperations.PoolRunning(scope).Count };
         });
-        project.MapGet("/inbox/answered", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAnsweredAsync(p.Get(key), ct));
+        project.MapGet("/inbox/answered", (string key, bool? all, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAnsweredAsync(p.Get(key), ct, all == true));
 
         // ----- knowledge base proposals -----
         var kb = project.MapGroup("/kb/proposals");

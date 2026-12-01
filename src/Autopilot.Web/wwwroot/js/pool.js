@@ -130,10 +130,8 @@ export async function render({ view, key, rest = [] }) {
   const events = h('section', { class: 'panel pool-events', 'data-part': 'pool-events', 'aria-label': 'Pool events' });
   const facts = h('section', { class: 'panel pool-facts', 'data-part': 'pool-facts', 'aria-label': 'Settings in effect' });
   const editor = h('div', { class: 'pool-editor', id: 'pool-editor', hidden: true });
-  const extraRight = h('div', { class: 'pool-extra' });
   const live = liveIndicator({ every: EVERY_S, onRefresh: () => refresh() });
   view.append(holder);
-  let extra = null;
   let stopped = false;
   let items = [];
   let status = null;
@@ -378,7 +376,6 @@ export async function render({ view, key, rest = [] }) {
       const [next, nextStatus, nextTasks] = await Promise.all([
         get(`${base(key)}/pool${loud ? '?fresh=true' : ''}`), get(`${base(key)}/pool/status`), get(`${base(key)}/pool/tasks`).catch(() => null)]);
       live.beat(true);
-      extra?.refreshLive(nextStatus);
       // Draw again only when something changed: a redraw drops the focus from the button a person tabbed to.
       const signature = JSON.stringify([next, nextStatus, nextTasks?.counts]);
       if (signature === drawn) { if (!stopped) slotsView(); return; }
@@ -437,20 +434,17 @@ export async function render({ view, key, rest = [] }) {
     status = nextStatus;
     counts = nextTasks?.counts ?? null;
     drawn = JSON.stringify([items, status, counts]);
-    extra = await unattended.render({ key, reload: load });
+    const extra = await unattended.render({ key, reload: load });
     clear(holder);
     clear(editor);
     put(editor, extra.element);
     put(editor, modelPanel({ url: `${base(key)}/pool/models`, level: 'pool' }));
-    clear(extraRight);
-    put(extraRight, extra.right);
     live.beat(true);
     redraw();
     holder.append(top, notices, poolBanner(), selfCheck, tiles, progress,
       h('div', { class: 'pool-cols' },
         h('div', { class: 'pool-col' }, slotsPanel, queue),
-        h('div', { class: 'pool-col' }, events, facts)),
-      extraRight);
+        h('div', { class: 'pool-col' }, events, facts)));
   }
 
   await load();
