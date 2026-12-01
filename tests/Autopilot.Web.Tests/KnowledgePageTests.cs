@@ -100,6 +100,36 @@ public sealed class KnowledgePageTests
     }
 
     [Fact]
+    public void The_analysis_button_shows_the_cost_and_starts_nothing_until_the_confirm()
+    {
+        if (Run("analysis") is not { } r) return;
+        Assert.Equal(0, r.GetProperty("beforeClick").GetProperty("starts").GetInt32());
+        Assert.Equal(0, r.GetProperty("beforeClick").GetProperty("estimates").GetInt32());
+
+        var asked = r.GetProperty("asked");
+        Assert.True(asked.GetProperty("open").GetBoolean());
+        Assert.Contains("up to 1 agent run, 30 steps and 200,000 tokens", asked.GetProperty("text").GetString());
+        Assert.Equal(0, asked.GetProperty("startsWhileAsking").GetInt32());
+
+        var cancel = r.GetProperty("afterCancel");
+        Assert.Equal(0, cancel.GetProperty("starts").GetInt32());
+        Assert.True(cancel.GetProperty("enabled").GetBoolean());
+    }
+
+    [Fact]
+    public void A_confirmed_analysis_calls_start_with_confirm_shows_progress_and_links_to_the_proposals()
+    {
+        if (Run("analysis") is not { } r) return;
+        var bodies = r.GetProperty("startBody").EnumerateArray().ToArray();
+        Assert.Single(bodies);
+        Assert.True(bodies[0].GetProperty("confirm").GetBoolean());
+        Assert.Contains("4 new knowledge base proposals", r.GetProperty("status").GetString());
+        Assert.True(r.GetProperty("linked").GetBoolean());
+        Assert.True(r.GetProperty("proposalsShown").GetBoolean());
+        Assert.Equal("#/p/demo/knowledge", r.GetProperty("address").GetString());
+    }
+
+    [Fact]
     public void Delete_sits_next_to_Edit_only_for_editable_entries_and_asks_with_the_title_path_and_what_links_to_it()
     {
         if (Run("delete") is not { } r) return;

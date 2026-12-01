@@ -367,22 +367,21 @@ switch (scenario) {
     break;
   }
   case 'analysis-skip':
-  case 'analysis-confirm':
-  case 'summary-analysis-confirm': {
-    // The estimate is shown above Create; only a ticked confirm box starts the analysis, after the project exists.
+  case 'summary-analysis-skip': {
+    // The wizard has no analysis block on the review page or the summary; adding the project starts no analysis.
     const view = await mount();
     await analyze(view, 'C:\\code\\demo');
-    if (scenario !== 'summary-analysis-confirm') await toReview(view);
-    if (scenario === 'summary-analysis-confirm') {
+    if (scenario !== 'summary-analysis-skip') await toReview(view);
+    if (scenario === 'summary-analysis-skip') {
       for (let i = 0; i < 4; i++) await click(button(view, 'Check and continue'));
       await click(button(view, 'Check and go to the summary'));
     }
-    const box = all(view).find(e => e.attrs['data-part'] === 'analysis-confirm');
-    const estimate = all(view).find(e => e.attrs['data-part'] === 'analysis-estimate')?.textContent ?? null;
-    const o = { estimate, boxChecked: box?.checked ?? null, boxEnabled: box ? !box.disabled : null, estimateCalls: count('GET /onboarding/estimate') };
-    if (scenario !== 'analysis-skip') { box.checked = true; fire(box, 'change'); await settle(); }
-    o.createEnabledAfterTick = !button(view, 'Add this project').disabled;
-    o.outdatedAfterTick = view.textContent.includes('Out of date');
+    const parts = all(view).map(e => e.attrs['data-part']);
+    const o = {
+      analysisParts: parts.filter(p => typeof p === 'string' && p.includes('analysis')),
+      analysisText: /Analysis of the repository|onboarding analysis/i.test(view.textContent),
+      estimateCalls: count('GET /onboarding/estimate'),
+    };
     await click(button(view, 'Add this project'));
     o.projects = count('POST /projects');
     o.starts = starts;

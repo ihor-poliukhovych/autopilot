@@ -414,7 +414,7 @@ export function elapsedText(ms) {
 }
 
 /** Runs the checks of a step and shows them in `target`. Resolves to the result (or null on a transport error). */
-export async function runChecks(step, draft, target, { projectKey } = {}) {
+export async function runChecks(step, draft, target, { projectKey, force = false } = {}) {
   clear(target);
   // The progress line shows how long the checks have been running; the timer stops when they end or fail.
   const started = Date.now();
@@ -423,10 +423,12 @@ export async function runChecks(step, draft, target, { projectKey } = {}) {
   target.append(h('p', {}, h('span', { class: 'spinner' }), ' Checking… ', elapsed, ' ', step === 2 || step === 6 ? h('span', { class: 'muted' }, 'The build and the tests run, this can take a few minutes.') : null));
   try {
     const result = projectKey
-      ? await post(`/projects/${encodeURIComponent(projectKey)}/setup/check`, { step, draft })
-      : await post('/wizard/check', { step, draft });
+      ? await post(`/projects/${encodeURIComponent(projectKey)}/setup/check`, { step, draft, force })
+      : await post('/wizard/check', { step, draft, force });
     clear(target);
-    target.append(h('p', {}, result.passed ? badge('All checks passed', 'ok') : badge('Something needs fixing', 'bad')), renderChecks(result));
+    target.append(h('p', {}, result.passed ? badge('All checks passed', 'ok') : badge('Something needs fixing', 'bad')),
+      result.reused ? h('p', { class: 'muted', 'data-part': 'reused-note' }, 'The build and the tests were not run again: the last passed result is reused because nothing they depend on changed. Press "Run the checks again" (or "Check this step") to run them for real.') : null,
+      renderChecks(result));
     return result;
   } catch (e) {
     clear(target);
