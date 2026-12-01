@@ -10,6 +10,12 @@ public sealed partial class RulesDocTests
     private static string Rules => File.ReadAllText(Path.Combine(Root, "docs", "RULES.md"));
 
     [Fact]
+    public void Rules_file_exists()
+    {
+        Assert.True(File.Exists(Path.Combine(Root, "docs", "RULES.md")), "docs/RULES.md is missing");
+    }
+
+    [Fact]
     public void States_the_core_rule()
     {
         var text = Rules;
