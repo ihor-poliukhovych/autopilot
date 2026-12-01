@@ -21,6 +21,112 @@ public sealed class OnboardingWizardTests
         Assert.Equal(0, r.GetProperty("estimateCalls").GetInt32());
     }
 
+    [Fact]
+    public void Signed_in_shows_no_notice_and_checks_the_account_once()
+    {
+        if (Page("account-signed-in") is not { } r) return;
+        var first = r.GetProperty("first");
+        Assert.False(first.GetProperty("notice").GetBoolean());
+        Assert.False(first.GetProperty("analyzeDisabled").GetBoolean());
+        Assert.False(first.GetProperty("checkAgain").GetBoolean());
+        Assert.Equal(1, r.GetProperty("accountCalls").GetInt32());
+        Assert.Equal(0, r.GetProperty("otherCalls").GetArrayLength());
+    }
+
+    [Fact]
+    public void Not_signed_in_shows_the_sign_in_command_check_again_and_disables_analyze()
+    {
+        if (Page("account-not-signed-in") is not { } r) return;
+        var first = r.GetProperty("first");
+        Assert.True(first.GetProperty("notice").GetBoolean());
+        Assert.True(first.GetProperty("analyzeDisabled").GetBoolean());
+        Assert.True(first.GetProperty("checkAgain").GetBoolean());
+        Assert.True(first.GetProperty("signIn").GetBoolean());
+        Assert.True(first.GetProperty("commandBox").GetBoolean());
+        Assert.Contains("not signed in", first.GetProperty("text").GetString());
+        Assert.Contains("until the agent CLI is signed in", first.GetProperty("reason").GetString());
+        Assert.Equal(0, r.GetProperty("otherCalls").GetArrayLength());
+    }
+
+    [Fact]
+    public void Unknown_says_the_check_failed_and_never_claims_signed_in()
+    {
+        if (Page("account-unknown") is not { } r) return;
+        var first = r.GetProperty("first");
+        Assert.Contains("Could not check", first.GetProperty("text").GetString());
+        Assert.Contains("PATH", first.GetProperty("text").GetString());
+        Assert.False(first.GetProperty("claimsSignedIn").GetBoolean());
+        Assert.True(first.GetProperty("checkAgain").GetBoolean());
+        Assert.True(first.GetProperty("analyzeDisabled").GetBoolean());
+        Assert.NotEqual("", first.GetProperty("reason").GetString());
+    }
+
+    [Theory]
+    [InlineData("account-status-timeout")]
+    [InlineData("account-probe-timeout")]
+    [InlineData("account-cli-missing")]
+    [InlineData("account-not-boolean")]
+    public void The_servers_timeout_missing_cli_and_malformed_answers_are_unknown_not_signed_out(string scenario)
+    {
+        if (Page(scenario) is not { } r) return;
+        var first = r.GetProperty("first");
+        Assert.Contains("Could not check", first.GetProperty("text").GetString());
+        Assert.False(first.GetProperty("claimsSignedIn").GetBoolean());
+        Assert.False(first.GetProperty("signIn").GetBoolean());
+        Assert.True(first.GetProperty("checkAgain").GetBoolean());
+        Assert.True(first.GetProperty("analyzeDisabled").GetBoolean());
+    }
+
+    [Fact]
+    public void A_failed_real_call_after_a_stored_profile_is_not_signed_in()
+    {
+        if (Page("account-real-call-failed") is not { } r) return;
+        var first = r.GetProperty("first");
+        Assert.Contains("not signed in", first.GetProperty("text").GetString());
+        Assert.True(first.GetProperty("signIn").GetBoolean());
+        Assert.True(first.GetProperty("analyzeDisabled").GetBoolean());
+    }
+
+    [Fact]
+    public void Check_again_after_signing_in_removes_the_notice_and_enables_analyze()
+    {
+        if (Page("account-check-again") is not { } r) return;
+        Assert.True(r.GetProperty("first").GetProperty("analyzeDisabled").GetBoolean());
+        var after = r.GetProperty("after");
+        Assert.False(after.GetProperty("notice").GetBoolean());
+        Assert.False(after.GetProperty("analyzeDisabled").GetBoolean());
+        Assert.Equal("", after.GetProperty("reason").GetString());
+        Assert.Equal(2, r.GetProperty("accountCallsAfter").GetInt32());
+        Assert.Equal(1, r.GetProperty("analyzed").GetInt32());
+    }
+
+    [Fact]
+    public void While_the_account_check_is_pending_analyze_is_disabled_and_a_click_sends_nothing()
+    {
+        if (Page("account-held") is not { } r) return;
+        Assert.True(r.GetProperty("duringDisabled").GetBoolean());
+        Assert.True(r.GetProperty("duringStillDisabled").GetBoolean());
+        Assert.NotEqual("", r.GetProperty("duringReason").GetString());
+        Assert.Equal(0, r.GetProperty("duringAnalyzePosts").GetInt32());
+        Assert.Contains("Wait for the check", r.GetProperty("duringMessage").GetString());
+        Assert.Equal(1, r.GetProperty("accountCallsDuring").GetInt32());
+        // The answer says signed in: Analyze is enabled, the blocked message is gone, one read in total.
+        Assert.False(r.GetProperty("afterDisabled").GetBoolean());
+        Assert.False(r.GetProperty("afterMessage").GetBoolean());
+        Assert.False(r.GetProperty("afterNotice").GetBoolean());
+        Assert.Equal(1, r.GetProperty("accountCalls").GetInt32());
+        Assert.Equal(1, r.GetProperty("analyzed").GetInt32());
+    }
+
+    [Fact]
+    public void A_click_on_analyze_while_signed_out_shows_the_reason_and_sends_nothing()
+    {
+        if (Page("account-blocked-click") is not { } r) return;
+        Assert.True(r.GetProperty("disabled").GetBoolean());
+        Assert.Equal(0, r.GetProperty("posts").GetInt32());
+        Assert.Contains("Sign in to the agent CLI first", r.GetProperty("message").GetString());
+    }
+
     [Theory]
     [InlineData("analysis-skip")]
     [InlineData("summary-analysis-skip")]
