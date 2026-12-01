@@ -289,6 +289,10 @@ With `integration.enabled` (the default) the pool does not send each task to the
 
 1. The first pool run creates `integration/<date>` (or `integration.branch`; `{date}` becomes
    `yyyyMMdd`) from the base branch and remembers it.
+   A run started from a task group ("Run pool for this group", then Confirm) names a branch it creates
+   `integration/<date>-group-<id>` (the usual name plus `-group-<id>`); the summary shows the same name.
+   If the project already has a stored integration branch, the group run uses it and the summary shows it.
+   A whole-pool run keeps the usual name.
 2. Task branches start from the integration branch, so a task can build on the one before it.
 3. After a task passes the gate and the review, the pool merges it into the integration branch with
    a merge commit in a temporary worktree, then runs the project's build and test commands. If the

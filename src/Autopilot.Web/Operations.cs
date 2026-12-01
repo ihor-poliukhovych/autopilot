@@ -918,10 +918,10 @@ public sealed class PoolOperations(WebUiOptions options)
             throw new ConflictException(leaves.Count == 0 ? "This group has no tasks. Nothing was started." : "Every task in this group is done. Nothing was started.");
         }
 
-        return Start(scope, limit, resume, open);
+        return Start(scope, limit, resume, open, GroupBranch(scope, groupId));
     }
 
-    private int Start(ProjectScope scope, int? limit, bool resume, IReadOnlyList<string>? add)
+    private int Start(ProjectScope scope, int? limit, bool resume, IReadOnlyList<string>? add, string? integrationBranch = null)
     {
         if (limit is <= 0)
         {
@@ -963,7 +963,20 @@ public sealed class PoolOperations(WebUiOptions options)
             args.AddRange(["--limit", n.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
         }
 
+        if (integrationBranch is not null)
+        {
+            args.AddRange(["--integration-branch", integrationBranch]);
+        }
+
         return options.Launcher.Launch(options.Program.File, args, scope.Project.RepositoryFolder);
+    }
+
+    /// <summary>The integration branch a run of this group uses: the stored one when the project has one, else the group's name. Null when integration is off.</summary>
+    private static string? GroupBranch(ProjectScope scope, int groupId)
+    {
+        var pool = ReadPool(scope);
+        return !pool.Integration.Enabled ? null
+            : IntegrationService.StoredBranch(scope.Workspace, scope.Project.Key) ?? IntegrationService.GroupBranchName(pool.Integration, groupId, DateTimeOffset.UtcNow);
     }
 
     /// <summary>
@@ -982,7 +995,7 @@ public sealed class PoolOperations(WebUiOptions options)
         var inPool = scope.Pool.List().Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
         var toAdd = open.Count(t => !inPool.Contains(t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         var pool = ReadPool(scope);
-        var branch = pool.Integration.Enabled ? IntegrationService.GroupBranchName(pool.Integration, groupId, DateTimeOffset.UtcNow) : null;
+        var branch = GroupBranch(scope, groupId);
 
         return new GroupSummaryView(group.Task.Number, group.Task.Title, leaves.Count, open.Count, leaves.Count - open.Count, toAdd,
             open.Count * AgentRunsPerTask, branch,

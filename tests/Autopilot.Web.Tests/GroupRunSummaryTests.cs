@@ -110,6 +110,31 @@ public sealed class GroupRunSummaryTests
     }
 
     [Fact]
+    public async Task The_summary_and_the_started_run_show_the_same_integration_branch_name()
+    {
+        await using var ui = await NestedAsync();
+        var (_, summary) = await ui.GetAsync(string.Format(Summary, 1));
+        var shown = summary.GetProperty("integrationBranch").GetString();
+
+        await ui.PostAsync(string.Format(Run, 1), new { });
+
+        var args = Assert.Single(ui.Launcher.Launched).Arguments.ToList();
+        Assert.Matches(@"-group-1$", shown);
+        Assert.Equal(shown, args[args.IndexOf("--integration-branch") + 1]);
+    }
+
+    [Fact]
+    public async Task A_whole_pool_run_passes_no_branch_name()
+    {
+        await using var ui = await NestedAsync();
+        await ui.PostAsync("/api/projects/demo/pool", new { id = "5" });
+
+        await ui.PostAsync("/api/projects/demo/pool/run", new { });
+
+        Assert.DoesNotContain("--integration-branch", Assert.Single(ui.Launcher.Launched).Arguments);
+    }
+
+    [Fact]
     public async Task Confirm_on_an_empty_or_fully_done_group_is_a_conflict_and_starts_nothing()
     {
         await using var ui = await NestedAsync();

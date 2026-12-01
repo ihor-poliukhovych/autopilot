@@ -65,16 +65,16 @@ public sealed class IntegrationService(
 
     /// <summary>
     /// Makes sure the integration branch exists, creating it from the base branch the first time, and returns its name.
-    /// Returns null when integration is switched off.
+    /// Returns null when integration is switched off. A stored branch always wins; <paramref name="newBranchName"/> (a group run) only names a branch created now.
     /// </summary>
-    public async Task<string?> EnsureBranchAsync(DateTimeOffset now, CancellationToken ct)
+    public async Task<string?> EnsureBranchAsync(DateTimeOffset now, CancellationToken ct, string? newBranchName = null)
     {
         if (!Enabled)
         {
             return null;
         }
 
-        var branch = CurrentBranch() ?? NewBranchName(now);
+        var branch = CurrentBranch() ?? (string.IsNullOrWhiteSpace(newBranchName) ? NewBranchName(now) : newBranchName.Trim());
         Guard(branch);
         if (!await git.BranchExistsAsync(branch, ct).ConfigureAwait(false))
         {
