@@ -16,13 +16,16 @@ public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsP
     public async Task<ClaudeAccountView> StatusAsync(CancellationToken ct)
     {
         var status = await Autopilot.ClaudeCode.ClaudeAuth.StatusAsync(ClaudeExecutable, ct).ConfigureAwait(false);
-        return new ClaudeAccountView(status.LoggedIn, status.Email, status.Subscription, status.Plan, status.Problem);
+        var setup = Autopilot.ClaudeCode.ClaudeAuth.Setup(ClaudeExecutable);
+        return new ClaudeAccountView(status.LoggedIn, status.Email, status.Subscription, status.Plan, status.Problem,
+            setup.Executable, setup.ConfigFolder, setup.ConfigFolderVariable, setup.SignInCommand);
     }
 
     public ClaudeLoginStart StartLogin()
     {
         var login = Autopilot.ClaudeCode.ClaudeAuth.StartLogin(ClaudeExecutable);
-        return new ClaudeLoginStart(login.Started, Autopilot.ClaudeCode.ClaudeAuth.LoginCommand, login.Problem, login.Url, login.Hint);
+        var command = Autopilot.ClaudeCode.ClaudeAuth.Setup(ClaudeExecutable).SignInCommand;
+        return new ClaudeLoginStart(login.Started, command, login.Problem, login.Url, login.Hint);
     }
 
     public async Task<IReadOnlyList<CheckLine>> RunAsync(SetupCheckRequest request, CancellationToken ct)

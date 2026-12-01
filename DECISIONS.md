@@ -1100,3 +1100,30 @@ Decision:
 Consequences: the CLI test project is slower (rough figures are in that note). A wait for something that
 never happens now ends after three minutes with its description. Whether the suite is stable next to other copies is
 checked by a person after the merge.
+
+## D-066 The sign-in, the account check and the agent runs read the same Claude Code sign-in (accepted, 2026-12-01)
+
+Context: on 1 Dec 2026 a colleague on a Mac signed in from Settings and still got "Not logged in" from triage; the
+account block said "not signed in". "Sign in again" opens a Terminal, which has everything the shell profile sets.
+The check and the agent runs start `claude` with an allow-list environment that dropped `CLAUDE_CONFIG_DIR`,
+`CLAUDE_SECURESTORAGE_CONFIG_DIR`, `USER` and `LOGNAME`. In Claude Code the config folder variables move the stored
+sign-in (on macOS they change the name of the keychain entry). The report does not show which of this happened there.
+
+Decision:
+- Every `claude` process also gets those four variables (`ClaudeEnvironment.AccountVariables`). None holds a
+  secret. Build and test commands do not get them.
+- On macOS the Terminal command sets or clears the two config folder variables as Autopilot has them, so a shell
+  profile cannot send the sign-in elsewhere. A folder set only in a shell profile is not used: Autopilot must be
+  started with the variable. On Windows and Linux the sign-in already inherits the environment of the site.
+- The real call of the account check has `--setting-sources ""`, like an agent run.
+- The account block names the program the agents start, their config folder and, while not signed in, the sign-in
+  command for exactly these. A sign-in error of an agent run ends with the same facts. `GET /api/claude/account`
+  has the new fields `executable`, `configFolder`, `configFolderVariable` and `signInCommand`.
+
+Passing the whole environment to `claude` was rejected: it would give agent shells the person's tokens and switch
+runs to API billing.
+
+Consequences: a person who set `CLAUDE_CONFIG_DIR` where Autopilot runs now has the agents on that folder instead
+of `~/.claude`. A sign-in that exists only through a user settings file now shows as not signed in, as the agent
+runs already saw it. The running pool and the site get this only after a restart with this build. The Mac behaviour
+is covered by tests of the commands and the environment; it was not run on a Mac.

@@ -1,0 +1,156 @@
+using Autopilot.Core.Process;
+
+namespace Autopilot.ClaudeCode.Tests;
+
+/// <summary>
+/// The sign-in, the account check and the agent runs must read the same stored sign-in. A shell stands in for
+/// <c>claude</c>: it is started the way the check starts it and prints the environment it got.
+/// </summary>
+[Collection(Autopilot.TestSupport.ProcessStateCollection.Name)]
+public sealed class ClaudeAccountEnvironmentTests
+{
+    [Theory]
+    [InlineData("CLAUDE_CONFIG_DIR")]
+    [InlineData("CLAUDE_SECURESTORAGE_CONFIG_DIR")]
+    [InlineData("USER")]
+    [InlineData("LOGNAME")]
+    public async Task The_account_check_starts_claude_with_what_says_where_the_sign_in_is(string name)
+    {
+        var before = Environment.GetEnvironmentVariable(name);
+        var value = "stand-in-" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(name, value);
+        try
+        {
+            var (shell, arguments) = OperatingSystem.IsWindows()
+                ? (Path.Combine(Environment.SystemDirectory, "cmd.exe"), new[] { "/c", "set" })
+                : ("/bin/sh", new[] { "-c", "env" });
+
+            var result = await ClaudeAuth.RunClaudeAsync(shell, arguments, TimeSpan.FromMinutes(1), default);
+
+            Assert.Contains($"{name}={value}", result.StandardOutput);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(name, before);
+        }
+    }
+
+    [Theory]
+    [InlineData("CLAUDE_CONFIG_DIR")]
+    [InlineData("CLAUDE_SECURESTORAGE_CONFIG_DIR")]
+    [InlineData("USER")]
+    [InlineData("LOGNAME")]
+    public void An_agent_run_gets_what_says_where_the_sign_in_is(string name)
+    {
+        var environment = new Dictionary<string, string?> { [name] = "value", ["SOME_SECRET"] = "s" };
+
+        ClaudeEnvironment.Apply(environment);
+
+        Assert.Equal([name], environment.Keys);
+    }
+
+    [Theory]
+    [InlineData("CLAUDE_CONFIG_DIR")]
+    [InlineData("CLAUDE_SECURESTORAGE_CONFIG_DIR")]
+    public void Build_and_test_commands_do_not_get_the_place_of_the_sign_in(string name) =>
+        Assert.False(ChildEnvironment.IsAllowed(name));
+
+    [Fact]
+    public async Task The_real_call_of_the_check_loads_no_settings_files_like_an_agent_run()
+    {
+        var file = Path.Combine(Path.GetTempPath(), "fake-claude-" + Guid.NewGuid().ToString("N"));
+        File.WriteAllText(file, string.Empty);
+        var calls = new List<IReadOnlyList<string>>();
+
+        await ClaudeAuth.StatusAsync(file, default, (_, arguments, _, _) =>
+        {
+            calls.Add(arguments);
+            var text = arguments[0] == "auth" ? """{ "loggedIn": true }""" : """{"type":"result","is_error":false,"result":"OK"}""";
+            return Task.FromResult(new ProcessResult(0, text, string.Empty, text, false, TimeSpan.Zero));
+        });
+
+        var probe = calls[1].ToList();
+        var at = probe.IndexOf("--setting-sources");
+        Assert.True(at >= 0, "the real call has no --setting-sources");
+        Assert.Equal(string.Empty, probe[at + 1]);
+    }
+}
+
+/// <summary>The command that signs in for the agents, and what the tool says when a sign-in is not seen.</summary>
+public sealed class ClaudeAccountSetupTests
+{
+    private static Func<string, string?> Variables(string? configDir = null) =>
+        name => name == "CLAUDE_CONFIG_DIR" ? configDir : null;
+
+    [Theory]
+    [InlineData(ClaudeAuth.LoginPlatform.MacOs)]
+    [InlineData(ClaudeAuth.LoginPlatform.Linux)]
+    public void Without_a_config_folder_the_command_clears_the_one_a_shell_profile_may_set(ClaudeAuth.LoginPlatform platform) =>
+        Assert.Equal(
+            "env -u CLAUDE_CONFIG_DIR -u CLAUDE_SECURESTORAGE_CONFIG_DIR '/opt/bin/claude' auth login",
+            ClaudeAuth.SignInCommand("/opt/bin/claude", platform, Variables()));
+
+    [Fact]
+    public void With_a_config_folder_the_command_sets_the_same_one() =>
+        Assert.Equal(
+            "env -u CLAUDE_SECURESTORAGE_CONFIG_DIR CLAUDE_CONFIG_DIR='/Users/a/my claude' '/Users/a/it'\\''s/claude' auth login",
+            ClaudeAuth.SignInCommand("/Users/a/it's/claude", ClaudeAuth.LoginPlatform.MacOs, Variables("/Users/a/my claude")));
+
+    [Fact]
+    public void On_Windows_the_command_is_PowerShell()
+    {
+        Assert.Equal(
+            @"$env:CLAUDE_CONFIG_DIR=$null; $env:CLAUDE_SECURESTORAGE_CONFIG_DIR=$null; & 'C:\npm\claude.exe' auth login",
+            ClaudeAuth.SignInCommand(@"C:\npm\claude.exe", ClaudeAuth.LoginPlatform.Windows, Variables()));
+        Assert.StartsWith(
+            @"$env:CLAUDE_CONFIG_DIR='D:\it''s'; ",
+            ClaudeAuth.SignInCommand(@"C:\npm\claude.exe", ClaudeAuth.LoginPlatform.Windows, Variables(@"D:\it's")));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void The_default_config_folder_is_in_the_home_folder(string? configured)
+    {
+        var setup = ClaudeAuth.Setup("no-such-program-" + Guid.NewGuid().ToString("N"), ClaudeAuth.LoginPlatform.Linux, Variables(configured), "home");
+
+        Assert.Null(setup.Executable);
+        Assert.Null(setup.ConfigFolderVariable);
+        Assert.Equal(Path.Combine("home", ".claude"), setup.ConfigFolder);
+    }
+
+    [Fact]
+    public void A_set_config_folder_is_named_with_its_variable()
+    {
+        var setup = ClaudeAuth.Setup("claude", ClaudeAuth.LoginPlatform.Linux, Variables("/data/claude"), "home");
+
+        Assert.Equal("/data/claude", setup.ConfigFolder);
+        Assert.Equal("CLAUDE_CONFIG_DIR", setup.ConfigFolderVariable);
+        Assert.Contains("\"/data/claude\" (from CLAUDE_CONFIG_DIR where Autopilot runs)", setup.Explain());
+    }
+
+    private static Autopilot.Core.AgentRunResult Failed(string error) =>
+        new(false, string.Empty, null, 1, Autopilot.Core.TokenUsage.Zero, TimeSpan.Zero, null, error);
+
+    [Fact]
+    public void A_not_signed_in_run_says_which_program_and_config_folder_it_used()
+    {
+        const string error = "Claude Code reported an error (success, api_error): Not logged in · Please run /login";
+
+        var result = ClaudeCodeRunner.ExplainSignIn(Failed(error), "/opt/bin/claude");
+
+        Assert.StartsWith(error + ". The agent started \"", result.Error);
+        Assert.Contains("with the config folder", result.Error);
+        Assert.Contains("auth login", result.Error);
+        // The pool still reads it as a lost sign-in, not as a usage limit.
+        Assert.Equal(
+            Autopilot.Core.Evals.InfrastructureErrors.Classify(error),
+            Autopilot.Core.Evals.InfrastructureErrors.Classify(result.Error));
+    }
+
+    [Theory]
+    [InlineData("Claude Code reported an error: You've hit your 5-hour limit · resets 7pm")]
+    [InlineData("Claude Code did not finish within 00:30:00 and was stopped.")]
+    public void Any_other_error_stays_as_it_was(string error) =>
+        Assert.Equal(error, ClaudeCodeRunner.ExplainSignIn(Failed(error), "claude").Error);
+}
