@@ -43,7 +43,7 @@ public static class PipelineRunView
     /// Steps in time order; consecutive steps of one stage make one group, so a second attempt starts new groups and the
     /// newest stage is last. A step that ended without success is a problem line; a running step has no end yet.
     /// </summary>
-    public static IReadOnlyList<PipelineLogGroup> LogOf(IReadOnlyList<AgentRunRecord> runs)
+    public static IReadOnlyList<PipelineLogGroup> LogOf(IReadOnlyList<AgentRunRecord> runs, Autopilot.Core.Pool.PoolPause? pause = null, TimeZoneInfo? zone = null)
     {
         var groups = new List<(string Stage, List<AgentRunRecord> Runs)>();
         foreach (var run in runs.OrderBy(r => r.StartedAt).ThenBy(r => r.Id))
@@ -60,7 +60,7 @@ public static class PipelineRunView
         return groups.Select(g =>
         {
             var to = g.Runs.Any(r => r.Running) ? null : g.Runs.Max(r => r.EndedAt);
-            return new PipelineLogGroup(g.Stage, Stamp(g.Runs[0].StartedAt), to is { } end ? Stamp(end) : null, g.Runs.Select(Line).ToList());
+            return new PipelineLogGroup(g.Stage, Stamp(g.Runs[0].StartedAt), to is { } end ? Stamp(end) : null, g.Runs.Select(r => Line(r, pause, zone ?? TimeZoneInfo.Local)).ToList());
         }).ToList();
     }
 
@@ -82,11 +82,11 @@ public static class PipelineRunView
     }
 
     /// <summary>The log, the cost and the live chips of a task, from the store and the task's pool slot (null when none runs).</summary>
-    public static PipelineRunSteps For(AgentRunStore store, string taskId, Autopilot.Core.Pool.PoolSlot? slot = null, string? runsLog = null)
+    public static PipelineRunSteps For(AgentRunStore store, string taskId, Autopilot.Core.Pool.PoolSlot? slot = null, string? runsLog = null, Autopilot.Core.Pool.PoolPause? pause = null)
     {
         var runs = store.ForTask(taskId);
         var stages = PipelineLiveSteps.StagesOf(runs, slot);
-        return new PipelineRunSteps(LogOf(runs), CostOf(runs), stages, PipelineLiveSteps.IsLive(stages), runsLog is null ? [] : ModelsOf(runsLog));
+        return new PipelineRunSteps(LogOf(runs, pause), CostOf(runs), stages, PipelineLiveSteps.IsLive(stages), runsLog is null ? [] : ModelsOf(runsLog));
     }
 
     public const string DefaultModel = "default";
@@ -154,10 +154,27 @@ public static class PipelineRunView
 
     public static string Amount(decimal? cost) => cost is { } c ? "$" + c.ToString("0.0000", CultureInfo.InvariantCulture) : "n/a";
 
-    private static PipelineLogLine Line(AgentRunRecord run)
+    /// <summary>
+    /// When the limit that ended a step resets: the time in its message, else the retry time of the usage limit pause
+    /// the pool set when the step ended. Null when neither is known.
+    /// </summary>
+    private static DateTimeOffset? ResetOf(AgentRunRecord run, Autopilot.Core.Pool.PoolPause? pause, TimeZoneInfo zone)
     {
-        var state = run.Running ? "running" : run.Succeeded == true ? "done" : "failed";
+        var ended = run.EndedAt ?? run.StartedAt;
+        return Autopilot.Core.Evals.UsageLimit.ResetTimeAt(run.Error, ended, zone)
+            ?? (pause is { IsUsageLimit: true } && pause.CreatedAt >= run.StartedAt && pause.CreatedAt <= ended.AddMinutes(5) ? pause.RetryAt : null);
+    }
+
+    private static PipelineLogLine Line(AgentRunRecord run, Autopilot.Core.Pool.PoolPause? pause, TimeZoneInfo zone)
+    {
+        var paused = run.StoppedByUsageLimit;
+        var state = run.Running ? "running" : run.Succeeded == true ? "done" : paused ? DotState.Paused : "failed";
         var parts = new List<string>();
+        if (paused)
+        {
+            parts.Add(Autopilot.Core.Evals.UsageLimit.PausedText(ResetOf(run, pause, zone), zone));
+        }
+
         if (run.EndedAt is { } end)
         {
             parts.Add(Duration(end - run.StartedAt));
@@ -170,7 +187,7 @@ public static class PipelineRunView
             parts.Add(Amount(run.CostUsd));
         }
 
-        if (!string.IsNullOrWhiteSpace(run.Error))
+        if (!paused && !string.IsNullOrWhiteSpace(run.Error))
         {
             parts.Add(run.Error!.Length > 300 ? run.Error[..300] + "…" : run.Error);
         }

@@ -1063,6 +1063,23 @@ Decision (owner):
 Consequences: a start needs a signed-in user and a computer that is on; a missed one comes a day later. An older
 binary does not know the "Pause now" reason and would treat it as a pause that has passed.
 
+## D-063 A usage limit is shown as a pause, with a banner in the site header (accepted, 2026-11-30)
+
+Context: after D-041 and D-062 a usage limit paused the pool, but the log, the Pipeline and the pool run still showed
+it as failed, and nothing on every page said so (task 569).
+
+Decision:
+- A step or run the limit ended reads "Paused: usage limit, resumes at HH:mm" in amber. It is derived from the stored
+  message, with no database change. A harness step and a run that reached the gate are never read this way.
+- An unattended pool writes no AgentFailed, Fail or WorkFinished event for a limit; the run stays paused. The pause
+  event and the report name the reason and the length ("until HH:mm, N minutes").
+- The header shows a banner for account pauses (GET /api/pauses), and the Pool page's own box is left for other
+  pauses. It reads the account once per pause, because that read makes a real Claude Code call. It promises a restart
+  only when one is scheduled (also in the Inbox title). "Resume now" only lifts the pause. A sign-in pause has no
+  countdown and waits for a person.
+
+Consequences: a message with no reset time shows the pause's retry time while that pause is stored, else no time.
+
 ## D-064 Tests wait for states and signals, and each test host runs at most eight tests at once (accepted, 2026-12-01)
 
 Context: under the load of several agents, full test runs failed on good branches (task 568; task 524 fixed single

@@ -208,7 +208,7 @@ button.link:disabled { background: none; }
 .dot.ok { background: var(--green); border-color: var(--green); }
 .dot.now { background: var(--green); border-color: var(--green); animation: dot-pulse 1.6s ease-out infinite; }
 .dot.wait { background: var(--red); border-color: var(--red); box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 22%, transparent); }
-.dot.human { background: var(--amber); border-color: var(--amber); }
+.dot.human, .dot.paused { background: var(--amber); border-color: var(--amber); }
 .dot.skip { border-style: dashed; }
 .dot.flash { animation: dot-flash .9s ease-out 1; }
 .dot.now.flash { animation: dot-flash .9s ease-out 1, dot-pulse 1.6s ease-out .9s infinite; }
@@ -685,6 +685,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .stg { margin-top: 5px; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stg.now { color: var(--green); }
 .stg.wait { color: var(--red); }
+.stg.hold { color: var(--amber-text); }
 .stg.done { color: var(--text); }
 .stg.idle { color: var(--muted); font-weight: 400; }
 .plist .list-head { display: flex; justify-content: space-between; padding: 9px 12px; background: var(--raised); border-bottom: 1px solid var(--line); font: 800 11.5px/1.2 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
@@ -725,17 +726,18 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .stepper { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); list-style: none; margin: 4px 0 6px; padding: 0; }
 .stepper .stage { position: relative; display: flex; flex-direction: column; align-items: center; min-width: 0; }
 .stepper .stage-name { order: -1; height: 16px; margin: 0 0 6px; font-size: 12px; color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.stepper .stage.current .stage-name, .stepper .stage.problem .stage-name { font-weight: 800; color: var(--text); }
+.stepper .stage.current .stage-name, .stepper .stage.problem .stage-name, .stepper .stage.paused .stage-name { font-weight: 800; color: var(--text); }
 .stepper .stage::before { content: ""; position: absolute; top: 33px; left: 0; right: 0; height: 3px; background: var(--track); border-radius: 2px; }
 .stepper .stage:first-child::before { left: 50%; }
 .stepper .stage:last-child::before { right: 50%; }
 .stepper .stage.done::before { background: var(--green); }
-.stepper .stage.current::before, .stepper .stage.problem::before { background: linear-gradient(90deg, var(--green) 50%, var(--track) 50%); }
-.stepper .stage:first-child.current::before, .stepper .stage:first-child.problem::before { background: var(--track); }
+.stepper .stage.current::before, .stepper .stage.problem::before, .stepper .stage.paused::before { background: linear-gradient(90deg, var(--green) 50%, var(--track) 50%); }
+.stepper .stage:first-child.current::before, .stepper .stage:first-child.problem::before, .stepper .stage:first-child.paused::before { background: var(--track); }
 .stepper .node { position: relative; z-index: 1; width: 19px; height: 19px; margin: 3px 0; border-radius: 50%; border: 3px solid var(--unlit); background: var(--surface); box-sizing: border-box; }
 .stepper .stage.done .node { background: var(--green); border-color: var(--green); }
 .stepper .stage.current .node { background: var(--green); border-color: var(--green); animation: dot-pulse 1.6s ease-out infinite; }
 .stepper .stage.problem .node { background: var(--red); border-color: var(--red); box-shadow: 0 0 0 4px var(--surface), 0 0 0 6px color-mix(in srgb, var(--red) 45%, transparent); }
+.stepper .stage.paused .node { background: var(--amber); border-color: var(--amber); }
 .stepper .stage-model { margin-top: 4px; max-width: 100%; font-size: 11px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Sub-steps sit left-aligned under their stage, one chip per line at the width of the column (owner, 30 Nov). */
 .substeps { display: flex; flex-direction: column; align-items: stretch; align-self: stretch; gap: 4px; list-style: none; margin: 0; padding: 10px 6px 0; }
@@ -749,6 +751,8 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .substeps .sub.current .sdot { background: var(--green); border-color: var(--green); }
 .substeps .sub.problem { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); font-weight: 600; }
 .substeps .sub.problem .sdot { background: var(--red); border-color: var(--red); }
+.substeps .sub.paused { background: var(--amber-soft); color: var(--amber-text); font-weight: 600; }
+.substeps .sub.paused .sdot { background: var(--amber); border-color: var(--amber); }
 .substeps .sub.off { background: none; border: 1px dashed var(--track); font-style: italic; }
 .substeps .sub.pulse .sdot { animation: dot-pulse 1.6s ease-out infinite; }
 .substeps .sretry { font-style: normal; opacity: .75; }
@@ -794,6 +798,8 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .slog::before { content: ""; position: absolute; left: -10px; top: 0; width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%; border: 3px solid var(--track); background: var(--surface); }
 .slog.done::before { background: var(--green); border-color: var(--green); }
 .slog.wait::before { background: var(--red); border-color: var(--red); }
+.slog.hold::before { background: var(--amber); border-color: var(--amber); }
+.slog .log-line .s-hold, .slog .log-line.paused .lm { color: var(--amber-text); }
 .slog.now::before { background: var(--green); border-color: var(--green); animation: dot-pulse 1.6s ease-out infinite; }
 .slog > summary { display: flex; gap: 10px; align-items: baseline; margin: 0 0 6px; cursor: pointer; font: 800 12.5px/1.3 var(--sans); letter-spacing: .06em; text-transform: uppercase; }
 .slog > summary span { font-weight: 400; font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--muted); }
@@ -866,6 +872,14 @@ a.pool-chip { text-decoration: underline; }
 .pool-notices[hidden] { display: none; }
 .pool-pause { display: flex; gap: var(--s3); align-items: center; justify-content: space-between; flex-wrap: wrap; border: 1px solid var(--amber); border-radius: var(--radius-panel); padding: 8px 8px 8px 12px; background: var(--amber-soft); font-size: 13px; }
 .pool-pause p { margin: 0; }
+/* The account pause banner under the header (D-063). */
+.pause-host { max-width: var(--page-max); margin: 0 auto; padding: 8px var(--page-pad) 0; }
+.pause-host[hidden] { display: none; }
+.pause-banner { display: flex; gap: var(--s3); align-items: center; justify-content: space-between; flex-wrap: wrap; border: 1px solid var(--amber); border-radius: var(--radius-panel); padding: 8px 8px 8px 12px; background: var(--amber-soft); font-size: 13px; }
+.pause-banner p { margin: 0; flex: 1 1 320px; overflow-wrap: anywhere; }
+.pause-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.pause-guide { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; flex-basis: 100%; }
+.pause-guide[hidden] { display: none; }
 .pool-agent-failed { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; border: 1px solid var(--red); border-radius: var(--radius-panel); padding: 8px 12px; background: var(--red-soft); font-size: 13px; }
 .pool-agent-failed p { margin: 0; flex: 1 1 240px; font-weight: 600; overflow-wrap: anywhere; }
 .pool-page .autopilot-off, .pool-page .pool-selfcheck { margin: 0; font-size: 12.5px; color: var(--muted); }
@@ -1244,6 +1258,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .tt-stage.cur { color: var(--link); }
 .tt-stage.wait { color: var(--red); }
 .tt-stage.bad { color: var(--red); }
+.tt-stage.hold { color: var(--amber-text); }
 .tt-labels { display: flex; flex-wrap: wrap; gap: var(--sp-4); min-width: 0; overflow: hidden; }
 .tt-label { padding: 0 7px; border: 1px solid var(--line); border-radius: 10px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 .tt-label.p1 { color: var(--red); border-color: var(--red); font-weight: 600; }

@@ -400,9 +400,24 @@ public sealed class TaskOperations(WebUiOptions options)
             .Select(p => new InboxItem(InboxKinds.Parked, p.WorkItemId, titles.GetValueOrDefault(p.WorkItemId, p.WorkItemId), p.ParkedAt, p.Reason, null));
         // A pause the pool set itself is one item for the whole pause; a pause a person set needs nobody.
         var pause = await PoolRestarts.MarkAsync(scope, store.CurrentPause(), ct).ConfigureAwait(false) is { } current && !PoolStateStore.IsPersonPause(current)
-            ? new[] { new InboxItem(InboxKinds.Paused, InboxKinds.PausedId, "The pool is paused", current.CreatedAt, current.Reason, null, current) }
+            ? new[] { new InboxItem(InboxKinds.Paused, InboxKinds.PausedId, PausedTitle(current), current.CreatedAt, current.Reason, null, current) }
             : [];
         return [.. pause.Concat(questions.Concat(parked).OrderBy(i => i.CreatedAt))];
+    }
+
+    /// <summary>
+    /// The title of the one Inbox item of a pause the pool set itself. A usage limit names its reset time, and says
+    /// the pool starts again by itself only when that start is scheduled (D-062).
+    /// </summary>
+    public static string PausedTitle(PoolPause pause, TimeZoneInfo? zone = null)
+    {
+        if (pause is not { IsUsageLimit: true, RetryAt: { } retry })
+        {
+            return "The pool is paused";
+        }
+
+        var until = $"The Claude Code account is out of usage until {PoolPause.ResetTime(retry, zone ?? TimeZoneInfo.Local)}.";
+        return until + (pause.RestartScheduled ? " The pool is paused and starts again by itself." : " The pool is paused.");
     }
 
     /// <summary>
@@ -603,6 +618,30 @@ internal static class PoolRestarts
             // The scheduler could not be asked: the UI then promises nothing.
             return pause;
         }
+    }
+}
+
+/// <summary>A project whose pool is paused because of the Claude Code account (usage limit or sign-in).</summary>
+public sealed record AccountPauseView(string Key, string Name, PoolPause Pause);
+
+/// <summary>The account pauses the site header shows. It reads only the stored pauses, so the page may ask often.</summary>
+internal static class AccountPauses
+{
+    public static async Task<IReadOnlyList<AccountPauseView>> ListAsync(WebUiOptions options, ProjectScopes scopes, CancellationToken ct)
+    {
+        var list = new List<AccountPauseView>();
+        foreach (var project in new ProjectRegistry(options.Workspace).List())
+        {
+            if (new PoolStateStore(options.Workspace, project.Key).CurrentPause() is not { AccountProblem: true } stored)
+            {
+                continue;
+            }
+
+            var pause = await PoolRestarts.MarkAsync(scopes.Get(project.Key), stored, ct).ConfigureAwait(false);
+            list.Add(new AccountPauseView(project.Key, project.DisplayName, pause!));
+        }
+
+        return list;
     }
 }
 

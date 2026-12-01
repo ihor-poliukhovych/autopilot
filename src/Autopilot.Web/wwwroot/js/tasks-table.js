@@ -41,10 +41,11 @@ export function triagePill(item) {
  */
 export function stepsOf(card, job) {
   const dots = (card && card.dots) || [];
-  const cur = dots.find(d => d.state === 'problem') || dots.find(d => d.state === 'current');
+  const cur = dots.find(d => d.state === 'problem') || dots.find(d => d.state === 'paused') || dots.find(d => d.state === 'current');
   const tone = !cur ? 'idle'
     : cur.state === 'problem' ? 'bad'
       : job ? 'now'
+      : cur.state === 'paused' ? 'hold'
         : card.actionDue ? 'wait'
           : cur.step === 'Start' ? 'idle' : 'cur';
   const cls = d => d.state === 'done' ? 'ok' : (d === cur ? tone : '');
@@ -65,7 +66,7 @@ export const labelClass = l => /^P1$/i.test(l) ? 'p1' : /^P2$/i.test(l) ? 'p2' :
 const DEPENDS = /^depends-on[:-]/i;
 
 // The shared status dot (D-050) for each step: a failed step is "wait" (red), a step waiting its turn keeps an empty dot with a blue ring.
-const DOT_OF = { ok: 'ok', now: 'now', wait: 'wait', bad: 'wait' };
+const DOT_OF = { ok: 'ok', now: 'now', wait: 'wait', bad: 'wait', hold: 'paused' };
 
 /** Second line of a task row: the pool place, its parked mark and what it waits for. */
 function metaOf(item, node) {
