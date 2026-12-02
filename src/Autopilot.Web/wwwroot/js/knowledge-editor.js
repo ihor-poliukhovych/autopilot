@@ -9,10 +9,10 @@ export const KB_FOLDER = 'docs/knowledge';
 export const isEditable = path => typeof path === 'string' && path.startsWith(KB_FOLDER + '/');
 
 /** A file name from a title: lower case words joined by dashes, ".md" at the end. */
-export function slugPath(title) {
+export function slugPath(title, folder = '') {
   const slug = String(title ?? '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
     .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
-  return `${KB_FOLDER}/${slug || 'new-entry'}.md`;
+  return `${KB_FOLDER}/${folder ? folder + '/' : ''}${slug || 'new-entry'}.md`;
 }
 
 const list = text => String(text ?? '').split(',').map(s => s.trim()).filter(Boolean);
@@ -33,10 +33,10 @@ export function toBody(values, version) {
  * onSaved(savedEntry) after a save, onClose() after Discard, onDirty(bool) when the unsaved state flips.
  * The element has isDirty().
  */
-export function renderEditor({ entry, key, onSaved, onClose, onDirty, onError }) {
+export function renderEditor({ entry, key, onSaved, onClose, onDirty, onError, preset = null }) {
   const isNew = !entry;
   const start = {
-    path: entry?.path ?? '', title: entry?.title ?? '', kind: entry?.kind ?? 'note', tags: (entry?.tags ?? []).join(', '),
+    path: entry?.path ?? '', title: entry?.title ?? '', kind: entry?.kind ?? preset?.kind ?? 'note', tags: (entry?.tags ?? []).join(', '),
     status: entry?.status ?? '', updated: entry?.updated ?? '', reviewed: entry?.reviewed ?? '',
     sources: (entry?.sources ?? []).join(', '), always: !!entry?.always, roles: (entry?.roles ?? []).join(', '), markdown: entry?.markdown ?? '',
   };
@@ -86,9 +86,9 @@ export function renderEditor({ entry, key, onSaved, onClose, onDirty, onError })
   for (const el of Object.values(f)) { el.addEventListener('input', refresh); el.addEventListener('change', refresh); }
   // A new entry's file name follows its title until the path is typed by hand.
   if (isNew) {
-    f.title.addEventListener('input', () => { if (!pathTouched) { f.path.value = slugPath(f.title.value); refresh(); } });
+    f.title.addEventListener('input', () => { if (!pathTouched) { f.path.value = slugPath(f.title.value, preset?.folder); refresh(); } });
     f.path.addEventListener('input', () => { pathTouched = true; });
-    f.path.value = slugPath('');
+    f.path.value = slugPath('', preset?.folder);
     start.path = f.path.value;
     saved = JSON.stringify(start);
   }

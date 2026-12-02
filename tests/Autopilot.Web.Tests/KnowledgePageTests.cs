@@ -45,6 +45,20 @@ public sealed class KnowledgePageTests
     internal static string[] Strings(JsonElement e) => [.. e.EnumerateArray().Select(x => x.GetString() ?? "")];
 
     [Fact]
+    public void The_system_group_comes_first_and_a_generated_page_has_a_chip_a_source_link_and_no_edit_or_delete_button()
+    {
+        if (Run("system") is not { } r) return;
+        Assert.Equal(["G:System", "E:Pipeline", "E:Agent roles", "G:Rules"], Strings(r.GetProperty("rows")));
+        Assert.Equal("5 entries", r.GetProperty("count").GetString());
+        Assert.Equal("generated", r.GetProperty("chip").GetString());
+        Assert.Equal("#/p/demo/settings", r.GetProperty("source").GetString());
+        Assert.False(r.GetProperty("edit").GetBoolean());
+        Assert.False(r.GetProperty("remove").GetBoolean());
+        Assert.True(r.GetProperty("addSkill").GetBoolean());
+        Assert.Equal(1, r.GetProperty("starterPosts").GetInt32());
+    }
+
+    [Fact]
     public void The_tree_groups_entries_by_kind_with_counts_and_keeps_the_proposals_on_the_right()
     {
         if (Run("tree") is not { } r) return;

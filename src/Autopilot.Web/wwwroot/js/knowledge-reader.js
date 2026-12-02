@@ -81,6 +81,8 @@ export function renderEntry({ entry, key, known, onOpen, actions = [] }) {
         actions.length ? h('span', { class: 'kb-entry-actions' }, actions) : null),
       h('div', { class: 'kb-entry-meta' },
         badge(kindLabel(entry.kind), 'info'),
+        entry.generated ? h('span', { class: 'kb-generated', 'data-part': 'kb-generated', title: 'Built from the project settings and files every time it is opened. It cannot be edited here.' }, 'generated') : null,
+        entry.generated && entry.source ? h('a', { class: 'kb-source', 'data-part': 'kb-source', href: `#/p/${encodeURIComponent(key)}/${entry.source.route}` }, 'Open source: ' + entry.source.label) : null,
         (entry.tags || []).map(t => h('span', { class: 'kb-tag', 'data-part': 'kb-tag' }, t)),
         h('code', { class: 'kb-path' }, entry.path))),
     facts.length ? h('dl', { class: 'kb-facts' }, facts.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])) : null,

@@ -1647,6 +1647,8 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .kb-entry-actions { flex: 0 0 auto; display: inline-flex; gap: var(--sp-6); align-items: center; }
 .kb-entry-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6); }
 .kb-tag { font-size: var(--fs-label); line-height: 1.6; padding: 0 var(--sp-6); border-radius: var(--radius-pill); background: var(--raised); color: var(--muted); border: 1px solid var(--line); }
+.kb-generated { font-size: var(--fs-label); line-height: 1.6; padding: 0 var(--sp-6); border-radius: var(--radius-pill); background: var(--sel); color: var(--link); border: 1px solid var(--blue); }
+.kb-source { font-size: var(--fs-sm); }
 .kb-path { margin-left: auto; font-size: var(--fs-label); color: var(--muted); overflow-wrap: anywhere; }
 .kb-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-2) var(--sp-12); margin: var(--sp-8) 0 0; font-size: var(--fs-sm); }
 .kb-facts dt { color: var(--muted); }
