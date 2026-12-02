@@ -70,7 +70,7 @@ public static partial class DoctorCommand
     private static readonly TimeSpan BuildTimeout = TimeSpan.FromMinutes(30);
 
     /// <summary>Most lines of a failed build or test shown in the doctor output.</summary>
-    public const int MaxExcerptLines = 20;
+    public const int MaxExcerptLines = 80;
 
     /// <summary>Name of the clean checkout doctor builds in (internal names start with '@').</summary>
     public const string CheckoutName = "doctor";
@@ -352,13 +352,19 @@ public static partial class DoctorCommand
             .Select(l => l.TrimEnd())
             .Where(l => l.Trim().Length > 0)
             .ToList();
+        if (lines.Count <= max)
+        {
+            // Nothing to cut: keep every line in its own order, with no "..." in the middle.
+            return lines;
+        }
+
         var errors = lines
             .Where(l => ErrorLine().IsMatch(l) && !NotAnError().IsMatch(l))
             .Distinct(StringComparer.Ordinal)
             .Take(max)
             .ToList();
         var tail = lines.Where(l => !errors.Contains(l, StringComparer.Ordinal)).TakeLast(max - errors.Count).ToList();
-        return errors.Count == 0 || tail.Count == 0 ? [.. errors, .. tail] : [.. errors, "...", .. tail];
+        return [.. errors, .. tail];
     }
 
     [GeneratedRegex(@"\berror\b|\[FAIL\]|\bfailed\b|\bexception\b|\bFAILED\b", RegexOptions.IgnoreCase)]
