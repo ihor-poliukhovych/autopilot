@@ -95,7 +95,18 @@ public static class PipelineLiveSteps
             chips["Verify prod"].Add(new PipelineSubStep(NotRunByThePool, Off));
         }
 
-        return ChipStages.Select(s => new PipelineStage(s, chips[s].Any(c => c.State == DotState.Current) ? DotState.Current : null, chips[s])).ToList();
+        // A step of Implement that failed and was not run again successfully (the latest chip of that name is a problem) makes
+        // Implement the problem step and keeps Merge pending: the work never reached Gate and Publish (task 626, owner 2 Dec).
+        var implementProblem = !chips["Implement"].Any(c => c.State == DotState.Current)
+            && chips["Implement"].GroupBy(c => Base(c.Name)).Any(g => g.Last().State == DotState.Problem);
+
+        string? StateFor(string stage) =>
+            chips[stage].Any(c => c.State == DotState.Current) ? DotState.Current
+            : stage == "Implement" && implementProblem ? DotState.Problem
+            : stage == "Merge" && implementProblem ? DotState.Pending
+            : null;
+
+        return ChipStages.Select(s => new PipelineStage(s, StateFor(s), chips[s])).ToList();
     }
 
     /// <summary>True when a chip is current: the panel then refreshes by itself.</summary>

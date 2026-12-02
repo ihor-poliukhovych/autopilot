@@ -252,14 +252,28 @@ export function nextState(item, jobs = [], ctx = {}) {
     return { state: 'needs-human', text: `This task needs a person before an agent can do it. ${why ? `Missing: ${why}` : 'Triage found something missing: open the task to see what.'}`, reason: null };
   }
   if (item.triage.label === 'agent-ready' && !item.inPool) {
-    // Another job (triage) only disables the button.
-    return { state: 'agent-ready', text: 'This task is triaged and ready for an agent. It is not in the pool.', reason: 'Not in the pool',
+    // Another job (triage) only disables the button. A last attempt that failed is said first, so the banner agrees with the strip.
+    const failed = ctx.failure ? `The last attempt failed at ${ctx.failure.at}${ctx.failure.attempts > 1 ? ` (${ctx.failure.attempts} attempts)` : ''}. ` : '';
+    return { state: 'agent-ready', text: `${failed}This task is triaged and ready for an agent. It is not in the pool.`, reason: failed ? `Failed at ${ctx.failure.at}` : 'Not in the pool',
       disabled: running ? `A ${running.kind || 'background'} job is running on this task.` : null };
   }
   if (item.inPool && (ctx.pool === 'stopped' || ctx.pool === 'paused')) {
     return { state: 'pool-stopped', text: ctx.pool === 'paused' ? 'The pool is paused.' : 'The pool is stopped.', reason: ctx.pool === 'paused' ? 'The pool is paused' : 'The pool is stopped' };
   }
   return null;
+}
+
+/**
+ * Where the last attempt failed, from the live stages: the Implement chip whose latest state is a problem, and how many attempts
+ * that chip has had. Null when nothing failed, or the stage is running or the failed step was run again and passed.
+ */
+export function implementFailure(steps) {
+  const stage = ((steps && steps.stages) || []).find(s => s.step === IMPLEMENT_STEP);
+  if (!stage) return null;
+  const chips = latestSubSteps(stage.subSteps);
+  if (chips.some(x => x.state === 'current')) return null;
+  const bad = chips.find(x => x.state === 'problem');
+  return bad ? { at: bad.base, attempts: bad.attempt || 1 } : null;
 }
 
 /** 'running', 'paused' or 'stopped' from the pool status API; null when it is unknown (no banner is guessed from nothing). */
@@ -806,8 +820,8 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     meta.length ? h('div', { class: 'meta pdetail-meta' }, meta) : null,
     body || h('div', { class: 'pdetail-pipeline' },
       signInBannerFor(panelLog(steps, d.log), note),
-      nextBanner(key, item, jobs, reload, { pool: opts.pool, running: opts.running, edit: () => choose('task') }),
-      stepper(stages, steps && steps.models, (nextState(item, jobs, { pool: opts.pool, running: opts.running }) || {}).reason, item.id, repaint),
+      nextBanner(key, item, jobs, reload, { pool: opts.pool, running: opts.running, failure: implementFailure(steps), edit: () => choose('task') }),
+      stepper(stages, steps && steps.models, (nextState(item, jobs, { pool: opts.pool, running: opts.running, failure: implementFailure(steps) }) || {}).reason, item.id, repaint),
       pipelineEmpty(item, steps, jobs),
       questionsBlock(steps && steps.questions, question),
       jobsSection(key, jobsForTask(jobs, item.id), reload),

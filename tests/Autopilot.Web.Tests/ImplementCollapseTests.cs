@@ -140,4 +140,62 @@ public sealed class ImplementCollapseTests
         Assert.False(v.GetProperty("sum").GetBoolean());
         Assert.Equal(2, v.GetProperty("chips").GetInt32());
     }
+
+    // Owner, 2 Dec (task 198): Conflicts failed twice, Gate and Publish never ran, yet the page showed Implement green and Merge current.
+    private const string Case198 = """
+        const failed198 = [done('Implementer 1 (attempt 2)', 600), done('Pool master (attempt 2)', 60), done('Review 1 (attempt 2)', 120),
+          { name: 'Conflicts (attempt 2)', state: 'problem', seconds: 1800, time: '30 min' }, { name: 'Gate', state: 'pending' }, { name: 'Publish', state: 'pending' }];
+        const card198 = { detail: { meta: [], result: '-', note: '-' }, dots: ['Start', 'Qualify', 'Implement', 'Merge'].map((step, i) => ({ step, state: i < 3 ? 'done' : 'current' })),
+          stages: [{ step: 'Implement', state: 'done', subSteps: [] }, { step: 'Merge', state: 'current', subSteps: [] }] };
+        const steps198 = { live: true, log: [], cost: { total: 'n/a', rows: [] }, stages: [{ step: 'Implement', state: 'problem', subSteps: failed198 }, { step: 'Merge', state: 'pending', subSteps: [{ name: 'Waiting to merge', state: 'pending' }] }] };
+        const item198 = { id: 198, title: 't', triage: { label: 'agent-ready' }, inPool: false };
+        """;
+
+    [Fact]
+    public void A_failed_Conflicts_step_makes_Implement_red_and_current_Merge_pending_and_the_banner_agrees()
+    {
+        var r = Run(Setup + Case198 + """
+            const p = detailPanel('k', item198, card198, { tab: 'progress' }, () => {}, [], async () => {}, steps198);
+            const stage = n => find(p, e => e.tag === 'li' && e.attrs['data-stage'] === n)[0];
+            const banner = find(p, e => e.attrs['data-part'] === 'next-banner')[0];
+            console.log(JSON.stringify({
+              implement: [...stage('Implement').set].join(' '), merge: [...stage('Merge').set].join(' '),
+              line: text(sum(p)), banner: text(banner), state: banner.attrs['data-state'],
+              drafts: find(p, e => text(e).includes('Review draft')).length,
+            }));
+            """);
+        if (r is not { } v) return;
+        Assert.Contains("problem", v.GetProperty("implement").GetString());
+        Assert.DoesNotContain("done", v.GetProperty("implement").GetString());
+        Assert.DoesNotContain("current", v.GetProperty("merge").GetString());
+        Assert.Contains("Failed at Conflicts · attempt 2", v.GetProperty("line").GetString());
+        Assert.Contains("The last attempt failed at Conflicts (2 attempts)", v.GetProperty("banner").GetString());
+        Assert.Contains("It is not in the pool", v.GetProperty("banner").GetString());
+        Assert.Equal(0, v.GetProperty("drafts").GetInt32());
+    }
+
+    [Fact]
+    public void The_live_steps_make_Implement_the_problem_and_Merge_pending_when_Conflicts_failed_and_Gate_never_ran()
+    {
+        var runs = new[]
+        {
+            Run("implementer", 1, true), Run("reviewer", 1, true),
+            Run("conflicts", 2, false),
+        };
+        var stages = PipelineLiveSteps.StagesOf(runs, null).ToDictionary(s => s.Step);
+        Assert.Equal("problem", stages["Implement"].State);
+        Assert.Equal("pending", stages["Merge"].State);
+        Assert.Contains(stages["Implement"].SubSteps, c => c.Name.StartsWith("Conflicts", StringComparison.Ordinal) && c.State == "problem");
+
+        // A step that failed and then passed is not a problem.
+        var retried = PipelineLiveSteps.StagesOf([.. runs, Run("conflicts", 2, true)], null).ToDictionary(s => s.Step);
+        Assert.Null(retried["Implement"].State);
+        Assert.Null(retried["Merge"].State);
+    }
+
+    private static int _runId;
+
+    private static Autopilot.Core.Runs.AgentRunRecord Run(string role, int minute, bool ok) =>
+        new(++_runId, "198", "p", role, 1, 1, DateTimeOffset.Parse("2026-12-02T10:00:00Z").AddMinutes(minute), DateTimeOffset.Parse("2026-12-02T10:00:00Z").AddMinutes(minute + 1), ok,
+            Autopilot.Core.TokenUsage.Zero, 0m, null, ok ? null : "merge conflicts");
 }
