@@ -3,8 +3,8 @@ title: The Tasks page (table, filters, Task tab)
 kind: feature
 tags: [ui, tasks, table, groups, panel, filters]
 status: current
-updated: 2026-11-29
-sources: [436, 399, 567, 572]
+updated: 2026-12-02
+sources: [436, 399, 567, 572, 'D-068']
 roles: [implementer, reviewer]
 ---
 # The Tasks page
@@ -56,12 +56,12 @@ one table (D-042) in the new look (D-050, D-053). It builds on the shared base (
 ## A task open
 
 - A row click or Enter opens the shared panel (D-036) on its Task tab and sets `#/p/{key}/tasks/{id}`. The grid is
-  `minmax(380px, 1fr) minmax(0, 2fr)` inside the centred width: the list takes 1 part, the panel 2 (D-053). Below
-  900 px the panel replaces the list.
+  `340px minmax(0, 1fr)`: the list is 340 px, the same as the Pipeline list, and the panel takes the rest (D-068,
+  it was 1 part to 2 in D-053). Below 900 px the panel replaces the list.
 - The list is a one-line tree (task 586), drawn by `treeTaskRow` in `js/task-row.js` on `.tree-row` (height
-  `var(--h-control)`, indent lines from `::before`): chevron or indent, `#id` (mono, muted), the title on one line with
-  an ellipsis (full title in the tooltip), the status ring at the right end. A task under a group is indented one level;
-  nested groups indent further. A group row has the chevron, the count of its open tasks and, when something waits, a
+  `var(--h-control)` at least, indent lines from `::before`): chevron or indent, `#id` (mono, muted), the title on up to
+  2 lines with an ellipsis after that (D-068; full title in the tooltip, the row grows), the status ring at the right end. A task under a group is indented one level;
+  nested groups indent further. A group row has the chevron, a progress bar (closed out of all its tasks, `progressEl`; the count of open tasks is gone, D-068) and, when something waits, a
   small red "needs you" chip; clicking the chevron collapses it as on the Knowledge page. No checkboxes, triage, labels,
   meta, step dots or updated time (the time is only in the full table). The selected row has the `--sel` tint and a blue
   edge. "Close" goes back to the whole table. The Pipeline page list uses the same row.

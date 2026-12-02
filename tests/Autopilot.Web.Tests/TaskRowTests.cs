@@ -30,7 +30,7 @@ public sealed class TaskRowTests
             console.log(JSON.stringify({
               classes: rows.map(e => e.attrs.class), styles: rows.map(e => e.style.cssText),
               twist: rows.map(e => find(e, x => has(x, 'tt-twist')).length),
-              open: text(find(rows[0], e => has(e, 'tt-open'))[0]),
+              bar: find(rows[0], e => has(e, 'tt-gprog')).map(e => e.attrs['aria-valuenow'] + '/' + e.attrs['aria-valuemax']).join(), openCount: find(rows[0], e => has(e, 'tt-open')).length,
             }));
             """);
         if (r is not { } v) return;
@@ -40,7 +40,8 @@ public sealed class TaskRowTests
         Assert.Contains("tt-kid", classes[1]);
         Assert.Equal(["--depth:0", "--depth:1", "--depth:1", "--depth:2"], v.GetProperty("styles").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal([1, 0, 1, 0], v.GetProperty("twist").EnumerateArray().Select(x => x.GetInt32()));
-        Assert.Equal("2", v.GetProperty("open").GetString());
+        Assert.Equal("1/3", v.GetProperty("bar").GetString());
+        Assert.Equal(0, v.GetProperty("openCount").GetInt32());
     }
 
     [Fact]
@@ -176,7 +177,7 @@ public sealed class TaskRowTests
     }
 
     [Fact]
-    public void A_group_row_in_the_full_table_has_the_chevron_the_open_count_and_the_needs_you_chip()
+    public void A_group_row_in_the_full_table_has_the_chevron_the_progress_bar_and_the_needs_you_chip()
     {
         var r = Run(Setup + """
             const tree = [
@@ -187,7 +188,7 @@ public sealed class TaskRowTests
             const rows = find(box, e => has(e, 'tt-item'));
             console.log(JSON.stringify({
               chev: rows.map(e => find(e, x => has(x, 'tt-twist')).length),
-              open: rows.map(e => find(e, x => has(x, 'tt-open')).map(text)),
+              open: rows.map(e => find(e, x => has(x, 'tt-prog')).map(x => x.attrs['aria-valuenow'] + '/' + x.attrs['aria-valuemax'])),
               chips: rows.map(e => find(e, x => has(x, 'tt-need')).map(text)),
               stage: rows.map(e => find(e, x => has(x, 'tt-stage')).map(text)),
               chipInTitle: find(rows[0], x => has(x, 'tt-title'))[0].kids.some(k => k.attrs && /tt-need/.test(k.attrs.class)),
@@ -196,8 +197,8 @@ public sealed class TaskRowTests
         if (r is not { } v) return;
         string[][] Arr(string k) => v.GetProperty(k).EnumerateArray().Select(a => a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.GetString()!).ToArray() : [a.GetInt32().ToString()]).ToArray();
         Assert.Equal(["1", "1"], Arr("chev").Select(a => a[0]));
-        Assert.Equal(["4"], Arr("open")[0]);
-        Assert.Equal(["1"], Arr("open")[1]);
+        Assert.Equal(["1/5"], Arr("open")[0]);
+        Assert.Equal(["0/1"], Arr("open")[1]);
         Assert.Equal(["needs you"], Arr("chips")[0]);
         Assert.Empty(Arr("chips")[1]);
         Assert.Empty(Arr("stage")[0]);
@@ -225,7 +226,7 @@ public sealed class TaskRowTests
     {
         var css = WwwrootFiles.Read("app.css");
         var block = css[css.IndexOf(".dot.ring {", StringComparison.Ordinal)..];
-        block = block[..block.IndexOf(".tt-open + .dot.ring", StringComparison.Ordinal)];
+        block = block[..block.IndexOf(".tt-gprog + .dot.ring", StringComparison.Ordinal)];
         Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}\b|rgba?\(", block);
         foreach (var token in new[] { "--green", "--red", "--amber", "--unlit", "--blue" }) Assert.Contains($"var({token})", block);
         Assert.Contains("height: var(--h-control)", Regex.Match(css, @"^\.tree-row \{[^}]*\}", RegexOptions.Multiline).Value);

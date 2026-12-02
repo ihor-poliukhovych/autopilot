@@ -96,8 +96,8 @@ public sealed class PipelineListTests
         Assert.Equal(["Review draft"], v.GetProperty("next").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("Slot 2", v.GetProperty("runNext").GetString());
         Assert.Contains("is-running", v.GetProperty("runCls").GetString());
-        // The compact item is the shared one-line tree row: gap, #id, title, ring (no step dots, no label line).
-        Assert.Equal(["tt-twist-gap", "tt-id", "tt-ttl", "dot ring wait"], v.GetProperty("it").EnumerateArray().Select(x => x.GetString()));
+        // The compact item is the shared one-line tree row: #id, title, Last, ring (no gap, no step dots, no label line).
+        Assert.Equal(["tt-id", "tt-ttl", "tt-last", "dot ring wait"], v.GetProperty("it").EnumerateArray().Select(x => x.GetString()));
         Assert.Contains("cur", v.GetProperty("itCls").GetString());
         Assert.Equal("true", v.GetProperty("itCurrent").GetString());
     }
@@ -107,7 +107,7 @@ public sealed class PipelineListTests
     {
         var r = Run("""
             const tr = await import('./task-row.js');
-            const shared = tr.treeTaskRow({ id: 527, title: items[1].title, ring: tr.ringOf(cards[527], undefined) });
+            const shared = tr.treeTaskRow({ id: 527, title: items[1].title, ring: tr.ringOf(cards[527], undefined), last: pl.ageText(items[1], now), noGap: true });
             const it = pl.listItem('k', items[1], cards[527], { now });
             const run = pl.listItem('k', items[0], cards[338], { running: running.get('338'), now });
             const shape = e => [e.tag, ...e.kids.filter(k => k && k.tag).map(k => cls(k))].join('|');

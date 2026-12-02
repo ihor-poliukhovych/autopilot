@@ -3,7 +3,7 @@ title: The Pipeline page and the task detail panel
 kind: feature
 tags: [ui, pipeline, table, detail-panel, steps, cost, log]
 status: current
-updated: 2026-11-29
+updated: 2026-12-02
 sources: [571, 570, 406, 366, 451, 452]
 roles: [implementer, reviewer]
 ---
@@ -24,8 +24,10 @@ table row, the compact list item, the mini stepper and its label, the stats, the
   row order; only a page load or a header click sorts again.
 - **Compact list** (a task open): 340 px beside the panel; the clicked task keeps its place on the screen. Each item is
   the one-line tree row of the Tasks list (`treeTaskRow` in `js/task-row.js`, task 586, `listItem` calls it): `#id`, the
-  title on one line, and the status ring at the right end (fills by steps done, colour of the current step, tooltip
-  "Step 3 of 8: Gate · failed"). No step dots, label line or time in it. The wide table keeps the mini stepper.
+  title on up to 2 lines (D-068), the `Last` age (`ageText`, the head of the list says `Work item` and `Last`) and the status
+  ring at the right end (fills by steps done, colour of the current step, tooltip "Step 3 of 8: Gate · failed"). The row
+  has no chevron gap (`noGap`), so `#id` starts at the left edge. No step dots or label line in it. The Tasks list is
+  340 px too. The wide table keeps the mini stepper.
 
 The dot states: done green, the current one pulses green while an agent runs it (also over a failed stage being
 retried), red while it waits for a person, otherwise empty. The label under the dots: "Implement · Gate" while it

@@ -1299,7 +1299,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .tasks-layout:not(.has-detail):not(.split) { grid-template-columns: minmax(0, 1fr); max-width: 100%; margin: 0 auto; width: 100%; }
 .tasks-layout:not(.has-detail):not(.split) > .app-right { display: none; }
 /* A task open (task 572): the list takes 1 part and the panel 2, both inside the centred page width. */
-.tasks-layout.has-detail { grid-template-columns: minmax(380px, 1fr) minmax(0, 2fr); gap: 14px; }
+.tasks-layout.has-detail { grid-template-columns: 340px minmax(0, 1fr); gap: 14px; }
 .tt { --tree-indent: 18px; --depth: 0; padding: 0; overflow: hidden; }
 .tt-row { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr) 120px 160px minmax(0, 200px) 80px; align-items: center; gap: 16px; min-height: var(--h-control); padding: 4px 16px 4px var(--sp-6); border-top: 1px solid var(--line); font-size: var(--fs-body); cursor: pointer; }
 .tt-row:hover { background: var(--raised); }
@@ -1364,7 +1364,12 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .tree-row.tt-item .tt-ttl { flex: 1 1 auto; font-weight: 500; font-size: var(--fs-body); }
 .tree-row.tt-group .tt-ttl { font-weight: 700; }
 .tree-row.tt-item .tt-twist, .tree-row .tt-twist-gap { flex: none; width: 20px; height: 20px; }
-.tt-open { flex: none; margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: var(--radius-pill); background: var(--raised); color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); text-align: center; }
+.tt-gprog { flex: none; margin-left: auto; }
+.tt-gprog s { width: 44px; }
+/* D-068: beside the panel both lists are 340px wide, a title takes up to 2 lines and the row grows with it. */
+.tree-row.tt-item, .plist .it.tree-row { height: auto; min-height: var(--h-control); padding-top: var(--sp-6); padding-bottom: var(--sp-6); }
+.tree-row.tt-item .tt-ttl { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
+.tree-row.tt-item .tt-last { flex: none; min-width: 44px; text-align: right; }
 /* The status ring: the .dot palette, filled by the share of steps done (--fill), the current waiting step with the blue border. */
 .dot.ring { --ring: var(--unlit); --fill: 0%; width: 14px; height: 14px; margin-left: auto; box-sizing: border-box; border-color: var(--ring); background: conic-gradient(var(--ring) var(--fill, 0%), var(--surface) 0); }
 .dot.ring.ok { --ring: var(--green); }
@@ -1372,7 +1377,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .dot.ring.wait { --ring: var(--red); }
 .dot.ring.human { --ring: var(--amber); }
 .dot.ring.cur { border-color: var(--blue); }
-.tt-open + .dot.ring { margin-left: 0; }
+.tt-gprog + .dot.ring { margin-left: 0; }
 .tt-steps .dot.ring { margin-left: 0; }
 .tt-title { align-items: center; }
 /* "needs you" of a group: a small red chip on the same row. */

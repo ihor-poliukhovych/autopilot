@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Lists beside the panel: same 340px width, 2-line titles</title>
+<style>
+.th{--page:#1e1e1e;--surface:#252423;--raised:#2d2c2b;--line:#3b3a39;--line-soft:#323130;--text:#f3f2f1;--muted:#c8c6c4;--faint:#a19f9d;--blue:#4fa3e3;--link:#4fa3e3;--green:#54b054;--amber:#f1a940;--red:#e05a52;--unlit:#605e5c;--sel:rgba(79,163,227,.10);--red-soft:color-mix(in srgb,#e05a52 18%,transparent)}
+.tl{--page:#faf9f8;--surface:#fff;--raised:#f3f2f1;--line:#e1dfdd;--line-soft:#edebe9;--text:#201f1e;--muted:#605e5c;--faint:#6f6d6b;--blue:#0078d4;--link:#0062ad;--green:#107c10;--amber:#c87d0a;--red:#c4314b;--unlit:#c8c6c4;--sel:rgba(0,120,212,.08);--red-soft:color-mix(in srgb,#c4314b 12%,transparent)}
+*{box-sizing:border-box}body{margin:0;font:13px/1.4 "Segoe UI",system-ui,sans-serif;background:#888;display:flex;gap:0;flex-wrap:wrap}
+.th,.tl{background:var(--page);color:var(--text);padding:20px;flex:1 1 50%;min-width:760px}
+h2{font-size:15px;margin:0 0 4px}h3{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:16px 0 6px}
+p.note{margin:0 0 10px;color:var(--muted);font-size:12px}
+.pair{display:flex;gap:10px;align-items:flex-start}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.list{width:340px;flex:none}
+.detail{flex:1;min-height:120px;padding:12px;color:var(--faint);font-size:12px}
+.head{display:flex;justify-content:space-between;padding:9px 12px;background:var(--raised);border-bottom:1px solid var(--line);font:800 10.5px/1.2 sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+/* row: no left gap, up to 2 lines of title */
+.row{display:flex;align-items:center;gap:6px;padding:6px 10px 6px 8px;border-bottom:1px solid var(--line-soft);border-left:3px solid transparent;min-height:36px}
+.row.sel{background:var(--sel);border-left-color:var(--blue)}
+.row:last-child{border-bottom:0}
+.id{flex:none;font:12px Consolas,monospace;color:var(--muted)}
+.ttl{flex:1;min-width:0;font-weight:500;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.3}
+.last{flex:none;width:44px;text-align:right;font:11.5px Consolas,monospace;color:var(--muted)}
+.ring{flex:none;width:14px;height:14px;border-radius:50%;border:2px solid var(--unlit);background:var(--surface)}
+.ring.ok{border-color:var(--green);background:var(--green)}.ring.now{border-color:var(--green);background:conic-gradient(var(--green) 40%,var(--surface) 0)}
+.ring.wait{border-color:var(--red)}.ring.human{border-color:var(--amber);background:conic-gradient(var(--amber) 55%,var(--surface) 0)}
+/* tasks tree */
+.tw{flex:none;width:20px;color:var(--muted);text-align:center}
+.grp .ttl{font-weight:700}.kid{padding-left:28px}
+.need{flex:none;padding:0 6px;border-radius:999px;background:var(--red-soft);color:var(--red);font-size:10.5px;font-weight:600;line-height:18px}
+.prog{flex:none;width:44px;height:5px;border-radius:999px;background:var(--line);overflow:hidden}.prog i{display:block;height:100%;background:var(--green)}
+.cap{flex:none;font:10.5px Consolas,monospace;color:var(--muted)}
+.tag{display:inline-block;margin-left:6px;font:10.5px sans-serif;color:var(--amber)}
+</style></head><body>
+<!-- the same content twice, once per theme -->
+<script>
+const T = [
+ ['dark','th'],['light','tl']];
+const pipe = [
+ ['215','Diff scopes per pipeline step and for the whole branch','2m','now'],
+ ['198','Release selector: choose the release the work belongs to and targets','1m','now'],
+ ['626','Merge · Review draft is shown for tasks that have no draft (parked, stopped, harness-rejected runs)','5m','wait',1],
+ ['585','Automations tab that runs a project’s prompts on a schedule, once or on an event, with a history of runs','8h 15m','now'],
+ ['321','Add-project flow: an Analysis step with progress, the proposals to review and a checklist','8h 17m','human'],
+ ['190','Short title','1d 2h','ok']];
+const tasks = [
+ ['g','387','Pool and runs',2,3,'need'],
+ ['k','383','Restore the normal gate limits and review depth after the limit incident is resolved',null,null,null,'wait'],
+ ['g','388','UI redesign',1,3],
+ ['k','198','Release selector: choose the release the work belongs to and targets',null,null,null,'now'],
+ ['k','213','Line comments on a diff that become a rework request',null,null,null,'human'],
+ ['k','215','Diff scopes per pipeline step and for the whole branch',null,null,null,'ok'],
+ ['g','390','Knowledge base and decisions',0,2]];
+const row=(r,sel)=>`<div class="row${sel?' sel':''}"><span class="id">#${r[0]}</span><span class="ttl">${r[1]}</span><span class="last">${r[2]}</span><span class="ring ${r[3]}"></span></div>`;
+const trow=r=>r[0]==='g'
+ ? `<div class="row grp"><span class="tw">▾</span><span class="id">#${r[1]}</span><span class="ttl">${r[2]}</span>${r[5]?'<span class="need">needs you</span>':''}<span class="prog" title="${r[3]} of ${r[4]} closed"><i style="width:${Math.round(100*r[3]/r[4])}%"></i></span><span class="cap">${r[3]}/${r[4]}</span></div>`
+ : `<div class="row kid"><span class="id">#${r[1]}</span><span class="ttl">${r[2]}</span><span class="ring ${r[6]}"></span></div>`;
+for (const [name,cls] of T) document.body.insertAdjacentHTML('beforeend',`<div class="${cls}"><h2>${name} · both lists are 340px wide beside the panel</h2>
+<h3>Pipeline page</h3><p class="note">No left gap before #id, title up to 2 lines, “Last” column fits, ring at the right edge.</p>
+<div class="pair"><div class="list panel"><div class="head"><span>Work item</span><span>Last</span></div>${pipe.map((r,i)=>row(r,i===2)).join('')}</div><div class="panel detail">detail panel</div></div>
+<h3>Tasks page</h3><p class="note">Same 340px (was 459px). Title up to 2 lines. A group row shows a progress bar and closed/total instead of the open count.</p>
+<div class="pair"><div class="list panel"><div class="head"><span>Task</span></div>${tasks.map(trow).join('')}</div><div class="panel detail">detail panel</div></div></div>`);
+</script></body></html>
