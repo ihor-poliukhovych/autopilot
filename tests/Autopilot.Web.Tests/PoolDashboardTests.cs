@@ -1,0 +1,184 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Text.Json;
+
+namespace Autopilot.Web.Tests;
+
+/// <summary>
+/// #648: the Pool page is one dashboard card, the Running now and Queue rows are narrow, and the queue is ordered by drag and drop
+/// or the keyboard. Each test runs one scenario of js/pool-queue-harness.mjs in Node: the real pool.js with a fake DOM and a fake
+/// server that records the move calls. Without Node the tests fail.
+/// </summary>
+public sealed class PoolDashboardTests
+{
+    private static JsonElement Run(string scenario)
+    {
+        var harness = KnowledgePageTests.Find("tests", "Autopilot.Web.Tests", "js", "pool-queue-harness.mjs");
+        var js = KnowledgePageTests.Find("src", "Autopilot.Web", "wwwroot", "js");
+        var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = System.Text.Encoding.UTF8 };
+        foreach (var arg in new[] { harness, scenario, js }) info.ArgumentList.Add(arg);
+        Process process;
+        try { process = Process.Start(info)!; }
+        catch (Win32Exception e) { throw new Xunit.Sdk.XunitException("Node is required to run the Pool queue checks and was not found: " + e.Message); }
+        using (process)
+        {
+            var error = process.StandardError.ReadToEndAsync();
+            var output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            Assert.True(process.ExitCode == 0, error.Result);
+            return JsonDocument.Parse(output).RootElement.Clone();
+        }
+    }
+
+    private static string[] Strings(JsonElement list) => list.EnumerateArray().Select(e => e.GetString()!).ToArray();
+
+    private static (string Id, int Position)[] Moves(JsonElement r) =>
+        r.GetProperty("posts").EnumerateArray().Select(p => (p.GetProperty("id").GetString()!, p.GetProperty("position").GetInt32())).ToArray();
+
+    // ----- the dashboard card -----
+
+    [Fact]
+    public void The_header_has_only_the_name_the_state_Updated_and_the_action()
+    {
+        var header = Run("dash").GetProperty("header").GetString()!;
+        Assert.StartsWith("Pool", header);
+        Assert.Contains("Updated", header);
+        Assert.Contains("Run pool", header);
+        // started, slots, branch, final PR and merged count moved into the dashboard
+        foreach (var gone in new[] { "started", "slot", "integration/", "Final PR", "merged" }) Assert.DoesNotContain(gone, header);
+    }
+
+    [Fact]
+    public void The_dashboard_is_one_card_with_one_number_a_legend_that_links_four_tiles_and_a_meta_line()
+    {
+        var r = Run("dashOk");
+        var dash = r.GetProperty("dash").GetString()!;
+        Assert.Contains("38%", dash);
+        Assert.Contains("3 of 8 tasks done", dash);
+        Assert.Equal(["Slots", "This run", "Waiting for you", "Agent runs today"], Strings(r.GetProperty("tiles")));
+        Assert.Contains("integration/x", r.GetProperty("meta").GetString());
+        // the legend is the only list of counts; each count is a link or a filter
+        var legend = Strings(r.GetProperty("legend"));
+        Assert.Contains("3 done -> #/p/demo/pipeline", legend);
+        Assert.Contains("0 running -> #/p/demo/pipeline/running", legend);
+        Assert.Contains("2 wait for you -> #/p/demo/inbox", legend);
+        Assert.Contains("1 wait for another task (filter)", legend);
+        Assert.Contains("2 wait for a slot (filter)", legend);
+        // the removed parts
+        foreach (var gone in new[] { "plus ", "not in the estimate", "in the Inbox", "Queue", "Done" }) Assert.DoesNotContain(gone, dash);
+    }
+
+    [Fact]
+    public void Without_a_problem_there_is_no_warning_strip_and_with_one_the_strip_has_a_Why_link()
+    {
+        var ok = Run("dashOk");
+        Assert.Equal(JsonValueKind.Null, ok.GetProperty("strip").ValueKind);
+        Assert.Equal(0, ok.GetProperty("why").GetInt32());
+        var bad = Run("dash");
+        Assert.Contains("Self-check 10 min ago: 3 of 4 slots idle.", bad.GetProperty("strip").GetString());
+        Assert.Equal(1, bad.GetProperty("why").GetInt32());
+    }
+
+    [Fact]
+    public void Waiting_for_you_is_one_link_to_the_Inbox_with_the_number_and_no_extra_words()
+    {
+        var r = Run("dashOk");
+        Assert.Equal("#/p/demo/inbox", r.GetProperty("youHref").GetString());
+        Assert.Equal("Waiting for you2#11, #12", r.GetProperty("youTile").GetString());
+    }
+
+    [Fact]
+    public void A_waiting_legend_count_narrows_the_queue_and_a_chip_takes_the_filter_off()
+    {
+        var r = Run("dashOk");
+        Assert.Equal(["13"], Strings(r.GetProperty("filtered")));
+        Assert.Equal("waiting for another task ×", r.GetProperty("chip").GetString());
+    }
+
+    [Fact]
+    public void Queue_rows_have_a_handle_and_no_menu()
+    {
+        var r = Run("shape");
+        Assert.Equal(["11", "12", "13", "14"], Strings(r.GetProperty("ids")));
+        Assert.Equal(4, r.GetProperty("handles").GetInt32());
+        Assert.Equal(0, r.GetProperty("menus").GetInt32());
+    }
+
+    // ----- drag and drop -----
+
+    [Fact]
+    public void Dragging_a_row_down_saves_the_order_through_the_move_endpoint_at_the_place_of_the_row_it_lands_on()
+    {
+        var r = Run("drag");
+        Assert.Equal([("11", 3)], Moves(r));
+        Assert.Equal(["12", "13", "11", "14"], Strings(r.GetProperty("ids")));
+    }
+
+    [Fact]
+    public void Dragging_a_row_up_to_the_top_takes_the_first_place()
+    {
+        var r = Run("dragUp");
+        Assert.Equal([("14", 1)], Moves(r));
+        Assert.Equal(["14", "11", "12", "13"], Strings(r.GetProperty("ids")));
+    }
+
+    [Fact]
+    public void While_dragging_the_row_lifts_and_a_line_shows_where_it_lands_then_both_go()
+    {
+        var r = Run("dragLine");
+        Assert.True(r.GetProperty("lifted").GetBoolean());
+        Assert.Equal(["14:before"], Strings(r.GetProperty("marked")));
+        Assert.Equal(0, r.GetProperty("after").GetInt32());
+    }
+
+    [Fact]
+    public void A_click_or_a_drop_in_the_same_place_calls_nothing()
+    {
+        var r = Run("noMove");
+        Assert.Empty(Moves(r));
+        Assert.Equal(["11", "12", "13", "14"], Strings(r.GetProperty("ids")));
+    }
+
+    // ----- keyboard -----
+
+    [Fact]
+    public void Alt_Down_moves_the_focused_row_one_place_and_keeps_the_focus_on_it()
+    {
+        var r = Run("keyDown");
+        Assert.True(r.GetProperty("prevented").GetBoolean());
+        Assert.Equal([("11", 2)], Moves(r));
+        Assert.Equal(["12", "11", "13", "14"], Strings(r.GetProperty("ids")));
+        Assert.Equal("11", r.GetProperty("focus").GetString());
+    }
+
+    [Fact]
+    public void Alt_Up_moves_one_place_up_and_Alt_Home_to_the_top()
+    {
+        var up = Run("keyUp");
+        Assert.Equal([("13", 2)], Moves(up));
+        Assert.Equal(["11", "13", "12", "14"], Strings(up.GetProperty("ids")));
+        var home = Run("keyHome");
+        Assert.Equal([("14", 1)], Moves(home));
+        Assert.Equal(["14", "11", "12", "13"], Strings(home.GetProperty("ids")));
+    }
+
+    [Fact]
+    public void The_keys_do_nothing_at_the_ends_and_without_Alt()
+    {
+        Assert.Empty(Moves(Run("keyEdge")));
+        Assert.Empty(Moves(Run("noAlt")));
+    }
+
+    // ----- errors -----
+
+    [Fact]
+    public void When_the_move_fails_the_row_goes_back_and_a_toast_says_why()
+    {
+        var r = Run("error");
+        Assert.Equal(2, Moves(r).Length); // the drag and the key each tried once
+        Assert.Equal(["11", "12", "13", "14"], Strings(r.GetProperty("ids")));
+        Assert.Equal(["11", "12", "13", "14"], Strings(r.GetProperty("idsAfterKey")));
+        Assert.Equal("The pool is busy.", r.GetProperty("toast").GetString());
+        Assert.Equal("The pool is busy.The pool is busy.", r.GetProperty("toastAfterKey").GetString());
+    }
+}
