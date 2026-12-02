@@ -66,7 +66,9 @@ export function questionsSection(questions, card, head, ctx = null) {
   const list = questions || [];
   const open = list.length && !list[list.length - 1].answer ? list[list.length - 1] : null;
   // With a known history the card shows only for an open question; without one (a tracker task) the card decides.
-  const showCard = list.length ? !!open : !!card;
+  // An unanswered question with no card is not waiting for anyone (the task moved on): a closed grey row, not "open".
+  const showCard = list.length ? !!(open && card) : !!card;
+  const stale = open && !card ? open : null;
   if (!list.length && !card) return null;
   const answered = list.filter(q => q.answer);
   const lastAnswered = !showCard && answered.length ? answered[answered.length - 1] : null;
@@ -74,13 +76,19 @@ export function questionsSection(questions, card, head, ctx = null) {
     cls: 'pq answered', part: 'question', markEl: mark('ok', svgIcon('M2.5 6.5l2.5 2.5 4.5-5', 12, 12)),
     title: q.question, sub: `→ ${q.answer}`, when: whenOf(q.answeredAt || q.askedAt),
     body: [h('div', { class: 'full prewrap' }, q.question), answerQuote(q), q === lastAnswered && ctx && ctx.key ? changeAnswer(q, ctx) : null] }));
+  if (stale) {
+    rows.push(row({
+      cls: 'pq stale', part: 'stale-question', markEl: mark('none'),
+      title: stale.question, sub: 'not answered · no longer waiting', when: whenOf(stale.askedAt),
+      body: h('div', { class: 'full prewrap' }, stale.question) }));
+  }
   if (showCard) {
     rows.push(row({
       cls: `pq open qopen${open ? ' has-text' : ''}`, part: 'open-question', markEl: mark('op'),
       title: open ? open.question : 'Question for you', when: open ? whenOf(open.askedAt) : '',
       body: [open ? h('div', { class: 'full prewrap' }, open.question) : null, card], open: true, pinned: true }));
   }
-  const total = answered.length + (showCard ? 1 : 0);
+  const total = answered.length + (showCard || stale ? 1 : 0);
   const count = h('span', { class: 'c' }, String(total), showCard ? [' · ', h('b', { class: 'open-count' }, '1 open')] : null);
   return h('section', { class: 'pdetail-questions', 'data-part': 'questions', 'aria-label': 'Questions' }, head('Questions', count), h('div', { class: 'q-list' }, rows));
 }
