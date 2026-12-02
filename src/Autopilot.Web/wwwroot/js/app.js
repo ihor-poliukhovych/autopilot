@@ -21,6 +21,7 @@ import { pageTitle } from './projectswitchmodel.js';
 import { rememberProject, startRedirect, touchRecent } from './projectswitchkeys.js';
 import './feedback.js';
 import { pauseBanner } from './pausebanner.js';
+import { setupWarning } from './setupwarning.js';
 headerSwitch();
 // The account pause banner under the header (D-063).
 const headerPause = pauseBanner({ host: document.getElementById('pause-host') });
@@ -152,6 +153,8 @@ async function route() {
         document.title = pageTitle(TABS.find(t => t[0] === current)[1], project.displayName);
         // Each page draws its own columns and its own live indicator (the Pool page in its state bar, #574); the shell reserves none.
         stop = await screen.render({ view: stage, project, key: r.key, rest: r.rest, state, go, refreshState }) || null;
+        // Task 644: a project added without a passing build and test shows its setup warning above the Pool page.
+        if (current === 'pool') { const warning = await setupWarning(r.key); if (warning && mine === generation) stage.prepend(warning); }
       }
     } else if (r.name === 'new') {
       document.title = pageTitle('Add a project');

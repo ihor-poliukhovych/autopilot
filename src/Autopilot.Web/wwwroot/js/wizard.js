@@ -7,6 +7,8 @@ import { STEPS, runChecks, analyzeFolder, renderChecks, needsBox, identityFields
 import { namingBlock } from './naming.js';
 import { leaveGuard } from './taskedit-guard.js';
 import { wizardDrafts } from './wizard-draft.js';
+import { isGitUrl, urlFields, cloneRepository, progressText } from './wizard-source.js';
+import { noBuildChoice, covers } from './wizard-nobuild.js';
 
 // The wizard has three views of one draft:
 //   folder   - the only thing a person has to do: choose the repository folder and press Analyze.
@@ -68,6 +70,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
   const restore = record => {
     folderText = record.folder;
     draft = record.draft;
+    draft.addWithoutBuild = false; // the choice is made again on this visit
     analysis = record.analysis ?? null;
     contextWarning = record.contextWarning || '';
     naming = record.naming ?? null;
@@ -121,6 +124,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     naming = found.naming ?? null;
     // Local tasks stay the default; a detected Azure DevOps remote is offered as the labelled alternative, its values kept in the draft.
     draft.taskSource = 'local';
+    draft.addWithoutBuild = false;
     passed.clear();
     last.clear();
     earlier.clear();
@@ -156,10 +160,12 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
 
   // ----- 1. the folder -----
   function drawFolder() {
-    const input = h('input', { type: 'text', class: 'mono', placeholder: 'C:\\code\\my-app  or  /home/me/my-app', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Repository folder' });
+    const input = h('input', { type: 'text', class: 'mono', placeholder: 'C:\\code\\my-app  or  https://github.com/owner/repo.git', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Repository folder or git URL' });
+    const url = urlFields(input);;
     input.value = folderText;
     const message = h('div', { 'aria-live': 'polite' });
     const analyze = h('button', { class: 'primary', type: 'button' }, 'Analyze the folder');
+    const labelButton = () => { analyze.textContent = isGitUrl(input.value) ? 'Clone and analyze' : 'Analyze the folder'; };
     // The agent CLI account (task 614) is read in the background, by the same read as Settings (607), and the answer is
     // kept for ten minutes. It never holds Analyze back: the analysis uses no model. Its state sits next to the button.
     const accountNotice = h('div', { 'aria-live': 'polite', 'data-part': 'account-notice' });
@@ -207,14 +213,21 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     const analyzeNow = async () => {
       folderText = input.value.trim();
       clear(message);
-      if (!folderText) { message.append(h('div', { class: 'banner bad' }, 'Type or paste the full path of the repository folder first.')); return; }
-      message.append(h('p', {}, h('span', { class: 'spinner' }), ' Reading the folder…'));
+      if (!folderText) { message.append(h('div', { class: 'banner bad' }, 'Type or paste the full path of the repository folder, or a git URL, first.')); return; }
+      const progress = h('p', {}, h('span', { class: 'spinner' }), ' Reading the folder…');
+      message.append(progress);
       try {
+        if (isGitUrl(folderText)) {
+          // Task 645: clone first into an empty folder under the parent, with the person's own git credentials; then analyze the clone.
+          progress.lastChild.textContent = ' Starting git clone…';
+          folderText = await cloneRepository({ url: folderText, parent: url.parent(), onProgress: view => { progress.lastChild.textContent = ` ${progressText(view)}`; } });
+          progress.lastChild.textContent = ' Cloned. Reading the folder…';
+        }
         await runAnalysis(folderText);
         draw();
       } catch (e) {
         clear(message);
-        message.append(h('div', { class: 'banner bad' }, e.message));
+        message.append(h('div', { class: 'banner bad' }, e.message), ...(e.output ? [h('pre', { class: 'mono', 'data-part': 'clone-output' }, e.output)] : []));
       }
     };
     analyze.addEventListener('click', run);
@@ -232,19 +245,23 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
         h('div', { class: 'row' }, h('button', { type: 'button', class: 'primary', onclick: () => restore(record) }, 'Continue where you left off'))));
     };
     input.addEventListener('input', offer);
+    input.addEventListener('input', () => { labelButton(); url.refresh(); });
     offer();
     holder.append(
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Add a project'),
-        h('p', {}, 'Choose the repository folder. Autopilot reads it and fills in every setting for you to review.'))),
+        h('p', {}, 'Choose the repository folder, or type a git URL to clone it first. Autopilot reads it and fills in every setting for you to review.'))),
       h('section', { class: 'card stack' },
         accountNotice,
-        h('h2', {}, 'Step 1: the repository folder'),
-        h('div', { class: 'purpose' }, 'Only reads the folder: it never writes into it, uses no model and sends nothing anywhere. A folder inside a repository is treated as the whole repository.'),
-        field('Repository folder', input, 'The top folder of the git repository (the one that contains .git).'),
+        h('h2', {}, 'Step 1: the repository folder or git URL'),
+        h('div', { class: 'purpose' }, 'A folder is only read: Autopilot never writes into it, uses no model and sends nothing anywhere. A folder inside a repository is treated as the whole repository. A git URL (https or ssh) is cloned first into an empty folder with your own git credentials; none is stored.'),
+        field('Repository folder or git URL', input, 'The top folder of the git repository (the one that contains .git), or a URL such as https://github.com/owner/repo.git.'),
+        url.box,
         resume,
         h('div', { class: 'row' }, analyze, accountState),
         message));
     input.focus();
+    labelButton();
+    url.refresh();
     checkAccount();
   }
 
@@ -293,7 +310,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     const summarize = result => {
       if (!result) return showBar(['The checks could not run. Press "Run the checks again".'], 'bad');
       const failed = failedNames(result);
-      if (failed.length) showBar([h('b', {}, `${failed.length} check${failed.length === 1 ? '' : 's'} failed: `), `${failed.join(', ')}. Add this project is off until ${failed.length === 1 ? 'it passes' : 'they pass'}.`], 'bad', true);
+      if (failed.length) showBar([h('b', {}, `${failed.length} check${failed.length === 1 ? '' : 's'} failed: `), `${failed.join(', ')}. Add this project is off until ${failed.length === 1 ? 'it passes' : 'they pass'}${covers(result) ? ', or you choose "Add without a passing build and test"' : ''}.`], 'bad', true);
       else if (result.passed) showBar([h('b', {}, 'All checks passed. '), 'The project can be added.'], 'ok');
       else showBar([h('b', {}, 'Something needs fixing. '), 'Add this project is off until the checks pass.'], 'bad');
     };
@@ -304,7 +321,10 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     let creating = false;
     // Invalid naming templates block creating the project; the message sits in the Naming section.
     let namingOk = true;
-    const ready = () => passedAt === edits && namingOk;
+    // Task 644: the edit count at which the newest run failed only on what the choice 'Add without a passing build and test' covers.
+    let coveredAt = -1;
+    const choice = noBuildChoice(draft, analysis, { onChange: () => { create.disabled = creating || !ready(); } });
+    const ready = () => namingOk && (passedAt === edits || (choice.checked() && coveredAt === edits));
     const check = async (force = false) => {
       const at = edits;
       running = true;
@@ -315,6 +335,8 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       if (result) { last.set(6, result); earlier.delete(6); persist(); }
       passedAt = result?.passed ? at : -1;
       freshAt = passedAt;
+      coveredAt = result && !result.passed && covers(result) ? at : -1;
+      choice.show(coveredAt === at);
       summarize(result);
       if (result && !result.passed) focusFailed();
       create.disabled = creating || !ready();
@@ -329,8 +351,8 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       recheck.disabled = true;
       try {
         // The last run passed on these values on this visit: reuse it instead of running the 30 s check again.
-        const result = freshAt === edits && ready() ? last.get(6) : await check();
-        if (result?.passed && ready()) await createProject(results);
+        const result = (freshAt === edits || (coveredAt === edits && choice.checked())) && ready() ? last.get(6) : await check();
+        if ((result?.passed || (choice.checked() && covers(result))) && ready()) await createProject(results);
       } finally {
         creating = false;
         recheck.disabled = false;
@@ -362,6 +384,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
         h('p', { class: 'modes', 'data-part': 'modes' }, 'Prefer one setting at a time? ',
           h('button', { type: 'button', class: 'link view-link', 'data-part': 'view-link', onclick: () => switchView('advanced') }, 'Go through the settings step by step'), '.'))),
       bar,
+      choice.block,
       h('section', { class: 'card stack' }, h('h2', {}, 'What still needs you'), needsBox(analysis)),
       section('Project', 'The repository, the branch the agent starts from, and the name of the project.', identityFields(draft, analysis)),
       section('Build and test', 'The commands that must pass on the base branch. The checks below run them on a clean copy of that branch, like the merge gate, so this can take a few minutes.', build(2)),
@@ -450,6 +473,34 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     // Steps whose last check failed or never ran: each is listed with a link to that step, instead of a disabled button.
     const open = STEPS.filter(s => !last.get(s.id)?.passed);
     if (open.length) {
+      // Task 644: a repository without a passing build and test can still be added after the explicit choice. The full check runs
+      // here, and the choice is offered only when it failed on the build, the tests or what an empty repository lacks.
+      const openResults = h('div', { 'aria-live': 'polite' });
+      const openCreate = h('button', { class: 'primary', type: 'button', disabled: true }, 'Add this project');
+      let covered = false;
+      const openChoice = noBuildChoice(draft, analysis, { onChange: () => { openCreate.disabled = !(covered && openChoice.checked()); } });
+      const openCheck = async () => {
+        openCreate.disabled = true;
+        const result = await runChecks(6, draft, openResults, { force: false });
+        if (result) { last.set(6, result); earlier.delete(6); persist(); }
+        covered = !!result && !result.passed && covers(result);
+        openChoice.show(covered);
+        openCreate.disabled = !(covered && openChoice.checked());
+        // The Add button exists only while the choice does: a failing step is otherwise a link, not a disabled button.
+        if (covered) openRow.append(openCreate); else openCreate.remove();
+        return result;
+      };
+      const openRun = h('button', { type: 'button', 'data-part': 'summary-check' }, 'Check everything');
+      openRun.addEventListener('click', () => busy(openRun, openCheck));
+      openCreate.addEventListener('click', async () => {
+        if (openCreate.disabled) return;
+        openCreate.disabled = true;
+        try {
+          const result = await openCheck();
+          if (result && !result.passed && covers(result) && openChoice.checked()) await createProject(openResults);
+        } finally { openCreate.disabled = !(covered && openChoice.checked()); }
+      });
+      const openRow = h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back'), openRun);
       holder.append(h('section', { class: 'card stack', 'data-part': 'summary' },
         h('h2', {}, 'Summary'),
         h('div', { class: 'purpose' }, 'The project can be added when every step has passed its check. These steps still need a passing check:'),
@@ -457,7 +508,9 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
           h('button', { type: 'button', class: 'link', 'data-step': String(s.id), onclick: () => { step = s.id; draw(); } }, `${s.id}. ${s.title}`),
           ' ', last.has(s.id) ? badge('Last check failed', 'bad') : badge('Not checked yet', 'warn')))),
         summaryList(),
-        h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back'))));
+        openRow,
+        openChoice.block,
+        openResults));
       return;
     }
     holder.append(h('section', { class: 'card stack' },
