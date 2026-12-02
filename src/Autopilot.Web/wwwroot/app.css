@@ -514,6 +514,8 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .group-child { display: flex; align-items: center; gap: var(--sp-8); width: 100%; text-align: left; background: var(--raised); }
 .group-child .tree-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bulk-bar[hidden], .bulk-bar [hidden] { display: none; }
+.bulk-progress { flex: 1; min-width: 0; }
+.tt-run-triage { margin-top: 4px; }
 .tree-row.drop-target { outline: 2px solid var(--green); }
 .tree-check { margin-right: var(--sp-8); }
 .tree-count { flex: 0 0 auto; white-space: nowrap; min-width: 18px; text-align: center; font-size: var(--fs-label); color: var(--muted); background: var(--line-soft); border-radius: var(--radius-pill); padding: 0 var(--sp-6); }

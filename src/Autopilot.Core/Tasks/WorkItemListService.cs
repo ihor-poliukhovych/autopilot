@@ -4,8 +4,8 @@ using Autopilot.Core.Runs;
 
 namespace Autopilot.Core.Tasks;
 
-/// <summary>The stored triage of one item. <see cref="Stale"/> is true when the item's text changed after triage.</summary>
-public sealed record TriageSummary(string Label, string Risk, string Reason, DateTimeOffset TriagedAt, bool Stale, IReadOnlyList<string>? Options = null, int? Recommended = null, IReadOnlyList<string>? AcceptanceCriteria = null);
+/// <summary>The stored triage of one item. <see cref="Stale"/> is true when the item's text changed after triage or the triage rules changed (<see cref="RulesChanged"/>).</summary>
+public sealed record TriageSummary(string Label, string Risk, string Reason, DateTimeOffset TriagedAt, bool Stale, IReadOnlyList<string>? Options = null, int? Recommended = null, IReadOnlyList<string>? AcceptanceCriteria = null, bool RulesChanged = false);
 
 /// <summary>One open work item with everything a person needs to pick it: triage, last run, pool position.</summary>
 public sealed record WorkItemListEntry(
@@ -51,14 +51,16 @@ public sealed class WorkItemListService(IWorkItemSource source, TriageStore tria
         }
 
         // Same rule as the pipeline: triage counts only for the text it was made from.
+        var rulesChanged = Prompts.TriagePromptVersion.IsStale(record.PromptVersion);
         return new TriageSummary(
             TriageStore.Label(record.Result.Label),
             record.Result.Risk.ToString().ToLowerInvariant(),
             record.Result.Reason,
             record.TriagedAt,
-            !string.Equals(record.TextHash, TriageStore.TextHash(item), StringComparison.Ordinal),
+            rulesChanged || !string.Equals(record.TextHash, TriageStore.TextHash(item), StringComparison.Ordinal),
             record.Result.Options,
             record.Result.Recommended,
-            record.Result.AcceptanceCriteria);
+            record.Result.AcceptanceCriteria,
+            rulesChanged);
     }
 }

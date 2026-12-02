@@ -86,11 +86,11 @@ function triageNote(job) {
 
 /**
  * Draws the table into `box`. Rows are { node, item, depth } where node is a tree node (or null in a filtered list)
- * and item the list item. `opts`: cards, jobs, selectedId, expanded, onSelect(id), onMove(id, parentId), check(node), nodes.
+ * and item the list item. `opts`: onTriage(button, id) (Run triage on a not triaged task), cards, jobs, selectedId, expanded, onSelect(id), onMove(id, parentId), check(node), nodes.
  */
 export function renderTable(box, rows, opts) {
   clear(box);
-  const { narrow = false, cards = {}, jobs = {}, triageJobs = {}, expanded, onSelect, onMove, check, nodes = [], sort, onSort } = opts;
+  const { narrow = false, cards = {}, jobs = {}, triageJobs = {}, expanded, onSelect, onMove, onTriage, check, nodes = [], sort, onSort } = opts;
   // The shared sortable header (D-050); its first cell is the lead column of the rows.
   const head = sortHeader({
     columns: [{ key: 'lead', text: '', sortable: false, cls: 'tt-lead' },
@@ -186,7 +186,10 @@ export function renderTable(box, rows, opts) {
       h('div', { class: 'tt-col tt-c0 tt-task' },
         h('div', { class: 'tt-title' }, h('span', { class: 'tt-id' }, `#${id}`), h('span', { class: 'tt-ttl', title }, title), needChipEl(group), metaLine)),
       h('div', { class: 'tt-col tt-c1' }, pill ? h('span', { class: `tt-tri ${pill.cls}` }, h('i', { 'aria-hidden': 'true' }), pill.text) : null,
-        stale ? h('span', { class: 'tt-stale', title: 'The text changed since triage' }, 'stale') : null,
+        stale ? h('span', { class: 'tt-stale', 'data-part': 'stale-triage', title: item.triage.rulesChanged ? 'The triage rules changed since this verdict' : 'The text changed since triage' }, 'Stale triage') : null,
+        // A task that was never triaged offers its next step right in the row (task 597).
+        onTriage && item && !isGroup && !item.triage && !item.closed && !(triageJobs[id] && triageJobs[id].isActive)
+          ? h('button', { type: 'button', class: 'primary sm tt-run-triage', 'data-action': 'run-triage', onclick: ev => { ev.stopPropagation(); onTriage(ev.currentTarget, id); } }, 'Run triage') : null,
         triageNote(triageJobs[id])),
       h('div', { class: 'tt-col tt-c2' }, steps),
       h('div', { class: 'tt-col tt-c3 tt-labels' }, labels.map(l => h('span', { class: `tt-label ${labelClass(l)}` }, l))),
