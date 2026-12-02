@@ -324,12 +324,15 @@ public sealed class PoolRunner(
         var rejected = new List<ImplementResult>();
         var needsHuman = new List<ImplementResult>();
         var notReached = new List<string>();
+        var stoppedIds = new List<string>();
         var parked = new List<ParkedTask>();
         var decisions = new List<PoolDecision>();
         var bugs = new List<string>();
         var agentRuns = 0;
         var decisionsMade = 0;
         string? stopped = null;
+        // True while the stop comes from an infrastructure or budget pause: the run leaves it when the pause ends or is removed.
+        var pauseResumable = false;
         var crashed = false;
         var stoppedByPause = false;
         var stoppedByUsageLimit = false;
@@ -499,6 +502,39 @@ public sealed class PoolRunner(
                 await stopNow.CancelAsync().ConfigureAwait(false);
             }
 
+            // A pause that stopped new tasks (infrastructure, budget) ends by itself: when its time has passed or a person
+            // removed it (Resume now, "pool resume"), the run records Resume and starts new tasks again.
+            if (pauseResumable && stopped is not null && !stopNow.IsCancellationRequested && state is not null)
+            {
+                var pausedNow = state.CurrentPause();
+                if (pausedNow is null || (!PoolStateStore.IsPersonPause(pausedNow) && pausedNow.RetryAt is { } due && due <= clock.GetUtcNow()))
+                {
+                    if (pausedNow is not null)
+                    {
+                        state.Resume();
+                    }
+
+                    Record(PoolRunEvent.Resume);
+                    foreach (var again in stoppedIds)
+                    {
+                        handled.Remove(again);
+                        failedIds.Remove(again);
+                        finished.Remove(again);
+                        notReached.RemoveAll(n => n.StartsWith(again + ": stopped here.", StringComparison.Ordinal));
+                    }
+
+                    stoppedIds.Clear();
+                    stopped = null;
+                    stoppedByPause = false;
+                    stoppedByUsageLimit = false;
+                    pauseResumable = false;
+                }
+                else if (PoolStateStore.IsPersonPause(pausedNow))
+                {
+                    pauseResumable = false;
+                }
+            }
+
             // Tasks the master put back since the last turn may run again in this run. A task that runs, or was
             // started after its put-back, already counts as put back: its state is left alone.
             while (putBack.TryDequeue(out var entry))
@@ -565,6 +601,7 @@ public sealed class PoolRunner(
                     if (BudgetProblem() is { } problem)
                     {
                         stopped = problem;
+                        pauseResumable = unattended && state?.CurrentPause() is { } budgetPause && !PoolStateStore.IsPersonPause(budgetPause);
                         break;
                     }
 
@@ -688,7 +725,18 @@ public sealed class PoolRunner(
             switch (outcome.Bucket)
             {
                 case BucketStopped:
+                    var firstStop = stopped is null;
                     stopped ??= outcome.StopBecause;
+                    if (firstStop && unattended && state?.CurrentPause() is { } stopPause && !PoolStateStore.IsPersonPause(stopPause))
+                    {
+                        pauseResumable = true;
+                    }
+
+                    if (pauseResumable)
+                    {
+                        stoppedIds.Add(doneId);
+                    }
+
                     if (unattended && outcome.Message == Evals.UsageLimit.Reason)
                     {
                         stoppedByPause = true;

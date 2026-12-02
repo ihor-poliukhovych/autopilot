@@ -44,6 +44,7 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many ?? one + 's'}`;
 // "1h 16m", "50m": the short time of the board's slot rows.
 const short = minutes => (minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`);
 // Pill tones of poolstatus.js as states of the shared status dot.
+const SUB_PAUSE_TEXT = { PausedInfrastructure: 'A tool or the network failed.', PausedBudget: 'The usage limit was reached.' };
 const DOT_OF = { run: 'now', ok: 'ok', need: 'human', warn: 'wait', bad: 'wait', idle: '' };
 const CHIP_OF = { run: 'chip run', ok: 'chip ok', need: 'chip warn', warn: 'chip warn', bad: 'chip bad', idle: 'chip' };
 
@@ -138,7 +139,11 @@ export async function render({ view, key, rest = [] }) {
         h('p', {}, h('b', {}, 'Paused. '), status.pause.reason, status.pause.retryAt ? (status.pause.restartScheduled
           ? ` A start is scheduled after ${new Date(status.pause.retryAt).toLocaleString()}.`
           : ` It can start again after ${new Date(status.pause.retryAt).toLocaleString()}.`) : ''),
-        h('button', { type: 'button', class: 'sm', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now')) : null,
+        h('button', { type: 'button', class: 'sm', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now'))
+        // A run still in a paused sub-status with no pause record left (#664): the run leaves it on its next look; Resume now is offered all the same.
+        : (status?.subStatus === 'PausedInfrastructure' || status?.subStatus === 'PausedBudget') ? h('div', { class: 'pool-pause', role: 'status', 'data-part': 'pool-resume-sub' },
+          h('p', {}, h('b', {}, 'Paused. '), SUB_PAUSE_TEXT[status.subStatus]),
+          h('button', { type: 'button', class: 'sm', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now')) : null,
       null);
     notices.hidden = notices.childElementCount === 0;
   }
