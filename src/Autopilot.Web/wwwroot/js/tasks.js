@@ -7,6 +7,7 @@ import { expandedStore, findNode } from './tree.js';
 import { parseEditRoute, renderShell, shellOptions } from './taskedit.js';
 import { taskActions } from './taskedit-actions.js';
 import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel, runningOf, poolStateOf } from './pipeline.js';
+import { warningLine } from './namedfiles.js';
 import { descriptionNodes, imageInput } from './attachments.js';
 import { parseAcceptance, composeBody, acceptanceField, acceptanceBlock } from './acceptance.js';
 import { renderTable, treeRows, triagePill, labelClass, dayTime } from './tasks-table.js';
@@ -499,10 +500,16 @@ function showAddForm(ctx, holder, reload) {
   const labels = h('input', { type: 'text', placeholder: 'optional, comma separated' });
   const images = imageInput(body, { key: ctx.key });
   const at = acceptanceField();
+  // The writable paths come from the project's setup; the warning stays empty until they are read (task 595).
+  let writable = [];
+  get(`${base(ctx.key)}/setup`).then(s => { writable = (s && s.writablePaths) || []; warn.refresh(); }).catch(() => {});
+  const warn = warningLine(h, body, () => writable, () => title.value);
+  title.addEventListener('input', () => warn.refresh());
   const form = h('form', { class: 'card stack' },
     h('h2', {}, 'New task'),
     field('Title', title),
     field('Description', body, 'The agent reads this text. Say what done looks like: it makes triage and the gate far more reliable.'),
+    warn,
     images,
     at.label,
     field('Labels', labels),
