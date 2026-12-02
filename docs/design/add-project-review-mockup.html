@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Add project, one-page review: mockup for task 594</title>
+<style>
+:root {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --log: #1b1a19; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --green: #54b054; --amber: #f1a940; --red: #e05a52; --violet: #b4a0e5;
+  --blue-soft: color-mix(in srgb, var(--blue) 14%, transparent); --green-soft: color-mix(in srgb, var(--green) 14%, transparent);
+  --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent); --red-soft: color-mix(in srgb, var(--red) 12%, transparent);
+  --sans: Overpass, "Segoe UI", system-ui, sans-serif; --mono: "Overpass Mono", Consolas, ui-monospace, monospace;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --log: #f3f2f1; --line: #d2d0ce; --line-soft: #e1dfdd;
+    --text: #201f1e; --muted: #484644; --faint: #605e5c;
+    --blue: #0f6cbd; --green: #107c10; --amber: #9d5d00; --red: #b10e1c; --violet: #5c2e91;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); font: 13px/1.45 var(--sans); }
+main { max-width: 800px; margin: 0 auto; padding: 16px; overflow-wrap: anywhere; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+h2 { font-size: 14px; margin: 0 0 8px; }
+.muted { color: var(--muted); }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-top: 12px; }
+button, .btn { font: inherit; font-weight: 600; border-radius: 6px; border: 1px solid var(--line); background: var(--raised); color: var(--text); padding: 5px 12px; cursor: pointer; text-decoration: none; display: inline-block; }
+button.primary { background: var(--blue); border-color: var(--blue); color: #10202e; }
+button[disabled] { opacity: .55; cursor: not-allowed; }
+a { color: var(--blue); }
+/* The result bar: first thing under the title, stays on screen while the page scrolls. */
+.result { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 14px; margin-top: 12px;
+  border-radius: 8px; background: var(--red-soft); border: 1px solid var(--red); backdrop-filter: blur(4px); }
+.result .what { flex: 1 1 260px; min-width: 0; }
+.result .what b { color: var(--red); }
+.result .acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.modes { margin-top: 8px; font-size: 12px; color: var(--muted); }
+.check { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line-soft); align-items: start; }
+.check:first-of-type { border-top: 0; }
+.mark { font-weight: 700; }
+.ok .mark { color: var(--green); }
+.fail { background: var(--red-soft); border: 2px solid var(--red); border-radius: 8px; padding: 10px; margin: 6px 0; }
+.fail .mark { color: var(--red); }
+pre { margin: 6px 0 0; padding: 8px 10px; background: var(--log); border: 1px solid var(--line-soft); border-radius: 6px; font: 12px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.docs ul { margin: 6px 0 0; padding-left: 18px; }
+.docs li { overflow-wrap: anywhere; }
+.chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--raised); }
+.chip.ok { background: var(--green-soft); color: var(--green); }
+.note { margin-top: 18px; padding: 10px 14px; border-left: 3px solid var(--violet); background: var(--raised); border-radius: 0 8px 8px 0; font-size: 12px; }
+.note ol { margin: 4px 0 0; padding-left: 18px; }
+.tag { display: inline-block; min-width: 18px; text-align: center; border-radius: 9px; background: var(--violet); color: #fff; font-size: 11px; font-weight: 700; padding: 0 5px; margin-right: 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Add this project</h1>
+  <div class="muted">Folder <code>D:\work\demo-app</code> was analyzed. Review the settings below, then add the project.</div>
+
+  <!-- 1 + 2 + 3: the result bar is the top of the page, keeps Add next to the reason, and links to the step-by-step mode. -->
+  <div class="result" role="status">
+    <div class="what"><span class="tag">1</span><b>1 check failed:</b> Test command. Add this project is off until it passes.</div>
+    <div class="acts">
+      <a class="btn" href="#failed">Go to the failed check</a>
+      <button class="primary" disabled title="Fix the failed check first">Add this project</button>
+    </div>
+  </div>
+  <div class="modes"><span class="tag">2</span>Prefer one setting at a time? <a href="#step-by-step">Go through the settings step by step</a>.</div>
+
+  <div class="panel">
+    <h2>Please check these</h2>
+    <ul>
+      <li>Test command did not pass on a clean checkout. <a href="#failed">Show it</a></li>
+      <li>Conventions: the commit style was guessed from 3 commits. Change it if it is wrong.</li>
+    </ul>
+  </div>
+
+  <div class="panel" id="checks">
+    <h2>Checks <span class="muted">(run on a clean checkout of the project)</span></h2>
+    <div class="check ok"><span class="mark">&#10003;</span><div><b>Build</b><div class="muted">dotnet build, 31 s</div></div><span class="chip ok">passed 12:41</span></div>
+    <div class="check fail" id="failed"><span class="mark">&#10007;</span>
+      <div><b>Test command</b> <span class="tag">3</span><div class="muted">dotnet test, failed after 30 s. The page scrolled here and this block is highlighted.</div>
+        <pre>Failed OrdersTests.Total_includes_tax [12 ms]
+  Expected: 12.50   Actual: 10.00</pre></div>
+      <button>Check again</button></div>
+    <div class="muted" style="margin-top:8px"><span class="tag">4</span>Add this project reuses the last passed check (Build, 12:41) and does not run it again. Only a changed setting runs its check again.</div>
+  </div>
+
+  <div class="panel docs">
+    <h2>Rule documents <span class="muted">(wraps at 800 px, no horizontal scroll)</span></h2>
+    <ul>
+      <li><code>docs/architecture/service-fabric-topology-and-inter-service-communication-rules.md</code>, read by every agent</li>
+      <li><code>.claude/rules/backend-conventions.md</code>, read by the implementer</li>
+    </ul>
+  </div>
+
+  <div class="panel" id="step-by-step">
+    <h2>Step by step</h2>
+    <div class="muted">The same settings, one step per screen, each with "Check this step". Shown here as a link near the top; the one-page review stays the default.</div>
+  </div>
+
+  <div class="note"><b>What changes against the page today</b>
+    <ol>
+      <li>The failed check and the reason Add is off are at the top and stay on screen; the page scrolls to the first failed check and highlights it.</li>
+      <li>A visible link to step-by-step mode near the top.</li>
+      <li>The failed check is outlined and shows its output; "Check again" sits on the same row.</li>
+      <li>Add reuses the last passed check instead of repeating the 30 s check.</li>
+    </ol>
+    Also: no horizontal scroll at 800 px; long paths wrap.
+  </div>
+</main>
+</body>
+</html>
