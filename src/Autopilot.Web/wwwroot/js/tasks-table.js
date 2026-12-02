@@ -1,7 +1,8 @@
-import { h, clear } from './dom.js';
+import { h, clear, append } from './dom.js';
 import { canMoveTo } from './tree.js';
 import { sortHeader } from './ui.js';
-import { stepStripEl, legendEl, ringOf, treeTaskRow, chevronEl, needChipEl, progressEl } from './task-row.js';
+import { chevronEl, needChipEl, taskCard, groupNode, kidsEl, ageText, shortWhen, lastOf } from './task-row.js';
+import { stepDots } from './stepdots.js';
 
 /**
  * The Tasks page list as one table (task 436): columns Task, Triage, Autopilot steps, Labels and Last.
@@ -9,18 +10,14 @@ import { stepStripEl, legendEl, ringOf, treeTaskRow, chevronEl, needChipEl, prog
  * With a task open the same rows show as a narrow list beside the shared panel (CSS hides the wide columns).
  */
 
+/** The columns of the wide list (task 646): Labels only when the Columns menu turned them on. */
 export const COLUMNS = ['Task', 'Triage', 'Autopilot steps', 'Labels', 'Updated'];
 const SORT_KEYS = ['task', 'triage', 'steps', null, 'updated'];
+const columnsOf = showLabels => COLUMNS.map((text, i) => ({ text, i, sortKey: SORT_KEYS[i] })).filter(c => showLabels || c.i !== 3);
 
+export { shortWhen, lastOf };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const pad2 = n => String(n).padStart(2, '0');
-/** "13:02" for today, "27 Nov" for an earlier day (the Updated column). */
-export function shortWhen(iso, now = new Date()) {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toDateString() === now.toDateString() ? `${pad2(d.getHours())}:${pad2(d.getMinutes())}` : `${d.getDate()} ${MONTHS[d.getMonth()]}`;
-}
 /** "28 Nov 12:18" (the Task tab's dates). */
 export function dayTime(iso) {
   if (!iso) return '';
@@ -57,12 +54,6 @@ export function stepsOf(card, job) {
   return { dots: dots.map(d => ({ step: d.step, state: d.state, cls: cls(d) })), stage, tone: stage === 'Done' ? 'ok' : tone };
 }
 
-/** When the task last moved: its last run, else its triage. */
-export function lastOf(item) {
-  const r = item && item.lastRun;
-  return (r && (r.finishedAt || r.startedAt)) || (item && item.triage && item.triage.triagedAt) || null;
-}
-
 export const labelClass = l => /^P1$/i.test(l) ? 'p1' : /^P2$/i.test(l) ? 'p2' : '';
 const DEPENDS = /^depends-on[:-]/i;
 
@@ -88,30 +79,58 @@ export function triageCellView(item, job) {
   const failed = !!(job && !job.isActive && job.status === 'failed');
   const running = !!(job && job.isActive);
   const closed = !!(item && item.closed);
-  let chip = pill.text;
-  let cls = pill.cls;
+  // One chip in plain words: Ready, Needs you, Not triaged. A verdict from older rules keeps its chip and gets the refresh mark.
+  const chip = pill.cls === 'ready' ? 'Ready' : pill.cls === 'human' ? 'Needs you' : 'Not triaged';
   let reason = '';
   let action = null;
+  let mark = null;
   if (running) reason = 'Triage is running.';
-  else if (stale && failed) { chip = 'Stale triage'; cls = 'human'; reason = 'Triage failed; the earlier verdict is out of date.'; action = 'again'; }
-  else if (stale) { chip = 'Stale triage'; cls = 'human'; reason = t.rulesChanged ? 'The triage rules changed; the earlier verdict is out of date.' : 'The text changed; the earlier verdict is out of date.'; action = 'again'; }
-  else if (failed) { reason = t ? 'Triage failed; the earlier verdict still stands.' : 'Triage failed; the task is not triaged yet.'; action = t ? 'again' : 'run'; }
+  else if (stale) {
+    mark = t.rulesChanged ? 'Triaged under older rules. Triage again to refresh.' : 'The task changed since triage. Triage again to refresh.';
+    reason = failed ? `Triage failed. ${mark}` : mark;
+    action = 'again';
+  } else if (failed) { reason = t ? 'Triage failed; the earlier verdict still stands.' : 'Triage failed; the task is not triaged yet.'; action = t ? 'again' : 'run'; }
   else if (!t) action = 'run';
   if (closed || running) action = null;
-  return { chip, cls, reason, action, title: failed && job.message ? job.message : null };
+  return { chip, cls: pill.cls, reason, action, mark, title: failed && job.message ? job.message : (reason || null) };
+}
+
+/** The tooltip of the amber dot: why a task waits (task 646 moves "parked · depends on" out of the row). */
+export function waitReason(node) {
+  const deps = (node && node.dependsOn) || [];
+  const list = deps.map(d => `#${d}`).join(', ');
+  if (node && node.parked) return deps.length ? `Parked: waits for ${list}` : 'Parked';
+  return deps.length ? `Waits for ${list}` : null;
+}
+
+/** The "26 of 29" bar of a group row. */
+function groupSum(c) {
+  const total = c.done + c.inProgress + c.needsYou + c.notStarted;
+  return h('div', { class: 'tt-gsum', 'data-part': 'group-sum' },
+    h('span', { class: 'tt-prog', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(c.done) },
+      h('s', {}, h('span', { style: `width:${total ? Math.round(100 * c.done / total) : 0}%` }))), `${c.done} of ${total}`);
 }
 
 /**
- * Draws the table into `box`. Rows are { node, item, depth } where node is a tree node (or null in a filtered list)
- * and item the list item. `opts`: onTriage(button, id) (Run triage on a not triaged task), cards, jobs, selectedId, expanded, onSelect(id), onMove(id, parentId), check(node), nodes.
+ * Draws the table into `box` (task 646). Rows are { node, item, depth } where node is a tree node (or null in a filtered list)
+ * and item the list item. The wide list has the columns Task, Triage, Autopilot steps and Updated (Labels when `showLabels`);
+ * a checkbox column exists only while `selectMode` is on. `opts`: onTriage, cards, jobs, expanded, onSelect(id), onMove(id, parentId),
+ * check(node), nodes, narrow (the compact tree of cards beside the panel), selectMode, showLabels.
  */
 export function renderTable(box, rows, opts) {
   clear(box);
-  const { narrow = false, cards = {}, jobs = {}, triageJobs = {}, expanded, onSelect, onMove, onTriage, check, nodes = [], sort, onSort } = opts;
-  // The shared sortable header (D-050); its first cell is the lead column of the rows.
-  const head = sortHeader({
-    columns: [{ key: 'lead', text: '', sortable: false, cls: 'tt-lead' },
-      ...COLUMNS.map((text, i) => ({ key: SORT_KEYS[i] || `c${i}`, text, sortable: !!(SORT_KEYS[i] && onSort), align: i === 4 ? 'end' : null, cls: `tt-col tt-c${i}` }))],
+  const { narrow = false, cards = {}, jobs = {}, triageJobs = {}, expanded, onSelect, onMove, onTriage, check, nodes = [], sort, onSort, selectMode = false, showLabels = false } = opts;
+  box.classList.toggle('tt-compact', !!narrow);
+  box.classList.toggle('tt-select', !!selectMode && !narrow);
+  box.classList.toggle('tt-labels-on', !!showLabels && !narrow);
+  const cols = columnsOf(showLabels);
+  // The shared sortable header (D-050); its first cell is the checkbox column while Select is on.
+  const head = narrow ? sortHeader({
+    columns: [{ key: 'task', text: 'Task', sortable: !!onSort, cls: 'tt-col tt-c0' }, { key: 'updated', text: 'Updated', sortable: !!onSort, align: 'end', cls: 'tt-col tt-c4' }],
+    sort: sort || { key: null, dir: 'asc' }, onSort,
+  }) : sortHeader({
+    columns: [...(selectMode ? [{ key: 'lead', text: '', sortable: false, cls: 'tt-lead' }] : []),
+      ...cols.map(c => ({ key: c.sortKey || `c${c.i}`, text: c.text, sortable: !!(c.sortKey && onSort), align: c.i === 4 ? 'end' : null, cls: `tt-col tt-c${c.i}` }))],
     sort: sort || { key: null, dir: 'asc' }, onSort,
   });
   head.classList.add('tt-row');
@@ -128,10 +147,6 @@ export function renderTable(box, rows, opts) {
     });
   }
   box.append(head);
-  // The numbered circles of the compact list say what each number is, once above the rows.
-  // The wide table carries the same legend for a phone width, where its rows show the circles (CSS shows it there only).
-  const firstCard = Object.values(cards).find(c => c && c.dots && c.dots.length);
-  box.append(legendEl(firstCard ? firstCard.dots.map(d => d.step) : [], !narrow));
 
   // A row is dragged onto a group row to move into it.
   const wireDrag = (row, id, node) => {
@@ -148,6 +163,7 @@ export function renderTable(box, rows, opts) {
     }
   };
 
+  const kids = [box]; // the container of each depth in the compact tree
   for (const { node, item, depth } of rows) {
     const id = String(node ? node.id : item.id);
     const isGroup = !!(node && node.counts);
@@ -160,15 +176,19 @@ export function renderTable(box, rows, opts) {
     const gc = isGroup ? node.counts : null;
     const group = isGroup ? { open, done: gc.done, total: gc.done + gc.inProgress + gc.needsYou + gc.notStarted, needsYou: gc.needsYou, onToggle: () => { expanded.set(node.id, !open); opts.onRepaint?.(); } } : null;
     if (narrow) {
-      // The narrow list beside the panel: the shared one-line tree row with the status ring (task 586).
-      row = treeTaskRow({
-        id, title, depth, onclick, onkeydown, closed: !!(node && node.closed),
-        group,
-        ring: isGroup || (!item && node) ? null : ringOf(cards[id], jobs[id]),
-        attrs: { draggable: onMove ? 'true' : null },
-      });
+      // The compact list (task 646): groups are nodes, their children hang off a guide line in a container one level deeper.
+      const parent = kids[depth] || box;
+      const common = { id, title, onclick, onkeydown, attrs: { draggable: onMove ? 'true' : null } };
+      if (isGroup) {
+        row = groupNode({ ...common, group, depth });
+        parent.append(row);
+        if (open) { const k = kidsEl(); parent.append(k); kids[depth + 1] = k; } else kids[depth + 1] = null;
+      } else {
+        const waitsFor = waitReason(node);
+        row = taskCard({ ...common, closed: !!(node && node.closed), card: cards[id], running: jobs[id], item, waitsFor, age: item ? ageText(item) : '' });
+        parent.append(row);
+      }
       if (onMove) wireDrag(row, id, isGroup ? node : null);
-      box.append(row);
       continue;
     }
     row = h('div', {
@@ -177,54 +197,36 @@ export function renderTable(box, rows, opts) {
       style: depth ? `--depth:${depth}` : null, onclick, onkeydown,
     });
 
-    const lead = h('span', { class: 'tt-lead' }, check ? h('label', { class: 'tt-hit', onclick: ev => ev.stopPropagation() }, check(node || item)) : null,
-      isGroup ? chevronEl(id, group) : null);
-
-    let metaLine;
-    if (isGroup) {
-      const c = node.counts;
-      const total = c.done + c.inProgress + c.needsYou + c.notStarted;
-      metaLine = h('div', { class: 'tt-meta' }, h('span', {}, `${node.kind || 'group'} · ${total} ${total === 1 ? 'task' : 'tasks'}`),
-        h('span', { class: 'tt-prog', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(c.done) },
-          h('s', {}, h('span', { style: `width:${total ? Math.round(100 * c.done / total) : 0}%` })), `${c.done} of ${total} done`));
-    } else {
-      const meta = metaOf(item, node);
-      metaLine = meta ? h('div', { class: 'tt-meta' }, meta) : null;
-    }
-
     const view = item && !isGroup ? triageCellView(item, triageJobs[id]) : null;
-    // A group, or a closed task (the tree has it, the list of open items does not), shows its tree status instead of dots.
-    // A group's "needs you" is the red chip next to its title, so the stage text is left out for it.
-    // A group row stays short (bar and "n of m done"): never "not started" next to a bar that already has done tasks.
-    const status = n => h('div', { class: 'tt-steps' }, n.counts && (n.status === 'needs you' || (n.status === 'not started' && (n.counts.done > 0 || anyRun(n, cards)))) ? null
-      : h('div', { class: `tt-stage ${n.status === 'needs you' ? 'wait' : n.status === 'done' ? 'ok' : 'idle'}`, 'data-part': 'stage' }, n.closed && !n.counts ? 'Done · closed' : n.status));
-    // A task shows the shared status ring in place of the step dots (task 586); no step-dot line is drawn.
-    const steps = isGroup || (!item && node) ? status(node) : h('div', { class: 'tt-steps' }, stepStripEl(cards[id], jobs[id]));
+    const meta = !isGroup ? metaOf(item, node) : '';
+    const card = cards[id];
+    const hasDots = !!(card && card.dots && card.dots.length);
+    // A task shows the shared step dots; a closed task (the tree has it, the list of open items does not) shows its tree status.
+    const steps = isGroup ? groupSum(node.counts)
+      : hasDots ? stepDots(card, jobs[id], { waitsFor: waitReason(node) })
+        : h('div', { class: `tt-stage ${node && node.status === 'done' ? 'ok' : 'idle'}`, 'data-part': 'stage' }, node ? (node.closed ? 'Done · closed' : node.status) : '');
     const labels = ((item && item.labels) || []).filter(l => !DEPENDS.test(l));
     const when = isGroup ? null : lastOf(item);
+    const c = isGroup ? gc : null;
+    const total = c ? c.done + c.inProgress + c.needsYou + c.notStarted : 0;
 
-    row.append(lead,
+    append(row, [
+      selectMode ? h('span', { class: 'tt-lead' }, check ? h('label', { class: 'tt-hit', onclick: ev => ev.stopPropagation() }, check(node || item)) : null) : null,
       h('div', { class: 'tt-col tt-c0 tt-task' },
-        h('div', { class: 'tt-title' }, h('span', { class: 'tt-id' }, `#${id}`), h('span', { class: 'tt-ttl', title }, title), needChipEl(group), metaLine)),
-      h('div', { class: 'tt-col tt-c1' }, view ? [
-        h('span', { class: `tt-tri ${view.cls}`, 'data-part': 'tri-chip' }, h('i', { 'aria-hidden': 'true' }), view.chip),
-        view.reason ? h('span', { class: 'tt-reason', 'data-part': 'tri-reason', title: view.title }, view.reason) : null,
-        // Never triaged offers Run triage, a failed or out-of-date verdict offers Triage again: the existing triage call (task 597, 639).
-        onTriage && view.action
-          ? h('button', { type: 'button', class: `${view.action === 'run' ? 'primary ' : ''}sm tt-run-triage`, 'data-action': view.action === 'run' ? 'run-triage' : 'triage-again', onclick: ev => { ev.stopPropagation(); onTriage(ev.currentTarget, id); } }, view.action === 'run' ? 'Run triage' : 'Triage again') : null,
-      ] : null),
+        h('div', { class: 'tt-title' }, chevronEl(id, group), h('span', { class: 'tt-id' }, `#${id}`),
+          h('span', { class: 'tt-ttl', title: meta ? `${title}\n${meta}` : title }, title),
+          isGroup ? h('span', { class: 'tt-count' }, `· ${total} ${total === 1 ? 'task' : 'tasks'}`) : null, needChipEl(group))),
+      h('div', { class: 'tt-col tt-c1' }, view ? h('span', { class: 'tt-tri-wrap', title: view.title }, h('span', { class: `tt-tri ${view.cls}`, 'data-part': 'tri-chip' }, h('i', { 'aria-hidden': 'true' }), view.chip),
+        // The refresh mark is the existing "Triage again" call (task 597, 639), as a small icon button with the tooltip.
+        view.mark ? h('button', { type: 'button', class: 'tt-refresh', 'data-part': 'tri-refresh', 'data-action': 'triage-again', 'aria-label': view.mark, title: view.mark,
+          onclick: ev => { ev.stopPropagation(); if (onTriage) onTriage(ev.currentTarget, id); } }, '↻') : null) : null),
       h('div', { class: 'tt-col tt-c2' }, steps),
-      h('div', { class: 'tt-col tt-c3 tt-labels' }, labels.map(l => h('span', { class: `tt-label ${labelClass(l)}` }, l))),
-      h('div', { class: 'tt-col tt-c4 tt-last', title: when || null }, shortWhen(when)));
+      showLabels ? h('div', { class: 'tt-col tt-c3 tt-labels' }, labels.map(l => h('span', { class: `tt-label ${labelClass(l)}` }, l))) : null,
+      h('div', { class: 'tt-col tt-c4 tt-last', title: when || null }, isGroup ? '' : jobs[id] ? 'running' : shortWhen(when))]);
 
     if (onMove) wireDrag(row, id, isGroup ? node : null);
     box.append(row);
   }
-}
-
-/** True when a task under the group has a run behind it (a card step past Start), so the group is never "not started". */
-function anyRun(node, cards) {
-  return (node.children || []).some(c => c.counts ? anyRun(c, cards) : ((cards[c.id] && cards[c.id].dots) || []).some(d => d.step !== 'Start' && d.state !== 'pending'));
 }
 
 /** Tree nodes to table rows in display order; the tasks of a collapsed group are left out. */

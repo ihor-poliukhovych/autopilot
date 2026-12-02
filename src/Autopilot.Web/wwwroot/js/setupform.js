@@ -448,7 +448,9 @@ export const STEPS = [
             text(draft, `${path}.model`, { mono: true, placeholder: 'empty: the effective model below is used', onchange: later }),
             effective[path] = h('div', { 'aria-live': 'polite', 'data-role': path })),
           'A model name or alias such as sonnet or opus. When empty, the pool or project model is used, else the built-in default.'),
-          wizardField('Most tool calls', number(draft, `${path}.maxToolCalls`), 'After this many calls every further call is denied.'),
+          wizardField('Most tool calls (hard ceiling)', number(draft, `${path}.maxToolCalls`), 'A high limit that only stops a run that never ends: after this many calls in one run every further call is denied, and the message says it is the ceiling.'),
+          path === 'triage' || path === 'reviewer' ? null : wizardField('Stop a stalled run after', number(draft, `${path}.stallCalls`), 'This many tool calls in a row with no new file change and no new build or test run stop the run, and the message says it is a stall. A run that keeps changing files or running tests is never stopped by it.'),
+          wizardField('Run timeout (minutes)', number(draft, `${path}.timeoutMinutes`), 'How long one run of this role may take. The default is 60 for the implementer and 30 for the others. A slice that runs out of time is committed as not finished and the next attempt continues it.'),
           path === 'triage' ? null : wizardField('Allowed commands', lines(draft, `${path}.allowedCommands`, 6), 'One command per line. A shell command runs when it equals a line or starts with it followed by a space. The configured build and test commands are always allowed for the implementer.', path === 'implementer' && ctx.analysis && (ctx.analysis.agentCommands || []).length ? detectedBadge(ctx.analysis.agentCommands) : null)));
       refresh();
       return h('div', { class: 'stack' },

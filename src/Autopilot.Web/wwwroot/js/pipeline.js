@@ -13,7 +13,7 @@ export function signInBannerFor(groups, note) {
   slot.ready = ready;
   return slot;
 }
-import { legendEl } from './task-row.js';
+import { questionsSection, gateRow, gateChecks, resultRows } from './taskquestions.js';
 import { tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows } from './pipeline-list.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -116,7 +116,7 @@ export function initialRunning(rest, key, storage = store()) {
 
 /** The 'Running now' toggle; its state shows in aria-pressed and the on class. */
 export function runningToggle(key, filters, repaint) {
-  const btn = h('button', { type: 'button', class: 'toggle-pill pf-running', 'data-filter': 'running' }, h('i', { 'aria-hidden': 'true' }), 'Running only');
+  const btn = h('button', { type: 'button', class: 'bt pf-running', 'data-filter': 'running' }, 'Running only');
   const sync = () => { btn.setAttribute('aria-pressed', String(!!filters.running)); btn.classList.toggle('on', !!filters.running); };
   btn.addEventListener('click', () => { filters.running = !filters.running; saveRunning(key, filters.running); sync(); repaint(); });
   sync();
@@ -274,6 +274,9 @@ export function nextState(item, jobs = [], ctx = {}) {
  * Where the last attempt failed, from the live stages: the Implement chip whose latest state is a problem, and how many attempts
  * that chip has had. Null when nothing failed, or the stage is running or the failed step was run again and passed.
  */
+// The stage whose sub-steps can fail the run: the one place this page names it (renamed with the other steps, task 635).
+const IMPLEMENT_STEP = 'Implement';
+
 export function implementFailure(steps) {
   const stage = ((steps && steps.stages) || []).find(s => s.step === IMPLEMENT_STEP);
   if (!stage) return null;
@@ -322,85 +325,29 @@ export function nextBanner(key, item, jobs, reload, ctx = {}) {
     h('p', { class: 'next-text' }, lead), acts.length ? h('div', { class: 'next-acts' }, acts) : null);
 }
 
-/** "18m 40s", "11m 05s", "45s", "1h 05m": the total time of the Implement line (the mockup's format). */
-export function totalTime(seconds) {
-  const s = Math.max(0, Math.round(seconds));
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m >= 60) return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
-  return `${m}m ${String(s % 60).padStart(2, '0')}s`;
-}
-
-const SLICE = /\s*\(slice (\d+) of (\d+)(?::[^)]*)?\)/i;
-
 /**
- * The one line under Implement (task 621): "4 slices · attempt 2 · 18m 40s". The chips of the stage are its slices and
- * rounds; the long slice title never goes into the line (it stays in the chip's name for the opened list and the tooltip).
- * A running step reads "Slice 3 of 4 running", a failed one "Failed at slice 2"; the total counts the running step's time so far.
- * Null when nothing of the stage has started yet.
+ * The pipeline of the task page (task 646, frame 7): step names above, big circles on one line, and under each step an
+ * always-open list of its sub-steps as small pills: done is bold with a green dot, not run grey and hollow, running a
+ * green pill, failed a red pill. A repeat shows "×2". The times are only in the tooltips. There is no dropdown.
  */
-export function implementSummary(subSteps, state, now = Date.now()) {
-  const chips = latestSubSteps(subSteps).filter(x => (x.state || 'pending') !== 'pending' && x.state !== 'off');
-  if (!chips.length) return null;
-  const isImpl = x => /^Implementer\b/.test(x.base);
-  const slicesOf = chips.filter(isImpl);
-  const attempt = Math.max(1, ...chips.map(x => x.attempt || 1));
-  let seconds = 0;
-  for (const x of chips) {
-    if (Number.isFinite(x.seconds)) seconds += x.seconds;
-    else if (x.state === 'current' && x.since) { const ms = now - new Date(x.since).getTime(); if (Number.isFinite(ms)) seconds += Math.max(0, ms / 1000); }
-  }
-  const running = chips.find(x => x.state === 'current');
-  const failed = chips.find(x => x.state === 'problem');
-  const index = x => { const m = SLICE.exec(x.name || ''); return m ? { k: Number(m[1]), n: Number(m[2]) } : { k: slicesOf.indexOf(x) + 1, n: slicesOf.length }; };
-  const where = x => isImpl(x) ? `slice ${index(x).k}` : x.base;
-  let head;
-  let tone = 'done';
-  if (failed) { head = `Failed at ${where(failed)}`; tone = 'bad'; }
-  else if (running) {
-    head = isImpl(running) ? `Slice ${index(running).k} of ${Math.max(index(running).n, slicesOf.length)} running` : `${running.base} running`;
-    tone = 'run';
-  } else if (state === 'paused' || chips.some(x => x.state === 'paused')) { head = 'Paused: usage limit'; tone = 'hold'; }
-  else head = `${slicesOf.length || chips.length} ${slicesOf.length ? 'slice' : 'step'}${(slicesOf.length || chips.length) === 1 ? '' : 's'}`;
-  return { text: `${head} · attempt ${attempt} · ${totalTime(seconds)}`, tone };
-}
-
-// Which tasks have their Implement list opened: kept here so a live refresh (the panel is drawn again) keeps it opened or collapsed.
-const implementOpen = new Set();
-export const isImplementOpen = key => implementOpen.has(String(key));
-
-// The stage that carries the collapsed line: the one place this page names it (renamed with the other steps, task 635).
-const IMPLEMENT_STEP = 'Implement';
-
-function stepper(stages, models, reason = null, openKey = null, repaint = null) {
+function stepper(stages, models, reason = null) {
   const first = reason ? stages.findIndex(s => s.state !== 'done' && s.state !== 'current' && s.state !== 'problem') : -1;
   return h('ol', { class: 'stepper', 'aria-label': 'Pipeline stages' }, stages.map((s, n) => {
     const subs = latestSubSteps(s.subSteps);
-    const summary = s.step === IMPLEMENT_STEP ? implementSummary(s.subSteps, s.state) : null;
-    const key = `${openKey}`;
-    const opened = !!summary && openKey !== null && implementOpen.has(key);
-    const list = subs.length ? h('ul', { class: 'substeps', id: summary ? `impl-${key}` : null, hidden: summary && !opened ? true : null, 'data-part': summary ? 'implement-steps' : null }, subs.map(x => {
+    const list = subs.length ? h('ul', { class: 'substeps', 'data-part': 'sub-steps' }, subs.map(x => {
       const state = x.state || 'pending';
       const time = x.time || (state === 'current' && x.since ? elapsed(x.since) : '');
       return h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}`, title: `${x.name}${time ? ' ' + time : ''}` },
         h('span', { class: 'sdot', 'aria-hidden': 'true' }),
         h('span', { class: 'sname' }, x.base, x.attempt > 1 ? h('i', { class: 'sretry' }, ` ×${x.attempt}`) : null),
-        time ? h('span', { class: 'stime muted' }, ` ${time}`) : null,
         h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[state] || state})`));
     })) : null;
-    const toggle = summary ? h('button', { type: 'button', class: `impl-sum ${summary.tone}`, 'data-part': 'implement-summary', 'aria-expanded': String(opened), 'aria-controls': `impl-${key}`,
-      title: subs.filter(x => (x.state || 'pending') !== 'pending').map(x => x.name).join('\n'),
-      onclick: () => {
-        if (implementOpen.has(key)) implementOpen.delete(key); else implementOpen.add(key);
-        if (repaint) repaint();
-      } },
-      h('span', { class: 'car', 'aria-hidden': 'true' }, opened ? '▾' : '▸'), h('span', { class: 'sum-text' }, summary.text)) : null;
     return h('li', { class: `stage ${s.state}`, 'data-stage': s.step },
       h('span', { class: 'node', title: `${s.step}: ${s.state}` }, h('span', { class: 'sr-only' }, `${s.step}: ${s.state}`)),
       h('div', { class: 'stage-name' }, s.step),
       n === first ? h('div', { class: 'stage-reason muted small', 'data-part': 'stage-reason' }, reason) : null,
       stageModelText(models, s.step) ? h('div', { class: 'stage-model muted small', 'data-part': 'stage-model', title: stageModelTitle(models, s.step) }, stageModelText(models, s.step)) : null,
-      toggle, list);
+      list);
   }));
 }
 
@@ -441,8 +388,8 @@ export function openLogLink(line, ctx, row) {
 }
 
 /**
- * The log by stage: one collapsible block per stage (name and time range in the summary, then monospace lines).
- * The newest stage is last and open; a block with a failed line opens too. Null when there is no data.
+ * The log by step (task 646, frame 9): one block per step, always open: the step name and its time span, a bar on the left
+ * and a dark monospace block with one line per event (time, who, step, event, detail). Null when there is no data.
  */
 export function logBlock(log, ctx) {
   const groups = (log || []).filter(g => g.lines && g.lines.length);
@@ -455,8 +402,8 @@ export function logBlock(log, ctx) {
       const last = n === groups.length - 1;
       // The track of a stage is green when it passed, red when a line failed, amber when a usage limit paused it; the newest stage that still runs stays grey.
       const track = problem ? 'wait' : paused ? 'hold' : !last || g.lines.every(l => l.state !== 'running') ? 'done' : 'now';
-      return h('details', { class: `slog log-group ${track}${problem ? ' has-problem' : ''}`, 'data-stage': g.stage, open: true },
-        h('summary', { class: 'log-heading' }, g.stage, range ? h('span', {}, ` ${range}`) : null),
+      return h('section', { class: `slog log-group ${track}${problem ? ' has-problem' : ''}`, 'data-stage': g.stage },
+        h('h5', { class: 'log-heading' }, g.stage, range ? h('span', {}, ` ${range}`) : null),
         h('div', { class: 'log' }, g.lines.map(l => {
           const state = l.state === 'paused' ? 's-hold' : l.problem ? 's-wait' : /^(done|passed|merged|answered|created|succeeded|ok)$/i.test(l.state || '') ? 's-ok' : '';
           const cell = (x, c) => h('span', { class: c, title: x || null }, x || '');
@@ -486,18 +433,19 @@ export const dayOf = t => { const m = STAMP.exec(t || ''); return m ? `${Number(
 /** A section heading of the detail panel (D-055): small uppercase text over a thin line, with an optional count. */
 export const secHead = (title, extra = null) => h('h4', { class: 'sec' }, title, extra ? [' ', extra] : null);
 
-/** The Cost block: the total, the token sums and one row per step. Null when nothing ran yet. */
+/**
+ * The Cost block (task 646, frame 9): the total in the title ("Cost $1.47 at API prices") and one row per run: name, when, price
+ * on the right. The token sums are one muted line under the rows. Null when nothing ran yet.
+ */
 export function costBlock(cost) {
   if (!cost || !(cost.rows || []).length) return null;
   return h('section', { class: 'pdetail-cost', 'data-part': 'cost', 'aria-label': 'Cost' },
     secHead('Cost', h('span', { class: 'c' }, h('b', { class: 'mono', 'data-row': 'cost-total' }, cost.total), ' at API prices')),
-    h('table', { class: 'costs' }, h('tbody', {},
-      cost.rows.map(r => h('tr', { 'data-row': 'cost-run' },
-        h('td', { class: 'nm' }, r.name),
-        h('td', { class: 'tok' },
-          `${fmt(r.inputTokens)} in · ${fmt(r.outputTokens)} out · ${fmt((r.cacheReadTokens || 0) + (r.cacheCreationTokens || 0))} cache`),
-        h('td', { class: 'd', title: r.startedAt || null }, dayOf(r.startedAt), ' '), h('td', { class: 'n' }, r.amount))),
-      h('tr', { class: 'tot' }, h('td', { class: 'nm' }, 'Total'), h('td', { class: 'tok' }), h('td', { class: 'd' }), h('td', { class: 'n' }, cost.total)))),
+    h('div', { class: 'costs' }, cost.rows.map(r => h('div', { class: 'crow', 'data-row': 'cost-run',
+      title: `${fmt(r.inputTokens)} in · ${fmt(r.outputTokens)} out · ${fmt((r.cacheReadTokens || 0) + (r.cacheCreationTokens || 0))} cache` },
+      h('span', { class: 'nm' }, r.name),
+      h('span', { class: 'd mono', title: r.startedAt || null }, dayOf(r.startedAt)),
+      h('span', { class: 'n mono' }, r.amount)))),
     h('p', { class: 'muted small' }, `${fmt(cost.inputTokens)} in · ${fmt(cost.outputTokens)} out · ${fmt(cost.cacheTokens)} cache tokens`,
       cost.runsWithoutCost ? ` · ${cost.runsWithoutCost} run${cost.runsWithoutCost === 1 ? '' : 's'} without a cost (n/a)` : '',
       cost.note ? ` · ${cost.note}` : ''));
@@ -589,7 +537,7 @@ function baseText(text) {
  * change, the findings, then folded: the draft text or why it was rejected, the files, the end of the build and test log.
  * `detail` is the GET /runs/<id> response.
  */
-export function gateReport(detail) {
+export function gateReport(detail, ctx = null) {
   const r = (detail && detail.run) || {};
   const g = detail && detail.gate;
   const fold = (title, body) => h('details', { class: 'gate-fold' }, h('summary', {}, title), body);
@@ -598,38 +546,18 @@ export function gateReport(detail) {
       h('p', { class: 'muted small' }, r.gateVerdict ? `The gate said ${r.gateVerdict}; the detailed report is not stored for this run.` : 'This run did not reach the gate.'),
       detail && detail.report ? fold('Draft description', h('pre', {}, detail.report)) : null);
   }
-  const yes = ok => h('b', { class: ok ? 's-ok' : 's-wait' }, ok ? 'passed' : 'failed');
-  const passed = String(g.outcome).toLowerCase().includes('pass');
   return h('div', { class: 'gate-report', 'data-part': 'gate' },
-    h('dl', { class: 'facts' },
-      h('dt', {}, 'Verdict'), h('dd', {}, h('b', { class: passed ? 's-ok' : 's-wait' }, g.outcome), g.highRisk ? ' · high risk: needs a person' : ''),
-      h('dt', {}, 'Build and tests'), h('dd', {}, 'build ', yes(g.buildSucceeded), ', tests ', yes(g.testsSucceeded),
-        g.testCountsKnown ? ` · tests ${g.testCountBefore} before, ${g.testCountAfter} after` : '', g.skipsAdded ? ` · ${g.skipsAdded} skips added` : ''),
-      h('dt', {}, 'Change'), h('dd', {}, `${g.filesChanged} files, ${g.sourceLinesChanged} source lines, ${g.testLinesChanged} test lines`),
-      detail.base ? [h('dt', {}, 'Base'), h('dd', { class: 'mono' }, baseText(detail.base))] : null),
-    (g.findings || []).length
-      ? h('ul', { class: 'gate-findings' }, g.findings.map(f => h('li', { class: 'finding' }, h('code', {}, f.ruleId || f.rule || 'rule'), ' ', f.message || '')))
-      : h('p', { class: 'muted small' }, 'No findings.'),
+    gateChecks(detail, baseText),
     detail.report ? fold(r.gateVerdict === 'rejected' ? 'Why it was rejected' : 'Draft description', h('pre', {}, detail.report)) : null,
     (g.files || []).length ? fold(`Files (${g.files.length})`, h('ul', { class: 'gate-files mono' },
       g.files.map(f => h('li', {}, `${f.path} (+${f.added} -${f.removed}${f.test ? ', test' : ''})`)))) : null,
-    detail.gateLog ? fold('Build and test log (end)', h('pre', {}, detail.gateLog)) : null);
+    detail.gateLog ? fold('Build and test log (end)', h('pre', {}, detail.gateLog)) : null,
+    ctx && ctx.key && r.id !== undefined ? h('div', { class: 'row' }, h('a', { class: 'lnk', href: diffUrl(ctx.key, r.id), target: '_blank', rel: 'noopener', 'data-action': 'open-gate-diff' }, 'Open the diff')) : null);
 }
 
-/** The gate report of the last run, folded; it is read from the server the first time the person opens it. */
+/** The gate report of the last run as one row (taskquestions.js); it is read from the server when the row is drawn. */
 export function gateSection(key, run) {
-  const body = h('div', {}, h('p', { class: 'muted small' }, 'Loading the gate report…'));
-  let loaded = false;
-  const box = h('details', { class: 'gate-box', 'data-action': 'gate-report' },
-    h('summary', {}, `Gate report of run #${run.id}`, run.gateVerdict ? ` · ${run.gateVerdict}` : ''), body);
-  box.addEventListener('toggle', () => {
-    if (!box.open || loaded) return;
-    loaded = true;
-    get(`${base(key)}/runs/${encodeURIComponent(run.id)}`)
-      .then(detail => body.replaceChildren(gateReport(detail)))
-      .catch(e => { loaded = false; body.replaceChildren(h('p', { class: 'banner bad' }, e.message)); });
-  });
-  return box;
+  return gateRow({ run, load: () => get(`${base(key)}/runs/${encodeURIComponent(run.id)}`), draw: detail => gateReport(detail, { key }) });
 }
 
 // ---- system diff tab ----
@@ -756,22 +684,8 @@ export function needsAnswer(item, c) {
  * The task's questions, one line each: the question, then the answer it got (D-046). Only the open question is expanded,
  * highlighted, with its answer card (`card`, from questionBlock). Null when there is neither a question nor a card.
  */
-export function questionsBlock(questions, card) {
-  const list = questions || [];
-  const open = list.length && !list[list.length - 1].answer ? list[list.length - 1] : null;
-  // With a known history the card shows only for an open question; without one (a tracker task) the card decides.
-  const showCard = list.length ? !!open : !!card;
-  if (!list.length && !card) return null;
-  const answered = list.filter(q => q.answer);
-  const line = q => h('li', { class: 'pq answered' },
-    h('span', { class: 'chk', 'aria-label': 'Answered', role: 'img' }, svgIcon('M2.5 6.5l2.5 2.5 4.5-5', 10, 12)),
-    h('span', { class: 'pq-q', title: q.question }, q.question), ' ', h('span', { class: 'pq-a', title: q.answer }, `→ ${q.answer}`),
-    h('span', { class: 'w' }, shortWhen(q.answeredAt || q.askedAt)));
-  const count = [answered.length + (showCard ? 1 : 0) ? String(answered.length + (showCard ? 1 : 0)) : null, showCard ? h('b', {}, '1 open') : null].filter(Boolean);
-  return h('section', { class: 'pdetail-questions', 'data-part': 'questions', 'aria-label': 'Questions' },
-    secHead('Questions', count.length ? h('span', { class: 'c' }, count.flatMap((x, i) => i ? [' · ', x] : [x])) : null),
-    answered.length ? h('ol', { class: 'pq-list qa' }, answered.map(line)) : null,
-    showCard ? h('div', { class: 'pq open qopen' }, card || h('p', { class: 'pq-q qt' }, open.question)) : null);
+export function questionsBlock(questions, card, ctx = null) {
+  return questionsSection(questions, card, secHead, ctx);
 }
 
 export async function questionBlock(key, item, onAnswered) {
@@ -781,6 +695,17 @@ export async function questionBlock(key, item, onAnswered) {
   const stop = await needs.render({ view: holder, key, only: String(item.id), quiet: true, openOnly: true,
     onChange: current => { if (!current.length) onAnswered(); } });
   return { element, stop: typeof stop === 'function' ? stop : () => {} };
+}
+
+/** The next action for the Result rows: the same button the banner offers for a task that is ready or not triaged; null otherwise. */
+function resultNext(key, item, jobs, reload, ctx) {
+  const next = nextState(item, jobs, ctx);
+  if (!next || (next.state !== 'agent-ready' && next.state !== 'not-triaged')) return null;
+  const tasks = () => import('./tasks.js');
+  return next.state === 'not-triaged'
+    ? { label: 'Triage this task', onclick: ev => tasks().then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }
+    : { label: next.failed ? 'Retry' : 'Implement now', text: next.failed ? next.reason : '', disabled: next.disabled,
+      onclick: ev => tasks().then(m => m.startImplement(ev.currentTarget, key, item.id, reload)) };
 }
 
 /**
@@ -828,13 +753,13 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     body || h('div', { class: 'pdetail-pipeline' },
       signInBannerFor(panelLog(steps, d.log), note),
       nextBanner(key, item, jobs, reload, { pool: opts.pool, running: opts.running, failure: implementFailure(steps), status: c.status, edit: () => choose('task') }),
-      stepper(stages, steps && steps.models, (nextState(item, jobs, { pool: opts.pool, running: opts.running, failure: implementFailure(steps), status: c.status }) || {}).reason, item.id, repaint),
+      stepper(stages, steps && steps.models, (nextState(item, jobs, { pool: opts.pool, running: opts.running, failure: implementFailure(steps), status: c.status }) || {}).reason),
       pipelineEmpty(item, steps, jobs),
-      questionsBlock(steps && steps.questions, question),
+      questionsBlock(steps && steps.questions, question, { key, taskId: item.id, onChanged: reload }),
       jobsSection(key, jobsForTask(jobs, item.id), reload),
       runSection(key, item, reload, !!(c && c.byPool)),
       secHead('Result and notes'),
-      h('dl', { class: 'facts pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
+      resultRows({ result, note, next: resultNext(key, item, jobs, reload, { pool: opts.pool, running: opts.running, failure: implementFailure(steps), status: c.status }) }),
       costBlock(steps && steps.cost),
       (() => { const log = logBlock(panelLog(steps, d.log), { key, taskId: item.id }); return log ? [secHead('Log'), log] : null; })()));
 }
@@ -972,7 +897,7 @@ export async function render({ view, key, rest, go }) {
       loadSteps(item.id).then(ok => { if (ok && String(selected) === id) paintDetail(true); });
     };
     const paintList = () => {
-      const compact = !!selected;
+      const compact = !!selected || phoneWidth();
       ui.compact = compact;
       const byId = new Map(tasks.items.map(i => [i.id, i]));
       const f = { ...picks, running: filters.running, q: query };
@@ -987,7 +912,7 @@ export async function render({ view, key, rest, go }) {
       const empty = rows.length ? null : emptyState(filters.running ? 'Nothing runs right now.' : 'No work item matches these filters.', null, 'Nothing to show');
       list.className = compact ? 'plist panel compact' : 'plist panel';
       clear(list);
-      list.append(compact ? h('div', { class: 'list-head' }, h('span', {}, 'Work item'), h('span', {}, 'Last')) : ui.head, ...(compact ? [legendEl(tasks.items.map(i => cardOf(tasks, i)).find(c => c.dots.length)?.dots.map(d => d.step) || [])] : []), ...built, ...(empty ? [empty] : []));
+      list.append(compact ? h('div', { class: 'list-head' }, h('span', {}, 'Task'), h('span', {}, 'Updated')) : ui.head, ...built, ...(empty ? [empty] : []));
     };
     const clearAll = () => {
       for (const name of Object.keys(picks)) { picks[name] = []; ui.chips[name].choose([]); }
@@ -999,7 +924,7 @@ export async function render({ view, key, rest, go }) {
     const filtersRow = () => h('div', { class: 'filters pipeline-filters', role: 'group', 'aria-label': 'Filters' },
       ui.chips.state, ui.chips.step, ui.chips.next, ui.chips.label, ui.chips.owner,
       runningToggle(key, filters, paintList),
-      h('button', { type: 'button', class: 'link', 'data-action': 'clear-filters', onclick: clearAll }, 'Clear'),
+      h('button', { type: 'button', class: 'bt g', 'data-action': 'clear-filters', onclick: clearAll }, 'Clear'),
       h('label', { class: 'search' }, svgIcon('M11 11l3 3M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10z', 13, 16), ui.search), ui.shown);
     paintList();
     paintDetail();
@@ -1024,9 +949,11 @@ export async function render({ view, key, rest, go }) {
 }
 
 /** The table's columns (D-055): the design's widths are set in app.css on .plist rows and the header. */
+/** True on a phone width: the compact cards replace the wide rows there (task 646, frame 6). */
+export const phoneWidth = () => !!(globalThis.matchMedia && globalThis.matchMedia('(max-width: 640px)').matches);
+
 export const TABLE_COLUMNS = [
-  { key: 'item', text: 'Work item' }, { key: 'next', text: 'Next' }, { key: 'steps', text: 'Autopilot steps' },
-  { key: 'cost', text: 'Cost', align: 'end' }, { key: 'last', text: 'Last', align: 'end' },
+  { key: 'item', text: 'Task' }, { key: 'steps', text: 'Autopilot steps' }, { key: 'last', text: 'Updated', align: 'end' },
 ];
 
 const colSortKey = key => `autopilot.pipeline.columns.${key}`;

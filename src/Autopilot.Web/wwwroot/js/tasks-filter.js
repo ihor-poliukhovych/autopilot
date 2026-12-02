@@ -5,7 +5,7 @@ import { stepsOf, lastOf } from './tasks-table.js';
  * tree), so a chip or a search sends no request. Groups are kept when a task inside them matches.
  * A filter is { state: [], triage: [], step: [], label: [], parent: [], q: '' }; an empty list means "all".
  */
-export const TRIAGE = [['needs-human', 'Needs a person'], ['agent-ready', 'Agent-ready'], ['not-triaged', 'Not triaged'], ['stale', 'Stale triage']];
+export const TRIAGE = [['needs-human', 'Needs you'], ['agent-ready', 'Ready'], ['not-triaged', 'Not triaged'], ['stale', 'Triaged under older rules']];
 export const NO_GROUP = 'none';
 const DEPENDS = /^depends-on[:-](\S+)$/i;
 

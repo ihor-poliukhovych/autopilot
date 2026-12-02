@@ -136,7 +136,6 @@ public sealed class PoolPageLookTests
         Assert.Contains("'Running now'", js);
         Assert.Contains("'Settings in effect'", js);
         Assert.Contains("'Pause pool'", js);
-        Assert.Contains("waitChips(status)", js);
         Assert.Contains("estimateLines(status", js);
         Assert.Contains("slotSteps(", js);
         // Kept from earlier work: Resume and run, the timed pause, put-back, moving tasks, adding tasks.
@@ -153,9 +152,9 @@ public sealed class PoolPageLookTests
     public void The_layout_uses_the_design_sizes_and_works_on_a_phone()
     {
         var css = WwwrootFiles.Read("app.css");
-        Assert.Contains(".pool-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));", css);
+        Assert.Contains(".pool-dash .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));", css);
         Assert.Contains(".pool-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);", css);
-        Assert.Contains(".pool-slot { display: grid; grid-template-columns: 54px minmax(0, 1fr) 210px 70px;", css);
-        Assert.Contains("@media (max-width: 900px) { .pool-tiles", css);
+        Assert.Contains(".pool-slot { display: grid; grid-template-columns: 54px minmax(0, 1fr) 150px 56px;", css);
+        Assert.Contains("@media (max-width: 640px) { .pool-dash .tiles { grid-template-columns: repeat(2, minmax(0, 1fr));", css);
     }
 }

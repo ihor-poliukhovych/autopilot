@@ -16,7 +16,7 @@ public sealed class CompactPipelineCssTests
 
     // The GoOps look of the Pipeline table and the detail panel (#571, D-055).
     [Theory]
-    [InlineData(".plist .sort-head, .plist .prow.g { grid-template-columns: minmax(0, 1fr) 120px 236px 72px 80px; }")]
+    [InlineData(".plist .sort-head, .plist .prow.g { grid-template-columns: minmax(0, 1fr) 240px 70px; }")]
     [InlineData(".plist .prow.cur, .plist .it.cur { background: var(--sel); box-shadow: inset 4px 0 var(--blue); }")]
     [InlineData(".ap b { width: 20px; height: 2px;")]
     [InlineData(".pipeline-page > .app-layout.pipe-wide > .app-right { display: none; }")]
@@ -25,7 +25,7 @@ public sealed class CompactPipelineCssTests
     [InlineData(".stepper { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));")]
     [InlineData(".qa li { display: grid; grid-template-columns: 16px minmax(0, 1.1fr) minmax(0, 1fr) 92px;")]
     [InlineData(".qopen { margin-top: 10px; padding: 14px 16px 16px; border: 1px solid var(--amber);")]
-    [InlineData(".costs td.d { width: 1%; text-align: right;")]
+    [InlineData(".costs .crow { display: grid; grid-template-columns: minmax(0, 1fr) 160px 80px;")]
     [InlineData(".slog .log-line { display: grid; grid-template-columns: 64px 100px 130px 90px minmax(0, 1fr);")]
     public void Compact_pipeline_rules_are_present(string rule) =>
         Assert.Contains(Normalize(rule), Normalize(Css()));

@@ -5,6 +5,7 @@ using Autopilot.Core.Facts;
 using Autopilot.Core.Gate;
 using Autopilot.Core.Local;
 using Autopilot.Core.Pipeline;
+using Autopilot.Core.Pool;
 
 namespace Autopilot.Cli.Tests;
 
@@ -21,6 +22,26 @@ public sealed partial class PipelineSliceTests
 
         /// <summary>The tests fail while the worktree has the file of this slice (0: never).</summary>
         public int FailTestsAtSlice { get; set; }
+
+        /// <summary>The build fails while the worktree has the file of this slice (0: never).</summary>
+        public int FailBuildAtSlice { get; set; }
+
+        /// <summary>True when the extra round after a failed build or test fixes it (the failure goes away).</summary>
+        public bool ExtraRoundFixes { get; set; }
+
+        public HashSet<string> FixedSlices { get; } = [];
+
+        /// <summary>The implementer's first round of this slice number answers that the slice is too big and splits it (0: never).</summary>
+        public int ReplanAtSlice { get; set; }
+
+        public bool Replanned { get; set; }
+
+        /// <summary>The implementer's run of this slice number runs out of its time (0: never), once.</summary>
+        public int TimeoutAtSlice { get; set; }
+
+        public bool TimedOut { get; set; }
+
+        public List<string> TaskLog { get; } = [];
 
         /// <summary>The first full test run with the file of this slice reports failed tests in its TRX file (0: never).</summary>
         public int FlakyAtSlice { get; set; }
@@ -106,6 +127,35 @@ public sealed partial class PipelineSliceTests
                 var match = SliceInPrompt().Match(request.Prompt);
                 var number = match.Success ? match.Groups[1].Value : "fix";
                 world.Events.Add("implementer " + number);
+                if (world.TimeoutAtSlice.ToString() == number && !world.TimedOut)
+                {
+                    world.TimedOut = true;
+                    File.WriteAllText(Path.Combine(request.WorkingDirectory, "src", $"Slice{number}.cs"), "// half of it\n");
+                    return new AgentRunResult(false, string.Empty, null, 0, TokenUsage.Zero, TimeSpan.FromMinutes(60), null, AgentTimeout.Message(TimeSpan.FromMinutes(60)));
+                }
+
+                if (world.ReplanAtSlice.ToString() == number && !world.Replanned)
+                {
+                    world.Replanned = true;
+                    File.WriteAllText(Path.Combine(request.WorkingDirectory, "src", $"Slice{number}.cs"), "// the part that is done\n");
+                    return FakeAgentRunner.Answer(new
+                    {
+                        summary = "Too big.",
+                        testsThatProveIt = Array.Empty<string>(),
+                        doubts = Array.Empty<string>(),
+                        replan = new
+                        {
+                            reason = "Subtract has two parts that each need a test",
+                            slices = new[] { new { title = "Subtract whole numbers, with its test", description = "x" }, new { title = "Subtract negative numbers, with its test", description = "y" } },
+                        },
+                    });
+                }
+
+                if (request.Prompt.Contains("command failed", StringComparison.Ordinal) && world.ExtraRoundFixes)
+                {
+                    world.FixedSlices.Add(number);
+                }
+
                 if (world.WritesNothingAtSlice.ToString() != number)
                 {
                     File.WriteAllText(Path.Combine(request.WorkingDirectory, "src", $"Slice{number}.cs"), $"// slice {number}, run {world.ImplementerPrompts.Count}\n");
@@ -141,6 +191,11 @@ public sealed partial class PipelineSliceTests
             WorktreeRoot = repo.WorktreeRoot,
             EvaluateGate = (_, _) => new GateDecision(GateOutcome.Passed, []),
             Log = log,
+            LogOnTask = (id, summary, detail, _) =>
+            {
+                world.TaskLog.Add(id + ": " + summary + (detail is null ? string.Empty : "\n" + detail));
+                return Task.CompletedTask;
+            },
             RunSliceCommand = (command, worktree, _) =>
             {
                 var alone = command.Contains("--filter", StringComparison.Ordinal);
@@ -159,8 +214,11 @@ public sealed partial class PipelineSliceTests
                     return Task.FromResult(new SliceCommandResult(!fails, fails ? "a test failed" : "ok"));
                 }
 
-                var failing = world.FailTestsAtSlice > 0 && name == "test" && File.Exists(Path.Combine(worktree, "src", $"Slice{world.FailTestsAtSlice}.cs"));
-                return Task.FromResult(new SliceCommandResult(!failing, failing ? "1 test failed" : "ok"));
+                var failing = world.FailTestsAtSlice > 0 && name == "test" && !world.FixedSlices.Contains(world.FailTestsAtSlice.ToString())
+                    && File.Exists(Path.Combine(worktree, "src", $"Slice{world.FailTestsAtSlice}.cs"));
+                var buildFails = world.FailBuildAtSlice > 0 && name == "build" && !world.FixedSlices.Contains(world.FailBuildAtSlice.ToString())
+                    && File.Exists(Path.Combine(worktree, "src", $"Slice{world.FailBuildAtSlice}.cs"));
+                return Task.FromResult(new SliceCommandResult(!failing && !buildFails, failing ? "1 test failed: Calc.Tests.Divide" : buildFails ? "error CS1002: ; expected" : "ok"));
             },
         });
         pipeline.StageReporter = (_, stage) => world.Stages.Add(stage);
@@ -198,9 +256,9 @@ public sealed partial class PipelineSliceTests
     }
 
     [Theory]
-    [InlineData(1, true, 1)]
-    [InlineData(GateFactsCollector.MaxRetriedTests + 1, false, 0)]
-    public async Task A_test_that_fails_twice_or_too_many_failures_stop_the_plan(int failures, bool failsAgain, int runsAlone)
+    [InlineData(1, true, 1, ImplementOutcome.Published)] // the extra round (task 628) runs the full tests again, which the fake lets pass
+    [InlineData(GateFactsCollector.MaxRetriedTests + 1, false, 0, ImplementOutcome.Rejected)]
+    public async Task A_test_that_fails_twice_or_too_many_failures_get_one_extra_round_then_stop_the_plan(int failures, bool failsAgain, int runsAlone, ImplementOutcome outcome)
     {
         using var repo = await ProjectAsync();
         var world = new World { FlakyAtSlice = 2, FlakyCount = failures, FailsAgain = failsAgain };
@@ -209,10 +267,13 @@ public sealed partial class PipelineSliceTests
 
         var result = await pipeline.ImplementAsync("001", CancellationToken.None);
 
-        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
-        Assert.Contains("stopped at slice 2 of 4", result.Message, StringComparison.Ordinal);
+        Assert.Equal(outcome, result.Outcome);
         Assert.Equal(runsAlone, world.Events.Count(e => e == "test alone"));
-        Assert.Contains("a test failed", File.ReadAllText(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), "slice-2-test.txt")), StringComparison.Ordinal);
+        if (outcome == ImplementOutcome.Rejected)
+        {
+            Assert.Contains("stopped at slice 2 of 4", result.Message, StringComparison.Ordinal);
+            Assert.Contains("a test failed", File.ReadAllText(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), "slice-2-test.txt")), StringComparison.Ordinal);
+        }
     }
 
     private static async Task<IReadOnlyList<string>> SubjectsAsync(TestRepo repo, string branch) =>
@@ -288,7 +349,7 @@ public sealed partial class PipelineSliceTests
         Assert.Equal(ImplementOutcome.Rejected, failed.Outcome);
         Assert.Contains("stopped at slice 3 of 4", failed.Message, StringComparison.Ordinal);
         Assert.Contains("Slices 1 to 2 are done", failed.Message, StringComparison.Ordinal);
-        Assert.Equal(["implementer 1", "build", "test", "implementer 2", "build", "test", "implementer 3", "build", "test"], world.Events);
+        Assert.Equal(["implementer 1", "build", "test", "implementer 2", "build", "test", "implementer 3", "build", "test", "implementer 3", "build", "test"], world.Events);
         var commits = await SubjectsAsync(repo, "autopilot/001");
         Assert.Contains(AutopilotPipeline.SliceMarker("001", 1, 4), commits[0], StringComparison.Ordinal);
         Assert.Contains(AutopilotPipeline.SliceMarker("001", 2, 4), commits[1], StringComparison.Ordinal);
@@ -308,11 +369,141 @@ public sealed partial class PipelineSliceTests
         Assert.Contains("Implement slice 3 of 4", retryPrompt, StringComparison.Ordinal);
         Assert.Contains("stopped at this slice", retryPrompt, StringComparison.Ordinal);
         Assert.Contains("slice 3 of 4", retryPrompt, StringComparison.Ordinal);
-        Assert.True(await repo.Git.IsAncestorAsync("autopilot/001-attempt-1", "autopilot/001"));
+        // The retry starts from the last green commit (slice 2), not from the failed attempt's head (task 641).
+        Assert.False(await repo.Git.IsAncestorAsync("autopilot/001-attempt-1", "autopilot/001"));
+        Assert.True(await repo.Git.IsAncestorAsync("autopilot/001-attempt-1~1", "autopilot/001"));
         var files = await repo.GitAsync("ls-tree", "--name-only", "autopilot/001", "src/");
         Assert.Contains("src/Slice1.cs", files, StringComparison.Ordinal);
         Assert.Contains("src/Slice2.cs", files, StringComparison.Ordinal);
         Assert.Contains("src/Slice4.cs", files, StringComparison.Ordinal);
+    }
+
+    // Task 628: the pool runs the build and the tests when a slice ends; a failure gives the agent its output and one more round.
+    [Theory]
+    [InlineData(true, "error CS1002: ; expected")]
+    [InlineData(false, "1 test failed: Calc.Tests.Divide")]
+    public async Task A_slice_whose_build_or_tests_fail_gets_the_output_and_one_more_round_then_goes_on(bool build, string output)
+    {
+        using var repo = await ProjectAsync();
+        var world = new World { ExtraRoundFixes = true, FailBuildAtSlice = build ? 2 : 0, FailTestsAtSlice = build ? 0 : 2 };
+        var log = new StringWriter();
+        var pipeline = Pipeline(repo, world, log);
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        var expected = build
+            ? new[] { "implementer 2", "build", "implementer 2", "build", "test" }
+            : ["implementer 2", "build", "test", "implementer 2", "build", "test"];
+        Assert.Equal(expected, world.Events.SkipWhile(e => e != "implementer 2").TakeWhile(e => e != "implementer 3"));
+        var extraPrompt = world.ImplementerPrompts.Single(p => p.Contains("command failed", StringComparison.Ordinal));
+        Assert.Contains(build ? "The build command failed" : "The test command failed", extraPrompt, StringComparison.Ordinal);
+        Assert.Contains(output, extraPrompt, StringComparison.Ordinal);
+        Assert.Contains("Implement slice 2 of 4", extraPrompt, StringComparison.Ordinal);
+        var commits = await SubjectsAsync(repo, "autopilot/001");
+        Assert.Contains(AutopilotPipeline.SliceMarker("001", 2, 4), commits[1], StringComparison.Ordinal);
+        Assert.Contains("one more round", log.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_slice_with_green_build_and_tests_gets_no_extra_round()
+    {
+        using var repo = await ProjectAsync();
+        var world = new World();
+        var pipeline = Pipeline(repo, world, new StringWriter());
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        Assert.Equal(ImplementOutcome.Published, (await pipeline.ImplementAsync("001", CancellationToken.None)).Outcome);
+
+        Assert.Equal(4, world.Events.Count(e => e.StartsWith("implementer", StringComparison.Ordinal)));
+        Assert.DoesNotContain(world.ImplementerPrompts, p => p.Contains("command failed", StringComparison.Ordinal));
+    }
+
+    // Task 637: a slice that is too big is split by the implementer instead of failing.
+    [Fact]
+    public async Task A_slice_that_is_too_big_is_split_by_the_implementer_the_plan_changes_and_the_re_plan_is_logged_on_the_task()
+    {
+        using var repo = await ProjectAsync();
+        var world = new World { ReplanAtSlice = 2 };
+        var log = new StringWriter();
+        var pipeline = Pipeline(repo, world, log);
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        // Slice 2 runs twice (the second time as slice 2 of 3): the two new slices replace slice 2 and every later one, and the split round ran no build or tests.
+        Assert.Equal(
+        [
+            "implementer 1", "build", "test",
+            "implementer 2", "implementer 2", "build", "test",
+            "implementer 3", "build", "test",
+            "reviewer", "gate", "publish",
+        ], world.Events);
+        var commits = await SubjectsAsync(repo, "autopilot/001");
+        Assert.Equal(3, commits.Count);
+        Assert.Contains("slice 2 of 3: Subtract whole numbers, with its test", commits[1], StringComparison.Ordinal);
+        Assert.Contains("slice 3 of 3: Subtract negative numbers, with its test", commits[2], StringComparison.Ordinal);
+        var task = Assert.Single(world.TaskLog);
+        Assert.Contains("re-planned at slice 2", task, StringComparison.Ordinal);
+        Assert.Contains("The plan now has 3 slices", task, StringComparison.Ordinal);
+        Assert.Contains("3. Subtract negative numbers, with its test", task, StringComparison.Ordinal);
+        Assert.Contains("Subtract has two parts that each need a test", world.ImplementerPrompts.Last(p => p.Contains("Implement slice 2 of 3", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), ReplannedSlices.FileName)));
+    }
+
+    [Fact]
+    public async Task A_replan_that_makes_the_plan_too_long_or_is_a_layer_is_refused_and_the_slice_goes_on()
+    {
+        using var repo = await ProjectAsync();
+        // 4 slices + 2 new ones that replace slice 3 and 4 = 6 is fine; replacing slice 1 with 6 new ones is not.
+        var world = new World { ReplanAtSlice = 1 };
+        var pipeline = Pipeline(repo, world, new StringWriter());
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        // The fake splits slice 1 into 2 new ones: 2 + 3 later = fine. Check the problem rule itself for too many slices.
+        var tooMany = ReplannedSlices.Apply(Enumerable.Range(1, 4).Select(i => new TriageSlice("Slice " + i, "")).ToList(), 2,
+            new SliceReplan("big", Enumerable.Range(1, 6).Select(i => new TriageSlice("Part " + i + " with its test", "")).ToList()));
+        Assert.Null(tooMany.Plan);
+        Assert.Contains("at most 6", tooMany.Problem, StringComparison.Ordinal);
+        var layer = ReplannedSlices.Apply(Enumerable.Range(1, 3).Select(i => new TriageSlice("Slice " + i, "")).ToList(), 2,
+            new SliceReplan("big", [new TriageSlice("API", ""), new TriageSlice("UI", "")]));
+        Assert.Null(layer.Plan);
+        var oneSlice = ReplannedSlices.Apply(Enumerable.Range(1, 3).Select(i => new TriageSlice("Slice " + i, "")).ToList(), 2,
+            new SliceReplan("big", [new TriageSlice("Whole thing again", "")]));
+        Assert.Null(oneSlice.Plan);
+        Assert.NotNull(ReplannedSlices.Apply(Enumerable.Range(1, 3).Select(i => new TriageSlice("Slice " + i, "")).ToList(), 2,
+            new SliceReplan("big", [new TriageSlice("Add with its test", ""), new TriageSlice("Subtract with its test", "")])).Plan);
+        Assert.Equal(ImplementOutcome.Published, (await pipeline.ImplementAsync("001", CancellationToken.None)).Outcome);
+    }
+
+    // Task 637: a slice that ran out of time is committed as not finished, and the next attempt continues it.
+    [Fact]
+    public async Task A_slice_that_runs_out_of_time_is_committed_as_not_finished_and_the_next_attempt_continues_it()
+    {
+        using var repo = await ProjectAsync();
+        var world = new World { TimeoutAtSlice = 3 };
+        var pipeline = Pipeline(repo, world, new StringWriter());
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var first = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Failed, first.Outcome);
+        Assert.True(AgentTimeout.IsTimeout(first.Message), first.Message);
+        var commits = await SubjectsAsync(repo, "autopilot/001");
+        Assert.Contains("not finished", commits[^1], StringComparison.Ordinal);
+        Assert.Contains("src/Slice3.cs", await repo.GitAsync("ls-tree", "-r", "--name-only", "autopilot/001"), StringComparison.Ordinal);
+
+        // The pool sets the failed branch aside; the retry goes on at slice 3 from the not finished work.
+        await repo.GitAsync("branch", "-m", "autopilot/001", "autopilot/001-attempt-1");
+        world.Events.Clear();
+        var retried = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, retried.Outcome);
+        Assert.Equal("implementer 3", world.Events[0]);
+        Assert.DoesNotContain("implementer 1", world.Events);
+        Assert.DoesNotContain("implementer 2", world.Events);
     }
 
     // Task 622, slice 4: work already on the branch counts when its build and tests pass (case of #592).

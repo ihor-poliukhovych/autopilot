@@ -4,10 +4,10 @@ namespace Autopilot.Web.Tests;
 public sealed class TasksBulkTriageTests
 {
     [Fact]
-    public void Triage_again_sits_in_the_bulk_bar_between_Add_to_the_pool_and_Close()
+    public void Triage_again_sits_in_the_bulk_bar_between_Add_to_the_pool_and_Clear_selection()
     {
         if (TasksHarness.Run("bulk-triage") is not { } r) return;
-        Assert.Equal(["Move to group...", "Add to the pool", "Triage again", "Close"], r.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Move", "Add to the pool", "Triage again", "Clear selection"], r.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()));
     }
 
     [Fact]
@@ -40,14 +40,16 @@ public sealed class TasksBulkTriageTests
         Assert.Equal(1, r.GetProperty("posts").GetInt32());
         Assert.False(r.GetProperty("formOpen").GetBoolean());
         Assert.Equal("", r.GetProperty("titleAfter").GetString());
-        Assert.Equal(["Run triage"], r.GetProperty("rowsWithRun").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Not triaged"], r.GetProperty("rowsWithRun").EnumerateArray().Select(x => x.GetString()));
     }
 
     [Fact]
-    public void Stale_rows_say_Stale_triage_and_the_filter_is_named_the_same()
+    public void Stale_rows_get_the_refresh_mark_not_the_words_Stale_triage()
     {
         var table = WwwrootFiles.Read("js/tasks-table.js");
-        Assert.Contains("'Stale triage'", table);
-        Assert.Contains("['stale', 'Stale triage']", WwwrootFiles.Read("js/tasks-filter.js"));
+        // Task 646: the words "Stale triage" are gone from the row; an older verdict keeps its chip and gets the refresh mark.
+        Assert.DoesNotContain("Stale triage", table);
+        Assert.Contains("tri-refresh", table);
+        Assert.Contains("['stale', 'Triaged under older rules']", WwwrootFiles.Read("js/tasks-filter.js"));
     }
 }

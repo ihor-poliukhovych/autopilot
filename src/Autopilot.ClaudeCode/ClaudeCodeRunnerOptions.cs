@@ -15,7 +15,11 @@ public sealed record ClaudeCodeRunnerOptions
     /// </summary>
     public required string HookCommand { get; init; }
 
-    public TimeSpan Timeout { get; init; } = TimeSpan.FromMinutes(30);
+    /// <summary>
+    /// How long one run may take when the role's own <c>timeoutMinutes</c> is not set. Null: the role's default
+    /// (60 minutes for the implementer, 30 for the others, see <c>RoleConfig.DefaultTimeoutMinutes</c>).
+    /// </summary>
+    public TimeSpan? Timeout { get; init; }
 
     /// <summary>
     /// Seconds Claude Code waits for one hook call. Claude Code lets a call go ahead when its hook times

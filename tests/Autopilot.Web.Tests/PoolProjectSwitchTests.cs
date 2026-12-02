@@ -106,12 +106,10 @@ public sealed class PoolProjectSwitchTests
         var r = Run("header");
         Assert.Equal("UL", r.GetProperty("tag").GetString());
         var items = r.GetProperty("items").EnumerateArray().Select(x => x.GetString()!).ToArray();
-        Assert.Equal(5, items.Length);
-        Assert.Equal("1 task in the pool", items[0]);
-        Assert.Equal("3 slots", items[1]);
-        Assert.Equal("integration/alpha", items[2]);
-        Assert.Contains("final PR", items[3], StringComparison.OrdinalIgnoreCase);
-        Assert.StartsWith("1 task merged", items[4]);
+        Assert.Equal(3, items.Length); // #648: the items are the dashboard meta line now; no started time here, no slot count
+        Assert.Equal("integration/alpha", items[0]);
+        Assert.Contains("final PR", items[1], StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith("1 task merged", items[2]);
         Assert.False(r.GetProperty("raw").GetBoolean());
     }
 }

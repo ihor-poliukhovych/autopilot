@@ -248,7 +248,7 @@ public sealed class TaskCommandTests : IDisposable
         Assert.Equal(0, (await RunAsync("task", "add", "One", "--project", "demo")).Exit);
         Assert.Equal(0, (await RunAsync("task", "add", "Two", "--project", "demo")).Exit);
         Assert.Equal(0, (await RunAsync("task", "close", "1", "--project", "demo")).Exit);
-        new Autopilot.Core.Pool.PoolRunEventStore(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")))
+        new Autopilot.Core.Pool.PoolRunEventStore(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")), "demo")
             .Append("run-1", Autopilot.Core.Pool.PoolRunEvent.TaskMerged, DateTimeOffset.UtcNow, "2");
 
         foreach (var id in new[] { "1", "2" })

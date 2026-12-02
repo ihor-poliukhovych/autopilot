@@ -56,7 +56,7 @@ public sealed class PoolWaitingWebTests
     public async Task The_status_carries_percent_done_and_the_estimate_state()
     {
         await using var ui = await WithTasksAsync(3);
-        var events = new PoolRunEventStore(ui.Workspace);
+        var events = new PoolRunEventStore(ui.Workspace, "demo");
         var t = DateTimeOffset.UtcNow.AddMinutes(-30);
         events.Append("r", PoolRunEvent.Enqueue, t);
         events.Append("r", PoolRunEvent.Start, t);

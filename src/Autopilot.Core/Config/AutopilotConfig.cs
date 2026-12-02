@@ -265,8 +265,38 @@ public sealed record RoleConfig
     /// <summary>Claude Code model name or alias. Null means Claude Code's default.</summary>
     public string? Model { get; init; }
 
-    /// <summary>Maximum tool calls; the hook denies every call after this.</summary>
-    public int MaxToolCalls { get; init; } = 40;
+    /// <summary>
+    /// The hard ceiling of tool calls in one run; the hook denies every call after it and says so. It is high on purpose:
+    /// it only stops a run that never ends, while <see cref="StallCalls"/> stops one that makes no progress. An older
+    /// config's <c>maxToolCalls</c> is read as this ceiling.
+    /// </summary>
+    public int MaxToolCalls { get; init; } = DefaultMaxToolCalls;
+
+    /// <summary>
+    /// The stall check: a run that can change files stops when it makes this many tool calls in a row with no new file
+    /// change and no new build or test run. A role that only reads (triage, reviewer, research) has no stall check, because
+    /// reading is its work; for it only <see cref="MaxToolCalls"/> applies.
+    /// </summary>
+    public int StallCalls { get; init; } = DefaultStallCalls;
+
+    /// <summary>
+    /// Minutes one run of the role may take before it is stopped. Null: the default of the role
+    /// (<see cref="DefaultTimeoutMinutes"/>: 60 for the implementer, 30 for the others).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? TimeoutMinutes { get; init; }
+
+    public const int DefaultMaxToolCalls = 300;
+    public const int DefaultStallCalls = 40;
+
+    /// <summary>The run timeout of a role when the project sets none: 60 minutes for the implementer, 30 for the others.</summary>
+    public static int DefaultTimeoutMinutes(AgentRole role) => role == AgentRole.Implementer ? 60 : 30;
+
+    /// <summary>The timeout of a run of the given role: the project's <see cref="TimeoutMinutes"/> or the role's default.</summary>
+    public TimeSpan TimeoutFor(AgentRole role) => TimeSpan.FromMinutes(TimeoutMinutes ?? DefaultTimeoutMinutes(role));
+
+    /// <summary>True when the role may change files, so the stall check applies to it.</summary>
+    public bool CanChangeFiles => (AllowedTools ?? []).Any(t => t is "Edit" or "Write" or "MultiEdit" or "NotebookEdit");
 
     /// <summary>Claude Code tool names the role may use, for example Read, Grep, Glob, Edit, Write, Bash.</summary>
     public IReadOnlyList<string> AllowedTools { get; init; } = [];
@@ -279,20 +309,18 @@ public sealed record RoleConfig
 
     public static RoleConfig TriageDefault { get; } = new()
     {
-        MaxToolCalls = 20,
+        MaxToolCalls = 40,
         AllowedTools = ["Read", "Grep", "Glob"],
     };
 
     public static RoleConfig ImplementerDefault { get; } = new()
     {
-        MaxToolCalls = 60,
         AllowedTools = ["Read", "Grep", "Glob", "Edit", "Write", "Bash"],
         AllowedCommands = ["dotnet build", "dotnet test", "git diff", "git status"],
     };
 
     public static RoleConfig RedTestDefault { get; } = new()
     {
-        MaxToolCalls = 40,
         AllowedTools = ["Read", "Grep", "Glob", "Edit", "Write", "Bash"],
         AllowedCommands = ["dotnet build", "dotnet test", "git diff", "git status"],
     };
@@ -319,9 +347,9 @@ public sealed record RoleConfig
 
     public static RoleConfig ReviewerDefault { get; } = new()
     {
-        MaxToolCalls = 30,
+        MaxToolCalls = 40,
         AllowedTools = ["Read", "Grep", "Glob", "Bash"],
-        AllowedCommands = ["git diff", "git log", "git status"],
+        AllowedCommands = ["dotnet build", "dotnet test", "git diff", "git log", "git show", "git status"],
     };
 }
 

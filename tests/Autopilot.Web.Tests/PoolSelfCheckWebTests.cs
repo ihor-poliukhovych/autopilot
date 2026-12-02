@@ -12,7 +12,7 @@ public sealed class PoolSelfCheckWebTests
     private const string Status = "/api/projects/demo/pool/status";
 
     private static void WriteCheck(UiFixture ui, DateTimeOffset at, string line) =>
-        new PoolRunEventStore(ui.Workspace).Append("run1", PoolRunEvent.SelfCheck, at, null, line);
+        new PoolRunEventStore(ui.Workspace, "demo").Append("run1", PoolRunEvent.SelfCheck, at, null, line);
 
     [Fact]
     public async Task With_autopilot_mode_off_the_status_has_no_self_check()
