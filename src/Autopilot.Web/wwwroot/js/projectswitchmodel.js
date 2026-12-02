@@ -28,10 +28,17 @@ export function sourceOf(p) {
   return p?.taskSource === 'azure-devops' ? 'azure' : 'local';
 }
 
-// counts maps key -> { inbox, running }; a project not read yet shows 0 and 0.
+// counts maps key -> { inbox, running }. A project not read yet has null counts: the row shows a loading state, never 0.
 export function countsOf(counts, key) {
   const c = counts?.[key];
-  return { inbox: Number(c?.inbox) || 0, running: Number(c?.running) || 0 };
+  if (!c) return { inbox: null, running: null, loading: true };
+  return { inbox: Number(c.inbox) || 0, running: Number(c.running) || 0, loading: false };
+}
+
+// The browser tab title: "<Page> · <Project>", never "Autopilot · Autopilot". Pages that belong to no project use the app name.
+export function pageTitle(page, project) {
+  const name = String(project ?? '').trim() || 'Autopilot';
+  return `${page} · ${name}`;
 }
 
 export function switcherItems(projects, currentKey, recent, counts) {

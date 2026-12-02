@@ -117,6 +117,9 @@ public sealed record AutopilotConfig
 
     public RolesConfig Roles { get; init; } = new();
 
+    /// <summary>The Spec step: how a UI task is recognised, and whether the step runs at all.</summary>
+    public SpecConfig Spec { get; init; } = new();
+
     public ModulesConfig Modules { get; init; } = new();
 }
 
@@ -242,6 +245,9 @@ public sealed record RolesConfig
     /// <summary>The research agent: reads the web and the repository, returns a report as its answer, writes nothing.</summary>
     public RoleConfig Research { get; init; } = RoleConfig.ResearchDefault;
 
+    /// <summary>The Spec step's agent: writes the mockup file of a task and nothing else.</summary>
+    public RoleConfig Spec { get; init; } = RoleConfig.SpecDefault;
+
     public RoleConfig For(AgentRole role) => role switch
     {
         AgentRole.Triage => Triage,
@@ -249,6 +255,7 @@ public sealed record RolesConfig
         AgentRole.Reviewer => Reviewer,
         AgentRole.RedTest => RedTest,
         AgentRole.Research => Research,
+        AgentRole.Spec => Spec,
         _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
     };
 }
@@ -300,6 +307,16 @@ public sealed record RoleConfig
         AllowedTools = ["Read", "Grep", "Glob", "WebFetch", "WebSearch"],
     };
 
+    /// <summary>
+    /// Read-only repository tools plus Write, which the harness limits to the one mockup file of the task. No Bash and no Edit:
+    /// the requirements are the agent's answer and Autopilot stores them in the task.
+    /// </summary>
+    public static RoleConfig SpecDefault { get; } = new()
+    {
+        MaxToolCalls = 40,
+        AllowedTools = ["Read", "Grep", "Glob", "Write"],
+    };
+
     public static RoleConfig ReviewerDefault { get; } = new()
     {
         MaxToolCalls = 30,
@@ -315,6 +332,20 @@ public enum AgentRole
     Reviewer,
     RedTest,
     Research,
+    Spec,
+}
+
+/// <summary>
+/// The Spec step. A task is a UI task when its paths touch <see cref="UiPaths"/> or its title or labels hold one of
+/// <see cref="UiWords"/> (whole words). Only this setting decides it, never the text of a task. A project with no UI turns the step off.
+/// </summary>
+public sealed record SpecConfig
+{
+    public bool Enabled { get; init; } = true;
+
+    public IReadOnlyList<string> UiPaths { get; init; } = ["src/Autopilot.Web/wwwroot/**", "**/app.css"];
+
+    public IReadOnlyList<string> UiWords { get; init; } = ["ui", "design", "page", "banner", "dialog", "wizard", "form", "screen"];
 }
 
 public sealed record ModulesConfig

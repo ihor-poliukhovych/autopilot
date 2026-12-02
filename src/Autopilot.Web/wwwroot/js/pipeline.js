@@ -13,6 +13,7 @@ export function signInBannerFor(groups, note) {
   slot.ready = ready;
   return slot;
 }
+import { questionsSection, gateRow, gateChecks, resultRows } from './taskquestions.js';
 import { tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows } from './pipeline-list.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -536,7 +537,7 @@ function baseText(text) {
  * change, the findings, then folded: the draft text or why it was rejected, the files, the end of the build and test log.
  * `detail` is the GET /runs/<id> response.
  */
-export function gateReport(detail) {
+export function gateReport(detail, ctx = null) {
   const r = (detail && detail.run) || {};
   const g = detail && detail.gate;
   const fold = (title, body) => h('details', { class: 'gate-fold' }, h('summary', {}, title), body);
@@ -545,38 +546,18 @@ export function gateReport(detail) {
       h('p', { class: 'muted small' }, r.gateVerdict ? `The gate said ${r.gateVerdict}; the detailed report is not stored for this run.` : 'This run did not reach the gate.'),
       detail && detail.report ? fold('Draft description', h('pre', {}, detail.report)) : null);
   }
-  const yes = ok => h('b', { class: ok ? 's-ok' : 's-wait' }, ok ? 'passed' : 'failed');
-  const passed = String(g.outcome).toLowerCase().includes('pass');
   return h('div', { class: 'gate-report', 'data-part': 'gate' },
-    h('dl', { class: 'facts' },
-      h('dt', {}, 'Verdict'), h('dd', {}, h('b', { class: passed ? 's-ok' : 's-wait' }, g.outcome), g.highRisk ? ' · high risk: needs a person' : ''),
-      h('dt', {}, 'Build and tests'), h('dd', {}, 'build ', yes(g.buildSucceeded), ', tests ', yes(g.testsSucceeded),
-        g.testCountsKnown ? ` · tests ${g.testCountBefore} before, ${g.testCountAfter} after` : '', g.skipsAdded ? ` · ${g.skipsAdded} skips added` : ''),
-      h('dt', {}, 'Change'), h('dd', {}, `${g.filesChanged} files, ${g.sourceLinesChanged} source lines, ${g.testLinesChanged} test lines`),
-      detail.base ? [h('dt', {}, 'Base'), h('dd', { class: 'mono' }, baseText(detail.base))] : null),
-    (g.findings || []).length
-      ? h('ul', { class: 'gate-findings' }, g.findings.map(f => h('li', { class: 'finding' }, h('code', {}, f.ruleId || f.rule || 'rule'), ' ', f.message || '')))
-      : h('p', { class: 'muted small' }, 'No findings.'),
+    gateChecks(detail, baseText),
     detail.report ? fold(r.gateVerdict === 'rejected' ? 'Why it was rejected' : 'Draft description', h('pre', {}, detail.report)) : null,
     (g.files || []).length ? fold(`Files (${g.files.length})`, h('ul', { class: 'gate-files mono' },
       g.files.map(f => h('li', {}, `${f.path} (+${f.added} -${f.removed}${f.test ? ', test' : ''})`)))) : null,
-    detail.gateLog ? fold('Build and test log (end)', h('pre', {}, detail.gateLog)) : null);
+    detail.gateLog ? fold('Build and test log (end)', h('pre', {}, detail.gateLog)) : null,
+    ctx && ctx.key && r.id !== undefined ? h('div', { class: 'row' }, h('a', { class: 'lnk', href: diffUrl(ctx.key, r.id), target: '_blank', rel: 'noopener', 'data-action': 'open-gate-diff' }, 'Open the diff')) : null);
 }
 
-/** The gate report of the last run, folded; it is read from the server the first time the person opens it. */
+/** The gate report of the last run as one row (taskquestions.js); it is read from the server when the row is drawn. */
 export function gateSection(key, run) {
-  const body = h('div', {}, h('p', { class: 'muted small' }, 'Loading the gate report…'));
-  let loaded = false;
-  const box = h('details', { class: 'gate-box', 'data-action': 'gate-report' },
-    h('summary', {}, `Gate report of run #${run.id}`, run.gateVerdict ? ` · ${run.gateVerdict}` : ''), body);
-  box.addEventListener('toggle', () => {
-    if (!box.open || loaded) return;
-    loaded = true;
-    get(`${base(key)}/runs/${encodeURIComponent(run.id)}`)
-      .then(detail => body.replaceChildren(gateReport(detail)))
-      .catch(e => { loaded = false; body.replaceChildren(h('p', { class: 'banner bad' }, e.message)); });
-  });
-  return box;
+  return gateRow({ run, load: () => get(`${base(key)}/runs/${encodeURIComponent(run.id)}`), draw: detail => gateReport(detail, { key }) });
 }
 
 // ---- system diff tab ----
@@ -703,22 +684,8 @@ export function needsAnswer(item, c) {
  * The task's questions, one line each: the question, then the answer it got (D-046). Only the open question is expanded,
  * highlighted, with its answer card (`card`, from questionBlock). Null when there is neither a question nor a card.
  */
-export function questionsBlock(questions, card) {
-  const list = questions || [];
-  const open = list.length && !list[list.length - 1].answer ? list[list.length - 1] : null;
-  // With a known history the card shows only for an open question; without one (a tracker task) the card decides.
-  const showCard = list.length ? !!open : !!card;
-  if (!list.length && !card) return null;
-  const answered = list.filter(q => q.answer);
-  const line = q => h('li', { class: 'pq answered' },
-    h('span', { class: 'chk', 'aria-label': 'Answered', role: 'img' }, svgIcon('M2.5 6.5l2.5 2.5 4.5-5', 10, 12)),
-    h('span', { class: 'pq-q', title: q.question }, q.question), ' ', h('span', { class: 'pq-a', title: q.answer }, `→ ${q.answer}`),
-    h('span', { class: 'w' }, shortWhen(q.answeredAt || q.askedAt)));
-  const count = [answered.length + (showCard ? 1 : 0) ? String(answered.length + (showCard ? 1 : 0)) : null, showCard ? h('b', {}, '1 open') : null].filter(Boolean);
-  return h('section', { class: 'pdetail-questions', 'data-part': 'questions', 'aria-label': 'Questions' },
-    secHead('Questions', count.length ? h('span', { class: 'c' }, count.flatMap((x, i) => i ? [' · ', x] : [x])) : null),
-    answered.length ? h('ol', { class: 'pq-list qa' }, answered.map(line)) : null,
-    showCard ? h('div', { class: 'pq open qopen' }, card || h('p', { class: 'pq-q qt' }, open.question)) : null);
+export function questionsBlock(questions, card, ctx = null) {
+  return questionsSection(questions, card, secHead, ctx);
 }
 
 export async function questionBlock(key, item, onAnswered) {
@@ -728,6 +695,17 @@ export async function questionBlock(key, item, onAnswered) {
   const stop = await needs.render({ view: holder, key, only: String(item.id), quiet: true, openOnly: true,
     onChange: current => { if (!current.length) onAnswered(); } });
   return { element, stop: typeof stop === 'function' ? stop : () => {} };
+}
+
+/** The next action for the Result rows: the same button the banner offers for a task that is ready or not triaged; null otherwise. */
+function resultNext(key, item, jobs, reload, ctx) {
+  const next = nextState(item, jobs, ctx);
+  if (!next || (next.state !== 'agent-ready' && next.state !== 'not-triaged')) return null;
+  const tasks = () => import('./tasks.js');
+  return next.state === 'not-triaged'
+    ? { label: 'Triage this task', onclick: ev => tasks().then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }
+    : { label: next.failed ? 'Retry' : 'Implement now', text: next.failed ? next.reason : '', disabled: next.disabled,
+      onclick: ev => tasks().then(m => m.startImplement(ev.currentTarget, key, item.id, reload)) };
 }
 
 /**
@@ -777,11 +755,11 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
       nextBanner(key, item, jobs, reload, { pool: opts.pool, running: opts.running, failure: implementFailure(steps), status: c.status, edit: () => choose('task') }),
       stepper(stages, steps && steps.models, (nextState(item, jobs, { pool: opts.pool, running: opts.running, failure: implementFailure(steps), status: c.status }) || {}).reason),
       pipelineEmpty(item, steps, jobs),
-      questionsBlock(steps && steps.questions, question),
+      questionsBlock(steps && steps.questions, question, { key, taskId: item.id, onChanged: reload }),
       jobsSection(key, jobsForTask(jobs, item.id), reload),
       runSection(key, item, reload, !!(c && c.byPool)),
       secHead('Result and notes'),
-      h('dl', { class: 'facts pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
+      resultRows({ result, note, next: resultNext(key, item, jobs, reload, { pool: opts.pool, running: opts.running, failure: implementFailure(steps), status: c.status }) }),
       costBlock(steps && steps.cost),
       (() => { const log = logBlock(panelLog(steps, d.log), { key, taskId: item.id }); return log ? [secHead('Log'), log] : null; })()));
 }

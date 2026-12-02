@@ -99,6 +99,12 @@ public sealed partial class SetupService(WebUiOptions options)
         var analysis = detection.Analysis;
         // The naming templates the history proposes are part of the draft; the review page shows them with their evidence.
         var config = ProjectProposal.WithConventions(AnalysisApplier.ToConfig(analysis), detection.Conventions);
+        // No stack recognised: build and test stay empty (the page shows an example), not the .NET default.
+        if (analysis.Build is null || analysis.Test is null)
+        {
+            config = config with { Commands = config.Commands with { Build = analysis.Build is null ? string.Empty : config.Commands.Build, Test = analysis.Test is null ? string.Empty : config.Commands.Test } };
+        }
+
         var draft = ProjectDraft.FromConfig(config, analysis.Key.Value, analysis.DisplayName.Value, analysis.Folder, analysis.TaskSource.Value);
         analysis = await PythonMachineAsync(analysis, ct).ConfigureAwait(false);
         var naming = NamingViews.Build(detection.Conventions, draft.BranchTemplate, draft.CommitTemplate, draft.PrTitleTemplate);
@@ -278,6 +284,22 @@ public sealed partial class SetupService(WebUiOptions options)
                 }
             }
 
+            // Steps 1 and 2 check only their own fields: empty writable paths (step 3) must not make the settings invalid for them.
+            if (step is 1 or 2 && checkDraft.WritablePaths.All(string.IsNullOrWhiteSpace))
+            {
+                checkDraft = checkDraft with { WritablePaths = [.. new AutopilotConfig().WritablePaths] };
+            }
+
+            // Empty build and test commands (an unknown stack) are step 2's business, and the build does not run in the other steps.
+            if (step is not 2 and not LastStep)
+            {
+                checkDraft = checkDraft with
+                {
+                    BuildCommand = string.IsNullOrWhiteSpace(checkDraft.BuildCommand) ? new AutopilotConfig().Commands.Build : checkDraft.BuildCommand,
+                    TestCommand = string.IsNullOrWhiteSpace(checkDraft.TestCommand) ? new AutopilotConfig().Commands.Test : checkDraft.TestCommand,
+                };
+            }
+
             var all = await RunDoctorAsync(checkDraft, folder, skipBuild: !withBuild || hit is not null, ct).ConfigureAwait(false);
             if (hit is not null && !all.Any(l => l.Name == "config" && l.Status == CheckLine.Fail))
             {
@@ -308,6 +330,18 @@ public sealed partial class SetupService(WebUiOptions options)
                     {
                         _passed.Remove(key);
                     }
+                }
+            }
+
+            // No naming warning below the history threshold the gate limits use: with so few merges there is nothing to match.
+            if (step == LastStep && all.Any(l => l.Name == "naming" && l.Status == CheckLine.Warn))
+            {
+                var merged = await HistoryChangesAsync(draft, folder, ct).ConfigureAwait(false);
+                if (merged.Count < GateHistory.MinimumChanges)
+                {
+                    all = [.. all.Select(l => l.Name == "naming" && l.Status == CheckLine.Warn
+                        ? l with { Status = CheckLine.Ok, Fix = null, Detail = l.Detail.Split("; defaults, not checked", 2)[0] + $"; defaults used, only {merged.Count} merged change{(merged.Count == 1 ? "" : "s")}, no history to match yet" }
+                        : l)];
                 }
             }
 
@@ -648,6 +682,14 @@ public sealed partial class SetupService(WebUiOptions options)
     {
         var gate = draft.ApplyTo(TryLoadExisting(draft.Key) ?? new AutopilotConfig()).Gate;
         var branch = draft.BaseBranch.Trim();
+        return GateHistoryLines(await HistoryChangesAsync(draft, folder, ct).ConfigureAwait(false), gate, branch);
+    }
+
+    /// <summary>The last merged changes on the draft's base branch; empty when the branch cannot be read.</summary>
+    private async Task<IReadOnlyList<ChangeSize>> HistoryChangesAsync(ProjectDraft draft, string folder, CancellationToken ct)
+    {
+        var gate = draft.ApplyTo(TryLoadExisting(draft.Key) ?? new AutopilotConfig()).Gate;
+        var branch = draft.BaseBranch.Trim();
         ResolvedBranch? resolved;
         try
         {
@@ -658,8 +700,7 @@ public sealed partial class SetupService(WebUiOptions options)
             resolved = null;
         }
 
-        var changes = resolved is null ? [] : await GateHistory.ReadAsync(folder, resolved.Commit, gate.TestPaths, GateHistory.DefaultCount, ct).ConfigureAwait(false);
-        return GateHistoryLines(changes, gate, branch);
+        return resolved is null ? [] : await GateHistory.ReadAsync(folder, resolved.Commit, gate.TestPaths, GateHistory.DefaultCount, ct).ConfigureAwait(false);
     }
 
     /// <summary>The "gate limits" lines for the given history: one warning per limit the history does not fit.</summary>

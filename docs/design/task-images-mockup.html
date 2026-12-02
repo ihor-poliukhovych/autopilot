@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task description images as square tiles: mockup</title>
+<style>
+:root{--page:#1e1e1e;--surface:#252423;--raised:#2d2c2b;--log:#1b1a19;--line:#3b3a39;--line-soft:#323130;--text:#f3f2f1;--muted:#c8c6c4;--faint:#a19f9d;--blue:#4fa3e3;--green:#54b054;--amber:#f1a940;--amber-text:#f1a940;--red:#e05a52;--violet:#b4a0e5;--unlit:#605e5c;--q-bg:#3a3226;
+--blue-soft:color-mix(in srgb,var(--blue) 14%,transparent);--green-soft:color-mix(in srgb,var(--green) 14%,transparent);--amber-soft:color-mix(in srgb,var(--amber) 16%,transparent);--red-soft:color-mix(in srgb,var(--red) 12%,transparent);
+--sans:Overpass,"Segoe UI",system-ui,sans-serif;--mono:"Overpass Mono",Consolas,ui-monospace,monospace}
+:root[data-theme=light]{--page:#faf9f8;--surface:#fff;--raised:#f3f2f1;--log:#f3f2f1;--line:#d2d0ce;--line-soft:#e1dfdd;--text:#201f1e;--muted:#605e5c;--faint:#6f6d6b;--blue:#0078d4;--green:#107c10;--amber:#c87d0a;--amber-text:#8a5300;--red:#c4314b;--violet:#8764b8;--unlit:#c8c6c4;--q-bg:#fdf3e1}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--text);font:13px/1.45 var(--sans)}
+main{max-width:1000px;margin:0 auto;padding:16px;overflow-wrap:anywhere}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:0 0 8px}h3{font-size:13px;margin:0 0 6px}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.frames{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;align-items:flex-start}
+.frame{flex:1 1 460px;min-width:0}
+.frame.phone{flex:0 0 375px;max-width:375px}
+.cap{font-size:12px;color:var(--muted);margin:0 0 6px}.cap b{color:var(--text)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+button,.btn{font:inherit;font-weight:600;border-radius:6px;border:1px solid var(--line);background:var(--raised);color:var(--text);padding:5px 12px;cursor:pointer;text-decoration:none;display:inline-block}
+button.primary{background:var(--blue);border-color:var(--blue);color:var(--surface)}
+button.danger{border-color:var(--red);color:var(--red)}
+button.link{background:none;border:0;color:var(--blue);padding:0}
+button[disabled]{opacity:.55;cursor:not-allowed}
+.phone button,.phone .btn{min-height:44px}
+a{color:var(--blue)}
+.chip{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;background:var(--raised);white-space:nowrap}
+.chip.green{background:var(--green-soft);color:var(--green)}.chip.red{background:var(--red-soft);color:var(--red)}.chip.amber{background:var(--amber-soft);color:var(--amber-text)}.chip.blue{background:var(--blue-soft);color:var(--blue)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--unlit);vertical-align:middle}
+.dot.g{background:var(--green)}.dot.r{background:var(--red)}.dot.a{background:var(--amber)}.dot.b{background:var(--blue)}
+input[type=text],input[type=number],textarea,select{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:5px 8px;width:100%}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}.seg span{padding:4px 12px;border-right:1px solid var(--line)}.seg span:last-child{border:0}.seg .on{background:var(--blue);color:var(--surface);font-weight:600}
+.toggle{display:inline-block;width:34px;height:18px;border-radius:9px;background:var(--blue);position:relative;vertical-align:middle}.toggle:after{content:"";position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--surface)}
+.scrim{background:color-mix(in srgb,#000 55%,transparent);border-radius:8px;padding:18px;display:flex;justify-content:center}
+.dialog{background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.4);width:100%;max-width:520px;padding:14px 16px}
+.dialog .foot{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.note{margin-top:18px;padding:10px 14px;border-left:3px solid var(--violet);background:var(--raised);border-radius:0 8px 8px 0;font-size:12px}
+.note ol,.note ul{margin:4px 0 0;padding-left:18px}
+.tag{display:inline-block;min-width:18px;text-align:center;border-radius:9px;background:var(--violet);color:var(--surface);font-size:11px;font-weight:700;padding:0 5px;margin-right:4px}
+pre{margin:6px 0 0;padding:8px 10px;background:var(--log);border:1px solid var(--line-soft);border-radius:6px;font:12px/1.4 var(--mono);white-space:pre-wrap}
+code{font-family:var(--mono);font-size:12px}
+
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px;margin-top:8px;max-width:640px}
+.th{aspect-ratio:1/1;border-radius:8px;border:1px solid var(--line);overflow:hidden;position:relative;cursor:zoom-in;background:var(--raised)}
+.th .ph{position:absolute;inset:0}
+.th:hover{border-color:var(--blue);box-shadow:0 0 0 2px color-mix(in srgb,var(--blue) 30%,transparent)}
+.th .cap2{position:absolute;left:0;right:0;bottom:0;padding:3px 6px;font-size:11px;background:linear-gradient(transparent,rgba(0,0,0,.7));color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.more{display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--muted)}
+.lb{position:relative;background:rgba(0,0,0,.82);border-radius:10px;height:440px;display:flex;align-items:center;justify-content:center}
+.lb .big{width:70%;height:78%;border-radius:6px}
+.lb .nav{position:absolute;top:50%;transform:translateY(-50%);width:40px;height:40px;border-radius:50%;background:rgba(255,255,255,.12);color:#fff;display:flex;align-items:center;justify-content:center;font-size:20px}
+.lb .l{left:16px}.lb .r{right:16px}
+.lb .top{position:absolute;top:10px;left:16px;right:16px;display:flex;justify-content:space-between;color:#ddd;font-size:12px}
+.lb .strip{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);display:flex;gap:6px}
+.lb .strip span{width:36px;height:36px;border-radius:4px;border:2px solid transparent;opacity:.6}
+.lb .strip span.on{border-color:#fff;opacity:1}
+</style>
+</head>
+<body>
+<main>
+<div class="top"><div><h1>Task description images as square tiles: mockup</h1><div class="muted">Owner feedback of 2 Dec: images of any shape show as even square tiles; a click opens them in the page.</div></div>
+<button onclick="var r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'">Switch dark / light</button></div>
+<div class="frames">
+<div class="frame" style="flex-basis:100%"><p class="cap"><span class="tag">1</span><b>Images in a task description: square tiles.</b> Every image is a square thumbnail (cropped to fill, the shape of the picture does not matter), the file name on a thin shade at the bottom. Images that stand next to each other in the text form one even grid; a single image is one tile too.</p>
+<div class="panel"><div>The Pool page header line lost its layout. Screenshots:</div><div class="gal"><div class="th"><div class="ph" style="background:linear-gradient(135deg,#2d5a88,#1b2f45)"></div><div class="cap2">screenshot-1.png</div></div><div class="th"><div class="ph" style="background:linear-gradient(135deg,#4a7c3b,#1f3319)"></div><div class="cap2">mockup-wide.png</div></div><div class="th"><div class="ph" style="background:linear-gradient(135deg,#8a5a2b,#3a2410)"></div><div class="cap2">phone.png</div></div><div class="th"><div class="ph" style="background:linear-gradient(135deg,#6b4a8a,#2a1c3a)"></div><div class="cap2">error.png</div></div><div class="th"><div class="ph" style="background:linear-gradient(135deg,#2b7a7a,#123434)"></div><div class="cap2">Pool page.png</div></div><div class="th"><div class="ph" style="background:linear-gradient(135deg,#7a2b3c,#341219)"></div><div class="cap2">dialog.png</div></div><div class="th"><div class="ph" style="background:linear-gradient(135deg,#55606e,#22272e)"></div><div class="cap2">dark.png</div></div><div class="th"><div class="ph" style="background:linear-gradient(135deg,#9a8a2b,#3e3810)"></div><div class="cap2">light.png</div></div><div class="th"><div class="ph" style="background:linear-gradient(135deg,#2b4a9a,#121e3e)"></div><div class="cap2">375px.png</div></div><div class="th"><div class="ph" style="background:linear-gradient(135deg,#7a7a7a,#2e2e2e)"></div><div class="cap2">gate log.png</div></div></div><div style="margin-top:10px">One more after the text:</div><div class="gal"><div class="th"><div class="ph" style="background:linear-gradient(135deg,#2d5a88,#1b2f45)"></div><div class="cap2">screenshot-1.png</div></div></div></div></div>
+<div class="frame" style="flex-basis:100%"><p class="cap"><span class="tag">2</span><b>Click opens the image in the page</b> (no new tab): full size, fitted to the window, name and "2 of 10", arrows and ← → keys for the next one, a strip of the other images at the bottom, Esc or a click outside closes. "Open original" stays as a small link for a new tab.</p><div class="lb"><div class="top"><span>mockup-wide.png · 2 of 10</span><span>Esc closes · ← → next</span></div><span class="nav l">‹</span><div class="big" style="background:linear-gradient(135deg,#4a7c3b,#1f3319)"></div><span class="nav r">›</span><div class="strip"><span class="" style="background:linear-gradient(135deg,#2d5a88,#1b2f45)"></span><span class="on" style="background:linear-gradient(135deg,#4a7c3b,#1f3319)"></span><span class="" style="background:linear-gradient(135deg,#8a5a2b,#3a2410)"></span><span class="" style="background:linear-gradient(135deg,#6b4a8a,#2a1c3a)"></span><span class="" style="background:linear-gradient(135deg,#2b7a7a,#123434)"></span><span class="" style="background:linear-gradient(135deg,#7a2b3c,#341219)"></span><span class="" style="background:linear-gradient(135deg,#55606e,#22272e)"></span><span class="" style="background:linear-gradient(135deg,#9a8a2b,#3e3810)"></span><span class="" style="background:linear-gradient(135deg,#2b4a9a,#121e3e)"></span><span class="" style="background:linear-gradient(135deg,#7a7a7a,#2e2e2e)"></span></div></div></div>
+<div class="frame phone"><p class="cap"><span class="tag">3</span><b>375px.</b> Three tiles a row.</p><div class="panel"><div class="gal"><div class="th"><div class="ph" style="background:linear-gradient(135deg,#2d5a88,#1b2f45)"></div><div class="cap2">screenshot-1.png</div></div><div class="th"><div class="ph" style="background:linear-gradient(135deg,#4a7c3b,#1f3319)"></div><div class="cap2">mockup-wide.png</div></div><div class="th"><div class="ph" style="background:linear-gradient(135deg,#8a5a2b,#3a2410)"></div><div class="cap2">phone.png</div></div><div class="th"><div class="ph" style="background:linear-gradient(135deg,#6b4a8a,#2a1c3a)"></div><div class="cap2">error.png</div></div><div class="th"><div class="ph" style="background:linear-gradient(135deg,#2b7a7a,#123434)"></div><div class="cap2">Pool page.png</div></div><div class="th"><div class="ph" style="background:linear-gradient(135deg,#7a2b3c,#341219)"></div><div class="cap2">dialog.png</div></div><div class="th"><div class="ph" style="background:linear-gradient(135deg,#55606e,#22272e)"></div><div class="cap2">dark.png</div></div></div></div></div>
+</div>
+<div class="note"><b>Notes for the builder.</b> Static mockup, sketch only: build with the classes and tokens of app.css (docs/ui-tokens.md); the CSS here is not to be copied. Sample data is neutral. Nothing is shown that the task does not ask for.</div>
+</main>
+</body></html>

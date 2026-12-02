@@ -70,7 +70,9 @@ public sealed class TriageStore(string projectRoot, string? dataFolder = null)
         // Notes the pool added below the marker are not part of the text a person wrote.
         var body = item.Body ?? string.Empty;
         var notes = body.IndexOf(Pool.PoolNotesWorkItemSource.Marker, StringComparison.Ordinal);
-        var text = (item.Title ?? string.Empty) + "\n" + (notes >= 0 ? body[..notes] : body);
+        // The Spec step writes its own section into the text; it is not what a person wrote, so it does not make triage stale.
+        var written = Spec.SpecSection.Strip(notes >= 0 ? body[..notes] : body);
+        var text = (item.Title ?? string.Empty) + "\n" + written;
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     }
 

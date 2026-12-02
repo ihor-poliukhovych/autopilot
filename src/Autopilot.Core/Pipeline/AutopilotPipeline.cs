@@ -53,6 +53,12 @@ public sealed record AutopilotPipelineOptions
     public Func<string, IDisposable>? AcquireTriageLock { get; init; }
 
     /// <summary>
+    /// Writes the "## Spec" section (work item id, its content) into the stored task text. Null leaves the task as it is:
+    /// the Spec still reaches the implementer of this run. A tracker task is not written.
+    /// </summary>
+    public Func<string, Spec.SpecContent, CancellationToken, Task>? SaveSpec { get; init; }
+
+    /// <summary>
     /// The questions triage asked on a task, with their answers (<see cref="EarlierAnswers"/>). Triage gets the answered
     /// ones, and a new question that repeats one is not kept: triage is asked once more with the answer. Null for a task
     /// source that keeps no answers.
