@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Not writable notices mockup (task 595)</title>
+<style>
+:root {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --line: #3b3a39;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d; --blue: #4fa3e3; --amber: #f1a940;
+  --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent);
+  --sans: Overpass, "Segoe UI", system-ui, sans-serif; --mono: "Overpass Mono", Consolas, ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px; background: var(--page); color: var(--text); font: 13px/1.45 var(--sans); display: grid; gap: 24px; max-width: 760px; }
+h2 { font-size: 15px; margin: 0 0 8px; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; display: grid; gap: 8px; }
+label { font-weight: 600; }
+.hint { color: var(--faint); font-size: 12px; }
+textarea, input[type=text] { width: 100%; background: var(--raised); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: 13px var(--mono); }
+.not-writable { margin: 0; color: var(--muted); font-size: 12.5px; }
+.not-writable b { color: var(--amber); }
+.warn { display: flex; gap: 8px; padding: 8px 12px; border-radius: 6px; background: var(--amber-soft); border: 1px solid color-mix(in srgb, var(--amber) 35%, transparent); }
+.warn b { color: var(--amber); }
+button { font: inherit; font-weight: 600; border-radius: 6px; border: 1px solid var(--blue); background: var(--blue); color: #10202e; padding: 5px 12px; justify-self: start; }
+code { font-family: var(--mono); }
+</style>
+</head>
+<body>
+<section>
+  <h2>1. Add a project, step 3 Paths</h2>
+  <div class="panel">
+    <label>Writable paths</label>
+    <textarea rows="4">src/**
+tests/**
+harness/**
+integration/**</textarea>
+    <p class="not-writable" data-part="not-writable"><b>Not writable:</b> <code>CONTRIBUTING.md</code>, <code>README.md</code>, <code>docs/</code>. No writable pattern covers them, so a task that changes one is refused.</p>
+    <span class="hint">One pattern per line. The agent cannot write anywhere else. The line is shown only when a root file or folder is not covered, and it follows the list as you edit it.</span>
+  </div>
+</section>
+<section>
+  <h2>2. Tasks, New task</h2>
+  <div class="panel">
+    <label>Text</label>
+    <input type="text" value="docs: add a short CONTRIBUTING note">
+    <div class="warn" role="status" data-part="not-writable-warning"><span><b>CONTRIBUTING.md is not writable.</b> No writable path matches it, so an agent run would be refused. You can still create the task, or add a pattern in Settings.</span></div>
+    <button>Create task</button>
+    <span class="hint">The warning never disables Create. It is hidden when the text names no file or the file matches a writable path.</span>
+  </div>
+</section>
+</body>
+</html>

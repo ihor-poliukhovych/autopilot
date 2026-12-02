@@ -2,6 +2,7 @@
 import { get, post } from './api.js';
 import { h, clear, put, field, badge, toast, busy } from './dom.js';
 import { contextPicker } from './contextpicker.js';
+import { notWritable } from './pathcover.js';
 
 const getPath = (obj, path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), obj);
 function setPath(obj, path, value) {
@@ -230,8 +231,17 @@ export const STEPS = [
       const contextLines = lines(draft, 'context', 3);
       // When the folder was analyzed, the rule documents found on the base commit are offered as checkboxes, all off.
       const picker = ctx.analysis ? contextPicker(draft, ctx.analysis.context, ctx.contextWarning || '', list => { contextLines.value = list.join('\n'); }) : null;
+      const writableArea = lines(draft, 'writablePaths');
+      const notWritableLine = h('p', { class: 'muted small', 'data-part': 'not-writable' });
+      const drawNotWritable = () => {
+        const names = ctx.analysis ? notWritable(ctx.analysis.rootEntries, draft.writablePaths) : [];
+        notWritableLine.hidden = !names.length;
+        notWritableLine.textContent = names.length ? 'Not writable: ' + names.join(', ') + '. No writable pattern covers them, so a task that changes one is refused.' : '';
+      };
+      writableArea.addEventListener('input', drawNotWritable);
+      drawNotWritable();
       return h('div', { class: 'form-grid' },
-        field('Writable paths', lines(draft, 'writablePaths'), 'One pattern per line, for example src/** and tests/**. The agent cannot write anywhere else.'),
+        field('Writable paths', h('div', { class: 'stack' }, writableArea, notWritableLine), 'One pattern per line, for example src/** and tests/**. The agent cannot write anywhere else.'),
         field('Risk paths', lines(draft, 'riskPaths', 7), 'Patterns for security, configuration and project files. The agent cannot write them either.'),
         field('Test files', lines(draft, 'testPaths', 5), 'Patterns that mark a test file for the gate, for example **/*.test.ts or **/*Tests/**. With "a source change must come with a test change" on, a change must touch one of them.'),
         picker,
