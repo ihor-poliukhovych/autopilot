@@ -6,6 +6,7 @@ using Autopilot.Core.Gate;
 using Autopilot.Core.Git;
 using Autopilot.Core.Models;
 using Autopilot.Core.Onboarding;
+using Autopilot.Core.Process;
 using Autopilot.Core.Runs;
 using Autopilot.Core.Tasks;
 using Autopilot.Core.Workspace;
@@ -98,9 +99,44 @@ public sealed partial class SetupService(WebUiOptions options)
         var analysis = detection.Analysis;
         // The naming templates the history proposes are part of the draft; the review page shows them with their evidence.
         var config = ProjectProposal.WithConventions(AnalysisApplier.ToConfig(analysis), detection.Conventions);
+        // No stack recognised: build and test stay empty (the page shows an example), not the .NET default.
+        if (analysis.Build is null || analysis.Test is null)
+        {
+            config = config with { Commands = config.Commands with { Build = analysis.Build is null ? string.Empty : config.Commands.Build, Test = analysis.Test is null ? string.Empty : config.Commands.Test } };
+        }
+
         var draft = ProjectDraft.FromConfig(config, analysis.Key.Value, analysis.DisplayName.Value, analysis.Folder, analysis.TaskSource.Value);
+        analysis = await PythonMachineAsync(analysis, ct).ConfigureAwait(false);
         var naming = NamingViews.Build(detection.Conventions, draft.BranchTemplate, draft.CommitTemplate, draft.PrTitleTemplate);
         return new AnalyzeResult(draft, analysis, Naming: naming);
+    }
+
+    /// <summary>
+    /// For a Python project, asks the machine which interpreter (and whether uv) the commands would find, and adds the mismatch
+    /// warning before any check runs. Other projects are returned as they are.
+    /// </summary>
+    private static async Task<ProjectAnalysis> PythonMachineAsync(ProjectAnalysis analysis, CancellationToken ct)
+    {
+        if (!analysis.Stacks.Any(s => s.Kind == "python"))
+        {
+            return analysis;
+        }
+
+        async Task<string?> Version(string command)
+        {
+            try
+            {
+                var result = await ShellRunner.RunAsync(command, analysis.Folder, TimeSpan.FromSeconds(10), null, ct).ConfigureAwait(false);
+                var line = result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+                return result.Succeeded && line is not null && char.IsAsciiLetter(line[0]) ? line : null;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return null;
+            }
+        }
+
+        return PythonHints.Enrich(analysis, await Version("python --version").ConfigureAwait(false), await Version("uv --version").ConfigureAwait(false) is not null);
     }
 
     /// <summary>The live examples and problems of three templates, built from the sample task. Needs no folder.</summary>
@@ -248,6 +284,22 @@ public sealed partial class SetupService(WebUiOptions options)
                 }
             }
 
+            // Steps 1 and 2 check only their own fields: empty writable paths (step 3) must not make the settings invalid for them.
+            if (step is 1 or 2 && checkDraft.WritablePaths.All(string.IsNullOrWhiteSpace))
+            {
+                checkDraft = checkDraft with { WritablePaths = [.. new AutopilotConfig().WritablePaths] };
+            }
+
+            // Empty build and test commands (an unknown stack) are step 2's business, and the build does not run in the other steps.
+            if (step is not 2 and not LastStep)
+            {
+                checkDraft = checkDraft with
+                {
+                    BuildCommand = string.IsNullOrWhiteSpace(checkDraft.BuildCommand) ? new AutopilotConfig().Commands.Build : checkDraft.BuildCommand,
+                    TestCommand = string.IsNullOrWhiteSpace(checkDraft.TestCommand) ? new AutopilotConfig().Commands.Test : checkDraft.TestCommand,
+                };
+            }
+
             if (withBuild && await PythonVersionLineAsync(folder, ct).ConfigureAwait(false) is { } pythonLine)
             {
                 lines.Add(pythonLine);
@@ -288,6 +340,18 @@ public sealed partial class SetupService(WebUiOptions options)
                     {
                         _passed.Remove(key);
                     }
+                }
+            }
+
+            // No naming warning below the history threshold the gate limits use: with so few merges there is nothing to match.
+            if (step == LastStep && all.Any(l => l.Name == "naming" && l.Status == CheckLine.Warn))
+            {
+                var merged = await HistoryChangesAsync(draft, folder, ct).ConfigureAwait(false);
+                if (merged.Count < GateHistory.MinimumChanges)
+                {
+                    all = [.. all.Select(l => l.Name == "naming" && l.Status == CheckLine.Warn
+                        ? l with { Status = CheckLine.Ok, Fix = null, Detail = l.Detail.Split("; defaults, not checked", 2)[0] + $"; defaults used, only {merged.Count} merged change{(merged.Count == 1 ? "" : "s")}, no history to match yet" }
+                        : l)];
                 }
             }
 
@@ -412,6 +476,18 @@ public sealed partial class SetupService(WebUiOptions options)
     public async Task<ProjectDraft> CreateAsync(ProjectDraft draft, CancellationToken ct)
     {
         var folder = FullFolder(draft.RepositoryFolder);
+        var withoutBuild = draft.AddWithoutBuild;
+        if (withoutBuild)
+        {
+            // Task 644: the commands and paths that are still empty get placeholders that fail loudly, so the gate never passes by accident.
+            draft = draft with
+            {
+                BuildCommand = string.IsNullOrWhiteSpace(draft.BuildCommand) ? NotSetUpCommand : draft.BuildCommand,
+                TestCommand = string.IsNullOrWhiteSpace(draft.TestCommand) ? NotSetUpCommand : draft.TestCommand,
+                WritablePaths = draft.WritablePaths.All(string.IsNullOrWhiteSpace) ? [.. new AutopilotConfig().WritablePaths] : draft.WritablePaths,
+            };
+        }
+
         var registry = new ProjectRegistry(options.Workspace);
         var problems = new List<string>(SecretProblems(draft));
         var config = draft.ApplyTo(new AutopilotConfig());
@@ -426,7 +502,7 @@ public sealed partial class SetupService(WebUiOptions options)
 
         // Cheap checks again on the server: a client cannot skip them. The build and tests run only when no passed result
         // exists for these values and this base commit; the server decides, a result from the browser is not looked at.
-        foreach (var step in new[] { 5, 2 })
+        foreach (var step in withoutBuild ? new[] { 5 } : [5, 2])
         {
             var result = await CheckCoreAsync(step, draft with { RepositoryFolder = folder }, withHistory: false, force: false, ct).ConfigureAwait(false);
             if (!result.Passed)
@@ -437,8 +513,49 @@ public sealed partial class SetupService(WebUiOptions options)
 
         var record = registry.Add(new NewProject(draft.Key, folder, NameOf(draft), draft.BaseBranch.Trim(), draft.TaskSource));
         ConfigLoader.Save(config, record.RepositoryFolder, options.Workspace.ProjectFolder(record.Key));
+        if (withoutBuild)
+        {
+            record = await AddSetupWarningAsync(registry, record, ct).ConfigureAwait(false);
+        }
+
         return Load(new ProjectScope(options, record));
     }
+
+    /// <summary>The command a project added without a passing build and test starts with until its setup task has set up the real one.</summary>
+    public const string NotSetUpCommand = "echo Build and test are not set up yet: merge the task Set up build and test, or turn the setup warning off. 1>&2 && exit 1";
+
+    /// <summary>Creates the first local task once and records the warning that names it (task 644).</summary>
+    private async Task<ProjectRecord> AddSetupWarningAsync(ProjectRegistry registry, ProjectRecord record, CancellationToken ct)
+    {
+        var tasks = new LocalTaskService(options.Workspace, record.Key);
+        var number = tasks.List(includeClosed: true).FirstOrDefault(t => t.Title == SetupWarning.TaskTitle)?.Number;
+        if (number is null)
+        {
+            var stack = await StackTextAsync(record.RepositoryFolder, ct).ConfigureAwait(false);
+            number = tasks.Add(SetupWarning.TaskTitle, SetupTaskBody(record.BaseBranch, stack), ["onboarding"], "autopilot").Number;
+        }
+
+        return registry.Update(record.Key, new ProjectUpdate(SettingsJson: SetupWarning.SettingsJson(number.Value)));
+    }
+
+    private static async Task<string> StackTextAsync(string folder, CancellationToken ct)
+    {
+        try
+        {
+            var analysis = (await ProjectProposal.DetectAsync(folder, ct).ConfigureAwait(false)).Analysis;
+            return analysis.Stacks.Count == 0
+                ? "No stack was detected (the repository may be empty)."
+                : "Detected stack: " + string.Join(", ", analysis.Stacks.Select(s => s.Kind + (!string.IsNullOrEmpty(s.Path) && s.Path != "." ? $" ({s.Path})" : string.Empty))) + ".";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return "The stack could not be detected.";
+        }
+    }
+
+    public static string SetupTaskBody(string baseBranch, string stack) =>
+        $"The project was added without a passing build and test. {stack}{Environment.NewLine}{Environment.NewLine}"
+        + $"Do: set up the build and the tests of this repository on the base branch ({baseBranch}) so that both pass, and put the commands in the project settings (Build and test). Add the smallest working project and one test if the repository has none. Until this task is merged, or the setup warning is turned off on the Pool page, the pool starts no other task of this project.";
 
     /// <summary>Saves a project's settings and its registry entry from the draft. Nothing is written when it is not valid.</summary>
     public ProjectDraft Save(ProjectScope scope, ProjectDraft draft)
@@ -691,6 +808,14 @@ public sealed partial class SetupService(WebUiOptions options)
     {
         var gate = draft.ApplyTo(TryLoadExisting(draft.Key) ?? new AutopilotConfig()).Gate;
         var branch = draft.BaseBranch.Trim();
+        return GateHistoryLines(await HistoryChangesAsync(draft, folder, ct).ConfigureAwait(false), gate, branch);
+    }
+
+    /// <summary>The last merged changes on the draft's base branch; empty when the branch cannot be read.</summary>
+    private async Task<IReadOnlyList<ChangeSize>> HistoryChangesAsync(ProjectDraft draft, string folder, CancellationToken ct)
+    {
+        var gate = draft.ApplyTo(TryLoadExisting(draft.Key) ?? new AutopilotConfig()).Gate;
+        var branch = draft.BaseBranch.Trim();
         ResolvedBranch? resolved;
         try
         {
@@ -701,8 +826,7 @@ public sealed partial class SetupService(WebUiOptions options)
             resolved = null;
         }
 
-        var changes = resolved is null ? [] : await GateHistory.ReadAsync(folder, resolved.Commit, gate.TestPaths, GateHistory.DefaultCount, ct).ConfigureAwait(false);
-        return GateHistoryLines(changes, gate, branch);
+        return resolved is null ? [] : await GateHistory.ReadAsync(folder, resolved.Commit, gate.TestPaths, GateHistory.DefaultCount, ct).ConfigureAwait(false);
     }
 
     /// <summary>The "gate limits" lines for the given history: one warning per limit the history does not fit.</summary>
@@ -781,12 +905,8 @@ public sealed partial class SetupService(WebUiOptions options)
             "base branch" => "Use the name of a branch that exists in that repository, for example main. If it only exists on the server, run 'git fetch' first.",
             "writable paths" => "Change the writable paths above so that each one points at a folder or file that exists in the repository.",
             "context" => "Commit the listed context files to the base branch, or remove them from the context list.",
-            "build command" or "test command" when RequiresOtherPython(line.Detail) is { } versions =>
-                $"The project needs a different Python than the one found: {versions}. Install that Python version (or create a virtual environment with it) and make sure this command uses it, then check again.",
-            "build command" or "test command" when NoModuleRegex().Match(line.Detail) is { Success: true } missing =>
-                $"The dependencies are not installed in this interpreter (Python says: No module named {missing.Groups[1].Value}). " +
-                "Add an install step before the test command (for example 'python -m pip install -q -e .[dev] && ...'), or run it inside a virtual environment that has the dependencies installed.",
             "build command" => "Make the build pass on the base branch, or change the build command above.",
+            "test command" or "build command" or "setup command" when FailureExplainer.Cause(line.Detail) is { } cause => cause.Fix,
             "test command" => "Make the tests pass on the base branch, or change the test command above.",
             "config" => "Fix the value the line above names. It may be in an earlier step; the build and tests cannot be checked until the settings are valid.",
             _ when MentionsFiles(line.Fix) && line.Name.StartsWith("azure devops", StringComparison.Ordinal) =>
@@ -795,24 +915,6 @@ public sealed partial class SetupService(WebUiOptions options)
             _ => line.Fix,
         };
     }
-
-    /// <summary>"found X, needed Y" from pip's "requires a different Python: 3.12.10 not in '&lt;3.15,&gt;=3.14'", else null.</summary>
-    private static string? RequiresOtherPython(string detail)
-    {
-        if (!detail.Contains("requires a different Python", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        var m = DifferentPythonRegex().Match(detail);
-        return m.Success ? $"found Python {m.Groups[1].Value}, needed {m.Groups[2].Value}" : "see the pip message above for the needed version";
-    }
-
-    [GeneratedRegex(@"No module named '?([\w.\-]+)'?", RegexOptions.IgnoreCase)]
-    private static partial Regex NoModuleRegex();
-
-    [GeneratedRegex(@"requires a different Python:\s*([\w.]+)\s+not in\s+'([^']+)'", RegexOptions.IgnoreCase)]
-    private static partial Regex DifferentPythonRegex();
 
     /// <summary>The checks write their logs into a temporary folder that is deleted afterwards, so a pointer to a log file would lead nowhere.</summary>
     private static string DropLogPointer(string detail) =>

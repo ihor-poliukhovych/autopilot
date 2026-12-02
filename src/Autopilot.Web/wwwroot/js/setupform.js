@@ -3,7 +3,7 @@ import { get, post } from './api.js';
 import { h, clear, put, field, badge, toast, busy } from './dom.js';
 import { contextPicker } from './contextpicker.js';
 import { pipelineField } from './pipelinechoice.js';
-import { notWritable } from './pathcover.js';
+import { notWritableText } from './writablepaths.js';
 
 const getPath = (obj, path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), obj);
 function setPath(obj, path, value) {
@@ -15,21 +15,97 @@ function setPath(obj, path, value) {
 function text(draft, path, { mono = false, placeholder = '', type = 'text', onchange } = {}) {
   const input = h('input', { type, class: mono ? 'mono' : '', placeholder, autocomplete: 'off', spellcheck: 'false' });
   input.value = getPath(draft, path) ?? '';
-  input.addEventListener('input', () => { setPath(draft, path, input.value); if (onchange) onchange(input.value); });
+  // 'change' too: a value set from outside a keystroke (autofill, paste, a test tool) must reach the draft before the view changes.
+  const store = () => { setPath(draft, path, input.value); if (onchange) onchange(input.value); };
+  input.addEventListener('input', store);
+  input.addEventListener('change', store);
   return input;
 }
 function lines(draft, path, rows = 5) {
   const area = h('textarea', { class: 'mono', rows, spellcheck: 'false' });
   area.value = (getPath(draft, path) || []).join('\n');
-  area.addEventListener('input', () => setPath(draft, path, area.value.split('\n').map(s => s.trim()).filter(Boolean)));
+  const store = () => setPath(draft, path, area.value.split('\n').map(s => s.trim()).filter(Boolean));
+  area.addEventListener('input', store);
+  area.addEventListener('change', store);
   return area;
 }
 function number(draft, path, min = 1) {
   const input = h('input', { type: 'number', min, step: 1 });
   input.value = getPath(draft, path);
   input.addEventListener('input', () => setPath(draft, path, Number(input.value)));
+  input.addEventListener('change', () => setPath(draft, path, Number(input.value)));
   return input;
 }
+/** Splits a help text into its first sentence (always visible) and the rest (behind "more"). */
+export function splitHelp(text) {
+  const m = /^(.+?[.!?])\s+(\S[\s\S]*)$/.exec(String(text || '').trim());
+  return m ? [m[1], m[2]] : [String(text || '').trim(), null];
+}
+
+/** A help text of one line and, when there is more to say, a "more" toggle that shows the rest. `more` overrides the split. */
+export function helpText(text, more) {
+  const [first, rest] = more === undefined ? splitHelp(text) : [String(text || '').trim(), more];
+  if (!rest) return h('p', { class: 'hint help', 'data-part': 'help' }, first);
+  const tail = h('span', { class: 'help-more', 'data-part': 'help-more' }, ' ', rest);
+  tail.hidden = true;
+  const toggle = h('button', { type: 'button', class: 'link help-toggle', 'data-part': 'help-toggle', 'aria-expanded': 'false' }, 'more');
+  toggle.addEventListener('click', ev => {
+    ev.preventDefault();
+    tail.hidden = !tail.hidden;
+    toggle.textContent = tail.hidden ? 'more' : 'less';
+    toggle.setAttribute('aria-expanded', String(!tail.hidden));
+  });
+  return h('p', { class: 'hint help', 'data-part': 'help' }, first, ' ', toggle, tail);
+}
+
+const levelOf = d => String(d?.confidence ?? '').toLowerCase();
+const LEVEL_RANK = { low: 0, medium: 1, high: 2 };
+
+/**
+ * The small "detected · high" badge next to a field. The evidence is in its tooltip (hover or keyboard focus).
+ * `d` is one detection, or a list of them (the lowest confidence is shown); none gives "not detected".
+ */
+export function detectedBadge(d, { lines } = {}) {
+  const list = (Array.isArray(d) ? d : [d]).filter(Boolean);
+  if (!list.length) return h('span', { class: 'det none', tabindex: '0', 'data-part': 'detected' }, 'not detected', h('span', { class: 'tip', role: 'tooltip' }, 'Nothing in the folder says what this is. Fill it in.'));
+  const level = list.map(levelOf).sort((a, b) => (LEVEL_RANK[a] ?? 0) - (LEVEL_RANK[b] ?? 0))[0] || 'low';
+  const tip = h('span', { class: 'tip', role: 'tooltip' },
+    ...(lines ?? list.map(x => (Array.isArray(d) ? `${x.value}: ${x.evidence}` : x.evidence))).map(l => h('span', { class: 'tip-line' }, l)));
+  return h('span', { class: `det ${level}`, tabindex: '0', 'data-part': 'detected' }, `detected · ${level}`, tip);
+}
+
+/** The folders a shell command runs in: "the repository root", or "web/" for --prefix web, cd web &&, -C web and the like. */
+export function commandFolders(command) {
+  const found = [];
+  const add = f => { const x = f === '.' || !f ? 'the repository root' : `${f.replace(/^\.?\//, '').replace(/\/+$/, '')}/`; if (!found.includes(x)) found.push(x); };
+  let cwd = '.';
+  for (const part of String(command || '').split('&&').map(x => x.trim()).filter(Boolean)) {
+    const cd = /^cd\s+("[^"]+"|\S+)$/.exec(part);
+    if (cd) { cwd = cd[1].replace(/"/g, ''); continue; }
+    const dir = /(?:--prefix|--dir|--cwd|-C|-p)\s+("[^"]+"|\S+)/.exec(part);
+    const manifest = /(?:-f|--manifest-path)\s+("[^"]+"|\S+?)\/(?:pom\.xml|Cargo\.toml)/.exec(part);
+    const where = dir ? dir[1].replace(/"/g, '') : manifest ? manifest[1].replace(/"/g, '') : cwd;
+    add(where);
+  }
+  return found.length ? found : ['the repository root'];
+}
+
+/** "runs in the repository root" or "runs in the repository root and web/". */
+export const runsInText = command => `runs in ${commandFolders(command).join(' and ')}`;
+
+/** A small note under a command field saying which folder it runs in. */
+export function runsInNote(draft, path) {
+  const note = h('span', { class: 'where', 'data-part': 'runs-in' }, '');
+  const refresh = () => { const v = String(getPath(draft, path) || '').trim(); note.textContent = v ? runsInText(v) : ''; note.hidden = !v; };
+  refresh();
+  return { note, refresh };
+}
+
+/** A label row with the optional "detected" badge; the input follows, then the one-line help. */
+export function wizardField(label, input, hint, detected = null, ...after) {
+  return h('label', { class: 'field' }, h('span', { class: 'lbl-row' }, h('span', { class: 'lbl' }, label), detected), input, ...after, hint ? (Array.isArray(hint) ? helpText(hint[0], hint[1]) : helpText(hint)) : null);
+}
+
 /** The two merge gate size limits (test files and test lines do not count): the draft property, the config name, the label, the default and the range allowed when saving. */
 export const GATE_LIMITS = [
   { path: 'maxFilesChanged', name: 'gate.maxFilesChanged', label: 'Most files changed (tests not counted)', def: 6, min: 1, max: 200,
@@ -58,11 +134,11 @@ function limitField(draft, l) {
   input.value = draft[l.path];
   const loaded = draft[l.path];
   input.addEventListener('input', () => { draft[l.path] = input.value === '' ? NaN : Number(input.value); });
-  return field(l.label, input,
-    `Default ${l.def}. Current value ${loaded}. Allowed when saving: whole numbers from ${l.min} to ${l.max}. ` +
-    `A change over this limit is stopped by the gate and goes to a person (needs-human) instead of becoming a draft for review. ${l.example} ` +
+  return wizardField(l.label, input, [`Default ${l.def}. A change over the limit goes to a person (needs-human).`,
+    `Current value ${loaded}. Allowed when saving: whole numbers from ${l.min} to ${l.max}. ` +
+    `The gate stops a larger change and sends it to a person instead of making a draft for review. ${l.example} ` +
     'A larger limit loosens this review check: bigger changes pass the gate without a closer look, and the change is recorded in the history. ' +
-    'Press Check to compare the limit with the recent merged changes of this repository.');
+    'Press Check to compare the limit with the recent merged changes of this repository.']);
 }
 
 /** Help of "Changed source code must come with a test change", with an example of what it blocks. */
@@ -75,7 +151,7 @@ function check(draft, path, label, hint) {
   const box = h('input', { type: 'checkbox' });
   box.checked = !!getPath(draft, path);
   box.addEventListener('change', () => setPath(draft, path, box.checked));
-  return h('label', { class: 'radio-line' }, box, h('span', {}, label, hint ? h('div', { class: 'hint' }, hint) : null));
+  return h('label', { class: 'radio-line' }, box, h('span', {}, label, hint ? helpText(hint) : null));
 }
 
 /** Reads the effective model of each role for the draft: of a registered project (`projectKey`) or of the wizard draft. */
@@ -191,7 +267,10 @@ const COMMAND_EXAMPLES = {
  * stack that has some; without one (the settings page) they are stack-agnostic.
  */
 export function commandHints(analysis) {
-  const kind = ((analysis && analysis.stacks) || []).map(s => String(s.kind).toLowerCase()).find(k => COMMAND_EXAMPLES[k]);
+  // The example follows the detected command (npm run build leads even when a .NET solution is also there).
+  const first = String((analysis && analysis.build && analysis.build.value) || '').trim().split(/\s+/)[0].toLowerCase();
+  const byCommand = { dotnet: 'dotnet', npm: 'node', pnpm: 'node', yarn: 'node', bun: 'node', go: 'go', cargo: 'rust', mvn: 'maven', gradle: 'gradle', './gradlew': 'gradle' }[first];
+  const kind = byCommand || ((analysis && analysis.stacks) || []).map(s => String(s.kind).toLowerCase()).find(k => COMMAND_EXAMPLES[k]);
   if (kind) {
     const [build, test] = COMMAND_EXAMPLES[kind];
     return { build: `For example: ${build}`, test: `For example: ${test}` };
@@ -202,6 +281,29 @@ export function commandHints(analysis) {
   };
 }
 
+/** The "Not writable: README.md, CONTRIBUTING.md, ..." line under the writable paths; it follows the textarea. */
+export function notWritableBox(draft, textarea) {
+  const text = h('span', {}, '');
+  const box = h('div', { class: 'not-writable', 'data-part': 'not-writable' }, h('b', {}, 'Not writable:'), text,
+    h('div', { class: 'hint' }, 'Agents cannot change root files and docs unless you add them above.'));
+  const refresh = () => {
+    const line = notWritableText(draft.writablePaths);
+    text.textContent = line.slice('Not writable:'.length);
+    box.hidden = !line;
+  };
+  textarea.addEventListener('input', refresh);
+  refresh();
+  return box;
+}
+
+/** The badge of a command field: the evidence, then the other choices with the folder each one runs in. */
+export function commandBadge(d) {
+  if (!d) return detectedBadge(null);
+  const lines = [d.evidence];
+  if (d.alternatives && d.alternatives.length) lines.push(...d.alternatives.map(a => `Other choice: ${a} (${runsInText(a)})`));
+  return detectedBadge(d, { lines });
+}
+
 export const STEPS = [
   {
     id: 1, title: 'Folder', purpose: 'Where the repository is, and the branch the agent starts from. Nothing is written to the repository.',
@@ -210,20 +312,29 @@ export const STEPS = [
       const key = text(draft, 'key', { mono: true });
       if (ctx.onFolder) folder.addEventListener('change', () => ctx.onFolder());
       if (ctx.mode !== 'new') { folder.disabled = true; key.disabled = true; }
+      const a = ctx.analysis;
       return h('div', { class: 'form-grid' },
-        field('Repository folder', folder, ctx.mode === 'new' ? 'The top folder of the git repository (the one that contains .git).' : 'Fixed after the project is created.'),
-        field('Base branch', text(draft, 'baseBranch', { mono: true }), 'Agent branches start here and drafts target it, for example main.'),
-        field('Project key', key, ctx.mode === 'new' ? 'Short name: lower-case letters, digits, - and _. It cannot be changed later.' : 'Fixed after the project is created.'),
-        field('Display name', text(draft, 'displayName')));
+        wizardField('Repository folder', folder, ctx.mode === 'new' ? 'The top folder of the git repository (the one that contains .git).' : 'Fixed after the project is created.'),
+        wizardField('Base branch', text(draft, 'baseBranch', { mono: true }), 'Agent branches start here and drafts target it, for example main.', a ? detectedBadge(a.baseBranch) : null),
+        wizardField('Project key', key, ctx.mode === 'new' ? 'Short name: lower-case letters, digits, - and _. It cannot be changed later.' : 'Fixed after the project is created.', a ? detectedBadge(a.key) : null),
+        wizardField('Display name', text(draft, 'displayName'), null, a ? detectedBadge(a.displayName) : null));
     },
   },
   {
     id: 2, title: 'Build and test', purpose: 'The commands that must pass on the base branch. The check runs them on a clean copy of that branch, exactly like the merge gate, so it can take a while.',
     build(draft, ctx = {}) {
       const hints = commandHints(ctx.analysis);
+      const a = ctx.analysis;
+      // The command and the folder it runs in: the note follows the field.
+      const command = (label, path, detected, hint, example) => {
+        const where = runsInNote(draft, path);
+        const input = text(draft, path, { mono: true, placeholder: a && !detected ? example : '', onchange: where.refresh });
+        input.addEventListener('input', where.refresh);
+        return wizardField(label, input, hint, a ? commandBadge(detected) : null, where.note);
+      };
       return h('div', { class: 'form-grid' },
-        field('Build command', text(draft, 'buildCommand', { mono: true }), hints.build),
-        field('Test command', text(draft, 'testCommand', { mono: true }), hints.test));
+        command('Build command', 'buildCommand', a && a.build, hints.build, 'Example: dotnet build  or  npm run build'),
+        command('Test command', 'testCommand', a && a.test, hints.test, 'Example: dotnet test  or  npm test'));
     },
   },
   {
@@ -232,21 +343,15 @@ export const STEPS = [
       const contextLines = lines(draft, 'context', 3);
       // When the folder was analyzed, the rule documents found on the base commit are offered as checkboxes, all off.
       const picker = ctx.analysis ? contextPicker(draft, ctx.analysis.context, ctx.contextWarning || '', list => { contextLines.value = list.join('\n'); }) : null;
-      const writableArea = lines(draft, 'writablePaths');
-      const notWritableLine = h('p', { class: 'muted small', 'data-part': 'not-writable' });
-      const drawNotWritable = () => {
-        const names = ctx.analysis ? notWritable(ctx.analysis.rootEntries, draft.writablePaths) : [];
-        notWritableLine.hidden = !names.length;
-        notWritableLine.textContent = names.length ? 'Not writable: ' + names.join(', ') + '. Root files are excluded unless a writable pattern covers them, so a task that changes one is refused.' : '';
-      };
-      writableArea.addEventListener('input', drawNotWritable);
-      drawNotWritable();
+      const a = ctx.analysis;
+      const writable = lines(draft, 'writablePaths');
+      const notWritable = notWritableBox(draft, writable);
       return h('div', { class: 'form-grid' },
-        field('Writable paths', h('div', { class: 'stack' }, writableArea, notWritableLine), 'One pattern per line, for example src/** and tests/**. The agent cannot write anywhere else.'),
-        field('Risk paths', lines(draft, 'riskPaths', 7), 'Patterns for security, configuration and project files. The agent cannot write them either.'),
-        field('Test files', lines(draft, 'testPaths', 5), 'Patterns that mark a test file for the gate, for example **/*.test.ts or **/*Tests/**. With "a source change must come with a test change" on, a change must touch one of them.'),
+        wizardField('Writable paths', h('div', { class: 'stack' }, writable, notWritable), 'One pattern per line, for example src/** and tests/**. The agent cannot write anywhere else.', a ? detectedBadge(a.writablePaths || []) : null),
+        wizardField('Risk paths', lines(draft, 'riskPaths', 7), 'Patterns for security, configuration and project files. The agent cannot write them either.', a && (a.riskPaths || []).length ? detectedBadge(a.riskPaths) : null),
+        wizardField('Test files', lines(draft, 'testPaths', 5), 'Patterns that mark a test file for the gate, for example **/*.test.ts or **/*Tests/**. With "a source change must come with a test change" on, a change must touch one of them.', a && (a.testPaths || []).length ? detectedBadge(a.testPaths) : null),
         picker,
-        field('Context documents', contextLines, 'Optional. Files or folders with project rules the agent reads on every run, for example docs/agent-rules.md. The agent cannot change them.'));
+        wizardField('Context documents', contextLines, 'Optional. Files or folders with project rules the agent reads on every run, for example docs/agent-rules.md. The agent cannot change them.'));
     },
   },
   {
@@ -340,18 +445,20 @@ export const STEPS = [
       const role = (label, path) => h('fieldset', {}, h('legend', {}, label),
         h('div', { class: 'form-grid' },
           // On the Settings page the Models section holds the model of each role.
-          ctx.mode === 'edit' ? null : field('Model', h('div', { class: 'stack' },
+          ctx.mode === 'edit' ? null : wizardField('Model', h('div', { class: 'stack' },
             text(draft, `${path}.model`, { mono: true, placeholder: 'empty: the effective model below is used', onchange: later }),
             effective[path] = h('div', { 'aria-live': 'polite', 'data-role': path })),
           'A model name or alias such as sonnet or opus. When empty, the pool or project model is used, else the built-in default.'),
-          field('Most tool calls', number(draft, `${path}.maxToolCalls`), 'After this many calls every further call is denied.'),
-          path === 'triage' ? null : field('Allowed commands', lines(draft, `${path}.allowedCommands`, 6), 'One command per line. A shell command runs when it equals a line or starts with it followed by a space. The configured build and test commands are always allowed for the implementer.')));
+          wizardField('Most tool calls (hard ceiling)', number(draft, `${path}.maxToolCalls`), 'A high limit that only stops a run that never ends: after this many calls in one run every further call is denied, and the message says it is the ceiling.'),
+          path === 'triage' || path === 'reviewer' ? null : wizardField('Stop a stalled run after', number(draft, `${path}.stallCalls`), 'This many tool calls in a row with no new file change and no new build or test run stop the run, and the message says it is a stall. A run that keeps changing files or running tests is never stopped by it.'),
+          wizardField('Run timeout (minutes)', number(draft, `${path}.timeoutMinutes`), 'How long one run of this role may take. The default is 60 for the implementer and 30 for the others. A slice that runs out of time is committed as not finished and the next attempt continues it.'),
+          path === 'triage' ? null : wizardField('Allowed commands', lines(draft, `${path}.allowedCommands`, 6), 'One command per line. A shell command runs when it equals a line or starts with it followed by a space. The configured build and test commands are always allowed for the implementer.', path === 'implementer' && ctx.analysis && (ctx.analysis.agentCommands || []).length ? detectedBadge(ctx.analysis.agentCommands) : null)));
       refresh();
       return h('div', { class: 'stack' },
         pipelineField(draft),
         h('fieldset', {}, h('legend', {}, 'Agent identity'), h('div', { class: 'form-grid' },
-          field('Name', text(draft, 'identity.name'), 'The author name of the agent\'s commits.'),
-          field('Email', text(draft, 'identity.email'), 'An address without spaces, for example autopilot@localhost.'))),
+          wizardField('Name', text(draft, 'identity.name'), 'The author name of the agent\'s commits.'),
+          wizardField('Email', text(draft, 'identity.email'), 'An address without spaces, for example autopilot@localhost.'))),
         role('Triage', 'triage'), role('Implementer', 'implementer'), role('Reviewer', 'reviewer'),
         h('fieldset', {}, h('legend', {}, 'Limits the gate enforces'), h('div', { class: 'form-grid' },
           ...GATE_LIMITS.map(l => limitField(draft, l)),
@@ -418,6 +525,22 @@ export function renderChecks(result, options = {}) {
   return box;
 }
 
+/** The verdict line above the checks ("All checks passed"); markOutdated replaces it. */
+export function verdictLine(...content) { return h('p', { 'data-part': 'check-verdict' }, ...content); }
+
+/**
+ * Greys out the results shown in `target` and replaces their verdict ("All checks passed") by "Out of date", so a stale
+ * result never reads as current. runChecks clears the grey when it shows new results.
+ */
+export function markOutdated(target, text = 'A value changed after these checks ran. Press "Run the checks again" to check everything.') {
+  if (!target.firstChild) return false;
+  target.className = 'outdated';
+  for (const child of [...target.children]) {
+    if (child.getAttribute?.('data-part') === 'check-verdict') { clear(child); child.append(badge('Out of date', 'warn'), ' ', h('span', { class: 'muted' }, text)); return true; }
+  }
+  return true;
+}
+
 /** The time a check has been running, for the progress line: "0 s", "45 s", "1 min 20 s". */
 export function elapsedText(ms) {
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -428,6 +551,7 @@ export function elapsedText(ms) {
 /** Runs the checks of a step and shows them in `target`. Resolves to the result (or null on a transport error). */
 export async function runChecks(step, draft, target, { projectKey, force = false } = {}) {
   clear(target);
+  target.className = '';
   // The progress line shows how long the checks have been running; the timer stops when they end or fail.
   const started = Date.now();
   const elapsed = h('span', { 'data-part': 'check-elapsed' }, elapsedText(0));
@@ -438,8 +562,9 @@ export async function runChecks(step, draft, target, { projectKey, force = false
       ? await post(`/projects/${encodeURIComponent(projectKey)}/setup/check`, { step, draft, force })
       : await post('/wizard/check', { step, draft, force });
     clear(target);
-    put(target, h('p', {}, result.passed ? badge('All checks passed', 'ok') : badge('Something needs fixing', 'bad')),
-      result.reused ? h('p', { class: 'muted', 'data-part': 'reused-note' }, 'The build and the tests were not run again: the last passed result is reused because nothing they depend on changed. Press "Run the checks again" (or "Check this step") to run them for real.') : null,
+    target.className = '';
+    put(target, verdictLine(result.passed ? badge('All checks passed', 'ok') : badge('Something needs fixing', 'bad')),
+      result.reused ? h('p', { class: 'muted', 'data-part': 'reused-note' }, 'The build and the tests were not run again: the last passed result is reused because nothing they depend on changed. Press "Run the checks again" on the summary to run them for real.') : null,
       renderChecks(result));
     return result;
   } catch (e) {
@@ -461,40 +586,6 @@ export async function analyzeFolder(folder) {
   return post('/wizard/analyze', { folder });
 }
 
-const CONFIDENCE_KIND = { high: 'ok', medium: 'info', low: 'warn' };
-
-function evidenceRow(label, d) {
-  if (!d) return h('div', { class: 'evidence-row' }, h('span', { class: 'lbl' }, label), badge('not detected', 'warn'), h('div', { class: 'muted ev' }, 'Nothing in the folder says what this is. Fill it in below.'));
-  const level = String(d.confidence).toLowerCase();
-  return h('div', { class: 'evidence-row' },
-    h('span', { class: 'lbl' }, label), h('code', {}, d.value),
-    badge('detected', 'info'), badge(`${level} confidence`, CONFIDENCE_KIND[level] || ''),
-    h('div', { class: 'muted ev' }, d.evidence),
-    d.alternatives && d.alternatives.length ? h('div', { class: 'muted ev' }, `Other choices: ${d.alternatives.join('; ')}`) : null);
-}
-
-/** What the analyzer found for one part of the setup, with the file or rule behind each value. */
-export function evidenceBox(analysis, group) {
-  if (!analysis) return null;
-  const rows = [];
-  if (group === 'folder') {
-    rows.push(evidenceRow('Base branch', analysis.baseBranch), ...(analysis.readFrom ? [evidenceRow('Files read from', analysis.readFrom)] : []), evidenceRow('Project key', analysis.key), evidenceRow('Display name', analysis.displayName));
-  } else if (group === 'commands') {
-    rows.push(evidenceRow('Build', analysis.build), ...(analysis.checks || []).map(d => evidenceRow('In the build', d)), evidenceRow('Test', analysis.test));
-  } else if (group === 'paths') {
-    rows.push(...analysis.writablePaths.map(d => evidenceRow('Writable', d)), ...analysis.riskPaths.map(d => evidenceRow('Risk', d)), ...(analysis.testPaths || []).map(d => evidenceRow('Test files', d)), ...analysis.context.map(d => evidenceRow('Context', d)));
-    if (!analysis.writablePaths.length) rows.unshift(evidenceRow('Writable', null));
-  } else if (group === 'agent') {
-    rows.push(...(analysis.agentCommands || []).map(d => evidenceRow('Implementer', d)));
-  } else if (group === 'source') {
-    rows.push(evidenceRow('Task source', analysis.taskSource));
-    const ado = analysis.azureDevOps;
-    if (ado) rows.push(evidenceRow('Organization', ado.organizationUrl), evidenceRow('Project', ado.project), evidenceRow('Repository', ado.repository));
-  }
-  return h('details', { class: 'evidence', open: rows.length <= 6 },
-    h('summary', {}, `What was detected (${rows.length} value${rows.length === 1 ? '' : 's'}, with evidence)`), h('div', { class: 'stack' }, rows));
-}
-
 /** The values the analyzer cannot know, as a list the person works through. */
 export function needsBox(analysis) {
   const notes = [...(analysis.needsInput || []).map(n => n.question), ...(analysis.warnings || [])];
@@ -505,14 +596,14 @@ export function needsBox(analysis) {
 }
 
 /** The few fields every project has: base branch, key, display name. The folder is fixed once analyzed. */
-export function identityFields(draft) {
+export function identityFields(draft, analysis = null) {
   const folder = text(draft, 'repositoryFolder', { mono: true });
   folder.disabled = true;
   return h('div', { class: 'form-grid' },
-    field('Repository folder', folder, 'The repository that was analyzed. To use another folder, start again.'),
-    field('Base branch', text(draft, 'baseBranch', { mono: true }), 'Agent branches start here and drafts target it.'),
-    field('Project key', text(draft, 'key', { mono: true }), 'Short name: lower-case letters, digits, - and _. It cannot be changed later.'),
-    field('Display name', text(draft, 'displayName')));
+    wizardField('Repository folder', folder, 'The repository that was analyzed. To use another folder, start again.'),
+    wizardField('Base branch', text(draft, 'baseBranch', { mono: true }), 'Agent branches start here and drafts target it.', analysis ? detectedBadge(analysis.baseBranch) : null),
+    wizardField('Project key', text(draft, 'key', { mono: true }), 'Short name: lower-case letters, digits, - and _. It cannot be changed later.', analysis ? detectedBadge(analysis.key) : null),
+    wizardField('Display name', text(draft, 'displayName'), null, analysis ? detectedBadge(analysis.displayName) : null));
 }
 
 export { get };

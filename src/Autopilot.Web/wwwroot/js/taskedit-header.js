@@ -46,7 +46,7 @@ export const CLOSE_QUESTION = {
  */
 export function editHeader({ store, number, state = 'open', readOnly = false, onSave, isNew = false, onCreate,
   onCreated, onTriage, onAddToPool, onClose, onReopen, confirm = ask, saver = null, multiline = false,
-  trackerUrl = null, openTracker = url => globalThis.open?.(url, '_blank', 'noopener,noreferrer') } = {}) {
+  trackerUrl = null, issue = null, openTracker = url => globalThis.open?.(url, '_blank', 'noopener,noreferrer') } = {}) {
   const mode = { isNew: !!isNew, number, state: isNew ? 'draft' : state };
   const pill = h('span', { class: 'te-pill', 'data-part': 'te-state' });
   const title = multiline
@@ -119,8 +119,10 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
     store.set('title', title.value);
   });
 
+  // A task taken in from a GitHub issue links to it (task 625).
+  const issueLink = issue ? h('a', { class: 'chip te-issue-link', 'data-part': 'te-github', href: issue.url, target: '_blank', rel: 'noopener noreferrer' }, issue.text + ' ↗') : null;
   const el = h('div', { class: 'te-head-row' },
-    numberEl, title, lock, pill, note,
+    numberEl, title, lock, pill, note, issueLink,
     h('span', { class: 'te-actions' }, triage, pool, close, discard, save, tracker), error);
 
   el.mode = mode;

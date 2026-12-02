@@ -68,6 +68,32 @@ public sealed class PipelineNextBannerTests
     }
 
     [Fact]
+    public void A_last_run_that_did_not_publish_is_named_in_the_banner_and_ready_stays_for_a_task_with_no_run()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + AgentInfo + """
+            const withStatus = (text, tone) => detailPanel('k', ready, { ...card(), status: { text, tone } }, { tab: 'progress' }, () => {}, [], async () => {}, null, null, { from: 'pipeline' });
+            console.log(JSON.stringify({
+              parked: agent(withStatus('Parked: waits for #515', 'idle')),
+              rejected: agent(withStatus('Rejected by the gate: diff too large', 'bad')),
+              failed: agent(withStatus('Failed at slice 1: test command', 'bad')),
+              none: agent(panel(ready)),
+              draft: agent(withStatus('Draft waits for you', 'wait')),
+            }));
+            """);
+        if (r is not { } v) return;
+        string Banner(string k) => v.GetProperty(k).GetProperty("banner")[0].GetString()!;
+        foreach (var k in new[] { "parked", "rejected", "failed" })
+            Assert.DoesNotContain("ready for an agent", Banner(k));
+        Assert.StartsWith("Parked: waits for #515", Banner("parked"));
+        Assert.StartsWith("Rejected by the gate", Banner("rejected"));
+        Assert.StartsWith("Failed at slice 1", Banner("failed"));
+        Assert.Equal("Retry", v.GetProperty("failed").GetProperty("implement")[0].GetProperty("text").GetString());
+        Assert.Contains("ready for an agent", Banner("none"));
+        Assert.Equal("Implement now", v.GetProperty("none").GetProperty("implement")[0].GetProperty("text").GetString());
+        Assert.Contains("ready for an agent", Banner("draft"));
+    }
+
+    [Fact]
     public void Implement_now_is_disabled_with_a_reason_while_another_job_runs_on_the_task()
     {
         var r = PipelineLiveStepsTests.RunNode(Setup + AgentInfo + """

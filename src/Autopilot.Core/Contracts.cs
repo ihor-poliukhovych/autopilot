@@ -39,6 +39,8 @@ public enum RiskLevel
 /// after another on one branch), null when the task runs as one piece. <paramref name="ReviewEachSlice"/> asks
 /// for a review after every slice instead of once after the last. <paramref name="AcceptanceTests"/> are the person's
 /// own acceptance tests, passed through unchanged; <paramref name="AcceptanceCriteria"/> are always triage's own.
+/// <paramref name="OptionActions"/> says, for each option, what saving it does (see <see cref="Tasks.OptionAction"/>);
+/// null or a missing entry means keep.
 /// </summary>
 public sealed record TriageResult(
     TriageLabel Label,
@@ -52,7 +54,8 @@ public sealed record TriageResult(
     IReadOnlyList<TriageSlice>? Slices = null,
     bool ReviewEachSlice = false,
     IReadOnlyList<string>? AcceptanceTests = null,
-    bool AlreadyDone = false)
+    bool AlreadyDone = false,
+    IReadOnlyList<string>? OptionActions = null)
 {
     /// <summary>How many slices the plan has; 1 for a task without a plan.</summary>
     public int SliceCount => Slices is { Count: > 1 } s ? s.Count : 1;
@@ -60,6 +63,12 @@ public sealed record TriageResult(
 
 /// <summary>One vertical slice of a slice plan: a thin end-to-end change that builds, passes its tests and adds behaviour a test proves.</summary>
 public sealed record TriageSlice(string Title, string Description);
+
+/// <summary>
+/// An implementer's answer that the current slice is too big: <paramref name="Slices"/> replace the current slice and all
+/// later ones (a split), <paramref name="Reason"/> is why. Slices already done are never changed.
+/// </summary>
+public sealed record SliceReplan(string Reason, IReadOnlyList<TriageSlice> Slices);
 
 public interface IWorkItemSource
 {
@@ -174,8 +183,12 @@ public enum ReviewVerdict
     RequestChanges,
 }
 
-/// <summary>The reviewer's verdict. <paramref name="AcceptanceTestResults"/> is its confirmed or corrected status per acceptance test (null: none given).</summary>
-public sealed record ReviewResult(ReviewVerdict Verdict, IReadOnlyList<string> Findings, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null);
+/// <summary>The reviewer's verdict. <paramref name="Findings"/> are the blocking ones (they make request-changes); <paramref name="Notes"/> are non-blocking remarks that go into the draft and never block. <paramref name="AcceptanceTestResults"/> is its confirmed or corrected status per acceptance test (null: none given).</summary>
+public sealed record ReviewResult(
+    ReviewVerdict Verdict,
+    IReadOnlyList<string> Findings,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Notes = null);
 
 /// <summary>The implementer's self-review. <paramref name="AcceptanceTestResults"/> is its status per acceptance test (null: none given).</summary>
 public sealed record SelfReview(string Summary, IReadOnlyList<string> TestsThatProveIt, IReadOnlyList<string> Doubts, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null);

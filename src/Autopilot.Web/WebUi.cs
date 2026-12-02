@@ -60,10 +60,13 @@ public static class WebUi
         builder.Services.AddSingleton(guard);
         builder.Services.AddSingleton<ProjectScopes>();
         builder.Services.AddSingleton<SetupService>();
+        builder.Services.AddSingleton<CloneJobs>();
         builder.Services.AddSingleton<TaskOperations>();
+        builder.Services.AddSingleton<MergedTaskOperations>();
         builder.Services.AddSingleton<PoolOperations>();
         builder.Services.AddSingleton<ModelOperations>();
         builder.Services.AddSingleton<NotificationOperations>();
+        builder.Services.AddSingleton(_ => new IntakeOperations(options.IssueReader));
         builder.Services.AddSingleton<AutopilotModeOperations>();
         builder.Services.AddSingleton<RunOperations>();
         builder.Services.AddSingleton<KbOperations>();

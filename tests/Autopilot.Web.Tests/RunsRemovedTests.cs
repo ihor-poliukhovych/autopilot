@@ -70,7 +70,7 @@ public sealed class RunsRemovedTests
         Assert.Equal("gate", v.GetProperty("part").GetString());
         Assert.Contains("Rejected", t);
         Assert.Contains("high risk", t);
-        Assert.Contains("10 before, 12 after", t);
+        Assert.Contains("10 tests before, 12 after", t);
         Assert.Contains("3 files", t);
         Assert.Contains("main (0123456789ab)", t);
         Assert.Equal(["size Too many files"], v.GetProperty("findings").EnumerateArray().Select(x => x.GetString()));

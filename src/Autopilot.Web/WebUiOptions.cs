@@ -26,6 +26,9 @@ public sealed class WebUiOptions
     /// <summary>Test seams of the Update button (fake release feed, runner, tool folder). Null means the real ones.</summary>
     public Autopilot.Core.Updates.UpdateOptions? Updates { get; init; }
 
+    /// <summary>Reads the open GitHub issues for the intake (task 625). Null means gh, then the public REST API; a test gives a fake.</summary>
+    public Autopilot.Core.Intake.IGitHubIssueReader? IssueReader { get; init; }
+
     public IJobLauncher Launcher { get; init; } = new DetachedProcessLauncher();
 
     public IProcessKiller Killer { get; init; } = new ProcessTreeKiller();

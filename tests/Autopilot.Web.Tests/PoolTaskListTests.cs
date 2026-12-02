@@ -114,7 +114,7 @@ public sealed class PoolTaskListTests
         state.Beat(Environment.ProcessId, DateTimeOffset.UtcNow); // a live run owns the slots
         state.SetSlot("3", "running", null, DateTimeOffset.UtcNow, "implementer", 1);
         state.SetSlot("4", "waiting", "touches the same files as 3", DateTimeOffset.UtcNow);
-        var events = new PoolRunEventStore(ui.Workspace);
+        var events = new PoolRunEventStore(ui.Workspace, "demo");
         var t = DateTimeOffset.UtcNow.AddMinutes(-10);
         events.Append("r1", PoolRunEvent.Start, t);
         events.Append("r1", PoolRunEvent.TaskMerged, t.AddMinutes(2), "1");
@@ -143,7 +143,7 @@ public sealed class PoolTaskListTests
     {
         await using var ui = new UiFixture();
         await ui.CreateProjectAsync();
-        var events = new PoolRunEventStore(ui.Workspace);
+        var events = new PoolRunEventStore(ui.Workspace, "demo");
         var t = DateTimeOffset.UtcNow.AddMinutes(-10);
         events.Append("old", PoolRunEvent.TaskMerged, t, "1");
         events.Append("new", PoolRunEvent.TaskMerged, t.AddMinutes(1), "2");
@@ -167,7 +167,7 @@ public sealed class PoolTaskListTests
     {
         await using var ui = new UiFixture();
         await ui.CreateProjectAsync();
-        var events = new PoolRunEventStore(ui.Workspace);
+        var events = new PoolRunEventStore(ui.Workspace, "demo");
         var t = DateTimeOffset.UtcNow.AddMinutes(-10);
         events.Append("a", PoolRunEvent.TaskMerged, t, "1");
         events.Append("a", PoolRunEvent.TaskMerged, t.AddMinutes(1), "2");

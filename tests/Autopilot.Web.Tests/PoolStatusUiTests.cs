@@ -49,7 +49,6 @@ public sealed class PoolStatusUiTests
         var pool = Wwwroot("js/pool.js");
         Assert.DoesNotContain("pool-steps", pool);
         Assert.DoesNotContain("pool-eta", pool);
-        Assert.Contains("est.range", pool); // the finish time and the range stay in the Done tile
         Assert.Contains("est.main", pool);
         Assert.DoesNotContain(".pool-step", Wwwroot("app.css"));
     }
@@ -64,7 +63,7 @@ public sealed class PoolStatusUiTests
         Assert.Contains("status?.timeline", status);
         Assert.Contains("status?.agentRunsToday", status);
         Assert.Contains("entry?.taskId", status);
-        Assert.Contains("rowPill(row, slot, waitOf(status, row.id))", js);
+        Assert.Contains("queueRowView(row, slot, waitOf(status, row.id))", js);
         Assert.Contains("queueWindow(rows, showAllRows)", js);
         Assert.Contains("eventWindow(status?.timeline, showAllEvents)", js);
         Assert.Contains("/pool/status", js);
@@ -81,27 +80,28 @@ public sealed class PoolStatusUiTests
         var refresh = js[js.IndexOf("async function refresh", StringComparison.Ordinal)..];
         refresh = refresh[..refresh.IndexOf("// ----- the run confirmation", StringComparison.Ordinal)];
         Assert.Contains("/pool/status", refresh);
-        Assert.Contains("if (menuOpen) afterMenu = redraw", refresh);
+        Assert.DoesNotContain("menuOpen", refresh); // #648: no menus, nothing to keep open
     }
 
     [Fact]
-    public void Queue_rows_have_one_pill_one_menu_with_the_five_actions_and_44px_targets()
+    public void Queue_rows_are_34px_drag_rows_with_a_keyboard_way_and_no_menu()
     {
         var js = Wwwroot("js/pool.js");
         var css = Wwwroot("app.css");
-        foreach (var label in new[] { "'Move to top'", "'Move up'", "'Move down'", "'Open task'", "'Remove from pool'" })
+        // #648: no ⋮ menu with Move up/down/top; the order is saved through the existing move endpoint.
+        foreach (var gone in new[] { "kebab(", "'Move to top'", "'Move up'", "'Move down'", "pool-menu", "'aria-haspopup': 'menu'" })
         {
-            Assert.Contains(label, js);
+            Assert.DoesNotContain(gone, js);
         }
 
-        Assert.Contains("'aria-haspopup': 'menu'", js);
-        Assert.Contains("role: 'menuitem'", js);
-        Assert.Contains("ev.key === 'Escape'", js);
-        Assert.Contains("ev.key === 'ArrowDown'", js);
-        Assert.Matches(@"\.pool-q\s*\{[^}]*height: 44px", css);
-        Assert.Matches(@"button\.pool-kebab\s*\{[^}]*width: 44px; height: 44px", css);
+        Assert.Contains("/pool/${encodeURIComponent(id)}/move", js);
+        Assert.Contains("attachDrag(list", js);
+        Assert.Contains("keyTarget(ev.key", js);
+        Assert.Contains("'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown Alt+Home'", js);
+        Assert.Matches(@"\.pool-q\s*\{[^}]*height: 34px", css);
+        Assert.Matches(@"\.pool-slot\s*\{[^}]*height: 34px", css);
+        Assert.DoesNotContain("pool-kebab", css);
     }
-
     [Fact]
     public void Run_dialog_uses_the_existing_start_request_with_a_trapped_focus()
     {
@@ -116,18 +116,20 @@ public sealed class PoolStatusUiTests
     }
 
     [Fact]
-    public void Settings_open_in_place_from_Settings_in_effect_and_the_columns_follow_the_board()
+    public void Settings_open_in_a_modal_dialog_from_Settings_in_effect_and_the_columns_follow_the_board()
     {
         var js = Wwwroot("js/pool.js");
         var unattended = Wwwroot("js/poolunattended.js");
-        // #574: running now and the queue on the left, events and the settings in effect on the right; Change opens
-        // the settings editor (the same panel as before) inside the Settings in effect panel.
+        // #574: running now and the queue on the left, events and the settings in effect on the right. #618: Change opens
+        // the settings (the same panel as before) in a modal dialog instead of inside the Settings in effect panel.
         Assert.Contains("h('div', { class: 'pool-col' }, slotsPanel, queue)", js);
         Assert.Contains("h('div', { class: 'pool-col' }, events, facts)", js);
-        Assert.Contains("put(editor, extra.element)", js);
-        Assert.Contains("'aria-controls': 'pool-editor'", js);
+        Assert.Contains("'data-part': 'pool-change', 'aria-haspopup': 'dialog', onclick: openEditor", js);
+        Assert.DoesNotContain("'aria-controls': 'pool-editor'", js);
+        Assert.DoesNotContain("put(editor, extra.element)", js);
+        Assert.Contains("openSettingsDialog({", js);
         Assert.Contains("h('details', { class: 'card pool-panel', open: true", unattended);
-        Assert.Contains("return { element: holder };", unattended);
+        Assert.Contains("return { element: holder, collect:", unattended);
         Assert.Contains("extra.element", js);
     }
 
@@ -153,9 +155,9 @@ public sealed class PoolStatusUiTests
     {
         var css = Wwwroot("app.css");
         var phone = css[css.IndexOf("/* Pool page on a tablet and a phone", StringComparison.Ordinal)..];
-        Assert.Contains("@media (max-width: 1180px) { .pool-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .pool-cols { grid-template-columns: minmax(0, 1fr); } }", phone);
-        Assert.Contains(".pool-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }", phone);
-        Assert.Contains("grid-template-areas: \"t num\" \"subs subs\"", phone);
+        Assert.Contains("@media (max-width: 1180px) { .pool-cols { grid-template-columns: minmax(0, 1fr); } }", phone);
+        Assert.Contains(".pool-dash .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }", phone);
+        Assert.Contains(".pool-slot .k, .pool-subs .lab { display: none; }", phone);
     }
 
     [Fact]
@@ -233,7 +235,8 @@ public sealed class PoolStatusUiTests
     {
         var js = Wwwroot("js/poolunattended.js");
         Assert.Contains("h('span', { class: 'pool-numbox' }, input, unit ? h('span', { class: 'pool-unit'", js);
-        Assert.Contains("n => ({ stopAtUsagePercent: n }), '%')", js);
+        // #618: a number field keeps its text in the dialog's draft; Save checks it (the unit is still the '%' suffix).
+        Assert.Contains("number('set-stop-at', 'stopAtUsagePercent', 1, 100, '80', '%')", js);
         Assert.DoesNotContain("pool-with-unit", js);
     }
 

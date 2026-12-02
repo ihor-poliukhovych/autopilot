@@ -59,7 +59,7 @@ export function moreItems({ tracker = false, closed = false } = {}) {
  * `tracker` adds Open in tracker (a link to `trackerUrl`). `markers` adds error / changed markers per section.
  * Returns { top, body, bar, sheet, sections, openSheet(), closeSheet(), sync() }.
  */
-export function phoneLayout({ head, store, editor, panel, history, comments, tracker = false, trackerUrl = null,
+export function phoneLayout({ head, store, editor, panel, history, comments, spec = null, tracker = false, trackerUrl = null,
   onBack, markers = {} } = {}) {
   const p = head.parts;
   const back = h('button', { type: 'button', class: 'te-back', 'data-part': 'te-back', 'aria-label': 'Back to the task list',
@@ -84,7 +84,8 @@ export function phoneLayout({ head, store, editor, panel, history, comments, tra
   }
   sections.History = section({ label: 'History', body: history });
   sections.Comments = section({ label: 'Comments', body: comments });
-  const second = h('div', { class: 'te-accordion', 'data-part': 'te-accordion-2' }, sections.History, sections.Comments);
+  if (spec) sections.Spec = section({ label: 'Spec', body: spec });
+  const second = h('div', { class: 'te-accordion', 'data-part': 'te-accordion-2' }, ...(spec ? [sections.Spec] : []), sections.History, sections.Comments);
   const body = h('div', { class: 'te-phone-body' }, titleRow, accordion, second);
 
   const triage = h('button', { type: 'button', class: 'te-bar-triage', 'data-part': 'te-bar-triage', onclick: () => p.triage.click() }, 'Triage');

@@ -7,11 +7,14 @@ namespace Autopilot.Core.Knowledge;
 /// <summary>Stores knowledge base proposals in the workspace database. It never reads or writes knowledge base files.</summary>
 public sealed class KbProposalStore(Ws workspace, string projectKey, Func<DateTimeOffset>? now = null)
 {
-    private const string Columns = "id, kind, target_path, content, reason, source_task_ids, status, created_at, decided_at";
+    private const string Columns = "id, kind, target_path, content, reason, source_task_ids, status, created_at, decided_at, rewrite_reason";
     private readonly Func<DateTimeOffset> _now = now ?? (() => DateTimeOffset.UtcNow);
 
-    /// <summary>Adds a pending proposal; returns null when an equal one was rejected before or is still pending.</summary>
-    public KbProposal? Add(KbProposal proposal)
+    /// <summary>
+    /// Adds a pending proposal; returns null when an equal one was rejected before or is still pending.
+    /// <paramref name="rewriteReason"/> marks it "needs a rewrite" (it cannot apply to the files as they are).
+    /// </summary>
+    public KbProposal? Add(KbProposal proposal, string? rewriteReason = null)
     {
         ArgumentNullException.ThrowIfNull(proposal);
         using var connection = workspace.Open();
@@ -25,11 +28,11 @@ public sealed class KbProposalStore(Ws workspace, string projectKey, Func<DateTi
         var created = _now();
         Db.Execute(
             connection,
-            "INSERT INTO kb_proposals (project_key, kind, target_path, content, reason, source_task_ids, status, fingerprint, content_hash, created_at) VALUES ($p, $k, $t, $c, $r, $s, 'pending', $f, $h, $at)",
+            "INSERT INTO kb_proposals (project_key, kind, target_path, content, reason, source_task_ids, status, fingerprint, content_hash, created_at, rewrite_reason) VALUES ($p, $k, $t, $c, $r, $s, 'pending', $f, $h, $at, $w)",
             ("$p", projectKey), ("$k", proposal.Kind.ToString()), ("$t", proposal.TargetPath), ("$c", proposal.Content), ("$r", proposal.Reason),
-            ("$s", string.Join('\n', proposal.SourceTaskIds)), ("$f", fingerprint), ("$h", proposal.ContentHash), ("$at", Db.Stamp(created)));
+            ("$s", string.Join('\n', proposal.SourceTaskIds)), ("$f", fingerprint), ("$h", proposal.ContentHash), ("$at", Db.Stamp(created)), ("$w", string.IsNullOrWhiteSpace(rewriteReason) ? "" : rewriteReason.Trim()));
         var id = Scalar(connection, "SELECT last_insert_rowid()");
-        return proposal with { Id = id, Status = KbProposalStatus.Pending, CreatedAt = created };
+        return proposal with { Id = id, Status = KbProposalStatus.Pending, CreatedAt = created, RewriteReason = string.IsNullOrWhiteSpace(rewriteReason) ? "" : rewriteReason.Trim() };
     }
 
     public IReadOnlyList<KbProposal> List(KbProposalStatus? status = null)
@@ -101,5 +104,6 @@ public sealed class KbProposalStore(Ws workspace, string projectKey, Func<DateTi
             Status = Enum.Parse<KbProposalStatus>(r.GetString(6), ignoreCase: true),
             CreatedAt = Db.ParseStamp(r.GetString(7)),
             DecidedAt = Db.ParseStampOrNull(r, 8),
+            RewriteReason = r.GetString(9),
         };
 }

@@ -65,7 +65,7 @@ public sealed class InboxPageTests
               answerButtons: find(view, e => e.tag === 'button' && text(e) === 'Answer').length,
               signIn: find(paused, e => e.tag === 'button' && text(e) === 'Sign in again').length,
               parkedText: text(parked),
-              live: find(view, e => e.attrs['data-part'] === 'live').length,
+              live: find(liveSlot, e => e.attrs['data-part'] === 'live').length,
               answered: find(view, e => has(e, 'dec')).map(text),
               stats: find(view, e => has(e, 'inbox-stats')).map(text),
             };
@@ -115,6 +115,190 @@ public sealed class InboxPageTests
         Assert.Equal("Option B: Keep it as one", post.GetProperty("body").GetProperty("text").GetString());
         Assert.Equal(["pool", "454", "321"], v.GetProperty("after").GetProperty("ids").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["321"], v.GetProperty("after").GetProperty("open").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    private const string AskedAgainApi = """
+        export const calls = [];
+        let items = [{ kind: 'question', id: '448', title: 'Screenshots', createdAt: '2026-11-29T10:00:00Z', parkReason: null,
+          question: { id: '448', title: 'Screenshots', question: 'Close 448 as implemented?', stale: false, canAnswer: true, options: ['Close as implemented', 'Keep it open'], recommended: 0, inPool: true,
+            askedAgain: { answer: 'Option A: Close as implemented', answeredAt: '2026-11-29T09:00:00Z' } } }];
+        export const get = async url => {
+          calls.push({ method: 'GET', url });
+          if (url.includes('/inbox/answered')) return [];
+          if (url.endsWith('/inbox')) return items;
+          return {};
+        };
+        export const post = async (url, body) => {
+          calls.push({ method: 'POST', url, body });
+          if (url.endsWith('/close') || url.endsWith('/answer-and-continue')) items = [];
+          return { triageJob: null, note: null };
+        };
+        export const put = async () => ({});
+        """;
+
+    [Fact]
+    public void A_question_asked_again_shows_the_earlier_answer_and_three_buttons_and_Close_task_ends_it()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const card = () => rows().find(e => has(e, 'open'));
+            const before = text(card());
+            const buttons = find(card(), e => e.tag === 'button' || (e.tag === 'a' && e.attrs['data-action'])).map(text);
+            const answerForms = find(card(), e => e.attrs['data-option']).length;
+            const edit = find(card(), e => e.attrs['data-action'] === 'edit-task')[0].attrs.href;
+            await find(card(), e => e.attrs['data-action'] === 'close-task')[0].listeners.click();
+            await flush();
+            const posts = api.calls.filter(c => c.method === 'POST');
+            const left = rows().length;
+            stop();
+            console.log(JSON.stringify({ before, buttons, answerForms, edit, posts, left }));
+            """, AskedAgainApi);
+        if (r is not { } v) return;
+        var before = v.GetProperty("before").GetString()!;
+        Assert.Contains("Asked again after your answer at", before, StringComparison.Ordinal);
+        Assert.Contains("Option A: Close as implemented", before, StringComparison.Ordinal);
+        Assert.Equal(["Close task", "Back to the pool with a note", "Edit the task"], v.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, v.GetProperty("answerForms").GetInt32());
+        Assert.Equal("#/p/k/tasks/448", v.GetProperty("edit").GetString());
+        Assert.Equal("/projects/k/tasks/448/close", Assert.Single(v.GetProperty("posts").EnumerateArray()).GetProperty("url").GetString());
+        Assert.Equal(0, v.GetProperty("left").GetInt32());
+    }
+
+    private const string ParkedApi = """
+        export const calls = [];
+        let items = ['10', '11', '12', '13'].map(id => ({ kind: 'parked', id, title: 'Task ' + id, createdAt: '2026-11-29T09:00:00Z',
+          parkReason: 'The merge gate rejected the change (1 finding(s)):\n- [evidence.review] x\nThe reviewer asked for:\n- Add a test for X', leftover: 'Add a test for X', question: null }));
+        export const get = async url => {
+          calls.push({ method: 'GET', url });
+          if (url.includes('/inbox/answered')) return [];
+          if (url.endsWith('/inbox')) return items;
+          return {};
+        };
+        export const post = async (url, body) => {
+          calls.push({ method: 'POST', url, body });
+          const m = /\/parked\/(\d+)\//.exec(url);
+          if (m) items = items.filter(i => i.id !== m[1]);
+          return {};
+        };
+        export const put = async () => ({});
+        """;
+
+    private const string MasterApi = """
+        export const calls = [];
+        const master = (answers, stopped) => ({ answers, stopped, lastAnswer: 'Keep it parked.', lastAnswerAt: '2026-12-02T18:47:00Z',
+          why: 'After the answer triage still says needs-human: A person already decided.', personMust: 'Decide: Should it stay parked? Then answer it, close the task, or take it yourself.' });
+        const q = (id, createdAt, m) => ({ kind: 'question', id, title: 'Task ' + id, createdAt, parkReason: 'Parked.', master: m,
+          question: { id, title: 'Task ' + id, question: 'Should it stay parked?', stale: false, canAnswer: true, options: ['Yes', 'No'], recommended: 0, inPool: false } });
+        const items = [
+          q('22', '2026-12-02T08:00:00Z', master(2, true)),
+          q('18', '2026-12-02T09:00:00Z', master(1, false)),
+          { kind: 'parked', id: '473', title: 'Task 473', createdAt: '2026-12-02T10:00:00Z', parkReason: 'Still not ready.', leftover: 'Still not ready.', question: null, master: master(3, true) },
+          { kind: 'parked', id: '590', title: 'Task 590', createdAt: '2026-12-02T11:00:00Z', parkReason: 'Retries are used up.', leftover: 'Retries are used up.', question: null, master: null },
+        ];
+        export const get = async url => {
+          calls.push({ method: 'GET', url });
+          if (url.includes('/inbox/answered')) return [];
+          if (url.endsWith('/inbox')) return items;
+          return {};
+        };
+        export const post = async () => ({});
+        export const put = async () => ({});
+        """;
+
+    [Fact]
+    public void An_item_the_master_answered_shows_a_chip_a_why_line_and_in_the_open_question_the_full_diagnosis()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const row = id => rows().find(e => e.attrs['data-id'] === id);
+            const part = (id, name) => find(row(id), e => e.attrs['data-part'] === name);
+            const chip = id => part(id, 'master-chip').map(text)[0] ?? null;
+            const diag = id => part(id, 'master-diag');
+            const result = {
+              chips: ['22', '18', '473', '590'].map(chip),
+              open: has(row('22'), 'open'),
+              openBox: diag('22').map(e => find(e, x => x.tag === 'p').map(text)).flat(),
+              closedLine: diag('18').map(text),
+              parkedLine: diag('473').map(text),
+              none: diag('590').length,
+            };
+            stop();
+            console.log(JSON.stringify(result));
+            """, MasterApi);
+        if (r is not { } v) return;
+        Assert.Equal(["Master ×2, stopped", "Master ×1", "Master ×3, stopped", null], v.GetProperty("chips").EnumerateArray().Select(x => x.ValueKind == System.Text.Json.JsonValueKind.Null ? null : x.GetString()));
+        Assert.True(v.GetProperty("open").GetBoolean());
+        var box = v.GetProperty("openBox").EnumerateArray().Select(x => x.GetString()!).ToList();
+        Assert.Equal(3, box.Count);
+        Assert.StartsWith("The master answered 2 times and stopped", box[0], StringComparison.Ordinal);
+        Assert.EndsWith(": Keep it parked.", box[0], StringComparison.Ordinal);
+        Assert.Equal("Why it is still here: After the answer triage still says needs-human: A person already decided.", box[1]);
+        Assert.StartsWith("You: Decide: Should it stay parked?", box[2], StringComparison.Ordinal);
+        Assert.Equal("After the answer triage still says needs-human: A person already decided. · You: Decide: Should it stay parked? Then answer it, close the task, or take it yourself.",
+            Assert.Single(v.GetProperty("closedLine").EnumerateArray()).GetString());
+        Assert.Single(v.GetProperty("parkedLine").EnumerateArray());
+        Assert.Equal(0, v.GetProperty("none").GetInt32());
+    }
+
+    [Fact]
+    public void A_parked_card_shows_the_leftover_and_each_ending_removes_it_Retry_sends_the_note()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const row = id => rows().find(e => e.attrs['data-id'] === id);
+            const act = (id, name) => find(row(id), e => e.attrs['data-action'] === name)[0];
+            const buttons = find(row('10'), e => e.tag === 'button').map(text);
+            const leftover = text(find(row('10'), e => e.attrs['data-part'] === 'leftover')[0]);
+            const pipelineLink = find(row('10'), e => e.tag === 'a' && text(e) === 'Open in Pipeline').length;
+            await act('10', 'retry-with-note').listeners.click();
+            await flush();
+            const withoutNote = api.calls.filter(c => c.method === 'POST').length;
+            find(row('10'), e => e.attrs['data-part'] === 'retry-note')[0].value = 'Use the new helper.';
+            await act('10', 'retry-with-note').listeners.click();
+            await flush();
+            await act('11', 'close-done').listeners.click();
+            await flush();
+            await act('12', 'close-not-needed').listeners.click();
+            await flush();
+            await act('13', 'take-it').listeners.click();
+            await flush();
+            const posts = api.calls.filter(c => c.method === 'POST');
+            const left = rows().length;
+            stop();
+            console.log(JSON.stringify({ buttons, leftover, pipelineLink, withoutNote, posts, left }));
+            """, ParkedApi);
+        if (r is not { } v) return;
+        Assert.Equal(["Retry with a note", "Close as done", "Close (not needed)", "Take it myself"], v.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal("Add a test for X", v.GetProperty("leftover").GetString());
+        Assert.Equal(1, v.GetProperty("pipelineLink").GetInt32());
+        Assert.Equal(0, v.GetProperty("withoutNote").GetInt32());
+        var posts = v.GetProperty("posts").EnumerateArray().ToList();
+        Assert.Equal(
+            ["/projects/k/pool/parked/10/retry", "/projects/k/pool/parked/11/close-done", "/projects/k/pool/parked/12/close-not-needed", "/projects/k/pool/parked/13/take"],
+            posts.Select(p => p.GetProperty("url").GetString()));
+        Assert.Equal("Use the new helper.", posts[0].GetProperty("body").GetProperty("text").GetString());
+        Assert.Equal(0, v.GetProperty("left").GetInt32());
+    }
+
+    [Fact]
+    public void Back_to_the_pool_with_a_note_needs_the_note_and_then_sends_it_as_the_answer()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const card = () => rows().find(e => has(e, 'open'));
+            const back = () => find(card(), e => e.attrs['data-action'] === 'back-with-note')[0];
+            await back().listeners.click();
+            await flush();
+            const withoutNote = api.calls.filter(c => c.method === 'POST').length;
+            const note = find(card(), e => e.tag === 'textarea')[0];
+            note.value = 'Close it, the screenshots are not needed.';
+            await back().listeners.click();
+            await flush();
+            const posts = api.calls.filter(c => c.method === 'POST');
+            stop();
+            console.log(JSON.stringify({ withoutNote, posts }));
+            """, AskedAgainApi);
+        if (r is not { } v) return;
+        Assert.Equal(0, v.GetProperty("withoutNote").GetInt32());
+        var post = Assert.Single(v.GetProperty("posts").EnumerateArray());
+        Assert.Equal("/projects/k/tasks/448/answer-and-continue", post.GetProperty("url").GetString());
+        Assert.Equal("Close it, the screenshots are not needed.", post.GetProperty("body").GetProperty("text").GetString());
     }
 
     private const string DecSetup = """

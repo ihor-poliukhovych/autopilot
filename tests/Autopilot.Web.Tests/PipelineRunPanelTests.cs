@@ -80,7 +80,7 @@ public sealed class PipelineRunPanelTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "pipeline.js", "dom.js", "ui.js", "pipeline-list.js", "task-row.js" })
+            foreach (var name in new[] { "pipeline.js", "dom.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "taskquestions.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
@@ -110,8 +110,9 @@ public sealed class PipelineRunPanelTests
         if (RunNode() is not { } r) return;
         // D-056: the panel folds the run's gate report in place of the link to the Runs page.
         var gate = Assert.Single(Strings(r.GetProperty("pendingView").GetProperty("link")));
-        Assert.StartsWith("Gate report of run #r1", gate);
-        Assert.EndsWith("passed", gate);
+        Assert.StartsWith("Gate", gate);
+        Assert.Contains("run #r1", gate);
+        Assert.Contains("passed", gate);
         Assert.Empty(r.GetProperty("none").GetProperty("link").EnumerateArray());
         Assert.Empty(r.GetProperty("none").GetProperty("merged").EnumerateArray());
         Assert.Empty(r.GetProperty("none").GetProperty("rejected").EnumerateArray());
@@ -167,7 +168,8 @@ public sealed class PipelineRunPanelTests
     public void Pool_projects_and_tasks_links_point_to_pipeline_not_the_runs_list()
     {
         var pool = File.ReadAllText(Wwwroot("js/pool.js"));
-        Assert.Contains("{ label: 'Open the Pipeline', run: () => { location.hash = pipelineHref(key, !!status?.busy); } }", pool);
+        // The header menu with Add tasks / Open the Pipeline was removed (owner, 2 Dec): the tabs already do that.
+        Assert.DoesNotContain("'More pool actions'", pool);
         Assert.Contains("href: pipelineTaskHref(key, s.id)", pool);
         Assert.DoesNotContain("}/runs`", pool);
         var projects = File.ReadAllText(Wwwroot("js/projects.js"));

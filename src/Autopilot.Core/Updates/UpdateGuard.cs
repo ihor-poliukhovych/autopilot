@@ -43,5 +43,5 @@ public static class UpdateGuard
     public static string? Sentence(IReadOnlyList<BusyProject> busy) =>
         busy.Count == 0
             ? null
-            : "Not now: " + string.Join("; ", busy.Select(b => $"in project {b.Key} {b.Reason}")) + ". Pause the pool and let the work finish, then update.";
+            : "Not now: " + string.Join("; ", busy.Select(b => $"in project {b.Key} {b.Reason}")) + ". Pause the pool and update when the agents finish (autopilot update --wait; in the app: \"Pause, update when the agents finish\"), or stop the agents and update now (autopilot update --force; in the app: \"Update now, stop the agents\").";
 }

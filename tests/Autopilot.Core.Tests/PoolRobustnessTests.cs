@@ -377,17 +377,17 @@ public sealed class PoolRobustnessTests : IDisposable
     }
 
     [Fact]
-    public void LatestVersion_is_20_and_an_old_database_opens_with_the_new_stage_columns()
+    public void LatestVersion_is_23_and_an_old_database_opens_with_the_new_stage_columns()
     {
         // The work item named migration 012, but 012 already exists; the stage columns are migration 016.
-        Assert.Equal(20, Ws.LatestVersion);
+        Assert.Equal(23, Ws.LatestVersion);
 
         var path = Path.Combine(_temp, "old");
         var old = new Ws(path);
         using (var connection = old.Open())
         {
             Run(connection, "INSERT INTO pool_status (project_key, work_item_id, state, detail, since) VALUES ('demo', '9', 'running', 'slot 1', '2026-11-28T01:00:00.0000000+00:00')");
-            Run(connection, "ALTER TABLE pool_status DROP COLUMN stage; ALTER TABLE pool_status DROP COLUMN attempt; ALTER TABLE pool_status DROP COLUMN stage_since; DELETE FROM schema_version WHERE version >= 16; DROP TABLE kb_proposals; DROP TABLE kb_rejected_proposals; ALTER TABLE pool_integration DROP COLUMN reviewed_head_sha; ALTER TABLE projects DROP COLUMN last_synced_at; ALTER TABLE runs DROP COLUMN model; ALTER TABLE runs DROP COLUMN model_source; ALTER TABLE runs DROP COLUMN effort; ALTER TABLE runs DROP COLUMN effort_source;");
+            Run(connection, "ALTER TABLE pool_status DROP COLUMN stage; ALTER TABLE pool_status DROP COLUMN attempt; ALTER TABLE pool_status DROP COLUMN stage_since; DELETE FROM schema_version WHERE version >= 16; DROP TABLE kb_proposals; DROP TABLE kb_rejected_proposals; ALTER TABLE pool_integration DROP COLUMN reviewed_head_sha; ALTER TABLE projects DROP COLUMN last_intake_note; ALTER TABLE projects DROP COLUMN last_intake_at; ALTER TABLE projects DROP COLUMN last_synced_at; DROP INDEX IF EXISTS ix_pool_run_events_project; ALTER TABLE pool_run_events DROP COLUMN project_key; ALTER TABLE runs DROP COLUMN model; ALTER TABLE runs DROP COLUMN model_source; ALTER TABLE runs DROP COLUMN effort; ALTER TABLE runs DROP COLUMN effort_source;");
         }
 
         SqliteConnection.ClearAllPools();

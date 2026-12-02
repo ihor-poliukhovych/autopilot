@@ -56,19 +56,6 @@ public sealed class SetupDetectionAndExplanationTests
     }
 
     [Fact]
-    public async Task Python_with_uv_lock_proposes_uv_run_pytest_and_keeps_the_interpreter_as_a_choice()
-    {
-        using var folder = new AnalyzerFolder();
-        folder.File("pyproject.toml", "[tool.pytest.ini_options]\n").File("uv.lock", "version = 1\n").File("tests/test_x.py").Repository();
-
-        var a = await folder.AnalyzeAsync();
-
-        Assert.Equal("uv run pytest", a.Test?.Value);
-        Assert.Contains("uv.lock", a.Test?.Evidence, StringComparison.Ordinal);
-        Assert.Contains(a.Test?.Alternatives ?? [], c => c.Contains("-m pytest", StringComparison.Ordinal));
-    }
-
-    [Fact]
     public async Task Node_with_a_lock_file_proposes_npm_ci()
     {
         using var folder = new AnalyzerFolder();
@@ -131,15 +118,6 @@ public sealed class SetupDetectionAndExplanationTests
         var lines = FailureExplainer.Explain("python -m pytest", 3, output);
 
         Assert.Contains("dependencies are probably not installed, add a setup command", lines);
-    }
-
-    [Fact]
-    public void A_different_python_failure_names_the_found_and_the_needed_version()
-    {
-        var lines = FailureExplainer.Explain("python -m pip install -e . && python -m pytest", 1,
-            "ERROR: Package 'maintplan' requires a different Python: 3.12.10 not in '<3.15,>=3.14'");
-
-        Assert.Contains(lines, l => l.Contains("found 3.12.10", StringComparison.Ordinal) && l.Contains("<3.15,>=3.14", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -129,9 +129,9 @@ public sealed class GreenTestStepTests
         {
             Stages =
             [
-                simple.Stages[0],
+                .. simple.Stages.Take(2),
                 new PipelineStage("test-first", "Test first", [new PipelineStep("fix", "Fix"), new PipelineStep("green-test", "Green test")]),
-                .. simple.Stages.Skip(2),
+                .. simple.Stages.Skip(3),
             ],
         };
     }
@@ -142,7 +142,7 @@ public sealed class GreenTestStepTests
         var definition = TestFirst(config);
         return definition with
         {
-            Stages = [definition.Stages[0], new PipelineStage("test-first", "Test first", [new PipelineStep("green-test", "Green test")]), .. definition.Stages.Skip(2)],
+            Stages = [.. definition.Stages.Take(2), new PipelineStage("test-first", "Test first", [new PipelineStep("green-test", "Green test")]), .. definition.Stages.Skip(3)],
         };
     }
 
@@ -152,7 +152,7 @@ public sealed class GreenTestStepTests
         var definition = TestFirst(config);
         return definition with
         {
-            Stages = [definition.Stages[0], new PipelineStage("test-first", "Test first", [new PipelineStep("red-test", "Red test"), new PipelineStep("fix", "Fix"), new PipelineStep("green-test", "Green test")]), .. definition.Stages.Skip(2)],
+            Stages = [.. definition.Stages.Take(2), new PipelineStage("test-first", "Test first", [new PipelineStep("red-test", "Red test"), new PipelineStep("fix", "Fix"), new PipelineStep("green-test", "Green test")]), .. definition.Stages.Skip(3)],
         };
     }
 

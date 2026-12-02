@@ -204,6 +204,7 @@ public static class ConfigLoader
         }
 
         ValidateWebhook(config.Notifications?.Webhook, problems);
+        ValidateIntake(config.Intake?.Github, problems);
         ValidatePool(config, problems);
         ValidateModelSettings("", config.Model, config.Effort, problems);
         ValidateModelSettings("pool.", config.Pool?.Model, config.Pool?.Effort, problems);
@@ -249,11 +250,25 @@ public static class ConfigLoader
                 }
 
                 AddIfNotPositive(problems, $"roles.{name}.maxToolCalls", roleConfig.MaxToolCalls);
+                AddIfNotPositive(problems, $"roles.{name}.stallCalls", roleConfig.StallCalls);
+                if (roleConfig.TimeoutMinutes is { } minutes && minutes is <= 0 or > 24 * 60)
+                {
+                    problems.Add($"roles.{name}.timeoutMinutes is {minutes}. It must be between 1 and {24 * 60} (minutes). Remove it to use the default of {RoleConfig.DefaultTimeoutMinutes(role)}.");
+                }
                 if (roleConfig.AllowedTools is null || roleConfig.AllowedTools.Count == 0)
                 {
                     problems.Add($"roles.{name}.allowedTools is empty. The {name} agent needs at least Read, Grep and Glob.");
                 }
             }
+        }
+
+        if (config.Spec is null)
+        {
+            problems.Add("spec is missing. Remove the \"spec\" key to use the defaults.");
+        }
+        else if (config.Spec.UiPaths is null || config.Spec.UiWords is null)
+        {
+            problems.Add("spec.uiPaths and spec.uiWords must be lists. Remove them to use the defaults, or use [] for none.");
         }
 
         foreach (var name in config.PassEnvironment ?? [])
@@ -313,6 +328,42 @@ public static class ConfigLoader
         if (effort is not null && !Autopilot.Core.Models.EffortLevels.IsValid(effort))
         {
             problems.Add($"{prefix}effort is \"{effort}\". Use one of: {string.Join(", ", Autopilot.Core.Models.EffortLevels.All)}, or remove it.");
+        }
+    }
+
+    private static void ValidateIntake(GithubIntakeConfig? github, List<string> problems)
+    {
+        if (github is null)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(github.Repository) && !GithubIntakeConfig.IsRepository(github.Repository))
+        {
+            problems.Add("intake.github.repository must look like owner/name, for example \"acme/widgets\".");
+        }
+
+        if (github.Enabled && string.IsNullOrWhiteSpace(github.Repository))
+        {
+            problems.Add("intake.github is on but intake.github.repository is empty. Set it to owner/name or switch the intake off.");
+        }
+
+        foreach (var label in github.Labels ?? [])
+        {
+            if (!GithubIntakeConfig.IsLabel(label))
+            {
+                problems.Add($"intake.github.labels entry \"{label}\" is not a plain label name.");
+            }
+        }
+
+        if (github.Enabled && (github.Labels is null || github.Labels.Count == 0))
+        {
+            problems.Add("intake.github.labels is empty. List at least one label (for example bug).");
+        }
+
+        if (github.IntervalMinutes is < GithubIntakeConfig.MinIntervalMinutes or > GithubIntakeConfig.MaxIntervalMinutes)
+        {
+            problems.Add($"intake.github.intervalMinutes must be between {GithubIntakeConfig.MinIntervalMinutes} and {GithubIntakeConfig.MaxIntervalMinutes}.");
         }
     }
 

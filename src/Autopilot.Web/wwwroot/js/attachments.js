@@ -2,6 +2,8 @@
 // (paste, drag and drop, file picker). The server checks the type and the size again.
 import { upload } from './api.js';
 import { h, clear, toast } from './dom.js';
+import { renderMarkdownNodes } from './markdown.js';
+import { openImageViewer } from './imageviewer.js';
 
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -27,20 +29,34 @@ export function imageLink(key, { alt, name }) {
 }
 
 /**
- * A description shown as plain text, with its stored images in place of their references. Text stays text (never
- * HTML), and no other image address is loaded: a remote one stays as the text that was written.
+ * A stored image as a square tile (cropped to fill, the name on a shade). A click or Enter opens the viewer in the
+ * page for `images` (the list the description fills in as it renders); the link keeps the address for a new tab.
+ */
+export function imageTile(key, { alt, name }, images = []) {
+  const url = attachmentUrl(key, name);
+  const entry = { alt: alt || 'image', name, url };
+  images.push(entry);
+  const tile = h('a', { class: 'desc-image desc-tile', href: url, target: '_blank', rel: 'noopener noreferrer', title: 'View the image', 'data-part': 'image-tile' },
+    h('img', { src: url, alt: entry.alt, loading: 'lazy' }),
+    h('span', { class: 'desc-tile-name' }, entry.alt));
+  tile.addEventListener('click', ev => {
+    if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button > 0) return; // modified clicks keep the browser's new tab
+    ev.preventDefault();
+    openImageViewer(images, images.indexOf(entry), tile);
+  });
+  return tile;
+}
+
+/**
+ * A description as Markdown (see markdown.js): built as DOM nodes, raw HTML stays text, links are http(s) only, and
+ * the only images loaded are the project's stored ones, shown as square tiles that open in the viewer.
  */
 export function descriptionNodes(text, key) {
-  const source = String(text ?? '');
-  const out = [];
-  let at = 0;
-  for (const m of source.matchAll(IN_TEXT())) {
-    if (m.index > at) out.push(source.slice(at, m.index));
-    out.push(imageLink(key, { alt: m[1], name: m[2] }));
-    at = m.index + m[0].length;
-  }
-  if (at < source.length) out.push(source.slice(at));
-  return out;
+  const images = [];
+  const nodes = renderMarkdownNodes(text, {
+    image: (alt, reference) => { const name = attachmentName(reference); return name ? imageTile(key, { alt, name }, images) : null; },
+  });
+  return [h('div', { class: 'md desc-md', 'data-part': 'description' }, ...nodes)];
 }
 
 /** Why a picked file cannot be added, or null. */

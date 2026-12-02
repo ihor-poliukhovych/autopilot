@@ -169,7 +169,7 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
       try {
         const path = `${base(key)}/tasks/${encodeURIComponent(item.id)}/`;
         if (continueBox.checked) {
-          const result = await post(path + 'answer-and-continue', { text });
+          const result = await post(path + 'answer-and-continue', index === null ? { text } : { text, option: index + 1 });
           writeDraft(key, item.id, ''); note.value = ''; chosen = null;
           toast('Answer saved. The task is in the pool.');
           if (result.note) toast(result.note, true);

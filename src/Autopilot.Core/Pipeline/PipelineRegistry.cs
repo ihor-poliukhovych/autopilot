@@ -87,6 +87,7 @@ public static class PipelineRegistry
         "Triage the item, run the implementer once, review the change (a second implementer round and review when the reviewer asks for changes), check it with the gate (build and tests) and publish a draft pull request. The default.",
         [
             new("triage", "Triage", [new("triage", "Triage")]),
+            new("spec", "Spec", [new("spec", "Spec")]),
             new("implement", "Implement", [new("implement", "Implementer run", new Dictionary<string, string> { ["runs"] = "1" })]),
             new("review", "Review", [new("review", "Review round", new Dictionary<string, string> { ["rounds"] = "2", ["reviewerDepth"] = "standard" })]),
             new("gate", "Gate", [new(GateStepId, "Gate: build and tests", GateDefaults("build,tests"))]),
@@ -99,6 +100,7 @@ public static class PipelineRegistry
         "Triage the item, write a failing test first, fix the code until it passes, review in two rounds, check with the gate including security detectors, merge into the pool branch and check again after the merge.",
         [
             new("triage", "Triage", [new("triage", "Triage")]),
+            new("spec", "Spec", [new("spec", "Spec")]),
             new("test-first", "Test first",
             [
                 new("red-test", "Red test", new Dictionary<string, string> { ["expect"] = "fail" }),

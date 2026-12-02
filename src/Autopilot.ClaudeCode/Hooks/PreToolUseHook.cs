@@ -30,16 +30,21 @@ public static class PreToolUseHook
     /// JSON from stdin, writes the decision, returns the process exit code. Fails closed.
     /// </summary>
     public static Task<int> RunAsync(string policyFile, TextReader stdin, TextWriter stdout, TextWriter stderr) =>
-        RunAsync(policyFile, stdin, stdout, stderr, ToolPolicyEvaluator.Evaluate, ToolCallCounter.Increment);
+        RunAsync(policyFile, stdin, stdout, stderr, ToolPolicyEvaluator.Evaluate, ToolCallCounter.Increment,
+            (call, policy) => StallTracker.Check(call, policy, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(policy.CounterFile))!, StallTracker.FileName)));
 
-    /// <summary>Same as the other overload, with the evaluator and the counter injected.</summary>
+    /// <summary>
+    /// Same as the other overload, with the evaluator, the counter and the stall check injected. The stall check returns the
+    /// reason to deny a call that is allowed otherwise, or null; null for the check means none.
+    /// </summary>
     public static async Task<int> RunAsync(
         string policyFile,
         TextReader stdin,
         TextWriter stdout,
         TextWriter stderr,
         Func<ToolCall, ToolPolicy, int, PolicyDecision> evaluate,
-        Func<string, int> incrementCounter)
+        Func<string, int> incrementCounter,
+        Func<ToolCall, ToolPolicy, string?>? stallCheck = null)
     {
         ArgumentNullException.ThrowIfNull(stdin);
         ArgumentNullException.ThrowIfNull(stdout);
@@ -71,6 +76,12 @@ public static class PreToolUseHook
             callNumber = incrementCounter(policy.CounterFile);
             decision = evaluate(call, policy, callNumber.Value)
                 ?? throw new InvalidOperationException("The policy evaluator returned no decision.");
+
+            // Every call is recorded, so the count of calls without progress is right; only an allowed call can be denied for it.
+            if (stallCheck?.Invoke(call, policy) is { } stalled && decision.Allowed)
+            {
+                decision = PolicyDecision.Deny(stalled);
+            }
         }
         catch (Exception ex)
         {

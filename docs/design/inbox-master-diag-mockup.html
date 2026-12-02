@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inbox: why the master's answer did not unblock a task: mockup</title>
+<style>
+:root{--page:#1e1e1e;--surface:#252423;--raised:#2d2c2b;--line:#3b3a39;--line-soft:#323130;--text:#f3f2f1;--muted:#c8c6c4;--faint:#a19f9d;--blue:#4fa3e3;--amber:#f1a940;--amber-text:#f1a940;--red:#e05a52;--violet:#b4a0e5;--q-bg:#3a3226;
+--sans:Overpass,"Segoe UI",system-ui,sans-serif;--mono:"Overpass Mono",Consolas,ui-monospace,monospace}
+:root[data-theme=light]{--page:#faf9f8;--surface:#fff;--raised:#f3f2f1;--line:#d2d0ce;--line-soft:#e1dfdd;--text:#201f1e;--muted:#605e5c;--faint:#6f6d6b;--blue:#0078d4;--amber:#c87d0a;--amber-text:#8a5300;--red:#c4314b;--violet:#8764b8;--q-bg:#fdf3e1}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--text);font:13px/1.45 var(--sans)}
+main{max-width:1000px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:0 0 4px}
+.muted{color:var(--muted)}
+.frames{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;align-items:flex-start}
+.frame{flex:1 1 560px;min-width:0}.frame.phone{flex:0 0 375px;max-width:375px}
+.cap{font-size:12px;color:var(--muted);margin:0 0 6px}.cap b{color:var(--text)}
+.inbox{background:var(--surface);border:1px solid var(--line);border-radius:8px}
+.w-list{list-style:none;margin:0;padding:0}
+.w-row{padding:10px 16px;border-top:1px solid var(--line-soft)}.w-row:first-child{border-top:0}
+.w-row.open{background:var(--q-bg);box-shadow:inset 3px 0 0 var(--amber)}
+.w-line{display:flex;gap:8px;align-items:baseline;font-size:13px;min-width:0;flex-wrap:wrap}
+.ring{width:11px;height:11px;border-radius:50%;border:2.5px solid var(--red);flex:none;align-self:center}.ring.q{border-color:var(--amber)}
+.kind{display:inline-block;padding:0 7px;border:1px solid var(--line);border-radius:10px;font-size:11.5px;color:var(--muted);white-space:nowrap}
+.kind.act{color:var(--red);border-color:var(--red)}.kind.q{color:var(--amber-text);border-color:var(--amber)}
+/* new: the master chip */
+.kind.mst{color:var(--violet);border-color:var(--violet)}
+.w-id{font-family:var(--mono);font-size:12.5px;color:var(--blue)}
+.w-title{font-weight:600;min-width:0;flex:1 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.w-end{margin-left:auto;display:flex;gap:12px;align-items:center;flex:none}
+.age{font-family:var(--mono);font-size:11.5px;font-weight:600;color:var(--amber-text)}.age.red{color:var(--red)}
+.w-why{margin:3px 0 0 19px;font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* new: one line in a closed row, three lines in an open one */
+.w-why.mdiag{color:var(--faint)}
+.mdiag-box{margin:8px 0 0 19px;padding:8px 10px;border-left:3px solid var(--violet);background:color-mix(in srgb,var(--violet) 8%,transparent);border-radius:0 6px 6px 0;font-size:12.5px}
+.mdiag-box p{margin:0 0 4px}.mdiag-box p:last-child{margin:0}.mdiag-box b{color:var(--text)}
+.qt{margin:6px 0 0 19px;font-size:13.5px}
+button{font:inherit;font-weight:600;border-radius:6px;border:1px solid var(--line);background:var(--raised);color:var(--text);padding:3px 10px}
+.phone button{min-height:44px}
+</style>
+</head>
+<body>
+<main>
+<h1>Inbox: why the master's answer did not unblock a task</h1>
+<p class="muted">An item the pool master already answered names how often, its last answer, why it is still here and what you must do.
+After two answers that leave the task needs-human the master stops answering it (the chip says "stopped").</p>
+
+<div class="frames">
+<section class="frame">
+<p class="cap"><b>Desktop, closed rows.</b> A violet chip <i>Master ×N</i> and one grey line: why it is still here and what you do. The full text is the line's tooltip.</p>
+<div class="inbox"><ul class="w-list">
+  <li class="w-row">
+    <div class="w-line"><span class="ring q"></span><span class="kind q">Question</span><span class="kind act">Parked</span><span class="kind mst">Master ×2, stopped</span><a class="w-id">#22</a><span class="w-title">Writes to the tracker without duplicates after a restart</span><span class="w-end"><span class="age">1h</span><button>Answer</button></span></div>
+    <div class="w-why">Should the item stay parked until that count arrives?</div>
+    <div class="w-why mdiag">After the answer triage still says needs-human: A person has already decided not to build the outbox yet. · You: Decide: Should the item stay parked until that count arrives? Then answer it, close the task, or take it yourself.</div>
+  </li>
+  <li class="w-row">
+    <div class="w-line"><span class="ring"></span><span class="kind act">Parked</span><span class="kind mst">Master ×1</span><a class="w-id">#473</a><span class="w-title">feat(full-pipeline): Fix step rules and the hard failures</span><span class="w-end"><span class="age red">3h</span></span></div>
+    <div class="w-why">The task is still not ready after the master's answer. Triage says needs-human: the paths still contain {P}…</div>
+    <div class="w-why mdiag">After the answer triage still says needs-human: the paths still contain {P}. · You: Answer the question, close the task, or take it yourself: the master's answer cannot unblock it.</div>
+  </li>
+  <li class="w-row">
+    <div class="w-line"><span class="ring"></span><span class="kind act">Parked</span><a class="w-id">#590</a><span class="w-title">feat(feedback): feedback and error reports from the CLI</span><span class="w-end"><span class="age red">7h</span></span></div>
+    <div class="w-why">Stays for you: Slice 4 stopped twice because the implementer made no changes…</div>
+  </li>
+</ul></div>
+</section>
+
+<section class="frame">
+<p class="cap"><b>Desktop, the open question.</b> The box above the answer form, three lines.</p>
+<div class="inbox"><ul class="w-list">
+  <li class="w-row open">
+    <div class="w-line"><span class="ring q"></span><span class="kind q">Question</span><span class="kind act">Parked</span><span class="kind mst">Master ×2, stopped</span><a class="w-id">#18</a><span class="w-title">Video of a UI change in the pull request</span><span class="w-end"><span class="age">1h</span></span></div>
+    <p class="qt">Should this task be closed, with a follow-up task for a person that carries the pilot, or kept open until the pilot is done?</p>
+    <div class="mdiag-box" data-part="master-diag">
+      <p><b>The master answered 2 times and stopped</b> (last 2 Dec 18:47): Close this task and open a follow-up for a person.</p>
+      <p><b>Why it is still here:</b> After the answer triage still says needs-human: A person has already decided that the pilot is done by hand.</p>
+      <p><b>You:</b> Decide: Should this task be closed, with a follow-up task for a person that carries the pilot, or kept open until the pilot is done? Then answer it, close the task, or take it yourself.</p>
+    </div>
+    <p class="w-why" style="margin-top:10px">…options and Save, as today…</p>
+  </li>
+</ul></div>
+</section>
+
+<section class="frame phone">
+<p class="cap"><b>Phone, 375 px.</b> The line wraps under the title; the grey line keeps one line with an ellipsis.</p>
+<div class="inbox"><ul class="w-list">
+  <li class="w-row">
+    <div class="w-line"><span class="ring q"></span><span class="kind q">Question</span><span class="kind mst">Master ×2, stopped</span><a class="w-id">#22</a><span class="w-title">Writes to the tracker without duplicates</span></div>
+    <div class="w-why mdiag">After the answer triage still says needs-human: A person has already decided not to build the outbox yet.</div>
+    <div class="w-end" style="margin:8px 0 0 19px"><span class="age">1h</span><button>Answer</button></div>
+  </li>
+</ul></div>
+</section>
+</div>
+</main>
+</body>
+</html>

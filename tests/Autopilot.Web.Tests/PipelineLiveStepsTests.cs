@@ -187,7 +187,7 @@ public sealed class PipelineLiveStepsTests
             const chips = find(panel, e => e.tag === 'li' && has(e, 'sub'));
             console.log(JSON.stringify({
               stages: stageEls.map(e => `${e.attrs['data-stage']}:${[...e.set].join(' ')}`),
-              chips: chips.map(e => `${text(e)}|${[...e.set].join(' ')}`),
+              chips: chips.map(e => `${text(e)}|${e.attrs.title}|${[...e.set].join(' ')}`), // task 646: the time is only in the tooltip
             }));
             """);
         if (r is not { } v) return;
@@ -236,12 +236,12 @@ public sealed class PipelineLiveStepsTests
         if (r is not { } v) return;
         var chips = v.EnumerateArray().Select(c => (Text: c.GetProperty("text").GetString()!, Cls: c.GetProperty("cls").GetString()!, Title: c.GetProperty("title").GetString()!)).ToArray();
         Assert.Equal(4, chips.Length);
-        Assert.StartsWith("Implementer 1 ×2 14 min", chips[0].Text, StringComparison.Ordinal);
+        Assert.StartsWith("Implementer 1 ×2", chips[0].Text, StringComparison.Ordinal);
         Assert.Contains("done", chips[0].Cls, StringComparison.Ordinal);
         Assert.Equal("Implementer 1 (attempt 2) 14 min", chips[0].Title);
-        Assert.StartsWith("Gate ×2 3 min", chips[1].Text, StringComparison.Ordinal);
+        Assert.StartsWith("Gate ×2", chips[1].Text, StringComparison.Ordinal);
         Assert.Contains("done", chips[1].Cls, StringComparison.Ordinal);
-        Assert.StartsWith("Review 1 ×2 43 s", chips[2].Text, StringComparison.Ordinal);
+        Assert.StartsWith("Review 1 ×2", chips[2].Text, StringComparison.Ordinal);
         Assert.Contains("done", chips[2].Cls, StringComparison.Ordinal);
         Assert.StartsWith("Publish", chips[3].Text, StringComparison.Ordinal);
     }

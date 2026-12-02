@@ -23,6 +23,38 @@ public sealed class LocalTaskTests : IDisposable
     private LocalTaskService Service(string project = "demo") => new(new Ws(Path.Combine(_temp, "ws")), project);
 
     [Fact]
+    public void Closing_a_task_removes_it_from_the_pool_and_says_so_in_the_history()
+    {
+        var workspace = new Ws(Path.Combine(_temp, "ws"));
+        var tasks = new LocalTaskService(workspace, "demo");
+        var pool = new Autopilot.Core.Pool.PoolService(workspace, "demo");
+        var first = tasks.Add("first");
+        var second = tasks.Add("second");
+        pool.Add(first.Id);
+        pool.Add(second.Id);
+
+        Assert.True(tasks.Close(first.Number));
+
+        Assert.Equal([second.Id], pool.List().Select(e => e.WorkItemId));
+        Assert.Contains(tasks.Show(first.Number)!.History, e => e.Kind == LocalTaskService.HistoryKind.Pool && e.Summary == "Removed from the pool: closed.");
+        Assert.DoesNotContain(tasks.Show(second.Number)!.History, e => e.Kind == LocalTaskService.HistoryKind.Pool);
+    }
+
+    [Fact]
+    public void A_tracker_item_that_went_to_a_closed_state_leaves_the_pool()
+    {
+        var workspace = new Ws(Path.Combine(_temp, "ws"));
+        var tasks = new LocalTaskService(workspace, "demo");
+        var pool = new Autopilot.Core.Pool.PoolService(workspace, "demo");
+        var (task, _) = tasks.Import(new TaskImport("ext-1", "Imported", "body", [], false));
+        pool.Add(task.Id);
+
+        tasks.Import(new TaskImport("ext-1", "Imported", "body", [], true));
+
+        Assert.Empty(pool.List());
+    }
+
+    [Fact]
     public void Numbers_are_per_project_and_start_at_one()
     {
         var a = Service("a");

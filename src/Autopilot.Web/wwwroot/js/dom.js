@@ -120,6 +120,9 @@ export function liveIndicator({ every = 10, onRefresh } = {}) {
   const el = h('span', { class: 'live', 'data-part': 'live', 'data-state': 'wait', role: 'status' },
     h('span', { class: 'live-dot', 'aria-hidden': 'true' }), h('span', {}, label, stamp), everyText,
     button, h('span', { class: 'tick', 'aria-hidden': 'true' }));
+  // Task 662: in the header box "every N s" is the tooltip, and the bar fills in the time of this page's interval.
+  el.title = `Updated every ${every} s`;
+  if (el.style && typeof el.style.setProperty === 'function') el.style.setProperty('--live-every', `${every}s`);
   let busy = null;
   let timer = null;
   const run = () => {
@@ -135,6 +138,7 @@ export function liveIndicator({ every = 10, onRefresh } = {}) {
   el.beat = (ok, at = new Date()) => {
     el.setAttribute('data-state', ok ? 'ok' : 'error');
     if (ok) stamp.textContent = clock(at);
+    el.title = ok ? `Updated ${stamp.textContent} · every ${every} s` : `Not updated since ${stamp.textContent}`;
     label.textContent = ok ? 'Updated ' : 'Not updated since ';
     everyText.hidden = !ok;
     el.classList.toggle('beat', false);
@@ -147,8 +151,31 @@ export function liveIndicator({ every = 10, onRefresh } = {}) {
     timer = setInterval(() => (globalThis.document && document.hidden ? undefined : run().catch(() => {})), every * 1000);
     if (timer && typeof timer.unref === 'function') timer.unref();
   };
-  el.stop = () => { if (timer) clearInterval(timer); timer = null; };
+  el.stop = () => { if (timer) clearInterval(timer); timer = null; if (mounted === el) { mounted = null; const slot = globalThis.document && document.getElementById(LIVE_SLOT); if (slot) { slot.replaceChildren(); slot.hidden = true; } } };
   return el;
+}
+
+// Task 654: the one place the live indicator lives, in the header between the pool state and the Autopilot switch.
+// A page mounts its indicator here (one at a time); the router clears the slot and stops the old one on every page change.
+const LIVE_SLOT = 'header-live';
+let mounted = null;
+export function mountLive(el) {
+  const slot = globalThis.document && document.getElementById(LIVE_SLOT);
+  if (!slot) return el;
+  if (mounted && mounted !== el && typeof mounted.stop === 'function') mounted.stop();
+  mounted = el;
+  slot.replaceChildren(el);
+  slot.hidden = false;
+  return el;
+}
+export const hasLive = () => !!mounted;
+export function clearLive() {
+  const slot = globalThis.document && document.getElementById(LIVE_SLOT);
+  if (mounted && typeof mounted.stop === 'function') mounted.stop();
+  mounted = null;
+  if (!slot) return;
+  slot.replaceChildren();
+  slot.hidden = true;
 }
 
 export function statsStrip({ counts = [], onRefresh, every = 10000 } = {}) {

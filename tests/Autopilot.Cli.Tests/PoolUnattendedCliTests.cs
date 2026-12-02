@@ -403,6 +403,29 @@ public sealed class PoolUnattendedCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_parked_says_how_often_the_master_answered_and_why_the_task_is_still_there()
+    {
+        using var repo = await AddProjectAsync();
+        var state = new PoolStateStore(new Ws(WorkspacePath), "demo");
+        var at = new DateTimeOffset(2026, 12, 2, 18, 47, 0, TimeSpan.Zero);
+        state.AddDecision("22", DecisionKinds.Answer, "Should it stay parked?", "Keep it parked.", "A person decided.", "other", at.AddHours(-1));
+        state.AddDecision("22", DecisionKinds.Answer, "Should it stay parked?", "Yes, keep it parked.", "Same.", "other", at);
+        state.Park("22", "other", ParkTexts.MasterStopped(2, "needs-human", "A person decided. Should it stay parked?"), at);
+        state.Park("590", null, "It failed 2 time(s) and the retries are used up.", at);
+
+        var text = (await Cli("pool", "parked", "--project", "demo")).Out;
+        var json = JsonDocument.Parse((await Cli("pool", "parked", "--json", "--project", "demo")).Out).RootElement;
+
+        Assert.Contains("The master answered 2 times and stopped. Last answer (", text, StringComparison.Ordinal);
+        Assert.Contains("Yes, keep it parked. Why it is still here: After the answer triage still says needs-human: A person decided. You: Decide: Should it stay parked?", text, StringComparison.Ordinal);
+        Assert.Single(text.ReplaceLineEndings("\n").Split("\n"), l => l.Contains("The master answered", StringComparison.Ordinal));
+        var rows = json.EnumerateArray().ToDictionary(e => e.GetProperty("workItemId").GetString()!);
+        Assert.Equal(2, rows["22"].GetProperty("master").GetProperty("answers").GetInt32());
+        Assert.Equal(JsonValueKind.Null, rows["590"].GetProperty("master").ValueKind);
+        Assert.Contains("retries are used up", rows["590"].GetProperty("reason").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Pool_pause_sets_a_person_pause_says_so_when_already_paused_and_resume_lifts_it()
     {
         using var repo = await AddProjectAsync();

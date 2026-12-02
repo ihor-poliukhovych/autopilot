@@ -1,0 +1,64 @@
+using System.Globalization;
+using Autopilot.Core.Tasks;
+
+namespace Autopilot.Core.Research;
+
+/// <summary>The labels of research work: a task with <see cref="Research"/> is done by the research agent, a task it suggests gets <see cref="Proposal"/>.</summary>
+public static class ResearchLabels
+{
+    public const string Research = "research";
+    public const string Proposal = "proposal";
+
+    public static bool IsResearch(IEnumerable<string>? labels) =>
+        labels?.Any(l => string.Equals(l.Trim(), Research, StringComparison.OrdinalIgnoreCase)) == true;
+}
+
+/// <summary>What the pool asks for research tasks: is this one, and do it. Tests give it a fake.</summary>
+public interface IPoolResearch
+{
+    Task<bool> IsResearchAsync(string workItemId, CancellationToken ct);
+
+    /// <summary>Runs the research agent for the task, stores the report, and creates the proposals. Throws when the run fails.</summary>
+    Task<ResearchResult> RunAsync(string workItemId, CancellationToken ct);
+}
+
+/// <summary>
+/// The real <see cref="IPoolResearch"/>. One research run at a time (the usage limit is shared with the other tasks).
+/// The report goes to <c>research/&lt;number&gt;.md</c>; each proposal becomes a task with the label <c>proposal</c> that nothing puts in the pool,
+/// and a comment on the research task names the report. The task stays open: only a person closes it.
+/// </summary>
+public sealed class PipelinePoolResearch(IWorkItemSource items, LocalTaskService? tasks, ResearchRunner runner) : IPoolResearch
+{
+    private readonly SemaphoreSlim _oneAtATime = new(1, 1);
+
+    public async Task<bool> IsResearchAsync(string workItemId, CancellationToken ct) =>
+        ResearchLabels.IsResearch((await items.GetAsync(workItemId, ct).ConfigureAwait(false))?.Labels);
+
+    public async Task<ResearchResult> RunAsync(string workItemId, CancellationToken ct)
+    {
+        var item = await items.GetAsync(workItemId, ct).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"Task {workItemId} does not exist.");
+
+        await _oneAtATime.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var result = await runner.RunAsync(workItemId, item.Title, item.Body, ct).ConfigureAwait(false);
+            if (tasks is not null && int.TryParse(workItemId, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
+            {
+                var created = result.Proposals
+                    .Select(p => tasks.Add(p.Title, p.Description, [ResearchLabels.Proposal], "research").Number)
+                    .ToList();
+                var text = "Report ready: " + result.ReportPath
+                    + (result.UnreadSources.Count > 0 ? $" ({result.UnreadSources.Count} source(s) could not be read, named in the report)" : string.Empty)
+                    + (created.Count > 0 ? ". Proposals as tasks with the label proposal, not in the pool: " + string.Join(", ", created.Select(n => "#" + n)) : ".");
+                tasks.Comment(number, text, "research");
+            }
+
+            return result;
+        }
+        finally
+        {
+            _oneAtATime.Release();
+        }
+    }
+}
