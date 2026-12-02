@@ -24,7 +24,7 @@ export const SECTIONS = [
     steps: [5], required: ['identity.name', 'identity.email'],
     fields: ['identity.name', 'identity.email', 'triage.model', 'implementer.model', 'reviewer.model', 'masterModel',
       'triage.maxToolCalls', 'implementer.maxToolCalls', 'reviewer.maxToolCalls',
-      'implementer.allowedCommands', 'reviewer.allowedCommands', 'maxFilesChanged', 'maxSourceLinesChanged', 'requireTestChange'] },
+      'implementer.allowedCommands', 'reviewer.allowedCommands', 'maxFilesChanged', 'maxSourceLinesChanged', 'maxTestLinesChanged', 'gatePreset', 'requireTestChange'] },
   { id: 'context', title: 'Context and skills', sentence: 'The documents and repository agent files the agent may read before it works.',
     steps: [], fields: ['repoAssets'], required: [] },
   { id: 'advanced', title: 'Advanced', sentence: 'Everything rare: naming, notifications, account and updates. Collapsed until you open it.',

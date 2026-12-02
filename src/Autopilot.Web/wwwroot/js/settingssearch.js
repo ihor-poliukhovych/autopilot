@@ -17,7 +17,7 @@ export const LABELS = {
   'triage.model': 'Triage model', 'implementer.model': 'Implementer model', 'reviewer.model': 'Reviewer model', masterModel: 'Pool master model',
   'triage.maxToolCalls': 'Triage tool call limit', 'implementer.maxToolCalls': 'Implementer tool call limit', 'reviewer.maxToolCalls': 'Reviewer tool call limit',
   'implementer.allowedCommands': 'Implementer allowed commands', 'reviewer.allowedCommands': 'Reviewer allowed commands',
-  maxFilesChanged: 'Most files changed', maxSourceLinesChanged: 'Most source lines changed', requireTestChange: 'Require a test change',
+  maxFilesChanged: 'Most files changed', maxSourceLinesChanged: 'Most source lines changed', maxTestLinesChanged: 'Most test lines changed', gatePreset: 'Gate preset', requireTestChange: 'Require a test change',
   repoAssets: 'Repository agent files and skills',
 };
 

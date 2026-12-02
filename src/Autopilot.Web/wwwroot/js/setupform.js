@@ -50,7 +50,56 @@ export function gateLimitProblems(draft, original) {
     if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) problems.push(`${l.name} must be a whole number.`);
     else if (value < l.min || value > l.max) problems.push(`${l.name} must be between ${l.min} and ${l.max}.`);
   }
+  const tests = draft.maxTestLinesChanged;
+  if (tests != null && !(original && tests === original.maxTestLinesChanged)) {
+    if (typeof tests !== 'number' || !Number.isFinite(tests) || !Number.isInteger(tests)) problems.push('gate.maxTestLinesChanged must be a whole number.');
+    else if (tests < 10 || tests > 20000) problems.push('gate.maxTestLinesChanged must be between 10 and 20000, or empty for no limit.');
+  }
   return problems;
+}
+
+/** The built-in gate presets (autopilot.json may add more under gate.presets): files, source lines, test lines. */
+export const GATE_PRESETS = {
+  small: { maxFilesChanged: 3, maxSourceLinesChanged: 80, maxTestLinesChanged: 400 },
+  normal: { maxFilesChanged: 6, maxSourceLinesChanged: 150, maxTestLinesChanged: null },
+  large: { maxFilesChanged: 15, maxSourceLinesChanged: 600, maxTestLinesChanged: 2000 },
+};
+
+/** The test lines limit: empty means tests are not limited. */
+function testLimitField(draft) {
+  const input = h('input', { type: 'number', step: 1, 'aria-label': 'Most test lines changed', 'data-role': 'maxTestLinesChanged' });
+  input.value = draft.maxTestLinesChanged ?? '';
+  input.addEventListener('input', () => { draft.maxTestLinesChanged = input.value === '' ? null : Number(input.value); });
+  return { input, el: field('Most test lines changed', input,
+    'Empty (the default) means test lines are not limited. Allowed when saving: whole numbers from 10 to 20000. Added and removed lines both count.') };
+}
+
+/** Preset name plus the three limits. Choosing a built-in preset fills the three limits; they stay editable. */
+function gateLimitFields(draft) {
+  const test = testLimitField(draft);
+  const inputs = {};
+  const rows = GATE_LIMITS.map(l => {
+    const f = limitField(draft, l);
+    inputs[l.path] = f.input;
+    return f.el;
+  });
+  const preset = h('input', { type: 'text', list: 'gate-presets', 'aria-label': 'Gate preset', 'data-role': 'gatePreset', placeholder: 'none' });
+  preset.value = draft.gatePreset ?? '';
+  preset.addEventListener('input', () => {
+    draft.gatePreset = preset.value.trim();
+    const p = GATE_PRESETS[draft.gatePreset.toLowerCase()];
+    if (!p) return;
+    for (const l of GATE_LIMITS) { draft[l.path] = p[l.path]; inputs[l.path].value = p[l.path]; }
+    draft.maxTestLinesChanged = p.maxTestLinesChanged;
+    test.input.value = p.maxTestLinesChanged ?? '';
+  });
+  const list = h('datalist', { id: 'gate-presets' }, ...Object.keys(GATE_PRESETS).map(n => h('option', { value: n })));
+  return [
+    field('Gate preset', h('div', {}, preset, list),
+      'A named set of the three limits: small (3 files, 80 source lines, 400 test lines), normal (6, 150, no test limit) or large (15, 600, 2000), or a name from gate.presets in autopilot.json. ' +
+      'Choosing one fills the limits below; you can still change them. A task can override all of this with a "Gate: files=N source=N tests=N" line at the top of its text.'),
+    ...rows, test.el,
+  ];
 }
 
 function limitField(draft, l) {
@@ -58,11 +107,11 @@ function limitField(draft, l) {
   input.value = draft[l.path];
   const loaded = draft[l.path];
   input.addEventListener('input', () => { draft[l.path] = input.value === '' ? NaN : Number(input.value); });
-  return field(l.label, input,
+  return { input, el: field(l.label, input,
     `Default ${l.def}. Current value ${loaded}. Allowed when saving: whole numbers from ${l.min} to ${l.max}. ` +
     `A change over this limit is stopped by the gate and goes to a person (needs-human) instead of becoming a draft for review. ${l.example} ` +
     'A larger limit loosens this review check: bigger changes pass the gate without a closer look, and the change is recorded in the history. ' +
-    'Press Check to compare the limit with the recent merged changes of this repository.');
+    'Press Check to compare the limit with the recent merged changes of this repository.') };
 }
 
 /** Help of "Changed source code must come with a test change", with an example of what it blocks. */
@@ -354,7 +403,7 @@ export const STEPS = [
           field('Email', text(draft, 'identity.email'), 'An address without spaces, for example autopilot@localhost.'))),
         role('Triage', 'triage'), role('Implementer', 'implementer'), role('Reviewer', 'reviewer'),
         h('fieldset', {}, h('legend', {}, 'Limits the gate enforces'), h('div', { class: 'form-grid' },
-          ...GATE_LIMITS.map(l => limitField(draft, l)),
+          ...gateLimitFields(draft),
           check(draft, 'requireTestChange', 'Changed source code must come with a test change', TEST_CHANGE_HELP))));
     },
   },

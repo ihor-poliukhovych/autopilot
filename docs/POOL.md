@@ -173,6 +173,47 @@ its verdict, an ordered list of 2 to 6 slices, each with a `title` and a `descri
   shows the same on the implementer chip of the task ("Implementer 2 (slice 2 of 4: <title>)").
 - **Nothing in the tracker.** No item is created or closed in GitHub, Azure DevOps or any other tracker.
 
+### Gate size limits: presets, per-task override, precedence
+
+The gate has three size limits: files and source lines outside tests (`gate.maxFilesChanged`, default 6;
+`gate.maxSourceLinesChanged`, default 150) and test lines (`gate.maxTestLinesChanged`, default none: tests are not
+limited). The defaults do not change. Each limit comes from the first of these that sets it:
+
+1. **The task's own override** (most specific).
+2. **The project's explicit `gate.*` value** in `autopilot.json`.
+3. **The project's preset** (`gate.preset`).
+4. **The built-in default.**
+
+**Presets.** `gate.presets` names sets of the three limits; `gate.preset` picks one, so the project value is one
+switch. The built-in presets are `small` (3 files, 80 source lines, 400 test lines), `normal` (6, 150, no test
+limit: the defaults) and `large` (15, 600, 2000). A file may change them or add its own:
+
+```json
+"gate": { "preset": "large", "presets": { "huge": { "maxFilesChanged": 40, "maxSourceLinesChanged": 1500, "maxTestLinesChanged": 4000 } } }
+```
+
+An explicit `gate.maxFilesChanged`, `gate.maxSourceLinesChanged` or `gate.maxTestLinesChanged` in the same file
+still wins over the preset for that one limit. An unknown preset name or a value of 0 or less is refused by
+`ConfigLoader`.
+
+**Per-task override.** A person or the pool master puts one line in the first 5 lines of the task's text:
+
+```
+Gate: files=40 source=1500 tests=2000
+```
+
+Each of `files`, `source` and `tests` is optional. A value that is not a positive whole number is ignored, the
+project value is used for that limit and the run log warns. The agent working the task can never raise its own
+limit: the override is read from the text the task had when the run started, and a Gate line the agent added or
+changed during the run is ignored with a warning. (There is no label form yet.) A planned task (slices) still
+multiplies the two size limits as described below, on top of its override.
+
+**Where to see and edit them.** The task page (Pipeline tab, gate report) and the gate result show the effective
+limits as "40 of 40 files (limit from task override)", naming the source of each: task override, preset or project
+setting. The project Settings page (section Agent, "Limits the gate enforces") edits the preset name, the three
+limits and, as before, "tests required"; choosing a built-in preset there fills the three numbers, which are saved
+as explicit values next to the preset name. A change is recorded in the settings history.
+
 ### The size limit with slices
 
 The gate's size limits (`gate.maxFilesChanged`, default 6, and `gate.maxSourceLinesChanged`, default

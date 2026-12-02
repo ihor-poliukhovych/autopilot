@@ -288,6 +288,45 @@ public sealed class ProjectAndWizardTests
     }
 
     [Fact]
+    public async Task The_gate_preset_and_test_lines_limit_are_saved_and_a_bad_value_or_unknown_preset_is_refused()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var folder = ui.Workspace.ProjectFolder("demo");
+        var draft = await LoadDraftAsync(ui);
+        draft["gatePreset"] = "large";
+        draft["maxFilesChanged"] = 15;
+        draft["maxSourceLinesChanged"] = 600;
+        draft["maxTestLinesChanged"] = 2000;
+        var (status, body) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/setup", draft);
+        Assert.True(status == HttpStatusCode.OK, body.ToString());
+        var saved = ConfigLoader.Load(ui.RepoFolder, folder);
+        Assert.Equal("large", saved.Gate.Preset);
+        Assert.Equal((15, 600, 2000), (saved.Gate.MaxFilesChanged, saved.Gate.MaxSourceLinesChanged, saved.Gate.MaxTestLinesChanged));
+        Assert.Contains(new SettingsChangeStore(ui.Workspace, "demo").List(), c => c.Field == "gate.maxTestLinesChanged" && c.NewValue == "2000");
+
+        draft["maxTestLinesChanged"] = 5;
+        (status, body) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/setup", draft);
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains("gate.maxTestLinesChanged", body.ToString());
+
+        draft["maxTestLinesChanged"] = 2000;
+        draft["gatePreset"] = "huge";
+        (status, body) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/setup", draft);
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains("gate.preset", body.ToString());
+        Assert.Equal("large", ConfigLoader.Load(ui.RepoFolder, folder).Gate.Preset);
+
+        draft["gatePreset"] = "";
+        draft["maxTestLinesChanged"] = null;
+        (status, body) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/setup", draft);
+        Assert.True(status == HttpStatusCode.OK, body.ToString());
+        var cleared = ConfigLoader.Load(ui.RepoFolder, folder);
+        Assert.Null(cleared.Gate.Preset);
+        Assert.Null(cleared.Gate.MaxTestLinesChanged);
+    }
+
+    [Fact]
     public async Task A_save_that_changes_no_limit_writes_no_history_and_an_untouched_out_of_range_limit_still_saves()
     {
         await using var ui = new UiFixture();

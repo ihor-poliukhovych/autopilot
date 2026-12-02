@@ -75,7 +75,12 @@ public sealed class SettingsModelTests
         const removedUndo = d9.extra;
         const keys = { removedDirty, removedSent, removedAfterSave, addedDirty, addedUndo, removedUndo };
 
-        console.log(JSON.stringify({ keys, raw, cleanAtStart, dirtyBoth, generalSaved, afterSave, afterUndo, ado, okChip, attention, notSet, naming, ids: SECTIONS.map(s => s.id) }));
+        // 10. the gate preset and the test lines limit belong to Agent and travel in its payload only
+        const d10 = make(); const m10 = createSettingsModel(d10);
+        d10.gatePreset = 'large'; d10.maxTestLinesChanged = 2000;
+        const gate = { dirty: m10.dirtySections(), preset: m10.sectionPayload('agent').gatePreset, tests: m10.sectionPayload('agent').maxTestLinesChanged, general: m10.sectionPayload('general').gatePreset ?? null };
+
+        console.log(JSON.stringify({ gate, keys, raw, cleanAtStart, dirtyBoth, generalSaved, afterSave, afterUndo, ado, okChip, attention, notSet, naming, ids: SECTIONS.map(s => s.id) }));
         """;
 
     private static string Wwwroot(string relative)
@@ -121,6 +126,17 @@ public sealed class SettingsModelTests
     }
 
     private static string[] Strings(JsonElement e) => e.EnumerateArray().Select(x => x.GetString()!).ToArray();
+
+    [Fact]
+    public void The_gate_preset_and_test_lines_limit_dirty_and_save_with_the_Agent_section()
+    {
+        if (RunNode() is not { } r) return;
+        var gate = r.GetProperty("gate");
+        Assert.Equal(["agent"], Strings(gate.GetProperty("dirty")));
+        Assert.Equal("large", gate.GetProperty("preset").GetString());
+        Assert.Equal(2000, gate.GetProperty("tests").GetInt32());
+        Assert.Equal(JsonValueKind.Null, gate.GetProperty("general").ValueKind);
+    }
 
     [Fact]
     public void Changing_the_base_branch_dirties_and_saves_only_General()

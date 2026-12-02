@@ -51,6 +51,12 @@ public sealed record ProjectDraft
     public double MaxSourceLinesChanged { get; init; } = 150;
     public bool RequireTestChange { get; init; } = true;
 
+    /// <summary>gate.maxTestLinesChanged. Null means test lines are not limited.</summary>
+    public double? MaxTestLinesChanged { get; init; }
+
+    /// <summary>gate.preset: a name from gate.presets. Null keeps the saved name; empty clears it.</summary>
+    public string? GatePreset { get; init; }
+
     /// <summary>Glob patterns that mark a test file. Null keeps the saved list.</summary>
     public IReadOnlyList<string>? TestPaths { get; init; }
 
@@ -110,6 +116,8 @@ public sealed record ProjectDraft
             MaxFilesChanged = config.Gate.MaxFilesChanged,
             MaxSourceLinesChanged = config.Gate.MaxSourceLinesChanged,
             RequireTestChange = config.Gate.RequireTestChange,
+            MaxTestLinesChanged = config.Gate.MaxTestLinesChanged,
+            GatePreset = config.Gate.Preset ?? string.Empty,
             TestPaths = config.Gate.TestPaths,
             BranchTemplate = config.BranchTemplate,
             CommitTemplate = config.CommitTemplate,
@@ -186,6 +194,8 @@ public sealed record ProjectDraft
                 MaxFilesChanged = ToLimit(MaxFilesChanged),
                 MaxSourceLinesChanged = ToLimit(MaxSourceLinesChanged),
                 RequireTestChange = RequireTestChange,
+                MaxTestLinesChanged = MaxTestLinesChanged is { } tests ? ToLimit(tests) : null,
+                Preset = GatePreset is null ? current.Gate.Preset : (string.IsNullOrWhiteSpace(GatePreset) ? null : GatePreset.Trim()),
                 TestPaths = TestPaths is null ? current.Gate.TestPaths : Clean(TestPaths),
             },
             Roles = new RolesConfig

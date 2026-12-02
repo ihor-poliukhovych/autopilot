@@ -529,12 +529,29 @@ public sealed partial class SetupService(WebUiOptions options)
             }
         }
 
+        if (draft.MaxTestLinesChanged is { } tests && tests != (current.MaxTestLinesChanged ?? double.NaN))
+        {
+            if (double.IsNaN(tests) || double.IsInfinity(tests) || tests != Math.Floor(tests))
+            {
+                problems.Add("gate.maxTestLinesChanged must be a whole number.");
+            }
+            else if (tests < 10 || tests > 20000)
+            {
+                problems.Add("gate.maxTestLinesChanged must be between 10 and 20000, or empty for no limit.");
+            }
+        }
+
         return problems;
     }
 
     private static List<(string Field, int Old, int New)> GateLimitChanges(GateConfig before, GateConfig after)
     {
         var changes = new List<(string, int, int)>();
+        if (before.MaxTestLinesChanged != after.MaxTestLinesChanged)
+        {
+            changes.Add(("gate.maxTestLinesChanged", before.MaxTestLinesChanged ?? 0, after.MaxTestLinesChanged ?? 0));
+        }
+
         if (before.MaxFilesChanged != after.MaxFilesChanged)
         {
             changes.Add(("gate.maxFilesChanged", before.MaxFilesChanged, after.MaxFilesChanged));
