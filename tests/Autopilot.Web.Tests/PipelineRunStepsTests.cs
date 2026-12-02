@@ -166,7 +166,8 @@ public sealed class PipelineRunStepsTests
         const has = (e, c) => e.set && e.set.has(c);
         globalThis.Node = FakeEl;
         const toasts = new FakeEl('div');
-        globalThis.document = { createElement: t => new FakeEl(t), createTextNode: t => ({ text: t }), getElementById: () => toasts, documentElement: new FakeEl('html') };
+        const liveSlot = new FakeEl('div'); // the header slot of the live indicator (task 654)
+        globalThis.document = { createElement: t => new FakeEl(t), createTextNode: t => ({ text: t }), getElementById: id => (id === 'header-live' ? liveSlot : toasts), documentElement: new FakeEl('html') };
 
         """;
 
