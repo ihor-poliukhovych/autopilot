@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pool settings dialog and empty Pool page: mockup for tasks 618 and 624</title>
+<style>
+:root{--page:#1e1e1e;--surface:#252423;--raised:#2d2c2b;--log:#1b1a19;--line:#3b3a39;--line-soft:#323130;--text:#f3f2f1;--muted:#c8c6c4;--faint:#a19f9d;--blue:#4fa3e3;--green:#54b054;--amber:#f1a940;--amber-text:#f1a940;--red:#e05a52;--violet:#b4a0e5;--unlit:#605e5c;--q-bg:#3a3226;
+--blue-soft:color-mix(in srgb,var(--blue) 14%,transparent);--green-soft:color-mix(in srgb,var(--green) 14%,transparent);--amber-soft:color-mix(in srgb,var(--amber) 16%,transparent);--red-soft:color-mix(in srgb,var(--red) 12%,transparent);
+--sans:Overpass,"Segoe UI",system-ui,sans-serif;--mono:"Overpass Mono",Consolas,ui-monospace,monospace}
+:root[data-theme=light]{--page:#faf9f8;--surface:#fff;--raised:#f3f2f1;--log:#f3f2f1;--line:#d2d0ce;--line-soft:#e1dfdd;--text:#201f1e;--muted:#605e5c;--faint:#6f6d6b;--blue:#0078d4;--green:#107c10;--amber:#c87d0a;--amber-text:#8a5300;--red:#c4314b;--violet:#8764b8;--unlit:#c8c6c4;--q-bg:#fdf3e1}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--text);font:13px/1.45 var(--sans)}
+main{max-width:1000px;margin:0 auto;padding:16px;overflow-wrap:anywhere}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:0 0 8px}h3{font-size:13px;margin:0 0 6px}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.frames{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;align-items:flex-start}
+.frame{flex:1 1 460px;min-width:0}
+.frame.phone{flex:0 0 375px;max-width:375px}
+.cap{font-size:12px;color:var(--muted);margin:0 0 6px}.cap b{color:var(--text)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+button,.btn{font:inherit;font-weight:600;border-radius:6px;border:1px solid var(--line);background:var(--raised);color:var(--text);padding:5px 12px;cursor:pointer;text-decoration:none;display:inline-block}
+button.primary{background:var(--blue);border-color:var(--blue);color:var(--surface)}
+button.danger{border-color:var(--red);color:var(--red)}
+button.link{background:none;border:0;color:var(--blue);padding:0}
+button[disabled]{opacity:.55;cursor:not-allowed}
+.phone button,.phone .btn{min-height:44px}
+a{color:var(--blue)}
+.chip{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;background:var(--raised);white-space:nowrap}
+.chip.green{background:var(--green-soft);color:var(--green)}.chip.red{background:var(--red-soft);color:var(--red)}.chip.amber{background:var(--amber-soft);color:var(--amber-text)}.chip.blue{background:var(--blue-soft);color:var(--blue)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--unlit);vertical-align:middle}
+.dot.g{background:var(--green)}.dot.r{background:var(--red)}.dot.a{background:var(--amber)}.dot.b{background:var(--blue)}
+input[type=text],input[type=number],textarea,select{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:5px 8px;width:100%}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}.seg span{padding:4px 12px;border-right:1px solid var(--line)}.seg span:last-child{border:0}.seg .on{background:var(--blue);color:var(--surface);font-weight:600}
+.toggle{display:inline-block;width:34px;height:18px;border-radius:9px;background:var(--blue);position:relative;vertical-align:middle}.toggle:after{content:"";position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--surface)}
+.scrim{background:color-mix(in srgb,#000 55%,transparent);border-radius:8px;padding:18px;display:flex;justify-content:center}
+.dialog{background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.4);width:100%;max-width:520px;padding:14px 16px}
+.dialog .foot{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.note{margin-top:18px;padding:10px 14px;border-left:3px solid var(--violet);background:var(--raised);border-radius:0 8px 8px 0;font-size:12px}
+.note ol,.note ul{margin:4px 0 0;padding-left:18px}
+.tag{display:inline-block;min-width:18px;text-align:center;border-radius:9px;background:var(--violet);color:var(--surface);font-size:11px;font-weight:700;padding:0 5px;margin-right:4px}
+pre{margin:6px 0 0;padding:8px 10px;background:var(--log);border:1px solid var(--line-soft);border-radius:6px;font:12px/1.4 var(--mono);white-space:pre-wrap}
+code{font-family:var(--mono);font-size:12px}
+</style>
+</head>
+<body>
+<main>
+<div class="top"><div><h1>Pool settings dialog and empty Pool page: mockup for tasks 618 and 624</h1><div class="muted">Visual target for the Pool page settings editor (modal) and the empty state after a project switch.</div></div>
+<button onclick="var r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'">Switch dark / light</button></div>
+
+<div class="frames">
+ <div class="frame"><p class="cap"><span class="tag">1</span><b>Pool page, settings card.</b> Change opens the dialog; the card itself no longer expands.</p><div class="panel"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Settings in effect</h2><button>Change</button></div>
+<div class="muted" style="margin-top:6px">Agents at once 2 · Run without a person on · Most runs per day 40 · Stop at usage 85%</div></div></div>
+ <div class="frame"><p class="cap"><span class="tag">2</span><b>Dialog, desktop.</b> The page behind keeps refreshing; the open dialog is never redrawn.</p>
+  <div class="scrim"><div class="dialog" role="dialog" aria-modal="true">
+<div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Pool settings</h2><span class="faint">Escape closes</span></div>
+<div style="display:grid;gap:10px">
+ <div><b>Agents at once</b> <span class="faint">Up to 4</span><div style="margin-top:4px"><span class="seg"><span>1</span><span class="on">2</span><span>3</span><span>4</span></span></div></div>
+ <div><b>Run without a person</b> <span class="toggle" style="margin-left:6px"></span><div class="faint">Questions about merges always wait for you.</div></div>
+ <div><b>Most agent runs per day</b><div class="faint">Empty means no limit.</div><input type="number" value="40" style="max-width:120px;margin-top:4px"></div>
+ <div><b>Stop at usage percent</b><div class="faint">Project default: 90</div><input type="number" value="85" style="max-width:120px;margin-top:4px"></div>
+ <div class="faint" style="border-top:1px solid var(--line-soft);padding-top:8px">Schedule: Not scheduled &nbsp; <button class="link">Review and schedule</button></div>
+</div><div class="foot"><button>Close</button><button class="primary">Save</button></div></div></div></div>
+ <div class="frame"><p class="cap"><span class="tag">3</span><b>Closing with unsaved changes</b> asks first. Focus is trapped in the dialog and returns to Change on close.</p>
+  <div class="scrim"><div class="dialog" style="max-width:380px"><h2>Discard the changes?</h2><div class="muted">You changed 2 settings and did not save them.</div><div class="foot"><button>Keep editing</button><button class="danger">Discard</button></div></div></div>
+  <p class="cap" style="margin-top:12px"><span class="tag">4</span><b>Validation error</b> shows under the field, as today; Save stays on.</p>
+  <div class="panel"><b>Stop at usage percent</b><input type="number" value="140" style="max-width:120px;display:block;margin-top:4px;border-color:var(--red)"><div style="color:var(--red);margin-top:4px">Enter a number from 1 to 100.</div></div></div>
+ <div class="frame phone"><p class="cap"><span class="tag">5</span><b>Dialog at 375px.</b> Full width, 44px targets, the form scrolls inside the dialog.</p>
+  <div class="scrim" style="padding:8px"><div class="dialog" style="padding:12px">
+<div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Pool settings</h2><span class="faint">Escape closes</span></div>
+<div style="display:grid;gap:10px">
+ <div><b>Agents at once</b> <span class="faint">Up to 4</span><div style="margin-top:4px"><span class="seg"><span>1</span><span class="on">2</span><span>3</span><span>4</span></span></div></div>
+ <div><b>Run without a person</b> <span class="toggle" style="margin-left:6px"></span><div class="faint">Questions about merges always wait for you.</div></div>
+ <div><b>Most agent runs per day</b><div class="faint">Empty means no limit.</div><input type="number" value="40" style="max-width:120px;margin-top:4px"></div>
+ <div><b>Stop at usage percent</b><div class="faint">Project default: 90</div><input type="number" value="85" style="max-width:120px;margin-top:4px"></div>
+ <div class="faint" style="border-top:1px solid var(--line-soft);padding-top:8px">Schedule: Not scheduled &nbsp; <button class="link">Review and schedule</button></div>
+</div><div class="foot"><button style="flex:1">Close</button><button class="primary" style="flex:1">Save</button></div></div></div></div>
+ <div class="frame"><p class="cap"><span class="tag">6</span><b>Task 624: Pool page after switching to a project with no history.</b> Nothing from the previous project stays: no counters, events, queue, timeline or dialogs.</p>
+  <div class="panel"><h2>Pool</h2><div class="muted">Nothing has run in this project yet.</div><div class="faint" style="margin-top:6px">0 done · queue empty · no events</div></div></div>
+ <div class="frame" style="flex-basis:100%"><p class="cap"><span class="tag">7</span><b>Pool header line</b> is one clean line that wraps between items, never inside one; the final PR is a plain link.</p>
+  <div class="panel"><div class="row"><span class="chip">Not running</span><span class="muted">started 05:36 PM</span><span class="faint">·</span><span class="muted">4 slots</span><span class="faint">·</span><code>integration/20261127</code><span class="faint">·</span><a href="#">Final PR (draft) ↗</a><span class="faint">·</span><span class="muted">183 tasks merged</span></div></div></div>
+ <div class="frame" style="flex-basis:100%"><p class="cap"><span class="tag">8</span><b>Queue row:</b> one status chip, one grey reason line, one action. No loose red words like "stale" and "triage failed".</p>
+  <div class="panel"><div class="row" style="justify-content:space-between"><div class="row"><span class="faint">queue #1</span><span class="chip amber">Needs a person</span><span class="muted">Triage failed; the earlier verdict is out of date.</span></div><button>Triage again</button></div></div></div>
+</div>
+<div class="note"><b>Notes for the builder.</b> Static mockup, sketch only: build with the classes and tokens of app.css (docs/ui-tokens.md); the CSS here is not to be copied. Sample data is neutral. Nothing is shown that the task does not ask for.</div>
+</main>
+</body></html>
