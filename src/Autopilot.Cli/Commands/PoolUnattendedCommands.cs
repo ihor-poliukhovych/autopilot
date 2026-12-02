@@ -170,6 +170,10 @@ internal static class PoolUnattendedCommands
                 IntegrationBranch = () => branch,
                 FinalPrUrl = () => integration.Info().FinalPrUrl,
                 AppContainerDetector = () => inAppContainer,
+                ReleaseCheck = target.LocalTasks is { } releaseTasks
+                    ? token => new Autopilot.Core.Tasks.MergedTaskCloser(releaseTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
+                        new PoolService(workspace, project.Key), git, config.BaseBranch).CloseReleasedAsync(token)
+                    : null,
                 ScheduleRestart = async (at, left, token) =>
                 {
                     var command = BackendCommands.ProgramCommandLine(context, project.Key, workspace) + " pool run --unattended --resume-limit"

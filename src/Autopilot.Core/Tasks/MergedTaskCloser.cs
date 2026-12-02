@@ -1,0 +1,81 @@
+using Autopilot.Core.Git;
+using Autopilot.Core.Pool;
+using Autopilot.Core.Runs;
+
+namespace Autopilot.Core.Tasks;
+
+/// <summary>An open task whose work is already in the base branch: the task, its branch and the commit that reached the base.</summary>
+public sealed record ReleasedTask(int Number, string Title, string Branch, string Sha);
+
+/// <summary>
+/// Finds the open tasks whose work already reached the base branch (main) and closes them (task 623). A task is done
+/// when its work is in main, not when the pool merges it into the pool branch: the test is that the tip of the task's
+/// branch is an ancestor of <c>origin/&lt;base&gt;</c>, the gate passed, and the task is not parked, queued or running.
+/// A draft that still waits for a person is never in the base, so it is never closed.
+/// </summary>
+public sealed class MergedTaskCloser(
+    LocalTaskService tasks, RunStore runs, PoolStateStore state, PoolService pool, GitClient git, string baseBranch,
+    Func<IReadOnlySet<string>>? running = null)
+{
+    /// <summary>The open tasks that are already in the base branch, in task order. Nothing is changed.</summary>
+    public async Task<IReadOnlyList<ReleasedTask>> FindAsync(CancellationToken ct = default)
+    {
+        var baseRef = await BaseRefAsync(ct).ConfigureAwait(false);
+        if (baseRef is null)
+        {
+            return [];
+        }
+
+        var lastRuns = runs.LastRuns();
+        var skip = new HashSet<string>(state.Parked().Select(p => p.WorkItemId), StringComparer.Ordinal);
+        skip.UnionWith(pool.List().Select(e => e.WorkItemId));
+        skip.UnionWith(state.Slots().Where(slot => slot.State == "running").Select(slot => slot.WorkItemId));
+        skip.UnionWith(running?.Invoke() ?? new HashSet<string>());
+
+        var found = new List<ReleasedTask>();
+        foreach (var task in tasks.List().OrderBy(t => t.Number))
+        {
+            if (skip.Contains(task.Id) || !lastRuns.TryGetValue(task.Id, out var run)
+                || !string.Equals(run.GateVerdict, "passed", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(run.Branch))
+            {
+                continue;
+            }
+
+            var tip = await git.TryGetCommitAsync(run.Branch, ct).ConfigureAwait(false);
+            if (tip is not null && await git.IsAncestorAsync(tip, baseRef, ct).ConfigureAwait(false))
+            {
+                found.Add(new ReleasedTask(task.Number, task.Title, run.Branch, tip));
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>Closes the given tasks with the event "Released in main as &lt;sha&gt;". Returns how many it closed.</summary>
+    public int Close(IEnumerable<ReleasedTask> released)
+    {
+        var closed = 0;
+        foreach (var task in released)
+        {
+            tasks.AppendHistory(task.Number, "released", $"Released in {baseBranch} as {Short(task.Sha)}.", task.Branch);
+            if (tasks.Close(task.Number, "pool"))
+            {
+                closed++;
+            }
+        }
+
+        return closed;
+    }
+
+    /// <summary>Finds and closes in one step (the pool calls it after a fetch).</summary>
+    public async Task<int> CloseReleasedAsync(CancellationToken ct = default) => Close(await FindAsync(ct).ConfigureAwait(false));
+
+    private async Task<string?> BaseRefAsync(CancellationToken ct)
+    {
+        var origin = $"origin/{baseBranch}";
+        return await git.TryGetCommitAsync(origin, ct).ConfigureAwait(false) is not null ? origin
+            : await git.TryGetCommitAsync(baseBranch, ct).ConfigureAwait(false) is not null ? baseBranch : null;
+    }
+
+    private static string Short(string sha) => sha.Length > 9 ? sha[..9] : sha;
+}
