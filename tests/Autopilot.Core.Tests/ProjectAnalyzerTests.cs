@@ -135,6 +135,25 @@ public sealed class ProjectAnalyzerTests
     }
 
     [Fact]
+    public async Task Root_entries_come_from_the_base_commit_with_folders_ending_in_a_slash()
+    {
+        using var folder = new AnalyzerFolder("shop");
+        folder.File("Shop.sln", "").File("README.md", "# Shop").File("CONTRIBUTING.md", "Rules").File("src/Shop.Api/Shop.Api.csproj", "<Project/>")
+            .File("docs/guide.md", "Guide").Repository().Git("add", "-A").Git("commit", "-q", "-m", "files");
+        folder.File("UNCOMMITTED.md", "not in the base commit");
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Contains("README.md", a.RootEntries);
+        Assert.Contains("CONTRIBUTING.md", a.RootEntries);
+        Assert.Contains("src/", a.RootEntries);
+        Assert.Contains("docs/", a.RootEntries);
+        Assert.DoesNotContain("src", a.RootEntries);
+        Assert.DoesNotContain("src/Shop.Api/Shop.Api.csproj", a.RootEntries);
+        Assert.DoesNotContain("UNCOMMITTED.md", a.RootEntries);
+    }
+
+    [Fact]
     public async Task A_node_project_installs_then_runs_its_scripts()
     {
         using var folder = new AnalyzerFolder("web");
