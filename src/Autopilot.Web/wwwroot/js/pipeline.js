@@ -13,7 +13,7 @@ export function signInBannerFor(groups, note) {
   slot.ready = ready;
   return slot;
 }
-import { tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows } from './pipeline-list.js';
+import { stepLegend, tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows } from './pipeline-list.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 const link = (key, path) => `#/p/${encodeURIComponent(key)}/${path}`;
@@ -928,6 +928,7 @@ export async function render({ view, key, rest, go }) {
       ui.layout.className = `app-layout ${selected ? 'pipe-split' : 'pipe-wide'}`;
       clear(holder);
       holder.append(h('div', { class: 'bar', 'data-part': 'pipeline-bar' }, ui.stats, live),
+        stepLegend(),
         h('div', { class: 'pipeline-page' }, filterBar, ui.layout));
     }
     keepStickyFit(detail);

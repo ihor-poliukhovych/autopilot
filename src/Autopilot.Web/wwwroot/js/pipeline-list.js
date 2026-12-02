@@ -64,7 +64,23 @@ export function miniSteps(dots, running = null, c = null) {
     : x.state === 'problem' ? (running ? 'now' : 'wait')
       : x.state === 'current' ? (running ? 'now' : waits ? 'wait' : '') : '';
   return h('span', { class: 'ap', role: 'img', 'aria-label': d.map(x => `${x.step}: ${x.state}`).join(', ') },
-    d.flatMap((x, i) => [i ? h('b', { class: x.state !== 'pending' ? 'ok' : '' }) : null, statusDot(stateOf(x))]));
+    d.flatMap((x, i) => [i ? h('b', { class: x.state !== 'pending' ? 'ok' : '' }) : null, statusDot(stateOf(x), '', x.step)]));
+}
+
+/** What each of the seven step circles means: the legend on the Pipeline page. */
+export const STEP_LEGEND = [
+  ['Start', 'the task is created'],
+  ['Qualify', 'triage decides if the agent can do it'],
+  ['Implement', 'the agent writes the change, then review and gate'],
+  ['Merge', 'a draft pull request waits for a person'],
+  ['Verify dev', 'check the change on dev'],
+  ['Verify prod', 'check the change in production'],
+  ['Done', 'finished'],
+];
+
+export function stepLegend() {
+  return h('p', { class: 'step-legend', 'data-part': 'step-legend' }, 'Steps: ',
+    STEP_LEGEND.flatMap(([n, t], i) => [i ? ' · ' : null, h('b', {}, n), ` ${t}`]));
 }
 
 /** The time since the task last moved: its run's end, else its triage. Empty when it never moved. */
