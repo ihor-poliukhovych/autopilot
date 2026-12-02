@@ -247,6 +247,70 @@ public sealed class ProjectAnalyzerTests
         Assert.Equal(Confidence.Low, a.Test?.Confidence);
     }
 
+    [Fact]
+    public async Task A_pyproject_that_only_mentions_pytest_gets_low_confidence_and_says_what_was_seen()
+    {
+        using var folder = new AnalyzerFolder();
+        folder.File("pyproject.toml", "[project]\nname = \"m\"\n# we do not use pytest here\n[tool.ruff]\nline-length = 100\n").File("src/app/__init__.py").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal(Confidence.Low, a.Test?.Confidence);
+        Assert.Contains("pyproject.toml mentions pytest", a.Test?.Evidence, StringComparison.Ordinal);
+        Assert.Contains("nothing shows it is the test runner", a.Test?.Evidence, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_real_pytest_project_gets_high_confidence_and_the_section_as_evidence()
+    {
+        using var folder = new AnalyzerFolder();
+        folder.File("pyproject.toml", "[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\n").File("tests/test_app.py").File("tox.ini", "[tox]\n").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal(Confidence.High, a.Test?.Confidence);
+        Assert.Equal("pyproject.toml has a [tool.pytest.ini_options] section", a.Test?.Evidence);
+        Assert.Contains("tox (tox.ini exists)", a.Test!.Alternatives!);
+    }
+
+    [Fact]
+    public async Task Pytest_in_the_dependencies_with_test_files_gets_high_confidence()
+    {
+        using var folder = new AnalyzerFolder();
+        folder.File("requirements.txt", "requests\npytest>=8\n").File("tests/test_app.py").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal(Confidence.High, a.Test?.Confidence);
+        Assert.Equal("requirements.txt lists pytest", a.Test?.Evidence);
+    }
+
+    [Fact]
+    public async Task A_unittest_project_proposes_unittest_and_offers_the_pytest_mention_as_an_alternative()
+    {
+        using var folder = new AnalyzerFolder();
+        folder.File("pyproject.toml", "[project]\nname = \"m\"\n[project.optional-dependencies]\nlint = [\"pytest-flake8\"]\n").File("tests/test_app.py", "import unittest\n\nclass T(unittest.TestCase):\n    pass\n").File("noxfile.py").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.EndsWith("-m unittest discover", a.Test?.Value, StringComparison.Ordinal);
+        Assert.Equal(Confidence.Medium, a.Test?.Confidence);
+        Assert.Equal("tests/test_app.py imports unittest", a.Test?.Evidence);
+        Assert.Contains("nox (noxfile.py exists)", a.Test!.Alternatives!);
+    }
+
+    [Fact]
+    public async Task A_python_project_without_tests_proposes_no_test_command_and_says_so()
+    {
+        using var folder = new AnalyzerFolder();
+        folder.File("requirements.txt", "requests\n").File("app.py").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Null(a.Test);
+        Assert.Contains(a.Warnings, w => w.Contains("no tests found", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("go.mod", "go build ./...", "go test ./...")]
     [InlineData("Cargo.toml", "cargo build", "cargo test")]
