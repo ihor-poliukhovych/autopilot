@@ -282,7 +282,7 @@ public sealed class ProjectAnalyzerTests
     }
 
     [Fact]
-    public async Task A_mixed_monorepo_picks_the_root_stack_and_lists_the_others_as_alternatives()
+    public async Task A_mixed_monorepo_chains_every_stack_command_each_in_its_own_folder()
     {
         using var folder = new AnalyzerFolder("platform");
         folder.File("Platform.slnx").File("src/Api/Api.csproj").File("web/package.json", """{ "scripts": { "build": "vite build", "test": "vitest" } }""")
@@ -291,11 +291,48 @@ public sealed class ProjectAnalyzerTests
         var a = await folder.AnalyzeAsync();
 
         Assert.Equal(["dotnet:.", "node:web", "python:tools/report"], a.Stacks.Select(s => $"{s.Kind}:{s.Path}").ToArray());
-        Assert.Equal("dotnet build \"Platform.slnx\"", a.Build?.Value);
-        Assert.Equal(Confidence.Medium, a.Build?.Confidence);
-        Assert.Contains("npm install --prefix web && npm run build --prefix web", a.Build?.Alternatives ?? []);
+        Assert.StartsWith("dotnet build \"Platform.slnx\" && cd web && npm install && npm run build && cd .. && cd tools/report && ", a.Build?.Value, StringComparison.Ordinal);
+        Assert.StartsWith("dotnet test \"Platform.slnx\" && cd web && ", a.Test?.Value, StringComparison.Ordinal);
+        Assert.Contains(" && cd .. && cd tools/report && ", a.Test?.Value, StringComparison.Ordinal);
+        Assert.NotEqual(Confidence.High, a.Build?.Confidence);
+        Assert.Contains("node", a.Build?.Evidence, StringComparison.Ordinal);
+        Assert.Contains("python", a.Build?.Evidence, StringComparison.Ordinal);
+        Assert.Contains("dotnet", a.Build?.Evidence, StringComparison.Ordinal);
         Assert.Contains(a.WritablePaths, p => p.Value == "src/**");
         Assert.Contains(a.WritablePaths, p => p.Value == "web/src/**" || p.Value == "tools/report/tests/**");
+    }
+
+    [Fact]
+    public async Task A_dotnet_backend_in_a_subfolder_and_a_node_frontend_are_chained_and_a_stack_without_a_command_is_skipped()
+    {
+        using var folder = new AnalyzerFolder("shop");
+        folder.File("backend/Shop.slnx").File("backend/src/Api/Api.csproj").File("frontend/package.json", """{ "scripts": { "build": "vite build" } }""")
+            .File("frontend/package-lock.json", "{}").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal("cd backend && dotnet build \"Shop.slnx\" && cd .. && cd frontend && npm ci && npm run build", a.Build?.Value);
+        Assert.Equal("cd backend && dotnet test \"Shop.slnx\"", a.Test?.Value);
+        Assert.Equal(Confidence.Medium, a.Build?.Confidence);
+        Assert.Contains("dotnet in backend/", a.Build?.Evidence, StringComparison.Ordinal);
+        Assert.Contains("node in frontend/", a.Build?.Evidence, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_python_backend_and_a_node_frontend_are_chained()
+    {
+        using var folder = new AnalyzerFolder("app");
+        folder.File("backend/requirements.txt", "pytest\n").File("backend/tests/test_a.py").File("frontend/package.json", """{ "scripts": { "build": "vite build", "test": "vitest run" } }""")
+            .File("frontend/package-lock.json", "{}").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.StartsWith("cd frontend && npm test && cd .. && cd backend && ", a.Test?.Value, StringComparison.Ordinal);
+        Assert.EndsWith("-m pytest", a.Test?.Value, StringComparison.Ordinal);
+        Assert.Contains("cd frontend && npm ci && npm run build", a.Build?.Value, StringComparison.Ordinal);
+        Assert.NotEqual(Confidence.High, a.Test?.Confidence);
+        Assert.Contains("python", a.Test?.Evidence, StringComparison.Ordinal);
+        Assert.Contains("node", a.Test?.Evidence, StringComparison.Ordinal);
     }
 
     [Fact]
