@@ -140,7 +140,20 @@ public sealed class DoctorAdoptionTests
 
         var lines = DoctorCommand.RelevantLines(output, max: 4);
 
-        Assert.Equal(["error X1: first", "...", "Failed: 0", "more", "last line"], lines);
+        Assert.Equal(["error X1: first", "[the lines in between are not shown]", "Failed: 0", "more", "last line"], lines);
+    }
+
+    [Fact]
+    public void A_short_log_is_returned_whole_without_a_gap_marker()
+    {
+        var output = "pip install
+ERROR: Package 'x' requires a different Python: 3.12.10 not in '<3.15,>=3.14'
+last line";
+
+        var lines = DoctorCommand.RelevantLines(output);
+
+        Assert.Equal(["pip install", "ERROR: Package 'x' requires a different Python: 3.12.10 not in '<3.15,>=3.14'", "last line"], lines);
+        Assert.DoesNotContain(lines, l => l.Contains("...", StringComparison.Ordinal));
     }
 
     [Fact]

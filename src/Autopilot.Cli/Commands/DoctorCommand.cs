@@ -70,7 +70,7 @@ public static partial class DoctorCommand
     private static readonly TimeSpan BuildTimeout = TimeSpan.FromMinutes(30);
 
     /// <summary>Most lines of a failed build or test shown in the doctor output.</summary>
-    public const int MaxExcerptLines = 20;
+    public const int MaxExcerptLines = 300;
 
     /// <summary>Name of the clean checkout doctor builds in (internal names start with '@').</summary>
     public const string CheckoutName = "doctor";
@@ -344,7 +344,7 @@ public static partial class DoctorCommand
 
     /// <summary>
     /// The lines of a build or test log a person should see first: lines that look like errors or
-    /// failures (each once, in order), then the last lines of the log, at most <paramref name="max"/> in all.
+    /// failures (each once, in order), then the last lines of the log, at most <paramref name="max"/> in all. A log of at most <paramref name="max"/> lines is returned whole.
     /// </summary>
     public static IReadOnlyList<string> RelevantLines(string output, int max = MaxExcerptLines)
     {
@@ -352,13 +352,19 @@ public static partial class DoctorCommand
             .Select(l => l.TrimEnd())
             .Where(l => l.Trim().Length > 0)
             .ToList();
+        // A log that fits is shown whole, in order: nothing is dropped from the middle.
+        if (lines.Count <= max)
+        {
+            return lines;
+        }
+
         var errors = lines
             .Where(l => ErrorLine().IsMatch(l) && !NotAnError().IsMatch(l))
             .Distinct(StringComparer.Ordinal)
             .Take(max)
             .ToList();
         var tail = lines.Where(l => !errors.Contains(l, StringComparer.Ordinal)).TakeLast(max - errors.Count).ToList();
-        return errors.Count == 0 || tail.Count == 0 ? [.. errors, .. tail] : [.. errors, "...", .. tail];
+        return errors.Count == 0 || tail.Count == 0 ? [.. errors, .. tail] : [.. errors, "[the lines in between are not shown]", .. tail];
     }
 
     [GeneratedRegex(@"\berror\b|\[FAIL\]|\bfailed\b|\bexception\b|\bFAILED\b", RegexOptions.IgnoreCase)]
