@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 namespace Autopilot.Core.Tasks;
 
 /// <summary>
-/// The goal check of one task (D-070): a command a person stored on the task and the caps that bound the loop. Autopilot
+/// The goal check of one task (D-071): a command a person stored on the task and the caps that bound the loop. Autopilot
 /// runs the command itself after the implementer and the exit code alone says whether the goal is reached.
 /// </summary>
 public sealed record GoalCheck(string Command, int MaxRounds, int MaxMinutes, decimal MaxSpendUsd, string SetBy, DateTimeOffset SetAt);

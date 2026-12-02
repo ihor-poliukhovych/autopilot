@@ -90,7 +90,7 @@ public static class ToolPolicyEvaluator
     }
 
     /// <summary>
-    /// Decides a shell command line a person stored on a task (the goal check, D-070) by the same rules as the shell of an
+    /// Decides a shell command line a person stored on a task (the goal check, D-071) by the same rules as the shell of an
     /// agent: a project command exactly as configured, otherwise a command on the allowed list with arguments that pass
     /// <see cref="ForbiddenArgumentPrefixes"/> and without chaining, redirection, substitution, variables or quotes.
     /// </summary>

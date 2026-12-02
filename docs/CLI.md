@@ -157,7 +157,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot task close` | Close a task. |
 | `autopilot task reopen` | Reopen a closed task. |
 | `autopilot task label` | Add or remove labels on a task. |
-| `autopilot task check` | The goal check of a task (`set`, `show`, `clear`): Autopilot runs a command you store and keeps fixing until its exit code is 0, within caps for rounds, minutes and spend (D-070). |
+| `autopilot task check` | The goal check of a task (`set`, `show`, `clear`): Autopilot runs a command you store and keeps fixing until its exit code is 0, within caps for rounds, minutes and spend (D-071). |
 | `autopilot task close-merged` | Close the open tasks whose work is already in the base branch (gate passed; never a parked, queued or running task). |
 | `autopilot task import-files` | Load task files (.autopilot/tasks/*.md) into the project's tasks. Safe to repeat: a file already imported is updated, not duplicated. |
 | `autopilot ui` | Start the local web UI at http://localhost:<port>. No sign-in is needed on this computer. |
@@ -180,6 +180,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot models show` | Print the resolved model and effort of each role, and whether each came from the task, the pool, the project or the built-in default. |
 | `autopilot notify` | Notifications to outside tools. |
 | `autopilot notify test` | Send a sample payload to notifications.webhook.url and print the result. The secret is never printed. |
+| `autopilot feedback` | Feedback and error reports from a script, with preview and confirm. See "Reporting from a script". |
 | `autopilot pipelines` | The pipeline strategies a project can pick with the "pipeline" setting. |
 | `autopilot pipelines list` | List the pipelines: id, name, description and steps. |
 | `autopilot pipelines show` | Print the stages and steps of one pipeline, with parameters. |
@@ -219,3 +220,46 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot decide` | Record whether a person merged or rejected a run's draft, so agreement with the gate can be counted. |
 | `autopilot mcp` | MCP servers that Claude Code starts during an agent run. |
 | `autopilot mcp diagnostics` | Serve the project's diagnostics source (modules.diagnostics) as a read-only MCP server over stdio. |
+
+## Reporting from a script
+
+Another system or an agent can send a feedback or error report the same way the UI form does: the text is redacted
+with the same secret redactor, shown exactly as it would be sent, and sent only after a second, explicit step.
+
+```
+autopilot feedback add --kind bug --title "Build fails" --body-file report.md --task 12 --external github:77 --attach logs/
+autopilot feedback confirm <preview id>
+autopilot feedback list --json
+autopilot feedback show <preview id> --json
+```
+
+1. **add** reads the body from a file, or from standard input with `--body-file -`. `--kind` is `bug`, `idea` or
+   `question`. `--task N` links a task, `--external <system>:<id>` names an outside item, and `--attach` takes a log
+   file or a run folder (repeat it for more). It stores the redacted report and prints the text exactly as it would be
+   sent, then `Preview id: <id>`. **Nothing is sent.** With `--json` it prints the stored report.
+2. **confirm** `<preview id>` sends the previewed text unchanged through the adapter, once, and writes one audit record.
+   A report that was edited after the preview is refused: run `add` again to get a new preview. There is no `--yes`
+   option; a non-interactive caller must call `confirm` explicitly.
+3. **list** and **show** print the stored reports. With `--json` each report has `id`, `status`
+   (`previewed`, `sent` or `failed`), `kind`, `title`, `text` (redacted), `adapterResult` (`ok`, `message`) and
+   `created` (the issue or task it created, or null).
+
+### Token for an outside tracker
+
+`confirm --token-env NAME` names an environment variable that holds the tracker token. Pass the name, never the
+value. The value is not printed, stored or logged. The CLI only checks that the variable is set and writes its name
+to the audit record; the adapter reads the token from that variable itself. `--external` must not contain a secret:
+a value the redactor would change is refused.
+
+### Limits
+
+- The title is at most 200 characters and the redacted report at most 20,000.
+- At most 20 previews and 5 sends per hour.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Done: previewed, sent, listed or shown. |
+| 1 | Refused or failed: size cap, rate limit, unknown or already sent id, edited after the preview, missing token variable, no adapter, or the adapter did not accept the report. The reason is on standard error. |
+| 2 | Wrong usage: a missing or invalid option, or a file that does not exist. |

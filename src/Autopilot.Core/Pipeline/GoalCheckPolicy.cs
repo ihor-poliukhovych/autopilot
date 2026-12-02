@@ -3,7 +3,7 @@ using Autopilot.Core.Policy;
 
 namespace Autopilot.Core.Pipeline;
 
-/// <summary>The one rule for a stored goal check command (D-070), used when a person sets it and again before every run.</summary>
+/// <summary>The one rule for a stored goal check command (D-071), used when a person sets it and again before every run.</summary>
 public static class GoalCheckPolicy
 {
     /// <summary>

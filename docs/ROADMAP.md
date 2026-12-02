@@ -44,7 +44,8 @@ Ideas that are planned but not built. Order may change.
 3. **Verify and publish:** VERIFY.md (secret scan, forbidden words over files and history,
    licences, fresh clone and install by GETTING-STARTED), private GitHub repository,
    owner review, then public.
-4. Harder eval cases, so the eval set can tell configurations apart.
+4. Harder eval cases, so the eval set can tell configurations apart. Cases e07 to e10 are added;
+   a first live run (paid) of the new cases is still to do.
 
 ## Write and manage tasks inside Autopilot
 

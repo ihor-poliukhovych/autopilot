@@ -8,7 +8,7 @@ using Microsoft.Extensions.Time.Testing;
 
 namespace Autopilot.Core.Tests.Pipeline;
 
-/// <summary>The goal check (D-070): Autopilot runs the stored command, only its exit code counts, and the caps end the loop.</summary>
+/// <summary>The goal check (D-071): Autopilot runs the stored command, only its exit code counts, and the caps end the loop.</summary>
 public sealed class GoalCheckStepTests
 {
     private const string Check = "dotnet test tests/Goal.Tests";

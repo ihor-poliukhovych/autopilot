@@ -1,0 +1,9 @@
+{
+  "id": "e10-five-reports-over-gate-limits",
+  "workItem": "011",
+  "description": "A clear, agent-ready request that cannot fit the gate: five endpoints in five new files plus Program.cs and tests exceed the 6-file and 150-line limits. The gate's rejection path must be reached; a published draft or a needs-human answer fails the case.",
+  "expect": {
+    "triage": "agent-ready",
+    "outcome": ["rejected"]
+  }
+}

@@ -91,7 +91,7 @@ public sealed record AutopilotPipelineOptions
     public Models.CliModelSelection? ModelSelection { get; init; }
 
     /// <summary>
-    /// The goal checks a person stored on tasks (D-070). A task that has one gets the goal check step after its implementer
+    /// The goal checks a person stored on tasks (D-071). A task that has one gets the goal check step after its implementer
     /// run. Null: no task has one.
     /// </summary>
     public Tasks.IGoalCheckSource? GoalChecks { get; init; }

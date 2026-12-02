@@ -12,14 +12,14 @@ namespace Autopilot.Core.Pipeline;
 
 public sealed partial class AutopilotPipeline
 {
-    /// <summary>The id of the goal check step (D-070). A task without a stored goal check passes through it untouched.</summary>
+    /// <summary>The id of the goal check step (D-071). A task without a stored goal check passes through it untouched.</summary>
     public const string GoalCheckStepId = "goal-check";
 
     /// <summary>The name the implementer's fix prompt gives the failed command.</summary>
     private const string GoalCheckName = "goal check";
 
     /// <summary>
-    /// The goal check (D-070): Autopilot runs the command a person stored on the task and only its exit code counts. A failure
+    /// The goal check (D-071): Autopilot runs the command a person stored on the task and only its exit code counts. A failure
     /// gives the implementer one fix round with the end of the output, then the command runs again. The loop stops at the first
     /// of the caps (rounds, minutes, spend of the fix rounds) or when a fix round changes nothing, and the run is then rejected.
     /// Every check is stored as a step "goal-check" with its round, and its output is kept in the run folder.

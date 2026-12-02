@@ -3,7 +3,7 @@ using Autopilot.Core.Workspace;
 
 namespace Autopilot.Core.Tests;
 
-/// <summary>The stored goal check of a task (D-070): where it lives and how its caps are kept in range.</summary>
+/// <summary>The stored goal check of a task (D-071): where it lives and how its caps are kept in range.</summary>
 public sealed class GoalCheckStoreTests
 {
     private static GoalCheckStore NewStore(string key = "demo") =>

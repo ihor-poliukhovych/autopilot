@@ -30,7 +30,7 @@ public static class TaskCommand
         CreateGoalCheck(options, context),
     };
 
-    // The goal check of a task (D-070): a command a person stores; Autopilot runs it and only its exit code counts.
+    // The goal check of a task (D-071): a command a person stores; Autopilot runs it and only its exit code counts.
     private static Command CreateGoalCheck(ProjectOptions options, CliContext context)
     {
         var json = JsonOption();
