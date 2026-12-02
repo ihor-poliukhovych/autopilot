@@ -248,6 +248,11 @@ public sealed partial class SetupService(WebUiOptions options)
                 }
             }
 
+            if (withBuild && await PythonVersionLineAsync(folder, ct).ConfigureAwait(false) is { } pythonLine)
+            {
+                lines.Add(pythonLine);
+            }
+
             var all = await RunDoctorAsync(checkDraft, folder, skipBuild: !withBuild || hit is not null, ct).ConfigureAwait(false);
             if (hit is not null && !all.Any(l => l.Name == "config" && l.Status == CheckLine.Fail))
             {
@@ -293,6 +298,36 @@ public sealed partial class SetupService(WebUiOptions options)
         var passed = lines.All(l => l.Status != CheckLine.Fail)
             && Required(step).All(name => lines.Any(l => l.Name == name && l.Status is CheckLine.Ok or CheckLine.Warn));
         return new StepCheckResult(step, passed, lines, reused);
+    }
+
+    /// <summary>
+    /// A warning when requires-python, .python-version or uv.lock does not fit the interpreter found. It comes before the
+    /// build and test check, which takes long and would only fail with an unrelated error. Null when nothing conflicts.
+    /// </summary>
+    private async Task<CheckLine?> PythonVersionLineAsync(string folder, CancellationToken ct)
+    {
+        var requirements = PythonVersionCheck.Requirements(folder);
+        if (requirements.Count == 0)
+        {
+            return null;
+        }
+
+        string? found;
+        try
+        {
+            found = options.PythonVersion is { } probe
+                ? await probe(folder, ct).ConfigureAwait(false)
+                : (await Autopilot.Core.Process.ShellRunner.RunAsync("python --version", folder, TimeSpan.FromSeconds(10), ct: ct).ConfigureAwait(false)) is { Succeeded: true } r ? r.Output : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            found = null;
+        }
+
+        return PythonVersionCheck.Warning(requirements, found) is { } warning
+            ? new CheckLine(CheckLine.Warn, "python version", warning,
+                "Install the Python version the project asks for and make the build and test commands use it (for example through a virtual environment made with it), or check the files above if the requirement is wrong.")
+            : null;
     }
 
     /// <summary>Shows items from Azure DevOps for the draft's settings, so a person sees the query finds the right work.</summary>

@@ -158,6 +158,7 @@ public sealed class UiFixture : IAsyncDisposable
             AzureDevOps = withAdo ? Ado : null,
             ClaudeAccount = withClaudeAccount ? ClaudeAccount : null,
             BaseCommit = (_, _, _) => Task.FromResult(BaseCommit),
+            PythonVersion = (_, _) => Task.FromResult(PythonVersion),
             Program = new ProgramInfo("autopilot", []),
             Launcher = Launcher,
             Killer = Killer,
@@ -185,6 +186,9 @@ public sealed class UiFixture : IAsyncDisposable
 
     /// <summary>The head commit of the base branch the setup service sees. Null (the default) means unknown, so nothing is reused.</summary>
     public string? BaseCommit { get; set; }
+
+    /// <summary>The Python version text the setup service sees ("Python 3.12.10"). Null means no interpreter was found.</summary>
+    public string? PythonVersion { get; set; }
 
     public Workspace Workspace { get; }
 
