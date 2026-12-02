@@ -10,6 +10,7 @@ import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel, runni
 import { descriptionNodes, imageInput } from './attachments.js';
 import { parseAcceptance, composeBody, acceptanceField, acceptanceBlock } from './acceptance.js';
 import { runTriageQueue } from './tasks-triage.js';
+import { closeMergedButton } from './closemerged.js';
 import { renderTable, treeRows, triagePill, labelClass, dayTime } from './tasks-table.js';
 import { writableHint } from './writablehint.js';
 
@@ -270,7 +271,7 @@ async function renderList(ctx, sel, select) {
       stats.append(h('span', { class: 'tb-stat tb-stat-plain' }, 'In the pool', h('b', { class: 'tb-stat-count' }, String(pooled))));
     }
     clear(controls).append(live);
-    if (data.localTasks) controls.append(groupMenu(ctx, go), h('button', { class: 'primary tb-btn tb-new', type: 'button', 'aria-label': '+ New task', onclick: () => showAddForm(ctx, holder, load) }, svgIcon(PLUS, 12, 12), 'New task'));
+    if (data.localTasks) controls.append(closeMergedButton(ctx.key, load), groupMenu(ctx, go), h('button', { class: 'primary tb-btn tb-new', type: 'button', 'aria-label': '+ New task', onclick: () => showAddForm(ctx, holder, load) }, svgIcon(PLUS, 12, 12), 'New task'));
   }
 
   // Triage again (task 526): the ticked tasks go through the triage queue one at a time; the bar shows "n of m".
