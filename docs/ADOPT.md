@@ -57,6 +57,9 @@ Open `.autopilot/autopilot.json` and check at least:
   `scope:xyz` label, and the subject is the task title in lower case, cut at a word so the
   first line is at most 72 characters. The task id goes in a `Refs: #<id>` footer. No
   agent or co-author trailer is ever added. `"plain"` keeps the old `<id>: <title>`.
+- `stripAgentTrailers`: `true` removes `Co-Authored-By:` and "Generated with ..." lines from the
+  commits the pool makes. Default `false`: messages stay as they are. Commits already made are
+  not rewritten.
 - `roles.*.model`: the Claude model per role, for example `"sonnet"`. Empty means
   Claude Code's default.
 
