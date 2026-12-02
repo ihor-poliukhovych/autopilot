@@ -168,11 +168,13 @@ export async function render({ view, key, rest = [] }) {
       h('div', { class: 'pool-state' },
         h('h1', {}, 'Pool'),
         h('span', { class: CHIP_OF[p.tone] ?? 'chip', title: summarySentence(status) }, h('span', { class: 'dot', 'aria-hidden': 'true' }), p.text + sub),
-        h('span', { class: 'pool-meta' },
-          started ? `started ${hhmm(started)}` : plural(total, 'task') + ' in the pool',
-          ` · ${plural(status?.settings?.concurrency ?? 1, 'slot')} · `, h('code', { class: 'pool-branch' }, branch),
-          finalPr ? [' · ', finalPr] : null,
-          merged ? [' · ', merged] : null)),
+        // #633: one line of separate items; it wraps between items, never inside one. The separators are drawn by CSS.
+        h('ul', { class: 'pool-meta', 'data-part': 'pool-meta' }, [
+          h('li', {}, started ? `started ${hhmm(started)}` : plural(total, 'task') + ' in the pool'),
+          h('li', {}, plural(status?.settings?.concurrency ?? 1, 'slot')),
+          h('li', {}, h('code', { class: 'pool-branch' }, branch)),
+          finalPr ? h('li', {}, finalPr) : null,
+          merged ? h('li', {}, merged) : null].filter(Boolean))),
       h('div', { class: 'pool-actions' }, live, action,
         kebab('More pool actions', [
           { label: 'Add tasks', run: () => { location.hash = `#/p/${encodeURIComponent(key)}/tasks`; } },

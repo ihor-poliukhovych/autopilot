@@ -949,8 +949,12 @@ a.pool-chip { text-decoration: underline; }
 .pool-state h1 { margin: 0; font-size: 18px; font-weight: 800; color: var(--text); }
 .pool-state .chip { min-height: 24px; font-size: 12px; }
 .chip.bad { background: var(--red-soft); color: var(--red); }
+.pool-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0; row-gap: 2px; list-style: none; margin: 0; padding: 0; min-width: 0; }
+.pool-meta > li { white-space: nowrap; max-width: 100%; }
+.pool-meta > li + li::before { content: "·"; margin: 0 8px; color: var(--faint); }
 .pool-meta code { font-size: 12px; }
 .pool-branch { overflow-wrap: anywhere; }
+.pool-meta > li:has(.pool-branch) { white-space: normal; }
 .pool-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .pool-actions .pool-run-hint { margin: 0; }
 .pool-notices { display: flex; flex-direction: column; gap: 8px; }
@@ -1157,7 +1161,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 /* Integration branch block: compact merge rows, no inner scrollbar. In the Pool header: the final PR and the merged list. */
 .pool-merged { display: inline-block; vertical-align: top; }
 .pool-merged > summary { cursor: pointer; display: inline; }
-.pool-final-pr { margin-inline: 2px; }
+.pool-final-pr { margin-inline: 0; }
 .integration-list { margin: 0; padding-left: 1.1rem; }
 .integration-row { line-height: 1.4; }
 .integration-day-heading { margin: .5rem 0 .15rem; font-size: .85rem; font-weight: 600; }
