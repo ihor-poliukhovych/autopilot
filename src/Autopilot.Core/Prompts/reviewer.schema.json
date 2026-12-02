@@ -2,7 +2,14 @@
   "type": "object",
   "properties": {
     "verdict": { "type": "string", "enum": ["approve", "request-changes"] },
-    "findings": { "type": "array", "items": { "type": "string" } },
+    "findings": {
+      "description": "Blocking findings only: wrong behaviour, a missing acceptance criterion, a broken or weakened test, a security problem. Each makes the change need a fix. A style nit is never a blocking finding.",
+      "type": "array", "items": { "type": "string" }
+    },
+    "notes": {
+      "description": "Non-blocking remarks (style, naming, small improvements). They go into the draft for the person and never block the change.",
+      "type": "array", "items": { "type": "string" }
+    },
     "acceptanceTestResults": {
       "type": "array",
       "items": {

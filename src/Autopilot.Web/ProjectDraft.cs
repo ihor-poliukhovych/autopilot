@@ -16,8 +16,12 @@ public sealed record AdoDraft
     public string ClientSecretVariable { get; init; } = "AUTOPILOT_ADO_CLIENT_SECRET";
 }
 
-/// <summary>One role's settings. <paramref name="AllowedCommands"/> null keeps the saved list.</summary>
-public sealed record RoleDraft(string? Model, int MaxToolCalls, IReadOnlyList<string>? AllowedCommands = null);
+/// <summary>
+/// One role's settings. <paramref name="AllowedCommands"/> null keeps the saved list. <paramref name="MaxToolCalls"/> is the hard ceiling;
+/// <paramref name="StallCalls"/> is the stall check (null or 0 keeps the saved value); <paramref name="TimeoutMinutes"/> is the run
+/// timeout (null keeps the saved value, 0 or the role's default clears it to the default).
+/// </summary>
+public sealed record RoleDraft(string? Model, int MaxToolCalls, IReadOnlyList<string>? AllowedCommands = null, int? StallCalls = null, int? TimeoutMinutes = null);
 
 public sealed record IdentityDraft(string Name, string Email);
 
@@ -39,9 +43,9 @@ public sealed record ProjectDraft
     public string TaskSource { get; init; } = ProjectRegistry.LocalSource;
     public AdoDraft Ado { get; init; } = new();
     public IdentityDraft Identity { get; init; } = new("Autopilot", "autopilot@localhost");
-    public RoleDraft Triage { get; init; } = new(null, 20);
-    public RoleDraft Implementer { get; init; } = new(null, 60);
-    public RoleDraft Reviewer { get; init; } = new(null, 30);
+    public RoleDraft Triage { get; init; } = new(null, RoleConfig.TriageDefault.MaxToolCalls, null, RoleConfig.DefaultStallCalls, RoleConfig.DefaultTimeoutMinutes(AgentRole.Triage));
+    public RoleDraft Implementer { get; init; } = new(null, RoleConfig.ImplementerDefault.MaxToolCalls, null, RoleConfig.DefaultStallCalls, RoleConfig.DefaultTimeoutMinutes(AgentRole.Implementer));
+    public RoleDraft Reviewer { get; init; } = new(null, RoleConfig.ReviewerDefault.MaxToolCalls, null, RoleConfig.DefaultStallCalls, RoleConfig.DefaultTimeoutMinutes(AgentRole.Reviewer));
 
     /// <summary>pool.master.model. Null or empty means the claude CLI's default.</summary>
     public string? MasterModel { get; init; }
@@ -100,9 +104,9 @@ public sealed record ProjectDraft
                 ClientSecretVariable = Get("clientSecretVariable", "AUTOPILOT_ADO_CLIENT_SECRET"),
             },
             Identity = new IdentityDraft(config.Identity?.Name ?? "Autopilot", config.Identity?.Email ?? "autopilot@localhost"),
-            Triage = new RoleDraft(config.Roles.Triage.Model, config.Roles.Triage.MaxToolCalls, config.Roles.Triage.AllowedCommands),
-            Implementer = new RoleDraft(config.Roles.Implementer.Model, config.Roles.Implementer.MaxToolCalls, config.Roles.Implementer.AllowedCommands),
-            Reviewer = new RoleDraft(config.Roles.Reviewer.Model, config.Roles.Reviewer.MaxToolCalls, config.Roles.Reviewer.AllowedCommands),
+            Triage = new RoleDraft(config.Roles.Triage.Model, config.Roles.Triage.MaxToolCalls, config.Roles.Triage.AllowedCommands, config.Roles.Triage.StallCalls, (int)config.Roles.Triage.TimeoutFor(AgentRole.Triage).TotalMinutes),
+            Implementer = new RoleDraft(config.Roles.Implementer.Model, config.Roles.Implementer.MaxToolCalls, config.Roles.Implementer.AllowedCommands, config.Roles.Implementer.StallCalls, (int)config.Roles.Implementer.TimeoutFor(AgentRole.Implementer).TotalMinutes),
+            Reviewer = new RoleDraft(config.Roles.Reviewer.Model, config.Roles.Reviewer.MaxToolCalls, config.Roles.Reviewer.AllowedCommands, config.Roles.Reviewer.StallCalls, (int)config.Roles.Reviewer.TimeoutFor(AgentRole.Reviewer).TotalMinutes),
             MasterModel = config.Pool?.Master?.Model,
             MaxFilesChanged = config.Gate.MaxFilesChanged,
             MaxSourceLinesChanged = config.Gate.MaxSourceLinesChanged,
@@ -123,6 +127,9 @@ public sealed record ProjectDraft
     public AutopilotConfig ApplyTo(AutopilotConfig current)
     {
         static string? Model(string? m) => string.IsNullOrWhiteSpace(m) ? null : m.Trim();
+        // Not sent keeps the saved value; 0, or the role's own default, clears it, so the default can change later.
+        static int? Timeout(int? sent, AgentRole role, int? saved) =>
+            sent is null ? saved : sent <= 0 || sent == RoleConfig.DefaultTimeoutMinutes(role) ? null : sent;
         static string? Template(string? t) => string.IsNullOrWhiteSpace(t) ? null : t.Trim();
         static IReadOnlyList<string> Clean(IEnumerable<string> lines) =>
             [.. lines.Select(l => l.Trim()).Where(l => l.Length > 0).Distinct(StringComparer.Ordinal)];
@@ -185,9 +192,9 @@ public sealed record ProjectDraft
             },
             Roles = new RolesConfig
             {
-                Triage = current.Roles.Triage with { Model = Model(Triage.Model), MaxToolCalls = Triage.MaxToolCalls, AllowedCommands = Triage.AllowedCommands is null ? current.Roles.Triage.AllowedCommands : Clean(Triage.AllowedCommands) },
-                Implementer = current.Roles.Implementer with { Model = Model(Implementer.Model), MaxToolCalls = Implementer.MaxToolCalls, AllowedCommands = Implementer.AllowedCommands is null ? current.Roles.Implementer.AllowedCommands : Clean(Implementer.AllowedCommands) },
-                Reviewer = current.Roles.Reviewer with { Model = Model(Reviewer.Model), MaxToolCalls = Reviewer.MaxToolCalls, AllowedCommands = Reviewer.AllowedCommands is null ? current.Roles.Reviewer.AllowedCommands : Clean(Reviewer.AllowedCommands) },
+                Triage = current.Roles.Triage with { Model = Model(Triage.Model), MaxToolCalls = Triage.MaxToolCalls, StallCalls = Triage.StallCalls is > 0 ? Triage.StallCalls.Value : current.Roles.Triage.StallCalls, TimeoutMinutes = Timeout(Triage.TimeoutMinutes, AgentRole.Triage, current.Roles.Triage.TimeoutMinutes), AllowedCommands = Triage.AllowedCommands is null ? current.Roles.Triage.AllowedCommands : Clean(Triage.AllowedCommands) },
+                Implementer = current.Roles.Implementer with { Model = Model(Implementer.Model), MaxToolCalls = Implementer.MaxToolCalls, StallCalls = Implementer.StallCalls is > 0 ? Implementer.StallCalls.Value : current.Roles.Implementer.StallCalls, TimeoutMinutes = Timeout(Implementer.TimeoutMinutes, AgentRole.Implementer, current.Roles.Implementer.TimeoutMinutes), AllowedCommands = Implementer.AllowedCommands is null ? current.Roles.Implementer.AllowedCommands : Clean(Implementer.AllowedCommands) },
+                Reviewer = current.Roles.Reviewer with { Model = Model(Reviewer.Model), MaxToolCalls = Reviewer.MaxToolCalls, StallCalls = Reviewer.StallCalls is > 0 ? Reviewer.StallCalls.Value : current.Roles.Reviewer.StallCalls, TimeoutMinutes = Timeout(Reviewer.TimeoutMinutes, AgentRole.Reviewer, current.Roles.Reviewer.TimeoutMinutes), AllowedCommands = Reviewer.AllowedCommands is null ? current.Roles.Reviewer.AllowedCommands : Clean(Reviewer.AllowedCommands) },
             },
             Modules = current.Modules with { WorkItems = workItems, Publisher = publisher },
             Pool = (current.Pool ?? new PoolConfig()) with

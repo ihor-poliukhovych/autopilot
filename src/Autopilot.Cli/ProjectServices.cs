@@ -82,8 +82,20 @@ public static class ProjectServices
             DiagnosticsServer = diagnosticsServer,
             AcquireTriageLock = acquireTriageLock,
             SaveSpec = tasks is null ? null : (id, spec, _) => SaveSpec(tasks, id, spec),
+            LogOnTask = tasks is null ? null : (id, summary, detail, _) => LogOnTask(tasks, id, summary, detail),
             EarlierQuestions = tasks is not null && workItems is LocalTaskWorkItemSource ? id => EarlierQuestionsOf(tasks, id) : null,
         });
+    }
+
+    /// <summary>Appends a line to the history of a local task (a re-plan of its slices). Anything but a task number is left alone.</summary>
+    private static Task LogOnTask(LocalTaskService tasks, string id, string summary, string? detail)
+    {
+        if (int.TryParse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) && tasks.Get(number) is not null)
+        {
+            tasks.AppendHistory(number, LocalTaskService.HistoryKind.Updated, summary, detail);
+        }
+
+        return Task.CompletedTask;
     }
 
     /// <summary>Writes the Spec section into the stored text of a local task (the existing task update). Anything but a task number is left alone.</summary>

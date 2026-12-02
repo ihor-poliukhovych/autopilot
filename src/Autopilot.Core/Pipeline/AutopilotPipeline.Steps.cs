@@ -34,6 +34,9 @@ internal sealed class StepRun(WorkItem item)
     public SelfReview? SelfReview { get; set; }
     public ReviewResult? Review { get; set; }
     public int ReviewRound { get; set; } = 1;
+
+    /// <summary>The depth the review step asked the reviewer for; a review after a fix round at the gate uses the same.</summary>
+    public string ReviewerDepth { get; set; } = "standard";
     public Evidence? Evidence { get; set; }
     public GateDecision? Decision { get; set; }
     public GateReport? Report { get; set; }
@@ -330,7 +333,14 @@ public sealed partial class AutopilotPipeline
             }
 
             IReadOnlyList<string>? redTests = fix && run.RedTests is { Count: > 0 } red ? [.. red.Paths.Order(StringComparer.Ordinal)] : null;
-            var firstSlice = plan is null ? 1 : await p.FirstOpenSliceAsync(id, run.Branch, plan.Count, run.Retry, ct).ConfigureAwait(false);
+            // A plan an earlier round of this task re-planned (split a slice that was too big) wins over triage's.
+            var replanned = plan is not null ? await ReplannedSlices.LoadAsync(run.RunFolder, TriageStore.TextHash(item), ct).ConfigureAwait(false) : null;
+            if (replanned is not null)
+            {
+                plan = [.. replanned.Slices];
+            }
+
+            var firstSlice = plan is null ? 1 : await p.FirstOpenSliceAsync(id, run.Branch, plan.Count, run.Retry, replanned is not null, ct).ConfigureAwait(false);
             if (plan is not null && firstSlice <= plan.Count)
             {
                 // A slice plan: one implementer round, build and tests, and one commit per slice, in order, on this branch.
@@ -355,6 +365,7 @@ public sealed partial class AutopilotPipeline
             {
                 // A usage limit or a lost sign-in ends a run in the middle of its work: the next run goes on from it.
                 await p.TrySaveUnfinishedAsync(id, run.Worktree).ConfigureAwait(false);
+                await p.KeepTimedOutWorkAsync(implement.Error, run.Branch, run.RunFolder, ct).ConfigureAwait(false);
                 return await p.RejectAsync(item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The implementer run failed: {implement.Error}").ConfigureAwait(false);
             }
 
@@ -447,6 +458,7 @@ public sealed partial class AutopilotPipeline
             var id = run.Id;
             var rounds = IntParameter(definition, "rounds", 1);
             var depth = definition.Parameters.TryGetValue("reviewerDepth", out var d) ? d : "standard";
+            run.ReviewerDepth = depth;
             var writable = p._config.WritablePaths;
             var reviewRound = run.ReviewRound;
             if (run.Resumed?.Review is { } finished)
@@ -497,7 +509,13 @@ public sealed partial class AutopilotPipeline
         }
     }
 
-    /// <summary>Catches up with the base branch, runs the gate on clean checkouts and rejects the change when it fails.</summary>
+    /// <summary>
+    /// Catches up with the base branch, runs the gate on clean checkouts and rejects the change when it fails. A gate that
+    /// fails only because the reviewer asked for changes, or because the build or the tests failed, does not end the attempt:
+    /// the implementer gets one fix round on the same branch (<see cref="GateFix.MaxRounds"/>) with the blocking findings or
+    /// the failing output, then the gate runs again (the reviewer first, when it was the reviewer who failed it). After that
+    /// round the gate decides as it always did. Size, paths and risk failures still end the attempt at once.
+    /// </summary>
     private sealed class GateStep(AutopilotPipeline p) : IPipelineStep
     {
         public bool NeedsWorktree => true;
@@ -515,35 +533,79 @@ public sealed partial class AutopilotPipeline
             p.ReportStage(id, "gate");
             p.Write($"{id}: merge gate (build and tests on clean checkouts)");
             var gateStep = p.AgentRunRecorder?.Begin(id, Runs.AgentRunRoles.Gate);
-            var headCommit = await p._git.GetCommitAsync(branch, ct).ConfigureAwait(false);
-            // The base branch may have been merged in just now: the finished change is on this head.
-            await RunCheckpoint.UpdateAsync(run.RunFolder, c => c.ImplementedHead is null ? c : c with { ImplementedHead = headCommit }, ct).ConfigureAwait(false);
-            var acceptanceTests = run.Triage.AcceptanceTests is { Count: > 0 } given ? given : Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(run.Item.Body).Items;
-            IReadOnlyList<AtResult>? atResults = null;
-            if (acceptanceTests.Count > 0)
-            {
-                // The reviewer's status wins; a passed or failed whose test is in neither the diff nor the repo becomes not-covered.
-                var atDiff = await p._git.GetDiffAsync(baseCommit, branch, ct).ConfigureAwait(false);
-                atResults = Autopilot.Core.Tasks.AtVerifier.Resolve(acceptanceTests, run.SelfReview, run.Review, atDiff, Autopilot.Core.Tasks.AtVerifier.RepoLookup(run.Worktree));
-            }
-
-            var evidence = new Evidence(id, run.Triage, run.SelfReview, run.Review, atResults);
+            var rounds = 0;
+            GateFix? fixedBy = null;
             GateInput input;
             GateDecision decision;
-            try
+            string headCommit;
+            Evidence evidence;
+            while (true)
             {
-                input = await p.Options.Facts.CollectAsync(id, baseCommit, headCommit, evidence, ct).ConfigureAwait(false);
-                await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), input.Tests.Log, ct).ConfigureAwait(false);
-                decision = p.Options.EvaluateGate(input, p._config);
-            }
-            catch (Exception ex)
-            {
-                gateStep?.End(false, ex.Message);
-                throw;
+                headCommit = await p._git.GetCommitAsync(branch, ct).ConfigureAwait(false);
+                // The base branch may have been merged in just now: the finished change is on this head.
+                var head = headCommit;
+                await RunCheckpoint.UpdateAsync(run.RunFolder, c => c.ImplementedHead is null ? c : c with { ImplementedHead = head }, ct).ConfigureAwait(false);
+                var acceptanceTests = run.Triage.AcceptanceTests is { Count: > 0 } given ? given : Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(run.Item.Body).Items;
+                IReadOnlyList<AtResult>? atResults = null;
+                if (acceptanceTests.Count > 0)
+                {
+                    // The reviewer's status wins; a passed or failed whose test is in neither the diff nor the repo becomes not-covered.
+                    var atDiff = await p._git.GetDiffAsync(baseCommit, branch, ct).ConfigureAwait(false);
+                    atResults = Autopilot.Core.Tasks.AtVerifier.Resolve(acceptanceTests, run.SelfReview, run.Review, atDiff, Autopilot.Core.Tasks.AtVerifier.RepoLookup(run.Worktree));
+                }
+
+                evidence = new Evidence(id, run.Triage, run.SelfReview, run.Review, atResults);
+                try
+                {
+                    input = await p.Options.Facts.CollectAsync(id, baseCommit, headCommit, evidence, ct).ConfigureAwait(false);
+                    await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), input.Tests.Log, ct).ConfigureAwait(false);
+                    decision = p.Options.EvaluateGate(input, p._config);
+                }
+                catch (Exception ex)
+                {
+                    gateStep?.End(false, ex.Message);
+                    throw;
+                }
+
+                // A build and tests that passed on a clean checkout make this head the one a new attempt starts from.
+                if (input.Tests.BuildSucceeded && input.Tests.TestsSucceeded)
+                {
+                    await p.SaveGreenCommitAsync(run.RunFolder, headCommit, ct).ConfigureAwait(false);
+                }
+
+                var fix = rounds < GateFix.MaxRounds ? GateFix.Classify(decision, run.Review) : null;
+                if (fix is null)
+                {
+                    break;
+                }
+
+                var fixResult = await FixRoundAsync(run, fix, input, ++rounds, ct).ConfigureAwait(false);
+                if (fixResult.Failure is not null)
+                {
+                    gateStep?.End(false, "The fix round failed: " + fixResult.Failure.Message);
+                    return fixResult.Failure;
+                }
+
+                if (!fixResult.Changed)
+                {
+                    // Nothing was fixed, so the gate would say the same thing: it decides now, as before.
+                    break;
+                }
+
+                fixedBy = fix;
+                p.ReportStage(id, "gate");
+                p.Write($"{id}: merge gate again after the fix round (build and tests on clean checkouts)");
             }
 
             gateStep?.End(decision.Outcome == GateOutcome.Passed,
                 decision.Outcome == GateOutcome.Passed ? null : string.Join("; ", decision.Findings.Select(f => f.Message)));
+            if (rounds > 0 && fixedBy is not null)
+            {
+                // The pipeline page reads this: one attempt with a fix round, not a red step and a new attempt.
+                p.AgentRunRecorder?.RecordOutcome(id, Runs.AgentRunRoles.Gate,
+                    decision.Outcome == GateOutcome.Passed ? fixedBy.Outcome : "rejected-after-fix", $"{rounds} round{(rounds == 1 ? string.Empty : "s")}");
+            }
+
             var report = GateReport.Create(input, decision, p._config);
             var diff = await p._git.GetDiffAsync(baseCommit, headCommit, ct).ConfigureAwait(false);
             run.HeadCommit = headCommit;
@@ -562,6 +624,71 @@ public sealed partial class AutopilotPipeline
 
             await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { GatedHead = headCommit }, ct).ConfigureAwait(false);
             return null;
+        }
+
+        // Changed: the fix round committed a change, so the gate runs again. Failure: the agent could not run.
+        private sealed record FixRound(bool Changed, ImplementResult? Failure = null);
+
+        // One implementer round on the same branch with the blocking review findings and/or the failing output, then (when the
+        // reviewer had asked for changes) the reviewer again. Only the failed part of the gate is repeated; the facts are
+        // collected again by the caller because the head moved.
+        private async Task<FixRound> FixRoundAsync(StepRun run, GateFix fix, GateInput input, int round, CancellationToken ct)
+        {
+            var id = run.Id;
+            var what = string.Join(" and ", new[] { fix.Review ? "the reviewer's findings" : null, fix.FailedCheck is { } c ? $"the failed {c}" : null }.Where(w => w is not null));
+            p.Write($"{id}: the gate failed on {what}; the implementer gets one fix round on the same branch (round {round})");
+            var failure = fix.FailedCheck is { } name
+                ? new PromptLibrary.CheckFailure(name, TailOf(input.Tests.Log))
+                : null;
+            if (failure is not null)
+            {
+                await File.WriteAllTextAsync(Path.Combine(run.RunFolder, $"gate-fix-{round}-{failure.Name}.txt"), input.Tests.Log, ct).ConfigureAwait(false);
+            }
+
+            var writable = p._config.WritablePaths;
+            var reviewRound = run.ReviewRound + 1;
+            var fixRun = await p.RunAgentAsync(id, AgentRole.Implementer, run.Worktree,
+                PromptLibrary.ImplementerPrompt(run.Item, run.Triage, writable, p._config.Commands, fix.Review ? run.Review!.Findings : null, run.Context,
+                    blockedPaths: p.BlockedPaths(), checkFailure: failure), writable, ct, round: reviewRound, images: run.Item.Images).ConfigureAwait(false);
+            if (!fixRun.Succeeded)
+            {
+                if (Evals.InfrastructureErrors.Classify(fixRun.Error) is null)
+                {
+                    // The agent ran and failed: the change stays as it was, and the gate decides on it now.
+                    return new FixRound(false);
+                }
+
+                // The agent could not run, so this says nothing about the change: it is not gated half fixed.
+                await p.TrySaveUnfinishedAsync(id, run.Worktree).ConfigureAwait(false);
+                return new FixRound(false, await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The implementer run failed: {fixRun.Error}").ConfigureAwait(false));
+            }
+
+            if (OutputParser.TryParseSelfReview(fixRun, out var selfReview, out _))
+            {
+                run.SelfReview = selfReview;
+            }
+
+            var commit = await p._git.CommitAllAsync(run.Worktree, CommitMessages.Build(p._config.CommitStyle, run.Item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
+            if (commit is null)
+            {
+                p.Write($"{id}: the fix round changed nothing");
+                return new FixRound(false);
+            }
+
+            run.ReviewRound = reviewRound;
+            await p.MarkImplementedAsync(run.Branch, run.RunFolder, run.SelfReview, run.ReviewRound, ct).ConfigureAwait(false);
+            if (fix.Review)
+            {
+                var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, run.ReviewRound, ct, run.ReviewerDepth).ConfigureAwait(false);
+                run.Review = review;
+                run.ReviewerFailed = review is null;
+                if (review is not null)
+                {
+                    await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { Review = review, SelfReview = run.SelfReview }, ct).ConfigureAwait(false);
+                }
+            }
+
+            return new FixRound(true);
         }
     }
 
