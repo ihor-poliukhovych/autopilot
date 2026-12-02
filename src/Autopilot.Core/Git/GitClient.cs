@@ -303,15 +303,46 @@ public sealed class GitClient
         }
 
         var file = Path.GetFullPath(relative, Path.GetFullPath(worktreePath));
-        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        var have = File.Exists(file) ? File.ReadAllLines(file).Select(l => l.Trim()).ToHashSet(StringComparer.Ordinal) : [];
-        var missing = RunOutputPatterns.Where(p => !have.Contains(p)).ToList();
-        if (missing.Count > 0)
+        // Every worktree of a repository shares this one file, and parallel slots set up their worktrees at the same
+        // time: one writer at a time in this process, a few retries for another process (git, an indexer) holding it,
+        // and never a failed run over it. The commit step leaves run output out by pathspec anyway.
+        await ExcludeFileLock.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            var prefix = File.Exists(file) && new FileInfo(file).Length > 0 ? Environment.NewLine : string.Empty;
-            File.AppendAllText(file, prefix + "# run output, never committed" + Environment.NewLine + string.Join(Environment.NewLine, missing) + Environment.NewLine);
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                    var have = File.Exists(file) ? File.ReadAllLines(file).Select(l => l.Trim()).ToHashSet(StringComparer.Ordinal) : [];
+                    var missing = RunOutputPatterns.Where(p => !have.Contains(p)).ToList();
+                    if (missing.Count > 0)
+                    {
+                        var prefix = File.Exists(file) && new FileInfo(file).Length > 0 ? Environment.NewLine : string.Empty;
+                        File.AppendAllText(file, prefix + "# run output, never committed" + Environment.NewLine + string.Join(Environment.NewLine, missing) + Environment.NewLine);
+                    }
+
+                    return;
+                }
+                catch (IOException) when (attempt < ExcludeFileAttempts)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt), ct).ConfigureAwait(false);
+                }
+                catch (IOException)
+                {
+                    return;
+                }
+            }
+        }
+        finally
+        {
+            ExcludeFileLock.Release();
         }
     }
+
+    private static readonly SemaphoreSlim ExcludeFileLock = new(1, 1);
+
+    private const int ExcludeFileAttempts = 5;
 
     /// <summary>How many commits <paramref name="headRevision"/> has that <paramref name="baseRevision"/> lacks.</summary>
     public Task<int> CountCommitsAsync(string baseRevision, string headRevision, CancellationToken ct = default) =>
