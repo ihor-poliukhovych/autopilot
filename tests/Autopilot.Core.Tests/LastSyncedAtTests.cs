@@ -113,7 +113,7 @@ public sealed class LastSyncedAtTests : IDisposable
         using (var command = connection.CreateCommand())
         {
             // Back to a database from before migration 019, with the project row already in it.
-            command.CommandText = "ALTER TABLE projects DROP COLUMN last_synced_at; ALTER TABLE runs DROP COLUMN model; ALTER TABLE runs DROP COLUMN model_source; ALTER TABLE runs DROP COLUMN effort; ALTER TABLE runs DROP COLUMN effort_source; DELETE FROM schema_version WHERE version >= 19;";
+            command.CommandText = "ALTER TABLE kb_proposals DROP COLUMN rewrite_reason; ALTER TABLE projects DROP COLUMN last_synced_at; ALTER TABLE runs DROP COLUMN model; ALTER TABLE runs DROP COLUMN model_source; ALTER TABLE runs DROP COLUMN effort; ALTER TABLE runs DROP COLUMN effort_source; DELETE FROM schema_version WHERE version >= 19;";
             command.ExecuteNonQuery();
         }
 
