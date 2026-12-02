@@ -121,6 +121,15 @@ public sealed class SetupDetectionAndExplanationTests
     }
 
     [Fact]
+    public void A_different_python_failure_names_the_found_and_the_needed_version()
+    {
+        var lines = FailureExplainer.Explain("python -m pip install -e . && python -m pytest", 1,
+            "ERROR: Package 'maintplan' requires a different Python: 3.12.10 not in '<3.15,>=3.14'");
+
+        Assert.Contains(lines, l => l.Contains("found 3.12.10", StringComparison.Ordinal) && l.Contains("<3.15,>=3.14", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Unrelated_output_adds_no_hint_and_a_success_adds_nothing()
     {
         Assert.DoesNotContain(FailureExplainer.Explain("npm test", 1, "1 test failed"), l => l.Contains("setup command", StringComparison.Ordinal));
