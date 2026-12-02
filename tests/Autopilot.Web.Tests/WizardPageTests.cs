@@ -25,8 +25,8 @@ public sealed class WizardPageTests
     {
         var js = Wizard();
         Assert.DoesNotContain("Create the project", js);
-        // one on the review page, one on the advanced summary
-        Assert.Equal(2, Regex.Matches(js, Regex.Escape("'primary', type: 'button', disabled: true }, 'Add this project'")).Count);
+        // one on the review page, two on the advanced summary (all checks passed, and the choice for a repository without a passing build)
+        Assert.Equal(3, Regex.Matches(js, Regex.Escape("'primary', type: 'button', disabled: true }, 'Add this project'")).Count);
     }
 
     [Fact]
@@ -34,7 +34,7 @@ public sealed class WizardPageTests
     {
         var js = Wizard();
         Assert.Contains("h('div', { class: 'wizard' })", js);
-        Assert.Contains("'aria-label': 'Repository folder'", js);
+        Assert.Contains("'aria-label': 'Repository folder or git URL'", js);
         Assert.Contains("'Analyze the folder'", js);
         foreach (var section in new[] { "section('Project',", "section('Build and test',", "section('Paths',", "section('Task source',", "h('h2', {}, 'Checks')" })
             Assert.Contains(section, js);
@@ -299,7 +299,7 @@ public sealed class WizardPageTests
         Assert.Contains("el.classList.add('focus')", js);
         Assert.Contains("scrollIntoView", js);
         // the first Add click trusts a pass that ran on this visit on the same values
-        Assert.Contains("freshAt === edits && ready() ? last.get(6) : await check()", js);
+        Assert.Contains("(freshAt === edits || (coveredAt === edits && choice.checked())) && ready() ? last.get(6) : await check()", js);
         Assert.Contains("Prefer one setting at a time?", js);
         var css = Css();
         Assert.Contains(".wizard .review-result { position: sticky; top: 0;", css);

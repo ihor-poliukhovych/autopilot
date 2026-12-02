@@ -52,6 +52,12 @@ public sealed class PoolRunOptions
 
     public IPoolTasks? Tasks { get; init; }
 
+    /// <summary>
+    /// The id of the project's "Set up build and test" task while its setup warning is on (task 644), read again before each
+    /// task starts. While it is set, every other task is refused. Null when there is no warning.
+    /// </summary>
+    public Func<string?>? SetupTask { get; init; }
+
     /// <summary>Does the tasks labelled <c>research</c>: no triage, worktree, gate or merge; the run ends with a report for a person.</summary>
     public Research.IPoolResearch? Research { get; init; }
 
@@ -153,6 +159,7 @@ public sealed class PoolRunner(
     /// <summary>A pool pause that only says the budget is used up. It starts the pause reason the Pool page shows.</summary>
     public const string BudgetPausePrefix = "Budget used up";
 
+    private const string SetupRefusalPrefix = "setup warning:";
     private const string PersonPauseNowStop = "The pool is paused by a person. The running tasks were stopped and their work is saved.";
     private const string PersonPauseStop = "The pool is paused by a person. No new task starts; tasks already started finish.";
 
@@ -533,11 +540,12 @@ public sealed class PoolRunner(
                     var wait = WaitReason(id, info);
                     if (wait is not null)
                     {
-                        if (wait.StartsWith("dependency failed:", StringComparison.Ordinal))
+                        var setupRefusal = wait.StartsWith(SetupRefusalPrefix, StringComparison.Ordinal);
+                        if (setupRefusal || wait.StartsWith("dependency failed:", StringComparison.Ordinal))
                         {
-                            var why = wait["dependency failed:".Length..].Trim();
-                            parked.Add(Park(id, null, $"It depends on a task that did not finish ({why})."));
-                            Record(PoolRunEvent.TaskParked, id, "dependency failed");
+                            var why = wait[(setupRefusal ? SetupRefusalPrefix : "dependency failed:").Length..].Trim();
+                            parked.Add(Park(id, null, setupRefusal ? why : $"It depends on a task that did not finish ({why})."));
+                            Record(PoolRunEvent.TaskParked, id, setupRefusal ? "setup warning" : "dependency failed");
                             pending.RemoveAt(i);
                             handled.Add(id);
                             state?.ClearSlot(id);
@@ -1062,6 +1070,11 @@ public sealed class PoolRunner(
 
         string? WaitReason(string id, PoolTaskInfo info)
         {
+            if (_options.SetupTask?.Invoke() is { } setupId && !string.Equals(setupId, id, StringComparison.Ordinal))
+            {
+                return $"{SetupRefusalPrefix} The project was added without a passing build and test. Task {setupId} \"Set up build and test\" must be merged first, or turn the setup warning off on the Pool page.";
+            }
+
             foreach (var dependency in info.DependsOn)
             {
                 if (failedIds.Contains(dependency))

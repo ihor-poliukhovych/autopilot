@@ -44,6 +44,7 @@ public sealed record PreviewBody(ProjectDraft Draft, int? Skip);
 public sealed record ImportBody(bool DryRun, int? Limit);
 
 public sealed record FolderBody(string? Folder, string? BaseBranch);
+public sealed record CloneBody(string? Url, string? Parent);
 
 public sealed record NameBody(string? DisplayName);
 
@@ -100,6 +101,10 @@ internal static class Endpoints
         api.MapPost("/wizard/naming", (NamingBody b) => SetupService.NamingPreviewOf(b));
         api.MapPost("/wizard/repo-assets", (FolderBody b) => SetupService.RepoAssetsOf(b.Folder ?? string.Empty));
         api.MapPost("/wizard/check",(StepBody b, SetupService s, CancellationToken ct) => s.CheckAsync(b.Step, b.Draft, ct, b.Force));
+        // Task 645: add a project from a git URL: the proposed parent folder, the clone (a background job) and its state.
+        api.MapGet("/wizard/clone-defaults", (CloneJobs c) => new { parent = c.ProposedParent() });
+        api.MapPost("/wizard/clone", (CloneBody b, CloneJobs c) => c.Start(b.Url, b.Parent));
+        api.MapGet("/wizard/clone/{id}", (string id, CloneJobs c) => c.Get(id) is { } view ? Results.Ok(view) : Results.NotFound(new { error = "There is no such clone." }));
         api.MapPost("/wizard/models", (ProjectDraft draft, SetupService s) => s.EffectiveModels(draft));
         api.MapGet("/models/known", () => Autopilot.Core.Models.KnownModels.Default.Ids);
         api.MapPost("/wizard/azure-devops/preview", (PreviewBody b, SetupService s, CancellationToken ct) => s.PreviewAsync(b.Draft, b.Skip ?? 0, ct));
@@ -119,6 +124,13 @@ internal static class Endpoints
 
             p.Get(key);
             return Summary(new ProjectRegistry(o.Workspace).Update(key, new ProjectUpdate(DisplayName: name)));
+        });
+        // Task 644: the setup warning of a project added without a passing build and test, and its turn-off.
+        project.MapGet("/setup-warning", (string key, ProjectScopes p, WebUiOptions o) => SetupWarningOf(o, p.Get(key).Project));
+        project.MapPost("/setup-warning/off", (string key, ProjectScopes p, WebUiOptions o) =>
+        {
+            p.Get(key);
+            return SetupWarningOf(o, SetupWarning.TurnOff(new ProjectRegistry(o.Workspace), key));
         });
         project.MapGet("/setup", (string key, ProjectScopes p, SetupService s) => s.Load(p.Get(key)));
         project.MapPut("/setup", (string key, ProjectDraft draft, ProjectScopes p, SetupService s) => s.Save(p.Get(key), draft with { Key = key }));
@@ -351,6 +363,12 @@ internal static class Endpoints
         try { return new Autopilot.Core.Runs.AgentRunStore(o.Workspace, key).LastActivity(); }
         catch (Exception) { return null; }
     }
+
+    private static object SetupWarningOf(WebUiOptions o, ProjectRecord project) => new
+    {
+        on = SetupWarning.ActiveTask(o.Workspace, project) is not null,
+        task = SetupWarning.ActiveTask(o.Workspace, project),
+    };
 
     private static object Summary(ProjectRecord p) => new
     {

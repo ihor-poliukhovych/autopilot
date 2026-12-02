@@ -60,6 +60,7 @@ public static class WebUi
         builder.Services.AddSingleton(guard);
         builder.Services.AddSingleton<ProjectScopes>();
         builder.Services.AddSingleton<SetupService>();
+        builder.Services.AddSingleton<CloneJobs>();
         builder.Services.AddSingleton<TaskOperations>();
         builder.Services.AddSingleton<MergedTaskOperations>();
         builder.Services.AddSingleton<PoolOperations>();

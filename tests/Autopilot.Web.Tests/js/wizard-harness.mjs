@@ -161,7 +161,7 @@ const count = p => calls.filter(c => c === p).length;
 const all = (el, out = []) => { for (const c of el.children || []) if (c instanceof FakeElement) { out.push(c); all(c, out); } return out; };
 const button = (view, text) => all(view).find(e => e.tagName === 'button' && e.textContent === text);
 const fieldInput = (view, label) => all(view).find(e => e.className === 'field' && e.children[0]?.textContent.startsWith(label))?.children[1];
-const folderInput = view => all(view).find(e => e.tagName === 'input' && e.attrs['aria-label'] === 'Repository folder');
+const folderInput = view => all(view).find(e => e.tagName === 'input' && e.attrs['aria-label'] === 'Repository folder or git URL');
 const click = async el => { await Promise.all(fire(el, 'click')); await settle(); };
 const type = (el, value) => { el.value = value; fire(el, 'input'); };
 const routed = [];
