@@ -234,7 +234,7 @@ public sealed class PoolUnattendedTests : IDisposable
             });
 
     private Task<PoolRunResult> RunAsync(Func<string, Task<ImplementResult>> implement, int? limit = null, Func<double?>? usage = null, TimeOnly? until = null) =>
-        Runner(implement, usage, until).RunAsync(limit, Path.Combine(_temp, "report"), CancellationToken.None);
+        Runner(implement, usage, until).RunAsync(limit, Path.Combine(_temp, "report"), CancellationToken.None).NotCrashedAsync();
 
     private void Add(params string[] ids)
     {

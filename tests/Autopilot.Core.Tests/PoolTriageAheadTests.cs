@@ -51,7 +51,7 @@ public sealed class PoolTriageAheadTests : IDisposable
                 IsProcessAlive = locks is null ? null : _ => true,
                 PollInterval = TimeSpan.FromMilliseconds(20),
                 TriageAheadIdle = _idle.Turn,
-            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None).NotCrashedAsync();
 
     private int Triages(string id)
     {

@@ -24,7 +24,7 @@ public static class Wait
 
     // How often a condition is looked at. No result depends on it: it only keeps a waiting test from taking a whole
     // core (and from opening a database in a tight loop) while the code it waits for needs the machine.
-    private static readonly TimeSpan BetweenLooks = TimeSpan.FromMilliseconds(10);
+    private static readonly TimeSpan BetweenLooks = TimeSpan.FromMilliseconds(50);
 
     /// <summary>Waits until <paramref name="condition"/> holds. Use it when the code under test has no signal to wait on.</summary>
     public static Task UntilAsync(Func<bool> condition, string what) => UntilAsync(() => Task.FromResult(condition()), what);
