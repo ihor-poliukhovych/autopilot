@@ -1,5 +1,5 @@
 import { get, ApiError } from './api.js';
-import { h, clear, toast, loading, clearLive } from './dom.js';
+import { h, clear, toast, loading, clearLive, liveIndicator, mountLive, hasLive } from './dom.js';
 import * as projects from './projects.js';
 import * as inbox from './inbox.js';
 import * as home from './home.js';
@@ -10,7 +10,9 @@ import * as needs from './needs.js';
 import * as knowledge from './knowledge.js';
 import * as settings from './settings.js';
 import * as wizard from './wizard.js';
-import { pipelineHref, isOldRuns, runRedirect } from './pipelinelink.js';
+import { isOldRuns, runRedirect } from './pipelinelink.js';
+import { headerStatus } from './headerstatus.js';
+import { themeButton } from './theme.js';
 import { headerSwitch, refreshMode } from './settingsautopilot.js';
 import { parseRoute, projectPage } from './routes.js';
 import { installScopeGuard } from './projectscope.js';
@@ -43,31 +45,14 @@ const switcher = projectSwitch(document.getElementById('project-switch'), {
   onAdd: () => go('new'),
   loadCounts: (key) => get(`/projects/${encodeURIComponent(key)}/counts`),
 });
-const statusChip = document.getElementById('status-chip');
+const status = headerStatus({ chip: document.getElementById('status-chip'), readRuns: key => get(`/projects/${encodeURIComponent(key)}/runs`), readPauses: () => get('/pauses'), readState: () => get('/state'), readCounts: key => get(`/projects/${encodeURIComponent(key)}/counts`), liveIndicator, mountLive, hasLive });
 let state = { projects: [] };
 let cleanup = null;
 let lastTab = 'inbox';
 
 // ---- theme ----
-function storedTheme() { try { return localStorage.getItem('autopilot-theme'); } catch { return null; } }
-function applyTheme(theme) {
-  if (theme) document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme;
-}
-// The three theme icons in the header: auto (the system's), light, dark; the chosen one is marked with aria-pressed.
-const themeButtons = [...document.querySelectorAll('[data-theme-choice]')];
-function markTheme(theme) {
-  for (const b of themeButtons) b.setAttribute('aria-pressed', String(b.dataset.themeChoice === (theme || 'auto')));
-}
-applyTheme(storedTheme());
-markTheme(storedTheme());
-for (const b of themeButtons) {
-  b.addEventListener('click', () => {
-    const choice = b.dataset.themeChoice === 'auto' ? null : b.dataset.themeChoice;
-    applyTheme(choice);
-    markTheme(choice);
-    try { if (choice) localStorage.setItem('autopilot-theme', choice); else localStorage.removeItem('autopilot-theme'); } catch { /* the choice just is not remembered */ }
-  });
-}
+// One icon button (task 662): the current theme's icon; a click switches to the other one and the choice is remembered.
+themeButton(document.getElementById('theme-toggle'));
 
 // ---- routing ----
 function parse() {
@@ -184,9 +169,10 @@ async function route() {
   currentKey = r.name === 'project' ? r.key : null;
   if (currentKey && state.projects.some(p => p.key === currentKey)) { rememberProject(localStorage, currentKey); touchRecent(localStorage, currentKey); }
   switcher.update(state.projects, currentKey);
-  if (r.name !== 'project') statusChip.hidden = true;
+  status.show(r.name === 'project' && state.projects.some(p => p.key === r.key) ? r.key : null);
   clear(tabs).append(tabBar);
   view.replaceChildren(stage);
+  status.ensureLive();
   view.focus({ preventScroll: true });
   // A different tab or project starts at the top; picking an item inside a page keeps the scroll.
   const pageId = r.name === 'project' ? `${r.key}/${lastTab}` : r.name;
@@ -199,14 +185,6 @@ function renderTabs(bar, r, current) {
     const link = h('a', { href: `#/p/${encodeURIComponent(r.key)}/${id}` }, label);
     if (id === current) link.setAttribute('aria-current', 'page');
     bar.append(link);
-    if (id === 'pipeline') {
-      get(`/projects/${encodeURIComponent(r.key)}/runs`).then(d => {
-        statusChip.hidden = false;
-        statusChip.className = 'chip ' + (d.status.busy ? 'run' : '');
-        statusChip.replaceChildren(h('span', { class: 'dot' }), d.status.busy ? 'Run active' : 'Idle');
-        statusChip.href = pipelineHref(r.key, d.status.busy);
-      }).catch(() => { statusChip.hidden = true; });
-    }
     if (id === 'inbox') {
       get(`/projects/${encodeURIComponent(r.key)}/inbox`).then(items => {
         link.querySelector('.count')?.remove();

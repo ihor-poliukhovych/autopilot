@@ -142,12 +142,6 @@ pre { background: var(--log); border: 1px solid var(--line); border-radius: var(
 .chip.run .dot { background: var(--green); animation: dot-pulse 1.6s ease-out infinite; }
 .chip.warn { background: var(--amber-soft); color: var(--amber-text); }
 .chip.ok { background: var(--green-soft); color: var(--green); }
-/* Theme icons: auto, light, dark; the chosen one is blue. */
-.theme-icons { display: inline-flex; gap: 2px; }
-.theme-icons button { all: unset; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--muted); cursor: pointer; }
-.theme-icons button:hover { background: var(--raised); color: var(--text); }
-.theme-icons button[aria-pressed="true"] { color: var(--blue); }
-.theme-icons button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .tabs { max-width: var(--page-max); margin-inline: auto; padding: 0 var(--page-pad); display: flex; gap: 4px; margin-top: 16px; flex-wrap: wrap; background: linear-gradient(var(--line), var(--line)) var(--page-pad) 100% / calc(100% - 2 * var(--page-pad)) 2px no-repeat; }
 /* The 2px line under the tabs spans the column inside the side padding, like the header content. */
 .tabs a { display: inline-flex; align-items: center; min-height: var(--h-tab); padding: 8px 14px 10px; margin-bottom: -2px; color: var(--muted); text-decoration: none; border-bottom: 3px solid transparent; border-radius: 6px 6px 0 0; white-space: nowrap; font-weight: 600; letter-spacing: .02em; }
@@ -253,11 +247,11 @@ button.link:disabled { background: none; }
 @media (prefers-reduced-motion: reduce) { .dot.now, .dot.flash, .chip.run .dot { animation: none; } }
 
 /* Autopilot mode (PR #47): the header switch, the badge and the Pool banner. Violet, so it never reads as a link or as running. */
-.apm { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; height: 28px; padding: 0 11px 0 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font: 600 12px/1 var(--sans); }
+.apm { padding: 0 10px 0 8px; color: var(--muted); }
 .apm .knob { position: relative; width: 26px; height: 16px; border-radius: 8px; background: var(--unlit); flex: none; transition: background-color .15s; }
 .apm .knob::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); transition: transform .15s; }
 .apm:hover:not(:disabled) { border-color: var(--track); color: var(--text); }
-.apm[aria-checked="true"] { border-color: var(--violet); background: color-mix(in srgb, var(--violet) 14%, transparent); color: var(--violet); }
+.apm[aria-checked="true"] { border-color: color-mix(in srgb, var(--violet) 60%, var(--line)); background: color-mix(in srgb, var(--violet) 8%, var(--surface)); color: var(--text); }
 .apm[aria-checked="true"] .knob { background: var(--violet); }
 .apm[aria-checked="true"] .knob::after { transform: translateX(10px); }
 .apm-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--violet); color: var(--surface); font: 800 10.5px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
@@ -772,14 +766,13 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
   :root { --page-pad: 16px; }
   main { padding: var(--s4) var(--page-pad) 4rem; }
   .topbar { padding: 12px var(--page-pad) 0; gap: 8px 10px; }
-  .topbar-end { gap: 8px; margin-left: 0; width: 100%; position: relative; }
+  .topbar-end { position: relative; }
   .update-host { position: static; }
   .update-pill { min-height: var(--h-touch); min-width: var(--h-touch); justify-content: center; }
   .update-pill-label { display: none; }
   .update-pop { width: min(340px, 100%); }
   .brand { font-size: 18px; }
   .ps-btn { max-width: 52vw; min-width: 0; }
-  .apm { padding-right: 9px; }
   .tabs { padding: 0 var(--page-pad); flex-wrap: wrap; }
   .tabs a { flex-shrink: 0; white-space: nowrap; padding: 8px 10px 10px; }
   table.stack-sm thead { display: none; }
@@ -802,7 +795,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 /* The live indicator (D-047, styled by D-050): one component for every page that reads itself again (js/dom.js
    liveIndicator). A 30px pill: the dot beats once per read, the tick bar fills toward the next read, the 24px round
    icon spins while it loads. A failed read turns the dot red and says "Not updated since hh:mm:ss". */
-.live { position: relative; display: inline-flex; align-items: center; gap: 10px; height: 30px; padding: 0 4px 0 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); overflow: hidden; white-space: nowrap; font-size: 12.5px; color: var(--muted); }
+.live { --live-every: 10s; position: relative; display: inline-flex; align-items: center; gap: 10px; height: 30px; padding: 0 4px 0 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); overflow: hidden; white-space: nowrap; font-size: 12.5px; color: var(--muted); }
 .live b { font-family: var(--mono); font-weight: 600; color: var(--text); }
 .live .every { color: var(--faint); }
 .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--unlit); flex: none; }
@@ -811,7 +804,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .live.beat[data-state="ok"] .live-dot { animation: live-beat .9s ease-out; }
 @keyframes live-beat { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 60%, transparent); } 100% { box-shadow: 0 0 0 7px transparent; } }
 .live .tick { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: color-mix(in srgb, var(--blue) 45%, transparent); transform-origin: left; transform: scaleX(0); }
-.live.beat[data-state="ok"] .tick { animation: live-tick 10s linear forwards; }
+.live.beat[data-state="ok"] .tick { animation: live-tick var(--live-every, 10s) linear forwards; }
 .live[data-state="error"] .tick { display: none; }
 @keyframes live-tick { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .live .refresh { all: unset; display: inline-grid; place-items: center; width: 24px; height: 24px; box-sizing: border-box; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--blue) 55%, transparent); color: var(--link); cursor: pointer; flex: none; }
@@ -2097,6 +2090,59 @@ button.more { font-size: 12px; }
   .tm-change { margin-left: 0; width: 100%; }
 }
 
+/* ===== Header controls (task 662): one style. Every control of the header is .hc: 30px high, 6px radius, one border
+   colour, 12.5px semibold (the button system of task 646). Project, status box, Autopilot mode, theme, Feedback, Update. */
+.hc { box-sizing: border-box; height: 30px; min-height: 30px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: 600 12.5px/1 var(--sans); white-space: nowrap; text-decoration: none; cursor: pointer; }
+.hc:hover:not(:disabled), a.hc:hover { background: var(--raised); border-color: var(--line); text-decoration: none; }
+.hc:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.hc.i { width: 30px; padding: 0; color: var(--muted); }
+.hc.i:hover { color: var(--text); }
+.hc.i svg { width: 16px; height: 16px; }
+.hc.g { border-color: transparent; background: transparent; color: var(--link); padding: 0 6px; }
+.hc.g:hover:not(:disabled) { background: transparent; text-decoration: underline; }
+/* The Update pill keeps working (it reads the update state and fills the footer version) but is not shown in the header (owner, 2 Dec). */
+.update-host { display: none; }
+.topbar-end { gap: 8px; }
+/* The status box: the pool state (dot and word, a link to the Pool page), the time of the last read and the refresh icon of the page. */
+.hdr-status { position: relative; overflow: hidden; gap: 10px; padding: 0 4px 0 10px; cursor: default; }
+.hdr-status:not(:has(> .hdr-state:not([hidden]), > .header-live:not([hidden]))) { display: none; }
+.hdr-state { display: inline-flex; align-items: center; gap: 7px; color: var(--text); text-decoration: none; }
+.hdr-state:hover { text-decoration: none; }
+.hdr-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--unlit); flex: none; }
+.hdr-state[data-tone="run"] .hdr-dot { background: var(--green); animation: dot-pulse 1.6s ease-out infinite; }
+.hdr-state[data-tone="paused"] .hdr-dot { background: var(--amber); }
+.hdr-state[data-tone="paused"] .hdr-word { color: var(--amber-text); }
+.hdr-state[data-tone="failed"] .hdr-dot, .hdr-status:has(.live[data-state="error"]) .hdr-dot { background: var(--red); }
+.hdr-state[data-tone="failed"] .hdr-word { color: var(--red); }
+.hdr-word { text-decoration: underline transparent 1px; text-underline-offset: 3px; }
+.hdr-state:hover .hdr-word { text-decoration-color: currentColor; }
+.hdr-status .header-live { display: inline-flex; }
+.hdr-status .live { position: static; height: auto; padding: 0; gap: 6px; border: 0; border-radius: 0; background: none; overflow: visible; font-size: 12px; }
+.hdr-status .live-dot, .hdr-status .live-label, .hdr-status .every, .hdr-status .live > span:nth-child(2), .hdr-status .live .tick { display: none; }  /* owner, 2 Dec: no refresh time and no bar in the box; the time is in the tooltip */
+.hdr-status .live b { font-weight: 500; font-size: 12px; color: var(--muted); }
+.hdr-status .live .refresh { width: 22px; height: 22px; border: 0; border-radius: 4px; color: var(--muted); }
+.hdr-status .live .refresh:hover:not(:disabled) { background: var(--raised); color: var(--link); border-color: transparent; }
+.hdr-status .live .tick { height: 2px; border-radius: 0; }
+.hdr-state:not([hidden]) + .header-live:not([hidden]) { padding-left: 10px; border-left: 1px solid var(--line); margin-left: -2px; }
+/* Autopilot mode: the same box with its switch; violet only on the switch and a violet-tinted border when on. */
+.apm .knob { margin-right: 0; }
+/* The theme button and Feedback are in the project menu at phone width. */
+.ps-extras { display: none; }
+@media (max-width: 640px) {
+  .topbar { flex-wrap: nowrap; }
+  .topbar-end { width: auto; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .ps-btn .ps-label { display: none; }
+  .ps-btn { max-width: none; padding: 0 8px; }
+  .apm { padding: 0 8px; }
+  .apm-label { display: none; }
+  #theme-toggle, #feedback-btn { display: none; }
+  .ps-extras { display: block; }
+  .ps-extra { width: 100%; justify-content: flex-start; min-height: 44px; border-color: transparent; background: transparent; }
+  .hdr-status { gap: 8px; }
+  .hdr-word { display: none; }
+  .hdr-state:not([hidden]) + .header-live:not([hidden]) { padding-left: 0; border-left: 0; margin-left: 0; }
+}
+
 /* Settings page (settings.js): stats strip, a 340px left column with one 36px row per group and the Save panel,
    group header bands on the right. Every rule is scoped to .settings-page; 44px touch sizes are in the touch block. */
 .settings-page .settings-stats { height: auto; min-height: 34px; flex-wrap: wrap; justify-content: flex-start; gap: var(--sp-4) var(--sp-16); padding: var(--sp-6) var(--sp-12); }
@@ -2146,4 +2192,3 @@ button.more { font-size: 12px; }
 .settings-page .set-result { display: flex; justify-content: space-between; gap: var(--sp-8); width: 100%; min-height: 32px; background: transparent; border: 0; color: var(--text); text-align: left; padding: 0; }
 .settings-page .set-found { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 6px; }
 @media (max-width: 760px) { .settings-page .set-bar-box { bottom: 0; } .settings-page .set-result { min-height: 44px; align-items: center; } .settings-page .set-bar button { flex: 1 1 auto; } .settings-page .set-row-value { max-width: 60%; } }
-
