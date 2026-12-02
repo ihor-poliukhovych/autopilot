@@ -76,12 +76,29 @@ function metaOf(item, node) {
   return parts.join(' · ');
 }
 
-/** A triage job of the row: running now, or the last one failed. */
-function triageNote(job) {
-  if (!job) return null;
-  if (job.isActive) return h('span', { class: 'tt-note now' }, 'triage running');
-  if (job.status === 'failed') return h('span', { class: 'tt-note bad', title: job.message || 'See the job log.' }, 'triage failed');
-  return null;
+/**
+ * The Triage cell of a row as three things (#639): one status chip, one grey reason sentence and one action.
+ * `action` is 'run' (never triaged), 'again' (triage failed or the verdict is out of date) or null. No new data:
+ * it reads the triage of the item and the last triage job.
+ */
+export function triageCellView(item, job) {
+  const pill = triagePill(item);
+  const t = item && item.triage;
+  const stale = !!(t && t.stale);
+  const failed = !!(job && !job.isActive && job.status === 'failed');
+  const running = !!(job && job.isActive);
+  const closed = !!(item && item.closed);
+  let chip = pill.text;
+  let cls = pill.cls;
+  let reason = '';
+  let action = null;
+  if (running) reason = 'Triage is running.';
+  else if (stale && failed) { chip = 'Stale triage'; cls = 'human'; reason = 'Triage failed; the earlier verdict is out of date.'; action = 'again'; }
+  else if (stale) { chip = 'Stale triage'; cls = 'human'; reason = t.rulesChanged ? 'The triage rules changed; the earlier verdict is out of date.' : 'The text changed; the earlier verdict is out of date.'; action = 'again'; }
+  else if (failed) { reason = t ? 'Triage failed; the earlier verdict still stands.' : 'Triage failed; the task is not triaged yet.'; action = t ? 'again' : 'run'; }
+  else if (!t) action = 'run';
+  if (closed || running) action = null;
+  return { chip, cls, reason, action, title: failed && job.message ? job.message : null };
 }
 
 /**
@@ -171,8 +188,7 @@ export function renderTable(box, rows, opts) {
       metaLine = meta ? h('div', { class: 'tt-meta' }, meta) : null;
     }
 
-    const pill = item && !isGroup ? triagePill(item) : null;
-    const stale = item && item.triage && item.triage.stale;
+    const view = item && !isGroup ? triageCellView(item, triageJobs[id]) : null;
     // A group, or a closed task (the tree has it, the list of open items does not), shows its tree status instead of dots.
     // A group's "needs you" is the red chip next to its title, so the stage text is left out for it.
     const status = n => h('div', { class: 'tt-steps' }, n.counts && n.status === 'needs you' ? null
@@ -185,12 +201,13 @@ export function renderTable(box, rows, opts) {
     row.append(lead,
       h('div', { class: 'tt-col tt-c0 tt-task' },
         h('div', { class: 'tt-title' }, h('span', { class: 'tt-id' }, `#${id}`), h('span', { class: 'tt-ttl', title }, title), needChipEl(group), metaLine)),
-      h('div', { class: 'tt-col tt-c1' }, pill ? h('span', { class: `tt-tri ${pill.cls}` }, h('i', { 'aria-hidden': 'true' }), pill.text) : null,
-        stale ? h('span', { class: 'tt-stale', 'data-part': 'stale-triage', title: item.triage.rulesChanged ? 'The triage rules changed since this verdict' : 'The text changed since triage' }, 'Stale triage') : null,
-        // A task that was never triaged offers its next step right in the row (task 597).
-        onTriage && item && !isGroup && !item.triage && !item.closed && !(triageJobs[id] && triageJobs[id].isActive)
-          ? h('button', { type: 'button', class: 'primary sm tt-run-triage', 'data-action': 'run-triage', onclick: ev => { ev.stopPropagation(); onTriage(ev.currentTarget, id); } }, 'Run triage') : null,
-        triageNote(triageJobs[id])),
+      h('div', { class: 'tt-col tt-c1' }, view ? [
+        h('span', { class: `tt-tri ${view.cls}`, 'data-part': 'tri-chip' }, h('i', { 'aria-hidden': 'true' }), view.chip),
+        view.reason ? h('span', { class: 'tt-reason', 'data-part': 'tri-reason', title: view.title }, view.reason) : null,
+        // Never triaged offers Run triage, a failed or out-of-date verdict offers Triage again: the existing triage call (task 597, 639).
+        onTriage && view.action
+          ? h('button', { type: 'button', class: `${view.action === 'run' ? 'primary ' : ''}sm tt-run-triage`, 'data-action': view.action === 'run' ? 'run-triage' : 'triage-again', onclick: ev => { ev.stopPropagation(); onTriage(ev.currentTarget, id); } }, view.action === 'run' ? 'Run triage' : 'Triage again') : null,
+      ] : null),
       h('div', { class: 'tt-col tt-c2' }, steps),
       h('div', { class: 'tt-col tt-c3 tt-labels' }, labels.map(l => h('span', { class: `tt-label ${labelClass(l)}` }, l))),
       h('div', { class: 'tt-col tt-c4 tt-last', title: when || null }, shortWhen(when)));

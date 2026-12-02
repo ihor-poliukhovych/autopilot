@@ -103,7 +103,7 @@ public sealed class CompactTasksPageTests
         Assert.Contains("1 of 2 done", v.GetProperty("groupMeta").GetString());
         Assert.Equal(["1/2"], v.GetProperty("progress").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("queue #3 · depends on #12", v.GetProperty("openMeta").GetString());
-        Assert.Equal("Agent-readyStale triage", v.GetProperty("openTriage").GetString());
+        Assert.Equal("Stale triageThe text changed; the earlier verdict is out of date.", v.GetProperty("openTriage").GetString());
         Assert.Equal("Step 2 of 7: Qualify · waits for you", v.GetProperty("openStage").GetString());
         Assert.Equal(["tt-label p1", "tt-label "], v.GetProperty("openLabels").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("Done · closed", v.GetProperty("closedStage").GetString());
