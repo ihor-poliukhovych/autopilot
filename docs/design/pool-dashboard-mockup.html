@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pool page header and dashboard: mockup</title>
+<style>
+:root{--page:#1e1e1e;--surface:#252423;--raised:#2d2c2b;--log:#1b1a19;--line:#3b3a39;--line-soft:#323130;--text:#f3f2f1;--muted:#c8c6c4;--faint:#a19f9d;--blue:#4fa3e3;--green:#54b054;--amber:#f1a940;--amber-text:#f1a940;--red:#e05a52;--violet:#b4a0e5;--unlit:#605e5c;--q-bg:#3a3226;
+--blue-soft:color-mix(in srgb,var(--blue) 14%,transparent);--green-soft:color-mix(in srgb,var(--green) 14%,transparent);--amber-soft:color-mix(in srgb,var(--amber) 16%,transparent);--red-soft:color-mix(in srgb,var(--red) 12%,transparent);
+--sans:Overpass,"Segoe UI",system-ui,sans-serif;--mono:"Overpass Mono",Consolas,ui-monospace,monospace}
+:root[data-theme=light]{--page:#faf9f8;--surface:#fff;--raised:#f3f2f1;--log:#f3f2f1;--line:#d2d0ce;--line-soft:#e1dfdd;--text:#201f1e;--muted:#605e5c;--faint:#6f6d6b;--blue:#0078d4;--green:#107c10;--amber:#c87d0a;--amber-text:#8a5300;--red:#c4314b;--violet:#8764b8;--unlit:#c8c6c4;--q-bg:#fdf3e1}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--text);font:13px/1.45 var(--sans)}
+main{max-width:1000px;margin:0 auto;padding:16px;overflow-wrap:anywhere}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:0 0 8px}h3{font-size:13px;margin:0 0 6px}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.frames{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;align-items:flex-start}
+.frame{flex:1 1 460px;min-width:0}
+.frame.phone{flex:0 0 375px;max-width:375px}
+.cap{font-size:12px;color:var(--muted);margin:0 0 6px}.cap b{color:var(--text)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+button,.btn{font:inherit;font-weight:600;border-radius:6px;border:1px solid var(--line);background:var(--raised);color:var(--text);padding:5px 12px;cursor:pointer;text-decoration:none;display:inline-block}
+button.primary{background:var(--blue);border-color:var(--blue);color:var(--surface)}
+button.danger{border-color:var(--red);color:var(--red)}
+button.link{background:none;border:0;color:var(--blue);padding:0}
+button[disabled]{opacity:.55;cursor:not-allowed}
+.phone button,.phone .btn{min-height:44px}
+a{color:var(--blue)}
+.chip{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;background:var(--raised);white-space:nowrap}
+.chip.green{background:var(--green-soft);color:var(--green)}.chip.red{background:var(--red-soft);color:var(--red)}.chip.amber{background:var(--amber-soft);color:var(--amber-text)}.chip.blue{background:var(--blue-soft);color:var(--blue)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--unlit);vertical-align:middle}
+.dot.g{background:var(--green)}.dot.r{background:var(--red)}.dot.a{background:var(--amber)}.dot.b{background:var(--blue)}
+input[type=text],input[type=number],textarea,select{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:5px 8px;width:100%}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}.seg span{padding:4px 12px;border-right:1px solid var(--line)}.seg span:last-child{border:0}.seg .on{background:var(--blue);color:var(--surface);font-weight:600}
+.toggle{display:inline-block;width:34px;height:18px;border-radius:9px;background:var(--blue);position:relative;vertical-align:middle}.toggle:after{content:"";position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--surface)}
+.scrim{background:color-mix(in srgb,#000 55%,transparent);border-radius:8px;padding:18px;display:flex;justify-content:center}
+.dialog{background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.4);width:100%;max-width:520px;padding:14px 16px}
+.dialog .foot{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.note{margin-top:18px;padding:10px 14px;border-left:3px solid var(--violet);background:var(--raised);border-radius:0 8px 8px 0;font-size:12px}
+.note ol,.note ul{margin:4px 0 0;padding-left:18px}
+.tag{display:inline-block;min-width:18px;text-align:center;border-radius:9px;background:var(--violet);color:var(--surface);font-size:11px;font-weight:700;padding:0 5px;margin-right:4px}
+pre{margin:6px 0 0;padding:8px 10px;background:var(--log);border:1px solid var(--line-soft);border-radius:6px;font:12px/1.4 var(--mono);white-space:pre-wrap}
+code{font-family:var(--mono);font-size:12px}
+
+.b{font:600 12px/1 var(--sans);height:28px;padding:0 10px;border-radius:6px;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surface);color:var(--text);white-space:nowrap}
+.b.p{background:var(--blue);border-color:var(--blue);color:var(--surface)}
+.ph{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.ph h1{margin:0;font-size:20px}
+.upd{font-size:12px;color:var(--muted);font-family:var(--mono)}
+.dash{background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.warn{display:flex;gap:10px;align-items:center;padding:8px 14px;background:var(--amber-soft);color:var(--amber-text);font-size:12px;border-bottom:1px solid var(--line-soft)}
+.warn b{color:var(--amber-text)}
+.prog{padding:14px 16px 6px}
+.ptop{display:flex;align-items:baseline;gap:10px;margin-bottom:8px}
+.ptop .big{font-size:26px;font-weight:700}
+.ptop .of{color:var(--muted)}
+.ptop .eta{margin-left:auto;color:var(--muted);font-size:12px}
+.sbar{display:flex;height:10px;border-radius:5px;overflow:hidden;gap:2px;background:var(--raised)}
+.sbar i{display:block;height:100%}
+.leg{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:12px}
+.leg a{display:inline-flex;align-items:center;gap:6px;color:var(--text);text-decoration:none;padding:2px 0}
+.leg a:hover{text-decoration:underline}
+.leg i{width:10px;height:10px;border-radius:3px;display:inline-block}
+.leg .n{font-weight:700}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--line-soft);margin-top:12px}
+.tile{padding:10px 16px;border-right:1px solid var(--line-soft)}
+.tile:last-child{border-right:0}
+.tile .k{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.tile .v{font-size:20px;font-weight:700;margin-top:2px}
+.tile .s{font-size:12px;color:var(--muted)}
+.tile.att .v{color:var(--amber-text)}
+.meta{display:flex;flex-wrap:wrap;gap:4px 14px;padding:8px 16px;border-top:1px solid var(--line-soft);font-size:12px;color:var(--muted);background:var(--raised)}
+.meta code{font-size:12px}
+.phone .tiles{grid-template-columns:1fr 1fr}.phone .tile:nth-child(2){border-right:0}.phone .tile:nth-child(-n+2){border-bottom:1px solid var(--line-soft)}
+</style>
+</head>
+<body>
+<main>
+<div class="top"><div><h1>Pool page header and dashboard: mockup</h1><div class="muted">Owner feedback of 2 Dec: the header line, the tiles and the Progress card repeat the same numbers; make it one simpler dashboard.</div></div>
+<button onclick="var r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'">Switch dark / light</button></div>
+<div class="frames">
+<div class="frame" style="flex-basis:100%"><p class="cap"><span class="tag">1</span><b>Pool header and one dashboard card, no repeats.</b> The header keeps only the name, the state and Run pool (no ⋮ menu). One card: the self-check warning on top (only when there is a problem), then the progress: one number (78%), "188 of 240 tasks done" and the time left; the bar is split by state and its legend is the only list of counts (each count links to the filtered list). Four tiles below: Slots, This run, Waiting for you, Agent runs today. The started time, the integration branch, the final PR and the merge rate go to one quiet line at the bottom. Removed: the separate Queue and Done tiles, the chips above the bar, the repeated count line under it and "plus 2 waiting for you, not in the estimate" (the estimate says it counts only what the pool can do; waiting-for-you is its own tile).</p><div class="ph"><h1>Pool</h1><span class="chip"><span class="dot"></span> Not running</span><span style="flex:1"></span><span class="upd">Updated 15:51:17 ↻</span><button class="b p">Run pool</button></div><div class="dash"><div class="warn"><b>Self-check 110 min ago:</b> 3 of 4 slots idle while 45 tasks wait. The pool may not be running. <a href="#" style="margin-left:auto">Why?</a></div><div class="prog"><div class="ptop"><span class="big">78%</span><span class="of">188 of 240 tasks done</span><span class="eta">about 30 h left · Thu 22:40</span></div><div class="sbar"><i style="width:79%;background:var(--green)"></i><i style="width:0.5%;background:var(--blue)"></i><i style="width:1%;background:var(--amber)"></i><i style="width:4.5%;background:var(--violet)"></i><i style="width:15%;background:var(--unlit)"></i></div><div class="leg"><a href="#"><i style="background:var(--green)"></i><span class="n">188</span> done</a><a href="#"><i style="background:var(--blue)"></i><span class="n">0</span> running</a><a href="#"><i style="background:var(--amber)"></i><span class="n">2</span> wait for you</a><a href="#"><i style="background:var(--violet)"></i><span class="n">11</span> wait for another task</a><a href="#"><i style="background:var(--unlit)"></i><span class="n">37</span> wait for a slot</a></div></div><div class="tiles"><div class="tile"><div class="k">Slots</div><div class="v">0 / 4</div><div class="s">busy now</div></div>
+<div class="tile"><div class="k">This run</div><div class="v">5 / 55</div><div class="s">merged since 10:40</div></div>
+<div class="tile att"><div class="k">Waiting for you</div><div class="v">2</div><div class="s"><a href="#">#623, #590 in the Inbox</a></div></div>
+<div class="tile"><div class="k">Agent runs today</div><div class="v">349</div><div class="s">of 2000 allowed</div></div></div><div class="meta"><span>Started 10:40</span><span>·</span><code>integration/20261127</code><span>·</span><span><a href="#">Final PR (draft) ↗</a> checking</span><span>·</span><span>1.6 merged an hour (last 3 h)</span></div></div></div>
+<div class="frame" style="flex-basis:100%"><p class="cap"><span class="tag">2</span><b>No problem:</b> no warning strip.</p><div class="ph"><h1>Pool</h1><span class="chip"><span class="dot"></span> Not running</span><span style="flex:1"></span><span class="upd">Updated 15:51:17 ↻</span><button class="b p">Run pool</button></div><div class="dash"><div class="prog"><div class="ptop"><span class="big">78%</span><span class="of">188 of 240 tasks done</span><span class="eta">about 30 h left · Thu 22:40</span></div><div class="sbar"><i style="width:79%;background:var(--green)"></i><i style="width:0.5%;background:var(--blue)"></i><i style="width:1%;background:var(--amber)"></i><i style="width:4.5%;background:var(--violet)"></i><i style="width:15%;background:var(--unlit)"></i></div><div class="leg"><a href="#"><i style="background:var(--green)"></i><span class="n">188</span> done</a><a href="#"><i style="background:var(--blue)"></i><span class="n">0</span> running</a><a href="#"><i style="background:var(--amber)"></i><span class="n">2</span> wait for you</a><a href="#"><i style="background:var(--violet)"></i><span class="n">11</span> wait for another task</a><a href="#"><i style="background:var(--unlit)"></i><span class="n">37</span> wait for a slot</a></div></div><div class="tiles"><div class="tile"><div class="k">Slots</div><div class="v">0 / 4</div><div class="s">busy now</div></div>
+<div class="tile"><div class="k">This run</div><div class="v">5 / 55</div><div class="s">merged since 10:40</div></div>
+<div class="tile att"><div class="k">Waiting for you</div><div class="v">2</div><div class="s"><a href="#">#623, #590 in the Inbox</a></div></div>
+<div class="tile"><div class="k">Agent runs today</div><div class="v">349</div><div class="s">of 2000 allowed</div></div></div><div class="meta"><span>Started 10:40</span><span>·</span><code>integration/20261127</code><span>·</span><span><a href="#">Final PR (draft) ↗</a> checking</span><span>·</span><span>1.6 merged an hour (last 3 h)</span></div></div></div>
+<div class="frame phone"><p class="cap"><span class="tag">3</span><b>375px.</b> Tiles in two rows.</p><div class="phone"><div class="ph"><h1>Pool</h1><span class="chip"><span class="dot"></span> Not running</span><span style="flex:1"></span><span class="upd">Updated 15:51:17 ↻</span><button class="b p">Run pool</button></div><div class="dash"><div class="warn"><b>Self-check 110 min ago:</b> 3 of 4 slots idle while 45 tasks wait. The pool may not be running. <a href="#" style="margin-left:auto">Why?</a></div><div class="prog"><div class="ptop"><span class="big">78%</span><span class="of">188 of 240 tasks done</span><span class="eta">about 30 h left · Thu 22:40</span></div><div class="sbar"><i style="width:79%;background:var(--green)"></i><i style="width:0.5%;background:var(--blue)"></i><i style="width:1%;background:var(--amber)"></i><i style="width:4.5%;background:var(--violet)"></i><i style="width:15%;background:var(--unlit)"></i></div><div class="leg"><a href="#"><i style="background:var(--green)"></i><span class="n">188</span> done</a><a href="#"><i style="background:var(--blue)"></i><span class="n">0</span> running</a><a href="#"><i style="background:var(--amber)"></i><span class="n">2</span> wait for you</a><a href="#"><i style="background:var(--violet)"></i><span class="n">11</span> wait for another task</a><a href="#"><i style="background:var(--unlit)"></i><span class="n">37</span> wait for a slot</a></div></div><div class="tiles"><div class="tile"><div class="k">Slots</div><div class="v">0 / 4</div><div class="s">busy now</div></div>
+<div class="tile"><div class="k">This run</div><div class="v">5 / 55</div><div class="s">merged since 10:40</div></div>
+<div class="tile att"><div class="k">Waiting for you</div><div class="v">2</div><div class="s"><a href="#">#623, #590 in the Inbox</a></div></div>
+<div class="tile"><div class="k">Agent runs today</div><div class="v">349</div><div class="s">of 2000 allowed</div></div></div><div class="meta"><span>Started 10:40</span><span>·</span><code>integration/20261127</code><span>·</span><span><a href="#">Final PR (draft) ↗</a> checking</span><span>·</span><span>1.6 merged an hour (last 3 h)</span></div></div></div></div>
+</div>
+<div class="note"><b>Notes for the builder.</b> Static mockup, sketch only: build with the classes and tokens of app.css (docs/ui-tokens.md); the CSS here is not to be copied. Sample data is neutral. Nothing is shown that the task does not ask for.</div>
+</main>
+</body></html>
