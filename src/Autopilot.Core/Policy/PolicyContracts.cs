@@ -35,7 +35,12 @@ public sealed record ToolPolicy(
     /// The stall check: the run stops after this many tool calls in a row with no new file change and no new build or
     /// test run. 0 or less: no stall check (the roles that only read).
     /// </summary>
-    int StallCalls = 0);
+    int StallCalls = 0,
+    /// <summary>
+    /// Absolute folders outside the worktree where the file tools may read and write (the extra write folders of a
+    /// scheduled prompt). Only a full path inside one of them counts; Bash keeps refusing absolute paths. Null or empty: none.
+    /// </summary>
+    IReadOnlyList<string>? ExtraFolders = null);
 
 /// <summary>A tool call as Claude Code sends it to a PreToolUse hook.</summary>
 public sealed record ToolCall(string ToolName, JsonElement ToolInput);

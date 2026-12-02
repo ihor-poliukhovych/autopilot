@@ -64,6 +64,7 @@ public static class WebUi
         builder.Services.AddSingleton<TaskOperations>();
         builder.Services.AddSingleton<MergedTaskOperations>();
         builder.Services.AddSingleton<PoolOperations>();
+        builder.Services.AddSingleton<ScheduleOperations>();
         builder.Services.AddSingleton<ModelOperations>();
         builder.Services.AddSingleton<NotificationOperations>();
         builder.Services.AddSingleton(_ => new IntakeOperations(options.IssueReader));
@@ -102,6 +103,8 @@ public static class WebUi
         var key = guard.RequiresKey ? options.SessionKey ?? UiAccess.GetOrCreateKey(new WorkspaceSettings(options.Workspace)) : null;
         started(new UiStart(port, UiAccess.Address(port), key is null ? null : UiAccess.Address(port, key), guard.RequiresKey));
         _ = Task.Run(() => WarmUp(app), CancellationToken.None);
+        // Events that automations wait for (a label, a finished pool run, a failed task run) are looked for every minute.
+        _ = Task.Run(() => new ScheduleEventWatcher(options).RunAsync(ct), CancellationToken.None);
         try
         {
             await app.WaitForShutdownAsync(ct).ConfigureAwait(false);

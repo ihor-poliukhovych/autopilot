@@ -28,7 +28,7 @@ public enum PrNoticeKind { NewComment, VoteChanged, CheckFailed, LimitReached, E
 public sealed record PrNotice(PrNoticeKind Kind, string Message, bool AsksPerson);
 
 /// <summary>
-/// What the pull request watcher needs from a tracker (D-073). It reads, and it tells a person. It has no way to push,
+/// What the pull request watcher needs from a tracker (D-074). It reads, and it tells a person. It has no way to push,
 /// mark a pull request ready or merge it: the watcher cannot do what the interface does not offer. Azure DevOps comes
 /// first; tests use a fake.
 /// </summary>

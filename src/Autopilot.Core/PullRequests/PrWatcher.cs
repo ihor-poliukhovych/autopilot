@@ -16,7 +16,7 @@ public sealed record PrWatchResult(PrWatchOutcome Outcome, string? StopReason = 
 
 /// <summary>
 /// Follows one open pull request: new comments, changed votes and failed checks. It reports them and asks a person where an
-/// answer is needed. It never fixes, pushes, marks ready or merges (D-073). Every watch has finite limits on polls, time,
+/// answer is needed. It never fixes, pushes, marks ready or merges (D-074). Every watch has finite limits on polls, time,
 /// cost and failed check runs; when one is hit the watch stops once and asks a person.
 /// </summary>
 public sealed class PrWatcher

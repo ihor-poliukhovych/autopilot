@@ -124,6 +124,9 @@ public static class InboxKinds
     /// <summary>The pool is paused by itself (usage limit, sign-in, infrastructure): one item for the whole pause, not one per task.</summary>
     public const string Paused = "paused";
 
+    /// <summary>A prompt schedule whose latest run failed or stopped; the id is the schedule's id.</summary>
+    public const string Schedule = "schedule";
+
     /// <summary>The id of the paused item: it belongs to the pool, not to a task.</summary>
     public const string PausedId = "pool";
 }
@@ -473,7 +476,10 @@ public sealed class TaskOperations(WebUiOptions options)
         var pause = await PoolRestarts.MarkAsync(scope, store.CurrentPause(), ct).ConfigureAwait(false) is { } current && !PoolStateStore.IsPersonPause(current)
             ? new[] { new InboxItem(InboxKinds.Paused, InboxKinds.PausedId, PausedTitle(current), current.CreatedAt, current.Reason, null, current) }
             : [];
-        return [.. pause.Concat(questions.Concat(parked).Concat(reports).OrderBy(i => i.CreatedAt))];
+        // A schedule whose latest run failed or stopped is one item, linked to the schedule (not a task).
+        var schedules = ScheduleInbox.Entries(new PromptScheduleStore(scope.Workspace, scope.Project.Key))
+            .Select(e => new InboxItem(InboxKinds.Schedule, e.ScheduleId, e.Title, e.At, e.Detail, null));
+        return [.. pause.Concat(questions.Concat(parked).Concat(reports).Concat(schedules).OrderBy(i => i.CreatedAt))];
     }
 
     // A question about a task that was checked as already done becomes an item that offers to close it.

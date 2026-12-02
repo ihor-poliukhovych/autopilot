@@ -58,12 +58,12 @@ public sealed class NavigationLayoutTests
     }
 
     [Fact]
-    public void Tab_bar_is_exactly_Inbox_Tasks_Pipeline_Pool_Knowledge_Settings_in_order()
+    public void Tab_bar_is_exactly_Inbox_Tasks_Pipeline_Pool_Automations_Knowledge_Settings_in_order()
     {
         var js = Wwwroot("js/app.js");
         var block = Regex.Match(js, @"const TABS = \[(.*?)\];", RegexOptions.Singleline).Groups[1].Value;
         var labels = Regex.Matches(block, @"\['(\w+)', '([^']+)'").Select(m => m.Groups[2].Value).ToArray();
-        Assert.Equal(new[] { "Inbox", "Tasks", "Pipeline", "Pool", "Knowledge", "Settings" }, labels);
+        Assert.Equal(new[] { "Inbox", "Tasks", "Pipeline", "Pool", "Automations", "Knowledge", "Settings" }, labels);
     }
 
     [Fact]
