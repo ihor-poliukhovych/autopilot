@@ -203,12 +203,13 @@ export function commandHints(analysis) {
 
 /** The "Not writable: README.md, CONTRIBUTING.md, ..." line under the writable paths; it follows the textarea. */
 export function notWritableBox(draft, textarea) {
-  const box = h('div', { class: 'not-writable', 'data-part': 'not-writable' });
+  const text = h('span', {}, '');
+  const box = h('div', { class: 'not-writable', 'data-part': 'not-writable' }, h('b', {}, 'Not writable:'), text,
+    h('div', { class: 'hint' }, 'Agents cannot change root files and docs unless you add them above.'));
   const refresh = () => {
-    clear(box);
     const line = notWritableText(draft.writablePaths);
+    text.textContent = line.slice('Not writable:'.length);
     box.hidden = !line;
-    if (line) put(box, h('b', {}, 'Not writable:'), line.slice('Not writable:'.length), h('div', { class: 'hint' }, 'Agents cannot change root files and docs unless you add them above.'));
   };
   textarea.addEventListener('input', refresh);
   refresh();

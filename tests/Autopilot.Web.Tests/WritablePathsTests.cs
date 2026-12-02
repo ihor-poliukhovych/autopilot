@@ -81,7 +81,7 @@ public sealed class WritablePathsTests
         Assert.StartsWith("CONTRIBUTING.md is not writable in this project", r.GetProperty("bare").GetString(), StringComparison.Ordinal);
         Assert.Equal(string.Empty, r.GetProperty("inside").GetString());
         Assert.Equal(string.Empty, r.GetProperty("link").GetString());
-        Assert.Equal(["docs/guide.md", "src/x.cs"], r.GetProperty("named").EnumerateArray().Select(e => e.GetString()).ToArray());
+        Assert.Equal(["docs/guide.md", "src/x.cs"], r.GetProperty("named").EnumerateArray().Select(e => e.GetString()!).ToArray());
         Assert.True(r.GetProperty("deep").GetBoolean());
         Assert.False(r.GetProperty("rootOnly").GetBoolean());
     }

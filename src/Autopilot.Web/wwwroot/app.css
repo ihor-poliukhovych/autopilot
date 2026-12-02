@@ -410,6 +410,24 @@ td.actions { white-space: nowrap; text-align: right; }
   .wizard .wizard-summary { grid-template-columns: minmax(0, 1fr); }
   .wizard .wizard-summary dd { margin-bottom: var(--sp-8); }
 }
+/* add-project review (594) and hints (593, 595): the result bar stays under the title, the failed check is outlined, long text wraps */
+.wizard .review-result { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); margin: 0 0 var(--gutter); padding: var(--sp-10) var(--sp-12); border-radius: var(--radius-panel); border: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow); }
+.wizard .review-result.bad { background: color-mix(in srgb, var(--red) 14%, var(--page)); border-color: var(--red); }
+.wizard .review-result.ok { background: color-mix(in srgb, var(--green) 14%, var(--page)); border-color: var(--green); }
+.wizard .review-result.warn { background: color-mix(in srgb, var(--amber) 16%, var(--page)); border-color: var(--amber-text); }
+.wizard .review-result .what { flex: 1 1 260px; min-width: 0; }
+.wizard .review-result .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); }
+.wizard .modes { margin: var(--sp-4) 0 0; font-size: var(--fs-sm); color: var(--muted); }
+.wizard .modes .view-link { display: inline; width: auto; min-height: 0; margin: 0; padding: 0; }
+.wizard .check.focus { outline: 2px solid var(--red); outline-offset: 2px; }
+.wizard .card, .wizard .check, .wizard .evidence, .wizard .evidence-row { min-width: 0; max-width: 100%; }
+.wizard .evidence-row code, .wizard .context-doc, .wizard .check .detail { overflow-wrap: anywhere; word-break: break-word; }
+.wizard fieldset { min-width: 0; max-width: 100%; }
+.wizard .radio-line > span, .wizard .radio-line .stack, .wizard .context-picker .stack { min-width: 0; max-width: 100%; }
+.wizard pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wizard .not-writable { padding: var(--sp-6) var(--sp-8); border-radius: var(--radius-control); background: var(--amber-soft); }
+.wizard .not-writable[hidden], .writable-hint[hidden] { display: none; }
+@media (max-width: 640px) { .wizard .review-result .acts { width: 100%; } .wizard .review-result .acts > button { flex: 1 1 0; min-height: var(--h-touch); } }
 
 /* stat */
 .stat { font-size: var(--fs-stat); font-weight: 700; line-height: 1.1; }
@@ -1785,22 +1803,3 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .settings-page .set-result { display: flex; justify-content: space-between; gap: var(--sp-8); width: 100%; min-height: 32px; background: transparent; border: 0; color: var(--text); text-align: left; padding: 0; }
 .settings-page .set-found { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 6px; }
 @media (max-width: 760px) { .settings-page .set-bar-box { bottom: 0; } .settings-page .set-result { min-height: 44px; align-items: center; } .settings-page .set-bar button { flex: 1 1 auto; } .settings-page .set-row-value { max-width: 60%; } }
-
-/* add-project review (594) and hints (593, 595): the result bar stays under the title, the failed check is outlined, long text wraps */
-.wizard .review-result { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); margin: 0 0 var(--gutter); padding: var(--sp-10) var(--sp-12); border-radius: var(--radius-panel); border: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow); }
-.wizard .review-result.bad { background: color-mix(in srgb, var(--red) 14%, var(--page)); border-color: var(--red); }
-.wizard .review-result.ok { background: color-mix(in srgb, var(--green) 14%, var(--page)); border-color: var(--green); }
-.wizard .review-result.warn { background: color-mix(in srgb, var(--amber) 16%, var(--page)); border-color: var(--amber-text); }
-.wizard .review-result .what { flex: 1 1 260px; min-width: 0; }
-.wizard .review-result .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); }
-.wizard .modes { margin: var(--sp-4) 0 0; font-size: var(--fs-sm); color: var(--muted); }
-.wizard .modes .view-link { display: inline; width: auto; min-height: 0; margin: 0; padding: 0; }
-.wizard .check.focus { outline: 2px solid var(--red); outline-offset: 2px; }
-.wizard .card, .wizard .check, .wizard .evidence, .wizard .evidence-row { min-width: 0; max-width: 100%; }
-.wizard .evidence-row code, .wizard .context-doc, .wizard .check .detail { overflow-wrap: anywhere; word-break: break-word; }
-.wizard fieldset { min-width: 0; max-width: 100%; }
-.wizard .radio-line > span, .wizard .radio-line .stack, .wizard .context-picker .stack { min-width: 0; max-width: 100%; }
-.wizard pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
-.wizard .not-writable { padding: var(--sp-6) var(--sp-8); border-radius: var(--radius-control); background: var(--amber-soft); }
-.wizard .not-writable[hidden], .writable-hint[hidden] { display: none; }
-@media (max-width: 640px) { .wizard .review-result .acts { width: 100%; } .wizard .review-result .acts > button { flex: 1 1 0; min-height: var(--h-touch); } }

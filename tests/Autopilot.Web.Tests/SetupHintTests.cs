@@ -27,12 +27,9 @@ public sealed class SetupHintTests
     [Fact]
     public void A_failed_test_command_names_a_missing_module_or_a_different_python_in_its_fix()
     {
-        var missing = new CheckLine(CheckLine.Fail, "test command", "python -m pytest failed
-| No module named pytest", "Make the tests pass on the base branch, or fix commands.test.");
-        var different = new CheckLine(CheckLine.Fail, "test command", "x failed
-| ERROR: Package 'm' requires a different Python: 3.12.10 not in '<3.15,>=3.14'", "Make the tests pass on the base branch, or fix commands.test.");
-        var plain = new CheckLine(CheckLine.Fail, "test command", "x failed
-| Expected 1", "Make the tests pass on the base branch, or fix commands.test.");
+        var missing = new CheckLine(CheckLine.Fail, "test command", "python -m pytest failed |  No module named pytest", "Make the tests pass on the base branch, or fix commands.test.");
+        var different = new CheckLine(CheckLine.Fail, "test command", "x failed |  ERROR: Package 'm' requires a different Python: 3.12.10 not in '<3.15,>=3.14'", "Make the tests pass on the base branch, or fix commands.test.");
+        var plain = new CheckLine(CheckLine.Fail, "test command", "x failed |  Expected 1", "Make the tests pass on the base branch, or fix commands.test.");
 
         Assert.Contains("pytest is not installed in this Python", SetupService.PlainFix(missing)!, StringComparison.Ordinal);
         Assert.Contains("<3.15,>=3.14", SetupService.PlainFix(different)!, StringComparison.Ordinal);
