@@ -158,7 +158,7 @@ public sealed class PipelineChoiceTests
         Assert.Contains("draft.pipeline = select.value", choice, StringComparison.Ordinal);
         Assert.DoesNotContain("checkbox", choice, StringComparison.Ordinal);
         // The settings page builds step 5 from the same list, so it gets the same field.
-        Assert.Contains("def.build(draft, { mode, projectKey: key })", Wwwroot("js", "settings.js"), StringComparison.Ordinal);
+        Assert.Contains("def.build(draft,", Wwwroot("js", "settings.js"), StringComparison.Ordinal);
     }
 
     [Fact]

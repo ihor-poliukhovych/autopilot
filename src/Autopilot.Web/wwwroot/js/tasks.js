@@ -7,6 +7,7 @@ import { expandedStore, findNode } from './tree.js';
 import { parseEditRoute, renderShell, shellOptions } from './taskedit.js';
 import { taskActions } from './taskedit-actions.js';
 import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel, runningOf, poolStateOf } from './pipeline.js';
+import { warningLine } from './namedfiles.js';
 import { descriptionNodes, imageInput } from './attachments.js';
 import { parseAcceptance, composeBody, acceptanceField, acceptanceBlock } from './acceptance.js';
 import { renderTable, treeRows, triagePill, labelClass, dayTime } from './tasks-table.js';
@@ -132,6 +133,38 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
     form.append(h('div', { class: 'card row' }, picker, h('button', { type: 'button', onclick: () => clear(form) }, 'Cancel')));
   };
 
+  // Read only (task 269): the summary of a pool run for this group. It adds nothing and starts nothing; there is only Cancel.
+  const openRunSummary = async () => {
+    clear(form);
+    let s;
+    try { s = await get(`${base(key)}/pool/group/${encodeURIComponent(group.id)}/summary`); }
+    catch (e) { toast(e.message, true); return; }
+    const st = s.settings;
+    const row = (label, value) => h('div', { class: 'row' }, h('span', { class: 'muted' }, label), h('span', { 'data-field': label }, String(value)));
+    form.append(h('section', { class: 'card stack', 'data-part': 'group-run-summary' },
+      h('h3', {}, `Run pool for group #${s.groupId}`),
+      row('Tasks', s.taskCount), row('Open', s.openCount), row('Done', s.doneCount),
+      row('Estimated agent runs', s.estimatedAgentRuns),
+      row('Integration branch', s.integrationBranch ?? 'none (integration is off)'),
+      row('Agents at once', st.concurrency), row('Retries', st.retries), row('Overlap', st.overlap),
+      row('Without a person', st.unattended ? 'yes' : 'no'),
+      row('Stops at usage', `${st.stopAtUsagePercent}%`),
+      row('Daily agent runs', st.maxAgentRuns ?? 'no limit'),
+      s.message ? h('p', { class: 'muted', 'data-part': 'group-run-message' }, s.message) : null,
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'primary', 'data-action': 'confirm-group-run', onclick: confirmRun }, 'Confirm'),
+        h('button', { type: 'button', 'data-action': 'cancel-group-run', onclick: () => clear(form) }, 'Cancel'))));
+  };
+
+  // Only this click adds the open tasks to the pool and starts it; the server checks idle and pause like Run pool.
+  const confirmRun = async () => {
+    try {
+      await post(`${base(key)}/pool/group/${encodeURIComponent(group.id)}/run`, {});
+      toast('Pool started for this group.');
+      clear(form);
+    } catch (e) { toast(e.message, true); }
+  };
+
   holder.append(
     h('div', { class: 'page-head' }, h('div', {},
       h('div', { class: 'row' }, h('span', { class: 'chip tree-kind' }, group.kind || 'group'), h('span', { class: 'inbox-id' }, `#${group.id}`)),
@@ -145,7 +178,8 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
     h('div', { class: 'row group-actions' },
       h('button', { type: 'button', class: 'primary', onclick: () => openForm('New task in this group', true, createIn) }, '+ New task in this group'),
       h('button', { type: 'button', onclick: () => openForm('New sub-group', false, (t) => createIn(t, '')) }, '+ New sub-group'),
-      h('button', { type: 'button', onclick: openMove }, 'Move group...')),
+      h('button', { type: 'button', onclick: openMove }, 'Move group...'),
+      h('button', { type: 'button', 'data-action': 'run-pool-group', onclick: openRunSummary }, 'Run pool for this group')),
     form,
     h('section', { class: 'card stack', 'data-part': 'group-children' },
       h('h2', {}, 'Inside this group'),
@@ -466,10 +500,16 @@ function showAddForm(ctx, holder, reload) {
   const labels = h('input', { type: 'text', placeholder: 'optional, comma separated' });
   const images = imageInput(body, { key: ctx.key });
   const at = acceptanceField();
+  // The writable paths come from the project's setup; the warning stays empty until they are read (task 595).
+  let writable = [];
+  get(`${base(ctx.key)}/setup`).then(s => { writable = (s && s.writablePaths) || []; warn.refresh(); }).catch(() => {});
+  const warn = warningLine(h, body, () => writable, () => title.value);
+  title.addEventListener('input', () => warn.refresh());
   const form = h('form', { class: 'card stack' },
     h('h2', {}, 'New task'),
     field('Title', title),
     field('Description', body, 'The agent reads this text. Say what done looks like: it makes triage and the gate far more reliable.'),
+    warn,
     images,
     at.label,
     field('Labels', labels),

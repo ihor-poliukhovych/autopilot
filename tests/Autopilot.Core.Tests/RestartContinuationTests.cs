@@ -108,7 +108,8 @@ public sealed class RestartContinuationTests : IDisposable
     /// <summary>A pipeline over the test repository; <paramref name="implement"/> and <paramref name="review"/> play the agents.</summary>
     private async Task<AutopilotPipeline> PipelineAsync(
         Func<AgentRunRequest, AgentRunResult> implement, Func<AgentRunRequest, AgentRunResult>? review = null,
-        AutopilotConfig? config = null, object[]? slices = null, Func<GateInput, AutopilotConfig, GateDecision>? gate = null)
+        AutopilotConfig? config = null, object[]? slices = null, Func<GateInput, AutopilotConfig, GateDecision>? gate = null,
+        bool reviewEachSlice = false, Func<string, SliceCommandResult>? check = null, TextWriter? log = null)
     {
         var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
         {
@@ -121,7 +122,7 @@ public sealed class RestartContinuationTests : IDisposable
                 {
                     return Answer(slices is null
                         ? new { label = "agent-ready", reason = "ok", acceptanceCriteria = new[] { "A" }, risk = "low" }
-                        : (object)new { label = "agent-ready", reason = "ok", acceptanceCriteria = new[] { "A" }, risk = "low", slices });
+                        : (object)new { label = "agent-ready", reason = "ok", acceptanceCriteria = new[] { "A" }, risk = "low", slices, reviewEachSlice });
                 }
 
                 _requests.Add(request);
@@ -132,7 +133,8 @@ public sealed class RestartContinuationTests : IDisposable
             Facts = new PassingFacts(),
             WorktreeRoot = Worktrees,
             EvaluateGate = gate ?? ((_, _) => new GateDecision(GateOutcome.Passed, [])),
-            RunSliceCommand = (_, _, _) => Task.FromResult(new SliceCommandResult(true, "ok")),
+            RunSliceCommand = (command, _, _) => Task.FromResult(check?.Invoke(command) ?? new SliceCommandResult(true, "ok")),
+            Log = log ?? TextWriter.Null,
         });
         if (_requests.Count == 0)
         {
@@ -413,6 +415,243 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.Contains("slice 2 of 2", resumed.Prompt, StringComparison.Ordinal);
         Assert.Single(_requests.Skip(before), r => r.Role == AgentRole.Implementer);
         Assert.Contains(AutopilotPipeline.SliceMarker("001", 2, 2), await GitAsync("log", "--format=%B", Branch), StringComparison.Ordinal);
+    }
+
+    private static readonly object[] TwoSlices =
+        [new { title = "Add the first number end to end", description = "one" }, new { title = "Add the second number end to end", description = "two" }];
+
+    private const string Finding = "Check the first number for null";
+
+    private const string Limit = "You've hit your limit · resets 7pm";
+
+    private static AgentRunResult ChangesRequested() => Answer(new { verdict = "request-changes", findings = new[] { Finding } });
+
+    private static bool IsConflictRun(AgentRunRequest request) => request.Prompt.Contains("## Files with conflicts", StringComparison.Ordinal);
+
+    private static bool IsSliceFix(AgentRunRequest request) => request.Prompt.Contains("## Reviewer findings", StringComparison.Ordinal);
+
+    private static bool IsSliceRound(AgentRunRequest request) => request.Prompt.Contains("This work item runs as a plan", StringComparison.Ordinal);
+
+    private static AutopilotConfig BuildConfig() => Config() with { Commands = new CommandsConfig { Build = "build" } };
+
+    private static Func<AgentRunRequest, AgentRunResult> Writes(string name) => r =>
+    {
+        Edit(r.WorkingDirectory, name);
+        return Implemented();
+    };
+
+    // A run that committed both slices and was stopped during the final review; then the base got its own src/1.txt.
+    private async Task FinishedSlicesThenAConflictingBaseAsync()
+    {
+        var count = 0;
+        var pipeline = await PipelineAsync(
+            r =>
+            {
+                Edit(r.WorkingDirectory, $"{++count}.txt");
+                return Implemented();
+            },
+            _ => throw new OperationCanceledException(),
+            slices: TwoSlices);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pipeline.ImplementAsync("001", CancellationToken.None));
+        await ReleaseAsync();
+        Edit(Root, "1.txt", "base");
+        await _git.CommitAllAsync(Root, "the base moved on");
+    }
+
+    private static AgentRunResult Resolve(AgentRunRequest request)
+    {
+        if (IsConflictRun(request))
+        {
+            Edit(request.WorkingDirectory, "1.txt", "base and work");
+        }
+
+        return Implemented();
+    }
+
+    [Fact]
+    public async Task A_conflict_with_the_base_is_resolved_and_the_finished_slices_are_not_implemented_again()
+    {
+        await InitAsync();
+        await FinishedSlicesThenAConflictingBaseAsync();
+        var before = _requests.Count;
+        var next = await PipelineAsync(Resolve, slices: TwoSlices);
+
+        var result = await next.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.True(IsConflictRun(_requests[before]));
+        Assert.DoesNotContain(_requests.Skip(before), IsSliceRound);
+        Assert.Equal("base and work", await GitAsync("show", $"{Branch}:src/1.txt"));
+        Assert.Equal("work", await GitAsync("show", $"{Branch}:src/2.txt"));
+        Assert.True(await _git.IsAncestorAsync($"{Branch}-attempt-1", Branch));
+    }
+
+    [Fact]
+    public async Task A_conflict_the_agent_does_not_resolve_starts_clean_and_keeps_the_attempt_branch()
+    {
+        await InitAsync();
+        await FinishedSlicesThenAConflictingBaseAsync();
+        var log = new StringWriter();
+        var count = 0;
+        var next = await PipelineAsync(
+            r =>
+            {
+                if (!IsConflictRun(r))
+                {
+                    Edit(r.WorkingDirectory, $"new-{++count}.txt");
+                }
+
+                return Implemented();
+            },
+            slices: TwoSlices, log: log);
+
+        var result = await next.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Contains("Starting clean", log.ToString(), StringComparison.Ordinal);
+        Assert.Equal("work", await GitAsync("show", $"{Branch}-attempt-1:src/2.txt"));
+    }
+
+    [Fact]
+    public async Task A_usage_limit_while_resolving_stops_the_run_and_the_next_one_still_has_the_work()
+    {
+        await InitAsync();
+        await FinishedSlicesThenAConflictingBaseAsync();
+        var log = new StringWriter();
+        var limited = await PipelineAsync(_ => Failed(Limit, turns: 0), slices: TwoSlices, log: log);
+
+        var stopped = await limited.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Failed, stopped.Outcome);
+        Assert.Contains("hit your limit", stopped.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Starting clean", log.ToString(), StringComparison.Ordinal);
+        await ReleaseAsync();
+        var before = _requests.Count;
+        var next = await PipelineAsync(Resolve, slices: TwoSlices);
+
+        var result = await next.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.DoesNotContain(_requests.Skip(before), IsSliceRound);
+        Assert.Equal("work", await GitAsync("show", $"{Branch}:src/2.txt"));
+    }
+
+    [Fact]
+    public async Task A_failed_check_after_a_resolved_conflict_keeps_the_work_and_goes_to_the_implementer()
+    {
+        await InitAsync();
+        await FinishedSlicesThenAConflictingBaseAsync();
+        var before = _requests.Count;
+        var checks = 0;
+        var next = await PipelineAsync(Resolve, slices: TwoSlices, config: BuildConfig(),
+            check: _ => ++checks == 1 ? new SliceCommandResult(false, "error CS0246") : new SliceCommandResult(true, "ok"));
+
+        await next.ImplementAsync("001", CancellationToken.None);
+
+        var after = _requests.Skip(before).Where(r => r.Role == AgentRole.Implementer).ToList();
+        Assert.Equal(2, after.Count);
+        Assert.Contains("the build command failed", after[1].Prompt, StringComparison.Ordinal);
+        Assert.Equal("work", await GitAsync("show", $"{Branch}:src/2.txt"));
+    }
+
+    // Runs until the stop in the review of slice 1 or in its fix, releases the leftovers and returns the number of requests.
+    private async Task<int> StopDuringSliceReviewAsync(bool duringFix)
+    {
+        var pipeline = await PipelineAsync(
+            r =>
+            {
+                if (IsSliceFix(r))
+                {
+                    Edit(r.WorkingDirectory, "half.txt");
+                    throw new OperationCanceledException();
+                }
+
+                Edit(r.WorkingDirectory, "1.txt");
+                return Implemented();
+            },
+            _ => duringFix ? ChangesRequested() : throw new OperationCanceledException(),
+            slices: TwoSlices, reviewEachSlice: true);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pipeline.ImplementAsync("001", CancellationToken.None));
+        await ReleaseAsync();
+        return _requests.Count;
+    }
+
+    private string FirstImplementerPromptAfter(int before) => _requests.Skip(before).First(r => r.Role == AgentRole.Implementer).Prompt;
+
+    [Fact]
+    public async Task A_stop_during_the_fix_of_a_slice_keeps_the_review_findings_for_the_next_round()
+    {
+        await InitAsync();
+        var before = await StopDuringSliceReviewAsync(duringFix: true);
+        var next = await PipelineAsync(Writes("2.txt"), slices: TwoSlices, reviewEachSlice: true);
+
+        var result = await next.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        var prompt = FirstImplementerPromptAfter(before);
+        Assert.Contains("slice 2 of 2", prompt, StringComparison.Ordinal);
+        Assert.Contains(Finding, prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_stop_during_the_review_of_a_slice_reviews_it_again_before_the_next_slice()
+    {
+        await InitAsync();
+        var before = await StopDuringSliceReviewAsync(duringFix: false);
+        var next = await PipelineAsync(Writes("2.txt"), slices: TwoSlices, reviewEachSlice: true);
+
+        await next.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(AgentRole.Reviewer, _requests[before].Role);
+        Assert.Equal(AgentRole.Implementer, _requests[before + 1].Role);
+    }
+
+    [Fact]
+    public async Task A_usage_limit_during_the_fix_of_a_slice_stops_the_run_and_keeps_the_findings()
+    {
+        await InitAsync();
+        var pipeline = await PipelineAsync(
+            r =>
+            {
+                if (IsSliceFix(r))
+                {
+                    return Failed(Limit);
+                }
+
+                Edit(r.WorkingDirectory, "1.txt");
+                return Implemented();
+            },
+            _ => ChangesRequested(), slices: TwoSlices, reviewEachSlice: true);
+
+        var stopped = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Failed, stopped.Outcome);
+        Assert.Contains("hit your limit", stopped.Message, StringComparison.Ordinal);
+        Assert.Equal(2, _requests.Count(r => r.Role == AgentRole.Implementer));
+        await ReleaseAsync();
+        var before = _requests.Count;
+        var next = await PipelineAsync(Writes("2.txt"), slices: TwoSlices, reviewEachSlice: true);
+
+        await next.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Contains(Finding, FirstImplementerPromptAfter(before), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_rejected_next_slice_keeps_the_open_review_findings()
+    {
+        await InitAsync();
+        await StopDuringSliceReviewAsync(duringFix: true);
+        var rejected = await PipelineAsync(Writes("2.txt"), slices: TwoSlices, reviewEachSlice: true, config: BuildConfig(),
+            check: _ => new SliceCommandResult(false, "red"));
+        Assert.Equal(ImplementOutcome.Rejected, (await rejected.ImplementAsync("001", CancellationToken.None)).Outcome);
+        await ReleaseAsync();
+        var before = _requests.Count;
+        var next = await PipelineAsync(Writes("3.txt"), slices: TwoSlices, reviewEachSlice: true);
+
+        await next.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Contains(Finding, FirstImplementerPromptAfter(before), StringComparison.Ordinal);
     }
 
     private async Task<(IntegrationService Integration, AutopilotConfig Config, Ws Workspace)> IntegrationAsync(Func<string, CancellationToken, Task<(bool Ok, string Message)>> verify)

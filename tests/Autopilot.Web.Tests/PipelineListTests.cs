@@ -131,13 +131,14 @@ public sealed class PipelineListTests
     }
 
     [Fact]
-    public void The_stats_count_the_list_and_take_Needs_you_from_the_Inbox()
+    public void The_stats_count_the_list_and_Needs_you_counts_the_rows_with_an_action_due()
     {
         var r = Run("""
-            console.log(JSON.stringify(pl.statsOf(items, cards, running, 7).map(s => `${s.label}=${s.n}${s.hot ? '!' : ''}`)));
+            console.log(JSON.stringify(pl.statsOf(items, cards, running).map(s => `${s.label}=${s.n}${s.hot ? '!' : ''}`)));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["Work items=5", "Running=1", "Needs you=7!", "Drafts to review=1", "Not started=1", "Stale triage=1"],
+        // #626: Needs you is the rows with actionDue (527 and 330), not the Inbox count.
+        Assert.Equal(["Work items=5", "Running=1", "Needs you=2!", "Drafts to review=1", "Not started=1", "Stale triage=1"],
             v.EnumerateArray().Select(x => x.GetString()));
     }
 

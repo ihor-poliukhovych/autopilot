@@ -1,5 +1,6 @@
 import { get, post } from './api.js';
-import { h, clear, toast, busy, badge, field, ask } from './dom.js';
+import { signInButton, signInGuide, commandBox } from './claudeaccount.js';
+import { h, clear, put, toast, busy, badge, field, ask } from './dom.js';
 import { connectAzureDevOps } from './connect.js';
 import { repoAssetsBlock } from './repoassets.js';
 import { STEPS, runChecks, analyzeFolder, renderChecks, evidenceBox, needsBox, identityFields } from './setupform.js';
@@ -33,9 +34,6 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
   let step = 1;
   let folderText = '';
   let created = false;
-  // The onboarding analysis starts after the project is created only when the person ticked the confirm box
-  // under its estimated cost. Off by default; never saved with the draft.
-  let runAnalysis = false;
   const passed = new Set();
   const last = new Map(); // the newest check result of each step, shown again when you come back
   const earlier = new Set(); // steps whose shown result was restored from a saved draft, not run on this visit
@@ -50,8 +48,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
   for (const type of ['input', 'change', 'click']) holder.addEventListener(type, persist);
   // On the review page an edited field marks the shown check results out of date (set by drawReview).
   let reviewEdit = null;
-  // The analysis confirm box is not a project setting: ticking it leaves the check results valid.
-  for (const type of ['input', 'change']) holder.addEventListener(type, ev => { if (ev?.target?.getAttribute?.('data-part') !== 'analysis-confirm') reviewEdit?.(); });
+  for (const type of ['input', 'change']) holder.addEventListener(type, () => reviewEdit?.());
 
   const off = leaveGuard({ isDirty: () => !!draft && !created && mode !== 'folder' }, {
     win,
@@ -95,14 +92,6 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     created = true;
     off();
     drafts.remove(folderText);
-    if (runAnalysis) {
-      // Runs in the background: the project is usable at once, the answer comes back without waiting for the run.
-      try {
-        await post(`/projects/${encodeURIComponent(draft.key)}/onboarding/start`, { confirm: true });
-      } catch (e) {
-        toast(`The analysis did not start: ${e.message}`);
-      }
-    }
     try {
       await refreshState();
       toast('Project created.');
@@ -112,30 +101,6 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       results.append(h('div', { class: 'banner bad' }, e.message));
     }
   };
-
-  // The estimated cost of the onboarding analysis and the confirm box that it needs. Without the tick nothing starts.
-  function analysisBlock() {
-    const box = h('input', { type: 'checkbox', 'data-part': 'analysis-confirm', 'aria-label': 'Run the onboarding analysis after the project is added' });
-    box.checked = runAnalysis;
-    box.disabled = true;
-    box.addEventListener('change', () => { runAnalysis = !!box.checked; });
-    const estimate = h('p', { 'data-part': 'analysis-estimate' }, h('span', { class: 'spinner' }), ' Reading the estimate…');
-    get('/onboarding/estimate').then(e => {
-      clear(estimate);
-      estimate.append(`Estimated cost: up to ${e.agentRuns} agent run, ${e.maxSteps} steps and ${Number(e.maxTokens).toLocaleString('en')} tokens.`);
-      box.disabled = false;
-    }, err => {
-      clear(estimate);
-      runAnalysis = false;
-      box.checked = false;
-      estimate.append(h('span', { class: 'muted' }, `The estimate could not be read (${err.message}), so the analysis cannot be started here.`));
-    });
-    return h('section', { class: 'card stack', 'data-part': 'wizard-analysis' },
-      h('h2', {}, 'Analysis of the repository (optional)'),
-      h('div', { class: 'purpose' }, 'An agent reads the repository and proposes knowledge base entries for you to review. It runs in the background after the project is added; the project can be used meanwhile. It never writes into the repository.'),
-      estimate,
-      h('label', { class: 'row' }, box, ' Yes, run the analysis at this cost after the project is added'));
-  }
 
   // Switching views keeps the draft, the passed steps and the last check results; the choice is remembered.
   const switchView = to => {
@@ -162,8 +127,72 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     const input = h('input', { type: 'text', class: 'mono', placeholder: 'C:\\code\\my-app  or  /home/me/my-app', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Repository folder' });
     input.value = folderText;
     const message = h('div', { 'aria-live': 'polite' });
-    const analyze = h('button', { class: 'primary', type: 'button' }, 'Analyze the folder');
-    const run = () => busy(analyze, async () => {
+    const analyze = h('button', { class: 'primary', type: 'button', disabled: true }, 'Analyze the folder');
+    // The agent CLI account (task 614): checked once when the step opens, by the same read as Settings (607).
+    // Analyze is disabled from the start and enabled only when the answer says signed in; the reason is shown.
+    const accountNotice = h('div', { 'aria-live': 'polite', 'data-part': 'account-notice' });
+    const analyzeReason = h('p', { class: 'muted', 'data-part': 'analyze-reason' }, 'Checking the agent CLI sign-in…');
+    let accountBlocked = true; // off until /claude/account says signed in
+    let checking = true;
+    let blockedNote = null; // the message of a blocked Analyze click, removed when the check answers
+    const showAccount = (state, account) => {
+      checking = false;
+      blockedNote?.remove(); blockedNote = null;
+      clear(accountNotice); clear(analyzeReason);
+      accountBlocked = state !== 'ok';
+      analyze.disabled = accountBlocked;
+      if (!accountBlocked) return;
+      const check = h('button', { type: 'button', 'data-part': 'account-check' }, 'Check again');
+      check.addEventListener('click', () => busy(check, checkAccount));
+      const guide = h('div');
+      const body = h('div', { class: 'stack' });
+      if (state === 'no') {
+        body.append(h('p', {}, h('b', {}, 'The agent CLI is not signed in. '), account.problem || 'Sign in to Claude Code on this computer before adding a project.'));
+        const command = account.signInCommand || 'claude auth login';
+        const signIn = signInButton('primary sm', 'Sign in', start => { clear(guide); guide.append(signInGuide(start)); });
+        body.append(h('div', { class: 'row' }, signIn, check), guide,
+          h('p', { class: 'muted' }, 'If the sign-in cannot be started from here, run this in a terminal on this computer, sign in, then press Check again:'), commandBox(command));
+        analyzeReason.append('Analyze the folder is off until the agent CLI is signed in.');
+      } else {
+        body.append(h('p', {}, h('b', {}, 'Could not check the agent CLI sign-in. '), account.problem || 'The check did not answer.'),
+          h('p', {}, 'Make sure the claude program is installed and on PATH (run "claude --version" in a terminal), then press Check again. If it is installed, run "claude auth login" and sign in.'),
+          h('div', { class: 'row' }, check));
+        analyzeReason.append('Analyze the folder is off until the sign-in of the agent CLI can be checked.');
+      }
+      accountNotice.append(h('div', { class: 'banner warn', role: 'alert' }, body));
+    };
+    // Server texts (ClaudeAuth.StatusAsync): "...did not answer in N seconds." (timeout) and "Claude Code was not found ..."
+    // (CLI missing) mean the check could not be done. "...is not signed in on this computer." and a failed real call
+    // after a stored profile mean not signed in. Anything else printed by the CLI is also not a sign-in answer.
+    const isUnknownProblem = problem => {
+      const p = problem || '';
+      if (/did not answer|was not found|ended with exit code/i.test(p)) return true;
+      if (/not signed in|not logged in|real call failed/i.test(p)) return false;
+      return p.length > 0 && !/sign|log ?in|auth/i.test(p);
+    };
+    const checkAccount = async () => {
+      checking = true;
+      let account;
+      try { account = await get('/claude/account'); }
+      catch (e) { showAccount('unknown', { problem: e.message }); return; }
+      if (!account || typeof account.loggedIn !== 'boolean') showAccount('unknown', {});
+      else if (account.loggedIn) showAccount('ok', account);
+      else if (isUnknownProblem(account.problem)) showAccount('unknown', account);
+      else showAccount('no', account);
+    };
+    const run = async () => {
+      if (accountBlocked) {
+        clear(message);
+        blockedNote = h('div', { class: 'banner warn', 'data-part': 'analyze-blocked' }, checking
+          ? 'Checking the agent CLI sign-in. Wait for the check to finish.'
+          : 'Sign in to the agent CLI first. Analyze the folder works after the sign-in is confirmed.');
+        message.append(blockedNote);
+        return;
+      }
+      await busy(analyze, analyzeNow);
+      analyze.disabled = accountBlocked; // busy() re-enables the button in its finally block
+    };
+    const analyzeNow = async () => {
       folderText = input.value.trim();
       clear(message);
       if (!folderText) { message.append(h('div', { class: 'banner bad' }, 'Type or paste the full path of the repository folder first.')); return; }
@@ -186,7 +215,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
         clear(message);
         message.append(h('div', { class: 'banner bad' }, e.message));
       }
-    });
+    };
     analyze.addEventListener('click', run);
     input.addEventListener('keydown', ev => { if (ev.key === 'Enter') run(); });
     // A saved draft of the typed folder, or else of the most recent folder, can be continued without a new analysis.
@@ -207,13 +236,16 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Add a project'),
         h('p', {}, 'Choose the repository folder. Autopilot reads it and fills in every setting for you to review.'))),
       h('section', { class: 'card stack' },
+        accountNotice,
         h('h2', {}, 'Step 1: the repository folder'),
         h('div', { class: 'purpose' }, 'Only reads the folder: it never writes into it, uses no model and sends nothing anywhere. A folder inside a repository is treated as the whole repository.'),
         field('Repository folder', input, 'The top folder of the git repository (the one that contains .git).'),
         resume,
         h('div', { class: 'row' }, analyze),
+        analyzeReason,
         message));
     input.focus();
+    checkAccount();
   }
 
   // ----- 2. one page to review and finish -----
@@ -244,19 +276,19 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     // Invalid naming templates block creating the project; the message sits in the Naming section.
     let namingOk = true;
     const ready = () => passedAt === edits && namingOk;
-    const check = async () => {
+    const check = async (force = false) => {
       const at = edits;
       running = true;
       create.disabled = true;
       let result;
-      try { result = await runChecks(6, draft, results); } finally { running = false; }
+      try { result = await runChecks(6, draft, results, { force }); } finally { running = false; }
       if (result) { last.set(6, result); earlier.delete(6); persist(); }
       passedAt = result?.passed ? at : -1;
       create.disabled = creating || !ready();
       if (result && edits !== at) markStale(editedText);
       return result;
     };
-    recheck.addEventListener('click', () => busy(recheck, check));
+    recheck.addEventListener('click', () => busy(recheck, () => check(true)));
     create.addEventListener('click', async () => {
       if (create.disabled || creating) return;
       creating = true;
@@ -303,7 +335,6 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       section('Repository assets', 'The repository\'s own agent files that were found, and which of them the agent may see. Everything is off by default.', null, repoAssetsBlock(draft, { folder: draft.repositoryFolder })),
       section('Task source', 'Where the work comes from. Secrets are never typed here: only the names of environment variables that hold them.', 'source', sourceBody),
       section('Agent', 'Who the agent commits as, the commands each role may run (detected from the stack), and the limits the gate enforces.', 'agent', build(5)),
-      analysisBlock(),
       h('section', { class: 'card stack' },
         h('h2', {}, 'Checks'),
         h('div', { class: 'purpose' }, 'Every required check runs on these values: the folder, the base branch, the build and the tests on a clean checkout, the paths, the task source and its connection. The project can be created only when none fails.'),
@@ -337,17 +368,17 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
 
   function drawStep(def) {
     const results = h('div', { 'aria-live': 'polite' });
-    if (last.has(def.id)) results.append(earlier.has(def.id) ? earlierNote() : null, h('p', {}, last.get(def.id).passed ? badge('Last check passed', 'ok') : badge('Last check failed', 'bad')), renderChecks(last.get(def.id)));
+    if (last.has(def.id)) put(results, earlier.has(def.id) ? earlierNote() : null, h('p', {}, last.get(def.id).passed ? badge('Last check passed', 'ok') : badge('Last check failed', 'bad')), renderChecks(last.get(def.id)));
     const next = h('button', { class: 'primary', type: 'button' }, step === STEPS.length ? 'Check and go to the summary' : 'Check and continue');
     const checkOnly = h('button', { type: 'button' }, 'Check this step');
-    const run = async () => {
-      const result = await runChecks(def.id, draft, results);
+    const run = async (force = false) => {
+      const result = await runChecks(def.id, draft, results, { force });
       if (result) { last.set(def.id, result); earlier.delete(def.id); }
       if (result?.passed) passed.add(def.id); else passed.delete(def.id);
       persist();
       return result;
     };
-    checkOnly.addEventListener('click', () => busy(checkOnly, run));
+    checkOnly.addEventListener('click', () => busy(checkOnly, () => run(true)));
     next.addEventListener('click', () => busy(next, async () => {
       const result = await run();
       if (result?.passed) { step += 1; draw(); }
@@ -367,6 +398,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
   async function drawSummary() {
     const results = h('div', { 'aria-live': 'polite' });
     const create = h('button', { class: 'primary', type: 'button', disabled: true }, 'Add this project');
+    const recheck = h('button', { type: 'button' }, 'Run the checks again');
     // Steps whose last check failed or never ran: each is listed with a link to that step, instead of a disabled button.
     const open = STEPS.filter(s => !last.get(s.id)?.passed);
     if (open.length) {
@@ -380,18 +412,18 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
         h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back'))));
       return;
     }
-    holder.append(analysisBlock(), h('section', { class: 'card stack' },
+    holder.append(h('section', { class: 'card stack' },
       h('h2', {}, 'Summary'),
       h('div', { class: 'purpose' }, 'Every required check runs once more on the whole setup. The project can be created only when none of them fails.'),
       summaryList(),
-      h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back'), create),
+      h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back'), recheck, create),
       results));
     // Create stays disabled while the checks run (and while the project is being created) and is enabled only when they passed.
     let creating = false;
     let ok = false;
-    const check = async () => {
+    const check = async (force = false) => {
       create.disabled = true;
-      const result = await runChecks(6, draft, results);
+      const result = await runChecks(6, draft, results, { force });
       if (result) { last.set(6, result); earlier.delete(6); persist(); }
       ok = !!result?.passed;
       create.disabled = creating || !ok;
@@ -410,6 +442,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
         create.disabled = !ok;
       }
     });
+    recheck.addEventListener('click', () => { if (!creating) busy(recheck, () => check(true)); });
     await check();
   }
 

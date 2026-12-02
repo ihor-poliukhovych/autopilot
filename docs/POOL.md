@@ -36,7 +36,7 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | `master.stayHuman` | Categories that always stay with a person in Autopilot mode. Default `["secrets", "paid"]`. |
 | `selfCheckMinutes` | How often the pool checks itself while Autopilot mode is on, in minutes. Default 20, at least 5. Each check writes one `SelfCheck` pool event ("Self-check: ok/warning/problem. ..."); a problem shows as a banner on the Pool page. The check only reads. |
 | `onFailure` | A task that failed for its own reasons is tried again `retries` times with the master's notes, then parked. `pauseMinutes` is how long an infrastructure failure pauses the pool. |
-| `retry.continue` | `true` (default): a retry starts from the previous attempt's kept branch (`<prefix><id>-attempt-N`, the latest), merged with the current base, and its prompt lists the earlier reviewer and gate findings. If the merge conflicts the retry starts clean and the log says so. `false`: every attempt starts clean. |
+| `retry.continue` | `true` (default): a retry starts from the previous attempt's kept branch (`<prefix><id>-attempt-N`, the latest), merged with the current base, and its prompt lists the earlier reviewer and gate findings. If the merge conflicts, an implementer run resolves it and then the build and test commands run; a command that fails is a finding for the next implementer round. Only a conflict that stays unresolved makes the retry start clean: the log says so and the kept branch stays (D-065). A usage limit or a lost sign-in during that run ends the attempt without a clean start. `false`: every attempt starts clean. |
 | `retry.resumeSession` | `true` (default, needs `retry.continue`): Claude Code keeps the conversation of an implementer run on this machine (`~/.claude/projects`), and an interrupted run is resumed. `false`: nothing is kept, the next run starts a new conversation on the saved code. |
 | `triage.concurrency` | Default 3, at least 1. While a pool run works, queued tasks without a valid stored triage are triaged in the background, in queue order, this many at a time. Each triage counts against the budget. Two triages of one task never run at once. A task still untriaged keeps the whole-project path and waits as before. |
 | `alwaysAsk` | Topics the master never decides. A question about one of them parks the task. |
@@ -164,7 +164,9 @@ its verdict, an ordered list of 2 to 6 slices, each with a `title` and a `descri
   or fewer runs those tests once more, alone, as the gate does; when they pass, the check passes and the run
   log names them as flaky (D-061). The check after a fix (the green-test step) does the same.
 - **One review, one gate, one merge.** The reviewer reads the whole change after the last slice, or
-  after each slice when `reviewEachSlice` is `true`. Then the task gets exactly one gate and one merge.
+  after each slice when `reviewEachSlice` is `true`. Then the task gets exactly one gate and one merge. A slice is
+  committed before its review. A review or fix that a stop or a usage limit interrupted is not lost: without an
+  answer the reviewer reads the slice again, and its findings go to the next slice, which must fix them (D-065).
 - **A failed slice keeps the earlier ones.** When slice 3 fails (the run, its build or its tests), slices
   1 and 2 stay committed on the kept branch, and the retry (with `retry.continue`) starts at slice 3.
 - **Shown while it runs.** The run log writes `implementer, slice 2 of 4: <title>` and the Pool page
@@ -222,13 +224,14 @@ window, a killed process, a reboot) goes on with its work too (D-059):
 | a slice of a plan | the finished slices, and the edits and conversation of the current one | the rest of the current slice |
 | the red-test step | nothing | the whole attempt, on a clean start |
 | a review fix or a conflict run | the commits and edits | an implementer run over the saved code, in a new conversation |
+| the review or fix of one slice | the slice, the edits and what the reviewer asked for | the review (if it had not answered), else the next slice fixes the findings too |
 | review | the implementer's change | the review |
 | gate | the change and the review | the gate (no agent) |
 | merge | the change and the review; a merge that landed counts | if it did not land: the gate, publish and the merge (no agent) |
 
 Ctrl+C commits the edits before the process ends. After a kill or a reboot the next run does it. A run
-starts over when the task text changed, when merging the base into the kept branch conflicts, or with
-`retry.continue: false`. A repeated agent run counts against `budget.maxAgentRuns`. A restart uses no
+starts over when the task text changed, when a conflict between the base and the kept branch stays unresolved, or
+with `retry.continue: false`. A repeated agent run counts against `budget.maxAgentRuns`. A restart uses no
 retry. If only the pool process was killed, check that none of its `claude` processes still runs before
 you start the pool again.
 
@@ -239,8 +242,24 @@ tasks continue as after any kill.
 
 Every decision is stored (task, question, answer, reason, topic, time). `autopilot pool decisions`
 lists them; `pool decisions revert <id>` (or the button in the UI) takes the answer out of the task,
-puts the task back in the pool and counts the undo. That count will feed the trust levels.
+puts the task back in the pool (an answer given for you parks it for your answer) and counts the undo. That count
+will feed the trust levels.
 Parked tasks: `autopilot pool parked`, `pool unpark <id>`.
+
+**Parked tasks in Autopilot mode.** The pool looks at them again after a park, after a merge and at each
+self-check (D-067). A task comes back when a task it waited for has merged, and once after an infrastructure
+error. When its retries are used up:
+
+- if it needs a file the agents cannot write or delete, the park reason names it. Allow it in
+  `.autopilot/autopilot.json` or make the change yourself. Once it is allowed, the task gets one attempt;
+- else the master reads why it failed. The task gets one attempt when the base has a newer fix of the failed
+  tests, when they are unstable, or when the master has concrete notes, and code agrees. Otherwise the reason
+  starts with "Stays for you:". There is one such attempt per task until you put it back.
+
+A task that triage calls already done is checked: for each acceptance criterion a file, a line and a test that
+passes. The Inbox shows the result with **Close task** and **Not done, build it**; the pool never closes a task.
+Undo of a put-back parks the task again as it stood, and the pool leaves it until you put it back. Pause the pool
+first when the task is running.
 
 Questions are answered only for tasks kept in the workspace. For a project whose tasks live in a
 tracker the master cannot write the answer, so those tasks are parked.
@@ -289,6 +308,10 @@ With `integration.enabled` (the default) the pool does not send each task to the
 
 1. The first pool run creates `integration/<date>` (or `integration.branch`; `{date}` becomes
    `yyyyMMdd`) from the base branch and remembers it.
+   A run started from a task group ("Run pool for this group", then Confirm) names a branch it creates
+   `integration/<date>-group-<id>` (the usual name plus `-group-<id>`); the summary shows the same name.
+   If the project already has a stored integration branch, the group run uses it and the summary shows it.
+   A whole-pool run keeps the usual name.
 2. Task branches start from the integration branch, so a task can build on the one before it.
 3. After a task passes the gate and the review, the pool merges it into the integration branch with
    a merge commit in a temporary worktree, then runs the project's build and test commands. If the
@@ -331,6 +354,18 @@ need more rights for sign-in triggers) you get a note, and you can run `schedule
 
 The Pool page has the same: date, time, repeat, stop time, limit, a confirmation that describes
 what will happen, the next run, and a button to cancel.
+
+## The knowledge keeper after a run
+
+When a pool run merged something, the knowledge keeper reads the merged tasks and stores proposals (new entry,
+change as a diff, possibly stale, and an ADR when a default, a rule or a rejected option is not in the code). A
+second run happens once a day by the project schedule (`kb keeper --trigger daily`). It is skipped when nothing was
+merged since its last run, and it stops, with the reason recorded, when the pool's agent run budget is used up. It
+shares that budget with the pool.
+
+The end of a pool run prints how many proposals wait ("N knowledge proposal(s) wait for a person"), and the
+Proposals button on the Knowledge page shows the same count. Nothing is written to `docs/knowledge` or `docs/adr`
+until a person accepts a proposal.
 
 ## Running the pool from an app container
 

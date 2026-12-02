@@ -31,6 +31,11 @@ public static class SelfAnsweredAudit
             return false;
         }
 
+        if (decision.Kind == DecisionKinds.PutBack)
+        {
+            return UndoPutBack(state, pool, tasks, decision, author, at);
+        }
+
         if (decision.Kind == DecisionKinds.Answer && tasks is not null && LocalTaskService.TryParseNumber(decision.WorkItemId, out var number) && tasks.Get(number) is { } task)
         {
             tasks.Update(number, null, MasterGuard.RetractAnswers(task.Body), author);
@@ -44,6 +49,48 @@ public static class SelfAnsweredAudit
             state.Park(decision.WorkItemId, decision.Category, "The answer given in Autopilot mode was undone; a person answers this question.", at);
         }
 
+        return true;
+    }
+
+    /// <summary>How the question of a put-back decision starts, before the park reason.</summary>
+    public const string ParkedPrefix = "Parked: ";
+
+    /// <summary>True while an agent works on the task.</summary>
+    public static bool IsRunning(PoolStateStore state, string workItemId)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        return state.Slots().Any(s => s.WorkItemId == workItemId && s.State == "running");
+    }
+
+    // A put-back is undone by parking the task again as it stood: the same reason and category, the same counted
+    // failures, without the note the put-back added, and held so the re-check does not take it back. A task that runs
+    // now is left alone: false, and nothing changes.
+    private static bool UndoPutBack(PoolStateStore state, PoolService pool, LocalTaskService? tasks, PoolDecision decision, string author, DateTimeOffset at)
+    {
+        var id = decision.WorkItemId;
+        if (IsRunning(state, id))
+        {
+            return false;
+        }
+
+        // A put-back made by an older build kept no record: its question holds the reason.
+        var before = state.PutBackUndoOf(decision.Id)
+            ?? new PutBackUndo(null, decision.Question.StartsWith(ParkedPrefix, StringComparison.Ordinal) ? decision.Question[ParkedPrefix.Length..] : decision.Question, 0, null);
+        pool.Remove(id);
+        if (before.Note is { } note)
+        {
+            if (tasks is not null && LocalTaskService.TryParseNumber(id, out var number) && tasks.Get(number) is { } task && task.Body.Contains(note, StringComparison.Ordinal))
+            {
+                tasks.Update(number, null, task.Body.Replace(note, string.Empty, StringComparison.Ordinal).TrimEnd(), author);
+            }
+
+            state.RemoveNote(id, note);
+        }
+
+        state.Revert(decision.Id, at);
+        state.Park(id, before.Category, before.Reason, at);
+        state.SetFailures(id, before.Failures, at);
+        state.SetParkReview(id, state.ParkReview(id) with { Held = true });
         return true;
     }
 }

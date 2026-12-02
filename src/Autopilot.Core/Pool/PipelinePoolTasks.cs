@@ -22,7 +22,8 @@ public sealed class PipelinePoolTasks(
     AutopilotConfig config,
     IntegrationService? integration,
     PoolStateStore? state = null,
-    TimeProvider? clock = null) : IPoolTasks
+    TimeProvider? clock = null,
+    string? worktreeRoot = null) : IPoolTasks
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _triageGates = new(StringComparer.Ordinal);
 
@@ -88,8 +89,31 @@ public sealed class PipelinePoolTasks(
             return new PoolTriage(PoolTriageState.Missing, "The integration branch moved since the task was triaged.");
         }
 
-        return new PoolTriage(record.Result.Label == TriageLabel.AgentReady ? PoolTriageState.AgentReady : PoolTriageState.NeedsHuman, record.Result.Reason);
+        return new PoolTriage(record.Result.Label == TriageLabel.AgentReady ? PoolTriageState.AgentReady : PoolTriageState.NeedsHuman, record.Result.Reason)
+        {
+            AlreadyDone = record.Result.AlreadyDone,
+        };
     }
+
+    public async Task<ParkEvidence?> ParkEvidenceAsync(string workItemId, CancellationToken ct) =>
+        await Evidence().CollectAsync(workItemId, RunFolder(workItemId), ct).ConfigureAwait(false);
+
+    public async Task<DoneQuestion?> DoneQuestionAsync(string workItemId, CancellationToken ct)
+    {
+        if (await items.GetAsync(workItemId, ct).ConfigureAwait(false) is not { } item
+            || await triage.LoadRecordAsync(workItemId, ct).ConfigureAwait(false) is not { } record)
+        {
+            return null;
+        }
+
+        return new DoneQuestion(workItemId, item.Title, item.Body, record.Result.Reason, record.Result.AcceptanceCriteria);
+    }
+
+    public async Task<DoneProof?> ProveDoneAsync(string workItemId, IReadOnlyList<string> criteria, DoneCheck check, CancellationToken ct) =>
+        await Evidence().ProveDoneAsync(workItemId, criteria, check, ct).ConfigureAwait(false);
+
+    private ParkEvidenceCollector Evidence() =>
+        new(git, config, () => integration?.CurrentBranch() ?? config.BaseBranch, worktreeRoot ?? GitClient.DefaultWorktreeRoot(git.RepositoryPath));
 
     public Task AnswerAsync(string workItemId, string text, CancellationToken ct)
     {

@@ -370,7 +370,7 @@ export function logBlock(log, ctx) {
       const last = n === groups.length - 1;
       // The track of a stage is green when it passed, red when a line failed, amber when a usage limit paused it; the newest stage that still runs stays grey.
       const track = problem ? 'wait' : paused ? 'hold' : !last || g.lines.every(l => l.state !== 'running') ? 'done' : 'now';
-      return h('details', { class: `slog log-group ${track}${problem ? ' has-problem' : ''}`, 'data-stage': g.stage, open: last || problem || paused },
+      return h('details', { class: `slog log-group ${track}${problem ? ' has-problem' : ''}`, 'data-stage': g.stage, open: true },
         h('summary', { class: 'log-heading' }, g.stage, range ? h('span', {}, ` ${range}`) : null),
         h('div', { class: 'log' }, g.lines.map(l => {
           const state = l.state === 'paused' ? 's-hold' : l.problem ? 's-wait' : /^(done|passed|merged|answered|created|succeeded|ok)$/i.test(l.state || '') ? 's-ok' : '';
@@ -408,10 +408,11 @@ export function costBlock(cost) {
     secHead('Cost', h('span', { class: 'c' }, h('b', { class: 'mono', 'data-row': 'cost-total' }, cost.total), ' at API prices')),
     h('table', { class: 'costs' }, h('tbody', {},
       cost.rows.map(r => h('tr', { 'data-row': 'cost-run' },
-        h('td', {}, r.name, ' ', h('span', { class: 'tok' },
-          `${fmt(r.inputTokens)} in · ${fmt(r.outputTokens)} out · ${fmt((r.cacheReadTokens || 0) + (r.cacheCreationTokens || 0))} cache`)),
+        h('td', { class: 'nm' }, r.name),
+        h('td', { class: 'tok' },
+          `${fmt(r.inputTokens)} in · ${fmt(r.outputTokens)} out · ${fmt((r.cacheReadTokens || 0) + (r.cacheCreationTokens || 0))} cache`),
         h('td', { class: 'd', title: r.startedAt || null }, dayOf(r.startedAt), ' '), h('td', { class: 'n' }, r.amount))),
-      h('tr', { class: 'tot' }, h('td', {}, 'Total'), h('td', { class: 'd' }), h('td', { class: 'n' }, cost.total)))),
+      h('tr', { class: 'tot' }, h('td', { class: 'nm' }, 'Total'), h('td', { class: 'tok' }), h('td', { class: 'd' }), h('td', { class: 'n' }, cost.total)))),
     h('p', { class: 'muted small' }, `${fmt(cost.inputTokens)} in · ${fmt(cost.outputTokens)} out · ${fmt(cost.cacheTokens)} cache tokens`,
       cost.runsWithoutCost ? ` · ${cost.runsWithoutCost} run${cost.runsWithoutCost === 1 ? '' : 's'} without a cost (n/a)` : '',
       cost.note ? ` · ${cost.note}` : ''));
@@ -710,6 +711,9 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   c = c || { dots: [], stages: [] };
   const d = c.detail || { meta: [], result: '–', note: '–' };
   const meta = d.meta.map(p => h('span', {}, p.href ? h('a', { href: p.href, target: '_blank', rel: 'noopener' }, p.text) : p.text));
+  // The task's own branch, on every tab of the panel (Tasks page and Pipeline page).
+  const taskBranch = item.lastRun && item.lastRun.branch;
+  if (taskBranch) meta.push(h('span', { 'data-row': 'task-branch', title: 'The branch of this task' }, 'Branch ', h('code', {}, taskBranch)));
   const { result, note } = d;
   const tabs = panelTabs(item, c, steps, jobs);
   const active = resolveTab(item, c, tabState.tab, from, steps, jobs);
@@ -777,8 +781,8 @@ export async function render({ view, key, rest, go }) {
 
   const live = liveIndicator({ every: 10, onRefresh: () => load().then(() => live.beat(true), e => { live.beat(false); throw e; }) });
   async function load() {
-    const [tasks, runs, inbox, poolStatus] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`),
-      get(`${base(key)}/inbox`).catch(() => null), get(`${base(key)}/pool/status`).catch(() => null), selected ? loadSteps(selected) : null]);
+    const [tasks, runs, poolStatus] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`),
+      get(`${base(key)}/pool/status`).catch(() => null), selected ? loadSteps(selected) : null]);
     const poolState = poolStateOf(poolStatus);
     jobs = runs.jobs;
     const running = runningOf(tasks, runs.jobs);
@@ -822,7 +826,7 @@ export async function render({ view, key, rest, go }) {
       for (const name of Object.keys(ui.chips)) ui.chips[name].update(options[name]);
     }
     const { list, detail } = ui;
-    ui.stats.replaceChildren(...statsOf(tasks.items, tasks.cards, running, Array.isArray(inbox) ? inbox.length : null, runs.stats)
+    ui.stats.replaceChildren(...statsOf(tasks.items, tasks.cards, running, runs.stats)
       .map(s => h('span', { class: s.hot && s.n ? 'hot' : null, title: s.title || null }, s.label, h('b', {}, String(s.n)))));
     const close = () => { selected = null; tabState.tab = null; replaceHash(link(key, 'pipeline')); paintList(); paintDetail(true); };
     // force: a person's action. A refresh (not forced) leaves an open diff frame alone, so it keeps its scroll.

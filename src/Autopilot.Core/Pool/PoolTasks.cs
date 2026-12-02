@@ -50,6 +50,9 @@ public enum PoolTriageState
 /// <summary>The triage verdict of a task: <c>Detail</c> is the question for a person when needs-human, the error when missing.</summary>
 public sealed record PoolTriage(PoolTriageState State, string Detail)
 {
+    /// <summary>Triage found that what the task asks for exists already.</summary>
+    public bool AlreadyDone { get; init; }
+
     public string Label => State switch
     {
         PoolTriageState.AgentReady => "agent-ready",
@@ -90,6 +93,15 @@ public interface IPoolTasks
     /// integration branch, so the task is done and no agent runs. Null when there is none.
     /// </summary>
     Task<Pipeline.ImplementResult?> FinishedEarlierAsync(string workItemId, CancellationToken ct) => Task.FromResult<Pipeline.ImplementResult?>(null);
+
+    /// <summary>Why the task failed, as code reads it from the run folder and git. Null when it cannot be told.</summary>
+    Task<ParkEvidence?> ParkEvidenceAsync(string workItemId, CancellationToken ct) => Task.FromResult<ParkEvidence?>(null);
+
+    /// <summary>The task and the acceptance criteria of its stored triage, to check an "already done" verdict. Null when there is no triage.</summary>
+    Task<DoneQuestion?> DoneQuestionAsync(string workItemId, CancellationToken ct) => Task.FromResult<DoneQuestion?>(null);
+
+    /// <summary>Checks the master's proof that the work is done, running the tests it names. Null when nothing can check it.</summary>
+    Task<DoneProof?> ProveDoneAsync(string workItemId, IReadOnlyList<string> criteria, DoneCheck check, CancellationToken ct) => Task.FromResult<DoneProof?>(null);
 
     /// <summary>Creates a bug task and returns its id.</summary>
     Task<string> CreateBugAsync(string title, string body, CancellationToken ct);

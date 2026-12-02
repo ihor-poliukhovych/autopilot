@@ -7,6 +7,7 @@ import { modelPanel } from './modelpanel.js';
 import { selfCheckLine, selfCheckBanner } from './poolselfcheck.js';
 import { runPoolButton } from './poolrun.js';
 import { signInButton } from './claudeaccount.js';
+import { finalPrControl, mergedTasks } from './poolintegration.js';
 import { poolBanner } from './settingsautopilot.js';
 import {
   statePill, subChips, progressSegments, rowPill, queueWindow, eventView, eventWindow,
@@ -129,10 +130,8 @@ export async function render({ view, key, rest = [] }) {
   const events = h('section', { class: 'panel pool-events', 'data-part': 'pool-events', 'aria-label': 'Pool events' });
   const facts = h('section', { class: 'panel pool-facts', 'data-part': 'pool-facts', 'aria-label': 'Settings in effect' });
   const editor = h('div', { class: 'pool-editor', id: 'pool-editor', hidden: true });
-  const extraRight = h('div', { class: 'pool-extra' });
   const live = liveIndicator({ every: EVERY_S, onRefresh: () => refresh() });
   view.append(holder);
-  let extra = null;
   let stopped = false;
   let items = [];
   let status = null;
@@ -155,6 +154,8 @@ export async function render({ view, key, rest = [] }) {
     const started = startedAt(status);
     const i = status?.integration;
     const branch = i?.enabled ? (i.branch ?? `new branch from ${i.baseBranch}`) : `no integration branch, PRs go to ${i?.baseBranch ?? 'the base branch'}`;
+    const finalPr = finalPrControl(key, i, () => refresh(true));
+    const merged = mergedTasks(i);
     const run = runPoolButton(items.length, status?.pause);
     // While a run works, "Pause pool" stops new tasks and lets the started ones finish; "Pause now" stops those too.
     // Resume is in the pause block.
@@ -173,7 +174,9 @@ export async function render({ view, key, rest = [] }) {
         h('span', { class: 'pool-meta' },
           started ? `started ${hhmm(started)}` : plural(total, 'task') + ' in the pool',
           ` · ${plural(status?.settings?.concurrency ?? 1, 'slot')} · `, h('code', { class: 'pool-branch' }, branch),
-          pipelineName ? [' · ', h('span', { class: 'pool-pipeline', 'data-part': 'pool-pipeline', title: 'The pipeline of this project' }, `Pipeline: ${pipelineName}`)] : null)),
+          pipelineName ? [' · ', h('span', { class: 'pool-pipeline', 'data-part': 'pool-pipeline', title: 'The pipeline of this project' }, `Pipeline: ${pipelineName}`)] : null,
+          finalPr ? [' · ', finalPr] : null,
+          merged ? [' · ', merged] : null)),
       h('div', { class: 'pool-actions' }, live, action,
         kebab('More pool actions', [
           { label: 'Add tasks', run: () => { location.hash = `#/p/${encodeURIComponent(key)}/tasks`; } },
@@ -197,7 +200,8 @@ export async function render({ view, key, rest = [] }) {
         h('p', {}, h('b', {}, 'Self-check found a problem. '), problem.reason),
         problem.action ? h('p', { class: 'small' }, h('b', {}, 'Suggested: '), problem.action) : null) : null);
     notices.hidden = notices.childElementCount === 0;
-    const check = selfCheckLine(status, new Date());
+    // A problem shows once, as the banner; the line is for the other states.
+    const check = problem ? null : selfCheckLine(status, new Date());
     clear(selfCheck);
     if (check) put(selfCheck, h('p', { class: 'pool-selfcheck', 'data-part': 'pool-selfcheck', 'data-verdict': status.selfCheck.last?.verdict ?? 'none' }, check));
   }
@@ -216,7 +220,7 @@ export async function render({ view, key, rest = [] }) {
     put(tiles,
       tile('Running', `${workingSlots(status).length} / ${s.concurrency ?? 1}`, 'slots busy'),
       tile('This run', counts ? `${counts.thisRunMerged} / ${counts.thisRunPlanned}` : `${doneCounts(status).inRun} / ${status?.progress?.total ?? 0}`, 'done'),
-      tile('Done', est?.percent ?? '–', est ? est.main.split(', around')[0] : `${doneCounts(status).total} merged`, ' pct'),
+      tile('Done', est?.percent ?? '–', est ? (est.range ? [est.main, h('br'), h('span', { class: 'muted' }, est.range)] : est.main) : `${doneCounts(status).total} merged`, ' pct'),
       tile('Queue', String(w ? w.slot : readinessCounts(status?.queue).ready), 'waiting for a slot'),
       tile('Waiting for you', String(w ? w.you : status?.parked?.length ?? 0), youSub, (w ? w.you : status?.parked?.length) ? ' red' : ''),
       tile('Agent runs today', String(status?.agentRunsToday ?? 0), s.maxAgentRuns ? `of ${s.maxAgentRuns} allowed` : 'no daily limit'));
@@ -235,8 +239,7 @@ export async function render({ view, key, rest = [] }) {
     put(progress,
       panelHead('Progress', null, null),
       h('div', { class: 'pool-progress-body' },
-        // Owner, 30 Nov: the five-step stepper is gone; the progress leads with the percent done and the time left.
-        est ? h('div', { class: 'pool-eta' }, h('b', { class: 'pool-eta-pct' }, est.percent), h('span', {}, ` done · ${est.main}`), est.range ? h('span', { class: 'muted' }, ` (${est.range})`) : null) : null,
+        // Owner, 30 Nov: the percent and the time left are in the Done tile only; the panel does not repeat them.
         h('div', { class: 'pool-chips' }, h('span', { class: 'pool-lead' }, lead),
           // The waiting chips of #523 replace the run's own "waiting for a slot" count.
           chips.filter(c => !(status?.waitCounts && c.text.endsWith('waiting for a slot'))).map(c => h('span', { class: (CHIP_OF[c.tone] ?? 'chip') + ' sm', title: c.title ?? null }, c.tone === 'run' ? h('span', { class: 'dot', 'aria-hidden': 'true' }) : null, c.text)),
@@ -376,7 +379,6 @@ export async function render({ view, key, rest = [] }) {
       const [next, nextStatus, nextTasks] = await Promise.all([
         get(`${base(key)}/pool${loud ? '?fresh=true' : ''}`), get(`${base(key)}/pool/status`), get(`${base(key)}/pool/tasks`).catch(() => null)]);
       live.beat(true);
-      extra?.refreshLive(nextStatus);
       // Draw again only when something changed: a redraw drops the focus from the button a person tabbed to.
       const signature = JSON.stringify([next, nextStatus, nextTasks?.counts]);
       if (signature === drawn) { if (!stopped) slotsView(); return; }
@@ -435,20 +437,17 @@ export async function render({ view, key, rest = [] }) {
     status = nextStatus;
     counts = nextTasks?.counts ?? null;
     drawn = JSON.stringify([items, status, counts]);
-    extra = await unattended.render({ key, reload: load });
+    const extra = await unattended.render({ key, reload: load });
     clear(holder);
     clear(editor);
     put(editor, extra.element);
     put(editor, modelPanel({ url: `${base(key)}/pool/models`, level: 'pool' }));
-    clear(extraRight);
-    put(extraRight, extra.right);
     live.beat(true);
     redraw();
     holder.append(top, notices, poolBanner(), selfCheck, tiles, progress,
       h('div', { class: 'pool-cols' },
         h('div', { class: 'pool-col' }, slotsPanel, queue),
-        h('div', { class: 'pool-col' }, events, facts)),
-      extraRight);
+        h('div', { class: 'pool-col' }, events, facts)));
   }
 
   await load();

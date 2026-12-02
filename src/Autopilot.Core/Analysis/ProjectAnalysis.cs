@@ -52,6 +52,9 @@ public sealed record ProjectAnalysis
 
     public IReadOnlyList<Detected> RiskPaths { get; init; } = [];
 
+    /// <summary>Files and folders at the top of the repository (folders end with "/"), so the wizard can name those no writable pattern covers.</summary>
+    public IReadOnlyList<string> RootEntries { get; init; } = [];
+
     /// <summary>Shell command prefixes the implementer may run, derived from the stacks (package manager, scripts, tools).</summary>
     public IReadOnlyList<Detected> AgentCommands { get; init; } = [];
 

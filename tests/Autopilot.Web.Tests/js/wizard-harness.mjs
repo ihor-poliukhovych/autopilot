@@ -119,11 +119,16 @@ let failStep = null;  // the step number whose check fails
 let failDetail = 'nope';  // the detail text of the failing check
 let holdChecks = false;  // when set, each check call waits until release() answers it
 let holdProjects = false;  // when set, POST /projects waits until release() answers it
+let holdAccount = false;  // when set, GET /claude/account waits until releaseAccount() answers it
+const heldAccount = [];
+const releaseAccount = async () => { while (heldAccount.length) heldAccount.shift()(); await settle(); };
+let account = { loggedIn: true, email: 'me@example.com' };  // the answer of GET /claude/account; an Error is thrown
 const held = [];
 const release = async () => { while (held.length) held.shift()(); await settle(); };
 globalThis.__api = {
   get: async path => {
     calls.push('GET ' + path);
+    if (path === '/claude/account') { if (holdAccount) await new Promise(r => heldAccount.push(r)); if (account instanceof Error) throw account; return account; }
     if (path === '/onboarding/estimate') return { agentRuns: 1, maxSteps: 30, maxTokens: 200000 };
     throw new Error('unexpected ' + path);
   },
@@ -167,6 +172,7 @@ const goes = [];
 const mount = async () => {
   const view = new FakeElement('div');
   stop = await wizard.render({ view, go: p => goes.push(p), refreshState: async () => ({}) });
+  await settle(); // the account check answers before a scenario clicks Analyze
   return view;
 };
 const analyze = async (view, folder) => { type(folderInput(view), folder); await click(button(view, 'Analyze the folder')); };
@@ -367,22 +373,21 @@ switch (scenario) {
     break;
   }
   case 'analysis-skip':
-  case 'analysis-confirm':
-  case 'summary-analysis-confirm': {
-    // The estimate is shown above Create; only a ticked confirm box starts the analysis, after the project exists.
+  case 'summary-analysis-skip': {
+    // The wizard has no analysis block on the review page or the summary; adding the project starts no analysis.
     const view = await mount();
     await analyze(view, 'C:\\code\\demo');
-    if (scenario !== 'summary-analysis-confirm') await toReview(view);
-    if (scenario === 'summary-analysis-confirm') {
+    if (scenario !== 'summary-analysis-skip') await toReview(view);
+    if (scenario === 'summary-analysis-skip') {
       for (let i = 0; i < 4; i++) await click(button(view, 'Check and continue'));
       await click(button(view, 'Check and go to the summary'));
     }
-    const box = all(view).find(e => e.attrs['data-part'] === 'analysis-confirm');
-    const estimate = all(view).find(e => e.attrs['data-part'] === 'analysis-estimate')?.textContent ?? null;
-    const o = { estimate, boxChecked: box?.checked ?? null, boxEnabled: box ? !box.disabled : null, estimateCalls: count('GET /onboarding/estimate') };
-    if (scenario !== 'analysis-skip') { box.checked = true; fire(box, 'change'); await settle(); }
-    o.createEnabledAfterTick = !button(view, 'Add this project').disabled;
-    o.outdatedAfterTick = view.textContent.includes('Out of date');
+    const parts = all(view).map(e => e.attrs['data-part']);
+    const o = {
+      analysisParts: parts.filter(p => typeof p === 'string' && p.includes('analysis')),
+      analysisText: /Analysis of the repository|onboarding analysis/i.test(view.textContent),
+      estimateCalls: count('GET /onboarding/estimate'),
+    };
     await click(button(view, 'Add this project'));
     o.projects = count('POST /projects');
     o.starts = starts;
@@ -504,6 +509,88 @@ switch (scenario) {
       copyLabel: copyButton?.textContent, statusBefore: before, statusAfter: part('copy-status')[0]?.textContent, copied,
     };
     stop();
+    break;
+  }
+  case 'account-held': {
+    // The /claude/account answer is pending: Analyze is off and a click or Enter sends nothing.
+    holdAccount = true;
+    const view = await mount();
+    const btn = () => button(view, 'Analyze the folder');
+    const o = { duringDisabled: btn().disabled, duringReason: all(view).find(e => e.attrs['data-part'] === 'analyze-reason').textContent };
+    type(folderInput(view), 'C:\\code\\demo');
+    await click(btn());
+    const enter = { type: 'keydown', target: folderInput(view), key: 'Enter', preventDefault() {}, stopPropagation() {} };
+    for (const fn of folderInput(view).listeners.keydown) await fn(enter);
+    await settle();
+    o.duringAnalyzePosts = count('POST /wizard/analyze');
+    o.duringMessage = all(view).find(e => e.attrs['data-part'] === 'analyze-blocked')?.textContent ?? '';
+    o.duringStillDisabled = btn().disabled;
+    o.accountCallsDuring = count('GET /claude/account');
+    holdAccount = false;
+    await releaseAccount();
+    o.afterDisabled = btn().disabled;
+    o.afterMessage = !!all(view).find(e => e.attrs['data-part'] === 'analyze-blocked');
+    o.afterNotice = !!all(view).find(e => e.attrs['data-part'] === 'account-notice')?.firstChild;
+    o.accountCalls = count('GET /claude/account');
+    await click(btn());
+    o.analyzed = count('POST /wizard/analyze');
+    stop();
+    result = o;
+    break;
+  }
+  case 'account-blocked-click': {
+    // Signed out: a click or Enter on Analyze shows the reason and sends no request; Analyze stays disabled.
+    account = { loggedIn: false, problem: 'Claude Code is not signed in on this computer.', signInCommand: 'claude auth login' };
+    const view = await mount();
+    const btn = button(view, 'Analyze the folder');
+    type(folderInput(view), 'C:\\code\\demo');
+    await click(btn);
+    const enter = { type: 'keydown', target: folderInput(view), key: 'Enter', preventDefault() {}, stopPropagation() {} };
+    for (const fn of folderInput(view).listeners.keydown) await fn(enter);
+    await settle();
+    result = {
+      disabled: btn.disabled, posts: count('POST /wizard/analyze'),
+      message: all(view).find(e => e.attrs['data-part'] === 'analyze-blocked')?.textContent ?? '',
+    };
+    stop();
+    break;
+  }
+  case 'account-signed-in':
+  case 'account-not-signed-in':
+  case 'account-unknown':
+  case 'account-check-again':
+  case 'account-status-timeout':
+  case 'account-probe-timeout':
+  case 'account-cli-missing':
+  case 'account-not-boolean':
+  case 'account-real-call-failed': {
+    if (scenario === 'account-not-signed-in' || scenario === 'account-check-again') account = { loggedIn: false, problem: 'Claude Code is not signed in on this computer.', signInCommand: 'claude auth login' };
+    if (scenario === 'account-status-timeout') account = { loggedIn: false, problem: '"claude auth status" did not answer in 30 seconds.' };
+    if (scenario === 'account-probe-timeout') account = { loggedIn: false, problem: 'The profile says signed in, but a real call failed: Claude Code did not answer in 90 seconds.' };
+    if (scenario === 'account-cli-missing') account = { loggedIn: false, problem: 'Claude Code was not found ("claude"). Install it or put claude on PATH.' };
+    if (scenario === 'account-not-boolean') account = { loggedIn: 'true', email: 'me@example.com' };
+    if (scenario === 'account-real-call-failed') account = { loggedIn: false, problem: 'The profile says signed in, but a real call failed: Invalid API key · Please run /login' };
+    if (scenario === 'account-unknown') account = new Error('claude was not found on PATH');
+    const view = await mount();
+    await settle();
+    const text = () => view.textContent;
+    const part = name => all(view).find(e => e.attrs['data-part'] === name);
+    const state = () => ({
+      notice: !!part('account-notice')?.firstChild, text: part('account-notice')?.textContent ?? '', reason: part('analyze-reason')?.textContent ?? '',
+      analyzeDisabled: button(view, 'Analyze the folder').disabled, checkAgain: !!button(view, 'Check again'), signIn: !!button(view, 'Sign in'),
+      commandBox: all(view).some(e => e.className === 'copy-box'), claimsSignedIn: /is signed in|signed in\./i.test(part('account-notice')?.textContent ?? ''),
+    });
+    const o = { first: state(), accountCalls: count('GET /claude/account'), otherCalls: calls.filter(c => c !== 'GET /claude/account') };
+    if (scenario === 'account-check-again') {
+      account = { loggedIn: true, email: 'me@example.com' };
+      await click(button(view, 'Check again'));
+      o.after = state();
+      o.accountCallsAfter = count('GET /claude/account');
+      await analyze(view, 'C:\\code\\demo');
+      o.analyzed = count('POST /wizard/analyze');
+    }
+    stop();
+    result = o;
     break;
   }
   default: throw new Error('unknown scenario ' + scenario);

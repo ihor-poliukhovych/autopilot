@@ -4,7 +4,9 @@ using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
 using Autopilot.Core.Workspace;
+using Autopilot.TestSupport;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
 using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
@@ -21,7 +23,7 @@ public sealed class PoolPauseNowTests : IDisposable
     private readonly Ws _workspace;
     private readonly PoolService _pool;
     private readonly PoolStateStore _state;
-    private readonly FakeClock _clock = new(new DateTimeOffset(2026, 11, 28, 15, 22, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 11, 28, 15, 22, 0, TimeSpan.Zero));
     private PoolConfig _config = new() { Unattended = true, Concurrency = 2 };
     private readonly List<(DateTimeOffset At, int? Limit)> _restarts = [];
 
@@ -76,7 +78,7 @@ public sealed class PoolPauseNowTests : IDisposable
             try
             {
                 // An agent that would work for much longer than the test waits.
-                await Task.Delay(TimeSpan.FromMinutes(10), ct);
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
             }
             catch (OperationCanceledException)
             {
@@ -88,13 +90,10 @@ public sealed class PoolPauseNowTests : IDisposable
         }
 
         var run = Run(Implement);
-        while (Volatile.Read(ref started) < 2 && !run.IsCompleted)
-        {
-            await Task.Delay(20);
-        }
+        await Wait.UntilAsync(() => Volatile.Read(ref started) >= 2 || run.IsCompleted, "two agents to start");
 
         Assert.True(_state.PauseByPerson(_clock.GetUtcNow(), now: true));
-        var result = await run.WaitAsync(TimeSpan.FromSeconds(30));
+        var result = await Wait.ForAsync(run, "the paused pool run to end");
 
         Assert.Equal(["1", "2"], stopped.Order());
         Assert.Equal(2, started);

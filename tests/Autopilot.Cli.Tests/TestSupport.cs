@@ -30,6 +30,8 @@ public sealed class TempFolder : IDisposable
 
     public static void DeleteDirectory(string path)
     {
+        // A pooled connection keeps autopilot.db open, and Windows does not delete an open file.
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         for (var attempt = 1; attempt <= 5; attempt++)
         {
             try

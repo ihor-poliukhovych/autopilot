@@ -57,8 +57,8 @@ public sealed class PipelineStepsTests
     [Fact]
     public void Draft_waiting_for_a_person_makes_Merge_current_with_an_action()
     {
-        var dots = PipelineSteps.Dots(new PipelineInput(TriageLabel: "agent-ready", HasRun: true, GateVerdict: "passed"));
-        Assert.Equal(["done", "done", "done", "current", "pending", "pending", "pending"], dots.Select(d => d.State).ToArray());
+        var dots = PipelineSteps.Dots(new PipelineInput(TriageLabel: "agent-ready", HasRun: true, RunOutcome: "published", GateVerdict: "passed"));
+        Assert.Equal(["done", "done", "done", "current","pending", "pending", "pending"], dots.Select(d => d.State).ToArray());
         Assert.Equal((true, "Review draft"), PipelineSteps.ActionDue(dots));
     }
 

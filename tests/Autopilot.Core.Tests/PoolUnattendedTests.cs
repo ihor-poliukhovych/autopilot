@@ -1,3 +1,5 @@
+using Autopilot.TestSupport;
+using Microsoft.Extensions.Time.Testing;
 using System.Text.Json;
 using Autopilot.Core.Config;
 using Autopilot.Core.Evals;
@@ -10,18 +12,6 @@ using Microsoft.Data.Sqlite;
 using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
-
-/// <summary>A clock a test moves by hand. Local time is UTC so dates are easy to read.</summary>
-internal sealed class FakeClock(DateTimeOffset start) : TimeProvider
-{
-    private DateTimeOffset _now = start;
-
-    public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
-
-    public override DateTimeOffset GetUtcNow() => _now;
-
-    public void Advance(TimeSpan by) => _now += by;
-}
 
 /// <summary>The pool master as a script: the tests say what it answers.</summary>
 internal sealed class FakeMaster : IPoolMaster
@@ -39,6 +29,27 @@ internal sealed class FakeMaster : IPoolMaster
     }
 
     public Task<FailureVerdict> ClassifyFailureAsync(FailureInfo failure, CancellationToken ct) => Task.FromResult(Classify(failure));
+
+    public Func<ParkReviewQuestion, ParkReview> Review { get; set; } =
+        _ => new ParkReview(ParkVerdicts.Person, null, null, string.Empty, "A person should look.");
+
+    public List<ParkReviewQuestion> Reviewed { get; } = [];
+
+    public Task<ParkReview> ReviewParkAsync(ParkReviewQuestion question, CancellationToken ct)
+    {
+        lock (Reviewed) { Reviewed.Add(question); }
+        return Task.FromResult(Review(question));
+    }
+
+    public Func<DoneQuestion, DoneCheck> Verify { get; set; } = _ => new DoneCheck([]);
+
+    public List<string> Verified { get; } = [];
+
+    public Task<DoneCheck> VerifyDoneAsync(DoneQuestion question, CancellationToken ct)
+    {
+        lock (Verified) { Verified.Add(question.WorkItemId); }
+        return Task.FromResult(Verify(question));
+    }
 }
 
 /// <summary>The tasks and the repository as a script.</summary>
@@ -47,6 +58,9 @@ internal sealed class FakeTasks : IPoolTasks
     public Dictionary<string, PoolTaskInfo> Infos { get; } = [];
 
     public Dictionary<string, string> Questions { get; } = [];
+
+    /// <summary>A whole stored triage, when the question text alone is not enough.</summary>
+    public Dictionary<string, PoolTriage> State { get; } = [];
 
     /// <summary>Tasks without a stored triage.</summary>
     public HashSet<string> Untriaged { get; } = [];
@@ -92,7 +106,8 @@ internal sealed class FakeTasks : IPoolTasks
         lock (Triaged)
         {
             return Task.FromResult(
-                Untriaged.Contains(id) ? new PoolTriage(PoolTriageState.Missing, "The task has not been triaged yet.")
+                State.TryGetValue(id, out var stored) ? stored
+                : Untriaged.Contains(id) ? new PoolTriage(PoolTriageState.Missing, "The task has not been triaged yet.")
                 : Questions.TryGetValue(id, out var q) ? new PoolTriage(PoolTriageState.NeedsHuman, q)
                 : new PoolTriage(PoolTriageState.AgentReady, "Clear."));
         }
@@ -142,6 +157,19 @@ internal sealed class FakeTasks : IPoolTasks
         return Task.CompletedTask;
     }
 
+    /// <summary>What code read about a failed task, by id; none by default.</summary>
+    public Dictionary<string, ParkEvidence> Evidence { get; } = [];
+
+    public Task<ParkEvidence?> ParkEvidenceAsync(string id, CancellationToken ct) => Task.FromResult(Evidence.GetValueOrDefault(id));
+
+    public Dictionary<string, DoneQuestion> DoneQuestions { get; } = [];
+
+    public Func<string, DoneCheck, DoneProof?> Prove { get; set; } = (_, _) => null;
+
+    public Task<DoneQuestion?> DoneQuestionAsync(string id, CancellationToken ct) => Task.FromResult(DoneQuestions.GetValueOrDefault(id));
+
+    public Task<DoneProof?> ProveDoneAsync(string id, IReadOnlyList<string> criteria, DoneCheck check, CancellationToken ct) => Task.FromResult(Prove(id, check));
+
     public Task<string> CreateBugAsync(string title, string body, CancellationToken ct)
     {
         lock (Bugs) { Bugs.Add(title); }
@@ -161,7 +189,7 @@ public sealed class PoolUnattendedTests : IDisposable
     private readonly Ws _workspace;
     private readonly PoolService _pool;
     private readonly PoolStateStore _state;
-    private readonly FakeClock _clock = new(new DateTimeOffset(2026, 11, 28, 1, 0, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 11, 28, 1, 0, 0, TimeSpan.Zero));
     private readonly FakeMaster _master = new();
     private readonly FakeTasks _tasks = new();
     private PoolConfig _config = new() { Unattended = true };
@@ -682,7 +710,7 @@ public sealed class PoolUnattendedTests : IDisposable
         _config = _config with { Concurrency = 2, Budget = new PoolBudgetConfig { MaxAgentRuns = 1 } };
         var calls = 0;
 
-        var result = await RunAsync(async id => { Interlocked.Increment(ref calls); await Task.Delay(50); return Result(id, ImplementOutcome.Published); });
+        var result = await RunAsync(async id => { Interlocked.Increment(ref calls); await Task.Yield(); return Result(id, ImplementOutcome.Published); });
 
         Assert.Equal(1, calls);
         Assert.Single(result.Done);
@@ -716,10 +744,13 @@ public sealed class PoolUnattendedTests : IDisposable
 
         private readonly TaskCompletionSource _together = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        /// <summary>When set, a task waits until this many tasks run at once (or ten seconds pass, so a serial pool fails instead of hanging).</summary>
+        /// <summary>When set, a task waits until this many tasks run at once; a pool that runs them one by one fails with the wait's message.</summary>
         public int WaitForTogether { get; init; }
 
-        public async Task<ImplementResult> RunAsync(string id, int millis = 50)
+        /// <summary>Without <see cref="WaitForTogether"/>: what a task waits for before it ends.</summary>
+        public Func<string, Task> Hold { get; init; } = _ => Task.CompletedTask;
+
+        public async Task<ImplementResult> RunAsync(string id)
         {
             lock (Log)
             {
@@ -733,11 +764,11 @@ public sealed class PoolUnattendedTests : IDisposable
 
             if (WaitForTogether > 0)
             {
-                await Task.WhenAny(_together.Task, Task.Delay(TimeSpan.FromSeconds(10)));
+                await Wait.ForAsync(_together.Task, "the tasks to run at the same time");
             }
             else
             {
-                await Task.Delay(millis);
+                await Hold(id);
             }
 
             lock (Log) { Log.Add("end " + id); _now--; }
@@ -769,7 +800,17 @@ public sealed class PoolUnattendedTests : IDisposable
         _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, ["src/shared/**"], []);
         _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/shared/Part/*.cs"], []);
         _tasks.Infos["3"] = new PoolTaskInfo("Three", string.Empty, ["docs/**"], ["2"]);
-        var peak = new Peak();
+        // A task ends only once the pool has given every other task still in the queue a waiting slot, so a task that
+        // was wrongly started next to it would be seen.
+        var ended = 0;
+        var peak = new Peak
+        {
+            Hold = async _ =>
+            {
+                await WaitAsync(() => _state.Slots().Count(s => s.State == "waiting") == 2 - Volatile.Read(ref ended));
+                Interlocked.Increment(ref ended);
+            },
+        };
 
         var result = await RunAsync(id => peak.RunAsync(id));
 
@@ -843,15 +884,7 @@ public sealed class PoolUnattendedTests : IDisposable
         await run;
     }
 
-    private static async Task WaitAsync(Func<bool> condition)
-    {
-        for (var i = 0; i < 300 && !condition(); i++)
-        {
-            await Task.Delay(20);
-        }
-
-        Assert.True(condition(), "The condition did not become true in time.");
-    }
+    private static Task WaitAsync(Func<bool> condition) => Wait.UntilAsync(condition, "the pool to reach the state the test needs");
 
     // ---------- locks, hints, decisions ----------
 

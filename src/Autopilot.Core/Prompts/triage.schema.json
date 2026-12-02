@@ -21,8 +21,9 @@
         "additionalProperties": false
       }
     },
-    "reviewEachSlice": { "type": "boolean" }
+    "reviewEachSlice": { "type": "boolean" },
+    "alreadyDone": { "type": "boolean" }
   },
-  "required": ["label", "reason", "acceptanceCriteria", "risk", "options", "recommended", "topic", "writePaths", "slices", "reviewEachSlice"],
+  "required": ["label", "reason", "acceptanceCriteria", "risk", "options", "recommended", "topic", "writePaths", "slices", "reviewEachSlice", "alreadyDone"],
   "additionalProperties": false
 }

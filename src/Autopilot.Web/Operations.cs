@@ -106,6 +106,9 @@ public static class InboxKinds
     public const string Question = "question";
     public const string Parked = "parked";
 
+    /// <summary>A task triage calls already done, after the pool master and code looked for the proof: a person closes it.</summary>
+    public const string Done = "done";
+
     /// <summary>The pool is paused by itself (usage limit, sign-in, infrastructure): one item for the whole pause, not one per task.</summary>
     public const string Paused = "paused";
 
@@ -115,9 +118,10 @@ public static class InboxKinds
 
 /// <summary>
 /// One entry of the Inbox. A question carries <see cref="Question"/>; a parked task carries <see cref="ParkReason"/>;
-/// the paused pool carries <see cref="Pause"/>.
+/// the paused pool carries <see cref="Pause"/>. An already-done item carries the evidence in <see cref="ParkReason"/>,
+/// and <see cref="Proven"/> says whether every criterion was proven.
 /// </summary>
-public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question, PoolPause? Pause = null);
+public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question, PoolPause? Pause = null, bool? Proven = null);
 
 /// <summary>One answer of the pool master today, for the Inbox's "Answered by the master" group (#573).</summary>
 public sealed record InboxAnsweredItem(long Id, string WorkItemId, string Title, string Kind, string Question, string Answer, string Reason, DateTimeOffset CreatedAt);
@@ -160,8 +164,9 @@ public sealed class TaskOperations(WebUiOptions options)
         var byPool = new PoolRunEventStore(scope.Workspace).TaskIds().ToHashSet(StringComparer.Ordinal);
         var costs = scope.AgentRuns.CostByTask();
         var eventCounts = scope.Runs.List().GroupBy(r => r.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        var parked = ParkedById(scope);
         return new TaskListView(items, scope.LocalTasks is not null, scope.LegacyTaskFiles, active, Status(scope), matching.Count, page, pageSize, counts, triageJobs,
-            items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null), StringComparer.Ordinal),
+            items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, parked.GetValueOrDefault(i.Id), DraftFilesMissing(scope, i)), StringComparer.Ordinal),
             PoolRunning(scope));
     }
 
@@ -196,7 +201,34 @@ public sealed class TaskOperations(WebUiOptions options)
         var active = scope.Jobs.List().Any(j => j.IsActive && j.Kind == JobKinds.Implement && string.Equals(j.WorkItemId, id, StringComparison.Ordinal));
         var events = scope.Runs.List().Count(r => string.Equals(r.WorkItemId, id, StringComparison.Ordinal));
         return new TaskCardView(item, PipelineSteps.CardOf(item, active, events, item.LastRun is not null && HasSystemDiff(scope, id), new PoolRunEventStore(scope.Workspace).TaskIds().Contains(id, StringComparer.Ordinal),
-            scope.AgentRuns.CostByTask().TryGetValue(id, out var cost) ? cost : null));
+            scope.AgentRuns.CostByTask().TryGetValue(id, out var cost) ? cost : null, ParkedById(scope).GetValueOrDefault(id), DraftFilesMissing(scope, item)));
+    }
+
+    /// <summary>The tasks the pool has parked, by task id.</summary>
+    private static Dictionary<string, ParkedTask> ParkedById(ProjectScope scope) =>
+        new PoolStateStore(scope.Workspace, scope.Project.Key).Parked()
+            .ToDictionary(p => p.WorkItemId, StringComparer.Ordinal);
+
+    /// <summary>
+    /// True when the last run published a draft but its description is no longer in the run folder, where
+    /// <see cref="LocalPublisher"/> writes it (also ahead of a remote publisher).
+    /// </summary>
+    private static bool DraftFilesMissing(ProjectScope scope, WorkItemListEntry item)
+    {
+        if (!DraftOutcomes.Contains(item.LastRun?.Outcome))
+        {
+            return false;
+        }
+
+        try
+        {
+            return !File.Exists(Path.Combine(
+                ProjectPaths.RunFolder(scope.Project.RepositoryFolder, item.Id, scope.DataFolder), LocalPublisher.PullRequestFileName));
+        }
+        catch (ArgumentException)
+        {
+            return true;
+        }
     }
 
     /// <summary>True when a system diff page is stored for the work item's runs (the same file the endpoint serves).</summary>
@@ -394,6 +426,7 @@ public sealed class TaskOperations(WebUiOptions options)
         var questions = items
             .Where(i => i.Triage is { Label: "needs-human" } && !WaitsForOpenTask(i) && !Answered(i))
             .Select(i => new InboxItem(InboxKinds.Question, i.Id, i.Title, i.Triage!.TriagedAt, reasons.GetValueOrDefault(i.Id), Needs(scope, i)))
+            .Select(item => Checked(store, item))
             .ToList();
         var questionIds = questions.Select(q => q.Id).ToHashSet(StringComparer.Ordinal);
         // A parked task whose question was answered after it was parked waits for triage, not for a person.
@@ -409,6 +442,12 @@ public sealed class TaskOperations(WebUiOptions options)
             : [];
         return [.. pause.Concat(questions.Concat(parked).OrderBy(i => i.CreatedAt))];
     }
+
+    // A question about a task that was checked as already done becomes an item that offers to close it.
+    private static InboxItem Checked(PoolStateStore store, InboxItem item) =>
+        item.ParkReason?.StartsWith(ParkTexts.AlreadyDonePrefix, StringComparison.Ordinal) == true && store.ParkReview(item.Id).DoneProven is { } proven
+            ? item with { Kind = InboxKinds.Done, Proven = proven }
+            : item;
 
     /// <summary>
     /// The title of the one Inbox item of a pause the pool set itself. A usage limit names its reset time, and says
@@ -426,12 +465,13 @@ public sealed class TaskOperations(WebUiOptions options)
     }
 
     /// <summary>
-    /// What the pool master answered today (since local midnight), newest first, without the answers a person undid.
-    /// The Inbox shows them next to what waits for you, each with Undo.
+    /// What the pool master answered, newest first, without the answers a person undid. By default only today (since
+    /// local midnight); with <paramref name="all"/> the last 200 decisions, so an older answer can still be undone
+    /// (the Pool page's tables are gone, #613). The Inbox shows them next to what waits for you, each with Undo.
     /// </summary>
-    public async Task<IReadOnlyList<InboxAnsweredItem>> InboxAnsweredAsync(ProjectScope scope, CancellationToken ct)
+    public async Task<IReadOnlyList<InboxAnsweredItem>> InboxAnsweredAsync(ProjectScope scope, CancellationToken ct, bool all = false)
     {
-        var since = new DateTimeOffset(DateTime.Today);
+        var since = all ? DateTimeOffset.MinValue : new DateTimeOffset(DateTime.Today);
         var decisions = new PoolStateStore(scope.Workspace, scope.Project.Key).Decisions(200)
             .Where(d => d.RevertedAt is null && d.CreatedAt >= since)
             .ToList();
@@ -462,6 +502,8 @@ public sealed class TaskOperations(WebUiOptions options)
     {
         Answer(scope, number, answer);
         var id = number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        // A person puts the task back: an old park goes, and what the re-check remembered about it goes with it.
+        new PoolStateStore(scope.Workspace, scope.Project.Key).Unpark(id);
         scope.Pool.Add(id);
         JobRecord? job = null;
         string? note = null;
@@ -515,6 +557,19 @@ public sealed class TaskOperations(WebUiOptions options)
 
     private static string Author() => LocalTaskService.DefaultAuthor();
 }
+
+/// <summary>The read-only summary of a pool run for one task group (task 269).</summary>
+public sealed record GroupSummaryView(
+    int GroupId, string Title, int TaskCount, int OpenCount, int DoneCount, int ToAddCount, int EstimatedAgentRuns,
+    string? IntegrationBranch, GroupPoolSettingsView Settings)
+{
+    /// <summary>Why a run would start nothing (no tasks, or all done); null when there is something to run.</summary>
+    public string? Message { get; init; }
+}
+
+public sealed record GroupPoolSettingsView(
+    int Concurrency, int Retries, string Overlap, bool Unattended, string? Model, string? Effort,
+    int? MaxAgentRuns, int StopAtUsagePercent, bool IntegrationEnabled, string BaseBranch);
 
 public sealed record PoolItemView(string Id, string Title, int Position, string? Triage, string? Risk, bool Stale);
 
@@ -886,14 +941,36 @@ public sealed class PoolOperations(WebUiOptions options)
     /// A paused pool would stop at once, so (D-049): a person pause is refused unless <paramref name="resume"/> lifts it
     /// first ("Resume and run"); a timed pause (a usage limit) is refused until its time, with the time and the reason.
     /// </summary>
-    public int RunNow(ProjectScope scope, int? limit, bool resume = false)
+    public int RunNow(ProjectScope scope, int? limit, bool resume = false) => Start(scope, limit, resume, null);
+
+    /// <summary>
+    /// Confirm of the group summary (task 269): adds the open descendant tasks of the group that are not in the pool yet and
+    /// starts the pool with the same checks as <see cref="RunNow"/> (idle, pause). Every check runs before the first add, so a
+    /// refused run leaves the pool as it was.
+    /// </summary>
+    public int RunGroup(ProjectScope scope, int groupId, int? limit, bool resume = false)
+    {
+        var local = scope.LocalTasks ?? throw new ConflictException("The tasks of this project live in its tracker; groups exist only for local tasks.");
+        var group = FindGroup(local.Tree(), groupId) ?? throw new ArgumentException($"Task #{groupId} is not a group.");
+        var leaves = new List<LocalTask>();
+        CollectLeaves(group, leaves);
+        var open = leaves.Where(t => !t.Closed).Select(t => t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        if (open.Count == 0)
+        {
+            throw new ConflictException(leaves.Count == 0 ? "This group has no tasks. Nothing was started." : "Every task in this group is done. Nothing was started.");
+        }
+
+        return Start(scope, limit, resume, open, GroupBranch(scope, groupId));
+    }
+
+    private int Start(ProjectScope scope, int? limit, bool resume, IReadOnlyList<string>? add, string? integrationBranch = null)
     {
         if (limit is <= 0)
         {
             throw new ArgumentException("The limit must be greater than 0.");
         }
 
-        if (scope.Pool.List().Count == 0)
+        if (add is null && scope.Pool.List().Count == 0)
         {
             throw new ConflictException("The pool is empty. Add tasks to it first.");
         }
@@ -917,13 +994,94 @@ public sealed class PoolOperations(WebUiOptions options)
             }
         }
 
+        foreach (var id in add ?? [])
+        {
+            scope.Pool.Add(id);   // false when it is already in the pool
+        }
+
         List<string> args = [.. options.Program.Arguments, "pool", "run", "--project", scope.Project.Key, "--workspace", scope.Workspace.Root];
         if (limit is { } n)
         {
             args.AddRange(["--limit", n.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
         }
 
+        if (integrationBranch is not null)
+        {
+            args.AddRange(["--integration-branch", integrationBranch]);
+        }
+
         return options.Launcher.Launch(options.Program.File, args, scope.Project.RepositoryFolder);
+    }
+
+    /// <summary>The integration branch a run of this group uses: the stored one when the project has one, else the group's name. Null when integration is off.</summary>
+    private static string? GroupBranch(ProjectScope scope, int groupId)
+    {
+        var pool = ReadPool(scope);
+        return !pool.Integration.Enabled ? null
+            : IntegrationService.StoredBranch(scope.Workspace, scope.Project.Key) ?? IntegrationService.GroupBranchName(pool.Integration, groupId, DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>
+    /// What a pool run of one task group would do (task 269, read only): the leaf tasks below it (every depth), how many are
+    /// open and done, how many of the open ones the pool would add, the agent runs that takes, the integration branch the
+    /// run would use and the pool settings in effect. Changes nothing: no pool entry, no run, no branch.
+    /// </summary>
+    public GroupSummaryView GroupSummary(ProjectScope scope, int groupId)
+    {
+        var local = scope.LocalTasks ?? throw new ConflictException("The tasks of this project live in its tracker; groups exist only for local tasks.");
+        var group = FindGroup(local.Tree(), groupId) ?? throw new ArgumentException($"Task #{groupId} is not a group.");
+
+        var leaves = new List<LocalTask>();
+        CollectLeaves(group, leaves);
+        var open = leaves.Where(t => !t.Closed).ToList();
+        var inPool = scope.Pool.List().Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
+        var toAdd = open.Count(t => !inPool.Contains(t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        var pool = ReadPool(scope);
+        var branch = GroupBranch(scope, groupId);
+
+        return new GroupSummaryView(group.Task.Number, group.Task.Title, leaves.Count, open.Count, leaves.Count - open.Count, toAdd,
+            open.Count * AgentRunsPerTask, branch,
+            new GroupPoolSettingsView(pool.Concurrency, pool.OnFailure.Retries, pool.Overlap, pool.Unattended, pool.Model, pool.Effort,
+                pool.Budget.MaxAgentRuns, pool.Budget.StopAtUsagePercent, pool.Integration.Enabled, pool.Integration.BaseBranch ?? scope.Settings.Read().Config.BaseBranch))
+        {
+            Message = open.Count == 0 ? (leaves.Count == 0 ? "This group has no tasks." : "Every task in this group is done.") : null,
+        };
+    }
+
+    /// <summary>Agent runs one open task takes in a clean pass: the implementer and the reviewer. Retries and the pool master are not counted.</summary>
+    public const int AgentRunsPerTask = 2;
+
+    private static TaskNode? FindGroup(IEnumerable<TaskNode> nodes, int id)
+    {
+        foreach (var n in nodes)
+        {
+            if (n.Task.Number == id)
+            {
+                return n.IsGroup ? n : null;
+            }
+
+            if (FindGroup(n.Children, id) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static void CollectLeaves(TaskNode node, List<LocalTask> into)
+    {
+        foreach (var child in node.Children)
+        {
+            if (child.IsGroup)
+            {
+                CollectLeaves(child, into);
+            }
+            else
+            {
+                into.Add(child.Task);
+            }
+        }
     }
 
     public async Task<SchedulePlanView> PlanAsync(ProjectScope scope, ScheduleBody body, CancellationToken ct)
@@ -1073,7 +1231,7 @@ public sealed class PoolOperations(WebUiOptions options)
             AgentRunsToday = state.AgentRunsInLastDay(DateTimeOffset.UtcNow),
             MergedTaskIds = integration.Branch is null ? events.MergedTaskIds() : [],
             Warning = RunWarning(runEvents),
-            SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow),
+            SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow, alive, start),
             Waiting = [.. waiting.Select(PoolWaitView.Of)],
             WaitCounts = waitCounts,
             Estimate = estimate,
@@ -1139,7 +1297,7 @@ public sealed class PoolOperations(WebUiOptions options)
     }
 
     /// <summary>The self-check part of the status: null while Autopilot mode is off.</summary>
-    public static PoolSelfCheckView? SelfCheckView(Autopilot.Core.Config.PoolConfig pool, bool? workspaceMode, PoolRunEventStore events, DateTimeOffset now)
+    public static PoolSelfCheckView? SelfCheckView(Autopilot.Core.Config.PoolConfig pool, bool? workspaceMode, PoolRunEventStore events, DateTimeOffset now, bool poolAlive = false, DateTimeOffset? runStartedAt = null)
     {
         if (!PoolSelfCheck.ModeOn(pool, workspaceMode))
         {
@@ -1152,7 +1310,24 @@ public sealed class PoolOperations(WebUiOptions options)
             (int)interval.TotalMinutes,
             last is null ? null : new PoolSelfCheckEntryView(last.At, last.Verdict, last.Summary, last.Reason, last.Action),
             last is null ? null : last.At + interval,
-            last is null || now - last.At > interval * 2);
+            IsStale(last?.At, interval, now, poolAlive, runStartedAt));
+    }
+
+    /// <summary>
+    /// "No check since then" means the timer is not working. A live pool takes its first check one interval after it
+    /// starts, so the time since the last check counts from the later of that check and the start of this run: a pool
+    /// that started 10 minutes ago is not stale because the last check is from yesterday (task 613). A pool that is
+    /// not running has no timer: its check is stale after two intervals, as before.
+    /// </summary>
+    public static bool IsStale(DateTimeOffset? lastAt, TimeSpan interval, DateTimeOffset now, bool poolAlive, DateTimeOffset? runStartedAt)
+    {
+        if (!poolAlive)
+        {
+            return lastAt is not { } at || now - at > interval * 2;
+        }
+
+        var since = lastAt is { } l && runStartedAt is { } r ? (l > r ? l : r) : lastAt ?? runStartedAt;
+        return since is { } s && now - s > interval * 2;
     }
 
     /// <summary>The warning the Pool page status shows for a run: one that started inside an app container. Null otherwise.</summary>

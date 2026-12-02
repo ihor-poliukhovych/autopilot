@@ -95,6 +95,11 @@ const richTree = [
 globalThis.__api = {
   get: async path => {
     calls.push('GET ' + path.replace('/projects/k', ''));
+    if (path.endsWith('/pool/group/10/summary')) {
+      return { groupId: 10, title: 'Feedback loop', taskCount: 2, openCount: 2, doneCount: 0, toAddCount: 2, estimatedAgentRuns: 4,
+        integrationBranch: 'integration/20261201-group-10', message: null,
+        settings: { concurrency: 3, retries: 1, overlap: 'off', unattended: false, model: null, effort: null, maxAgentRuns: null, stopAtUsagePercent: 80, integrationEnabled: true, baseBranch: 'main' } };
+    }
     if (state.rich && path.endsWith('/tasks/tree')) return richTree;
     if (state.rich && (path.includes('/tasks?') || path.endsWith('/tasks'))) {
       return { page: 1, pageSize: 200, total: 4, items: richItems, counts: { all: 4, needsHuman: 1, agentReady: 2, notTriaged: 1, stale: 1 },
@@ -113,6 +118,7 @@ globalThis.__api = {
         // Task 1 went through the pipeline, task 2 did not.
         cards: { 1: { dots: [], stages: [], detail: { meta: [], result: '-', note: '-' }, outsideAutopilot: false }, 2: { dots: [], stages: [], detail: { meta: [], result: '-', note: '-' }, outsideAutopilot: true } } };
     }
+    if (path.endsWith('/setup')) return { writablePaths: ['src/**', 'tests/**'] };
     if (path.endsWith('/tasks/9/card')) return { item: { id: 9, title: 'Task nine', lastRun: null }, card: { dots: [], stages: [], detail: { meta: [], result: '-', note: '-' }, outsideAutopilot: false } };
     const m = /\/tasks\/(\d+)$/.exec(path);
     if (m) return { task: { id: Number(m[1]), number: Number(m[1]), title: `Task ${m[1]}`, body: '', labels: [], state: 'open', closed: false, author: 'me', createdAt: null }, triage: null, triageJob: null, comments: [], history: [] };
@@ -337,6 +343,59 @@ switch (scenario) {
     const without = sent.at(-1).body.body;
     stop();
     result = { fields, withAt, without };
+    break;
+  }
+  case 'new-task-warning': {
+    // Task 595: the New task form reads the writable paths from /setup and warns from the title or the description.
+    const { view, stop } = await mount([]);
+    view.querySelectorAll('.tb-new')[0].fire('click'); await settle();
+    const form = walk(view).find(e => e.tagName === 'form' && e.hasClass('card'));
+    const warn = walk(form).find(e => e.getAttribute('data-part') === 'nonwritable-warning');
+    const title = walk(form).find(e => e.tagName === 'input' && e.getAttribute('maxlength'));
+    const body = walk(form).filter(e => e.tagName === 'textarea')[0];
+    const shown = () => (warn.hidden ? '' : warn.textContent);
+    const empty = shown();
+    body.value = 'Update CONTRIBUTING.md with the review steps'; body.fire('input');
+    const fromBody = shown();
+    body.value = 'Change src/App/Program.cs'; body.fire('input');
+    const inside = shown();
+    body.value = ''; title.value = 'docs: fix README.md'; title.fire('input');
+    const fromTitle = shown();
+    stop();
+    result = { setupCalls: calls.filter(c => c === 'GET /setup').length, empty, fromBody, inside, fromTitle };
+    break;
+  }
+  case 'group-run-summary': {
+    // Task 269: the group panel has "Run pool for this group"; it opens a read-only summary with Cancel only and writes nothing.
+    state.rich = true;
+    const { view, stop } = await mount(['10']);
+    const button = walk(view).find(e => e.getAttribute('data-action') === 'run-pool-group');
+    const before = view.querySelectorAll('.card').filter(c => c.getAttribute('data-part') === 'group-run-summary').length;
+    button?.fire('click'); await settle();
+    const box = walk(view).find(e => e.getAttribute('data-part') === 'group-run-summary');
+    const buttons = box ? walk(box).filter(e => e.tagName === 'button').map(b => b.textContent) : [];
+    const writes = calls.filter(c => c.startsWith('POST') || c.startsWith('PUT'));
+    const text = box ? box.textContent : '';
+    const cancel = box ? walk(box).find(e => e.getAttribute('data-action') === 'cancel-group-run') : null;
+    cancel?.fire('click'); await settle();
+    const afterCancel = walk(view).filter(e => e.getAttribute('data-part') === 'group-run-summary').length;
+    stop();
+    result = { label: button?.textContent ?? null, before, buttons, text, writes, afterCancel, summaryCalls: calls.filter(c => c.includes('/pool/group/10/summary')) };
+    break;
+  }
+  case 'group-run-confirm': {
+    // Task 269, slice 2: opening the summary sends nothing; only the Confirm click posts the run.
+    state.rich = true;
+    const { view, stop } = await mount(['10']);
+    const button = walk(view).find(e => e.getAttribute('data-action') === 'run-pool-group');
+    button?.fire('click'); await settle();
+    const writesBefore = calls.filter(c => c.startsWith('POST') || c.startsWith('PUT'));
+    const confirm = walk(view).find(e => e.getAttribute('data-action') === 'confirm-group-run');
+    confirm?.fire('click'); await settle();
+    const writesAfter = calls.filter(c => c.startsWith('POST') || c.startsWith('PUT'));
+    const afterConfirm = walk(view).filter(e => e.getAttribute('data-part') === 'group-run-summary').length;
+    stop();
+    result = { writesBefore, writesAfter, afterConfirm };
     break;
   }
   default: throw new Error('unknown scenario ' + scenario);

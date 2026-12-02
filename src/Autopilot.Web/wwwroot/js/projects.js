@@ -1,5 +1,5 @@
 import { get } from './api.js';
-import { h, badge, emptyState } from './dom.js';
+import { h, badge, emptyState, ago } from './dom.js';
 import { pipelineHref } from './pipelinelink.js';
 
 export function render({ view, state, go }) {
@@ -20,7 +20,8 @@ export function render({ view, state, go }) {
     get(`/projects/${encodeURIComponent(p.key)}/runs`).then(d => { if (d.status.busy) pill.hidden = false; }).catch(() => { /* the pill is optional */ });
     return h('article', { class: 'card' },
     h('h2', {}, h('a', { href: `#/p/${encodeURIComponent(p.key)}/pipeline` }, p.displayName), ' ', pill),
-    h('p', { class: 'muted small' }, p.repositoryFolder),
+    h('p', { class: 'muted small', 'data-part': 'repo' }, p.repositoryFolder),
+    h('p', { class: 'muted small', 'data-part': 'last-activity' }, p.lastActivity ? `Last activity ${ago(p.lastActivity)}` : 'No activity yet'),
     h('div', { class: 'row' },
       badge(p.taskSource === 'local' ? 'Local tasks' : 'Azure DevOps', 'info'),
       badge(`base: ${p.baseBranch}`),

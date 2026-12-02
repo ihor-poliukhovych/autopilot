@@ -1079,3 +1079,114 @@ Decision:
   countdown and waits for a person.
 
 Consequences: a message with no reset time shows the pause's retry time while that pause is stored, else no time.
+
+## D-064 Tests wait for states and signals, and each test host runs at most eight tests at once (accepted, 2026-12-01)
+
+Context: under the load of several agents, full test runs failed on good branches (task 568; task 524 fixed single
+tests and did not finish). The reruns of D-029 and D-061 hide this. The causes are in
+`docs/knowledge/testing/why-tests-were-unstable.md`.
+
+Decision:
+- A test asserts no elapsed time and needs no sleep to pass. `tests/Shared/TestWait.cs` is the one place that waits,
+  and `FakeTimeProvider` is the clock of tests; the hand-made `FakeClock` is gone. The rules are in
+  `docs/TESTING.md`.
+- Where "nothing happens" has to be shown, the product offers a signal. `PoolRunOptions.TriageAheadIdle` reports a
+  turn of the background triage in which it started nothing. Production code does not set it.
+- Tests that change PATH or environment variables run alone in their test host (`ProcessState`), and so does the
+  long-input test of the secret redactor (`RunsAlone`).
+- `tests/xunit.runner.json` limits each test host to eight threads. The owner approved the edits of the test
+  project files and the `Microsoft.Extensions.TimeProvider.Testing` package for this task.
+
+Consequences: the CLI test project is slower (rough figures are in that note). A wait for something that
+never happens now ends after three minutes with its description. Whether the suite is stable next to other copies is
+checked by a person after the merge.
+
+## D-065 A continued task keeps its work over a conflict, and an open slice review (accepted, 2026-12-01)
+
+Context: a retry whose merge with the base conflicted started clean, even with every slice committed. A slice counts
+as done before its review, so a run stopped during that review or its fix went on to the next slice without the
+findings; a usage limit during the fix undid it.
+
+Decision:
+- On a conflict an implementer run resolves it, then build and tests run. Only an unresolved conflict starts clean;
+  the kept branch stays. A failed command after a resolved conflict is a finding for the next round, not a reason to
+  start clean: the kept work may have been unfinished. A limit or a lost sign-in ends the attempt and drops nothing.
+- The checkpoint holds the open slice review. Without an answer the slice is reviewed again; findings go to the next
+  slice, and into `REJECTED.md` when that slice is rejected. A limit during the fix keeps the edits and ends the run.
+
+Consequences: a retry after a conflict can cost one agent run and one build and test before it fails over to a clean
+start. A fix that ran and did not pass the checks is still undone; the final review reads the whole change.
+
+## D-066 The sign-in, the account check and the agent runs read the same Claude Code sign-in (accepted, 2026-12-01)
+
+Context: on 1 Dec 2026 a colleague on a Mac signed in from Settings and still got "Not logged in" from triage; the
+account block said "not signed in". "Sign in again" opens a Terminal, which has everything the shell profile sets.
+The check and the agent runs start `claude` with an allow-list environment that dropped `CLAUDE_CONFIG_DIR`,
+`CLAUDE_SECURESTORAGE_CONFIG_DIR`, `USER` and `LOGNAME`. In Claude Code the config folder variables move the stored
+sign-in (on macOS they change the name of the keychain entry). The report does not show which of this happened there.
+
+Decision:
+- Every `claude` process also gets those four variables (`ClaudeEnvironment.AccountVariables`). None holds a
+  secret. Build and test commands do not get them.
+- On macOS the Terminal command sets or clears the two config folder variables as Autopilot has them, so a shell
+  profile cannot send the sign-in elsewhere. A folder set only in a shell profile is not used: Autopilot must be
+  started with the variable. On Windows and Linux the sign-in already inherits the environment of the site.
+- The real call of the account check has `--setting-sources ""`, like an agent run.
+- The account block names the program the agents start, their config folder and, while not signed in, the sign-in
+  command for exactly these. A sign-in error of an agent run ends with the same facts. `GET /api/claude/account`
+  has the new fields `executable`, `configFolder`, `configFolderVariable` and `signInCommand`.
+
+Passing the whole environment to `claude` was rejected: it would give agent shells the person's tokens and switch
+runs to API billing.
+
+Consequences: a person who set `CLAUDE_CONFIG_DIR` where Autopilot runs now has the agents on that folder instead
+of `~/.claude`. A sign-in that exists only through a user settings file now shows as not signed in, as the agent
+runs already saw it. The running pool and the site get this only after a restart with this build. The Mac behaviour
+is covered by tests of the commands and the environment; it was not run on a Mac.
+
+## D-067 Autopilot mode works off more parked tasks, and every attempt it adds can be undone (accepted, 2026-12-01)
+
+Context: on 1 Dec 2026 the Inbox held parks nobody had to decide. The re-check of parked tasks (task 583) put a
+task back only when a task it waited for had merged, or once after an infrastructure error. One task failed on a
+test that a later commit of the base had fixed. Others needed files outside the writable paths (`AGENTS.md`,
+`DECISIONS.md`, `CONTRIBUTING.md`), where no number of attempts could pass. One was already done and could only
+wait. Undo of a put-back also added the task to the pool again, instead of parking it. The owner approved the
+four parts below.
+
+Decision, all of it only in Autopilot mode:
+
+- **One extra attempt.** A task with used-up retries gets at most one attempt the pool adds, until a person puts it
+  back (`pool unpark`, **Retry**, or an answer on the Inbox). The failure count stays at `onFailure.retries`, so
+  one more failure parks it. The pool looks at a new park at once, and at a given park only once.
+- **Facts come from code.** `ParkEvidenceCollector` reads the run folder and git: the tests that failed also when
+  run alone, whether the task changed their files, newer commits of the base on those files, other runs in which
+  they were flaky, the reviewer's findings, and whether the gate said high risk. A high-risk change stays with a
+  person.
+- **The master suggests, code decides.** The master answers `base-fixed`, `unstable`, `real` or `person`.
+  `ParkReviewGuard` gives the attempt only when the facts agree. `base-fixed`: no failed test is the task's own,
+  each has a newer commit, and the master names one of them. `unstable`: no failed test is the task's own, and
+  each was flaky in another run. `real`: there are notes that cite a failed test or a finding. Anything else
+  stays, with one line that says why.
+- **Blocked files need no model.** A file is blocked when the agents cannot write it now, the last implementer
+  answer names it, and the hook refused it or the review points to it; a refused delete counts when no delete
+  command is allowed. The park reason says so first. Autopilot never widens its own rights. When a person allows
+  the write, the task gets its one attempt.
+- **Already done is verified, not closed.** Triage has a new field `alreadyDone`. Such a task is not put to the
+  master as a question. The master names a file, a line and a test for each acceptance criterion; code checks
+  that they exist and runs the named tests in a detached checkout of the base. The Inbox shows the result with
+  **Close task** and **Not done, build it**. Only a person closes.
+- **Undo restores the park.** Undo of a put-back takes the task out of the pool, restores its reason, category and
+  failure count, removes the master's note, and holds the task until a person puts it back. A running task is not
+  touched: pause the pool first. The CLI and the site use the same code.
+
+Parks with a `stayHuman` or always-ask category, a secret value in the text, a master that did not decide, or a
+suspected defect in Autopilot are not reviewed. The merge gate is unchanged. Each master run counts against the
+budget and the decision limit.
+
+Rejected: retrying every used-up task once without reading the failure (it repeats real failures at full cost), and
+letting the master close a done task (a wrong close is hard to notice).
+
+Consequences: the tables `pool_park_reviews` and `pool_put_back_undo` are created by the pool state store (D-030).
+A new used-up park costs up to one master run, and an already-done check also one test run. "Already done" parks of
+older builds are recognised by their text and triaged once more to get criteria. Verification needs a
+`dotnet test` command; with another one the criteria stay unproven. The close button exists only for local tasks.
