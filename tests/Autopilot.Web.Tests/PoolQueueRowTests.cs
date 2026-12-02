@@ -75,7 +75,7 @@ public sealed class PoolQueueRowTests
         var js = WwwrootFiles.Read("js/pool.js");
         var row = js[js.IndexOf("const v = queueRowView(", StringComparison.Ordinal)..js.IndexOf("rowMenu(row, rank, win", StringComparison.Ordinal)];
         Assert.Single(Regex.Matches(row, "data-part': 'pool-q-chip'"));
-        Assert.Single(Regex.Matches(row, "'pool-q-reason'"));
+        Assert.Single(Regex.Matches(row, "'data-part': 'pool-q-reason'"));
         Assert.Equal(2, Regex.Matches(row, "'data-part': 'pool-q-action'").Count); // the one action is Put back or Triage, never both
         Assert.Contains("/tasks/${encodeURIComponent(id)}/triage", js);
         Assert.DoesNotContain("pool-q-note", js);
