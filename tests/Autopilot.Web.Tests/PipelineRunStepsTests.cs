@@ -117,7 +117,7 @@ public sealed class PipelineRunStepsTests
         {
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), "export const get = () => {}; export const post = () => {}; export const put = () => {};");
-            foreach (var name in new[] { "pipeline.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js", "task-row.js" })
+            foreach (var name in new[] { "pipeline.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js" })
                 File.Copy(WwwrootFiles.FullPath("js/" + name), Path.Combine(work, name));
             File.WriteAllText(Path.Combine(work, "check.mjs"), FakeDom + body);
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work, StandardOutputEncoding = System.Text.Encoding.UTF8 };
@@ -171,7 +171,7 @@ public sealed class PipelineRunStepsTests
         """;
 
     [Fact]
-    public void The_log_block_is_collapsible_per_stage_and_marks_failed_lines()
+    public void The_log_block_is_one_open_section_per_step_and_marks_failed_lines()
     {
         var r = Eval("""
             const { logBlock } = await import('./pipeline.js');
@@ -179,17 +179,18 @@ public sealed class PipelineRunStepsTests
               { stage: 'Implement', from: 'a', to: 'b', lines: [{ time: 'a', actor: 'implementer round 1', state: 'done', message: 'ok', problem: false }] },
               { stage: 'Gate', from: 'b', to: 'c', lines: [{ time: 'b', actor: 'gate', state: 'failed', message: 'tests failed', problem: true }] },
             ]);
-            const groups = find(block, e => e.tag === 'details');
+            const groups = find(block, e => e.tag === 'section' && has(e, 'slog'));
             console.log(JSON.stringify({
               groups: groups.length,
               open: groups.map(g => !!g.open),
-              summaries: find(block, e => e.tag === 'summary').map(text),
+              dropdowns: find(block, e => e.tag === 'details' || e.tag === 'summary').length,
+              summaries: find(block, e => has(e, 'log-heading')).map(text),
               problems: find(block, e => has(e, 'problem')).map(text),
             }));
             """);
         if (r is not { } v) return;
         Assert.Equal(2, v.GetProperty("groups").GetInt32());
-        Assert.Equal([true, true], v.GetProperty("open").EnumerateArray().Select(x => x.GetBoolean()));
+        Assert.Equal(0, v.GetProperty("dropdowns").GetInt32());
         Assert.Equal("Implement a – b", v.GetProperty("summaries")[0].GetString());
         Assert.Contains("tests failed", Assert.Single(v.GetProperty("problems").EnumerateArray()).GetString());
     }
@@ -237,13 +238,12 @@ public sealed class PipelineRunStepsTests
         var rows = v.GetProperty("rows").EnumerateArray().Select(x => x.GetString()!).ToArray();
         Assert.Equal(2, rows.Length);
         Assert.Contains("n/a", rows[1]);
-        Assert.Contains("1,010", rows[0]);
         Assert.True(v.GetProperty("note").GetBoolean());
         Assert.Equal(JsonValueKind.Null, v.GetProperty("none").ValueKind);
     }
 
     [Fact]
-    public void Each_cost_run_is_one_row_with_role_tokens_date_and_amount_and_no_second_line()
+    public void Each_cost_run_is_one_row_with_name_date_and_price_and_the_tokens_in_the_tooltip()
     {
         var r = Eval("""
             const { costBlock } = await import('./pipeline.js');
@@ -251,7 +251,7 @@ public sealed class PipelineRunStepsTests
               rows: [{ name: 'implementer round 1', startedAt: '2026-11-29 11:50:00 UTC', amount: '$1.00', inputTokens: 100, outputTokens: 20, cacheReadTokens: 1000, cacheCreationTokens: 10 }] });
             const row = find(block, e => e.attrs['data-row'] === 'cost-run')[0];
             console.log(JSON.stringify({
-              cells: row.kids.map(c => ({ cls: c.attrs.class || '', text: text(c) })),
+              cells: row.kids.map(c => ({ cls: c.attrs.class || '', text: text(c) })), tip: row.attrs.title,
               blocks: find(row, e => e.tag === 'br' || e.tag === 'div' || e.tag === 'p').length,
               total: find(block, e => e.attrs['data-row'] === 'cost-total').length,
               note: text(block).includes('not a bill'),
@@ -259,19 +259,18 @@ public sealed class PipelineRunStepsTests
             """);
         if (r is not { } v) return;
         var cells = v.GetProperty("cells").EnumerateArray().Select(c => (Cls: c.GetProperty("cls").GetString()!, Text: c.GetProperty("text").GetString()!)).ToArray();
-        Assert.Equal(4, cells.Length);
+        Assert.Equal(3, cells.Length);
         Assert.Equal("implementer round 1", cells[0].Text);
-        Assert.Contains("tok", cells[1].Cls);
-        Assert.Equal("100 in · 20 out · 1,010 cache", cells[1].Text);
-        Assert.Contains("29 Nov 11:50", cells[2].Text);
-        Assert.Equal("$1.00", cells[3].Text);
-        Assert.Equal(0, v.GetProperty("blocks").GetInt32());
+        Assert.Contains("29 Nov 11:50", cells[1].Text);
+        Assert.Equal("$1.00", cells[2].Text);
+        Assert.Equal("100 in · 20 out · 1,010 cache", v.GetProperty("tip").GetString());
+        Assert.Equal(1, v.GetProperty("blocks").GetInt32()); // the row itself, nothing nested inside it
         Assert.Equal(1, v.GetProperty("total").GetInt32());
         Assert.True(v.GetProperty("note").GetBoolean());
     }
 
     [Fact]
-    public void Every_log_stage_is_open_by_default()
+    public void Every_log_step_is_always_open_there_is_no_dropdown()
     {
         var r = Eval("""
             const { logBlock } = await import('./pipeline.js');
@@ -280,10 +279,11 @@ public sealed class PipelineRunStepsTests
               { stage: 'Implement', lines: [{ time: 'b', actor: 'implementer', state: 'done', message: 'ok' }] },
               { stage: 'Review', lines: [{ time: 'c', actor: 'reviewer', state: 'running', message: 'x' }] },
             ]);
-            console.log(JSON.stringify({ open: find(block, e => e.tag === 'details').map(g => !!g.open) }));
+            console.log(JSON.stringify({ open: find(block, e => e.tag === 'section' && has(e, 'slog')).map(g => g.tag !== 'details'), dropdowns: find(block, e => e.tag === 'details').length }));
             """);
         if (r is not { } v) return;
         Assert.Equal([true, true, true], v.GetProperty("open").EnumerateArray().Select(x => x.GetBoolean()));
+        Assert.Equal(0, v.GetProperty("dropdowns").GetInt32());
     }
 
     // #528

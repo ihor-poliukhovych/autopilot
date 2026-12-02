@@ -2,15 +2,19 @@
 // label, the stats, the filter options and the column sorting. Pure builders: pipeline.js draws the page with them.
 import { h, ago } from './dom.js';
 import { statusDot } from './ui.js';
-import { treeTaskRow, ringOf } from './task-row.js';
+import { taskCard, lastTime, ageText, ACTION_TEXT, shortWhen as dayShort, lastOf } from './task-row.js';
+import { stepDots } from './stepdots.js';
 
+/** The step names the lists know when no card has loaded yet; the lists use the names of the cards' own dots (PipelineSteps.Steps on the server). */
 export const STAGE_NAMES = ['Start', 'Qualify', 'Implement', 'Merge', 'Verify dev', 'Verify prod', 'Done'];
 
-const link = (key, path) => `#/p/${encodeURIComponent(key)}/${path}`;
-const stopClick = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); };
+/** The step names in order, from the first card that has dots, else STAGE_NAMES. */
+export function stageNamesOf(cards) {
+  for (const c of Object.values(cards || {})) if (c && c.dots && c.dots.length) return c.dots.map(d => d.step);
+  return STAGE_NAMES;
+}
 
-/** What a person does at a stage, from the card's action label ("Answer" → "Answer the question"). */
-const ACTION_TEXT = { 'Answer': 'Answer the question', 'Review draft': 'Review the draft', 'Review': 'Review the failure', 'Verify dev': 'Verify on dev', 'Verify prod': 'Verify in production' };
+
 
 /** The pool's slot stage as the stepper's stage and sub-step ("gate" → Implement · Gate). */
 export function poolStep(stage) {
@@ -72,24 +76,7 @@ export function miniSteps(dots, running = null, c = null) {
     d.flatMap((x, i) => [i ? h('b', { class: x.state !== 'pending' ? 'ok' : '' }) : null, statusDot(stateOf(x))]));
 }
 
-/** The time since the task last moved: its run's end, else its triage. Empty when it never moved. */
-export function lastTime(item) {
-  const r = item && item.lastRun;
-  const t = (r && (r.finishedAt || r.startedAt)) || (item && item.triage && item.triage.triagedAt);
-  const ms = t ? new Date(t).getTime() : NaN;
-  return Number.isFinite(ms) ? ms : null;
-}
-
-/** "1h 26m", "3h 2m", "5d 1h", "12m": the age as the GoOps list writes it. */
-export function ageText(item, now = new Date()) {
-  const t = lastTime(item);
-  if (t === null) return '';
-  const m = Math.max(0, Math.floor((now.getTime() - t) / 60000));
-  if (m < 60) return `${m}m`;
-  const hours = Math.floor(m / 60);
-  if (hours < 24) return `${hours}h ${m % 60}m`;
-  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
-}
+export { lastTime, ageText };
 
 /** The NEXT column's value: Running, the card's action label, or None. */
 export function nextOf(c, running) {
@@ -102,20 +89,6 @@ const slotText = running => {
   return s ? s[0].toUpperCase() + s.slice(1) : 'Running';
 };
 
-function nextCell(key, item, c, running) {
-  if (running) return h('span', { class: 'next' }, h('span', { class: 'note' }, slotText(running)));
-  if (!(c && c.actionDue)) return h('span', { class: 'next' });
-  // A draft to review opens the task on its System diff tab when there is one; the Runs page is gone (D-056).
-  const tab = c.actionLabel !== 'Answer' && hasDiff(item, c) ? '/diff' : '';
-  const href = c.actionLabel === 'Answer' && item.url ? item.url : link(key, `pipeline/${encodeURIComponent(item.id)}${tab}`);
-  return h('span', { class: 'next' }, h('a', { class: 'btn outline sm', href, onclick: stopClick }, c.actionLabel || 'Open'));
-}
-
-const hasDiff = (item, c) => !!(c && c.hasSystemDiff && item && item.lastRun);
-const diffLink = (key, item, c) => hasDiff(item, c)
-  ? h('a', { class: 'lnk', 'data-action': 'card-diff', href: link(key, `pipeline/${encodeURIComponent(item.id)}/diff`), onclick: stopClick }, 'System diff')
-  : null;
-
 const rowAttrs = (item, base, { selected, running, moved, onSelect }) => ({
   class: `${base}${running ? ' is-running' : ''}${moved ? ' moved' : ''}${selected ? ' cur' : ''}`,
   'data-id': String(item.id), tabindex: '0', role: 'row', 'aria-current': selected ? 'true' : null,
@@ -123,32 +96,27 @@ const rowAttrs = (item, base, { selected, running, moved, onSelect }) => ({
   onkeydown: ev => { if ((ev.key === 'Enter' || ev.key === ' ') && onSelect) { if (ev.preventDefault) ev.preventDefault(); onSelect(); } },
 });
 
-/** One table row: WORK ITEM (id, title, owner, labels, branch, System diff), NEXT, AUTOPILOT STEPS, COST, LAST. */
+/**
+ * One wide row (task 646, frame 8): Task (#id and the title on one line), the shared Autopilot step dots and Updated.
+ * The same 52px row as the Tasks list, without the Triage column. The reason a step waits is the dots' tooltip.
+ */
 export function tableRow(key, item, c, opts = {}) {
-  const { running = null, now = new Date() } = opts;
-  const label = stepLabel(c, running);
-  const r = item.lastRun;
-  const meta = [item.assignedTo || null, ...((item.labels || c.labels || []).slice(0, 4))].filter(Boolean);
+  const { running = null } = opts;
+  const meta = [item.assignedTo || null, ...((item.labels || c.labels || []).slice(0, 4))].filter(Boolean).join(' · ');
   return h('div', rowAttrs(item, 'prow g', opts),
     h('span', { class: 'wi' },
-      h('span', { class: 't' }, h('span', { class: 'id' }, `#${item.id}`), h('span', { class: 'ttl', title: item.title }, item.title)),
-      h('span', { class: 'm' }, meta.map(x => h('span', {}, x)),
-        r && r.branch ? h('span', { class: 'branch' }, r.branch) : null,
-        diffLink(key, item, c))),
-    nextCell(key, item, c, running),
-    h('span', { class: 'steps' }, miniSteps(c.dots, running, c), h('span', { class: `stg ${label.cls}` }, label.text)),
-    h('span', { class: c.cost ? 'num has' : 'num' }, c.cost || '–'),
-    h('span', { class: 'num' }, ageText(item, now)));
+      h('span', { class: 't' }, h('span', { class: 'id' }, `#${item.id}`), h('span', { class: 'ttl', title: meta ? `${item.title}
+${meta}` : item.title }, item.title))),
+    h('span', { class: 'steps' }, dotsOf(c).length ? stepDots(c, running) : null),
+    h('span', { class: 'num' }, running ? 'running' : dayShort(lastOf(item))));
 }
 
-/** One item of the compact list beside the panel: the shared one-line tree row of the Tasks list (task 586): #id, title, status ring. */
+/** One card of the compact list beside the panel (task 646): the shared task card of the Tasks list. */
 export function listItem(key, item, c, opts = {}) {
-  const { running = null, selected = false, moved = false, onSelect } = opts;
+  const { running = null, selected = false, onSelect } = opts;
   const attrs = rowAttrs(item, 'it', opts);
-  return treeTaskRow({
-    id: item.id, title: item.title, depth: 0, selected, ring: ringOf(c, running), last: ageText(item, opts.now || new Date()), noGap: true,
-    extra: `it${running ? ' is-running' : ''}${moved ? ' moved' : ''}${selected ? ' cur' : ''}`,
-    attrs: { 'aria-current': selected ? 'true' : null },
+  return taskCard({
+    id: item.id, title: item.title, selected, selectedClass: 'cur', extra: 'it', card: c, running, item, age: ageText(item, opts.now || new Date()),
     onclick: attrs.onclick, onkeydown: attrs.onkeydown,
   });
 }
@@ -188,7 +156,7 @@ export function filterOptions(items, cards, running) {
     ...[...counts].filter(([k]) => k !== first && k !== last), ...(last && counts.has(last) ? [[last, counts.get(last)]] : [])];
   return {
     state: opt(countBy(items, i => [i.state || 'open'])),
-    step: STAGE_NAMES.map(s => ({ value: s, text: s, count: steps.get(s) || 0 })),
+    step: stageNamesOf(cards).map(s => ({ value: s, text: s, count: steps.get(s) || 0 })),
     next: ordered(next, 'Running', 'None').map(([value, count]) => ({ value, text: value, count })),
     label: opt(countBy(items, i => i.labels || card(i).labels || [])).sort((a, b) => b.count - a.count || a.text.localeCompare(b.text)),
     owner: ordered(countBy(items, i => [i.assignedTo || NOBODY]), null, NOBODY).map(([value, count]) => ({ value, text: value, count })),
@@ -219,7 +187,7 @@ export function sortRows(items, sort, cards, running) {
   const keyOf = {
     item: i => Number(i.id) || 0,
     next: nextRank,
-    steps: i => STAGE_NAMES.indexOf(stageOf(card(i))),
+    steps: i => stageNamesOf(cards).indexOf(stageOf(card(i))),
     cost: i => money(card(i)),
     last: i => lastTime(i),
   }[sort && sort.key];

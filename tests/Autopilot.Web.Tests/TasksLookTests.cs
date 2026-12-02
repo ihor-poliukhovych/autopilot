@@ -86,7 +86,7 @@ public sealed class TasksLookTests
         var page = WwwrootFiles.Read("js/tasks.js") + WwwrootFiles.Read("js/tasks-table.js");
         Assert.Contains("filterChip(", page);
         Assert.Contains("sortHeader(", page);
-        Assert.Contains("stepStripEl(", page);
+        Assert.Contains("stepDots(", page);
         Assert.Contains("liveIndicator(", page);
         Assert.DoesNotMatch(new Regex(@"^\.tt-dot\b", RegexOptions.Multiline), WwwrootFiles.Read("app.css"));
     }

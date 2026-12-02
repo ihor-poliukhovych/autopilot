@@ -109,3 +109,15 @@ and the toast stays. A task with no verdict shows a **Run triage** button in its
 `TasksLookTests` (chips, live indicator, Task tab, split), `TasksToolbarTests`, `CompactTasksPageTests`,
 `TasksBulkTriageTests` (scenarios `bulk-triage`, `triage-queue`, `add-task`), `TriagePromptVersionTests`, `TasksPageRequestTests`, `TasksCentredWidthTests`, `SharedTaskPanelTests`; the Node harness is
 `tests/Autopilot.Web.Tests/js/tasks-harness.mjs` (scenarios `look-filters`, `look-tasktab`).
+
+## Lists redesign (task 646)
+
+- **Toolbar**: the triage counts are one segmented filter (All, Needs you, Ready, Not triaged; counts in muted text); then
+  "In the pool". Buttons: **Select** (toggle, same label), **Columns ▾**, Group ▾, **New task** (the one primary).
+- **Wide list**: columns Task, Triage, Autopilot steps, Updated (Labels only after Columns ▾ → Labels, remembered in
+  `autopilot.tasks.columns.{key}`); 52px rows, the title on one line with an ellipsis. No "parked · depends on" text in the
+  row: it is the tooltip of the amber dot. Triage is one chip (Ready, Needs you, Not triaged); a verdict from older rules
+  keeps its chip and gets a small ↻ with a tooltip. Checkboxes and the bulk bar (Move, Add to the pool, Triage again, Clear
+  selection) exist only while Select is on.
+- **Compact list** (task open, or a phone width): a tree of cards (`task-row.js`: `taskCard`, `groupNode`): #id and age,
+  the bold title (two lines), the step dots and the next action as a pill. The selected card has a blue bar on the left.

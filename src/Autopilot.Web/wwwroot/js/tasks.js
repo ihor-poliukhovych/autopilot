@@ -1,12 +1,13 @@
 import { get, post, put } from './api.js';
 import { h, clear, append, toast, badge, ago, field, emptyState, busy, ask, liveIndicator, svgIcon } from './dom.js';
 import { filterChip } from './ui.js';
+import { btn, icon as btnIcon } from './buttons.js';
 import { modelPanel } from './modelpanel.js';
 import { defaultFilter, isChanged, isFiltered, taskEntries, matches, chipOptions, pruneTree, sortNodes, plainLabels, dependsOn } from './tasks-filter.js';
 import { expandedStore, findNode } from './tree.js';
 import { parseEditRoute, renderShell, shellOptions } from './taskedit.js';
 import { taskActions } from './taskedit-actions.js';
-import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel, runningOf, poolStateOf } from './pipeline.js';
+import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel, runningOf, poolStateOf, phoneWidth } from './pipeline.js';
 import { descriptionNodes, imageInput } from './attachments.js';
 import { parseAcceptance, composeBody, acceptanceField, acceptanceBlock } from './acceptance.js';
 import { runTriageQueue } from './tasks-triage.js';
@@ -193,7 +194,8 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
         : h('p', { class: 'muted' }, 'Nothing in this group yet.')));
 }
 
-const STATES = [['', 'All', 'all'], ['needs-human', 'Needs a person', 'needsHuman'], ['agent-ready', 'Agent-ready', 'agentReady'], ['not-triaged', 'Not triaged', 'notTriaged'], ['stale', 'Stale triage', 'stale']];
+// The segmented triage filter (task 646): plain words; a verdict from older rules is the small refresh mark of the row, not a segment.
+const STATES = [['', 'All', 'all'], ['needs-human', 'Needs you', 'needsHuman'], ['agent-ready', 'Ready', 'agentReady'], ['not-triaged', 'Not triaged', 'notTriaged']];
 const CHIPS = [['state', 'State'], ['triage', 'Triage'], ['step', 'Step'], ['label', 'Label'], ['parent', 'Parent']];
 const PLUS = 'M6 1v10M1 6h10';
 const LOUPE = 'M5.5 9.5a4 4 0 1 1 0-8 4 4 0 0 1 0 8zM8.5 8.5l3 3';
@@ -219,6 +221,11 @@ async function renderList(ctx, sel, select) {
   const viewKey = `autopilot.tasks.view.${key}`;
   let flat = false;
   try { flat = localStorage.getItem(viewKey) === 'flat'; } catch { /* no storage: the tree */ }
+  // Select turns the checkboxes and the bulk bar on (task 646); Columns turns Labels on, remembered per project.
+  const columnsKey = `autopilot.tasks.columns.${key}`;
+  let selectMode = false;
+  let showLabels = false;
+  try { showLabels = JSON.parse(localStorage.getItem(columnsKey) || '{}').labels === true; } catch { /* no storage: Labels off */ }
 
   // One search input for the life of the list, so typing keeps its focus while the list repaints under it.
   const search = h('input', { type: 'search', class: 'tb-search', placeholder: '#id or words in the title', 'aria-label': 'Search tasks', maxlength: 100 });
@@ -232,9 +239,9 @@ async function renderList(ctx, sel, select) {
   const chips = Object.fromEntries(CHIPS.map(([k, label]) => [k, filterChip({ key: k, label, selected: filter[k], onChange: values => { filter[k] = values; paint(); } })]));
   const stats = h('div', { class: 'tb-stats', 'data-part': 'task-filters', role: 'group', 'aria-label': 'Filter tasks by triage' });
   const controls = h('div', { class: 'tb-controls' });
-  const viewToggle = h('button', { type: 'button', class: 'toggle-pill tb-view', 'aria-pressed': String(flat), title: 'Show the tasks without their groups',
+  const viewToggle = h('button', { type: 'button', class: 'bt tb-view', 'aria-pressed': String(flat), title: 'Show the tasks without their groups',
     onclick: () => { flat = !flat; viewToggle.setAttribute('aria-pressed', String(flat)); try { localStorage.setItem(viewKey, flat ? 'flat' : 'tree'); } catch { /* ignore */ } paint(); } }, 'Flat list');
-  const clearBtn = h('button', { type: 'button', class: 'link tb-btn tb-clear', hidden: true, onclick: () => clearFilter() }, 'Clear');
+  const clearBtn = h('button', { type: 'button', class: 'bt g tb-btn tb-clear', hidden: true, onclick: () => clearFilter() }, 'Clear');
   const shown = h('span', { class: 'muted tb-shown' });
   const head = h('div', { class: 'tasks-head', 'data-part': 'tasks-head' },
     h('div', { class: 'tasks-toolbar', 'data-part': 'tasks-toolbar' }, stats, controls),
@@ -260,18 +267,41 @@ async function renderList(ctx, sel, select) {
     const hasTasks = data.counts.all > 0;
     clear(stats);
     if (hasTasks) {
+      const seg = h('div', { class: 'bt-seg', 'data-part': 'triage-segments' });
       for (const [value, label, count] of STATES) {
         const on = value ? filter.triage.length === 1 && filter.triage[0] === value : !filter.triage.length;
-        stats.append(h('button', {
-          type: 'button', class: `tb-stat${on ? ' active' : ''}${value === 'needs-human' && data.counts[count] > 0 ? ' hot' : ''}`,
+        seg.append(h('button', {
+          type: 'button', class: `bt-seg-item tb-stat${on ? ' active' : ''}${value === 'needs-human' && data.counts[count] > 0 ? ' hot' : ''}`,
           'aria-pressed': String(on), onclick: () => pickTriage(value),
-        }, label, h('b', { class: 'tb-stat-count' }, String(data.counts[count]))));
+        }, label, h('span', { class: 'bt-c tb-stat-count' }, String(data.counts[count]))));
       }
+      stats.append(seg);
       const pooled = data.items.filter(i => i.inPool).length;
-      stats.append(h('span', { class: 'tb-stat tb-stat-plain' }, 'In the pool', h('b', { class: 'tb-stat-count' }, String(pooled))));
+      stats.append(h('span', { class: 'tb-stat-plain muted' }, 'In the pool ', h('b', { class: 'tb-stat-count' }, String(pooled))));
     }
     clear(controls).append(live);
-    if (data.localTasks) controls.append(closeMergedButton(ctx.key, load), groupMenu(ctx, go), h('button', { class: 'primary tb-btn tb-new', type: 'button', 'aria-label': '+ New task', onclick: () => showAddForm(ctx, holder, load) }, svgIcon(PLUS, 12, 12), 'New task'));
+    if (hasTasks) controls.append(selectButton(), columnsMenu());
+    if (data.localTasks) controls.append(closeMergedButton(ctx.key, load), groupMenu(ctx, go), btn({ label: 'New task', kind: 'primary', icon: 'plus', attrs: { class: 'tb-btn tb-new', 'aria-label': '+ New task' }, onclick: () => showAddForm(ctx, holder, load) }));
+  }
+
+  // The Select toggle: the same label whether on or off, only the pressed state changes; turning it off hides the checkboxes and the bar.
+  function selectButton() {
+    return btn({ label: 'Select', icon: 'select', pressed: selectMode, attrs: { class: 'tb-btn tb-select', 'data-action': 'select-mode' }, title: 'Tick tasks to act on several at once',
+      onclick: () => { selectMode = !selectMode; if (!selectMode) selected.clear(); paint(); } });
+  }
+  // Columns menu: Labels is off by default; the choice is remembered.
+  function columnsMenu() {
+    const menu = h('details', { class: 'tb-menu', 'data-part': 'columns-menu' });
+    const box = h('input', { type: 'checkbox', 'aria-label': 'Labels' });
+    box.checked = showLabels;
+    box.addEventListener('change', () => {
+      showLabels = box.checked;
+      try { localStorage.setItem(columnsKey, JSON.stringify({ labels: showLabels })); } catch { /* not remembered */ }
+      paint();
+    });
+    menu.append(h('summary', { class: 'bt tb-btn', 'aria-label': 'Columns' }, btnIcon('columns'), 'Columns ▾'),
+      h('div', { class: 'tb-menu-list card stack' }, h('label', { class: 'row' }, box, 'Labels')));
+    return menu;
   }
 
   // Triage again (task 526): the ticked tasks go through the triage queue one at a time; the bar shows "n of m".
@@ -295,7 +325,7 @@ async function renderList(ctx, sel, select) {
 
   function paintBar(groups) {
     clear(bar);
-    bar.hidden = selected.size === 0 && !queue;
+    bar.hidden = !queue && !(selectMode && selected.size > 0);
     if (bar.hidden) return;
     if (queue) {
       bar.append(h('div', { class: 'stack bulk-progress', 'data-part': 'triage-progress', role: 'status' },
@@ -313,17 +343,17 @@ async function renderList(ctx, sel, select) {
     bar.append(
       h('span', {}, `${selected.size} selected`),
       h('div', { class: 'row' },
-        groups.length ? h('button', { type: 'button', onclick: () => { picker.hidden = !picker.hidden; } }, 'Move to group...') : null,
+        groups.length ? h('button', { type: 'button', class: 'bt', onclick: () => { picker.hidden = !picker.hidden; } }, 'Move') : null,
         picker,
-        h('button', { type: 'button', onclick: async () => {
+        h('button', { type: 'button', class: 'bt', onclick: async () => {
           const ids = [...selected];
           try {
             for (const id of ids) await post(`${base(key)}/pool`, { id: String(id) });
             toast(ids.length === 1 ? 'Added to the pool.' : `${ids.length} tasks added to the pool.`);
           } catch (e) { toast(e.message, true); }
         } }, 'Add to the pool'),
-        h('button', { type: 'button', class: 'primary', 'data-action': 'triage-again', onclick: () => triageAgain([...selected]) }, 'Triage again'),
-        h('button', { type: 'button', class: 'link', onclick: () => { selected.clear(); paint(); } }, 'Close')));
+        h('button', { type: 'button', class: 'bt', 'data-action': 'triage-again', onclick: () => triageAgain([...selected]) }, 'Triage again'),
+        h('button', { type: 'button', class: 'bt g', 'data-action': 'clear-selection', onclick: () => { selected.clear(); paint(); } }, 'Clear selection')));
   }
 
   const moveTo = async (ids, parentId) => {
@@ -382,7 +412,7 @@ async function renderList(ctx, sel, select) {
       : filtered ? pruneTree(base0, keep) : base0;
     const rows = treeRows(sortNodes(nodes, sort, byId, cards, jobs), byId, expanded);
     renderTable(box, rows, {
-      narrow: !!sel.id, cards, jobs, triageJobs: data.triageJobs || {}, expanded, nodes: tree || [],
+      narrow: !!sel.id || phoneWidth(), cards, jobs, triageJobs: data.triageJobs || {}, expanded, nodes: tree || [], selectMode, showLabels,
       onSelect: select, onRepaint: paint, check, sort,
       onTriage: (button, id) => startTriage(button, key, id, () => load().catch(() => {})),
       onSort: next => { sort = next; paint(); },
@@ -428,9 +458,13 @@ async function renderList(ctx, sel, select) {
   load = async () => { const d = await loadAndSync(); syncPoll(d); return d; };
 
   sel.repaint = paint;
+  // Crossing the phone width swaps the wide rows for the compact cards.
+  const phoneQuery = globalThis.matchMedia ? globalThis.matchMedia('(max-width: 640px)') : null;
+  const onPhone = () => { if (!stopped) paint(); };
+  if (phoneQuery && phoneQuery.addEventListener) phoneQuery.addEventListener('change', onPhone);
   sel.reloadList = () => load().catch(() => {});
   await load();
-  return () => { stopped = true; if (timer) clearInterval(timer); timer = null; clearTimeout(debounce); live.stop(); };
+  return () => { stopped = true; if (phoneQuery && phoneQuery.removeEventListener) phoneQuery.removeEventListener('change', onPhone); if (timer) clearInterval(timer); timer = null; clearTimeout(debounce); live.stop(); };
 }
 
 /** The "Group" menu of the toolbar: group the ungrouped tasks by title scope (with a preview) and undo the last grouping. */
@@ -438,7 +472,7 @@ function groupMenu(ctx, reload) {
   const { key } = ctx;
   const menu = h('details', { class: 'tb-menu', 'data-part': 'group-menu' });
   const close = () => { menu.open = false; };
-  menu.append(h('summary', { class: 'btn tb-btn' }, 'Group'),
+  menu.append(h('summary', { class: 'bt tb-btn' }, 'Group ▾'),
     h('div', { class: 'tb-menu-list card stack' },
       h('button', { type: 'button', onclick: async () => { close(); await groupAutomatically(key, reload); } }, 'Group automatically'),
       h('button', { type: 'button', onclick: async () => {

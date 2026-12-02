@@ -34,8 +34,10 @@ public sealed class TasksQueueCellTests
     public void A_row_with_a_stale_verdict_and_a_failed_triage_shows_one_chip_one_reason_and_one_action()
     {
         var v = Eval("m.triageCellView({ id: '7', triage: { label: 'needs-human', stale: true } }, { status: 'failed', isActive: false })");
-        Assert.Equal("Stale triage", v.GetProperty("chip").GetString());
-        Assert.Equal("Triage failed; the earlier verdict is out of date.", v.GetProperty("reason").GetString());
+        // Task 646: the chip keeps the verdict ("Needs you"); a verdict from older rules gets the refresh mark, not the words "Stale triage".
+        Assert.Equal("Needs you", v.GetProperty("chip").GetString());
+        Assert.Equal("The task changed since triage. Triage again to refresh.", v.GetProperty("mark").GetString());
+        Assert.StartsWith("Triage failed.", v.GetProperty("reason").GetString());
         Assert.Equal("again", v.GetProperty("action").GetString());
     }
 
@@ -43,10 +45,14 @@ public sealed class TasksQueueCellTests
     public void Other_rows_say_one_thing_and_offer_the_right_action()
     {
         var fresh = Eval("m.triageCellView({ id: '1', triage: { label: 'agent-ready' } }, null)");
-        Assert.Equal("Agent-ready", fresh.GetProperty("chip").GetString());
+        Assert.Equal("Ready", fresh.GetProperty("chip").GetString());
         Assert.Equal("", fresh.GetProperty("reason").GetString());
         Assert.Equal(JsonValueKind.Null, fresh.GetProperty("action").ValueKind);
         var none = Eval("m.triageCellView({ id: '2' }, null)");
+        Assert.Equal("Not triaged", none.GetProperty("chip").GetString());
+        var older = Eval("m.triageCellView({ id: '4', triage: { label: 'agent-ready', stale: true, rulesChanged: true } }, null)");
+        Assert.Equal("Ready", older.GetProperty("chip").GetString());
+        Assert.Equal("Triaged under older rules. Triage again to refresh.", older.GetProperty("mark").GetString());
         Assert.Equal("run", none.GetProperty("action").GetString());
         var running = Eval("m.triageCellView({ id: '2', triage: { stale: true } }, { isActive: true })");
         Assert.Equal(JsonValueKind.Null, running.GetProperty("action").ValueKind);
@@ -68,7 +74,8 @@ public sealed class TasksQueueCellTests
     {
         var js = WwwrootFiles.Read("js/tasks-table.js");
         Assert.Single(Regex.Matches(js, "'data-part': 'tri-chip'"));
-        Assert.Single(Regex.Matches(js, "'data-part': 'tri-reason'"));
+        Assert.Single(Regex.Matches(js, "'data-part': 'tri-refresh'"));
+        Assert.DoesNotContain("Stale triage", js);
         Assert.DoesNotContain("tt-note", js);
         Assert.DoesNotContain("tt-stale", js);
         Assert.Contains("onTriage(ev.currentTarget, id)", js);
