@@ -1,0 +1,203 @@
+using Autopilot.Core.Config;
+using Autopilot.Core.Pipeline;
+using Autopilot.Core.Pool;
+using Autopilot.Core.Runs;
+using Autopilot.TestSupport;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
+using Ws = Autopilot.Core.Workspace.Workspace;
+
+namespace Autopilot.Core.Tests;
+
+/// <summary>The pool starts one more agent only while the machine is under the CPU and memory limits (D-069).</summary>
+public sealed class PoolResourceGateTests : IDisposable
+{
+    private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+    private readonly Ws _workspace;
+    private readonly PoolService _pool;
+    private readonly PoolStateStore _state;
+    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 12, 2, 1, 0, 0, TimeSpan.Zero));
+    private readonly FakeMaster _master = new();
+    private readonly FakeTasks _tasks = new();
+    private readonly FakeLoad _load = new();
+    private PoolConfig _config = new() { Unattended = true, Concurrency = 2 };
+
+    public PoolResourceGateTests()
+    {
+        _workspace = new Ws(Path.Combine(_temp, "ws"));
+        _pool = new PoolService(_workspace, "demo");
+        _state = new PoolStateStore(_workspace, "demo");
+    }
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_temp))
+        {
+            Directory.Delete(_temp, recursive: true);
+        }
+    }
+
+    private sealed class FakeLoad : IMachineLoad
+    {
+        public MachineLoadReading Reading { get; set; }
+
+        public MachineLoadReading Read() => Reading;
+    }
+
+    [Fact]
+    public void The_defaults_are_conservative_and_valid()
+    {
+        var resources = new AutopilotConfig().Pool.Resources;
+        Assert.Equal(75, resources.MaxCpuPercent);
+        Assert.Equal(80, resources.MaxMemoryPercent);
+        Assert.Empty(ConfigLoader.Validate(new AutopilotConfig()));
+        var parsed = ConfigLoader.Parse("""{ "pool": { "resources": { "maxCpuPercent": 50 } } }""").Pool.Resources;
+        Assert.Equal(50, parsed.MaxCpuPercent);
+        Assert.Equal(80, parsed.MaxMemoryPercent);
+    }
+
+    [Theory]
+    [InlineData(0, 80, "pool.resources.maxCpuPercent")]
+    [InlineData(101, 80, "pool.resources.maxCpuPercent")]
+    [InlineData(75, 0, "pool.resources.maxMemoryPercent")]
+    public void Limits_outside_1_to_100_are_refused(int cpu, int memory, string key)
+    {
+        var config = new AutopilotConfig { Pool = new PoolConfig { Resources = new PoolResourceConfig { MaxCpuPercent = cpu, MaxMemoryPercent = memory } } };
+        Assert.Contains(ConfigLoader.Validate(config), p => p.Contains(key, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Over_the_cpu_limit_the_second_task_waits_with_a_reason_and_starts_when_the_machine_is_free()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        _load.Reading = new MachineLoadReading(CpuPercent: 90, MemoryPercent: 10);
+        var gates = new[] { "1", "2" }.ToDictionary(id => id, _ => new TaskCompletionSource());
+        var run = RunAsync(async id => { await gates[id].Task; return Published(id); });
+
+        await WaitAsync(() => _state.Slots().Any(s => s.WorkItemId == "1" && s.State == "running"));
+        await WaitAsync(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting"));
+        Assert.Equal("machine busy: CPU is over 75%", _state.Slots().Single(s => s.WorkItemId == "2").Detail);
+        Assert.DoesNotContain(_state.Slots(), s => s.WorkItemId == "2" && s.State == "running");
+
+        _load.Reading = new MachineLoadReading(CpuPercent: 20, MemoryPercent: 10);
+        await WaitAsync(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "running"));
+        gates["1"].SetResult();
+        gates["2"].SetResult();
+        Assert.Equal(2, (await run).Done.Count);
+    }
+
+    [Fact]
+    public async Task Over_the_memory_limit_the_task_waits_with_the_memory_reason()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        _load.Reading = new MachineLoadReading(CpuPercent: 10, MemoryPercent: 95);
+        var release = new TaskCompletionSource();
+        var run = RunAsync(async id => { await release.Task; return Published(id); });
+
+        await WaitAsync(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting"));
+        Assert.Equal("machine busy: memory is over 80%", _state.Slots().Single(s => s.WorkItemId == "2").Detail);
+        release.SetResult();
+        Assert.Equal(2, (await run).Done.Count);
+    }
+
+    [Fact]
+    public async Task Under_the_limits_both_tasks_run_together()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        _load.Reading = new MachineLoadReading(CpuPercent: 75, MemoryPercent: 80); // at the limit is not over it
+        var release = new TaskCompletionSource();
+        var run = RunAsync(async id => { await release.Task; return Published(id); });
+
+        await WaitAsync(() => _state.Slots().Count(s => s.State == "running") == 2);
+        release.SetResult();
+        Assert.Equal(2, (await run).Done.Count);
+    }
+
+    [Fact]
+    public async Task A_reading_that_is_unknown_never_holds_a_task_back()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        _load.Reading = default;
+        var release = new TaskCompletionSource();
+        var run = RunAsync(async id => { await release.Task; return Published(id); });
+
+        await WaitAsync(() => _state.Slots().Count(s => s.State == "running") == 2);
+        release.SetResult();
+        Assert.Equal(2, (await run).Done.Count);
+    }
+
+    [Fact]
+    public async Task The_first_task_starts_even_when_the_machine_is_busy_and_is_not_parked()
+    {
+        _pool.Add("1");
+        _load.Reading = new MachineLoadReading(CpuPercent: 100, MemoryPercent: 100);
+
+        var result = await RunAsync(id => Task.FromResult(Published(id)));
+
+        Assert.Single(result.Done);
+        Assert.Empty(result.Parked);
+    }
+
+    [Fact]
+    public async Task A_limit_of_100_turns_the_check_off()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        _config = _config with { Resources = new PoolResourceConfig { MaxCpuPercent = 100, MaxMemoryPercent = 100 } };
+        _load.Reading = new MachineLoadReading(CpuPercent: 100, MemoryPercent: 100);
+        var release = new TaskCompletionSource();
+        var run = RunAsync(async id => { await release.Task; return Published(id); });
+
+        await WaitAsync(() => _state.Slots().Count(s => s.State == "running") == 2);
+        release.SetResult();
+        Assert.Equal(2, (await run).Done.Count);
+    }
+
+    [Fact]
+    public void Linux_memory_is_total_minus_available()
+    {
+        string[] meminfo = ["MemTotal:       16000000 kB", "MemFree:         1000000 kB", "MemAvailable:    4000000 kB"];
+        Assert.Equal(75, SystemMachineLoad.LinuxMemory(meminfo));
+        Assert.Null(SystemMachineLoad.LinuxMemory(["MemTotal: 100 kB"]));
+    }
+
+    [Fact]
+    public void Mac_memory_counts_free_inactive_and_speculative_pages_as_available()
+    {
+        const string vmStat = "Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free:                               100.\nPages active:                             500.\nPages inactive:                           100.\nPages speculative:                         50.\n";
+        Assert.Equal(75, SystemMachineLoad.MacMemory(vmStat, 1000 * 4096.0));
+    }
+
+    [Fact]
+    public void The_real_reader_never_throws_and_stays_in_range()
+    {
+        var reader = new SystemMachineLoad();
+        _ = reader.Read();
+        var second = reader.Read();
+        Assert.InRange(second.CpuPercent ?? 0, 0, 100);
+        Assert.InRange(second.MemoryPercent ?? 0, 0, 100);
+    }
+
+    private Task<PoolRunResult> RunAsync(Func<string, Task<ImplementResult>> implement) =>
+        new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, _ => false), "demo", (id, _) => implement(id),
+            new PoolRunOptions
+            {
+                Config = () => _config,
+                Master = _master,
+                Tasks = _tasks,
+                State = _state,
+                TaskLock = new TaskRunLock(_workspace, _ => false),
+                Clock = _clock,
+                MachineLoad = _load,
+                PollInterval = TimeSpan.FromMilliseconds(20),
+            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None).NotCrashedAsync();
+
+    private static ImplementResult Published(string id) => new(id, ImplementOutcome.Published, "ok", "autopilot/" + id);
+
+    private static Task WaitAsync(Func<bool> condition) => Wait.UntilAsync(condition, "the pool to reach the state the test needs");
+}

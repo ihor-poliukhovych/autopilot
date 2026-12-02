@@ -52,6 +52,8 @@ public sealed record PoolConfig
 
     public PoolTriageConfig Triage { get; init; } = new();
 
+    public PoolResourceConfig Resources { get; init; } = new();
+
     public const int MaxConcurrency = 4;
 
     public const int DefaultSelfCheckMinutes = 20;
@@ -70,6 +72,24 @@ public static class PoolOverlapModes
     public const string Strict = "strict";
 
     public static IReadOnlyList<string> All { get; } = [Off, SerialList, Strict];
+}
+
+/// <summary>
+/// How busy the machine may be before the pool starts one more agent. Over a limit the next task stays queued
+/// ("machine busy") and is looked at again; it is never marked blocked. The first agent always starts, so a busy machine
+/// slows the pool down but never stops it. A limit of 100 turns that check off.
+/// </summary>
+public sealed record PoolResourceConfig
+{
+    public const int DefaultMaxCpuPercent = 75;
+
+    public const int DefaultMaxMemoryPercent = 80;
+
+    /// <summary>No new agent starts while the machine's CPU use is above this percent, 1 to 100.</summary>
+    public int MaxCpuPercent { get; init; } = DefaultMaxCpuPercent;
+
+    /// <summary>No new agent starts while the machine's memory use is above this percent, 1 to 100.</summary>
+    public int MaxMemoryPercent { get; init; } = DefaultMaxMemoryPercent;
 }
 
 public sealed record PoolTriageConfig
