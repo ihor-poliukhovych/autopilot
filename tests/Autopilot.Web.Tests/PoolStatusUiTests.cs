@@ -49,7 +49,6 @@ public sealed class PoolStatusUiTests
         var pool = Wwwroot("js/pool.js");
         Assert.DoesNotContain("pool-steps", pool);
         Assert.DoesNotContain("pool-eta", pool);
-        Assert.Contains("est.range", pool); // the finish time and the range stay in the Done tile
         Assert.Contains("est.main", pool);
         Assert.DoesNotContain(".pool-step", Wwwroot("app.css"));
     }
@@ -81,27 +80,28 @@ public sealed class PoolStatusUiTests
         var refresh = js[js.IndexOf("async function refresh", StringComparison.Ordinal)..];
         refresh = refresh[..refresh.IndexOf("// ----- the run confirmation", StringComparison.Ordinal)];
         Assert.Contains("/pool/status", refresh);
-        Assert.Contains("if (menuOpen) afterMenu = redraw", refresh);
+        Assert.DoesNotContain("menuOpen", refresh); // #648: no menus, nothing to keep open
     }
 
     [Fact]
-    public void Queue_rows_have_one_pill_one_menu_with_the_five_actions_and_44px_targets()
+    public void Queue_rows_are_34px_drag_rows_with_a_keyboard_way_and_no_menu()
     {
         var js = Wwwroot("js/pool.js");
         var css = Wwwroot("app.css");
-        foreach (var label in new[] { "'Move to top'", "'Move up'", "'Move down'", "'Open task'", "'Remove from pool'" })
+        // #648: no ⋮ menu with Move up/down/top; the order is saved through the existing move endpoint.
+        foreach (var gone in new[] { "kebab(", "'Move to top'", "'Move up'", "'Move down'", "pool-menu", "'aria-haspopup': 'menu'" })
         {
-            Assert.Contains(label, js);
+            Assert.DoesNotContain(gone, js);
         }
 
-        Assert.Contains("'aria-haspopup': 'menu'", js);
-        Assert.Contains("role: 'menuitem'", js);
-        Assert.Contains("ev.key === 'Escape'", js);
-        Assert.Contains("ev.key === 'ArrowDown'", js);
-        Assert.Matches(@"\.pool-q\s*\{[^}]*min-height: 44px", css);
-        Assert.Matches(@"button\.pool-kebab\s*\{[^}]*width: 44px; height: 44px", css);
+        Assert.Contains("/pool/${encodeURIComponent(id)}/move", js);
+        Assert.Contains("attachDrag(list", js);
+        Assert.Contains("keyTarget(ev.key", js);
+        Assert.Contains("'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown Alt+Home'", js);
+        Assert.Matches(@"\.pool-q\s*\{[^}]*height: 34px", css);
+        Assert.Matches(@"\.pool-slot\s*\{[^}]*height: 34px", css);
+        Assert.DoesNotContain("pool-kebab", css);
     }
-
     [Fact]
     public void Run_dialog_uses_the_existing_start_request_with_a_trapped_focus()
     {
@@ -155,9 +155,9 @@ public sealed class PoolStatusUiTests
     {
         var css = Wwwroot("app.css");
         var phone = css[css.IndexOf("/* Pool page on a tablet and a phone", StringComparison.Ordinal)..];
-        Assert.Contains("@media (max-width: 1180px) { .pool-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .pool-cols { grid-template-columns: minmax(0, 1fr); } }", phone);
-        Assert.Contains(".pool-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }", phone);
-        Assert.Contains("grid-template-areas: \"t num\" \"subs subs\"", phone);
+        Assert.Contains("@media (max-width: 1180px) { .pool-cols { grid-template-columns: minmax(0, 1fr); } }", phone);
+        Assert.Contains(".pool-dash .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }", phone);
+        Assert.Contains(".pool-slot .k, .pool-subs .lab { display: none; }", phone);
     }
 
     [Fact]

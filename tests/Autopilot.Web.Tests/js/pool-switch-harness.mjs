@@ -84,7 +84,7 @@ if (scenario === 'switch') {
   const nothing = part(b.view, 'pool-nothing');
   console.log(JSON.stringify({
     alpha, leaks: leaks(b.view), nothing: nothing && !nothing.hidden, nothingText: nothing ? text(nothing) : '',
-    tilesHidden: part(b.view, 'pool-tiles').hidden, progressHidden: part(b.view, 'pool-progress').hidden, slotsHidden: part(b.view, 'pool-slots').hidden,
+    tilesHidden: part(b.view, 'pool-dash').hidden, progressHidden: part(b.view, 'pool-dash').hidden, slotsHidden: part(b.view, 'pool-slots').hidden,
     queue: text(part(b.view, 'pool-queue')), events: text(part(b.view, 'pool-events')), facts: text(part(b.view, 'pool-facts')),
     pauseBanner: !!b.view.querySelector('.pool-pause'), dialogs: document.body.querySelectorAll('dialog').length, showsAlpha: text(document.body).includes('Alpha'),
   }));
