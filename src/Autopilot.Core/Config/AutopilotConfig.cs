@@ -24,6 +24,12 @@ public sealed record AutopilotConfig
     public string CommitStyle { get; init; } = CommitStyles.Conventional;
 
     /// <summary>
+    /// When true, the commits the pool makes lose agent trailers: Co-Authored-By lines and "Generated with" lines.
+    /// Default false: messages stay as they are. Commits already made are never rewritten.
+    /// </summary>
+    public bool StripAgentTrailers { get; init; }
+
+    /// <summary>
     /// Optional branch name template with {id}, {slug}, {subject}, {type}, {title}; must contain {id}.
     /// Unset: <see cref="BranchPrefix"/> followed by the id.
     /// </summary>

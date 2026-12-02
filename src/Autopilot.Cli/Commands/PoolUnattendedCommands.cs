@@ -83,7 +83,7 @@ internal static class PoolUnattendedCommands
             return ExitCodes.Failure;
         }
 
-        var git = new GitClient(repoRoot, config.Identity is { } id ? new GitIdentity(id.Name, id.Email) : null);
+        var git = new GitClient(repoRoot, config.Identity is { } id ? new GitIdentity(id.Name, id.Email) : null) { StripAgentTrailers = config.StripAgentTrailers };
         var worktreeRoot = context.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(repoRoot);
         var integration = new IntegrationService(workspace, project.Key, git, config, worktreeRoot);
         string? branch;

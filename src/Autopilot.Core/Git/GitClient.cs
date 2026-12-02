@@ -30,6 +30,9 @@ public sealed class GitClient
 
     public GitIdentity Identity { get; }
 
+    /// <summary>When true, the commits this client makes lose agent trailers (see <see cref="AgentTrailers"/>). Default off.</summary>
+    public bool StripAgentTrailers { get; init; }
+
     /// <summary>Returns the top-level folder of the repository that contains <paramref name="path"/>, or null.</summary>
     public static async Task<string?> FindRepositoryRootAsync(string path, CancellationToken ct = default)
     {
@@ -546,6 +549,11 @@ public sealed class GitClient
 
     private async Task<string?> CommitAsync(string worktreePath, string message, IReadOnlyList<string> extra, bool allowEmpty, CancellationToken ct, bool dropRunOutput = false)
     {
+        if (StripAgentTrailers)
+        {
+            message = AgentTrailers.Strip(message);
+        }
+
         await RunCheckedAsync(worktreePath, ["add", "--all"], ct).ConfigureAwait(false);
         if (dropRunOutput)
         {
