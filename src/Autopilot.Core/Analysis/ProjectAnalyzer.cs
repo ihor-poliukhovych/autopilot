@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Autopilot.Core.Git;
+using Autopilot.Core.Paths;
 using Autopilot.Core.Process;
 using Autopilot.Core.Workspace;
 
@@ -140,14 +141,32 @@ public static partial class ProjectAnalyzer
             return (folder, new Detected(folder, ".git found in this folder", Confidence.High));
         }
 
-        var root = await GitClient.FindRepositoryRootAsync(folder, ct).ConfigureAwait(false);
-        if (root is null)
+        var gitRoot = await GitClient.FindRepositoryRootAsync(folder, ct).ConfigureAwait(false);
+        if (gitRoot is null)
         {
             return (folder, null);
         }
 
+        var root = InTheFolderSpelling(folder, gitRoot);
         warnings.Add($"{folder} is inside the git repository at {root}. The whole repository is analyzed, because a project is always a whole repository.");
         return (root, new Detected(root, $"git rev-parse --show-toplevel from {folder}", Confidence.High));
+    }
+
+    /// <summary>
+    /// The repository root written the way the chosen folder is written: git resolves symbolic links
+    /// (on macOS /var/... comes back as /private/var/...), and the folder the person chose should stay as they wrote it.
+    /// </summary>
+    private static string InTheFolderSpelling(string folder, string gitRoot)
+    {
+        for (var current = new DirectoryInfo(folder); current is not null; current = current.Parent)
+        {
+            if (SamePathComparer.Same(current.FullName, gitRoot))
+            {
+                return Path.TrimEndingDirectorySeparator(current.FullName);
+            }
+        }
+
+        return gitRoot;
     }
 
     /// <summary>

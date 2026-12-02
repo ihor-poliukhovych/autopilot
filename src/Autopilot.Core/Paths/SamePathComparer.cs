@@ -37,7 +37,8 @@ public static class SamePathComparer
         var resolvedParent = Resolve(TrimmedOrRoot(parent.FullName), depth + 1);
         var current = Path.Combine(resolvedParent, info.Name);
         var target = new DirectoryInfo(current).ResolveLinkTarget(returnFinalTarget: true);
-        return target is null ? current : TrimmedOrRoot(target.FullName);
+        // The target itself can go through a link (a link made from /var/... points into /var, not /private/var).
+        return target is null ? current : Resolve(TrimmedOrRoot(target.FullName), depth + 1);
     }
 
     private static string TrimmedOrRoot(string path)
