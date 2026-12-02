@@ -521,6 +521,7 @@ export function gateReport(detail) {
       h('dt', {}, 'Build and tests'), h('dd', {}, 'build ', yes(g.buildSucceeded), ', tests ', yes(g.testsSucceeded),
         g.testCountsKnown ? ` · tests ${g.testCountBefore} before, ${g.testCountAfter} after` : '', g.skipsAdded ? ` · ${g.skipsAdded} skips added` : ''),
       h('dt', {}, 'Change'), h('dd', {}, `${g.filesChanged} files, ${g.sourceLinesChanged} source lines, ${g.testLinesChanged} test lines`),
+      (g.limits || []).length ? [h('dt', {}, 'Limits'), h('dd', { 'data-part': 'gate-limits' }, g.limits.map(l => h('div', {}, `${l.used} of ${l.limit} ${l.name} (limit from ${l.source})`)))] : null,
       detail.base ? [h('dt', {}, 'Base'), h('dd', { class: 'mono' }, baseText(detail.base))] : null),
     (g.findings || []).length
       ? h('ul', { class: 'gate-findings' }, g.findings.map(f => h('li', { class: 'finding' }, h('code', {}, f.ruleId || f.rule || 'rule'), ' ', f.message || '')))

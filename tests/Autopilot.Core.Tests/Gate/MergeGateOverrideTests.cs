@@ -78,6 +78,28 @@ public class MergeGateOverrideTests
     }
 
     [Fact]
+    public void The_gate_result_shows_used_of_limit_files_with_the_source()
+    {
+        var project = MergeGate.Evaluate(Input(3, null), Config);
+        Assert.Contains(project.Limits, l => l.Text == "3 of 6 files (limit from project setting)");
+
+        var task = MergeGate.Evaluate(Input(40, "Gate: files=40 source=1500"), Config);
+        Assert.Contains(task.Limits, l => l.Text == "40 of 40 files (limit from task override)");
+        Assert.Contains(task.Limits, l => l.Name == "source lines" && l.Source == "task override");
+
+        var preset = MergeGate.Evaluate(Input(3, null), new AutopilotConfig { WritablePaths = ["src/**", "tests/**"], Gate = new GateConfig { Preset = "normal" } });
+        Assert.Contains(preset.Limits, l => l.Name == "files" && l.Source == "preset normal");
+    }
+
+    [Fact]
+    public void The_facts_table_of_the_gate_report_lists_the_limits()
+    {
+        var input = Input(3, "Gate: files=40");
+        var report = Autopilot.Core.Local.GateReport.Create(input, MergeGate.Evaluate(input, Config), Config);
+        Assert.Contains("| Limit | 3 of 40 files (limit from task override) |", report.FactsTable());
+    }
+
+    [Fact]
     public void The_tests_override_limits_test_lines_and_without_it_tests_are_unlimited()
     {
         Assert.DoesNotContain("scope.test-lines", Rules(MergeGate.Evaluate(Input(1, null), Config)));

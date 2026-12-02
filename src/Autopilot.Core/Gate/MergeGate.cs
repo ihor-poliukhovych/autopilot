@@ -192,7 +192,9 @@ public static class MergeGate
             }
         }
 
-        return new GateDecision(findings.Count == 0 ? GateOutcome.Passed : GateOutcome.Rejected, findings) { Warnings = warnings };
+        var limitLines = GateLimitsView.Build(gate, resolved, taskOverride, sourceFiles, sourceLines,
+            changes.Where(c => IsTest(c.Path)).Sum(c => c.AddedLines + c.RemovedLines));
+        return new GateDecision(findings.Count == 0 ? GateOutcome.Passed : GateOutcome.Rejected, findings) { Warnings = warnings, Limits = limitLines };
     }
 
     /// <summary>The size limits of a whole task with this many slices, and the multiplier used.</summary>

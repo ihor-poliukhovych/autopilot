@@ -38,7 +38,8 @@ public sealed record GateReport(
     int SkipsAdded,
     bool TestCountsKnown,
     GateReportEvidence Evidence,
-    IReadOnlyList<GateFinding>? Warnings = null)
+    IReadOnlyList<GateFinding>? Warnings = null,
+    IReadOnlyList<GateLimitLine>? Limits = null)
 {
     public const string FileName = "gate.json";
 
@@ -82,7 +83,8 @@ public sealed record GateReport(
                 evidence?.Review is null ? null : evidence.Review.Verdict == ReviewVerdict.Approve ? "approve" : "request-changes",
                 evidence?.Review?.Findings.Count ?? 0,
                 files.Where(f => f.Test && f.Kind != FileChangeKind.Deleted).Sum(f => f.Added)),
-            decision.Warnings);
+            decision.Warnings,
+            decision.Limits);
     }
 
     public string ToJson() => JsonSerializer.Serialize(this, ConfigLoader.JsonOptions);
@@ -101,6 +103,11 @@ public sealed record GateReport(
         text.AppendLine("|---|---|");
         text.AppendLine($"| Files changed | {FilesChanged}{BinaryNote()} |");
         text.AppendLine($"| Lines changed outside tests | {N(SourceLinesChanged)} |");
+        foreach (var limit in Limits ?? [])
+        {
+            text.AppendLine($"| Limit | {limit.Text} |");
+        }
+
         text.AppendLine($"| Lines changed in tests | {N(TestLinesChanged)} |");
         text.AppendLine($"| Build on a clean checkout | {(BuildSucceeded ? "succeeded" : "failed")} |");
         text.AppendLine($"| Tests on a clean checkout | {(TestsSucceeded ? "passed" : "failed")} |");
