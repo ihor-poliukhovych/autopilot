@@ -99,7 +99,15 @@ public sealed record RunStatus(bool Busy, int? Pid, string? Owner);
 /// <summary>One question on Needs a person. <see cref="Question"/> is the text without the options; <see cref="Reason"/> is the whole triage reason.</summary>
 public sealed record NeedsHumanItem(
     string Id, string Title, string Question, bool Stale, bool CanAnswer, string? Answer = null,
-    IReadOnlyList<string>? Options = null, int? Recommended = null, string? Reason = null, bool InPool = false);
+    IReadOnlyList<string>? Options = null, int? Recommended = null, string? Reason = null, bool InPool = false,
+    IReadOnlyList<string>? OptionActions = null)
+{
+    /// <summary>Set when triage asked again a question a person answered in the last 7 days (D-069); the card shows the earlier answer.</summary>
+    public AskedAgainView? AskedAgain { get; init; }
+}
+
+/// <summary>The earlier answer of a question that triage asked again, and when it was given.</summary>
+public sealed record AskedAgainView(string Answer, DateTimeOffset AnsweredAt);
 
 public static class InboxKinds
 {
@@ -124,7 +132,11 @@ public static class InboxKinds
 /// the paused pool carries <see cref="Pause"/>. An already-done item carries the evidence in <see cref="ParkReason"/>,
 /// and <see cref="Proven"/> says whether every criterion was proven.
 /// </summary>
-public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question, PoolPause? Pause = null, bool? Proven = null);
+public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question, PoolPause? Pause = null, bool? Proven = null)
+{
+    /// <summary>What is left of a parked task in one line (D-069); null for the other kinds.</summary>
+    public string? Leftover { get; init; }
+}
 
 /// <summary>One answer of the pool master today, for the Inbox's "Answered by the master" group (#573).</summary>
 public sealed record InboxAnsweredItem(long Id, string WorkItemId, string Title, string Kind, string Question, string Answer, string Reason, DateTimeOffset CreatedAt);
@@ -269,8 +281,18 @@ public sealed class TaskOperations(WebUiOptions options)
 
     public TaskComment Comment(ProjectScope scope, int number, string text) => Local(scope).Comment(number, text, Author());
 
-    public bool SetClosed(ProjectScope scope, int number, bool closed) =>
-        closed ? Local(scope).Close(number, Author()) : Local(scope).Reopen(number, Author());
+    public bool SetClosed(ProjectScope scope, int number, bool closed)
+    {
+        if (!closed)
+        {
+            return Local(scope).Reopen(number, Author());
+        }
+
+        // A closed task leaves the pool too, so its Inbox card does not come back (D-069).
+        var changed = Local(scope).Close(number, Author());
+        scope.Pool.Remove(number.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return changed;
+    }
 
     /// <summary>Moves a task or group under another task, or to the root (null). Cycles and unknown ids are rejected.</summary>
     public LocalTask SetParent(ProjectScope scope, int number, int? parentId) => Local(scope).SetParent(number, parentId);
@@ -413,7 +435,7 @@ public sealed class TaskOperations(WebUiOptions options)
         var parked = parkedEntries
             .Where(p => !questionIds.Contains(p.WorkItemId) && !answeredIds.Contains(p.WorkItemId))
             .Where(p => PoolWaiting.Classify(p.WorkItemId, "parked", p, null, null, false).Group == PoolWaitGroup.You)
-            .Select(p => new InboxItem(InboxKinds.Parked, p.WorkItemId, titles.GetValueOrDefault(p.WorkItemId, p.WorkItemId), p.ParkedAt, p.Reason, null));
+            .Select(p => new InboxItem(InboxKinds.Parked, p.WorkItemId, titles.GetValueOrDefault(p.WorkItemId, p.WorkItemId), p.ParkedAt, p.Reason, null) { Leftover = ParkedEndings.Leftover(p.Reason) });
         // A research task with a report waits for a person to read it. It leaves the list when the task is closed.
         var researchFolder = Path.Combine(scope.Workspace.ProjectFolder(scope.Project.Key), "research");
         var reports = items
@@ -476,25 +498,69 @@ public sealed class TaskOperations(WebUiOptions options)
     {
         var triage = i.Triage!;
         var q = TriageQuestion.Resolve(triage.Reason, triage.Options, triage.Recommended);
-        return new NeedsHumanItem(i.Id, i.Title, q.Text, triage.Stale, scope.LocalTasks is not null, AnswerOf(scope, i.Id), q.Options, q.Recommended, triage.Reason, i.InPool);
+        return new NeedsHumanItem(i.Id, i.Title, q.Text, triage.Stale, scope.LocalTasks is not null, AnswerOf(scope, i.Id), q.Options, q.Recommended, triage.Reason, i.InPool, triage.OptionActions)
+        {
+            AskedAgain = triage.Stale ? null : AskedAgainOf(scope, i.Id, triage.Reason, q.Options),
+        };
+    }
+
+    /// <summary>
+    /// The answer of an earlier question on the task that this (fresh) question repeats, when it was given in the last
+    /// 7 days. The answered question that is open now is the newest history entry, so only older ones count.
+    /// </summary>
+    private static AskedAgainView? AskedAgainOf(ProjectScope scope, string id, string reason, IReadOnlyList<string> options)
+    {
+        var answered = EarlierAnswers.Answered(TaskQuestions.For(scope, id));
+        return EarlierAnswers.Match(reason, options, answered, DateTimeOffset.UtcNow - EarlierAnswers.AskedAgainWindow) is { } earlier
+            ? new AskedAgainView(earlier.Answer!, earlier.AnsweredAt!.Value)
+            : null;
     }
 
     /// <summary>
     /// Saves the answer, puts the task in the pool and starts its triage again. When another triage is running the
     /// answer and the pool entry are still kept and <see cref="AnswerContinueView.Note"/> says to triage it next.
     /// </summary>
-    public async Task<AnswerContinueView> AnswerAndContinueAsync(ProjectScope scope, int number, string answer, CancellationToken ct)
+    public async Task<AnswerContinueView> AnswerAndContinueAsync(ProjectScope scope, int number, string answer, CancellationToken ct, int? option = null)
     {
         Answer(scope, number, answer);
         var id = number.ToString(System.Globalization.CultureInfo.InvariantCulture);
         // A person puts the task back: an old park goes, and what the re-check remembered about it goes with it.
         new PoolStateStore(scope.Workspace, scope.Project.Key).Unpark(id);
+        if (option is { } picked && await PickedActionAsync(scope, number, picked, ct).ConfigureAwait(false) is { } chosen && OptionAction.Ends(chosen.Action))
+        {
+            // The option ends the task (D-069): close it, take it out of the pool and do not triage it again.
+            var tasks = Local(scope);
+            if (chosen.Action == OptionAction.CloseAndFollowUp)
+            {
+                tasks.Add(chosen.Text, $"Follow-up of task #{number}: {chosen.Text}", [OptionAction.PersonLabel], Author());
+            }
+
+            tasks.Close(number, Author());
+            scope.Pool.Remove(id);
+            return new AnswerContinueView(await DetailAsync(scope, number, ct).ConfigureAwait(false), false, null, null);
+        }
+
         scope.Pool.Add(id);
         JobRecord? job = null;
         string? note = null;
         try { job = StartTriage(scope, id); }
         catch (ConflictException e) { note = e.Message; }
         return new AnswerContinueView(await DetailAsync(scope, number, ct).ConfigureAwait(false), true, job, note);
+    }
+
+    /// <summary>The text and action of option <paramref name="number1"/> (1-based) of the task's stored question, or null.</summary>
+    private static async Task<(string Text, string Action)?> PickedActionAsync(ProjectScope scope, int number, int number1, CancellationToken ct)
+    {
+        var task = Local(scope).Get(number);
+        var summary = task is null ? null : await WorkItemListService.SummarizeAsync(scope.Triage, LocalTaskWorkItemSource.ToItem(task), ct).ConfigureAwait(false);
+        // The answer was just saved, so the stored triage is stale; the options it offered are still the ones the person saw.
+        if (summary is not { Label: "needs-human" })
+        {
+            return null;
+        }
+
+        var q = TriageQuestion.Resolve(summary.Reason, summary.Options, summary.Recommended);
+        return number1 >= 1 && number1 <= q.Options.Count ? (q.Options[number1 - 1], OptionAction.For(summary.OptionActions, number1 - 1)) : null;
     }
 
     /// <summary>The last answer a person gave on the task (the section <see cref="Answer"/> appends), or null.</summary>
@@ -1442,6 +1508,38 @@ public sealed class PoolOperations(WebUiOptions options)
         }
 
         return removed;
+    }
+
+    /// <summary>Retry with a note: the note is a comment, the task gets fresh retries and goes back in the pool (D-069).</summary>
+    public bool RetryParked(ProjectScope scope, string id, string? note, bool byMaster = false, string? reason = null) =>
+        End(scope, id, (tasks, state, number) => ParkedEndings.RetryWithNote(tasks, state, scope.Pool, number, note ?? string.Empty, LocalTaskService.DefaultAuthor(), Actor(byMaster), reason));
+
+    /// <summary>Closes a parked task: as done, or as not needed. The card leaves the Inbox.</summary>
+    public bool CloseParked(ProjectScope scope, string id, bool done, bool byMaster = false, string? reason = null) =>
+        End(scope, id, (tasks, state, number) => ParkedEndings.Close(tasks, state, scope.Pool, number, done, LocalTaskService.DefaultAuthor(), Actor(byMaster), reason));
+
+    /// <summary>A person takes the task: it leaves the pool and gets the label person. Only a person; the master cannot.</summary>
+    public bool TakeParked(ProjectScope scope, string id) =>
+        End(scope, id, (tasks, state, number) => ParkedEndings.TakeIt(tasks, state, scope.Pool, number, LocalTaskService.DefaultAuthor()));
+
+    private static EndingActor Actor(bool byMaster) => byMaster ? EndingActor.Master : EndingActor.Person;
+
+    private static bool End(ProjectScope scope, string id, Action<LocalTaskService, PoolStateStore, int> ending)
+    {
+        var tasks = scope.LocalTasks ?? throw new ConflictException("The tasks of this project live in its tracker; end the task there.");
+        if (!LocalTaskService.TryParseNumber(id, out var number) || tasks.Get(number) is null)
+        {
+            throw new NotFoundException($"There is no task {id}.");
+        }
+
+        var state = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        if (!state.Parked().Any(p => p.WorkItemId == id))
+        {
+            return false;
+        }
+
+        ending(tasks, state, number);
+        return true;
     }
 
     /// <summary>Puts an interrupted task back: its slot goes away and the task is queued again. False, and nothing changes, when the slot is missing or not interrupted.</summary>

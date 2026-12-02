@@ -1683,6 +1683,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .inbox .opt[aria-pressed="true"] .qn { background: var(--blue); border-color: var(--blue); color: var(--surface); }
 .inbox .rec { padding: 0 7px; border-radius: 10px; border: 1px solid var(--green); color: var(--green); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
 .inbox .q-note { display: block; width: calc(100% - 19px); margin: 8px 0 0 19px; min-height: 4.5rem; }
+.inbox .w-acts .w-note { flex: 1 1 100%; width: auto; margin: 0; }
 .inbox .qfoot { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; margin: 10px 0 2px 19px; font-size: 12px; color: var(--muted); }
 .inbox .qfoot .sp { margin-left: auto; }
 /* task 617: one line per answer; click, Enter or Space opens the full question and answer */

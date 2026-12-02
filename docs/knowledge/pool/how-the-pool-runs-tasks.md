@@ -45,6 +45,18 @@ creates the branch, a stored branch always wins, and the summary shows that same
 A task that is too big runs as a plan of vertical slices on one branch, not as new items (D-025, task 565).
 A slice goes through every layer it needs and builds and passes on its own; layers are not slices.
 
+## Three causes of parking that are prevented (task 622)
+
+- **Work already on the branch.** A slice where the implementer changes nothing passes when the branch already holds a
+  "not finished" commit of that slice (or the run continues a kept branch) and the slice's build and tests pass. No changes
+  and no earlier commits is still a failure ("the implementer made no changes").
+- **Run output in the commit.** `TestResults/`, `*.trx`, `coverage*` and `*.log` are added to `info/exclude` when a
+  worktree is made (`GitClient.ExcludeRunOutputAsync`), and every commit of a run unstages files of those kinds. The
+  implementer prompt says to write run output to the system temp folder.
+- **A file wrongly taken as person-only.** The implementer prompt lists the paths the tool policy blocks and says every
+  other path of the task's Paths may be written. A task whose Paths include a blocked path is asked about at the start of
+  triage ("needs a person for <path>") without an agent run, instead of failing twice.
+
 ## Failed tests get one more run
 
 When the merge gate's full test run fails on 10 tests or fewer, it runs just those tests once more, alone.

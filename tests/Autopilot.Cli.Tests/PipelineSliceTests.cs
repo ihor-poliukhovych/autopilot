@@ -33,6 +33,12 @@ public sealed partial class PipelineSliceTests
 
         public List<string> TestCommands { get; } = [];
 
+        /// <summary>The implementer writes no file for this slice number (0: always writes).</summary>
+        public int WritesNothingAtSlice { get; set; }
+
+        /// <summary>The implementer also writes run output (test results) into the worktree, as the agent of #620 did.</summary>
+        public bool WritesRunOutput { get; set; }
+
         public bool LayersFirst { get; set; }
         public bool ReviewEachSlice { get; set; }
         public int TriageCalls { get; set; }
@@ -100,7 +106,20 @@ public sealed partial class PipelineSliceTests
                 var match = SliceInPrompt().Match(request.Prompt);
                 var number = match.Success ? match.Groups[1].Value : "fix";
                 world.Events.Add("implementer " + number);
-                File.WriteAllText(Path.Combine(request.WorkingDirectory, "src", $"Slice{number}.cs"), $"// slice {number}, run {world.ImplementerPrompts.Count}\n");
+                if (world.WritesNothingAtSlice.ToString() != number)
+                {
+                    File.WriteAllText(Path.Combine(request.WorkingDirectory, "src", $"Slice{number}.cs"), $"// slice {number}, run {world.ImplementerPrompts.Count}\n");
+                }
+
+                if (world.WritesRunOutput)
+                {
+                    Directory.CreateDirectory(Path.Combine(request.WorkingDirectory, "ap001-trx"));
+                    File.WriteAllText(Path.Combine(request.WorkingDirectory, "ap001-trx", "run.trx"), "<TestRun />");
+                    Directory.CreateDirectory(Path.Combine(request.WorkingDirectory, "TestResults"));
+                    File.WriteAllText(Path.Combine(request.WorkingDirectory, "TestResults", "result.xml"), "<x />");
+                    File.WriteAllText(Path.Combine(request.WorkingDirectory, "coverage.cobertura.xml"), "<c />");
+                }
+
                 return FakeAgentRunner.Answer(new { summary = "Done.", testsThatProveIt = new[] { "CalcTests.Works" }, doubts = Array.Empty<string>() });
             default:
                 world.Events.Add("reviewer");
@@ -294,6 +313,98 @@ public sealed partial class PipelineSliceTests
         Assert.Contains("src/Slice1.cs", files, StringComparison.Ordinal);
         Assert.Contains("src/Slice2.cs", files, StringComparison.Ordinal);
         Assert.Contains("src/Slice4.cs", files, StringComparison.Ordinal);
+    }
+
+    // Task 622, slice 4: work already on the branch counts when its build and tests pass (case of #592).
+    [Fact]
+    public async Task A_retry_with_no_changes_passes_when_the_branch_already_holds_the_slice_and_its_build_and_tests_pass()
+    {
+        using var repo = await ProjectAsync();
+        var world = new World { FailTestsAtSlice = 3 };
+        var pipeline = Pipeline(repo, world, new StringWriter());
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+        Assert.Equal(ImplementOutcome.Rejected, (await pipeline.ImplementAsync("001", CancellationToken.None)).Outcome);
+        await repo.GitAsync("branch", "-m", "autopilot/001", "autopilot/001-attempt-1");
+        world.Events.Clear();
+        world.FailTestsAtSlice = 0;
+        world.WritesNothingAtSlice = 3;
+
+        var retried = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, retried.Outcome);
+        Assert.Equal(["implementer 3", "build", "test", "implementer 4", "build", "test", "reviewer", "gate", "publish"], world.Events);
+        var commits = await SubjectsAsync(repo, "autopilot/001");
+        Assert.Contains(commits, c => c.Contains(AutopilotPipeline.SliceMarker("001", 3, 4), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task No_changes_and_no_earlier_commits_is_still_a_failure()
+    {
+        using var repo = await ProjectAsync();
+        var world = new World { WritesNothingAtSlice = 1 };
+        var pipeline = Pipeline(repo, world, new StringWriter());
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains("made no changes", result.Message, StringComparison.Ordinal);
+    }
+
+    // Case of #620: run output is excluded in the worktree and never committed.
+    [Fact]
+    public async Task Run_output_is_excluded_and_never_committed_but_the_work_is()
+    {
+        using var repo = await ProjectAsync();
+        var world = new World { WritesRunOutput = true };
+        var pipeline = Pipeline(repo, world, new StringWriter());
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        var files = await repo.GitAsync("ls-tree", "-r", "--name-only", "autopilot/001");
+        Assert.Contains("src/Slice1.cs", files, StringComparison.Ordinal);
+        Assert.DoesNotContain(".trx", files, StringComparison.Ordinal);
+        Assert.DoesNotContain("TestResults", files, StringComparison.Ordinal);
+        Assert.DoesNotContain("coverage", files, StringComparison.Ordinal);
+        var exclude = File.ReadAllText(Path.Combine(repo.Root, ".git", "info", "exclude"));
+        Assert.Contains("*.trx", exclude, StringComparison.Ordinal);
+        Assert.Contains("TestResults/", exclude, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_implementer_prompt_names_the_blocked_paths_and_says_to_write_run_output_to_the_temp_folder()
+    {
+        using var repo = await ProjectAsync();
+        var world = new World();
+        var pipeline = Pipeline(repo, world, new StringWriter());
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        var prompt = world.ImplementerPrompts[0];
+        Assert.Contains("blocks only these paths", prompt, StringComparison.Ordinal);
+        Assert.Contains("`.autopilot/**`", prompt, StringComparison.Ordinal);
+        Assert.Contains("Every other path in the list above may be written", prompt, StringComparison.Ordinal);
+        Assert.Contains("system temp folder", prompt, StringComparison.Ordinal);
+    }
+
+    // Case of #615: a path in the task's Paths that the tool policy blocks is said at the start of triage.
+    [Fact]
+    public async Task A_task_whose_paths_include_a_blocked_path_needs_a_person_at_the_start_and_triage_asks_no_agent()
+    {
+        using var repo = await ProjectAsync();
+        repo.Write(".autopilot/tasks/001-calc.md", "# Calculator\nAdd.\n\nPaths: src/**, .autopilot/rules.md\n");
+        var world = new World();
+        var pipeline = Pipeline(repo, world, new StringWriter());
+
+        var triaged = Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None));
+
+        Assert.True(triaged.Succeeded);
+        Assert.Equal(TriageLabel.NeedsHuman, triaged.Triage!.Label);
+        Assert.Contains("needs a person for .autopilot/rules.md", triaged.Triage.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, world.TriageCalls);
     }
 
     [Fact]

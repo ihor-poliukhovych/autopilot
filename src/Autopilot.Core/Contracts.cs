@@ -39,6 +39,8 @@ public enum RiskLevel
 /// after another on one branch), null when the task runs as one piece. <paramref name="ReviewEachSlice"/> asks
 /// for a review after every slice instead of once after the last. <paramref name="AcceptanceTests"/> are the person's
 /// own acceptance tests, passed through unchanged; <paramref name="AcceptanceCriteria"/> are always triage's own.
+/// <paramref name="OptionActions"/> says, for each option, what saving it does (see <see cref="Tasks.OptionAction"/>);
+/// null or a missing entry means keep.
 /// </summary>
 public sealed record TriageResult(
     TriageLabel Label,
@@ -52,7 +54,8 @@ public sealed record TriageResult(
     IReadOnlyList<TriageSlice>? Slices = null,
     bool ReviewEachSlice = false,
     IReadOnlyList<string>? AcceptanceTests = null,
-    bool AlreadyDone = false)
+    bool AlreadyDone = false,
+    IReadOnlyList<string>? OptionActions = null)
 {
     /// <summary>How many slices the plan has; 1 for a task without a plan.</summary>
     public int SliceCount => Slices is { Count: > 1 } s ? s.Count : 1;
