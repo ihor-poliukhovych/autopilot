@@ -926,6 +926,9 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .pool-page .w-head .n { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 .pool-page .w-head .sub { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
 .pool-page .id { font-family: var(--mono); font-size: 13px; flex: none; }
+.pool-nothing { padding: 14px 16px; }
+.pool-nothing h2 { margin: 0 0 4px; font-size: 14px; }
+.pool-nothing .pool-none { padding: 0; }
 .pool-none { margin: 0; padding: 12px 16px; color: var(--muted); font-size: 13px; }
 
 /* tones shared by dots and pills */
@@ -951,7 +954,7 @@ a.pool-chip { text-decoration: underline; }
 .chip.bad { background: var(--red-soft); color: var(--red); }
 .pool-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0; row-gap: 2px; list-style: none; margin: 0; padding: 0; min-width: 0; }
 .pool-meta > li { white-space: nowrap; max-width: 100%; }
-.pool-meta > li + li::before { content: "·"; margin: 0 8px; color: var(--faint); }
+.pool-meta > li:not(:last-child)::after { content: "·"; margin: 0 8px; color: var(--faint); }
 .pool-meta code { font-size: 12px; }
 .pool-branch { overflow-wrap: anywhere; }
 .pool-meta > li:has(.pool-branch) { white-space: normal; }
@@ -1176,8 +1179,8 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
   .pool-q .id { grid-area: id; }
   .pool-q-main { grid-area: main; }
   .pool-q-chip { grid-area: chip; }
-  .pool-q .pool-putback, .pool-q .pool-triage { grid-area: act; grid-column: auto; min-height: 44px; height: auto; }
-  .pool-q .pool-menu-wrap { grid-area: kebab; grid-column: auto; }
+  .pool-q .pool-putback, .pool-q .pool-triage { grid-area: act; min-height: 44px; height: auto; }
+  .pool-q .pool-menu-wrap { grid-area: kebab; }
   .pool-ev { grid-template-columns: 64px minmax(0, 1fr); padding: 6px 14px; }
   .pool-ev span { grid-column: 1 / -1; }
   .pool-set { padding: 6px 14px; }

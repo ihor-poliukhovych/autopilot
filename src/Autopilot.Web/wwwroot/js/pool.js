@@ -13,7 +13,7 @@ import { poolBanner } from './settingsautopilot.js';
 import {
   statePill, subChips, progressSegments, rowPill, queueWindow, eventView, eventWindow,
   readinessCounts, waitingPlace, estimateAgentRuns, startedAt, EVENT_CAP, workingSlots, doneCounts,
-  interruptedText, agentFailureText, queueRowView, putBack, summarySentence, waitChips, waitLine, waitOf, estimateLines, slotSteps, elapsedText,
+  interruptedText, agentFailureText, queueRowView, poolIsEmpty, putBack, summarySentence, waitChips, waitLine, waitOf, estimateLines, slotSteps, elapsedText,
 } from './poolstatus.js';
 
 // The Pool page in the GoOps look (#574, D-054): the state bar with the live indicator and Pause pool, the Autopilot
@@ -140,8 +140,18 @@ export async function render({ view, key, rest = [] }) {
   let showAllEvents = false;
   let focusAfter = null;
   let drawn = null;
+  // #624: the page of a project that never ran shows one sentence in place of the counters, the progress and the slots.
+  const nothing = h('section', { class: 'panel pool-nothing', 'data-part': 'pool-nothing', 'aria-label': 'Nothing has run' });
 
-  const redraw = () => { topView(); tilesView(); progressView(); slotsView(); queueView(); eventsView(); factsView(); };
+  const redraw = () => { topView(); tilesView(); progressView(); slotsView(); queueView(); eventsView(); factsView(); nothingView(); };
+
+  function nothingView() {
+    const empty = poolIsEmpty(status, items);
+    nothing.hidden = !empty;
+    for (const part of [tiles, progress, slotsPanel]) part.hidden = empty;
+    clear(nothing);
+    if (empty) put(nothing, h('h2', {}, 'Nothing has run in this project yet'), h('p', { class: 'pool-none' }, '0 done · queue empty · no events'));
+  }
 
   // ----- the state bar: title, state chip, started, slots and branch; the live indicator and the one action -----
   function topView() {
@@ -404,6 +414,7 @@ ${slot.detail}` : row.title }, row.title),
       // One status request feeds both this page and the unattended panel.
       const [next, nextStatus, nextTasks] = await Promise.all([
         get(`${base(key)}/pool${loud ? '?fresh=true' : ''}`), get(`${base(key)}/pool/status`), get(`${base(key)}/pool/tasks`).catch(() => null)]);
+      if (stopped) return; // the page was left (another project, another tab) while this read was out
       live.beat(true);
       // Draw again only when something changed: a redraw drops the focus from the button a person tabbed to.
       const signature = JSON.stringify([next, nextStatus, nextTasks?.counts]);
@@ -466,7 +477,7 @@ ${slot.detail}` : row.title }, row.title),
     clear(holder);
     live.beat(true);
     redraw();
-    holder.append(top, notices, poolBanner(), selfCheck, tiles, progress,
+    holder.append(top, notices, poolBanner(), selfCheck, nothing, tiles, progress,
       h('div', { class: 'pool-cols' },
         h('div', { class: 'pool-col' }, slotsPanel, queue),
         h('div', { class: 'pool-col' }, events, facts)));

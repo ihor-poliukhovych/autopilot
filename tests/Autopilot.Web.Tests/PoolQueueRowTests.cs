@@ -90,7 +90,7 @@ public sealed class PoolQueueRowTests
         Assert.DoesNotContain("' · '", js[js.IndexOf("pool-meta", StringComparison.Ordinal)..js.IndexOf("pool-actions", StringComparison.Ordinal)]);
         Assert.Matches(@"\.pool-meta\s*\{[^}]*display: flex; flex-wrap: wrap", css);
         Assert.Matches(@"\.pool-meta > li\s*\{[^}]*white-space: nowrap", css);
-        Assert.Matches(@"\.pool-meta > li \+ li::before\s*\{[^}]*content: ""·""", css);
+        Assert.Matches(@"\.pool-meta > li:not\(:last-child\)::after\s*\{[^}]*content: ""·""", css);
         var pr = WwwrootFiles.Read("js/poolintegration.js");
         Assert.Contains("h('a', { class: 'pool-final-pr', 'data-part': 'final-pr', href: i.finalPrUrl", pr);
         Assert.Contains("'Final PR (draft) ↗'", pr);

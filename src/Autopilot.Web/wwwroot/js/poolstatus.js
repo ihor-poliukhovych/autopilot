@@ -516,3 +516,14 @@ export function agentFailureText(status) {
   const reason = String(f.reason || 'the agent ended with an error').trim().replace(/[.\s]+$/, '');
   return `The agent could not start: ${reason}. Fix it and Run pool again`;
 }
+
+/**
+ * True when nothing has ever run in this project's pool (#624): no queue, no events, nothing merged or running, no
+ * agent runs. The page then says so in one sentence instead of showing a row of zeros.
+ */
+export function poolIsEmpty(status, items = []) {
+  if (!status) return false;
+  const merged = (status.integration?.merges ?? []).length;
+  return (status.queue ?? items ?? []).length === 0 && (status.timeline ?? []).length === 0 && !status.busy
+    && workingSlots(status).length === 0 && doneCounts(status).total === 0 && (status.agentRunsToday ?? 0) === 0 && merged === 0;
+}
