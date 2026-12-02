@@ -12,6 +12,15 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
 {
     public ClaudeCodeRunnerOptions Options { get; } = options ?? throw new ArgumentNullException(nameof(options));
 
+    /// <summary>
+    /// Resume (<c>--resume</c> of a stored session), tokens (the CLI's <c>usage</c>), the tool allow-list (<c>--tools</c>,
+    /// <c>--allowedTools</c> and the PreToolUse hook) and read-only runs (the hook denies every write when no path is
+    /// writable). Streaming is not declared: the runner starts <c>claude -p --output-format json</c> and gets the whole
+    /// result when the process ends.
+    /// </summary>
+    public AgentCapabilities Capabilities =>
+        AgentCapabilities.Resume | AgentCapabilities.ReportsTokens | AgentCapabilities.EnforcesToolAllowList | AgentCapabilities.ReadOnlyRun;
+
     public async Task<AgentRunResult> RunAsync(AgentRunRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
