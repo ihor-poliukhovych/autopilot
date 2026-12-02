@@ -44,6 +44,22 @@ public sealed class PipelineListTests
     }
 
     [Fact]
+    public void Each_step_circle_has_a_tooltip_with_the_step_name_and_the_legend_names_all_seven_steps()
+    {
+        var r = Run("""
+            const titles = find(pl.miniSteps(cards[338].dots, null, cards[338]), e => has(e, 'dot')).map(e => e.attrs.title);
+            const flat = e => (e.text !== undefined ? e.text : (e.kids || []).map(flat).join(''));
+            console.log(JSON.stringify({ titles, legend: flat(pl.stepLegend()) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(["Start", "Qualify", "Implement", "Merge", "Verify dev", "Verify prod", "Done"],
+            v.GetProperty("titles").EnumerateArray().Select(x => x.GetString()));
+        var legend = v.GetProperty("legend").GetString()!;
+        foreach (var n in new[] { "Start", "Qualify", "Implement", "Merge", "Verify dev", "Verify prod", "Done" })
+            Assert.Contains(n, legend);
+    }
+
+    [Fact]
     public void The_mini_stepper_has_seven_dots_joined_by_lines_and_only_running_work_pulses()
     {
         var r = Run("""

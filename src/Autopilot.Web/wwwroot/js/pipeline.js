@@ -13,7 +13,7 @@ export function signInBannerFor(groups, note) {
   slot.ready = ready;
   return slot;
 }
-import { tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows } from './pipeline-list.js';
+import { stepLegend, tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows } from './pipeline-list.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 const link = (key, path) => `#/p/${encodeURIComponent(key)}/${path}`;
@@ -721,8 +721,10 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   const tab = id => h('button', { type: 'button', role: 'tab', class: `ptab${active === id ? ' active on' : ''}`, 'aria-selected': String(active === id), 'data-tab': id,
     onclick: () => choose(id) }, TAB_LABELS[id]);
   const stages = liveStages(c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, state: d.state, subSteps: [] })), steps);
-  const triageAgain = h('button', { type: 'button', class: 'sm', 'data-action': 'triage-again',
-    onclick: ev => import('./tasks.js').then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }, 'Triage again');
+  // A task that was never triaged gets a visible next step: Run triage (the same endpoint as Triage again).
+  const untriaged = !item.triage;
+  const triageAgain = h('button', { type: 'button', class: untriaged ? 'sm primary' : 'sm', 'data-action': untriaged ? 'run-triage' : 'triage-again',
+    onclick: ev => import('./tasks.js').then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }, untriaged ? 'Run triage' : 'Triage again');
   let body;
   if (active === 'diff') body = diffTab(key, item.lastRun);
   else if (active === 'task') body = h('div', { class: 'pdetail-task', 'data-part': 'task-tab' }, opts.taskTab || h('p', { class: 'muted' }, 'Loading the task…'));
@@ -926,6 +928,7 @@ export async function render({ view, key, rest, go }) {
       ui.layout.className = `app-layout ${selected ? 'pipe-split' : 'pipe-wide'}`;
       clear(holder);
       holder.append(h('div', { class: 'bar', 'data-part': 'pipeline-bar' }, ui.stats, live),
+        stepLegend(),
         h('div', { class: 'pipeline-page' }, filterBar, ui.layout));
     }
     keepStickyFit(detail);

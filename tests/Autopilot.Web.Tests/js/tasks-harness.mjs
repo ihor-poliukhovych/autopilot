@@ -124,7 +124,7 @@ globalThis.__api = {
     if (m) return { task: { id: Number(m[1]), number: Number(m[1]), title: `Task ${m[1]}`, body: '', labels: [], state: 'open', closed: false, author: 'me', createdAt: null }, triage: null, triageJob: null, comments: [], history: [] };
     throw new Error('unexpected ' + path);
   },
-  post: async (path, b) => { calls.push('POST ' + path.replace('/projects/k', '')); sent.push({ path, body: b }); return {}; },
+  post: async (path, b) => { calls.push('POST ' + path.replace('/projects/k', '')); sent.push({ path, body: b }); if (state.failPost) throw new Error('The server said no.'); return {}; },
   put: async (path, b) => { calls.push('PUT ' + path.replace('/projects/k', '')); sent.push({ path, body: b }); return {}; },
 };
 
@@ -281,6 +281,24 @@ switch (scenario) {
     result = { dts, dds, buttons, body, comments, formBefore, formText };
     break;
   }
+  case 'untriaged-next': {
+    // Task 597: a not-triaged task shows a "Run triage" button that starts triage and a hint line; a triaged one shows neither.
+    const part = (view, p) => walk(view).filter(e => e.getAttribute('data-part') === p);
+    const triageButton = view => walk(view).find(e => e.tagName === 'button' && ['run-triage', 'triage-task'].includes(e.getAttribute('data-action')));
+    const first = await mount(['2']);
+    const btn = triageButton(first.view);
+    const untriaged = { action: btn?.getAttribute('data-action'), text: btn?.textContent, hint: part(first.view, 'next-hint').map(e => e.textContent) };
+    btn.fire('click'); await settle();
+    const posts = sent.map(s => s.path);
+    first.stop();
+    state.rich = true;
+    const second = await mount(['2']);
+    const tbtn = triageButton(second.view);
+    const triaged = { action: tbtn?.getAttribute('data-action'), text: tbtn?.textContent, hint: part(second.view, 'next-hint').length };
+    second.stop();
+    result = { untriaged, triaged, posts };
+    break;
+  }
   case 'at-page': {
     // #601: the AT show as their own list under the story, the triage criteria in another list marked "from triage".
     state.rich = true;
@@ -343,6 +361,24 @@ switch (scenario) {
     const without = sent.at(-1).body.body;
     stop();
     result = { fields, withAt, without };
+    break;
+  }
+  case 'add-form-ok':
+  case 'add-form-fail': {
+    // #597: after a successful Add task the form is gone (a second press cannot add a duplicate); after a failed one it stays with its text.
+    state.failPost = scenario === 'add-form-fail';
+    const { view, stop } = await mount([]);
+    view.querySelectorAll('.tb-new')[0].fire('click'); await settle();
+    const form = walk(view).find(e => e.tagName === 'form' && e.hasClass('card'));
+    const open = () => walk(view).includes(form);
+    const opened = open();
+    walk(form).find(e => e.tagName === 'input' && e.getAttribute('maxlength')).value = 'My task';
+    walk(form).filter(e => e.tagName === 'textarea')[0].value = 'The story';
+    form.fire('submit'); form.fire('submit'); await settle(); // a second press while the request runs
+    const posts = sent.filter(s => s.path.endsWith('/tasks')).length;
+    result = { opened, stillOpen: open(), posts, title: walk(form).find(e => e.tagName === 'input' && e.getAttribute('maxlength')).value,
+      body: walk(form).filter(e => e.tagName === 'textarea')[0].value };
+    stop();
     break;
   }
   case 'new-task-warning': {
