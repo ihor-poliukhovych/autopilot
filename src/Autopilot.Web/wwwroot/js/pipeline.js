@@ -301,23 +301,83 @@ export function nextBanner(key, item, jobs, reload, ctx = {}) {
     h('p', { class: 'next-text' }, lead), acts.length ? h('div', { class: 'next-acts' }, acts) : null);
 }
 
-function stepper(stages, models, reason = null) {
+/** "18m 40s", "11m 05s", "45s", "1h 05m": the total time of the Implement line (the mockup's format). */
+export function totalTime(seconds) {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m >= 60) return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+  return `${m}m ${String(s % 60).padStart(2, '0')}s`;
+}
+
+const SLICE = /\s*\(slice (\d+) of (\d+)(?::[^)]*)?\)/i;
+
+/**
+ * The one line under Implement (task 621): "4 slices · attempt 2 · 18m 40s". The chips of the stage are its slices and
+ * rounds; the long slice title never goes into the line (it stays in the chip's name for the opened list and the tooltip).
+ * A running step reads "Slice 3 of 4 running", a failed one "Failed at slice 2"; the total counts the running step's time so far.
+ * Null when nothing of the stage has started yet.
+ */
+export function implementSummary(subSteps, state, now = Date.now()) {
+  const chips = latestSubSteps(subSteps).filter(x => (x.state || 'pending') !== 'pending' && x.state !== 'off');
+  if (!chips.length) return null;
+  const isImpl = x => /^Implementer\b/.test(x.base);
+  const slicesOf = chips.filter(isImpl);
+  const attempt = Math.max(1, ...chips.map(x => x.attempt || 1));
+  let seconds = 0;
+  for (const x of chips) {
+    if (Number.isFinite(x.seconds)) seconds += x.seconds;
+    else if (x.state === 'current' && x.since) { const ms = now - new Date(x.since).getTime(); if (Number.isFinite(ms)) seconds += Math.max(0, ms / 1000); }
+  }
+  const running = chips.find(x => x.state === 'current');
+  const failed = chips.find(x => x.state === 'problem');
+  const index = x => { const m = SLICE.exec(x.name || ''); return m ? { k: Number(m[1]), n: Number(m[2]) } : { k: slicesOf.indexOf(x) + 1, n: slicesOf.length }; };
+  const where = x => isImpl(x) ? `slice ${index(x).k}` : x.base;
+  let head;
+  let tone = 'done';
+  if (failed) { head = `Failed at ${where(failed)}`; tone = 'bad'; }
+  else if (running) {
+    head = isImpl(running) ? `Slice ${index(running).k} of ${Math.max(index(running).n, slicesOf.length)} running` : `${running.base} running`;
+    tone = 'run';
+  } else if (state === 'paused' || chips.some(x => x.state === 'paused')) { head = 'Paused: usage limit'; tone = 'hold'; }
+  else head = `${slicesOf.length || chips.length} ${slicesOf.length ? 'slice' : 'step'}${(slicesOf.length || chips.length) === 1 ? '' : 's'}`;
+  return { text: `${head} · attempt ${attempt} · ${totalTime(seconds)}`, tone };
+}
+
+// Which tasks have their Implement list opened: kept here so a live refresh (the panel is drawn again) keeps it opened or collapsed.
+const implementOpen = new Set();
+export const isImplementOpen = key => implementOpen.has(String(key));
+
+function stepper(stages, models, reason = null, openKey = null, repaint = null) {
   const first = reason ? stages.findIndex(s => s.state !== 'done' && s.state !== 'current' && s.state !== 'problem') : -1;
-  return h('ol', { class: 'stepper', 'aria-label': 'Pipeline stages' }, stages.map((s, n) =>
-    h('li', { class: `stage ${s.state}`, 'data-stage': s.step },
+  return h('ol', { class: 'stepper', 'aria-label': 'Pipeline stages' }, stages.map((s, n) => {
+    const subs = latestSubSteps(s.subSteps);
+    const summary = s.step === 'Implement' ? implementSummary(s.subSteps, s.state) : null;
+    const key = `${openKey}`;
+    const opened = !!summary && openKey !== null && implementOpen.has(key);
+    const list = subs.length ? h('ul', { class: 'substeps', id: summary ? `impl-${key}` : null, hidden: summary && !opened ? true : null, 'data-part': summary ? 'implement-steps' : null }, subs.map(x => {
+      const state = x.state || 'pending';
+      const time = x.time || (state === 'current' && x.since ? elapsed(x.since) : '');
+      return h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}`, title: `${x.name}${time ? ' ' + time : ''}` },
+        h('span', { class: 'sdot', 'aria-hidden': 'true' }),
+        h('span', { class: 'sname' }, x.base, x.attempt > 1 ? h('i', { class: 'sretry' }, ` ×${x.attempt}`) : null),
+        time ? h('span', { class: 'stime muted' }, ` ${time}`) : null,
+        h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[state] || state})`));
+    })) : null;
+    const toggle = summary ? h('button', { type: 'button', class: `impl-sum ${summary.tone}`, 'data-part': 'implement-summary', 'aria-expanded': String(opened), 'aria-controls': `impl-${key}`,
+      title: subs.filter(x => (x.state || 'pending') !== 'pending').map(x => x.name).join('\n'),
+      onclick: () => {
+        if (implementOpen.has(key)) implementOpen.delete(key); else implementOpen.add(key);
+        if (repaint) repaint();
+      } },
+      h('span', { class: 'car', 'aria-hidden': 'true' }, opened ? '▾' : '▸'), h('span', { class: 'sum-text' }, summary.text)) : null;
+    return h('li', { class: `stage ${s.state}`, 'data-stage': s.step },
       h('span', { class: 'node', title: `${s.step}: ${s.state}` }, h('span', { class: 'sr-only' }, `${s.step}: ${s.state}`)),
       h('div', { class: 'stage-name' }, s.step),
       n === first ? h('div', { class: 'stage-reason muted small', 'data-part': 'stage-reason' }, reason) : null,
       stageModelText(models, s.step) ? h('div', { class: 'stage-model muted small', 'data-part': 'stage-model', title: stageModelTitle(models, s.step) }, stageModelText(models, s.step)) : null,
-      (s.subSteps || []).length ? h('ul', { class: 'substeps' }, latestSubSteps(s.subSteps).map(x => {
-        const state = x.state || 'pending';
-        const time = x.time || (state === 'current' && x.since ? elapsed(x.since) : '');
-        return h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}`, title: `${x.name}${time ? ' ' + time : ''}` },
-          h('span', { class: 'sdot', 'aria-hidden': 'true' }),
-          h('span', { class: 'sname' }, x.base, x.attempt > 1 ? h('i', { class: 'sretry' }, ` ×${x.attempt}`) : null),
-          time ? h('span', { class: 'stime muted' }, ` ${time}`) : null,
-          h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[state] || state})`));
-      })) : null)));
+      toggle, list);
+  }));
 }
 
 /**
@@ -744,7 +804,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     body || h('div', { class: 'pdetail-pipeline' },
       signInBannerFor(panelLog(steps, d.log), note),
       nextBanner(key, item, jobs, reload, { pool: opts.pool, running: opts.running, edit: () => choose('task') }),
-      stepper(stages, steps && steps.models, (nextState(item, jobs, { pool: opts.pool, running: opts.running }) || {}).reason),
+      stepper(stages, steps && steps.models, (nextState(item, jobs, { pool: opts.pool, running: opts.running }) || {}).reason, item.id, repaint),
       pipelineEmpty(item, steps, jobs),
       questionsBlock(steps && steps.questions, question),
       jobsSection(key, jobsForTask(jobs, item.id), reload),

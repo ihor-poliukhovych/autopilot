@@ -1816,3 +1816,14 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
   .tt-strip .tt-circles { display: block; }
   .tt-strip .tt-sub { padding-left: 0; }
 }
+
+/* The Implement steps collapsed into one line (task 621): a button under the stage, the steps listed when it is opened. */
+.stepper .impl-sum { display: flex; align-items: center; gap: var(--sp-6); width: 100%; margin-top: var(--sp-6); padding: var(--sp-4) var(--sp-8); border: 1px solid var(--line-soft); border-radius: var(--radius-control); background: var(--raised); color: var(--text); font: inherit; font-size: var(--fs-sm); font-weight: 500; text-align: left; cursor: pointer; min-height: 0; }
+.stepper .impl-sum .car { color: var(--muted); flex: none; }
+.stepper .impl-sum .sum-text { min-width: 0; overflow-wrap: anywhere; }
+.stepper .impl-sum.run { border-color: var(--blue); }
+.stepper .impl-sum.bad { border-color: var(--red); color: var(--red); font-weight: 600; }
+.stepper .impl-sum.hold { border-color: var(--amber); color: var(--amber-text); }
+.stepper .impl-sum:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.substeps[hidden] { display: none; }
+@media (max-width: 640px) { .stepper .impl-sum { min-height: var(--h-touch); } }

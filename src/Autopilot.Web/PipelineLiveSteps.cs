@@ -135,7 +135,8 @@ public static class PipelineLiveSteps
         // A skipped step (it has its reason in Error) did not run: it shows as off, not as a problem.
         var state = run.Running ? DotState.Current : run.Skipped ? Off : run.Succeeded == true ? DotState.Done
             : run.StoppedByUsageLimit ? DotState.Paused : DotState.Problem;
-        return new PipelineSubStep(name, state, run.EndedAt is { } end ? Duration(end - run.StartedAt) : null, run.Running ? run.StartedAt : null);
+        return new PipelineSubStep(name, state, run.EndedAt is { } end ? Duration(end - run.StartedAt) : null, run.Running ? run.StartedAt : null,
+            run.EndedAt is { } ended ? Math.Max(0, (int)Math.Round((ended - run.StartedAt).TotalSeconds)) : null);
     }
 
     /// <summary>The chip of a slot stage: its stage and name. Null stage for a stage word this page does not know.</summary>
