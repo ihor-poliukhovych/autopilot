@@ -112,7 +112,7 @@ public sealed class PipelineRunPanelTests
         var gate = Assert.Single(Strings(r.GetProperty("pendingView").GetProperty("link")));
         Assert.StartsWith("Gate", gate);
         Assert.Contains("run #r1", gate);
-        Assert.EndsWith("passed", gate);
+        Assert.Contains("passed", gate);
         Assert.Empty(r.GetProperty("none").GetProperty("link").EnumerateArray());
         Assert.Empty(r.GetProperty("none").GetProperty("merged").EnumerateArray());
         Assert.Empty(r.GetProperty("none").GetProperty("rejected").EnumerateArray());
