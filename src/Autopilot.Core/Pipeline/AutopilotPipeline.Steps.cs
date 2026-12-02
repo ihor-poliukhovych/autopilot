@@ -532,8 +532,10 @@ public sealed partial class AutopilotPipeline
             try
             {
                 input = await p.Options.Facts.CollectAsync(id, baseCommit, headCommit, evidence, ct).ConfigureAwait(false);
-                // run.Item is the task as a person or the master left it; the agent's run output is never read for limits.
-                input = input with { TaskOverride = TaskGateOverrideParser.Parse(run.Item.Body, GateOverrideSource.Human) };
+                // run.Item is the task as a person or the master left it when the run started; the agent's run output is
+                // never read for limits. A Gate line that differs in the task as it is now was written during the run: ignored.
+                var currentItem = await p.Options.WorkItems.GetAsync(id, ct).ConfigureAwait(false);
+                input = input with { TaskOverride = TaskGateOverrideParser.ParseForRun(run.Item.Body, currentItem?.Body ?? run.Item.Body) };
                 await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), input.Tests.Log, ct).ConfigureAwait(false);
                 decision = p.Options.EvaluateGate(input, p._config);
             }

@@ -29,6 +29,22 @@ public static class TaskGateOverrideParser
     public const int FirstLines = 5;
 
     /// <summary>
+    /// The override for a run: read from the body as it was when the run started (before any agent worked), which a
+    /// person or the master wrote. If the body now has a different Gate line, something changed it during the run
+    /// (the agent); that edit is ignored and named in a warning.
+    /// </summary>
+    public static TaskGateOverrideResult ParseForRun(string? bodyAtStart, string? bodyNow)
+    {
+        var trusted = Parse(bodyAtStart, GateOverrideSource.Human);
+        var current = Parse(bodyNow, GateOverrideSource.Human);
+        if (current.Override == trusted.Override)
+            return trusted;
+
+        var agent = Parse(bodyNow, GateOverrideSource.Agent);
+        return new(trusted.Override, [.. trusted.Warnings, .. agent.Warnings]);
+    }
+
+    /// <summary>
     /// Reads the <c>Gate:</c> line from the first lines of a task body. An invalid or non-positive value is
     /// ignored for that limit (the project value applies) and named in a warning. An override from the agent
     /// is ignored whole, with a warning, so an agent cannot raise its own limit.

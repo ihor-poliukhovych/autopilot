@@ -51,6 +51,17 @@ public static class MergeGate
                 $"{sourceLines} lines changed outside tests; the limit is {limits.MaxSourceLinesChanged}{withSlices}."));
         }
 
+        // Test lines are not limited unless the task asks for it with tests=N (D-034 keeps the default unlimited).
+        if (taskOverride?.MaxTestLinesChanged is > 0 and var maxTestLines)
+        {
+            var testLines = changes.Where(c => IsTest(c.Path)).Sum(c => c.AddedLines + c.RemovedLines);
+            if (testLines > maxTestLines)
+            {
+                findings.Add(new("scope.test-lines",
+                    $"{testLines} lines changed in tests; the limit set for this task is {maxTestLines}."));
+            }
+        }
+
         var binary = changes.Where(c => c.Binary).Select(c => GlobMatcher.Normalize(c.Path)).ToList();
         if (binary.Count > 0)
         {

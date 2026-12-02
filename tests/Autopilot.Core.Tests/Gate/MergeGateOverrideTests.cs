@@ -48,4 +48,40 @@ public class MergeGateOverrideTests
         Assert.Contains("scope.files", Rules(d));
         Assert.Contains(d.Warnings, w => w.RuleId == "gate.override");
     }
+
+    [Fact]
+    public void A_gate_line_added_during_the_run_is_ignored_and_warned()
+    {
+        var input = Input(8, null) with
+        {
+            TaskOverride = TaskGateOverrideParser.ParseForRun("Fix it", "Gate: files=100\n\nFix it"),
+        };
+        var d = MergeGate.Evaluate(input, Config);
+        Assert.Contains("scope.files", Rules(d));
+        Assert.Contains(d.Warnings, w => w.RuleId == "gate.override");
+    }
+
+    [Fact]
+    public void A_gate_line_raised_during_the_run_keeps_the_original_limit()
+    {
+        var r = TaskGateOverrideParser.ParseForRun("Gate: files=10", "Gate: files=100");
+        Assert.Equal(10, r.Override.MaxFilesChanged);
+        Assert.NotEmpty(r.Warnings);
+    }
+
+    [Fact]
+    public void An_unchanged_gate_line_is_accepted()
+    {
+        var r = TaskGateOverrideParser.ParseForRun("Gate: files=10", "Gate: files=10");
+        Assert.Equal(10, r.Override.MaxFilesChanged);
+        Assert.Empty(r.Warnings);
+    }
+
+    [Fact]
+    public void The_tests_override_limits_test_lines_and_without_it_tests_are_unlimited()
+    {
+        Assert.DoesNotContain("scope.test-lines", Rules(MergeGate.Evaluate(Input(1, null), Config)));
+        Assert.Contains("scope.test-lines", Rules(MergeGate.Evaluate(Input(1, "Gate: tests=5"), Config)));
+        Assert.DoesNotContain("scope.test-lines", Rules(MergeGate.Evaluate(Input(1, "Gate: tests=50"), Config)));
+    }
 }
