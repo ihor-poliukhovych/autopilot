@@ -1746,6 +1746,30 @@ public sealed class RunOperations(WebUiOptions options)
         return new RunDetail(run, gate, report, truncated ? diff![..MaxDiffChars] : diff, truncated, gateLog is { Length: > 20_000 } ? gateLog[^20_000..] : gateLog, baseText is { Length: > 0 } ? baseText : null);
     }
 
+    /// <summary>
+    /// The raw diff of a run's task branch for the System diff tab: the whole branch against its base, or what one step
+    /// committed (see <see cref="Autopilot.Core.Diff.DiffScopes"/>). Read from the repository, so it works without an explainer page.
+    /// </summary>
+    public async Task<Autopilot.Core.Diff.ScopedDiff> ScopedDiffAsync(ProjectScope scope, long id, string? diffScope, CancellationToken ct)
+    {
+        var run = scope.Runs.Get(id) ?? throw new NotFoundException($"There is no run {id}.");
+        if (!ProjectPaths.IsValidId(run.WorkItemId) || string.IsNullOrEmpty(run.Branch))
+        {
+            throw new NotFoundException($"Run {id} has no branch to show.");
+        }
+
+        var folder = ProjectPaths.RunFolder(scope.Project.RepositoryFolder, run.WorkItemId, scope.DataFolder);
+        var baseText = (await ReadAsync(Path.Combine(folder, Autopilot.Core.Pipeline.AutopilotPipeline.BaseFileName), ct).ConfigureAwait(false))?.Trim();
+        var baseCommit = baseText?.Split(' ', StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
+        if (string.IsNullOrEmpty(baseCommit))
+        {
+            throw new NotFoundException($"Run {id} has no base commit to compare with.");
+        }
+
+        var git = new Autopilot.Core.Git.GitClient(scope.Project.RepositoryFolder);
+        return await Autopilot.Core.Diff.DiffScopes.ReadAsync(git, folder, baseCommit, run.Branch, diffScope, MaxDiffChars, ct).ConfigureAwait(false);
+    }
+
     public bool Decide(ProjectScope scope, long id, string decision) =>
         Enum.TryParse<HumanDecision>(decision, ignoreCase: true, out var parsed)
             ? scope.Runs.RecordDecision(id, parsed)

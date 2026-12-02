@@ -306,6 +306,7 @@ internal static class Endpoints
         // ----- runs and jobs -----
         project.MapGet("/runs", (string key, ProjectScopes p, RunOperations r, CancellationToken ct) => r.OverviewAsync(p.Get(key), ct));
         project.MapGet("/runs/{id:long}", (string key, long id, ProjectScopes p, RunOperations r, CancellationToken ct) => r.DetailAsync(p.Get(key), id, ct));
+        project.MapGet("/runs/{id:long}/diff", (string key, long id, string? scope, ProjectScopes p, RunOperations r, CancellationToken ct) => r.ScopedDiffAsync(p.Get(key), id, scope, ct));
         project.MapGet("/runs/{id:long}/system-diff", (string key, long id, ProjectScopes p, HttpContext http) =>
         {
             var scope = p.Get(key);
