@@ -2,6 +2,7 @@
 import { get, post } from './api.js';
 import { h, clear, put, field, badge, toast, busy } from './dom.js';
 import { contextPicker } from './contextpicker.js';
+import { notWritableText } from './writablepaths.js';
 
 const getPath = (obj, path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), obj);
 function setPath(obj, path, value) {
@@ -200,6 +201,20 @@ export function commandHints(analysis) {
   };
 }
 
+/** The "Not writable: README.md, CONTRIBUTING.md, ..." line under the writable paths; it follows the textarea. */
+export function notWritableBox(draft, textarea) {
+  const box = h('div', { class: 'not-writable', 'data-part': 'not-writable' });
+  const refresh = () => {
+    clear(box);
+    const line = notWritableText(draft.writablePaths);
+    box.hidden = !line;
+    if (line) put(box, h('b', {}, 'Not writable:'), line.slice('Not writable:'.length), h('div', { class: 'hint' }, 'Agents cannot change root files and docs unless you add them above.'));
+  };
+  textarea.addEventListener('input', refresh);
+  refresh();
+  return box;
+}
+
 export const STEPS = [
   {
     id: 1, title: 'Folder', purpose: 'Where the repository is, and the branch the agent starts from. Nothing is written to the repository.',
@@ -230,8 +245,10 @@ export const STEPS = [
       const contextLines = lines(draft, 'context', 3);
       // When the folder was analyzed, the rule documents found on the base commit are offered as checkboxes, all off.
       const picker = ctx.analysis ? contextPicker(draft, ctx.analysis.context, ctx.contextWarning || '', list => { contextLines.value = list.join('\n'); }) : null;
+      const writable = lines(draft, 'writablePaths');
+      const notWritable = notWritableBox(draft, writable);
       return h('div', { class: 'form-grid' },
-        field('Writable paths', lines(draft, 'writablePaths'), 'One pattern per line, for example src/** and tests/**. The agent cannot write anywhere else.'),
+        field('Writable paths', h('div', { class: 'stack' }, writable, notWritable), 'One pattern per line, for example src/** and tests/**. The agent cannot write anywhere else.'),
         field('Risk paths', lines(draft, 'riskPaths', 7), 'Patterns for security, configuration and project files. The agent cannot write them either.'),
         field('Test files', lines(draft, 'testPaths', 5), 'Patterns that mark a test file for the gate, for example **/*.test.ts or **/*Tests/**. With "a source change must come with a test change" on, a change must touch one of them.'),
         picker,
