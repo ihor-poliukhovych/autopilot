@@ -6,6 +6,7 @@ import * as home from './home.js';
 import * as pipeline from './pipeline.js';
 import * as tasks from './tasks.js';
 import * as pool from './pool.js';
+import * as automations from './automations.js';
 import * as needs from './needs.js';
 import * as knowledge from './knowledge.js';
 import * as settings from './settings.js';
@@ -33,7 +34,7 @@ updateBanner(document.getElementById('update-host'));
 
 const TABS = [
   ['inbox', 'Inbox', inbox], ['tasks', 'Tasks', tasks], ['pipeline', 'Pipeline', pipeline], ['pool', 'Pool', pool],
-  ['knowledge', 'Knowledge', knowledge], ['settings', 'Settings', settings],
+  ['automations', 'Automations', automations], ['knowledge', 'Knowledge', knowledge], ['settings', 'Settings', settings],
 ];
 // Old addresses keep working; they sit under the Inbox tab.
 const LEGACY = { needs: needs };

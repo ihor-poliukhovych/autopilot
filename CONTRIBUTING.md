@@ -14,6 +14,13 @@ Thanks for helping. This page is short on purpose.
 Pull requests are squash-merged, so the **pull request title** becomes the commit on `main`
 and must follow the commit format below.
 
+## Architecture decision records
+
+A change that alters the architecture, a public setting contract, a security rule or an integration needs an
+ADR in the same pull request. Copy [docs/adr/template.md](docs/adr/template.md), take the next free number and add
+the record to the index in [docs/adr/README.md](docs/adr/README.md). An ADR is never edited after it is accepted,
+except its status; to change a decision, write a new ADR that supersedes it.
+
 ## Commit format
 
 [Conventional Commits](https://www.conventionalcommits.org/), in English:

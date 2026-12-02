@@ -175,6 +175,48 @@ public sealed class KbRoleContextTests
         Assert.Equal(context.Render(), context.Render(AgentRole.Implementer));
     }
 
+    private static KbEntry Adr(string number, string status = "accepted") =>
+        Entry($"{number}-decision", kind: "adr", body: $"# {number}. Decision {number}\n\n## Status\n\n{status}\n\n## Context\n\nSECRET-ADR-BODY") with
+        {
+            Path = $"docs/adr/{number}-decision.md",
+            Title = $"{number}. Decision {number}",
+        };
+
+    [Theory]
+    [InlineData(AgentRole.Triage)]
+    [InlineData(AgentRole.Implementer)]
+    [InlineData(AgentRole.Reviewer)]
+    public void Triage_implementer_and_reviewer_get_the_adr_index_without_the_bodies(AgentRole role)
+    {
+        var prompt = KbPromptSection.Render([Adr("0001"), Adr("0002", "superseded by 0003")], role);
+
+        Assert.Contains(KbPromptSection.AdrHeading, prompt);
+        Assert.Contains("- 0001. Decision 0001 [accepted] (docs/adr/0001-decision.md)", prompt);
+        Assert.Contains("- 0002. Decision 0002 [superseded by 0003] (docs/adr/0002-decision.md)", prompt);
+        Assert.DoesNotContain("SECRET-ADR-BODY", prompt);
+    }
+
+    [Theory]
+    [InlineData(AgentRole.Spec)]
+    [InlineData(AgentRole.RedTest)]
+    public void Other_roles_get_no_adr_index(AgentRole role) =>
+        Assert.DoesNotContain(KbPromptSection.AdrHeading, KbPromptSection.Render([Adr("0001")], role));
+
+    [Fact]
+    public void The_triage_prompt_asks_whether_the_item_needs_an_adr()
+    {
+        var system = PromptLibrary.SystemPrompt(AgentRole.Triage);
+
+        Assert.Contains("does this need an ADR?", system);
+        Assert.Contains("docs/adr", system);
+    }
+
+    [Fact]
+    public void The_adr_folder_is_not_write_protected_context()
+    {
+        Assert.DoesNotContain(ContextPaths.ProtectedPatterns([]), p => p.StartsWith("docs/adr", StringComparison.Ordinal));
+    }
+
     private static int Count(string text, string word)
     {
         var n = 0;

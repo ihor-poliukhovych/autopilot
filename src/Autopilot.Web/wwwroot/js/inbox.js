@@ -147,7 +147,7 @@ export async function render({ view, key }) {
   function makeRow(item, open) {
     const age = h('span', { class: 'age ' + (item.kind === 'question' ? 'amber' : 'red'), title: item.createdAt ? new Date(item.createdAt).toLocaleString() : null });
     const ring = h('span', { class: 'ring' + (item.kind === 'question' ? ' q' : ''), 'aria-hidden': 'true' });
-    const idLink = item.kind === 'paused' ? null : h('a', { class: 'w-id', href: pipelineTaskHref(key, item.id) }, `#${item.id}`);
+    const idLink = item.kind === 'paused' || item.kind === 'schedule' ? null : h('a', { class: 'w-id', href: pipelineTaskHref(key, item.id) }, `#${item.id}`);
     const title = h('span', { class: 'w-title', title: item.title }, item.title);
     const li = h('li', { class: 'w-row' + (open ? ' open' : ''), 'data-kind': item.kind, 'data-id': item.id });
 
@@ -165,6 +165,15 @@ export async function render({ view, key }) {
           h('button', { type: 'button', class: 'outline sm', onclick: async () => {
             try { await post(`${base(key)}/pool/resume`); toast('Pause lifted. If no pool run is working, start it with Run pool.'); await load(); } catch (e) { toast(e.message, true); }
           } }, 'Resume now')));
+      return { el: li, age };
+    }
+
+    if (item.kind === 'schedule') {
+      put(li,
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Schedule'), title,
+          h('span', { class: 'w-end' }, age,
+            h('a', { class: 'lnk', href: `#/p/${encodeURIComponent(key)}/automations` }, 'Open Automations'))),
+        h('div', { class: 'w-why', title: item.parkReason || '' }, firstLine(item.parkReason) || ''));
       return { el: li, age };
     }
 

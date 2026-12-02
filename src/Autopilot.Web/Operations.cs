@@ -131,6 +131,9 @@ public static class InboxKinds
     /// <summary>The pool is paused by itself (usage limit, sign-in, infrastructure): one item for the whole pause, not one per task.</summary>
     public const string Paused = "paused";
 
+    /// <summary>A prompt schedule whose latest run failed or stopped; the id is the schedule's id.</summary>
+    public const string Schedule = "schedule";
+
     /// <summary>The id of the paused item: it belongs to the pool, not to a task.</summary>
     public const string PausedId = "pool";
 }
@@ -514,9 +517,13 @@ public sealed class TaskOperations(WebUiOptions options)
             ? new[] { new InboxItem(InboxKinds.Paused, InboxKinds.PausedId, PausedTitle(current), current.CreatedAt, current.Reason, null, current) }
             : [];
         // The selection hides the items of other releases only here, after the parked list was pruned against every task.
+        // The pause and a schedule belong to no task: they stay.
         var releaseById = items.ToDictionary(i => i.Id, i => i.Release, StringComparer.Ordinal);
         bool InRelease(InboxItem i) => ReleaseCatalog.Matches(release, releaseById.GetValueOrDefault(i.Id));
-        return [.. pause.Concat(questions.Concat(parked).Concat(reports).Where(InRelease).OrderBy(i => i.CreatedAt))];
+        // A schedule whose latest run failed or stopped is one item, linked to the schedule (not a task).
+        var schedules = ScheduleInbox.Entries(new PromptScheduleStore(scope.Workspace, scope.Project.Key))
+            .Select(e => new InboxItem(InboxKinds.Schedule, e.ScheduleId, e.Title, e.At, e.Detail, null));
+        return [.. pause.Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))];
     }
 
     // A question about a task that was checked as already done becomes an item that offers to close it.

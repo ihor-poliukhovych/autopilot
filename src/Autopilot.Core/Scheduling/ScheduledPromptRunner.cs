@@ -1,0 +1,250 @@
+using System.Globalization;
+using System.Text;
+using Autopilot.Core.Config;
+
+namespace Autopilot.Core.Scheduling;
+
+/// <summary>What one <c>schedule run</c> did. <see cref="Line"/> is the one line the command prints.</summary>
+public sealed record PromptRunOutcome(bool AlreadyRunning, PromptRun? Run, string Line)
+{
+    /// <summary>True when the run ended as done.</summary>
+    public bool Succeeded => Run is { State: PromptRunStates.Done };
+
+    /// <summary>A scheduled start on a day the repeat does not include: nothing ran.</summary>
+    public bool NotDue { get; init; }
+
+    /// <summary>The once-only key was used before: this planned time or event already ran, so nothing ran now.</summary>
+    public bool AlreadyRan { get; init; }
+}
+
+/// <summary>
+/// Runs a prompt schedule once: one headless agent run in the project's repository folder (no worktree, no gate, no
+/// merge, no PR). The prompt goes in unchanged. The run is stored with its state, summary, cost and log path.
+/// </summary>
+public sealed class ScheduledPromptRunner(
+    PromptScheduleStore store,
+    IAgentRunner agent,
+    string repositoryFolder,
+    string runsFolder,
+    IReadOnlyList<string>? allowedCommands = null,
+    TimeProvider? clock = null,
+    Func<PromptSchedule, TimeSpan>? timeLimit = null,
+    PromptScheduleJobs? jobs = null)
+{
+    /// <summary>The tools of a scheduled run. The path guard keeps the file tools inside the repository folder.</summary>
+    public static IReadOnlyList<string> Tools { get; } = ["Read", "Grep", "Glob", "Bash", "Write", "Edit", "Skill"];
+
+    /// <summary>Shell commands every scheduled run may use, on top of the project's own.</summary>
+    public static IReadOnlyList<string> BaseCommands { get; } = ["git status", "git diff", "git log"];
+
+    public const int MaxToolCalls = 200;
+
+    /// <summary>How long after its start a "running" row is believed dead: the time limit plus this.</summary>
+    public static readonly TimeSpan StaleGrace = TimeSpan.FromMinutes(10);
+
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
+    /// <summary>
+    /// The once-only key of a run: an event's id, or the planned time of a once-only automation started by the scheduler.
+    /// Null for every other run (a repeating schedule, or Run now).
+    /// </summary>
+    public static string? OnceKeyOf(PromptSchedule schedule, bool scheduled, ScheduleEvent? evt) =>
+        evt is not null ? ScheduleTicker.KeyOf(evt) : scheduled && schedule.IsOnce ? $"once:{schedule.Id}@{schedule.Date} {schedule.At}" : null;
+
+    /// <summary>What goes above the prompt: the event's facts, or the why and next step of a once-only automation.</summary>
+    public static string Preface(PromptSchedule schedule, ScheduleEvent? evt)
+    {
+        var parts = new List<string>();
+        if (evt is not null)
+        {
+            parts.Add(evt.Facts());
+        }
+
+        if (schedule.Why is not null || schedule.NextStep is not null)
+        {
+            parts.Add((schedule.Why is null ? string.Empty : $"Why: {schedule.Why}\n") + (schedule.NextStep is null ? string.Empty : $"Next step: {schedule.NextStep}"));
+        }
+
+        return parts.Count == 0 ? string.Empty : string.Join("\n\n", parts).TrimEnd() + "\n\n---\n\n";
+    }
+
+    public async Task<PromptRunOutcome> RunAsync(PromptSchedule schedule, bool scheduled, CancellationToken ct, ScheduleEvent? evt = null)
+    {
+        ArgumentNullException.ThrowIfNull(schedule);
+        if (scheduled && evt is null && !PromptScheduleJobs.RunsOn(schedule, DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(_clock.GetUtcNow(), _clock.LocalTimeZone).DateTime)))
+        {
+            return new PromptRunOutcome(false, null, $"{schedule.Id} is not due today") { NotDue = true };
+        }
+
+        var limit = timeLimit?.Invoke(schedule) ?? TimeSpan.FromMinutes(schedule.TimeLimitMinutes);
+        var onceKey = OnceKeyOf(schedule, scheduled, evt);
+        var run = store.TryStartRun(schedule.Id, scheduled, limit + StaleGrace, onceKey);
+        if (run is null)
+        {
+            return onceKey is not null && store.OnceKeyUsed(schedule.Id, onceKey)
+                ? new PromptRunOutcome(false, null, $"{schedule.Id} already ran for {onceKey}") { AlreadyRan = true }
+                : new PromptRunOutcome(true, null, $"{schedule.Id} already running");
+        }
+
+        var folder = Path.Combine(runsFolder, schedule.Id, run.Id.ToString(CultureInfo.InvariantCulture));
+        var logPath = Path.Combine(folder, "run.log");
+        string state;
+        string summary;
+        decimal? cost = null;
+        string detail;
+        try
+        {
+            Directory.CreateDirectory(folder);
+            store.SetLogPath(run.Id, logPath);
+            var request = Request(schedule, folder, Preface(schedule, evt));
+
+            using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timer.CancelAfter(limit);
+            try
+            {
+                var result = await agent.RunAsync(request, timer.Token).ConfigureAwait(false);
+                if (!result.Succeeded && timer.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    // The runner may turn the cancellation into a failed result instead of throwing: the timer still fired.
+                    state = PromptRunStates.Stopped;
+                    summary = TimeLimitText(schedule);
+                    detail = $"{summary}{Environment.NewLine}{result.Error}{Environment.NewLine}{result.ResultText}";
+                    cost = result.CostUsd;
+                }
+                else
+                {
+                    state = result.Succeeded ? PromptRunStates.Done : PromptRunStates.Failed;
+                    summary = result.Succeeded ? result.ResultText : (string.IsNullOrWhiteSpace(result.Error) ? result.ResultText : result.Error);
+                    cost = result.CostUsd;
+                    detail = result.Succeeded ? result.ResultText : $"{result.Error}{Environment.NewLine}{result.ResultText}";
+                }
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                state = PromptRunStates.Stopped;
+                summary = TimeLimitText(schedule);
+                detail = summary;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            Finish(run, schedule, PromptRunStates.Failed, "Cancelled before it finished.", null, logPath, "Cancelled before it finished.");
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            state = PromptRunStates.Failed;
+            summary = $"The run failed: {ex.Message}";
+            detail = summary;
+        }
+
+        var finished = Finish(run, schedule, state, summary, cost, logPath, detail);
+        await TurnOffOnceAsync(schedule, scheduled, evt).ConfigureAwait(false);
+        return new PromptRunOutcome(false, finished, Describe(schedule, finished));
+    }
+
+    /// <summary>A once-only automation that the scheduler started turns itself off, whatever the run's result, and its job goes.</summary>
+    private async Task TurnOffOnceAsync(PromptSchedule schedule, bool scheduled, ScheduleEvent? evt)
+    {
+        if (!scheduled || evt is not null || !schedule.IsOnce)
+        {
+            return;
+        }
+
+        store.MarkOnceDone(schedule.Id);
+        if (jobs is not null)
+        {
+            await jobs.RemoveAsync(schedule.Id, CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    private static string TimeLimitText(PromptSchedule schedule) => $"Stopped: the time limit of {schedule.TimeLimitMinutes} min was reached.";
+
+    /// <summary>The line <c>schedule run</c> prints: <c>hello done in 3 min, $0.42: Hello.</c></summary>
+    public static string Describe(PromptSchedule schedule, PromptRun run)
+    {
+        var minutes = Math.Max(1, (int)Math.Round(((run.FinishedAt ?? run.StartedAt) - run.StartedAt).TotalMinutes, MidpointRounding.AwayFromZero));
+        var cost = run.CostUsd is { } c ? "$" + c.ToString("0.00", CultureInfo.InvariantCulture) : "no cost reported";
+        return $"{schedule.Id} {run.State} in {minutes} min, {cost}: {PromptRunRules.FirstLine(run.Summary)}";
+    }
+
+    private PromptRun Finish(PromptRun run, PromptSchedule schedule, string state, string summary, decimal? cost, string logPath, string detail)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+            File.WriteAllText(logPath, $"# {schedule.Name} ({schedule.Id}), run {run.Id}, {state}{Environment.NewLine}{Environment.NewLine}{detail}{Environment.NewLine}", new UTF8Encoding(false));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The row still says what happened; the log is a convenience.
+        }
+
+        return store.FinishRun(run.Id, state, summary, cost);
+    }
+
+    private AgentRunRequest Request(PromptSchedule schedule, string folder, string preface)
+    {
+        var commands = BaseCommands.Concat(allowedCommands ?? []).Distinct(StringComparer.Ordinal).ToList();
+        var servers = McpServersOf(repositoryFolder, schedule.McpServers);
+        var tools = Tools.Concat(servers.Keys.Select(name => $"mcp__{name}")).ToList();
+        var role = new RoleConfig { MaxToolCalls = MaxToolCalls, AllowedTools = tools, AllowedCommands = commands };
+
+        // The run folder is in the workspace, outside the repository, so the agent cannot change its own policy.
+        // The path guard allows the repository folder ("**" is all of it) and the schedule's extra write folders; the picked
+        // MCP servers are written to the run's mcp.json and their tools are allowed; any other mcp__ tool is denied.
+        return new AgentRunRequest(
+            AgentRole.Implementer,
+            repositoryFolder,
+            string.Empty,
+            preface + schedule.Prompt,
+            role,
+            ["**"],
+            null,
+            Path.Combine(folder, "agent"),
+            McpServers: servers.Count == 0 ? null : servers,
+            Model: schedule.Model,
+            ExtraFolders: schedule.ExtraWriteFolders.Count == 0 ? null : schedule.ExtraWriteFolders);
+    }
+
+    /// <summary>
+    /// The stdio servers named in <paramref name="names"/>, read from the repository's <c>.mcp.json</c> (the file the workspace
+    /// offers on the Automations page). A name the file does not have, or a server that is not a command, is left out.
+    /// </summary>
+    public static IReadOnlyDictionary<string, McpServerSpec> McpServersOf(string repositoryFolder, IReadOnlyList<string> names)
+    {
+        var result = new Dictionary<string, McpServerSpec>(StringComparer.Ordinal);
+        var file = Path.Combine(repositoryFolder, ".mcp.json");
+        if (names.Count == 0 || !File.Exists(file))
+        {
+            return result;
+        }
+
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
+            if (!doc.RootElement.TryGetProperty("mcpServers", out var servers) || servers.ValueKind != System.Text.Json.JsonValueKind.Object)
+            {
+                return result;
+            }
+
+            foreach (var name in names)
+            {
+                if (servers.TryGetProperty(name, out var server) && server.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && server.TryGetProperty("command", out var command) && command.GetString() is { Length: > 0 } program)
+                {
+                    var args = server.TryGetProperty("args", out var a) && a.ValueKind == System.Text.Json.JsonValueKind.Array
+                        ? a.EnumerateArray().Select(x => x.GetString() ?? string.Empty).ToList()
+                        : [];
+                    result[name] = new McpServerSpec(program, args);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
+        {
+            // An unreadable file means no server: the tools stay denied.
+        }
+
+        return result;
+    }
+}

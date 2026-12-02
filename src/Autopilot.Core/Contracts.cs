@@ -122,7 +122,9 @@ public sealed record AgentRunRequest(
     /// Files outside the worktree the agent may open with the Read tool, and nothing else: the images of the work
     /// item. The pipeline fills it; null or empty means no file outside the worktree.
     /// </summary>
-    IReadOnlyList<string>? ReadableFiles = null);
+    IReadOnlyList<string>? ReadableFiles = null,
+    /// <summary>Absolute folders outside the worktree the file tools may read and write (a scheduled prompt's extra write folders).</summary>
+    IReadOnlyList<string>? ExtraFolders = null);
 
 /// <summary>A stdio MCP server: the program and its arguments, one argv entry each.</summary>
 public sealed record McpServerSpec(string Command, IReadOnlyList<string> Args);
