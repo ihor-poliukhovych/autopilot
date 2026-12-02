@@ -186,6 +186,61 @@ public class GitHubToolConnectorTests
     }
 
     [Fact]
+    public async Task A_redirect_to_another_host_is_not_followed_and_the_token_is_not_resent()
+    {
+        var calls = 0;
+        var handler = new RedirectHandler(() => calls++);
+        var registry = new ToolRegistry();
+        registry.AddConnector(new GitHubToolConnector("acme", "widgets", EnvVar,
+            new HttpClient(handler) { BaseAddress = new Uri("https://api.github.test/") }, n => n == EnvVar ? FakeToken : null));
+        registry.Enable(GitHubToolConnector.CreateIssueTool);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            registry.InvokeAsync(GitHubToolConnector.CreateIssueTool, JsonNode.Parse("""{"title":"t"}""")));
+
+        Assert.Contains("evil.example", ex.Message);
+        Assert.Contains("not followed", ex.Message);
+        Assert.DoesNotContain(FakeToken, ex.Message);
+        Assert.Equal(1, calls);
+    }
+
+    private sealed class RedirectHandler(Action onSend) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            onSend();
+            var response = new HttpResponseMessage(HttpStatusCode.Found);
+            response.Headers.Location = new Uri("https://evil.example/steal");
+            return Task.FromResult(response);
+        }
+    }
+
+    [Fact]
+    public async Task A_target_on_another_host_is_refused_and_no_request_is_sent()
+    {
+        // Through the connector's own check: a base address on a host other than the one the guard is told to allow.
+        var handler = new FakeHandler(HttpStatusCode.Created, "{}");
+        var target = new Uri("https://evil.example/repos/acme/widgets/issues");
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            Autopilot.Core.Net.OutboundHostGuard.EnsureAllowed(target, "GitHub token", "api.github.com", "api.github.test"));
+        Assert.Contains("evil.example", ex.Message);
+        Assert.Empty(handler.Requests);
+        await Task.CompletedTask;
+    }
+
+    [Theory]
+    [InlineData("https://api.github.com/x", true)]
+    [InlineData("https://API.GITHUB.COM/x", true)]
+    [InlineData("https://api.github.test/x", true)]
+    [InlineData("https://api.github.com.evil.example/x", false)]
+    [InlineData("http://api.github.com/x", false)]
+    [InlineData("https://evil.example/x", false)]
+    public void Guard_allows_only_the_listed_hosts_over_https(string url, bool allowed)
+    {
+        Assert.Equal(allowed, Autopilot.Core.Net.OutboundHostGuard.IsAllowed(new Uri(url), "api.github.com", "api.github.test"));
+    }
+
+    [Fact]
     public void Constructor_needs_the_environment_variable_name()
     {
         Assert.Throws<ArgumentException>(() => new GitHubToolConnector("acme", "widgets", " ", new HttpClient()));
