@@ -95,6 +95,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         public const string Draft = "draft";
         public const string Split = "split";
         public const string Webhook = "webhook";
+        public const string Pool = "pool";
     }
 
     /// <summary>The images of this project's task descriptions.</summary>
@@ -511,6 +512,11 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
             ("$t", title), ("$b", item.Body), ("$l", JsonSerializer.Serialize(labels)), ("$s", item.Closed ? ClosedState : OpenState), ("$u", item.Url),
             ("$now", Db.Stamp(now)), ("$c", item.Closed ? Db.Stamp(existing.ClosedAt ?? now) : null), ("$k", projectKey), ("$n", existing.Number));
         AddHistory(connection, existing.Number, HistoryKind.Updated, $"Updated from {item.ExternalId}.", null, now, synced: true);
+        if (item.Closed)
+        {
+            LeavePool(connection, existing.Number, now);
+        }
+
         transaction.Commit();
         return (Get(existing.Number)!, ImportOutcome.Updated);
     }
@@ -592,6 +598,16 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         Db.Execute(connection, "UPDATE tasks SET state = $s, closed_at = $t, updated_at = $t WHERE project_key = $k AND number = $n",
             ("$s", ClosedState), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", parentNumber));
         AddHistory(connection, parentNumber, HistoryKind.Closed, "Closed automatically: all child tasks are closed.", null, now);
+        LeavePool(connection, parentNumber, now);
+    }
+
+    /// <summary>A closed task leaves the pool queue in the same step; the history says so.</summary>
+    private void LeavePool(SqliteConnection connection, int number, DateTimeOffset now)
+    {
+        if (new PoolService(workspace, projectKey).RemoveIn(connection, number.ToString(CultureInfo.InvariantCulture)))
+        {
+            AddHistory(connection, number, HistoryKind.Pool, "Removed from the pool: closed.", null, now);
+        }
     }
 
     private bool SetState(int number, bool close, string? author)
@@ -611,6 +627,11 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         if (close && task.ParentNumber is { } parentNumber)
         {
             CloseParentWhenDone(connection, parentNumber, number, now);
+        }
+
+        if (close)
+        {
+            LeavePool(connection, number, now);
         }
 
         transaction.Commit();

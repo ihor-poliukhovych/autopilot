@@ -98,6 +98,11 @@ internal sealed class FakeTasks : IPoolTasks
         return Task.FromResult(Leftovers.TryGetValue(id, out var said) ? said : null);
     }
 
+    /// <summary>Tasks that are closed or missing: the pool drops them from the queue.</summary>
+    public HashSet<string> Gone { get; } = [];
+
+    public Task<bool> IsGoneAsync(string id, CancellationToken ct) => Task.FromResult(Gone.Contains(id));
+
     public Task<PoolTaskInfo?> DescribeAsync(string id, CancellationToken ct) =>
         Task.FromResult<PoolTaskInfo?>(Infos.TryGetValue(id, out var info) ? info : new PoolTaskInfo("Task " + id, "Body of " + id, ["src/" + id + "/**"], []));
 

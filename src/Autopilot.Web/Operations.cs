@@ -1312,11 +1312,55 @@ public sealed class PoolOperations(WebUiOptions options)
     {
         var parkedIds = parked.Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal);
         var inPool = scope.Pool.List().Select(e => e.WorkItemId).ToList();
-        var inPoolSet = inPool.ToHashSet(StringComparer.Ordinal);
-        return [.. inPool.Concat(parkedIds.Where(id => !inPoolSet.Contains(id))).Select(id =>
+        var ids = inPool.Concat(parkedIds.Where(id => !inPool.Contains(id, StringComparer.Ordinal))).ToList();
+
+        // The task list leaves closed tasks out, so an id without an entry is looked up: a closed task leaves the queue
+        // (with a pool event), a missing one stays and says so, and no row shows the bare number as its title (task 655).
+        var titles = new Dictionary<string, string>(StringComparer.Ordinal);
+        var dropped = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in ids.Where(id => !entries.ContainsKey(id)))
+        {
+            if (scope.LocalTasks is null || !LocalTaskService.TryParseNumber(id, out var number))
+            {
+                continue;
+            }
+
+            if (scope.LocalTasks.Get(number) is not { } task)
+            {
+                titles[id] = $"Task #{id} not found";
+            }
+            else if (task.Closed)
+            {
+                dropped.Add(id);
+            }
+            else
+            {
+                titles[id] = task.Title;
+            }
+        }
+
+        if (dropped.Count > 0)
+        {
+            var events = new PoolRunEventStore(scope.Workspace, scope.Project.Key);
+            var runId = events.LatestRunId();
+            foreach (var id in dropped)
+            {
+                scope.Pool.Remove(id);
+                state.Unpark(id);
+                if (runId is not null)
+                {
+                    events.Append(runId, PoolRunEvent.TaskDropped, DateTimeOffset.UtcNow, id, "Removed from the pool: the task is closed.");
+                }
+            }
+
+            parkedIds.ExceptWith(dropped);
+        }
+
+        var inPoolSet = inPool.Where(id => !dropped.Contains(id)).ToHashSet(StringComparer.Ordinal);
+        return [.. ids.Where(id => !dropped.Contains(id)).Select(id =>
         {
             entries.TryGetValue(id, out var entry);
-            return new PoolQueueTaskView(id, entry?.Title ?? id, Readiness(id, entry, parkedIds, inPoolSet));
+            return new PoolQueueTaskView(id, entry?.Title ?? titles.GetValueOrDefault(id) ?? id, Readiness(id, entry, parkedIds, inPoolSet));
         })];
     }
 

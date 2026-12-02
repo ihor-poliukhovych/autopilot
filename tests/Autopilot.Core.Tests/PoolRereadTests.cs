@@ -105,4 +105,29 @@ public sealed class PoolRereadTests : IDisposable
         Assert.Equal(["1"], result.Done.Select(d => d.WorkItemId));
         Assert.Empty(result.NotReached);
     }
+
+    [Fact]
+    public async Task A_closed_task_in_the_queue_is_dropped_with_a_pool_event_and_never_started()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        var tasks = new FakeTasks();
+        tasks.Gone.Add("2");
+        var events = new PoolRunEventStore(_workspace, "demo");
+        var started = new List<string>();
+        var result = await new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, _ => false, () => 1, TimeProvider.System), "demo",
+            (id, _) => { lock (started) { started.Add(id); } return Task.FromResult(Published(id)); },
+            new PoolRunOptions
+            {
+                Config = () => new PoolConfig { Concurrency = 1 },
+                PollInterval = TimeSpan.FromMilliseconds(20),
+                HeartbeatInterval = TimeSpan.FromMilliseconds(20),
+                Tasks = tasks,
+                Events = events,
+            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        Assert.Equal(["1"], started);
+        Assert.Equal(["1"], result.Done.Select(d => d.WorkItemId));
+        Assert.Contains(events.OfKind(PoolRunEvent.TaskDropped), e => e.TaskId == "2");
+    }
 }
