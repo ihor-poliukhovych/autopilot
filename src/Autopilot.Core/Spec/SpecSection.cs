@@ -166,19 +166,42 @@ public static partial class SpecSection
         return parts;
     }
 
+    [GeneratedRegex(@"^\s{0,3}##\s+mockup\s*#*\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex MockupHeadingLine();
+
+    [GeneratedRegex(@"\]\(attachment:[0-9a-f]{32}\.(?:png|jpg|gif|webp)\)", RegexOptions.CultureInvariant)]
+    private static partial Regex ImageRef();
+
     /// <summary>
-    /// True when the task counts as having a mockup: an image in the description (<c>attachment:</c>), a link to an HTML file under
-    /// <c>docs/</c> in the description, or the label <c>mockup:none-needed</c>.
+    /// True when the task counts as having a mockup: an image in the description, a link to an HTML file under <c>docs/</c> inside its
+    /// "## Spec" or "## Mockup" section, or the label <c>mockup:none-needed</c>. A claim anywhere else in the text counts for nothing.
     /// </summary>
     public static bool HasMockup(string? body, IEnumerable<string>? labels, bool hasImages = false)
     {
-        if (HasNoMockupLabel(labels) || hasImages)
+        if (HasNoMockupLabel(labels) || hasImages || ImageRef().IsMatch(body ?? string.Empty))
         {
             return true;
         }
 
-        var text = body ?? string.Empty;
-        return text.Contains("](attachment:", StringComparison.Ordinal)
-            || MockupLink().Matches(text).Any(m => !m.Value.Split('/').Contains(".."));
+        var lines = Lines(body);
+        var sections = new List<string>();
+        if (Extract(body) is { } spec)
+        {
+            sections.Add(spec);
+        }
+
+        var start = Array.FindIndex(lines, l => MockupHeadingLine().IsMatch(l));
+        if (start >= 0)
+        {
+            var end = start + 1;
+            while (end < lines.Length && !TopHeading().IsMatch(lines[end]))
+            {
+                end++;
+            }
+
+            sections.Add(string.Join('\n', lines.Skip(start + 1).Take(end - start - 1)));
+        }
+
+        return sections.Any(s => MockupLink().Matches(s).Any(m => !m.Value.Split('/').Contains("..")));
     }
 }
