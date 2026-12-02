@@ -151,13 +151,13 @@ export function treeTaskRow(o) {
   });
   // dom.js append skips null: native append would write the text "null" for a missing chip or ring.
   append(row, [
-    noGap && !group ? null : chevronEl(id, group),
+    // The status circle sits left of the number, in the slot the chevron or the gap leaves (owner, 2 Dec): the title keeps the full width.
+    group ? chevronEl(id, group) : ring ? h('span', { class: 'tt-ring-slot' }, ringEl(ring)) : noGap ? null : chevronEl(id, group),
     h('span', { class: 'tt-id' }, `#${id}`),
     h('span', { class: 'tt-ttl', title }, title),
     needChipEl(group),
     progressEl(group),
     last ? h('span', { class: 'tt-last' }, last) : null,
-    ring ? ringEl(ring) : null,
     ring && ring.circles && ring.circles.card && ring.circles.card.dots ? circlesEl(ring.circles) : null]);
   return row;
 }

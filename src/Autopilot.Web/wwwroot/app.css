@@ -1756,6 +1756,9 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .circ.a { border-color: var(--amber); color: var(--amber-text); }
 .circ.b { border-color: var(--blue); color: var(--blue); }
 .circ.c { border-color: var(--blue); }
+.tt-ring-slot { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; }
+.tt-ring-slot .dot.ring { margin: 0; }
+@media (max-width: 640px) { .tt-ring-slot { width: var(--h-touch); height: var(--h-touch); } }
 .tt-sub { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); padding-left: calc(20px + var(--sp-6)); }
 .tt-sub .act { margin-top: 0; }
 .tt-legend { padding: var(--sp-4) var(--sp-12); font-size: var(--fs-xs); color: var(--faint); border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere; }

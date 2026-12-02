@@ -232,6 +232,9 @@ export function stageModelTitle(models, stage) {
   return (models || []).filter(m => m.stage === stage).map(m => `${m.role}: ${m.model || 'default'}`).join(' · ');
 }
 
+/** The card statuses that name a last run that did not publish (the shared outcome list, PipelineSteps.StatusOf on the server). */
+const LAST_RUN_PROBLEM = /^(Parked|Failed|Rejected by the (gate|harness))/;
+
 /**
  * What the Pipeline tab says is next (#605). Slice 1 knows one state: the task was never triaged and nothing runs on it.
  * Returns { state, text, reason } or null (later slices add the other states).
@@ -253,8 +256,12 @@ export function nextState(item, jobs = [], ctx = {}) {
   }
   if (item.triage.label === 'agent-ready' && !item.inPool) {
     // Another job (triage) only disables the button. A last attempt that failed is said first, so the banner agrees with the strip.
-    const failed = ctx.failure ? `The last attempt failed at ${ctx.failure.at}${ctx.failure.attempts > 1 ? ` (${ctx.failure.attempts} attempts)` : ''}. ` : '';
-    return { state: 'agent-ready', text: `${failed}This task is triaged and ready for an agent. It is not in the pool.`, reason: failed ? `Failed at ${ctx.failure.at}` : 'Not in the pool',
+    // The card's status comes from the same outcome list as the strip (RunOutcomes on the server), so the banner never reads "ready" for a task with a bad last run.
+    const bad = ctx.status && LAST_RUN_PROBLEM.test(ctx.status.text) ? ctx.status.text.replace(/\.$/, '') : null;
+    const named = ctx.failure ? `The last attempt failed at ${ctx.failure.at}${ctx.failure.attempts > 1 ? ` (${ctx.failure.attempts} attempts)` : ''}${bad && !/^Parked/.test(bad) ? `: ${bad.replace(/^[^:]+:\s*/, '')}` : ''}` : bad;
+    if (named) return { state: 'agent-ready', failed: true, text: `${named}. It is not in the pool.`, reason: ctx.failure ? `Failed at ${ctx.failure.at}` : bad,
+      disabled: running ? `A ${running.kind || 'background'} job is running on this task.` : null };
+    return { state: 'agent-ready', text: 'This task is triaged and ready for an agent. It is not in the pool.', reason: 'Not in the pool',
       disabled: running ? `A ${running.kind || 'background'} job is running on this task.` : null };
   }
   if (item.inPool && (ctx.pool === 'stopped' || ctx.pool === 'paused')) {
@@ -303,7 +310,7 @@ export function nextBanner(key, item, jobs, reload, ctx = {}) {
   } else if (next.state === 'agent-ready') {
     acts = [
       h('button', { type: 'button', class: 'primary', 'data-action': 'implement-now', disabled: !!next.disabled, title: next.disabled || '',
-        onclick: ev => import('./tasks.js').then(m => m.startImplement(ev.currentTarget, key, item.id, reload)) }, 'Implement now'),
+        onclick: ev => import('./tasks.js').then(m => m.startImplement(ev.currentTarget, key, item.id, reload)) }, next.failed ? 'Retry' : 'Implement now'),
       h('button', { type: 'button', class: 'link', 'data-action': 'add-to-pool',
         onclick: ev => import('./tasks.js').then(m => m.addToPool(ev.currentTarget, key, item.id, reload)) }, 'Add to the pool')];
     if (next.disabled) acts.push(h('span', { class: 'next-why muted small', 'data-part': 'disabled-reason' }, next.disabled));
@@ -820,8 +827,8 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     meta.length ? h('div', { class: 'meta pdetail-meta' }, meta) : null,
     body || h('div', { class: 'pdetail-pipeline' },
       signInBannerFor(panelLog(steps, d.log), note),
-      nextBanner(key, item, jobs, reload, { pool: opts.pool, running: opts.running, failure: implementFailure(steps), edit: () => choose('task') }),
-      stepper(stages, steps && steps.models, (nextState(item, jobs, { pool: opts.pool, running: opts.running, failure: implementFailure(steps) }) || {}).reason, item.id, repaint),
+      nextBanner(key, item, jobs, reload, { pool: opts.pool, running: opts.running, failure: implementFailure(steps), status: c.status, edit: () => choose('task') }),
+      stepper(stages, steps && steps.models, (nextState(item, jobs, { pool: opts.pool, running: opts.running, failure: implementFailure(steps), status: c.status }) || {}).reason, item.id, repaint),
       pipelineEmpty(item, steps, jobs),
       questionsBlock(steps && steps.questions, question),
       jobsSection(key, jobsForTask(jobs, item.id), reload),

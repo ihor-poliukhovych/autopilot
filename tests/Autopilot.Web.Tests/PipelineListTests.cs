@@ -96,8 +96,8 @@ public sealed class PipelineListTests
         Assert.Equal(["Review draft"], v.GetProperty("next").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("Slot 2", v.GetProperty("runNext").GetString());
         Assert.Contains("is-running", v.GetProperty("runCls").GetString());
-        // The compact item is the shared one-line tree row: #id, title, Last, ring (no gap, no step dots, no label line).
-        Assert.Equal(["tt-id", "tt-ttl", "tt-last", "dot ring wait", "tt-sub"], v.GetProperty("it").EnumerateArray().Select(x => x.GetString()));
+        // The compact item is the shared one-line tree row: ring slot, #id, title, Last, circles (no gap, no step dots, no label line).
+        Assert.Equal(["tt-ring-slot", "tt-id", "tt-ttl", "tt-last", "tt-sub"], v.GetProperty("it").EnumerateArray().Select(x => x.GetString()));
         Assert.Contains("cur", v.GetProperty("itCls").GetString());
         Assert.Equal("true", v.GetProperty("itCurrent").GetString());
     }
