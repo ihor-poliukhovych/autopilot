@@ -96,7 +96,8 @@ public sealed class RunsRedirectTests
         if (RunNode() is not { } r) return;
         Assert.Equal("#/p/my%20key/pipeline/running", r.GetProperty("busy").GetString());
         Assert.Equal("#/p/my%20key/pipeline", r.GetProperty("idle").GetString());
-        Assert.Contains("statusChip.href = pipelineHref(r.key, d.status.busy)", File.ReadAllText(Wwwroot("js/app.js")));
+        // task 662: the word of the header status box opens the Pool page; Pipeline links keep these addresses
+        Assert.Contains("chip.href = poolHref(key)", File.ReadAllText(Wwwroot("js/headerstatus.js")));
     }
 
     [Fact]

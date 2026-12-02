@@ -225,9 +225,9 @@ public sealed class NavigationLayoutTests
         var css = Wwwroot("app.css");
         var blocks = Regex.Matches(css, @"@media \(max-width: 640px\) \{(.*?)\n\}", RegexOptions.Singleline)
             .Select(m => m.Groups[1].Value).ToArray();
-        var block = Assert.Single(blocks, b => b.Contains(".topbar {"));
+        var block = Assert.Single(blocks, b => b.Contains(".topbar {") && b.Contains("--page-pad"));
         Assert.Matches(@"--page-pad:\s*16px", block);
-        Assert.Matches(@"\.topbar-end\s*\{[^}]*width:\s*100%", block);
+        Assert.Matches(@"\.topbar-end \{[^}]*margin-left: auto", css); // task 662: one row with the brand
         Assert.Matches(@"\.tabs\s*\{[^}]*flex-wrap:\s*wrap", block);
         Assert.Matches(@"\.tabs a\s*\{[^}]*flex-shrink:\s*0[^}]*white-space:\s*nowrap", block);
     }

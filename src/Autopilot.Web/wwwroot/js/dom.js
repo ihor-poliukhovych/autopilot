@@ -120,6 +120,9 @@ export function liveIndicator({ every = 10, onRefresh } = {}) {
   const el = h('span', { class: 'live', 'data-part': 'live', 'data-state': 'wait', role: 'status' },
     h('span', { class: 'live-dot', 'aria-hidden': 'true' }), h('span', {}, label, stamp), everyText,
     button, h('span', { class: 'tick', 'aria-hidden': 'true' }));
+  // Task 662: in the header box "every N s" is the tooltip, and the bar fills in the time of this page's interval.
+  el.title = `Updated every ${every} s`;
+  if (el.style && typeof el.style.setProperty === 'function') el.style.setProperty('--live-every', `${every}s`);
   let busy = null;
   let timer = null;
   const run = () => {
@@ -135,6 +138,7 @@ export function liveIndicator({ every = 10, onRefresh } = {}) {
   el.beat = (ok, at = new Date()) => {
     el.setAttribute('data-state', ok ? 'ok' : 'error');
     if (ok) stamp.textContent = clock(at);
+    el.title = ok ? `Updated ${stamp.textContent} · every ${every} s` : `Not updated since ${stamp.textContent}`;
     label.textContent = ok ? 'Updated ' : 'Not updated since ';
     everyText.hidden = !ok;
     el.classList.toggle('beat', false);
@@ -164,6 +168,7 @@ export function mountLive(el) {
   slot.hidden = false;
   return el;
 }
+export const hasLive = () => !!mounted;
 export function clearLive() {
   const slot = globalThis.document && document.getElementById(LIVE_SLOT);
   if (mounted && typeof mounted.stop === 'function') mounted.stop();

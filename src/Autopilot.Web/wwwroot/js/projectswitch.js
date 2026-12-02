@@ -71,6 +71,18 @@ function legend() {
     h('span', {}, h('span', { class: 'ps-count has ps-inbox' }, 'n'), ' waiting in the Inbox'), h('span', {}, h('span', { class: 'ps-count has ps-running' }, 'n'), ' running now'));
 }
 
+// Phone width (task 662): the theme button and Feedback leave the header and sit at the end of this menu (CSS shows them there only).
+function phoneExtras(close) {
+  const theme = document.getElementById?.('theme-toggle');
+  const feedback = document.getElementById?.('feedback-btn');
+  if (!theme && !feedback) return null;
+  const next = theme?.dataset.theme === 'dark' ? 'light' : 'dark';
+  return h('div', { class: 'ps-extras', 'data-part': 'ps-extras' },
+    h('hr', { class: 'ps-divider' }),
+    theme ? h('button', { type: 'button', class: 'ps-extra', onclick: () => { theme.click(); close(false); } }, `Switch to ${next} theme`) : null,
+    feedback ? h('button', { type: 'button', class: 'ps-extra', onclick: () => { close(false); feedback.click(); } }, 'Feedback') : null);
+}
+
 /** host: the element to fill. onPick(key) and onAdd() navigate; loadCounts(key) gives { inbox, running }. Returns { update(projects, currentKey) }. */
 export function projectSwitch(host, { onPick, onAdd, loadCounts }) {
   let projects = [];
@@ -92,7 +104,7 @@ export function projectSwitch(host, { onPick, onAdd, loadCounts }) {
   let current = null;
   let query = '';
   const listId = 'project-switch-list';
-  const button = h('button', { type: 'button', class: 'ps-btn', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': listId, 'aria-label': 'Project' });
+  const button = h('button', { type: 'button', class: 'hc ps-btn', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': listId, 'aria-label': 'Project' });
   const pop = h('div', { class: 'ps-pop', role: 'dialog', 'aria-label': 'Projects', hidden: true });
   host.append(button, pop);
 
@@ -143,7 +155,7 @@ export function projectSwitch(host, { onPick, onAdd, loadCounts }) {
     const add = h('button', { type: 'button', class: 'ps-add', onclick: () => { close(false); onAdd(); } }, '+ Add project');
     clear(pop);
     if (search) pop.append(search);
-    pop.append(list, legend(), h('hr', { class: 'ps-divider' }), add);
+    put(pop, list, legend(), h('hr', { class: 'ps-divider' }), add, phoneExtras(close));
   }
 
   // Typing redraws only the list, so the search field keeps focus.

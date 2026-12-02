@@ -114,25 +114,22 @@ public sealed class LookBaseTests
     public void Header_reads_project_pool_chip_autopilot_mode_theme_then_feedback()
     {
         var html = WwwrootFiles.Read("index.html");
-        string[] order = ["class=\"brand-ring\"", "id=\"project-switch\"", "id=\"status-chip\"", "id=\"autopilot-toggle\"", "data-part=\"theme\"", "id=\"feedback-slot\""];
+        string[] order = ["class=\"brand-ring\"", "id=\"project-switch\"", "id=\"status-chip\"", "id=\"autopilot-toggle\"", "id=\"theme-toggle\"", "id=\"feedback-slot\""];
         var at = order.Select(s => html.IndexOf(s, StringComparison.Ordinal)).ToArray();
         Assert.All(at, i => Assert.True(i > 0));
         Assert.Equal(at.OrderBy(i => i), at);
-        foreach (var choice in new[] { "auto", "light", "dark" })
-            Assert.Contains($"data-theme-choice=\"{choice}\"", html);
         Assert.Contains("class=\"knob\"", html);
         Assert.Contains("getElementById('feedback-slot')", WwwrootFiles.Read("js/feedback.js"));
         var css = Css();
-        Assert.Contains("border-color: var(--violet)", Rule(css, ".apm[aria-checked=\"true\"]"));
+        Assert.Contains("var(--violet)", Rule(css, ".apm[aria-checked=\"true\"]"));
         Assert.Contains("background: var(--violet)", Rule(css, ".apm-badge"));
     }
 
     [Fact]
-    public void The_theme_icons_pick_auto_light_or_dark_and_mark_the_choice()
+    public void The_theme_is_one_button_wired_by_theme_js()
     {
-        var app = WwwrootFiles.Read("js/app.js");
-        Assert.Contains("data-theme-choice", app);
-        Assert.Contains("aria-pressed", app);
+        Assert.Contains("themeButton(document.getElementById('theme-toggle'))", WwwrootFiles.Read("js/app.js"));
+        Assert.DoesNotContain("data-theme-choice", WwwrootFiles.Read("index.html"));
     }
 
     [Fact]
