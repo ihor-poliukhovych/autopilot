@@ -1,7 +1,7 @@
 import { h, clear } from './dom.js';
 import { canMoveTo } from './tree.js';
 import { sortHeader } from './ui.js';
-import { ringEl, ringOf, treeTaskRow, chevronEl, needChipEl, openCountEl } from './task-row.js';
+import { ringEl, ringOf, treeTaskRow, chevronEl, needChipEl, progressEl } from './task-row.js';
 
 /**
  * The Tasks page list as one table (task 436): columns Task, Triage, Autopilot steps, Labels and Last.
@@ -137,7 +137,7 @@ export function renderTable(box, rows, opts) {
     let row;
     // The group pieces (chevron, open count, needs-you chip) are the same in both layouts.
     const gc = isGroup ? node.counts : null;
-    const group = isGroup ? { open, openCount: gc.inProgress + gc.needsYou + gc.notStarted, needsYou: gc.needsYou, onToggle: () => { expanded.set(node.id, !open); opts.onRepaint?.(); } } : null;
+    const group = isGroup ? { open, done: gc.done, total: gc.done + gc.inProgress + gc.needsYou + gc.notStarted, needsYou: gc.needsYou, onToggle: () => { expanded.set(node.id, !open); opts.onRepaint?.(); } } : null;
     if (narrow) {
       // The narrow list beside the panel: the shared one-line tree row with the status ring (task 586).
       row = treeTaskRow({
@@ -184,7 +184,7 @@ export function renderTable(box, rows, opts) {
 
     row.append(lead,
       h('div', { class: 'tt-col tt-c0 tt-task' },
-        h('div', { class: 'tt-title' }, h('span', { class: 'tt-id' }, `#${id}`), h('span', { class: 'tt-ttl', title }, title), needChipEl(group), openCountEl(group), metaLine)),
+        h('div', { class: 'tt-title' }, h('span', { class: 'tt-id' }, `#${id}`), h('span', { class: 'tt-ttl', title }, title), needChipEl(group), metaLine)),
       h('div', { class: 'tt-col tt-c1' }, pill ? h('span', { class: `tt-tri ${pill.cls}` }, h('i', { 'aria-hidden': 'true' }), pill.text) : null,
         stale ? h('span', { class: 'tt-stale', title: 'The text changed since triage' }, 'stale') : null,
         triageNote(triageJobs[id])),

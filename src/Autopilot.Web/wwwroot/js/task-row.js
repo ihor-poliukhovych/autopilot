@@ -59,17 +59,22 @@ export function needChipEl(group) {
   return group && group.needsYou ? h('span', { class: 'tt-need', title: `${group.needsYou} need${group.needsYou === 1 ? 's' : ''} you` }, 'needs you') : null;
 }
 
-/** The count of open tasks of a group. */
-export function openCountEl(group) {
-  return group ? h('span', { class: 'tt-open', title: `${group.openCount} open` }, String(group.openCount)) : null;
+/** The progress bar of a group: the closed tasks out of all of them (D-068); it replaces the count of open tasks. */
+export function progressEl(group) {
+  if (!group) return null;
+  const total = group.total || 0, done = group.done || 0;
+  return h('span', {
+    class: 'tt-prog tt-gprog', role: 'progressbar', title: `${done} of ${total} closed`,
+    'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(done),
+  }, h('s', {}, h('span', { style: `width:${total ? Math.round(100 * done / total) : 0}%` })));
 }
 
 /**
- * A tree row. `o`: id, title, depth, group (null, or { open, openCount, needsYou, onToggle }), ring ({state, fill, blue, title}),
- * selected, closed, extra (class names), attrs (more attributes) and the handlers onclick, onkeydown.
+ * A tree row. `o`: id, title, depth, group (null, or { open, done, total, needsYou, onToggle }), ring ({state, fill, blue, title}),
+ * last (the Last text), noGap (no chevron gap on a task row), selected, closed, extra (class names), attrs (more attributes) and the handlers onclick, onkeydown.
  */
 export function treeTaskRow(o) {
-  const { id, title, depth = 0, group = null, ring = null } = o;
+  const { id, title, depth = 0, group = null, ring = null, last = null, noGap = false } = o;
   const row = h('div', {
     class: `tree-row tt-item${group ? ' tree-group tt-group' : ' tree-task'}${depth ? ' tt-kid' : ''}${o.closed ? ' tt-closed' : ''}${o.selected ? ' selected' : ''}${o.extra ? ' ' + o.extra : ''}`,
     role: 'row', tabindex: '0', 'data-id': String(id), style: `--depth:${depth}`, title,
@@ -77,11 +82,12 @@ export function treeTaskRow(o) {
   });
   // dom.js append skips null: native append would write the text "null" for a missing chip or ring.
   append(row, [
-    chevronEl(id, group),
+    noGap && !group ? null : chevronEl(id, group),
     h('span', { class: 'tt-id' }, `#${id}`),
     h('span', { class: 'tt-ttl', title }, title),
     needChipEl(group),
-    openCountEl(group),
+    progressEl(group),
+    last ? h('span', { class: 'tt-last' }, last) : null,
     ring ? ringEl(ring) : null]);
   return row;
 }

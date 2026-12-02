@@ -141,7 +141,7 @@ export function listItem(key, item, c, opts = {}) {
   const { running = null, selected = false, moved = false, onSelect } = opts;
   const attrs = rowAttrs(item, 'it', opts);
   return treeTaskRow({
-    id: item.id, title: item.title, depth: 0, selected, ring: ringOf(c, running),
+    id: item.id, title: item.title, depth: 0, selected, ring: ringOf(c, running), last: ageText(item, opts.now || new Date()), noGap: true,
     extra: `it${running ? ' is-running' : ''}${moved ? ' moved' : ''}${selected ? ' cur' : ''}`,
     attrs: { 'aria-current': selected ? 'true' : null },
     onclick: attrs.onclick, onkeydown: attrs.onkeydown,
