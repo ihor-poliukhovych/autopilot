@@ -1885,6 +1885,50 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .substeps[hidden] { display: none; }
 @media (max-width: 640px) { .stepper .impl-sum { min-height: var(--h-touch); } }
 
+/* ===== Task page: acceptance tests, criteria and comments get a clear style (task 652) ===== */
+.task-sec.sec { display: flex; align-items: center; gap: 8px; }
+.task-sec .act { margin-left: auto; text-transform: none; letter-spacing: 0; }
+.task-sec .src { font: 600 11px/18px var(--sans); text-transform: none; letter-spacing: 0; padding: 0 8px; border-radius: var(--radius-pill); background: var(--raised); color: var(--muted); border: 0; margin: 0; }
+.at-list.ol { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface); overflow: hidden; }
+.at-list.ol .at-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 9px 12px; line-height: 1.5; }
+.at-list.ol .at-row + .at-row { border-top: 1px solid var(--line-soft); }
+.at-row .num { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; background: var(--raised); color: var(--muted); margin-top: 1px; }
+.at-row .num.ok { background: var(--green); color: var(--surface); }
+.at-row .num.bad { background: var(--red); color: var(--surface); }
+.at-row .st { font-size: 11px; white-space: nowrap; color: var(--muted); margin-top: 3px; }
+.at-row .st.ok { color: var(--green); }
+.at-row .st.bad { color: var(--red); }
+.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.clamped { display: grid; gap: 2px; justify-items: start; min-width: 0; }
+.clamped .clamp, .cm-main .clamp { max-width: 100%; }
+button.more { font-size: 12px; }
+.at-row.at-more { grid-template-columns: 26px minmax(0, 1fr) auto; }
+.at-empty.empty { border: 1px dashed var(--line); border-radius: var(--radius-panel); padding: 14px; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; color: var(--muted); margin: 0; }
+.cm-thread { display: grid; }
+.cmt.cm { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 10px; padding: 10px 0; margin: 0; border-top: 1px solid var(--line-soft); }
+.cmt.cm:first-child { border-top: 0; }
+.cm .av { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: var(--surface); background: var(--blue); }
+.cm .av-master { background: var(--violet); }
+.cm .av-triage { background: var(--green); }
+.cm .av-implementer { background: var(--amber); }
+.cm .av-reviewer { background: var(--unlit); }
+.cm .cm-main { min-width: 0; display: grid; gap: 4px; justify-items: start; }
+.cm .who { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; font-size: 12px; width: 100%; }
+.cm .who b { font-size: 13px; }
+.cm .who .t { color: var(--muted); font-family: var(--mono); font-size: 11px; }
+.cm .kind { font-size: 11px; padding: 0 6px; border-radius: var(--radius-pill); background: var(--raised); color: var(--muted); }
+.cm .body { line-height: 1.55; width: 100%; overflow-wrap: anywhere; }
+.cm .body > :first-child { margin-top: 0; }
+.cm .body > :last-child { margin-bottom: 0; }
+.cm .body ul, .cm .body ol { margin: 4px 0; padding-left: 18px; }
+.cm.person .body { border-left: 3px solid var(--blue); padding-left: 10px; }
+.cm.person .kind { background: var(--blue-soft); color: var(--blue); }
+@media (max-width: 640px) {
+  .at-list.ol .at-row { grid-template-columns: 26px minmax(0, 1fr); }
+  .at-list.ol .at-row .st { grid-column: 2; margin-top: 0; }
+  button.more { min-height: 44px; }
+}
+
 /* Settings page (settings.js): stats strip, a 340px left column with one 36px row per group and the Save panel,
    group header bands on the right. Every rule is scoped to .settings-page; 44px touch sizes are in the touch block. */
 .settings-page .settings-stats { height: auto; min-height: 34px; flex-wrap: wrap; justify-content: flex-start; gap: var(--sp-4) var(--sp-16); padding: var(--sp-6) var(--sp-12); }

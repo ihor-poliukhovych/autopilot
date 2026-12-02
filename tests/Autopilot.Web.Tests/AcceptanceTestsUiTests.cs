@@ -13,9 +13,9 @@ public sealed class AcceptanceTestsUiTests
     {
         if (TasksHarness.Run("at-page") is not { } r) return;
         Assert.Equal("As a user I want X.", r.GetProperty("story").GetString());
-        Assert.Equal(["given a, when b, then c", "given d, when e, then f"], Strings(r.GetProperty("at")));
-        Assert.Equal(["It buildsfrom triage", "It has testsfrom triage"], Strings(r.GetProperty("triage")));
-        Assert.Equal(["from triage", "from triage"], Strings(r.GetProperty("tags")));
+        Assert.Equal(["1given a, when b, then cnot checked yet", "2given d, when e, then fnot checked yet"], Strings(r.GetProperty("at")));
+        Assert.Equal(["1It builds", "2It has tests"], Strings(r.GetProperty("triage")));
+        Assert.Equal(["from triage"], Strings(r.GetProperty("tags"))); // said once, in the title
         Assert.Equal(0, r.GetProperty("empty").GetInt32());
     }
 
