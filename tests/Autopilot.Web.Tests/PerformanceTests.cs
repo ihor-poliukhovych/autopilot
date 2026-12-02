@@ -179,9 +179,11 @@ public sealed class PerformanceTests
     }
 
     [Fact]
-    public async Task The_page_has_a_footer_line_for_timings()
+    public async Task The_page_footer_shows_only_the_version()
     {
         await using var ui = new UiFixture();
-        Assert.Contains("id=\"timing\"", await ui.Client.GetStringAsync("/"), StringComparison.Ordinal);
+        var page = await ui.Client.GetStringAsync("/");
+        Assert.Contains("id=\"app-version\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"timing\"", page, StringComparison.Ordinal);
     }
 }
