@@ -507,6 +507,30 @@ public static class ConfigLoader
                 problems.Add($"pool.onFailure.then is \"{pool.OnFailure.Then}\". The only value is \"{PoolFailureActions.Park}\".");
             }
 
+            foreach (var (key, row) in pool.OnFailure.Steps ?? new Dictionary<string, StepRetryPolicy>())
+            {
+                if (!Enum.GetValues<StepFailureKind>().Any(k => string.Equals(PoolFailureConfig.KeyOf(k), key, StringComparison.Ordinal)))
+                {
+                    problems.Add($"pool.onFailure.steps has an unknown kind \"{key}\". Use any of: {string.Join(", ", Enum.GetValues<StepFailureKind>().Select(PoolFailureConfig.KeyOf))}.");
+                }
+                else if (row is null)
+                {
+                    problems.Add($"pool.onFailure.steps.{key} is empty. Remove it to use the defaults.");
+                }
+                else
+                {
+                    if (row.Retries is < 0 or > PoolFailureConfig.MaxRetries)
+                    {
+                        problems.Add($"pool.onFailure.steps.{key}.retries must be from 0 to {PoolFailureConfig.MaxRetries}.");
+                    }
+
+                    if (row.WaitMinutes is < 1)
+                    {
+                        problems.Add($"pool.onFailure.steps.{key}.waitMinutes must be at least 1.");
+                    }
+                }
+            }
+
             if (pool.OnFailure.PauseMinutes < 1)
             {
                 problems.Add("pool.onFailure.pauseMinutes must be at least 1.");
