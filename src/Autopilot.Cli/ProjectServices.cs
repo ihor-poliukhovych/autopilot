@@ -82,6 +82,7 @@ public static class ProjectServices
             DiagnosticsServer = diagnosticsServer,
             AcquireTriageLock = acquireTriageLock,
             SaveSpec = tasks is null ? null : (id, spec, _) => SaveSpec(tasks, id, spec),
+            EarlierQuestions = tasks is not null && workItems is LocalTaskWorkItemSource ? id => EarlierQuestionsOf(tasks, id) : null,
         });
     }
 
@@ -96,6 +97,12 @@ public static class ProjectServices
 
         return Task.CompletedTask;
     }
+
+    // The questions triage asked on a workspace task and the answers it got (D-069).
+    private static IReadOnlyList<TaskQuestion> EarlierQuestionsOf(LocalTaskService tasks, string id) =>
+        LocalTaskService.TryParseNumber(id, out var number) && tasks.Show(number) is { } detail
+            ? EarlierAnswers.Questions(detail.History, detail.Comments)
+            : [];
 
     /// <summary>The agent runner: the one the context gives (tests), otherwise Claude Code headless.</summary>
     public static IAgentRunner CreateRunner(CliContext context, AutopilotConfig config) =>

@@ -121,6 +121,12 @@ public sealed class PoolRunOptions
     /// <summary>The implementer's resolved model and effort for a task (flag, labels, settings), stored in its run record. Null stores none.</summary>
     public Func<string, Models.ResolvedRole?>? ResolveModels { get; init; }
 
+    /// <summary>
+    /// Closes the tasks whose work reached the base branch since the last look (task 623). Called when a run starts and
+    /// after each merge, so a promotion pull request that was merged is noticed. Null checks nothing; a failure is ignored.
+    /// </summary>
+    public Func<CancellationToken, Task>? ReleaseCheck { get; init; }
+
     /// <summary>Tells an outside tool when a task reaches a final state (the project webhook). Null sends nothing.</summary>
     public Notifications.ITaskNotifier? Notifier { get; init; }
 }
@@ -227,6 +233,25 @@ public sealed class PoolRunner(
                 }
             }
         }
+
+        async Task ReleaseCheckAsync()
+        {
+            if (_options.ReleaseCheck is not { } check)
+            {
+                return;
+            }
+
+            try
+            {
+                await check(ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Closing finished tasks is a courtesy: a git or database error must not stop the run.
+            }
+        }
+
+        await ReleaseCheckAsync().ConfigureAwait(false);
 
         if (_options.AppContainerDetector?.Invoke() == true)
         {
@@ -637,7 +662,9 @@ public sealed class PoolRunner(
                         case BucketDone:
                             done.Add(outcome.Result!);
                             mergedAt[doneId] = clock.GetUtcNow();
-                            Record(PoolRunEvent.TaskMerged, doneId);
+                            // The event says where the merge went ("Merged into <branch> as <sha>"): the Tasks page shows the task as Merged from it.
+                            Record(PoolRunEvent.TaskMerged, doneId, outcome.Message);
+                            await ReleaseCheckAsync().ConfigureAwait(false);
                             Recheck();
                             break;
                         case BucketNeedsHuman:
@@ -1529,7 +1556,7 @@ public sealed class PoolRunner(
     {
         if (merged is null || merged.Merged)
         {
-            return new Processed(BucketDone, result, null, false);
+            return new Processed(BucketDone, result, null, false, merged?.Message);
         }
 
         _options.State?.Park(result.WorkItemId, null, merged.Message, _options.Clock.GetUtcNow());

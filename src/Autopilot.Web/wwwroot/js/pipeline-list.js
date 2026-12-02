@@ -42,9 +42,14 @@ export function stepLabel(c, running) {
   if (isDone(c)) return { text: 'Done', cls: 'done' };
   const stage = stageOf(c);
   const problem = dotsOf(c).some(x => x.state === 'problem');
+  const status = c && c.status;
+  // Merged by the pool is done work (green); a parked task says why instead of a step it does not stand at.
+  if (status && status.pill === 'Merged') return { text: 'Merged', cls: 'done' };
+  if (status && /^Parked/.test(status.text) && !problem) return { text: status.text, cls: 'idle' };
   if (problem || (c && c.actionDue)) {
     const action = (c && c.actionLabel) ? (ACTION_TEXT[c.actionLabel] || c.actionLabel) : 'needs you';
-    return { text: `${stage} · ${action}`, cls: 'wait' };
+    // Red is a failure; a draft or a question that waits for a person is amber.
+    return { text: `${stage} · ${action}`, cls: problem ? 'wait' : 'hold' };
   }
   if (dotsOf(c).some(x => x.state === 'paused')) return { text: `${stage} · paused: usage limit`, cls: 'hold' };
   if (stage === 'Start' || (c && c.outsideAutopilot)) return { text: 'Not started', cls: 'idle' };
@@ -62,7 +67,7 @@ export function miniSteps(dots, running = null, c = null) {
     : x.state === 'paused' ? (running ? 'now' : 'paused')
     // A new run over a failed stage: the agent works there again, so the dot pulses instead of staying red.
     : x.state === 'problem' ? (running ? 'now' : 'wait')
-      : x.state === 'current' ? (running ? 'now' : waits ? 'wait' : '') : '';
+      : x.state === 'current' ? (running ? 'now' : waits ? 'human' : '') : '';
   return h('span', { class: 'ap', role: 'img', 'aria-label': d.map(x => `${x.step}: ${x.state}`).join(', ') },
     d.flatMap((x, i) => [i ? h('b', { class: x.state !== 'pending' ? 'ok' : '' }) : null, statusDot(stateOf(x))]));
 }

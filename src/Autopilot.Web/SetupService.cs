@@ -6,6 +6,7 @@ using Autopilot.Core.Gate;
 using Autopilot.Core.Git;
 using Autopilot.Core.Models;
 using Autopilot.Core.Onboarding;
+using Autopilot.Core.Process;
 using Autopilot.Core.Runs;
 using Autopilot.Core.Tasks;
 using Autopilot.Core.Workspace;
@@ -99,8 +100,37 @@ public sealed partial class SetupService(WebUiOptions options)
         // The naming templates the history proposes are part of the draft; the review page shows them with their evidence.
         var config = ProjectProposal.WithConventions(AnalysisApplier.ToConfig(analysis), detection.Conventions);
         var draft = ProjectDraft.FromConfig(config, analysis.Key.Value, analysis.DisplayName.Value, analysis.Folder, analysis.TaskSource.Value);
+        analysis = await PythonMachineAsync(analysis, ct).ConfigureAwait(false);
         var naming = NamingViews.Build(detection.Conventions, draft.BranchTemplate, draft.CommitTemplate, draft.PrTitleTemplate);
         return new AnalyzeResult(draft, analysis, Naming: naming);
+    }
+
+    /// <summary>
+    /// For a Python project, asks the machine which interpreter (and whether uv) the commands would find, and adds the mismatch
+    /// warning before any check runs. Other projects are returned as they are.
+    /// </summary>
+    private static async Task<ProjectAnalysis> PythonMachineAsync(ProjectAnalysis analysis, CancellationToken ct)
+    {
+        if (!analysis.Stacks.Any(s => s.Kind == "python"))
+        {
+            return analysis;
+        }
+
+        async Task<string?> Version(string command)
+        {
+            try
+            {
+                var result = await ShellRunner.RunAsync(command, analysis.Folder, TimeSpan.FromSeconds(10), null, ct).ConfigureAwait(false);
+                var line = result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+                return result.Succeeded && line is not null && char.IsAsciiLetter(line[0]) ? line : null;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return null;
+            }
+        }
+
+        return PythonHints.Enrich(analysis, await Version("python --version").ConfigureAwait(false), await Version("uv --version").ConfigureAwait(false) is not null);
     }
 
     /// <summary>The live examples and problems of three templates, built from the sample task. Needs no folder.</summary>
@@ -709,6 +739,7 @@ public sealed partial class SetupService(WebUiOptions options)
             "writable paths" => "Change the writable paths above so that each one points at a folder or file that exists in the repository.",
             "context" => "Commit the listed context files to the base branch, or remove them from the context list.",
             "build command" => "Make the build pass on the base branch, or change the build command above.",
+            "test command" or "build command" or "setup command" when FailureExplainer.Cause(line.Detail) is { } cause => cause.Fix,
             "test command" => "Make the tests pass on the base branch, or change the test command above.",
             "config" => "Fix the value the line above names. It may be in an earlier step; the build and tests cannot be checked until the settings are valid.",
             _ when MentionsFiles(line.Fix) && line.Name.StartsWith("azure devops", StringComparison.Ordinal) =>

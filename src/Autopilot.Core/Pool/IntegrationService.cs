@@ -181,7 +181,7 @@ public sealed class IntegrationService(
             // Moves only from the commit the merge was made on: a branch that moved meanwhile is not overwritten.
             await git.MoveBranchAsync(branch, head, before, ct).ConfigureAwait(false);
             RecordMerge(branch, workItemId, taskBranch, head);
-            return new IntegrationResult(true, $"Merged into {branch}.");
+            return new IntegrationResult(true, $"Merged into {branch} as {Short(head)}.");
         }
         finally
         {

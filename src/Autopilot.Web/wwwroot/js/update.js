@@ -1,5 +1,5 @@
 import { get, post, put } from './api.js';
-import { h, clear, put as fill, toast, busy, badge, ago } from './dom.js';
+import { h, clear, put as fill, toast, busy, badge, ago, ask } from './dom.js';
 
 // The Update button. The page asks the server about the latest release at most once a day (the server decides);
 // "Check for updates" asks at once. Nothing is installed without a click on "Update".
@@ -12,30 +12,79 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 /** The text for the footer: "Autopilot 0.1.0 (abc1234)". */
 export const versionLabel = status => `Autopilot ${status.current.display}`;
 
-/** The warning for an update while work runs: names the busy projects, offers to pause their pools or to continue anyway. */
-function busyNote(status, reload, proceed) {
-  if (!status.busy.length) return null;
-  const pause = h('button', { type: 'button' }, 'Pause the pool');
-  pause.addEventListener('click', () => busy(pause, async () => {
-    for (const p of status.busy) {
-      try { await post(`/projects/${encodeURIComponent(p.key)}/pool/pause`); } catch (e) { toast(e.message, true); }
-    }
-    toast('The pool is paused. It stops starting new tasks; wait for the running work to finish, then update.');
-    await reload();
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** The command a person runs to start a pool run that this app cannot start again. */
+const manualCommand = p => p.command || `autopilot pool run --project ${p.key}`;
+
+/** "Running now: project dev-autopilot, 4 agents, 4 tasks." */
+function runningText(status) {
+  const pools = status.pools || [];
+  const agents = pools.reduce((n, p) => n + p.agents, 0);
+  const tasks = pools.reduce((n, p) => n + p.tasks, 0);
+  const keys = status.busy.map(p => p.key).join(', ');
+  const parts = [`project ${keys}`];
+  if (agents) parts.push(plural(agents, 'agent'));
+  if (tasks) parts.push(plural(tasks, 'task'));
+  return `Running now: ${parts.join(', ')}.`;
+}
+
+/** Pools whose run this app cannot start again after the update (it was started by something else). */
+const notRestartable = status => (status.pools || []).filter(p => p.pool && !p.restartable);
+
+/** Work is running: what runs, and two ways to update instead of a refusal. */
+function choice(box, status, reload) {
+  const agents = (status.pools || []).reduce((n, p) => n + p.agents, 0);
+  const manual = notRestartable(status);
+  const wait = h('button', { type: 'button', class: 'primary' }, 'Pause, update when the agents finish ', h('span', { class: 'update-rec' }, '(recommended)'));
+  wait.addEventListener('click', () => busy(wait, () => start(box, status, reload, 'wait')));
+  const stop = h('button', { type: 'button', class: 'danger' }, 'Update now, stop the agents');
+  stop.addEventListener('click', () => busy(stop, async () => {
+    const sentence = manual.length
+      ? `The pool run was started by something else, so it will not start again by itself. You start it again after the update.`
+      : 'The pool run starts again after the update.';
+    const ok = await ask({
+      title: 'Stop the agents and update?',
+      body: h('p', { class: 'muted' }, `${agents ? plural(agents, 'running agent') : 'The running work'} stop${agents === 1 ? 's' : ''}. Their tasks start again from the last step they finished. ${sentence}`),
+      confirm: 'Stop and update', danger: true, cancel: 'Back',
+    });
+    if (ok) await start(box, status, reload, 'stop');
   }));
-  const anyway = h('button', { type: 'button' }, 'Continue anyway');
-  anyway.addEventListener('click', () => busy(anyway, proceed));
-  return h('div', { class: 'update-busy banner warn', role: 'alert' },
-    h('p', { class: 'small' }, h('b', {}, 'Work is running: '), status.busy.map(p => `${p.key} (${p.reason})`).join('; '), '.'),
-    h('p', { class: 'small' }, 'It is safer to pause the pool and let the work finish. If you continue, running tasks may be interrupted. If running work keeps the program files locked, the install fails.'),
-    h('div', { class: 'row' }, pause, anyway));
+  box.replaceChildren(h('div', { class: 'update-choice', role: 'group', 'aria-label': 'Work is running' },
+    h('p', { class: 'small muted', role: 'status' }, runningText(status)),
+    manual.length ? h('div', { class: 'update-manual' }, badge('Start the pool again yourself', 'warn'),
+      h('p', { class: 'small muted' }, 'The run was started by something else, so it will not restart on its own.')) : null,
+    wait, stop));
+}
+
+/** The pools the update could not start again: the exact command, never left silent. */
+function poolNote(p) {
+  const manual = (p.pools || []).filter(x => !x.restarted);
+  if (!manual.length) return null;
+  return h('div', { class: 'update-manual' }, badge('Start the pool again yourself', 'warn'),
+    ...manual.map(x => h('div', {}, h('p', { class: 'small muted' }, `Project ${x.key}: the pool run is not running.`), h('pre', {}, x.command))));
 }
 
 /** Shows the log of a running update and follows it until it ends or the app comes back with the new version. */
 async function follow(box, before) {
   const log = h('pre', { class: 'update-log', 'aria-live': 'polite' }, 'Starting...');
   const result = h('div', { 'aria-live': 'polite' });
-  box.replaceChildren(h('div', { class: 'stack' }, h('p', { class: 'small muted' }, 'Updating. This takes a minute; Autopilot may close and start again.'), log, result));
+  const waiting = h('div', { class: 'update-wait', role: 'status', 'aria-live': 'polite' });
+  box.replaceChildren(h('div', { class: 'stack' }, waiting, h('p', { class: 'small muted' }, 'Updating. This takes a minute; Autopilot may close and start again.'), log, result));
+  let total = 0;
+  const show = (p, node) => result.replaceChildren(node, poolNote(p));
+  const cancel = h('button', { type: 'button', class: 'link' }, 'Cancel');
+  cancel.addEventListener('click', () => busy(cancel, async () => { try { await post('/update/cancel'); } catch (e) { toast(e.message, true); } }));
+  function drawWaiting(p) {
+    const w = p.waiting;
+    if (!p.running || p.mode !== 'wait' || !w || (!w.agents && !w.merging)) { waiting.replaceChildren(); return; }
+    total = Math.max(total, w.agents);
+    waiting.replaceChildren(h('h2', {}, 'Pool paused'),
+      h('p', { class: 'small muted' }, w.agents
+        ? `Waiting for ${w.agents} of ${total} agents to finish, then the update runs and the pool resumes.`
+        : 'Waiting for a merge to finish, then the update runs and the pool resumes.'),
+      h('div', { class: 'row' }, badge(w.agents ? `${w.agents} running` : 'merging', 'run'), cancel));
+  }
   const until = Date.now() + RESTART_WAIT_MS;
   let seenDown = false;
   while (Date.now() < until) {
@@ -44,38 +93,40 @@ async function follow(box, before) {
     try { p = await get('/update/progress'); } catch { seenDown = true; log.textContent += '\nWaiting for Autopilot to start again...'; continue; }
     log.textContent = p.lines.join('\n') || 'Starting...';
     log.scrollTop = log.scrollHeight;
+    drawWaiting(p);
     if (p.running) continue;
     if (p.result === 'updated' && (seenDown || p.current !== before)) {
-      result.replaceChildren(h('div', { class: 'banner ok' }, h('b', {}, 'Updated. '), 'Autopilot restarted with the new version.', ' ',
+      show(p, h('div', { class: 'banner ok' }, h('b', {}, 'Updated. '), 'Autopilot restarted with the new version.', ' ',
         h('button', { type: 'button', onclick: () => location.reload() }, 'Reload the page')));
       return;
     }
     if (p.result === 'updated') {
-      result.replaceChildren(h('div', { class: 'banner ok' }, h('b', {}, 'Installed. '), p.message || 'Restart Autopilot to use the new version.'));
+      show(p, h('div', { class: 'banner ok' }, h('b', {}, 'Installed. '), p.message || 'Restart Autopilot to use the new version.'));
       return;
     }
     if (p.result === 'manual') {
-      result.replaceChildren(h('div', { class: 'banner' }, p.message, p.command ? h('pre', {}, p.command) : null));
+      show(p, h('div', { class: 'banner' }, p.message, p.command ? h('pre', {}, p.command) : null));
       return;
     }
     if (p.result) {
       const failed = p.result === 'failed';
-      result.replaceChildren(h('div', { class: 'banner ' + (failed ? 'bad' : '') },
-        h('b', {}, p.result === 'rollback' ? 'Rolled back. ' : 'Not updated. '), p.message || ''));
+      show(p, h('div', { class: 'banner ' + (failed ? 'bad' : '') },
+        h('b', {}, p.cancelled ? 'Cancelled. ' : p.result === 'rollback' ? 'Rolled back. ' : 'Not updated. '), p.cancelled ? 'The pool goes on.' : p.message || ''));
       return;
     }
   }
   result.replaceChildren(h('div', { class: 'banner bad' }, 'Autopilot did not come back in time. Run "autopilot ui" yourself; the log is in the updates folder of the workspace.'));
 }
 
-/** Presses Update: starts it on the server, then follows the log. Running work gives a warning; other refusals are shown in place. */
-async function start(box, status, reload, force = false) {
+/** Presses Update: starts it on the server, then follows the log. Running work shows the choice; other refusals are shown in place. */
+async function start(box, status, reload, mode = null) {
+  if (!mode && status.busy.length) { choice(box, status, reload); return; }
   try {
-    await post('/update/start', { force });
+    await post('/update/start', mode ? { mode } : {});
   } catch (e) {
-    const fresh = force ? status : await get('/update').catch(() => status);
-    const warning = force ? null : busyNote(fresh, reload, () => start(box, fresh, reload, true));
-    box.replaceChildren(warning || h('div', { class: 'banner bad' }, e.message));
+    const fresh = mode ? null : await get('/update').catch(() => null);
+    if (fresh && fresh.busy.length) { choice(box, fresh, reload); return; }
+    box.replaceChildren(h('div', { class: 'banner bad' }, e.message));
     return;
   }
   await follow(box, status.current.number);

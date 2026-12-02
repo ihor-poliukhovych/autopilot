@@ -1,7 +1,7 @@
 import { h, clear } from './dom.js';
 import { canMoveTo } from './tree.js';
 import { sortHeader } from './ui.js';
-import { ringEl, ringOf, treeTaskRow, chevronEl, needChipEl, progressEl } from './task-row.js';
+import { stepStripEl, legendEl, ringOf, treeTaskRow, chevronEl, needChipEl, progressEl } from './task-row.js';
 
 /**
  * The Tasks page list as one table (task 436): columns Task, Triage, Autopilot steps, Labels and Last.
@@ -76,12 +76,29 @@ function metaOf(item, node) {
   return parts.join(' · ');
 }
 
-/** A triage job of the row: running now, or the last one failed. */
-function triageNote(job) {
-  if (!job) return null;
-  if (job.isActive) return h('span', { class: 'tt-note now' }, 'triage running');
-  if (job.status === 'failed') return h('span', { class: 'tt-note bad', title: job.message || 'See the job log.' }, 'triage failed');
-  return null;
+/**
+ * The Triage cell of a row as three things (#639): one status chip, one grey reason sentence and one action.
+ * `action` is 'run' (never triaged), 'again' (triage failed or the verdict is out of date) or null. No new data:
+ * it reads the triage of the item and the last triage job.
+ */
+export function triageCellView(item, job) {
+  const pill = triagePill(item);
+  const t = item && item.triage;
+  const stale = !!(t && t.stale);
+  const failed = !!(job && !job.isActive && job.status === 'failed');
+  const running = !!(job && job.isActive);
+  const closed = !!(item && item.closed);
+  let chip = pill.text;
+  let cls = pill.cls;
+  let reason = '';
+  let action = null;
+  if (running) reason = 'Triage is running.';
+  else if (stale && failed) { chip = 'Stale triage'; cls = 'human'; reason = 'Triage failed; the earlier verdict is out of date.'; action = 'again'; }
+  else if (stale) { chip = 'Stale triage'; cls = 'human'; reason = t.rulesChanged ? 'The triage rules changed; the earlier verdict is out of date.' : 'The text changed; the earlier verdict is out of date.'; action = 'again'; }
+  else if (failed) { reason = t ? 'Triage failed; the earlier verdict still stands.' : 'Triage failed; the task is not triaged yet.'; action = t ? 'again' : 'run'; }
+  else if (!t) action = 'run';
+  if (closed || running) action = null;
+  return { chip, cls, reason, action, title: failed && job.message ? job.message : null };
 }
 
 /**
@@ -111,6 +128,10 @@ export function renderTable(box, rows, opts) {
     });
   }
   box.append(head);
+  // The numbered circles of the compact list say what each number is, once above the rows.
+  // The wide table carries the same legend for a phone width, where its rows show the circles (CSS shows it there only).
+  const firstCard = Object.values(cards).find(c => c && c.dots && c.dots.length);
+  box.append(legendEl(firstCard ? firstCard.dots.map(d => d.step) : [], !narrow));
 
   // A row is dragged onto a group row to move into it.
   const wireDrag = (row, id, node) => {
@@ -171,26 +192,27 @@ export function renderTable(box, rows, opts) {
       metaLine = meta ? h('div', { class: 'tt-meta' }, meta) : null;
     }
 
-    const pill = item && !isGroup ? triagePill(item) : null;
-    const stale = item && item.triage && item.triage.stale;
+    const view = item && !isGroup ? triageCellView(item, triageJobs[id]) : null;
     // A group, or a closed task (the tree has it, the list of open items does not), shows its tree status instead of dots.
     // A group's "needs you" is the red chip next to its title, so the stage text is left out for it.
-    const status = n => h('div', { class: 'tt-steps' }, n.counts && n.status === 'needs you' ? null
+    // A group row stays short (bar and "n of m done"): never "not started" next to a bar that already has done tasks.
+    const status = n => h('div', { class: 'tt-steps' }, n.counts && (n.status === 'needs you' || (n.status === 'not started' && (n.counts.done > 0 || anyRun(n, cards)))) ? null
       : h('div', { class: `tt-stage ${n.status === 'needs you' ? 'wait' : n.status === 'done' ? 'ok' : 'idle'}`, 'data-part': 'stage' }, n.closed && !n.counts ? 'Done · closed' : n.status));
     // A task shows the shared status ring in place of the step dots (task 586); no step-dot line is drawn.
-    const steps = isGroup || (!item && node) ? status(node) : h('div', { class: 'tt-steps' }, ringEl(ringOf(cards[id], jobs[id])));
+    const steps = isGroup || (!item && node) ? status(node) : h('div', { class: 'tt-steps' }, stepStripEl(cards[id], jobs[id]));
     const labels = ((item && item.labels) || []).filter(l => !DEPENDS.test(l));
     const when = isGroup ? null : lastOf(item);
 
     row.append(lead,
       h('div', { class: 'tt-col tt-c0 tt-task' },
         h('div', { class: 'tt-title' }, h('span', { class: 'tt-id' }, `#${id}`), h('span', { class: 'tt-ttl', title }, title), needChipEl(group), metaLine)),
-      h('div', { class: 'tt-col tt-c1' }, pill ? h('span', { class: `tt-tri ${pill.cls}` }, h('i', { 'aria-hidden': 'true' }), pill.text) : null,
-        stale ? h('span', { class: 'tt-stale', 'data-part': 'stale-triage', title: item.triage.rulesChanged ? 'The triage rules changed since this verdict' : 'The text changed since triage' }, 'Stale triage') : null,
-        // A task that was never triaged offers its next step right in the row (task 597).
-        onTriage && item && !isGroup && !item.triage && !item.closed && !(triageJobs[id] && triageJobs[id].isActive)
-          ? h('button', { type: 'button', class: 'primary sm tt-run-triage', 'data-action': 'run-triage', onclick: ev => { ev.stopPropagation(); onTriage(ev.currentTarget, id); } }, 'Run triage') : null,
-        triageNote(triageJobs[id])),
+      h('div', { class: 'tt-col tt-c1' }, view ? [
+        h('span', { class: `tt-tri ${view.cls}`, 'data-part': 'tri-chip' }, h('i', { 'aria-hidden': 'true' }), view.chip),
+        view.reason ? h('span', { class: 'tt-reason', 'data-part': 'tri-reason', title: view.title }, view.reason) : null,
+        // Never triaged offers Run triage, a failed or out-of-date verdict offers Triage again: the existing triage call (task 597, 639).
+        onTriage && view.action
+          ? h('button', { type: 'button', class: `${view.action === 'run' ? 'primary ' : ''}sm tt-run-triage`, 'data-action': view.action === 'run' ? 'run-triage' : 'triage-again', onclick: ev => { ev.stopPropagation(); onTriage(ev.currentTarget, id); } }, view.action === 'run' ? 'Run triage' : 'Triage again') : null,
+      ] : null),
       h('div', { class: 'tt-col tt-c2' }, steps),
       h('div', { class: 'tt-col tt-c3 tt-labels' }, labels.map(l => h('span', { class: `tt-label ${labelClass(l)}` }, l))),
       h('div', { class: 'tt-col tt-c4 tt-last', title: when || null }, shortWhen(when)));
@@ -198,6 +220,11 @@ export function renderTable(box, rows, opts) {
     if (onMove) wireDrag(row, id, isGroup ? node : null);
     box.append(row);
   }
+}
+
+/** True when a task under the group has a run behind it (a card step past Start), so the group is never "not started". */
+function anyRun(node, cards) {
+  return (node.children || []).some(c => c.counts ? anyRun(c, cards) : ((cards[c.id] && cards[c.id].dots) || []).some(d => d.step !== 'Start' && d.state !== 'pending'));
 }
 
 /** Tree nodes to table rows in display order; the tasks of a collapsed group are left out. */

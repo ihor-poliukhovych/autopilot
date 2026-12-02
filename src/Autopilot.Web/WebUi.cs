@@ -61,6 +61,7 @@ public static class WebUi
         builder.Services.AddSingleton<ProjectScopes>();
         builder.Services.AddSingleton<SetupService>();
         builder.Services.AddSingleton<TaskOperations>();
+        builder.Services.AddSingleton<MergedTaskOperations>();
         builder.Services.AddSingleton<PoolOperations>();
         builder.Services.AddSingleton<ModelOperations>();
         builder.Services.AddSingleton<NotificationOperations>();

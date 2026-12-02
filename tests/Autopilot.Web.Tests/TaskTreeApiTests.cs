@@ -226,4 +226,31 @@ public sealed class TaskTreeApiTests
         Assert.Equal(HttpStatusCode.Conflict, write);
         Assert.Equal(HttpStatusCode.Conflict, status);
     }
+
+    [Fact]
+    public async Task A_tracker_project_has_an_empty_tree_so_the_page_lists_its_items_flat()
+    {
+        await using var ui = new UiFixture();
+        var (created, body) = await ui.PostAsync("/api/projects", ui.Draft("azure", "azure-devops"));
+        Assert.True(created == HttpStatusCode.Created, body.ToString());
+
+        var (status, tree) = await ui.GetAsync("/api/projects/azure/tasks/tree");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(0, tree.GetArrayLength());
+    }
+
+    [Fact]
+    public void The_tracker_page_shows_one_quiet_note_and_the_switcher_keeps_its_items_centred()
+    {
+        var root = Path.GetDirectoryName(KnowledgePageTests.Find("src"))!;
+        var web = Path.Combine(root, "src", "Autopilot.Web", "wwwroot");
+        var js = File.ReadAllText(Path.Combine(web, "js", "tasks.js"));
+        var css = File.ReadAllText(Path.Combine(web, "app.css"));
+        Assert.Contains("data-part': 'tracker-note'", js);
+        Assert.Matches(@"\.ps-btn\s*\{[^}]*align-items:\s*center", css);
+        Assert.Matches(@"\.ps-row\s*\{[^}]*align-items:\s*center", css);
+        Assert.Matches(@"\.ps-btn > svg[^{]*\{[^}]*display:\s*block", css);
+        Assert.Matches(@"\.ps-name\s*\{[^}]*text-overflow:\s*ellipsis", css);
+    }
 }
