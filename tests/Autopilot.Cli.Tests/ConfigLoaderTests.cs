@@ -26,6 +26,75 @@ public sealed class ConfigLoaderTests
     }
 
     [Fact]
+    public void Gate_defaults_are_unchanged_and_no_preset_is_chosen()
+    {
+        var gate = ConfigLoader.Parse("{}").Gate;
+
+        Assert.Equal(6, gate.MaxFilesChanged);
+        Assert.Equal(150, gate.MaxSourceLinesChanged);
+        Assert.Null(gate.MaxTestLinesChanged);
+        Assert.Null(gate.Preset);
+        Assert.Equal(["small", "normal", "large"], gate.Presets.Keys.ToArray());
+        Assert.Equal(6, gate.Presets["normal"].MaxFilesChanged);
+        Assert.Equal(150, gate.Presets["normal"].MaxSourceLinesChanged);
+        Assert.Null(gate.Presets["normal"].MaxTestLinesChanged);
+        Assert.Empty(ConfigLoader.Validate(ConfigLoader.Parse("""{ "writablePaths": ["src/**"] }""")));
+    }
+
+    [Fact]
+    public void Preset_supplies_the_three_limits()
+    {
+        var gate = ConfigLoader.Parse("""{ "gate": { "preset": "Large" } }""").Gate;
+
+        Assert.Equal(15, gate.MaxFilesChanged);
+        Assert.Equal(600, gate.MaxSourceLinesChanged);
+        Assert.Equal(2000, gate.MaxTestLinesChanged);
+    }
+
+    [Fact]
+    public void Explicit_gate_values_win_over_the_preset()
+    {
+        var gate = ConfigLoader.Parse("""{ "gate": { "preset": "large", "maxFilesChanged": 9 } }""").Gate;
+
+        Assert.Equal(9, gate.MaxFilesChanged);
+        Assert.Equal(600, gate.MaxSourceLinesChanged);
+        Assert.Equal(2000, gate.MaxTestLinesChanged);
+    }
+
+    [Fact]
+    public void A_file_can_add_its_own_preset()
+    {
+        var gate = ConfigLoader.Parse("""
+            { "gate": { "preset": "huge", "presets": { "huge": { "maxFilesChanged": 50, "maxSourceLinesChanged": 3000 } } } }
+            """).Gate;
+
+        Assert.Equal(50, gate.MaxFilesChanged);
+        Assert.Equal(3000, gate.MaxSourceLinesChanged);
+        Assert.Null(gate.MaxTestLinesChanged);
+        Assert.Contains("small", gate.Presets.Keys);
+    }
+
+    [Fact]
+    public void Unknown_preset_name_keeps_the_defaults_and_is_reported()
+    {
+        var config = ConfigLoader.Parse("""{ "writablePaths": ["src/**"], "gate": { "preset": "giant" } }""");
+
+        Assert.Equal(6, config.Gate.MaxFilesChanged);
+        Assert.Equal(150, config.Gate.MaxSourceLinesChanged);
+        var problem = Assert.Single(ConfigLoader.Validate(config));
+        Assert.Contains("gate.preset is \"giant\"", problem);
+        Assert.Contains("small, normal, large", problem);
+    }
+
+    [Fact]
+    public void Non_positive_preset_limits_are_reported()
+    {
+        var config = ConfigLoader.Parse("""{ "writablePaths": ["src/**"], "gate": { "presets": { "small": { "maxFilesChanged": 0 } } } }""");
+
+        Assert.Contains(ConfigLoader.Validate(config), p => p.Contains("gate.presets.small.maxFilesChanged"));
+    }
+
+    [Fact]
     public void Parse_reports_bad_json_in_plain_words()
     {
         var ex = Assert.Throws<ConfigException>(() => ConfigLoader.Parse("{ \"baseBranch\": ", "x.json"));

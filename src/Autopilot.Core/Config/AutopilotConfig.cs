@@ -176,6 +176,18 @@ public sealed record GateConfig
     /// <summary>Added plus removed lines in files that are not tests.</summary>
     public int MaxSourceLinesChanged { get; init; } = 150;
 
+    /// <summary>Added plus removed lines in test files. Null (the default) means tests are not limited (D-034).</summary>
+    public int? MaxTestLinesChanged { get; init; }
+
+    /// <summary>
+    /// Name of a preset in <see cref="Presets"/>. It supplies the three limits that gate.maxFilesChanged,
+    /// gate.maxSourceLinesChanged and gate.maxTestLinesChanged do not set explicitly. Null: no preset.
+    /// </summary>
+    public string? Preset { get; init; }
+
+    /// <summary>Named sets of the three limits. A file may add presets or change these.</summary>
+    public IReadOnlyDictionary<string, GatePreset> Presets { get; init; } = GatePreset.Builtin();
+
     /// <summary>
     /// The most a slice plan multiplies the two size limits by: a task with N slices may change N times the
     /// files and lines of one task, but never more than this many times.
@@ -196,6 +208,40 @@ public sealed record GateConfig
 
     /// <summary>Where the gate reads test counts from. Default: detect the format from the files found.</summary>
     public TestReportConfig TestReport { get; init; } = new();
+}
+
+/// <summary>One named set of gate size limits. A null test limit means tests are not limited.</summary>
+public sealed record GatePreset
+{
+    public int MaxFilesChanged { get; init; } = 6;
+    public int MaxSourceLinesChanged { get; init; } = 150;
+    public int? MaxTestLinesChanged { get; init; }
+
+    /// <summary>small, normal (equal to the built-in defaults) and large.</summary>
+    public static IReadOnlyDictionary<string, GatePreset> Builtin() => new Dictionary<string, GatePreset>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["small"] = new() { MaxFilesChanged = 3, MaxSourceLinesChanged = 80, MaxTestLinesChanged = 400 },
+        ["normal"] = new(),
+        ["large"] = new() { MaxFilesChanged = 15, MaxSourceLinesChanged = 600, MaxTestLinesChanged = 2000 },
+    };
+
+    public static GatePreset? Find(GateConfig? gate, string? name)
+    {
+        if (gate?.Presets is null || string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        foreach (var (key, value) in gate.Presets)
+        {
+            if (string.Equals(key, name.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
 }
 
 public sealed record TestReportConfig

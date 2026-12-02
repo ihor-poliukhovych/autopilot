@@ -52,7 +52,8 @@ public static class MergeGate
         }
 
         // Test lines are not limited unless the task asks for it with tests=N (D-034 keeps the default unlimited).
-        if (taskOverride?.MaxTestLinesChanged is > 0 and var maxTestLines)
+        var configTestLimit = gate.MaxTestLinesChanged is > 0 ? gate.MaxTestLinesChanged : null;
+        if ((taskOverride?.MaxTestLinesChanged is > 0 ? taskOverride.MaxTestLinesChanged : configTestLimit) is { } maxTestLines)
         {
             var testLines = changes.Where(c => IsTest(c.Path)).Sum(c => c.AddedLines + c.RemovedLines);
             if (testLines > maxTestLines)
