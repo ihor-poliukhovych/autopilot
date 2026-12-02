@@ -26,17 +26,7 @@ Every task moves through the same steps, shown as the dots of the **Pipeline** p
 | **Verify dev** and **Verify prod** | A person (or a check you wire in) marks the released change `verified:dev` and then `verified:prod` on its task; the dots follow those labels. |
 | **Done** | The task closes. |
 
-```mermaid
-flowchart LR
-    T[Task] --> Q[Qualify<br/>triage + Spec]
-    Q -->|needs-human| H[Person answers]
-    H --> Q
-    Q -->|agent-ready| I[Implement<br/>slices, review, gate]
-    I -->|rejected + reasons| H
-    I -->|passed| M[Merge<br/>person decides]
-    M --> V[Verify dev, prod]
-    V --> D[Done]
-```
+![From a task to a merged change: sources feed Qualify, Implement, Merge and Verify; a person decides at Qualify and Merge](docs/images/readme-flow.svg)
 
 ## The pages
 
@@ -405,8 +395,8 @@ pass@1 100%, pass^3 6 of 6 cases, 296 turns and about 52,000 output tokens for a
 
 ## Screenshots
 
-Taken from a local run on a demo project with sample data (`autopilot ui`, headless Edge). Dark and
-light follow the system theme.
+Taken from the running UI of Autopilot's own project (`autopilot ui`, headless Edge). Dark and light
+follow the system theme.
 
 | | Dark | Light |
 |---|---|---|
