@@ -48,23 +48,48 @@ internal static class StackDetector
             return (null, null, []);
         }
 
-        var all = stacks.Select(s => (Stack: s, Commands: For(index, s, warnings))).ToList();
-        var primary = all[0];
-        var mixed = all.Count > 1;
-        Detected? Finish(Detected? chosen, Func<StackCommands, Detected?> pick)
+        if (stacks.Count == 1)
         {
-            if (chosen is null)
-            {
-                return null;
-            }
-
-            var others = all.Skip(1).Select(a => pick(a.Commands)).Where(d => d is not null).Select(d => d!.Value).Distinct().ToList();
-            var confidence = mixed && chosen.Confidence == Confidence.High ? Confidence.Medium : chosen.Confidence;
-            var evidence = mixed ? $"{chosen.Evidence}. This folder has more than one stack, so this is the {primary.Stack.Kind} one in {Display(primary.Stack.Path)}" : chosen.Evidence;
-            return chosen with { Evidence = evidence, Confidence = confidence, Alternatives = [.. (chosen.Alternatives ?? []).Concat(others).Distinct()] };
+            var only = For(index, stacks[0], warnings);
+            Detected? Same(Detected? d) => d is null ? null : d with { Alternatives = [.. (d.Alternatives ?? []).Distinct()] };
+            return (Same(only.Build), Same(only.Test), only.Checks ?? []);
         }
 
-        return (Finish(primary.Commands.Build, c => c.Build), Finish(primary.Commands.Test, c => c.Test), primary.Commands.Checks ?? []);
+        // More than one stack: every stack's command runs in its own folder, chained with && into the one string
+        // the config holds. Each stack's commands are worked out as seen from its own folder.
+        var all = stacks.Select(s => (Stack: s, Commands: For(index.Scope(s.Path), s with { Path = "." }, warnings))).ToList();
+        return (Chain(all, c => c.Build), Chain(all, c => c.Test), []);
+    }
+
+    private static Detected? Chain(List<(DetectedStack Stack, StackCommands Commands)> all, Func<StackCommands, Detected?> pick)
+    {
+        var steps = all.Select(a => (a.Stack, Command: pick(a.Commands))).Where(s => s.Command is not null).Select(s => (s.Stack, Command: s.Command!)).ToList();
+        if (steps.Count == 0)
+        {
+            return null;
+        }
+
+        var parts = new List<string>();
+        for (var i = 0; i < steps.Count; i++)
+        {
+            var (stack, command) = steps[i];
+            if (stack.Path == ".")
+            {
+                parts.Add(command.Value);
+                continue;
+            }
+
+            parts.Add($"cd {stack.Path} && {command.Value}");
+            if (i < steps.Count - 1)
+            {
+                parts.Add($"cd {string.Join('/', stack.Path.Split('/').Select(_ => ".."))}");
+            }
+        }
+
+        var included = string.Join("; ", steps.Select(s => $"{s.Stack.Kind} in {Display(s.Stack.Path)}: {s.Command.Evidence}"));
+        var evidence = $"This repository has more than one stack, so the command chains the {string.Join(", ", steps.Select(s => $"{s.Stack.Kind} ({Display(s.Stack.Path)})"))} commands with &&, each in its own folder. {included}";
+        var confidence = steps.Min(s => s.Command.Confidence) == Confidence.Low ? Confidence.Low : Confidence.Medium;
+        return new Detected(string.Join(" && ", parts), evidence, confidence);
     }
 
     /// <summary>Top folders of a Node repository that are never code the agent writes.</summary>
