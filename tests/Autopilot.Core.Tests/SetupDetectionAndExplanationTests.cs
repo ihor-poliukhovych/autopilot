@@ -56,6 +56,19 @@ public sealed class SetupDetectionAndExplanationTests
     }
 
     [Fact]
+    public async Task Python_with_uv_lock_proposes_uv_run_pytest_and_keeps_the_interpreter_as_a_choice()
+    {
+        using var folder = new AnalyzerFolder();
+        folder.File("pyproject.toml", "[tool.pytest.ini_options]\n").File("uv.lock", "version = 1\n").File("tests/test_x.py").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal("uv run pytest", a.Test?.Value);
+        Assert.Contains("uv.lock", a.Test?.Evidence, StringComparison.Ordinal);
+        Assert.Contains(a.Test?.Alternatives ?? [], c => c.Contains("-m pytest", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Node_with_a_lock_file_proposes_npm_ci()
     {
         using var folder = new AnalyzerFolder();

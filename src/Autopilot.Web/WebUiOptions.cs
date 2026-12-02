@@ -58,6 +58,9 @@ public sealed class WebUiOptions
     /// <summary>Test seam: the version text of the Python interpreter (folder). Null runs <c>python --version</c>.</summary>
     public Func<string, CancellationToken, Task<string?>>? PythonVersion { get; init; }
 
+    /// <summary>Test seam: the version text of uv (folder). Null means uv is not installed. Null here runs <c>uv --version</c>.</summary>
+    public Func<string, CancellationToken, Task<string?>>? UvVersion { get; init; }
+
     internal WorkItemCache ListCache => _cache.Value;
 
     private readonly Lazy<WorkItemCache> _cache;

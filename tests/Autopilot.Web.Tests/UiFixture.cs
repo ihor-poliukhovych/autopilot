@@ -159,6 +159,7 @@ public sealed class UiFixture : IAsyncDisposable
             ClaudeAccount = withClaudeAccount ? ClaudeAccount : null,
             BaseCommit = (_, _, _) => Task.FromResult(BaseCommit),
             PythonVersion = (_, _) => Task.FromResult(PythonVersion),
+            UvVersion = (_, _) => Task.FromResult(UvVersion),
             Program = new ProgramInfo("autopilot", []),
             Launcher = Launcher,
             Killer = Killer,
@@ -189,6 +190,9 @@ public sealed class UiFixture : IAsyncDisposable
 
     /// <summary>The Python version text the setup service sees ("Python 3.12.10"). Null means no interpreter was found.</summary>
     public string? PythonVersion { get; set; }
+
+    /// <summary>The uv version text the setup service sees ("uv 0.5.1"). Null means uv is not installed.</summary>
+    public string? UvVersion { get; set; }
 
     public Workspace Workspace { get; }
 

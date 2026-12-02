@@ -59,6 +59,39 @@ public sealed class PythonVersionWarningTests
         Assert.Null(PythonLine(await CheckAsync(ui, 2)));
     }
 
+    private static JsonElement? UvLine(JsonElement result) =>
+        result.GetProperty("checks").EnumerateArray().Cast<JsonElement?>().FirstOrDefault(c => c!.Value.GetProperty("name").GetString() == "uv");
+
+    [Fact]
+    public async Task With_uv_lock_and_uv_missing_the_page_says_uv_is_not_installed()
+    {
+        await using var ui = new UiFixture { UvVersion = null };
+        File.WriteAllText(Path.Combine(ui.RepoFolder, "uv.lock"), "version = 1\n");
+
+        var line = UvLine(await CheckAsync(ui, 2));
+
+        Assert.NotNull(line);
+        Assert.Equal("warn", line.Value.GetProperty("status").GetString());
+        Assert.Contains("uv is not installed", line.Value.GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task With_uv_lock_and_uv_installed_there_is_no_uv_line()
+    {
+        await using var ui = new UiFixture { UvVersion = "uv 0.5.1" };
+        File.WriteAllText(Path.Combine(ui.RepoFolder, "uv.lock"), "version = 1\n");
+
+        Assert.Null(UvLine(await CheckAsync(ui, 2)));
+    }
+
+    [Fact]
+    public async Task Without_uv_lock_and_without_a_uv_command_there_is_no_uv_line()
+    {
+        await using var ui = new UiFixture { UvVersion = null };
+
+        Assert.Null(UvLine(await CheckAsync(ui, 2)));
+    }
+
     [Fact]
     public void Python_version_file_and_uv_lock_conflicts_are_named_with_their_file()
     {
