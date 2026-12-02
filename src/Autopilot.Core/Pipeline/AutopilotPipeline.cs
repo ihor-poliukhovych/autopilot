@@ -1592,10 +1592,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
     }
 
-    private static bool SamePath(string a, string b) => string.Equals(
-        Path.GetFullPath(a).TrimEnd('\\', '/'),
-        Path.GetFullPath(b).TrimEnd('\\', '/'),
-        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+    private static bool SamePath(string a, string b) => Paths.SamePathComparer.Same(a, b);
 
     private static void DeleteIfExists(string path)
     {
