@@ -296,6 +296,14 @@ puts the task back in the pool (an answer given for you parks it for your answer
 will feed the trust levels.
 Parked tasks: `autopilot pool parked`, `pool unpark <id>`.
 
+**An answer that does not unblock the task.** After the master answers, the task is triaged again. If triage
+still says needs-human, the task is parked. That happens when the next step can only be taken by a person (a
+decision a person already made, a count only a person can run). Each such answer counts. After two of them
+the master does not answer the task a third time: the park says so, and the re-check does not put the task
+back. A person who puts it back (an answer in the Inbox, `pool unpark`, an ending) resets the count. The
+Inbox row and `pool parked` show how often the master answered, its last answer, why the task is still
+there and what a person must do (`master` in `pool parked --json`).
+
 **Parked tasks in Autopilot mode.** The pool looks at them again after a park, after a merge and at each
 self-check (D-067). A task comes back when a task it waited for has merged, and once after an infrastructure
 error. When its retries are used up:

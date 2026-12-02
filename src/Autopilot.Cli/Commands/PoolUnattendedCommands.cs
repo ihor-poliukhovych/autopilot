@@ -515,10 +515,15 @@ internal static class PoolUnattendedCommands
         command.SetAction(async (parse, _) =>
         {
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
-            var parked = new PoolStateStore(workspace, project.Key).Parked();
+            var state = new PoolStateStore(workspace, project.Key);
+            var parked = state.Parked();
+            var decisions = state.Decisions(1000);
+            // Why each task is still here although the master answered it (null when it never did).
+            MasterAnswerDiagnosis? Master(ParkedTask p) => MasterAnswerDiagnoses.For(p.WorkItemId, decisions, p.Reason, null);
             if (parse.GetValue(json))
             {
-                await context.Out.WriteLineAsync(JsonSerializer.Serialize(parked, JsonOut)).ConfigureAwait(false);
+                var rows = parked.Select(p => new { p.WorkItemId, p.Category, p.Reason, p.ParkedAt, Master = Master(p) });
+                await context.Out.WriteLineAsync(JsonSerializer.Serialize(rows, JsonOut)).ConfigureAwait(false);
                 return ExitCodes.Ok;
             }
 
@@ -530,6 +535,10 @@ internal static class PoolUnattendedCommands
             foreach (var p in parked)
             {
                 await context.Out.WriteLineAsync($"{p.WorkItemId,-8} {p.Category ?? "-",-12} {p.Reason}").ConfigureAwait(false);
+                if (Master(p) is { } master)
+                {
+                    await context.Out.WriteLineAsync($"{string.Empty,-21} {MasterAnswerDiagnoses.Line(master)}").ConfigureAwait(false);
+                }
             }
 
             return ExitCodes.Ok;
