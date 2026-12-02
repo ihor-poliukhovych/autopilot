@@ -6,7 +6,6 @@ import { TextEditor } from './taskedit-editor.js';
 import { sidePanel, SECTION_NAMES } from './taskedit-panel.js';
 import { createSaveFlow } from './taskedit-save.js';
 import { isPhoneLayout, phoneLayout } from './taskedit-phone.js';
-import { nonWritableWarning } from './namedfiles.js';
 import { lockIcon, trackerBannerText, trackerProps, shellOptions } from './taskedit-lock.js';
 
 export { trackerProps, trackerBannerText, shellOptions };
@@ -40,7 +39,7 @@ export function isSaveKey(ev) {
 export function renderShell(id, { store, state = 'open', readOnly = false, onSave, history = [], comments = [], project, postComment,
   isNew = false, actions = {}, onCreated, onTriage, onAddToPool, confirm, version = null, onReload,
   clipboard = globalThis.navigator?.clipboard, phone = isPhoneLayout(), tracker = readOnly, trackerUrl = null, onBack,
-  markers = {}, imageProject = project, lastSyncedAt = null, openTracker, writablePaths = [] } = {}) {
+  markers = {}, imageProject = project, lastSyncedAt = null, openTracker } = {}) {
   const changes = store || createChangeStore({ title: { label: 'Title', value: '' }, text: { label: 'Text', value: '' } });
   const labelList = changes.get('labels');
   const panel = sidePanel({ isNew, readOnly,
@@ -81,15 +80,6 @@ export function renderShell(id, { store, state = 'open', readOnly = false, onSav
       panel.sections.Paths.querySelector?.('.te-path-input')?.focus?.();
     },
   } });
-  // New task: warn when the text names a file the writable paths do not cover (task 595).
-  const nonWritable = h('p', { class: 'muted small te-nonwritable', 'data-part': 'nonwritable-warning', role: 'status' });
-  const drawNonWritable = () => {
-    const text = isNew ? nonWritableWarning(`${changes.get('title') || ''}\n${changes.get('text') || ''}`, writablePaths) : '';
-    nonWritable.textContent = text;
-    nonWritable.hidden = !text;
-  };
-  changes.subscribe(drawNonWritable);
-  drawNonWritable();
   const header = h('header', { class: 'te-header', 'data-part': 'te-header' }, head);
   const progress = h('div', { class: 'te-progress', 'data-part': 'te-progress', 'aria-hidden': 'true' });
   progress.hidden = true;
@@ -130,7 +120,7 @@ export function renderShell(id, { store, state = 'open', readOnly = false, onSav
       phoneView.sheet);
   } else {
     const columns = h('div', { class: 'te-columns', 'data-part': 'te-columns' },
-      h('div', { class: 'te-text', 'data-part': 'te-text' }, editor, nonWritable),
+      h('div', { class: 'te-text', 'data-part': 'te-text' }, editor),
       h('aside', { class: 'te-side', 'data-part': 'te-side' }, panel));
     page.append(
       header,
