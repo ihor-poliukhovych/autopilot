@@ -176,6 +176,14 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             text.Append(report.FactsTable());
         }
 
+        if (Evals.LabNote.Line(request.Diff) is { } lab)
+        {
+            text.AppendLine("## Lab");
+            text.AppendLine();
+            text.AppendLine(lab);
+            text.AppendLine();
+        }
+
         text.AppendLine("## Waiting for a person");
         text.AppendLine();
         text.AppendLine($"To take the change: `git merge {request.BranchName}` on your base branch after reviewing it, or open a pull request from the branch.");
