@@ -11,6 +11,7 @@ import { descriptionNodes, imageInput } from './attachments.js';
 import { parseAcceptance, composeBody, acceptanceField, acceptanceBlock } from './acceptance.js';
 import { runTriageQueue } from './tasks-triage.js';
 import { renderTable, treeRows, triagePill, labelClass, dayTime } from './tasks-table.js';
+import { writableHint } from './writablehint.js';
 
 const TRACKER_NOTE = /live in its tracker/i;
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -551,6 +552,7 @@ function showAddForm(ctx, holder, reload) {
     } catch (e) { toast(e.message, true); if (submit) submit.disabled = false; }
     finally { adding = false; }
   });
+  writableHint(form, ctx.key, [title, body]);
   holder.children[0].after(form);
   title.focus();
 }
