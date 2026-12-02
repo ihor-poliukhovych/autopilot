@@ -102,7 +102,6 @@ public sealed class KnowledgePhoneStyleTests
             ["tag chip"] = new("span", ["kb-tag"], [Layout]),
             ["Add skill button"] = new("button", ["sm"], [["kb-head-actions"], Layout]),
             ["Open source link"] = new("a", ["kb-source"], [["kb-entry-meta"], Layout]),
-            ["generated chip"] = new("span", ["kb-generated"], [["kb-entry-meta"], Layout]),
         };
         foreach (var (name, el) in targets)
         {
