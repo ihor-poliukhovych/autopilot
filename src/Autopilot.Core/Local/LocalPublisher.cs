@@ -158,6 +158,23 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             AppendList(text, noted.Notes!);
         }
 
+        if (evidence.SecondOpinion is { } second)
+        {
+            text.AppendLine("## Second opinion (advice only)");
+            text.AppendLine();
+            text.AppendLine($"Read by a second reviewer on the model `{second.Model}`. It is advice: it did not change the verdict above and it did not touch any file.");
+            text.AppendLine();
+            if (second.Findings.Count == 0)
+            {
+                text.AppendLine("It found nothing to report.");
+                text.AppendLine();
+            }
+            else
+            {
+                AppendList(text, second.Findings.Select(f => $"`{f.File}:{f.Line}`: {f.Text}").ToList());
+            }
+        }
+
         text.AppendLine("## Gate result");
         text.AppendLine();
         text.AppendLine(request.Decision.Outcome == GateOutcome.Passed ? "Passed." : "Rejected.");

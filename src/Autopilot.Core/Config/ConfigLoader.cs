@@ -271,6 +271,8 @@ public static class ConfigLoader
             problems.Add("spec.uiPaths and spec.uiWords must be lists. Remove them to use the defaults, or use [] for none.");
         }
 
+        ValidateSecondOpinion(config, problems);
+
         foreach (var name in config.PassEnvironment ?? [])
         {
             if (string.IsNullOrWhiteSpace(name))
@@ -315,6 +317,35 @@ public static class ConfigLoader
             || normalized.StartsWith("**/" + AutopilotConfig.FolderName, StringComparison.OrdinalIgnoreCase)
             || normalized.StartsWith(".autopilot*", StringComparison.OrdinalIgnoreCase)
             || normalized.StartsWith(".*", StringComparison.Ordinal);
+    }
+
+    private static void ValidateSecondOpinion(AutopilotConfig config, List<string> problems)
+    {
+        var second = config.SecondOpinion;
+        if (second is null)
+        {
+            problems.Add("secondOpinion is missing. Remove the \"secondOpinion\" key to use the defaults.");
+            return;
+        }
+
+        if (!second.Enabled)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(second.Model))
+        {
+            problems.Add("secondOpinion.model is empty. Name the model of the second opinion, or set secondOpinion.enabled to false.");
+            return;
+        }
+
+        ValidateModelSettings("secondOpinion.", second.Model, null, problems);
+        var same = new[] { config.Roles?.Reviewer?.Model, config.Model }
+            .Any(m => !string.IsNullOrWhiteSpace(m) && string.Equals(m.Trim(), second.Model.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (same)
+        {
+            problems.Add($"secondOpinion.model is \"{second.Model}\", the same as the reviewer's model. A second opinion must use a different model.");
+        }
     }
 
     private static void ValidateModelSettings(string prefix, string? model, string? effort, List<string> problems)
