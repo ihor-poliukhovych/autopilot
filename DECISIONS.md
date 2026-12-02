@@ -3,345 +3,7 @@
 Short records of choices made while building Dev Autopilot. Newest at the bottom.
 Status is one of: proposed, accepted, rejected, superseded.
 
-## D-001 A tool, not a demo (accepted)
-
-Dev Autopilot is a reusable tool that anyone can install and connect to their own
-project, not a one-off showcase. The example project in `examples/` exists to try the
-tool and to run evals.
-
-## D-002 Written from scratch (accepted)
-
-All code and text in this repository are written from scratch. Only general,
-widely known engineering ideas are reused (worktree per task, a gate in code,
-read-only diagnostics, evals with repeated runs). `VERIFY.md` records the checks
-run before each change of visibility.
-
-## D-003 Agent runs through Claude Code on a subscription (accepted)
-
-The agent runs as Claude Code in headless mode (`claude -p`), signed in with a
-Claude subscription. No API key is needed or supported for now.
-
-Why: it works with the plan people already have, and Claude Code ships good file and
-search tools. Limits are still enforced in code: per-role tool lists on the command
-line, isolated settings sources, and a PreToolUse hook that checks every call.
-
-Trade-off: runs use the subscription's usage limits, and turn and token numbers come
-from Claude Code's JSON output rather than from our own API client. An API-key runner
-can be added later behind the same `IAgentRunner` interface.
-
-## D-004 Local tasks by default, integrations as modules (accepted)
-
-With no configuration the tool reads tasks from `.autopilot/tasks/*.md` and writes
-results to `.autopilot/out/`. Integrations are modules switched on in
-`autopilot.json`. Azure DevOps (work items and draft pull requests) comes first,
-GitHub later.
-
-## D-005 Project settings live in the project, out of the agent's reach (accepted)
-
-Settings are in `.autopilot/autopilot.json` inside the project. The agent cannot
-write to `.autopilot/`: the hook denies it and the gate rejects any diff touching it.
-Organisation-specific settings stay in the project that uses them.
-
-## D-006 Secrets (accepted)
-
-Secrets are read only from user environment variables with the `AUTOPILOT_` prefix,
-for example `AUTOPILOT_ADO_PAT`. Never written to files or settings.
-
-## D-007 Model per role (accepted)
-
-The model is configurable per role in `autopilot.json`. Default: Claude Code's
-default model. Eval reports name the model next to every number.
-
-## D-008 Licence (proposed)
-
-MIT.
-
-## D-009 Visibility (accepted)
-
-The GitHub repository starts private. It becomes public only after the owner has
-reviewed it and the checks in `VERIFY.md` pass.
-
-## D-010 Publishing is allowed (accepted, 2026-11-26)
-
-The author confirmed that his work agreements allow publishing this tool, which was
-written from scratch without any employer or client code or data. The repository is public.
-
-## D-011 Name: Dev Autopilot (accepted, 2026-11-26)
-
-Product name "Dev Autopilot", repository `dev-autopilot`, NuGet package `DevAutopilot`.
-Projects and code namespaces are `DevAutopilot.*`, and the default Azure DevOps tag and
-the local working folders are `dev-autopilot`. The command stays `autopilot` and the
-settings folder stays `.autopilot/`, because people type them by hand.
-
-
-## D-012 Project data lives in a per-user workspace (accepted, 2026-11-26)
-
-Dev Autopilot is generic: projects are added at run time and none is built in. Settings,
-tasks and run output of a project live in a per-user workspace, `%USERPROFILE%\.dev-autopilot`
-(`--workspace` or `AUTOPILOT_WORKSPACE` override it), never in the project's repository.
-The workspace has one SQLite database `autopilot.db` (Microsoft.Data.Sqlite, numbered
-embedded SQL migrations, a `schema_version` table) holding the project registry (key,
-display name, repository folder, base branch, task source `local` or `azure-devops`,
-settings json), and a `projects/<key>/` folder with `autopilot.json`, `tasks/` and `out/`.
-Removing a project only unlinks it; its data is deleted only with `--delete-data --yes`.
-`--project` takes a registered key first and otherwise a repository folder, so the
-repository-local `.autopilot/` flow keeps working unchanged. Rejected: files only (no
-way to list or query projects), and a database per project (harder to list and move).
-
-
-## D-013 Pool, jobs, runs and schedule live in the workspace database (accepted, 2026-11-26)
-
-The task pool, background jobs, run history, the per-project run lock and the night schedule
-are tables in `autopilot.db` (migration 002), not json files next to the project. The
-logic is in services in `DevAutopilot.Core` (`PoolService`, `PoolRunner`, `JobService`,
-`RunStore`, `ScheduleService`, `ProjectSettingsService`, `WorkItemListService`); the CLI only
-parses arguments and prints, so the web UI calls the same services.
-
-- One run per project: a lock row with the process id; a row whose process is gone is stale
-  and is taken over. Pool runs, direct `implement` and jobs all take it.
-- A job is one detached process with a row (status, current step, times) and `log.txt`.
-  Cancel kills that process tree only and frees the lock it held.
-- A pool run stops on infrastructure errors (signed out, usage limit, program missing), because
-  every later item would fail the same way. Other failures are reported and the run goes on.
-- Every run stores the gate verdict ("would have merged") and, once a person records it
-  (`decide`), what they did. `stats` counts agreement; trust levels will use it later.
-- The schedule uses Task Scheduler (`schtasks`, current user, no administrator rights) or one
-  marked crontab line, behind `IScheduler`. Without `--yes` only the plan is printed.
-- `merge.by` accepts only `human`. `autoQueue` and `trust` are parsed and validated, with no
-  behaviour yet. Azure DevOps `auth: "service-principal"` takes tenant, client id and secret
-  from variables named in the settings; values are never stored.
-
-Rejected: a `pool.json` file (no safe concurrent writes, no query), and a job queue daemon
-(one detached process per job is enough for a local tool).
-
-
-## D-014 Local tasks are the hub; trackers sync to them (accepted, 2026-11-26)
-
-Tasks, comments and history of a project are tables in `autopilot.db` (migration 003), with a
-number per project that is never reused. `LocalTaskService` holds the logic; `task ...` commands
-only parse and print. A registered project whose task source is `local` reads its work items from
-these tables, and the gate verdict, triage reason and draft location are appended to the task's
-history. A tracker is a thin adapter behind `IWorkItemTracker` (read items in, write labels,
-comments, state and draft link out); `TaskSyncService` matches by external id and sends each
-comment and result once. See docs/TRACKERS.md.
-
-- The repository-local `.autopilot/tasks/*.md` flow is unchanged for a plain folder. A registered
-  project that still has task files in its workspace folder and no database tasks keeps reading
-  the files until `task import-files` moves them, so nothing disappears silently.
-- Rejected: task files as the single source (no comments or history, no safe concurrent writes,
-  nothing to link to a tracker), and a database row per tracker with its own model (every tracker
-  would need its own triage, list and pool code).
-- The Azure DevOps module still serves its work items directly; moving it onto the sync service
-  is a later step.
-
-
-## D-015 Azure DevOps write-back is idempotent, draft-only and checked in words (accepted, 2026-11-26)
-
-The Azure DevOps module is complete for read and write-back, as services behind interfaces
-(`IAzureDevOpsReader`, `IAzureDevOpsWriteback`, `IAzureDevOpsPullRequests`,
-`IAzureDevOpsConnectionChecker`) so a UI can call them without the CLI. Settings come from the
-project's module settings (`organizationUrl`, `project`, `query`, `auth`, variable names, `stateMap`,
-`maxItems`); secrets are only ever environment variable names.
-
-- Every write reads first and changes only what differs. Comments carry a visible `ref:<kind>:<key>`
-  line that later calls search for; a visible marker survives HTML sanitising, a hidden one may not.
-  Tags and state go in one revision-guarded patch, retried once from a fresh read.
-- Items already in a finished state are never moved by `stateMap`.
-- Pull requests are drafts. The module has no call to mark ready, vote, auto-complete or complete,
-  so merging stays with a person; a test checks that no request it sends can do so.
-- The write check uses `validateOnly`, so connection checks never change data. The checks return
-  plain words and a fix hint, and are shared by `doctor`, `autopilot ado check` and a future wizard.
-- The services have their own types for now. The tracker-neutral `IWorkItemTracker` (D-014) comes from the
-  local-tasks work; an adapter maps one to the other after both are merged (see docs/AZURE-DEVOPS.md).
-
-Rejected: updating a comment in place (needs the comment id and loses history), and a hidden
-HTML-comment marker (not reliably kept by Azure DevOps).
-
-## D-016 The UI is a local minimal API with static pages (accepted, 2026-11-26)
-
-`autopilot ui` serves `DevAutopilot.Web`: ASP.NET minimal API endpoints and plain HTML, CSS and
-JavaScript modules compiled into the assembly. No Node toolchain, no framework, no outside
-requests, so the tool stays one package that works offline. Endpoints only call services; the
-rules stay in the core library and in `SetupService`, `TaskOperations`, `PoolOperations` and
-`RunOperations`, which the tests call through an in-memory host.
-
-- Access: 127.0.0.1 only; changes need a custom header and a matching `Origin`; only local host
-  names are served; a strict content policy. The UI is for one person on one computer, not a
-  shared server. (The one-time sign-in key was replaced by D-020.)
-- Setup is one draft object. The wizard and the settings page edit it and the same code turns it
-  into the settings file, so there is one place that decides what a valid project is. The checks
-  are the `doctor` checks, run against a temporary copy of the draft. A step passes only if its
-  checks ran and passed; the server repeats the cheap ones when creating the project.
-- The web project cannot reference the command line project (which references it), so the
-  command line supplies the `doctor` checks, the folder defaults and the tracker modules behind
-  three small interfaces. Tests replace them with fakes.
-- Secrets: only environment variable names are stored. Fields for names refuse values that do not
-  look like a name, so a pasted token never reaches the settings file.
-- Settings gain an optional `identity` (name and address of the agent's commits), and local tasks
-  can be edited (`LocalTaskService.Update`); an edit changes the text hash, so stored triage shows
-  as stale. A person's answer to a triage question is added to the task as a comment and as a
-  section of its text.
-- Rejected: a Node front end (a second toolchain for a local tool), serving the UI on a network
-  address with accounts (a different product with a different threat model), and polling the
-  filesystem instead of calling the services.
-
-## D-017 Adding a project starts from an analysis of the folder (accepted, 2026-11-26)
-
-A six step wizard asked people for values the folder already knows. Now a person picks a folder and
-`ProjectAnalyzer` (core library) suggests every setting; the person reviews and edits.
-
-- Deterministic and read-only: it lists the folder (bounded: dependency and build folders, most dot
-  folders and links are skipped, at most 30,000 entries, depth 5) and asks git read-only questions
-  (`config --get-regexp`, `for-each-ref`, `symbolic-ref`). No model, no network, nothing written.
-- Every value is a `Detected`: the value, the file or rule that produced it, and a confidence
-  (high: a file or git setting says exactly this; medium: a convention or a choice among several;
-  low: a fallback). Values that are low confidence or unknown become `needsInput` questions; the
-  rest is only shown. Secrets are never detected: for Azure DevOps only the variable name is asked.
-- A folder inside a repository means the whole repository, because a project is a repository.
-- Several stacks in one repository: the root stack (dotnet, node, python, go, rust, maven,
-  gradle, in that order) provides the commands, with medium confidence; the other stacks'
-  commands are listed as alternatives. Node commands install first, because the gate builds on a
-  clean checkout. Python's build is only a syntax check and is marked low.
-- Risk paths: conventional folders and file kinds that exist in the folder (project, lock, pipeline,
-  settings, migration and infrastructure files), plus a fixed precaution set (`.claude/**`,
-  authentication, security, secrets). Context candidates: rule documents (CLAUDE.md, AGENTS.md,
-  `.claude/rules`, decision and architecture folders), capped by the 40 KB prompt budget.
-- A remote on `dev.azure.com` or `visualstudio.com` (https or ssh) fills organisation, project and
-  repository and suggests Azure DevOps; GitHub and others suggest local tasks. Credentials in a
-  remote address are dropped.
-- The wizard keeps one `ProjectDraft`: Analyze fills it, a single review page edits it and runs the
-  same live checks as before, and the old step by step view stays as *Advanced*. The CLI offers
-  `project analyze` and `project add --detect`.
-- Rejected: asking a model to configure the project (not reproducible, costs subscription use, and
-  the result could not be tested); it stays an optional later step (see the roadmap). Also rejected:
-  making `init` use the analyzer now, which would change settings of existing projects.
-
-
-## D-018 Start the Azure CLI by its full path; import is read only (accepted, 2026-11-26)
-
-On Windows `az.cmd` started by its bare name from another process prints "Failed to load python
-executable." and exits 1, because the batch file cannot find its own folder. The token provider
-resolves `az.cmd` or `az.exe` from `PATH`, starts it by full path and removes `PYTHONHOME` and
-`PYTHONPATH` for the child. `autopilot ado import` reads the configured query and writes only local
-tasks (matched by work item number, so it is idempotent); it never writes to Azure DevOps. The import is a
-core service (`TrackerImportService`) that the command line and the web UI both call; the UI offers a
-preview (dry run) first and a confirmed import in the project settings.
-
-
-## D-019 Rename the product to Autopilot (accepted, 2026-11-27)
-
-The product, repository (`autopilot`), NuGet package id (`Autopilot`), projects and namespaces
-(`Autopilot.*`) and the solution (`Autopilot.slnx`) drop the "Dev" prefix. The command stays
-`autopilot`. D-011 and the older records keep the old name as history. Check that the NuGet
-package id `Autopilot` is free before the first publish; if it is not, only `PackageId` changes.
-
-Compatibility, because real workspaces exist:
-- The default workspace is `%USERPROFILE%\.autopilot`. On the first start with the default
-  location, if that folder does not exist and `.dev-autopilot` does, the old folder is moved (not
-  copied) and a note file is left in it. If both exist the new one is used and a message names the
-  old one; nothing is overwritten or deleted. If the move fails, the old folder is used for that run.
-  `--workspace` and `AUTOPILOT_WORKSPACE` are unchanged and never trigger a move.
-- The default Azure DevOps tag is now the `queryTag` setting, default `autopilot`. A project that
-  stores a `query` or a `queryTag` is unchanged; one that relied on the implicit old default must
-  set `queryTag` to `dev-autopilot` (or tag its items `autopilot`).
-- The scheduled job name is `autopilot-<key>`. A job installed as `dev-autopilot-<key>` keeps
-  running; `schedule show` finds it and `schedule remove` / `set` remove it.
-- Registered project keys, stored settings and task data are data and are not rewritten. A project
-  whose settings name the old solution file (`DevAutopilot.slnx`) needs that command edited.
-
-## D-020 The UI needs no sign-in on this computer (accepted, 2026-11-27)
-
-The tool runs on one local machine and is not hosted, so a one-time link in a log was friction
-without much protection. The UI now listens on loopback and needs no key. The protection stays,
-invisible: a strict `Host` check (DNS rebinding) and an `Origin` plus custom header check on every
-change. A persistent key (`ui.requireKey`, `autopilot ui link`, a one-year cookie) is opt-in for
-shared machines and mandatory off loopback. The port is picked once per machine from 5100-5999 and
-saved in the workspace so the address is stable. `autopilot ui install` starts it at sign-in with
-per-user means only (Startup script, systemd user unit, launchd agent). Tracker lists are cached
-for 30 seconds and refreshed in the background, so a page does not wait for the tracker each time.
-
-
-## D-021 Unattended pool, pool master and integration branch (accepted, 2026-11-28)
-
-The pool can run without a person watching (`pool.unattended`, `pool run --unattended`). A pool master,
-a read-only `claude -p` run, answers needs-human questions and classifies failures. The model only
-suggests: code checks every answer, parks the task when the topic is in `pool.alwaysAsk`
-(secrets, stored data, contracts, paid things, settings, rules), when the answer is not reversible or the
-per-run decision limit is used up, and never lets the master touch those topics. All decisions are stored
-and a person can undo one; the number of undone decisions is kept for the trust levels.
-
-Up to four agents work at once (`pool.concurrency`, read again before each task starts). Tasks that may
-write the same files or depend on each other run one after the other; each task has its own lock and the
-budget is shared.
-
-Task PRs go into an integration branch by default (`pool.integration`): the pool merges a task into
-`integration/<name>` only after build and tests pass, never into the base branch, never marks a PR ready.
-A person merges the one final draft PR. Turning this off is an explicit setting.
-
-Schedules take a date, a repeat, a stop time and a task limit, and a missed run is started at the next
-sign-in. Details: [docs/POOL.md](docs/POOL.md).
-
-## D-022 External systems are tools of the agent, built when someone asks (accepted, 2026-11-28)
-
-The agent never learns an external API and never calls one directly: no `az`, `gh`, `curl` or raw REST
-in its prompt or its allowed commands. Every external system (a tracker, a git host, CI, logs) is a
-connector that offers typed tools with a tier (read, write, destructive), per-project enablement, an
-audit record for every write, and one MCP server that hosts them for people, Claude Code sessions and
-agent runs.
-
-A connector is built only when someone needs it. No connector is added on speculation. When a user asks
-for an integration with a new system, it is implemented as tools on this framework, not as a one-off
-script, a direct API call from the agent, or a manual step in the UI.
-
-## D-023 Pool tasks do not wait for each other's files; conflicts are resolved before the gate (accepted, 2026-11-29)
-
-Measured on 29.11: four slots, but on average 1.9 busy. Tasks waited for each other on hot files
-(`app.css` held about 14 tasks behind one), and every task was built and tested three times: the base and
-the branch in the gate, and again after the merge into the integration branch, inside the merge lock that
-all agents share.
-
-Decision: before its gate a task merges the current head of the integration branch into its own branch.
-A conflict is resolved in place by one implementer run; when that fails the merge is undone and the
-conflict shows at the merge into the integration branch, as before. The gate then checks the files that
-will be merged, so the post-merge check is skipped when the merged tree equals the gated tree
-(`pool.integration.verify: changed`). `pool.overlap` is `off` by default and the default hot file list is
-empty; `serial-list` stays for files that clash without a text conflict, such as numbered migrations.
-The gate cache is keyed by tree, not commit, and keeps the branch's result, so the next task's base is
-not built again.
-
-Consequences: one full build per task instead of three in the common case, and the merge lock lasts
-seconds. A conflict costs one implementer run instead of a whole new attempt. An unresolvable conflict
-still parks the task. Alternative rejected: more hot files, which serialized the pool.
-
-## D-024 A task is not triaged while its dependency is still open (accepted, 2026-11-29)
-
-About 50 of 77 Inbox questions on 29.11 asked whether to wait for a dependency that had not merged
-("there is no Pipeline/Full folder"). The pool triaged queued tasks ahead of time, also the ones behind a
-depends-on.
-
-Decision: background triage skips a task while one of its dependencies is in the pool, and the Inbox hides
-the question of a task whose dependency is still open. The task is triaged again when its dependency is
-done (the stored verdict goes stale when the integration branch moves).
-
-Consequences: fewer agent runs and an Inbox with only real questions. A question that is about something
-else than the dependency waits until the dependency is done.
-
-## D-025 A big task runs as vertical slices on one branch, not as new items (accepted, 2026-11-29)
-
-Triage asked to split tasks that were "too big for one agent task", and neither triage nor the pool
-master can create items, so the same question came back after every answer. Splitting into new items is
-also wrong in general: tasks can come from an outside tracker, where the tool must not add items on its
-own, and a chain of small items costs a full triage, review and gate each and runs one after another.
-
-Decision: a big task gets a plan of 2 to 6 vertical slices and runs as one task on one branch. A slice is
-a thin end-to-end change through every layer it needs (a tracer bullet first), with its own tests, that
-builds and passes before the next slice starts. Layers (all models, then all endpoints, then the UI) are
-not slices. One review, one gate and one merge for the whole task; the gate limits take the slice count
-into account. Task 565 builds it.
-
-Consequences: no items are created in a tracker, a person is not asked to split, and each slice is
-checked by the build and tests. Splitting into items stays for work that is really independent and can
-run in parallel slots.
+Decisions D-001 to D-025 moved to `docs/adr` (see `docs/adr/README.md` for the D-number to ADR mapping).
 
 ## D-026 Front-end repositories are detected as front-end repositories (accepted, 2026-11-29)
 
@@ -1254,3 +916,44 @@ Decision:
 
 Consequences: the reason text names the limit, not the reading, so the slot detail does not change at every look. The
 default limits are guesses until measured. A task queued behind the gate is not shown anywhere but its slot detail.
+
+## D-071 A task can store a goal check that Autopilot runs itself, within caps (accepted, 2026-12-02)
+
+Context: task 219 asks that the implementer keeps working until a stated command passes. The risks are a loop without an
+end and a model that says "done" when it is not. Running a stored command is also a security question. The owner chose to
+settle the design first and then build the first slice.
+
+Decision:
+
+- **Stored per task, set by a person.** The command and its caps are a row in the workspace table `task_goal_checks`
+  (`GoalCheckStore`, created by the store itself like D-030). It is not read from the task text, because the pool master
+  and the spec step edit that text. The row is written only by `autopilot task check set <id> "<command>"` (and cleared by
+  `task check clear`). A history line names who set it. The site does not write it yet.
+- **Autopilot runs it, the exit code decides.** The new pipeline step `goal-check` runs after the implementer (Simple
+  pipeline: in the Implement stage; Full: after green-test) and before the review. It uses the same shell path as the
+  build and test commands (`RunCommandAsync`: the child gets the allow-listed environment, in the task's worktree). Exit
+  code 0 passes. The implementer's own claims are never read. A task without a stored check passes through the step.
+- **The command policy is the agents' shell policy.** `GoalCheckPolicy` runs the command through
+  `ToolPolicyEvaluator` as a Bash call of the implementer role: a configured project command exactly as written, or a
+  command of the role's allowed list, with no chaining, redirection, substitution, variables or quotes and none of the
+  forbidden argument prefixes. It is checked when a person sets the command and again before every run. A command that
+  fails the check is not run and the run is rejected. Autopilot never writes a goal check and an agent cannot.
+- **Caps are mandatory and conservative.** Rounds: 3 checks by default, at most 6 (a fix round runs between two checks).
+  Minutes: 30 for the whole loop, at most 120; a command still running at the deadline is stopped and counts as failed.
+  Spend: 5 USD for the fix rounds by default, at most 20; it is the API-price equivalent the agent CLI reports
+  (`CostUsd`) and is checked before each fix round, so a run can pass the cap by at most one round. A task may lower a cap
+  or raise it up to the ceiling, never past it. The loop also stops when a fix round changes nothing.
+- **Each round is recorded and shown.** Each check is a stored step with role `goal-check` and its round (the same
+  `agent_runs` rows as every step), with the outcome `passed`, `capped` or `no-change`. The pipeline page and the log show
+  it as "Goal check N" in the Implement stage; a failed round shows its reason. The output of each check is kept in the run
+  folder as `goal-check-round-N.txt`.
+- **A stop is a rejection.** At a cap, or after a fix round that changed nothing, the run is rejected with the finding
+  `goalcheck.failed` that names the cap. The merge gate still runs after a pass: the goal check adds a condition and never
+  replaces one.
+
+Rejected: reading the command from the task text (an agent can change it), letting the agent choose or run the command and
+report the result (the model would declare success), and no cap on spend (a loop that costs without an end).
+
+Consequences: the next slices are the site (a field on the task page that shows and sets the check and a round list) and
+spend for the whole run instead of the fix rounds only. The pipeline definitions have a new step id, so a custom
+definition without it never runs a goal check.

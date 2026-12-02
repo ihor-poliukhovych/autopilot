@@ -71,6 +71,7 @@ public sealed partial class AutopilotPipeline
         ("implement", p => new ImplementStep(p)),
         (FixStepId, p => new ImplementStep(p, fix: true)),
         (GreenTestStepId, p => new GreenTestStep(p)),
+        (GoalCheckStepId, p => new GoalCheckStep(p)),
         ("review", p => new ReviewStep(p)),
         (PipelineRegistry.GateStepId, p => new GateStep(p)),
         ("publish", p => new PublishStep(p)),

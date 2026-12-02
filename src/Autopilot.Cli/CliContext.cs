@@ -82,6 +82,9 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
     /// <summary>The HTTP handler of <c>notify test</c> (tests pass a fake). Null means the real network.</summary>
     public HttpMessageHandler? WebhookHandler { get; init; }
 
+    /// <summary>The adapter <c>feedback confirm</c> sends through (tests pass a fake). Null means none is configured.</summary>
+    public Core.Feedback.IFeedbackAdapter? FeedbackAdapter { get; init; }
+
     /// <summary>Reads the open GitHub issues for the intake. Null: gh, then the public REST API. A test gives a fake.</summary>
     public Core.Intake.IGitHubIssueReader? IssueReader { get; init; }
 
