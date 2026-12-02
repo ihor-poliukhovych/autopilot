@@ -293,6 +293,8 @@ public sealed class TaskOperations(WebUiOptions options)
     /// <summary>The task tree. A group's counts are taken over all its descendant leaf tasks.</summary>
     public async Task<IReadOnlyList<TaskTreeNode>> TreeAsync(ProjectScope scope, CancellationToken ct)
     {
+        // A tracker project has no local tree: its work items are a flat list (GET /tasks), so the tree is empty.
+        if (scope.LocalTasks is null && !scope.LegacyTaskFiles) return [];
         var roots = Local(scope).Tree();
         var entries = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
         var needsYou = entries.Where(i => i.Triage is { Label: "needs-human" }).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
