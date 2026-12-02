@@ -29,8 +29,11 @@ public static class AgentRunRoles
     /// <summary>The Spec step: requirements, UX and UI requirements and the mockup of a task, before the implementer.</summary>
     public const string Spec = "spec";
 
+    /// <summary>The goal check (D-071): Autopilot runs the command a person stored on the task; one step per round, no agent.</summary>
+    public const string GoalCheck = "goal-check";
+
     /// <summary>True for a step that runs no agent and so has no tokens and no cost.</summary>
-    public static bool IsHarnessStep(string role) => role is Gate or Publish or Merge;
+    public static bool IsHarnessStep(string role) => role is Gate or Publish or Merge or GoalCheck;
 }
 
 /// <summary>One stored step of a task's run. <see cref="EndedAt"/> is null while it runs.</summary>

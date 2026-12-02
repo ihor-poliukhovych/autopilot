@@ -916,3 +916,44 @@ Decision:
 
 Consequences: the reason text names the limit, not the reading, so the slot detail does not change at every look. The
 default limits are guesses until measured. A task queued behind the gate is not shown anywhere but its slot detail.
+
+## D-071 A task can store a goal check that Autopilot runs itself, within caps (accepted, 2026-12-02)
+
+Context: task 219 asks that the implementer keeps working until a stated command passes. The risks are a loop without an
+end and a model that says "done" when it is not. Running a stored command is also a security question. The owner chose to
+settle the design first and then build the first slice.
+
+Decision:
+
+- **Stored per task, set by a person.** The command and its caps are a row in the workspace table `task_goal_checks`
+  (`GoalCheckStore`, created by the store itself like D-030). It is not read from the task text, because the pool master
+  and the spec step edit that text. The row is written only by `autopilot task check set <id> "<command>"` (and cleared by
+  `task check clear`). A history line names who set it. The site does not write it yet.
+- **Autopilot runs it, the exit code decides.** The new pipeline step `goal-check` runs after the implementer (Simple
+  pipeline: in the Implement stage; Full: after green-test) and before the review. It uses the same shell path as the
+  build and test commands (`RunCommandAsync`: the child gets the allow-listed environment, in the task's worktree). Exit
+  code 0 passes. The implementer's own claims are never read. A task without a stored check passes through the step.
+- **The command policy is the agents' shell policy.** `GoalCheckPolicy` runs the command through
+  `ToolPolicyEvaluator` as a Bash call of the implementer role: a configured project command exactly as written, or a
+  command of the role's allowed list, with no chaining, redirection, substitution, variables or quotes and none of the
+  forbidden argument prefixes. It is checked when a person sets the command and again before every run. A command that
+  fails the check is not run and the run is rejected. Autopilot never writes a goal check and an agent cannot.
+- **Caps are mandatory and conservative.** Rounds: 3 checks by default, at most 6 (a fix round runs between two checks).
+  Minutes: 30 for the whole loop, at most 120; a command still running at the deadline is stopped and counts as failed.
+  Spend: 5 USD for the fix rounds by default, at most 20; it is the API-price equivalent the agent CLI reports
+  (`CostUsd`) and is checked before each fix round, so a run can pass the cap by at most one round. A task may lower a cap
+  or raise it up to the ceiling, never past it. The loop also stops when a fix round changes nothing.
+- **Each round is recorded and shown.** Each check is a stored step with role `goal-check` and its round (the same
+  `agent_runs` rows as every step), with the outcome `passed`, `capped` or `no-change`. The pipeline page and the log show
+  it as "Goal check N" in the Implement stage; a failed round shows its reason. The output of each check is kept in the run
+  folder as `goal-check-round-N.txt`.
+- **A stop is a rejection.** At a cap, or after a fix round that changed nothing, the run is rejected with the finding
+  `goalcheck.failed` that names the cap. The merge gate still runs after a pass: the goal check adds a condition and never
+  replaces one.
+
+Rejected: reading the command from the task text (an agent can change it), letting the agent choose or run the command and
+report the result (the model would declare success), and no cap on spend (a loop that costs without an end).
+
+Consequences: the next slices are the site (a field on the task page that shows and sets the check and a round list) and
+spend for the whole run instead of the fix rounds only. The pipeline definitions have a new step id, so a custom
+definition without it never runs a goal check.
