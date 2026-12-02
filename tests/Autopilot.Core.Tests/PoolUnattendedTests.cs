@@ -601,6 +601,47 @@ public sealed class PoolUnattendedTests : IDisposable
         Assert.Equal("3", Assert.Single(_state.Parked()).WorkItemId);
     }
 
+    // Task 637: a run that ran out of its time is not a failure the first time; the next attempt continues the not finished work.
+    [Fact]
+    public async Task The_first_timeout_of_a_task_continues_on_the_next_attempt_without_using_a_retry_and_a_second_one_counts()
+    {
+        Add("1", "2");
+        _master.Classify = _ => new FailureVerdict(FailureKind.Task, "Try again.", "It timed out.", null);
+        var timeout = "The implementer run failed: " + AgentTimeout.Message(TimeSpan.FromMinutes(60));
+        var attempts = new Dictionary<string, int>();
+        Task<ImplementResult> Implement(string id)
+        {
+            attempts[id] = attempts.GetValueOrDefault(id) + 1;
+            return Task.FromResult(id == "1" && attempts[id] == 1 ? Result(id, ImplementOutcome.Failed, timeout) : Result(id, ImplementOutcome.Published));
+        }
+
+        var result = await RunAsync(Implement);
+
+        Assert.Equal(2, attempts["1"]);
+        Assert.Equal(["1", "2"], result.Done.Select(d => d.WorkItemId).Order());
+        Assert.Equal(["1"], _tasks.Retried);
+        Assert.Contains(_tasks.Answers, a => a.Text.Contains("ran out of its time", StringComparison.Ordinal));
+        // No retry was used up and the master was not asked.
+        Assert.Equal(0, _state.Failures("1"));
+        Assert.Empty(_state.Decisions());
+    }
+
+    [Fact]
+    public async Task A_second_timeout_of_the_same_task_is_a_failure_like_any_other()
+    {
+        Add("1");
+        _master.Classify = _ => new FailureVerdict(FailureKind.Task, "Try again.", "It timed out.", null);
+        var timeout = "The implementer run failed: " + AgentTimeout.Message(TimeSpan.FromMinutes(60));
+        var calls = 0;
+
+        var result = await RunAsync(id => { calls++; return Task.FromResult(Result(id, ImplementOutcome.Failed, timeout)); });
+
+        // One free continuation, then the master's retry, then parked.
+        Assert.Equal(3, calls);
+        Assert.Empty(result.Done);
+        Assert.Equal("1", Assert.Single(_state.Parked()).WorkItemId);
+    }
+
     [Fact]
     public async Task A_failure_counted_by_an_earlier_pool_run_uses_up_the_retry_so_a_restart_gives_no_fresh_ones()
     {

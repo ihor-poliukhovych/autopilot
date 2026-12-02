@@ -151,6 +151,13 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             AppendList(text, review.Findings);
         }
 
+        if (evidence.Review is { Notes.Count: > 0 } noted)
+        {
+            text.AppendLine("### Reviewer notes (not blocking)");
+            text.AppendLine();
+            AppendList(text, noted.Notes!);
+        }
+
         text.AppendLine("## Gate result");
         text.AppendLine();
         text.AppendLine(request.Decision.Outcome == GateOutcome.Passed ? "Passed." : "Rejected.");

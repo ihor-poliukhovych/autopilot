@@ -353,9 +353,10 @@ public sealed class PipelineTests
         await pipeline.TriageAsync("001", CancellationToken.None);
         var result = await pipeline.ImplementAsync("001", CancellationToken.None);
 
-        // The reviewer asked for changes, but only one round is allowed: no fixes, no second review; the gate rejects.
-        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
-        Assert.Equal([AgentRole.Triage, AgentRole.Implementer, AgentRole.Reviewer], runner.Requests.Select(r => r.Role));
+        // The reviewer asked for changes, but the review step has one round: no fixes there. The gate then gives one fix round (task 641)
+        // and the reviewer reads the change again.
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal([AgentRole.Triage, AgentRole.Implementer, AgentRole.Reviewer, AgentRole.Implementer, AgentRole.Reviewer], runner.Requests.Select(r => r.Role));
     }
 
     [Fact]

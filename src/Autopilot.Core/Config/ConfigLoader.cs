@@ -249,6 +249,11 @@ public static class ConfigLoader
                 }
 
                 AddIfNotPositive(problems, $"roles.{name}.maxToolCalls", roleConfig.MaxToolCalls);
+                AddIfNotPositive(problems, $"roles.{name}.stallCalls", roleConfig.StallCalls);
+                if (roleConfig.TimeoutMinutes is { } minutes && minutes is <= 0 or > 24 * 60)
+                {
+                    problems.Add($"roles.{name}.timeoutMinutes is {minutes}. It must be between 1 and {24 * 60} (minutes). Remove it to use the default of {RoleConfig.DefaultTimeoutMinutes(role)}.");
+                }
                 if (roleConfig.AllowedTools is null || roleConfig.AllowedTools.Count == 0)
                 {
                     problems.Add($"roles.{name}.allowedTools is empty. The {name} agent needs at least Read, Grep and Glob.");

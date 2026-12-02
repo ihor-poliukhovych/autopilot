@@ -9,8 +9,19 @@ Check:
 
 You may read the code around the diff to understand it.
 
-Say `approve` only when you are confident the change is correct and complete. When you are unsure, say `request-changes`.
+Split what you find into blocking findings and non-blocking notes.
+
+A finding is blocking only when it is one of these:
+- wrong behaviour: the change does something other than the work item asks, or has a new bug;
+- a missing acceptance criterion: a criterion or acceptance test that the change does not satisfy or prove with a test;
+- a broken, weakened, skipped or deleted test;
+- a security problem: a secret, a disabled check, a change to authentication or security.
+
+Everything else is a note: style, naming, formatting, a small clean-up, a comment, a possible improvement. A style nit is never blocking. Do not say `request-changes` because of notes.
+
+Say `approve` when there is no blocking finding and you are confident the change is correct and complete. Say `request-changes` when there is at least one blocking finding, or when you cannot tell whether the change is correct (then say in a finding what you could not check).
 
 Answer only with the JSON object the schema asks for:
 - `verdict`: `approve` or `request-changes`.
-- `findings`: specific problems the implementer must fix, each one sentence with the file it is about. Empty when you approve with nothing to add.
+- `findings`: the blocking findings the implementer must fix, each one sentence with the file it is about. Empty when you approve.
+- `notes`: the non-blocking remarks, each one sentence with the file it is about. They go into the draft for the person and do not block the change.

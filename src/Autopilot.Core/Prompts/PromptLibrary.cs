@@ -149,6 +149,12 @@ public static class PromptLibrary
     /// A retry that continues from the previous attempt: which attempt, and what its reviewer and gate found.
     /// <paramref name="Interrupted"/> says the attempt did not finish, so nothing judged its change.
     /// </summary>
+    /// <summary>
+    /// A command the harness ran on the agent's work that failed: <paramref name="Name"/> is "build" or "test",
+    /// <paramref name="Output"/> the end of what it printed. The next implementer round gets it to fix.
+    /// </summary>
+    public sealed record CheckFailure(string Name, string Output);
+
     public sealed record RetryContinuation(int Attempt, IReadOnlyList<string> Findings, bool Interrupted = false);
 
     /// <summary>
@@ -167,6 +173,9 @@ public static class PromptLibrary
     /// <summary>The slice of a slice plan this implementer round works on (1-based), with the whole plan.</summary>
     public sealed record SliceStep(int Number, IReadOnlyList<TriageSlice> Plan)
     {
+        /// <summary>Set when the round before found this slice too big and split it: what it did so far is in the worktree, not committed.</summary>
+        public string? ReplanReason { get; init; }
+
         /// <summary>"slice K of N: title", as the run log and the Pool page show it.</summary>
         public string Label => SliceLabel(Number, Plan.Count, Plan[Number - 1].Title);
     }
@@ -191,7 +200,8 @@ public static class PromptLibrary
         MergeConflicts? conflicts = null,
         SliceStep? slice = null,
         IReadOnlyList<string>? redTests = null,
-        IReadOnlyList<string>? blockedPaths = null)
+        IReadOnlyList<string>? blockedPaths = null,
+        CheckFailure? checkFailure = null)
     {
         var text = new StringBuilder();
         if (conflicts is null && slice is not null)
@@ -202,6 +212,12 @@ public static class PromptLibrary
                 ? $"Slices 1 to {slice.Number - 1} are done and committed in this worktree: build on them and do not redo them."
                 : "This is the first slice: the tracer bullet through every layer the item touches.");
             text.AppendLine("Do only this slice; later slices come in their own rounds. When you finish, the build and the tests must pass: the harness runs them before the next slice starts. Answer with a self-review of this slice.");
+            text.AppendLine("If this slice is too big to finish in one round, do not fail it and do not leave it half done: split it. Finish what already builds and passes, and give `replan` in your answer with the slices that replace this one and every later one (at least two, each a thin end-to-end change). The harness runs the plan you gave.");
+            if (slice.ReplanReason is { Length: > 0 } replanned)
+            {
+                text.AppendLine($"The round before found this slice too big and split it ({replanned}). What it did so far is in this worktree, not committed yet: keep it if it is right, and finish only this smaller slice.");
+            }
+
             if (current.Description.Length > 0)
             {
                 text.AppendLine();
@@ -306,9 +322,26 @@ public static class PromptLibrary
 
             text.AppendLine();
         }
+        else if (checkFailure is not null)
+        {
+            text.AppendLine("Your earlier work on this item is committed in this worktree, but the harness ran the project's commands on it and one failed. Fix that, then answer with a new self-review of the whole change.");
+            text.AppendLine();
+        }
         else
         {
             text.AppendLine("Implement this work item.");
+            text.AppendLine();
+        }
+
+        if (checkFailure is not null)
+        {
+            text.AppendLine($"## The {checkFailure.Name} command failed");
+            text.AppendLine();
+            text.AppendLine($"The harness ran the project's {checkFailure.Name} command on your work and it failed. This is its output (the end of it). Fix the cause in the code, not by weakening, skipping or deleting a test. The harness runs the command again when you finish.");
+            text.AppendLine();
+            text.AppendLine("```");
+            text.AppendLine(checkFailure.Output.TrimEnd());
+            text.AppendLine("```");
             text.AppendLine();
         }
 

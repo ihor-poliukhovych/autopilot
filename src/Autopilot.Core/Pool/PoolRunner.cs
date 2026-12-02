@@ -1172,6 +1172,7 @@ public sealed class PoolRunner(
 
             var retriages = 0;
             var conflictRequeues = 0;
+            var timeoutContinues = 0;
             var firstAttempt = true;
 
             // A research task is done by the research agent: no triage, worktree, gate or merge. It ends with a report for a person.
@@ -1317,6 +1318,15 @@ public sealed class PoolRunner(
 
                     case ImplementOutcome.Rejected or ImplementOutcome.Failed when unattended && _options.Tasks is { } tasks:
                     {
+                        if (result.Outcome == ImplementOutcome.Failed && AgentTimeout.IsTimeout(result.Message) && timeoutContinues++ == 0)
+                        {
+                            // The first time a run runs out of its time (roles.<role>.timeoutMinutes) is not a failure: the pipeline
+                            // committed what was there as "not finished", and the next attempt continues from it. No retry is used up.
+                            await tasks.PrepareRetryAsync(id, ct).ConfigureAwait(false);
+                            await tasks.AnswerAsync(id, "The earlier attempt ran out of its time. What it did is committed on the branch as not finished: continue it from there and do not start over.", ct).ConfigureAwait(false);
+                            continue;
+                        }
+
                         var verdict = master is null
                             ? new FailureVerdict(FailureKind.Task, string.Empty, "No pool master, so the failure is treated as the task's own.", null)
                             : await ClassifyAsync(id, result, master, reserve, ct).ConfigureAwait(false);
