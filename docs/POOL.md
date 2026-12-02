@@ -205,8 +205,9 @@ Gate: files=40 source=1500 tests=2000
 Each of `files`, `source` and `tests` is optional. A value that is not a positive whole number is ignored, the
 project value is used for that limit and the run log warns. The agent working the task can never raise its own
 limit: the override is read from the text the task had when the run started, and a Gate line the agent added or
-changed during the run is ignored with a warning. (There is no label form yet.) A planned task (slices) still
-multiplies the two size limits as described below, on top of its override.
+changed during the run is ignored with a warning. (There is no label form yet.) A task's override is the whole
+limit for that value: the slice multiplier described below applies only to limits that come from the project
+(preset or `gate.*` value), never on top of a task override.
 
 **Where to see and edit them.** The task page (Pipeline tab, gate report) and the gate result show the effective
 limits as "40 of 40 files (limit from task override)", naming the source of each: task override, preset or project
@@ -227,7 +228,7 @@ N times as much, so a planned task is not rejected for its size. The multiplier 
 
 | Setting | Meaning |
 | --- | --- |
-| `gate.maxSliceMultiplier` | The most a slice plan multiplies the two size limits by. Default 4. A task with N slices gets min(N, this) times the limits: with the defaults a 3-slice plan allows 18 files and 450 lines, and a 6-slice plan allows 24 files and 600 lines. A task without a plan keeps the plain limits. `ConfigLoader` refuses a value below 1. Set it to 1 to keep the plain limits for planned tasks too. |
+| `gate.maxSliceMultiplier` | The most a slice plan multiplies the two size limits by. Default 4. A task with N slices gets min(N, this) times the limits: with the defaults a 3-slice plan allows 18 files and 450 lines, and a 6-slice plan allows 24 files and 600 lines. A task without a plan keeps the plain limits, and a limit set by a task override (`files=`, `source=`) is never multiplied. `ConfigLoader` refuses a value below 1. Set it to 1 to keep the plain limits for planned tasks too. |
 
 When the gate refuses a planned task for its size, its finding names the slice count, for example
 "(3 slices)".
