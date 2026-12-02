@@ -40,8 +40,16 @@ public static partial class FailureExplainer
             lines.Add(DependenciesHint);
         }
 
+        if (exitCode != 0 && DifferentPython().Match(output ?? string.Empty) is { Success: true } other)
+        {
+            lines.Add($"the project needs a different Python than the one found: found {other.Groups[1].Value}, needed {other.Groups[2].Value}; install that version or use a virtual environment made with it");
+        }
+
         return lines;
     }
+
+    [GeneratedRegex(@"requires a different Python:\s*([\w.]+)\s+not in\s+'([^']+)'", RegexOptions.IgnoreCase)]
+    private static partial Regex DifferentPython();
 
     public static bool LooksLikeMissingDependency(string? output) =>
         !string.IsNullOrEmpty(output) && MissingDependency().IsMatch(output);

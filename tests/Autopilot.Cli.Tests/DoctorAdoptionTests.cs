@@ -140,7 +140,29 @@ public sealed class DoctorAdoptionTests
 
         var lines = DoctorCommand.RelevantLines(output, max: 4);
 
-        Assert.Equal(["error X1: first", "...", "Failed: 0", "more", "last line"], lines);
+        Assert.Equal(["error X1: first", "Failed: 0", "more", "last line"], lines);
+    }
+
+    [Fact]
+    public void A_long_output_is_not_cut_in_the_middle_and_has_no_ellipsis()
+    {
+        var output = string.Join('\n', Enumerable.Range(1, 18).Select(i => i == 5 ? "error X: boom" : $"line {i}"));
+
+        var lines = DoctorCommand.RelevantLines(output);
+
+        Assert.Equal(18, lines.Count);
+        Assert.Equal("line 1", lines[0]);
+        Assert.Equal("error X: boom", lines[4]);
+        Assert.Equal("line 18", lines[^1]);
+        Assert.DoesNotContain("...", lines);
+    }
+
+    [Fact]
+    public void A_cut_output_never_shows_an_ellipsis_line()
+    {
+        var output = string.Join('\n', Enumerable.Range(1, 200).Select(i => i == 3 ? "error X: early" : $"line {i}"));
+
+        Assert.DoesNotContain("...", DoctorCommand.RelevantLines(output));
     }
 
     [Fact]
