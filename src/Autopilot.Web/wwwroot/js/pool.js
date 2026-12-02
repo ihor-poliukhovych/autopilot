@@ -1,4 +1,5 @@
-import { get, post, del } from './api.js';
+import { get, post, put as putJson, del } from './api.js';
+import { openSettingsDialog, saveSession } from './pooleditor.js';
 import { h, clear, put, toast, emptyState, ask, liveIndicator } from './dom.js';
 import { statusDot } from './ui.js';
 import { pipelineHref, pipelineTaskHref } from './pipelinelink.js';
@@ -12,7 +13,7 @@ import { poolBanner } from './settingsautopilot.js';
 import {
   statePill, subChips, progressSegments, rowPill, queueWindow, eventView, eventWindow,
   readinessCounts, waitingPlace, estimateAgentRuns, startedAt, EVENT_CAP, workingSlots, doneCounts,
-  interruptedText, agentFailureText, putBack, summarySentence, waitChips, waitLine, waitOf, estimateLines, slotSteps, elapsedText,
+  interruptedText, agentFailureText, queueRowView, poolIsEmpty, putBack, summarySentence, waitChips, waitLine, waitOf, estimateLines, slotSteps, elapsedText,
 } from './poolstatus.js';
 
 // The Pool page in the GoOps look (#574, D-054): the state bar with the live indicator and Pause pool, the Autopilot
@@ -129,7 +130,6 @@ export async function render({ view, key, rest = [] }) {
   const queue = h('section', { class: 'panel pool-queue', 'data-part': 'pool-queue', 'aria-label': 'Queue' });
   const events = h('section', { class: 'panel pool-events', 'data-part': 'pool-events', 'aria-label': 'Pool events' });
   const facts = h('section', { class: 'panel pool-facts', 'data-part': 'pool-facts', 'aria-label': 'Settings in effect' });
-  const editor = h('div', { class: 'pool-editor', id: 'pool-editor', hidden: true });
   const live = liveIndicator({ every: EVERY_S, onRefresh: () => refresh() });
   view.append(holder);
   let stopped = false;
@@ -138,11 +138,20 @@ export async function render({ view, key, rest = [] }) {
   let counts = null;
   let showAllRows = false;
   let showAllEvents = false;
-  let editing = false;
   let focusAfter = null;
   let drawn = null;
+  // #624: the page of a project that never ran shows one sentence in place of the counters, the progress and the slots.
+  const nothing = h('section', { class: 'panel pool-nothing', 'data-part': 'pool-nothing', 'aria-label': 'Nothing has run' });
 
-  const redraw = () => { topView(); tilesView(); progressView(); slotsView(); queueView(); eventsView(); factsView(); };
+  const redraw = () => { topView(); tilesView(); progressView(); slotsView(); queueView(); eventsView(); factsView(); nothingView(); };
+
+  function nothingView() {
+    const empty = poolIsEmpty(status, items);
+    nothing.hidden = !empty;
+    for (const part of [tiles, progress, slotsPanel]) part.hidden = empty;
+    clear(nothing);
+    if (empty) put(nothing, h('h2', {}, 'Nothing has run in this project yet'), h('p', { class: 'pool-none' }, '0 done · queue empty · no events'));
+  }
 
   // ----- the state bar: title, state chip, started, slots and branch; the live indicator and the one action -----
   function topView() {
@@ -169,11 +178,13 @@ export async function render({ view, key, rest = [] }) {
       h('div', { class: 'pool-state' },
         h('h1', {}, 'Pool'),
         h('span', { class: CHIP_OF[p.tone] ?? 'chip', title: summarySentence(status) }, h('span', { class: 'dot', 'aria-hidden': 'true' }), p.text + sub),
-        h('span', { class: 'pool-meta' },
-          started ? `started ${hhmm(started)}` : plural(total, 'task') + ' in the pool',
-          ` · ${plural(status?.settings?.concurrency ?? 1, 'slot')} · `, h('code', { class: 'pool-branch' }, branch),
-          finalPr ? [' · ', finalPr] : null,
-          merged ? [' · ', merged] : null)),
+        // #633: one line of separate items; it wraps between items, never inside one. The separators are drawn by CSS.
+        h('ul', { class: 'pool-meta', 'data-part': 'pool-meta' }, [
+          h('li', {}, started ? `started ${hhmm(started)}` : plural(total, 'task') + ' in the pool'),
+          h('li', {}, plural(status?.settings?.concurrency ?? 1, 'slot')),
+          h('li', {}, h('code', { class: 'pool-branch' }, branch)),
+          finalPr ? h('li', {}, finalPr) : null,
+          merged ? h('li', {}, merged) : null].filter(Boolean))),
       h('div', { class: 'pool-actions' }, live, action,
         kebab('More pool actions', [
           { label: 'Add tasks', run: () => { location.hash = `#/p/${encodeURIComponent(key)}/tasks`; } },
@@ -291,6 +302,13 @@ export async function render({ view, key, rest = [] }) {
     ], { upward: total > 3 && rank >= total - 2, id: row.id });
   }
 
+  // The existing triage call (the Tasks page and Needs a person use it too); the job runs on its own, the page refreshes.
+  async function triageAgain(id, button) {
+    button.disabled = true;
+    try { await post(`${base(key)}/tasks/${encodeURIComponent(id)}/triage`); toast(`Triage of #${id} started.`); await refresh(true); }
+    catch (e) { toast(e.message, true); button.disabled = false; }
+  }
+
   function queueView() {
     clear(queue);
     const all = status?.queue ?? [];
@@ -306,14 +324,18 @@ export async function render({ view, key, rest = [] }) {
     put(queue, h('ul', { class: 'pool-q-list' }, win.visible.map((row, rank) => {
       const slot = slotOf(row.id);
       const interrupted = slot?.state === 'interrupted';
-      const pill = rowPill(row, slot, waitOf(status, row.id));
+      const v = queueRowView(row, slot, waitOf(status, row.id));
+      const reason = interrupted ? interruptedText(slot) : v.reason;
       return h('li', { class: 'pool-q' + (interrupted ? ' interrupted' : ''), 'data-id': row.id },
         h('span', { class: 'p' }, String(all.indexOf(row) + 1)),
         h('a', { class: 'id', href: pipelineTaskHref(key, row.id) }, '#' + row.id),
-        h('span', { class: 'pool-q-title', title: slot?.detail ? `${row.title}\n${slot.detail}` : row.title }, row.title,
-          interrupted ? h('span', { class: 'pool-q-note' }, interruptedText(slot)) : null),
-        h('span', { class: 'rd ' + pill.tone, title: pill.text }, statusDot(DOT_OF[pill.tone] ?? ''), h('span', {}, withTaskLink(key, pill.text, pill.waitsFor))),
-        interrupted ? h('button', { type: 'button', class: 'sm pool-putback', onclick: () => putBack(key, row.id, { post, toast, reload: () => refresh(true) }) }, 'Put back') : null,
+        h('div', { class: 'pool-q-main' },
+          h('span', { class: 'pool-q-title', title: slot?.detail ? `${row.title}
+${slot.detail}` : row.title }, row.title),
+          reason ? h('span', { class: 'pool-q-reason', 'data-part': 'pool-q-reason' }, withTaskLink(key, reason, v.waitsFor)) : null),
+        h('span', { class: (CHIP_OF[v.tone] ?? 'chip') + ' sm pool-q-chip', 'data-part': 'pool-q-chip' }, v.chip),
+        v.action === 'putback' ? h('button', { type: 'button', class: 'sm pool-putback', 'data-part': 'pool-q-action', onclick: () => putBack(key, row.id, { post, toast, reload: () => refresh(true) }) }, 'Put back')
+          : v.action === 'triage' ? h('button', { type: 'button', class: 'sm pool-triage', 'data-part': 'pool-q-action', onclick: ev => triageAgain(row.id, ev.currentTarget) }, v.again ? 'Triage again' : 'Triage') : null,
         rowMenu(row, rank, win.visible.length));
     })));
     if (win.hidden) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'link', onclick: () => { showAllRows = true; queueView(); } }, `Show all ${rows.length}`)));
@@ -344,17 +366,35 @@ export async function render({ view, key, rest = [] }) {
     })));
   }
 
-  // ----- the settings in effect; Change opens the settings editor in place -----
+  // ----- the settings in effect; Change opens the settings in a modal dialog (#618) -----
+  let dialog = null;
+  const reloadBehind = () => refresh(true);
+  async function openEditor() {
+    if (dialog) return;
+    let session = null;
+    try {
+      const extra = await unattended.render({ key, reload: reloadBehind, onSubmit: () => dialog?.submit() });
+      session = extra;
+      dialog = openSettingsDialog({
+        // The dialog is gone: draw the card behind from the newest read (live refreshes redraw it behind the dialog; this makes sure it shows the state after the last save or schedule action).
+        onClose: async () => { dialog = null; drawn = null; await refresh(true); },
+        content: [extra.element, modelPanel({ url: `${base(key)}/pool/models`, level: 'pool' })],
+        isDirty: () => session.dirty(),
+        returnFocus: () => facts.querySelector('[data-part="pool-change"]'),
+        save: async () => {
+          const problems = await saveSession(session, change => putJson(`${base(key)}/settings`, change));
+          if (!problems.length) toast('Pool settings saved.');
+          return problems;
+        },
+      });
+    } catch (e) { dialog = null; toast(e.message, true); }
+  }
+
   function factsView() {
     clear(facts);
     const s = status?.settings;
     if (!s) return;
-    const change = h('button', { type: 'button', class: 'link', 'aria-expanded': String(editing), 'aria-controls': 'pool-editor', onclick: () => {
-      editing = !editing;
-      editor.hidden = !editing;
-      change.setAttribute('aria-expanded', String(editing));
-      change.textContent = editing ? 'Done' : 'Change';
-    } }, editing ? 'Done' : 'Change');
+    const change = h('button', { type: 'button', class: 'link', 'data-part': 'pool-change', 'aria-haspopup': 'dialog', onclick: openEditor }, 'Change');
     const row = (k, v) => [h('dt', {}, k), h('dd', {}, v)];
     const overlap = { off: 'never wait', 'serial-list': 'hot files only', strict: 'any shared path' }[s.overlap ?? 'off'] ?? s.overlap;
     put(facts, panelHead('Settings in effect', null, change),
@@ -365,8 +405,7 @@ export async function render({ view, key, rest = [] }) {
         row('Without a person', s.unattended ? `on${s.masterEnabled ? ', the pool master answers' : ''}` : 'off'),
         row('Always a person', (s.alwaysAsk ?? []).join(' · ') || 'nothing'),
         row('Agent runs a day', s.maxAgentRuns ? String(s.maxAgentRuns) : 'no limit'),
-        row('Stop at usage', `${s.stopAtUsagePercent} %`)),
-      editor);
+        row('Stop at usage', `${s.stopAtUsagePercent} %`)));
   }
 
   /** Reads the real queue and the live parts of the page again. The settings fields are left alone. */
@@ -375,6 +414,7 @@ export async function render({ view, key, rest = [] }) {
       // One status request feeds both this page and the unattended panel.
       const [next, nextStatus, nextTasks] = await Promise.all([
         get(`${base(key)}/pool${loud ? '?fresh=true' : ''}`), get(`${base(key)}/pool/status`), get(`${base(key)}/pool/tasks`).catch(() => null)]);
+      if (stopped) return; // the page was left (another project, another tab) while this read was out
       live.beat(true);
       // Draw again only when something changed: a redraw drops the focus from the button a person tabbed to.
       const signature = JSON.stringify([next, nextStatus, nextTasks?.counts]);
@@ -434,14 +474,10 @@ export async function render({ view, key, rest = [] }) {
     status = nextStatus;
     counts = nextTasks?.counts ?? null;
     drawn = JSON.stringify([items, status, counts]);
-    const extra = await unattended.render({ key, reload: load });
     clear(holder);
-    clear(editor);
-    put(editor, extra.element);
-    put(editor, modelPanel({ url: `${base(key)}/pool/models`, level: 'pool' }));
     live.beat(true);
     redraw();
-    holder.append(top, notices, poolBanner(), selfCheck, tiles, progress,
+    holder.append(top, notices, poolBanner(), selfCheck, nothing, tiles, progress,
       h('div', { class: 'pool-cols' },
         h('div', { class: 'pool-col' }, slotsPanel, queue),
         h('div', { class: 'pool-col' }, events, facts)));
@@ -454,5 +490,5 @@ export async function render({ view, key, rest = [] }) {
     if (!run.attrs.disabled) runPool(run.resume).catch(e => toast(e.message, true));
   }
   live.start();
-  return () => { stopped = true; live.stop(); menuOpen = false; afterMenu = null; };
+  return () => { stopped = true; live.stop(); menuOpen = false; afterMenu = null; if (dialog) { const d = dialog; dialog = null; d.discard(); } };
 }

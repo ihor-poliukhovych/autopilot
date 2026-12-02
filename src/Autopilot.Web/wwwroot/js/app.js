@@ -13,6 +13,7 @@ import * as wizard from './wizard.js';
 import { pipelineHref, isOldRuns, runRedirect } from './pipelinelink.js';
 import { headerSwitch, refreshMode } from './settingsautopilot.js';
 import { parseRoute, projectPage } from './routes.js';
+import { installScopeGuard } from './projectscope.js';
 import { watchBuild } from './build.js';
 import { updateBanner } from './update.js';
 import { projectSwitch } from './projectswitch.js';
@@ -88,6 +89,16 @@ export async function refreshState() {
 
 let generation = 0;
 let shownPage = '';
+// Task 624: answers for an old project never reach a page of the new one (see projectscope.js).
+const scope = installScopeGuard(globalThis, () => generation);
+
+// A dialog the old page opened (the run confirmation, a question) belongs to its project: close it as "cancel".
+function closeDialog() {
+  const dialog = document.getElementById('dialog');
+  if (!dialog || !dialog.open) return;
+  try { dialog.dispatchEvent(new Event('cancel')); } catch { /* the caller then never hears back */ }
+  try { dialog.close(); } catch { /* already closed */ }
+}
 
 // A deploy while the page is open: say so, and load the new page files at the next page change (nothing typed is lost).
 let build = null;
@@ -101,7 +112,9 @@ async function route() {
   if (build && build.changed()) { location.reload(); return; }
   const mine = ++generation;
   if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
+  closeDialog();
   const r = parse();
+  scope.enter(r.name === 'project' ? r.key : null);
   // The Runs pages are gone (D-056): a run address opens the run's task in the Pipeline panel.
   if (r.name === 'project' && isOldRuns(r.tab)) {
     const to = await runRedirect(r.key, r.rest, id => get(`/projects/${encodeURIComponent(r.key)}/runs/${encodeURIComponent(id)}`));

@@ -928,6 +928,9 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .pool-page .w-head .n { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 .pool-page .w-head .sub { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
 .pool-page .id { font-family: var(--mono); font-size: 13px; flex: none; }
+.pool-nothing { padding: 14px 16px; }
+.pool-nothing h2 { margin: 0 0 4px; font-size: 14px; }
+.pool-nothing .pool-none { padding: 0; }
 .pool-none { margin: 0; padding: 12px 16px; color: var(--muted); font-size: 13px; }
 
 /* tones shared by dots and pills */
@@ -951,8 +954,12 @@ a.pool-chip { text-decoration: underline; }
 .pool-state h1 { margin: 0; font-size: 18px; font-weight: 800; color: var(--text); }
 .pool-state .chip { min-height: 24px; font-size: 12px; }
 .chip.bad { background: var(--red-soft); color: var(--red); }
+.pool-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0; row-gap: 2px; list-style: none; margin: 0; padding: 0; min-width: 0; }
+.pool-meta > li { white-space: nowrap; max-width: 100%; }
+.pool-meta > li:not(:last-child)::after { content: "·"; margin: 0 8px; color: var(--faint); }
 .pool-meta code { font-size: 12px; }
 .pool-branch { overflow-wrap: anywhere; }
+.pool-meta > li:has(.pool-branch) { white-space: normal; }
 .pool-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .pool-actions .pool-run-hint { margin: 0; }
 .pool-notices { display: flex; flex-direction: column; gap: 8px; }
@@ -1019,20 +1026,16 @@ a.pool-chip { text-decoration: underline; }
 .pool-subs .lab { margin-left: 10px; font-size: 12px; font-weight: 600; color: var(--green); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .pool-q-list { list-style: none; margin: 0; padding: 0; }
-.pool-q { display: grid; grid-template-columns: 30px 48px minmax(0, 1fr) minmax(90px, 210px) 44px; gap: 10px; align-items: center; height: 44px; padding: 0 4px 0 16px; border-top: 1px solid var(--line-soft); font-size: 13px; position: relative; }
+/* A queue row (#634): one status chip, one grey reason line under the title, one action. */
+.pool-q { display: grid; grid-template-columns: 30px 48px minmax(0, 1fr) 128px 96px 44px; gap: 10px; align-items: center; min-height: 44px; padding: 6px 4px 6px 16px; border-top: 1px solid var(--line-soft); font-size: 13px; position: relative; }
 .pool-q-list > .pool-q:first-child { border-top: 0; }
 .pool-q .p { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.pool-q-main { display: flex; flex-direction: column; min-width: 0; }
 .pool-q-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pool-q-note { margin-left: 8px; font-size: 11.5px; color: var(--amber-text); }
-.pool-q.interrupted { grid-template-columns: 30px 48px minmax(0, 1fr) minmax(90px, 210px) auto 44px; }
-.pool-q .pool-putback { min-height: 24px; height: 24px; box-sizing: border-box; padding: 0 .6rem; }
-.pool-q .rd { display: inline-flex; align-items: center; gap: 6px; min-width: 0; justify-self: end; font-size: 11.5px; color: var(--muted); }
-.pool-q .rd > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pool-q .rd .dot { width: 8px; height: 8px; border-width: 0; background: var(--unlit); }
-.pool-q .rd.ok { color: var(--green); } .pool-q .rd.ok .dot { background: var(--green); }
-.pool-q .rd.run .dot { background: var(--green); }
-.pool-q .rd.need { color: var(--amber-text); } .pool-q .rd.need .dot { background: var(--amber); box-shadow: none; }
-.pool-q .rd.warn { color: var(--amber-text); } .pool-q .rd.warn .dot { background: var(--amber); box-shadow: none; }
+.pool-q-reason { font-size: 11.5px; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
+.pool-q-chip { justify-self: start; min-height: 22px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.pool-q .pool-putback, .pool-q .pool-triage { min-height: 24px; height: 24px; box-sizing: border-box; padding: 0 .6rem; justify-self: end; grid-column: 5; white-space: nowrap; }
+.pool-q .pool-menu-wrap { grid-column: 6; }
 .pool-more { padding: 8px 16px; border-top: 1px solid var(--line-soft); font-size: 12.5px; }
 .pool-queue .empty { border-top: 0; }
 .pool-queue .w-head .btn.sm { min-height: 26px; }
@@ -1050,9 +1053,26 @@ a.pool-chip { text-decoration: underline; }
 .pool-facts .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; padding: 10px 16px; font-size: 12.5px; }
 .pool-facts dt { color: var(--muted); }
 .pool-facts dd { margin: 0; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
-.pool-editor { border-top: 1px solid var(--line); background: var(--page); padding: 10px; display: grid; gap: 10px; }
-.pool-editor[hidden] { display: none; }
-.pool-editor .card { margin: 0; }
+/* The pool settings dialog (#618): head, a body that scrolls, errors, and Close / Save that always stay in view. */
+.pool-dlg { width: min(720px, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); padding: 0; overflow: hidden; }
+.pool-dlg[open] { display: flex; flex-direction: column; }
+.pool-dlg-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.pool-dlg-head h2 { margin: 0; font-size: 16px; }
+.pool-dlg-x { width: 32px; padding: 0; font-size: 20px; line-height: 1; }
+.pool-dlg-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 10px; display: grid; gap: 10px; background: var(--page); }
+.pool-dlg-body .card { margin: 0; min-width: 0; }
+.pool-dlg-errors { padding: 8px 16px; color: var(--red); background: var(--red-soft); border-top: 1px solid var(--line); font-size: 13px; }
+.pool-dlg-errors[hidden] { display: none; }
+.pool-dlg-errors p { margin: 2px 0; }
+.pool-dlg-foot { display: flex; justify-content: flex-end; gap: var(--s3); padding: 10px 16px; border-top: 1px solid var(--line); background: var(--surface); }
+.pool-set[hidden] { display: none; }
+@media (max-width: 640px) {
+  .pool-dlg { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  .pool-dlg .pool-set { flex-wrap: wrap; }
+  .pool-dlg .pool-set .control { flex: 1 1 100%; justify-content: flex-start; }
+  .pool-dlg .pool-paths { width: 100%; box-sizing: border-box; }
+  .pool-dlg-foot button { flex: 1; }
+}
 .pool-extra, .pool-extra > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
 .pool-extra .card { min-width: 0; overflow-wrap: anywhere; }
 .pool-extra .card { margin: 0; }
@@ -1142,7 +1162,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 /* Integration branch block: compact merge rows, no inner scrollbar. In the Pool header: the final PR and the merged list. */
 .pool-merged { display: inline-block; vertical-align: top; }
 .pool-merged > summary { cursor: pointer; display: inline; }
-.pool-final-pr { margin-inline: 2px; }
+.pool-final-pr { margin-inline: 0; }
 .integration-list { margin: 0; padding-left: 1.1rem; }
 .integration-row { line-height: 1.4; }
 .integration-day-heading { margin: .5rem 0 .15rem; font-size: .85rem; font-weight: 600; }
@@ -1156,13 +1176,12 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
   .pool-slot .t { grid-area: t; }
   .pool-slot .num { grid-area: num; }
   .pool-slot .pool-subs { grid-area: subs; }
-  .pool-q { grid-template-columns: 44px minmax(0, 1fr) 44px; grid-template-areas: "id title kebab" ". rd kebab"; gap: 0 10px; padding: 6px 4px 6px 14px; height: auto; min-height: 44px; }
-  .pool-q.interrupted { grid-template-columns: 44px minmax(0, 1fr) auto 44px; grid-template-areas: "id title put kebab" ". rd rd kebab"; }
+  .pool-q { grid-template-columns: 44px minmax(0, 1fr) auto 44px; grid-template-areas: "id main main kebab" ". chip act kebab"; gap: 4px 10px; padding: 6px 4px 6px 14px; min-height: 44px; }
   .pool-q .p { display: none; }
   .pool-q .id { grid-area: id; }
-  .pool-q-title { grid-area: title; }
-  .pool-q .rd { grid-area: rd; justify-self: start; margin-top: 2px; }
-  .pool-q .pool-putback { grid-area: put; }
+  .pool-q-main { grid-area: main; }
+  .pool-q-chip { grid-area: chip; }
+  .pool-q .pool-putback, .pool-q .pool-triage { grid-area: act; min-height: 44px; height: auto; }
   .pool-q .pool-menu-wrap { grid-area: kebab; }
   .pool-ev { grid-template-columns: 64px minmax(0, 1fr); padding: 6px 14px; }
   .pool-ev span { grid-column: 1 / -1; }
