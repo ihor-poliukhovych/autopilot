@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Autopilot.Core.Config;
 using Autopilot.Core.Diagnostics;
+using Autopilot.Core.Diff;
 using Autopilot.Core.Facts;
 using Autopilot.Core.Gate;
 using Autopilot.Core.Git;
@@ -870,6 +871,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             }
 
             var commit = await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: true), ct, dropRunOutput: true).ConfigureAwait(false);
+            await DiffScopes.RecordAsync(runFolder, DiffScopes.Implement, commit, ct).ConfigureAwait(false);
             if (commit is null)
             {
                 // Work an earlier attempt left on the branch (a "not finished" commit of this slice) counts when the build and tests above pass (D-069).
@@ -959,7 +961,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         if (fix.Succeeded && await RunSliceChecksAsync(id, step, worktree, runFolder, ct).ConfigureAwait(false) is null)
         {
-            await _git.CommitAllAsync(worktree, CommitMessages.Build(_config.CommitStyle, item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
+            var sliceFix = await _git.CommitAllAsync(worktree, CommitMessages.Build(_config.CommitStyle, item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
+            await DiffScopes.RecordAsync(runFolder, DiffScopes.SelfReview, sliceFix, ct).ConfigureAwait(false);
             await SaveSliceReviewAsync(runFolder, null, ct).ConfigureAwait(false);
             return new SliceReviewDone(OutputParser.TryParseSelfReview(fix, out var fixReview, out _) ? fixReview : null);
         }
