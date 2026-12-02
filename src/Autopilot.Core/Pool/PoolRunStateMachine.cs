@@ -107,6 +107,9 @@ public enum PoolRunEvent
 
     /// <summary>The agent of a task ended in an error and did no work; the detail is the first useful line of it.</summary>
     AgentFailed,
+
+    /// <summary>A research task ended with a report; the detail is the path of the report.</summary>
+    ReportReady,
 }
 
 /// <summary>The result of a transition: allowed with the new state, or refused with a reason.</summary>
