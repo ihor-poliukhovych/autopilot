@@ -81,6 +81,7 @@ public static class ProjectServices
             Log = context.Out,
             DiagnosticsServer = diagnosticsServer,
             AcquireTriageLock = acquireTriageLock,
+            GoalChecks = tasks?.GoalChecks,
             SaveSpec = tasks is null ? null : (id, spec, _) => SaveSpec(tasks, id, spec),
             LogOnTask = tasks is null ? null : (id, summary, detail, _) => LogOnTask(tasks, id, summary, detail),
             EarlierQuestions = tasks is not null && workItems is LocalTaskWorkItemSource ? id => EarlierQuestionsOf(tasks, id) : null,

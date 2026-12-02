@@ -33,7 +33,7 @@ public static class PipelineRunView
     public static string? StageOf(string role) => role switch
     {
         AgentRunRoles.Triage => "Qualify",
-        AgentRunRoles.Implementer or AgentRunRoles.Conflicts => "Implement",
+        AgentRunRoles.Implementer or AgentRunRoles.Conflicts or AgentRunRoles.GoalCheck => "Implement",
         AgentRunRoles.Reviewer or AgentRunRoles.SecondOpinion => "Review",
         AgentRunRoles.Gate or AgentRunRoles.Publish => "Gate",
         AgentRunRoles.Merge => "Merge",

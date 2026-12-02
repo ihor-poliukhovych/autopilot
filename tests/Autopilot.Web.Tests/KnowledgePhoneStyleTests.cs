@@ -100,12 +100,22 @@ public sealed class KnowledgePhoneStyleTests
             ["link list link"] = new("a", [], [["kb-links"], Layout]),
             ["source task link"] = new("a", [], [["small"], Layout]),
             ["tag chip"] = new("span", ["kb-tag"], [Layout]),
+            ["Add skill button"] = new("button", ["sm"], [["kb-head-actions"], Layout]),
+            ["Open source link"] = new("a", ["kb-source"], [["kb-entry-meta"], Layout]),
         };
         foreach (var (name, el) in targets)
         {
             var got = Effective(phone, el, "min-height");
             Assert.True(got == "var(--h-touch)", $"{name} has no 44px min-height on a phone (got {got ?? "none"})");
         }
+    }
+
+    [Fact]
+    public void The_generated_chip_uses_project_tokens_only()
+    {
+        var rule = Regex.Match(WwwrootFiles.Read("app.css"), @"^\.kb-generated \{(.*?)\}", RegexOptions.Multiline).Groups[1].Value;
+        Assert.NotEqual("", rule);
+        Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}|rgb\(", rule);
     }
 
     [Fact]

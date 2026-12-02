@@ -1,0 +1,15 @@
+{
+  "project": "demo",
+  "pages": [
+    { "name": "projects", "hash": "#/projects", "note": "Home: the Projects page." },
+    { "name": "tasks", "hash": "#/p/demo/tasks", "note": "Main list: the Tasks page." },
+    { "name": "task-detail", "hash": "#/p/demo/tasks/1", "note": "Detail: the first seeded task." },
+    { "name": "pool", "hash": "#/p/demo/pool", "note": "The pool, the page the agent work is driven from. Stands in for the login page: the app has no sign-in." },
+    { "name": "settings", "hash": "#/p/demo/settings", "note": "Settings of the project." }
+  ],
+  "viewports": [
+    { "name": "desktop", "width": 1440, "height": 900 },
+    { "name": "phone", "width": 390, "height": 844 }
+  ],
+  "themes": ["light", "dark"]
+}

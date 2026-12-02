@@ -1296,7 +1296,7 @@ public sealed class PoolRunner(
             // A second merge conflict uses a retry, like a failure.
             bool CountRetry()
             {
-                if (attempts >= config.OnFailure.Retries)
+                if (attempts >= config.OnFailure.PolicyFor(StepFailureKind.MergeConflict).Retries)
                 {
                     return false;
                 }
@@ -1453,7 +1453,7 @@ public sealed class PoolRunner(
 
                     case ImplementOutcome.Rejected or ImplementOutcome.Failed when unattended && _options.Tasks is { } tasks:
                     {
-                        if (result.Outcome == ImplementOutcome.Failed && AgentTimeout.IsTimeout(result.Message) && timeoutContinues++ == 0)
+                        if (result.Outcome == ImplementOutcome.Failed && AgentTimeout.IsTimeout(result.Message) && timeoutContinues++ < config.OnFailure.PolicyFor(StepFailureKind.Timeout).Retries)
                         {
                             // The first time a run runs out of its time (roles.<role>.timeoutMinutes) is not a failure: the pipeline
                             // committed what was there as "not finished", and the next attempt continues from it. No retry is used up.
@@ -1488,7 +1488,10 @@ public sealed class PoolRunner(
                                 lock (bugs) { bugs.Add($"{bugId}: {title}"); }
                                 return Parked(result, null, $"The pool master suspects a defect in Autopilot (bug task {bugId}): {verdict.Reason}");
                             default:
-                                if (attempts < config.OnFailure.Retries)
+                                // The kind of this failure picks the policy: a build or test failure, a goal check and any other failure of the agent each have their own number of retries.
+                                // A timeout whose free continuations are used up is an ordinary agent failure.
+                                var failedKind = StepFailures.Classify(result) is var found && found != StepFailureKind.Timeout ? found : StepFailureKind.AgentFailure;
+                                if (attempts < config.OnFailure.PolicyFor(failedKind).Retries)
                                 {
                                     CountFailure();
                                     await tasks.PrepareRetryAsync(id, ct).ConfigureAwait(false);
@@ -1703,7 +1706,7 @@ public sealed class PoolRunner(
         Processed Pause(string taskId, string reason, PoolConfig config, DateTimeOffset? resetAt = null)
         {
             var now = _options.Clock.GetUtcNow();
-            var retryAt = resetAt ?? now.AddMinutes(config.OnFailure.PauseMinutes);
+            var retryAt = resetAt ?? now.AddMinutes(config.OnFailure.PolicyFor(StepFailures.ForPause(reason)).WaitMinutes);
             var length = PoolPause.Length(retryAt, now, _options.Clock.LocalTimeZone);
             if (unattended)
             {

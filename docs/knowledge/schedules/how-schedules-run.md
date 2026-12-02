@@ -1,7 +1,7 @@
 # How schedules run (the Automations tab)
 
 An automation is a prompt with a trigger: a time (`repeat` daily, weekdays or days), a single date (`repeat` none) or
-an event of the project. The decision is D-071.
+an event of the project. The decision is D-073.
 
 ## One run
 

@@ -1,0 +1,17 @@
+[
+  {
+    "rule": "color-contrast",
+    "pages": ["projects", "task-detail"],
+    "reason": "Status colours .info and .ok (light theme) and .danger (dark theme) are below 4.5:1. Needs a colour decision in app.css."
+  },
+  {
+    "rule": "label-content-name-mismatch",
+    "pages": ["projects", "tasks", "task-detail", "pool", "settings"],
+    "reason": "The project switch button (.ps-btn, projectswitch.js) has aria-label=\"Project\" but shows the project name. Needs a JS change."
+  },
+  {
+    "rule": "aria-required-children",
+    "pages": ["tasks", "task-detail"],
+    "reason": "The task rows (div[data-id]) and the .ptabs tab list have an ARIA role without the child roles they require. Needs a markup change in the JS."
+  }
+]

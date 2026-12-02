@@ -263,6 +263,8 @@ internal static class Endpoints
         project.MapGet("/kb/search", (string key, string? q, string? kind, int? limit, ProjectScopes p) => KnowledgeSearch.Search(p.Get(key), q, kind, limit));
 
         // ----- knowledge base: writes stay uncommitted in the working tree -----
+        // Starter entries: written once per project, never over a file that exists (see KnowledgeStarters).
+        project.MapPost("/kb/starters", (string key, ProjectScopes p) => new { created = KnowledgeStarters.EnsureCreated(p.Get(key)) });
         project.MapPost("/kb/entry", (string key, KnowledgeBody b, ProjectScopes p) =>
             Results.Created($"/api/projects/{key}/kb/entry?path={Uri.EscapeDataString(b.Path ?? string.Empty)}", KnowledgeWriter.Create(p.Get(key), b)));
         project.MapPut("/kb/entry", (string key, KnowledgeBody b, ProjectScopes p) => KnowledgeWriter.Update(p.Get(key), b));

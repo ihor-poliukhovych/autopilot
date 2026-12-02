@@ -132,6 +132,7 @@ const sampleTree = {
 const baseRoutes = () => ({
   'GET /projects/demo/kb/tree': () => [200, sampleTree],
   'GET /projects/demo/kb/proposals': () => [200, []],
+  'POST /projects/demo/kb/starters': () => [200, { created: [] }],
 });
 const rowsOf = box => box.querySelectorAll('.tree-row');
 const part = (el, name) => el.querySelector(`[data-part="${name}"]`);
@@ -584,7 +585,7 @@ switch (scenario) {
     const running = { state: 'running', message: 'run', estimate: {} };
     routes = {
       ...baseRoutes(),
-      'GET /projects/demo/onboarding/state': () => [200, polls++ < 3 ? (calls.some(c => c.method === 'POST') ? running : { state: 'not-started', message: 'no', estimate: {} })
+      'GET /projects/demo/onboarding/state': () => [200, polls++ < 3 ? (calls.some(c => c.method === 'POST' && c.path.endsWith('/onboarding/start')) ? running : { state: 'not-started', message: 'no', estimate: {} })
         : { state: 'completed', message: 'The analysis finished with 4 new knowledge base proposals to review.', estimate: {} }],
       'GET /projects/demo/onboarding/estimate': () => [200, { agentRuns: 1, maxSteps: 30, maxTokens: 200000 }],
       'POST /projects/demo/onboarding/start': () => [202, { state: 'running', message: 'run', estimate: {} }],
@@ -610,6 +611,27 @@ switch (scenario) {
     link?.click();
     await tick();
     result = { beforeClick, asked, afterCancel, startBody, status, linked: link !== null, proposalsShown: part(view, 'kb-proposals-view') !== null, address: addresses.at(-1) };
+    break;
+  }
+  case 'system': {
+    const generated = { path: 'system/pipeline', title: 'Pipeline', kind: 'system', tags: ['generated'], markdown: 'The pipeline in use.', generated: true, source: { label: 'Settings: pipeline', route: 'settings' }, linksTo: [], linkedFrom: [], roles: [], sources: [], version: null };
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/tree': () => [200, { ...sampleTree, system: [{ path: 'system/pipeline', title: 'Pipeline', kind: 'system', tags: ['generated'] }, { path: 'system/agent-roles', title: 'Agent roles', kind: 'system', tags: ['generated'] }] }],
+      'GET /projects/demo/kb/entry': () => [200, generated],
+    };
+    const view = await page(['system/pipeline']);
+    const tree = part(view, 'kb-tree');
+    result = {
+      rows: rowsOf(tree).map(r => (r.hasClass('tree-group') ? 'G:' : 'E:') + r.querySelector('.tree-title').textContent).slice(0, 4),
+      count: part(view, 'kb-count').textContent,
+      chip: part(view, 'kb-generated')?.textContent ?? null,
+      source: part(view, 'kb-source')?.getAttribute('href') ?? null,
+      edit: part(view, 'kb-edit') !== null,
+      remove: part(view, 'kb-delete') !== null,
+      addSkill: part(view, 'kb-add-skill') !== null,
+      starterPosts: calls.filter(c => c.method === 'POST' && c.path.endsWith('/kb/starters')).length,
+    };
     break;
   }
   case 'group': {

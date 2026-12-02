@@ -270,6 +270,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot task close`: Close a task
   - `autopilot task reopen`: Reopen a closed task
   - `autopilot task label`: Add or remove labels on a task
+  - `autopilot task check`: The goal check of a task (`set`, `show`, `clear`): Autopilot runs a command you store and keeps fixing until its exit code is 0, within caps
   - `autopilot task close-merged`: Close the open tasks whose work is already in the base branch (gate passed; never a parked, queued or running task)
   - `autopilot task import-files`: Load task files (.autopilot/tasks/*.md) into the project's tasks
 - `autopilot ui`: Start the local web UI at http://localhost:<port>

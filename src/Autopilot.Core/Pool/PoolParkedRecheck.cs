@@ -307,7 +307,7 @@ public sealed partial class PoolParkedRecheck(
                 else
                 {
                     // One attempt, not a new set of retries: the next failure parks the task again.
-                    state.SetFailures(parked.WorkItemId, settings.OnFailure.Retries, clock.GetUtcNow());
+                    state.SetFailures(parked.WorkItemId, settings.OnFailure.HighestRetries(), clock.GetUtcNow());
                     state.SetParkReview(parked.WorkItemId, state.ParkReview(parked.WorkItemId) with { ExtraAttemptUsed = true, Blocked = [] });
                 }
 
