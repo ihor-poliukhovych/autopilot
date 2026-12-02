@@ -500,6 +500,29 @@ public static class PromptLibrary
         return text.ToString();
     }
 
+    /// <summary>The system prompt of the second-opinion reviewer.</summary>
+    public static string SecondOpinionSystemPrompt() => ReadResource("second-opinion.md");
+
+    public static string SecondOpinionSchema() => ReadResource("second-opinion.schema.json");
+
+    /// <summary>The prompt of the second opinion: the work item and the diff, nothing from the first review, so the read stays independent.</summary>
+    public static string SecondOpinionPrompt(WorkItem item, TriageResult triage, string diff)
+    {
+        var text = new StringBuilder();
+        text.AppendLine("Give a second opinion on this change.");
+        text.AppendLine();
+        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
+        text.AppendLine("## Diff");
+        text.AppendLine();
+        var shown = diff.Length > MaxDiffChars
+            ? diff[..MaxDiffChars] + "\n... (diff cut here; read the files for the rest)\n"
+            : diff;
+        text.AppendLine("```diff");
+        text.AppendLine(shown.TrimEnd());
+        text.AppendLine("```");
+        return text.ToString();
+    }
+
     private static bool HasAcceptanceTests(WorkItem item, TriageResult triage) =>
         triage.AcceptanceTests is { Count: > 0 } || Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body).Items.Count > 0;
 

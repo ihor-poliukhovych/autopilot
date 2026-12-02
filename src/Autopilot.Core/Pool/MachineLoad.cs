@@ -6,7 +6,7 @@ namespace Autopilot.Core.Pool;
 /// <summary>How busy the machine is, in percent (0 to 100). A value is null when it cannot be read.</summary>
 public readonly record struct MachineLoadReading(double? CpuPercent, double? MemoryPercent);
 
-/// <summary>Reads the load of the whole machine. The pool asks before it starts one more agent (D-069).</summary>
+/// <summary>Reads the load of the whole machine. The pool asks before it starts one more agent (D-070).</summary>
 public interface IMachineLoad
 {
     /// <summary>Reads CPU and memory use now. Never throws: what cannot be read is null, and null never holds a task back.</summary>

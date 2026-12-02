@@ -562,7 +562,10 @@ export function gateSection(key, run) {
 
 // ---- system diff tab ----
 /** True when a generated diff page exists for the task's last run (the server says so on the card). */
-export const hasDiff = (item, c) => !!(c && c.hasSystemDiff && item && item.lastRun);
+export const hasDiffPage = (item, c) => !!(c && c.hasSystemDiff && item && item.lastRun);
+
+/** The System diff tab shows for every task with a run: the raw diff by scope needs no explainer page. */
+export const hasDiff = item => !!(item && item.lastRun);
 
 /** The tab a Pipeline address asks for (#/p/<key>/pipeline/<id>/diff): 'diff', or null when it asks for nothing. */
 export const tabFromRest = rest => (Array.isArray(rest) && (rest[1] === 'diff' || rest[1] === 'task') ? rest[1] : null);
@@ -587,7 +590,7 @@ export function hasPipeline(item, c, steps, jobs = []) {
 
 /** The tabs of the shared panel, in order: Task always, Pipeline for a pipeline task, System diff when a page exists. */
 export function panelTabs(item, c, steps, jobs = []) {
-  return ['task', ...(hasPipeline(item, c, steps, jobs) ? ['progress'] : []), ...(hasDiff(item, c) ? ['diff'] : [])];
+  return ['task', ...(hasPipeline(item, c, steps, jobs) ? ['progress'] : []), ...(hasDiff(item) ? ['diff'] : [])];
 }
 
 /**
@@ -598,7 +601,7 @@ export function resolveTab(item, c, requested, from = 'pipeline', steps = null, 
   const tabs = panelTabs(item, c, steps, jobs);
   if (requested && tabs.includes(requested)) return requested;
   if (from === 'tasks' || !tabs.includes('progress')) return 'task';
-  return tabs.includes('diff') && waitsAtMerge(c) ? 'diff' : 'progress';
+  return hasDiffPage(item, c) && waitsAtMerge(c) ? 'diff' : 'progress';
 }
 
 /** The address of a task in the panel, with the tab kept in it: #/p/<key>/pipeline/<id>[/diff]. */
@@ -653,11 +656,31 @@ export function diffFrame(src) {
   return frame;
 }
 
-export function diffTab(key, run) {
+/** The address of a run's raw diff for one scope (whole, redtest, implement, selfreview), served by the diff endpoint. */
+export const rawDiffUrl = (key, runId, scope) => `${base(key)}/runs/${encodeURIComponent(runId)}/diff${scope ? `?scope=${encodeURIComponent(scope)}` : ''}`;
+
+/** The raw diff with its scope selector (whole branch, Red Test, Implement/Fix, Self-review). The server lists the scopes this run has. */
+export function rawDiff(key, run) {
+  const bar = h('div', { class: 'row', role: 'group', 'aria-label': 'Diff scope', 'data-part': 'diff-scopes' });
+  const body = h('pre', { class: 'raw-diff', 'data-part': 'raw-diff' }, 'Loading the diff…');
+  const note = h('p', { class: 'small muted', 'data-part': 'raw-diff-note' });
+  const show = scope => get(rawDiffUrl(key, run.id, scope)).then(r => {
+    bar.replaceChildren(...(r.scopes || []).map(s => h('button', { type: 'button', class: `sm${s.id === r.scope ? ' active on' : ''}`, 'data-scope': s.id,
+      'aria-pressed': String(s.id === r.scope), onclick: () => show(s.id) }, s.label)));
+    body.replaceChildren(r.diff || 'No changes in this scope.');
+    note.replaceChildren(r.truncated ? 'The diff is cut here; open the branch for the rest.' : '');
+  }).catch(e => { body.replaceChildren(`The diff could not be read: ${e.message}`); });
+  show(null);
+  return h('div', { class: 'raw-diff-block' }, bar, body, note);
+}
+
+/** The System diff tab: the raw diff by scope always; the explainer page (frame and link) when one was generated. */
+export function diffTab(key, run, hasPage = false) {
   const src = diffUrl(key, run.id);
   return h('div', { class: 'pdetail-diff', 'data-part': 'diff' },
-    h('p', { class: 'small' }, h('a', { href: src, target: '_blank', rel: 'noopener', 'data-action': 'diff-new-tab' }, 'Open in a new tab')),
-    diffFrame(src));
+    rawDiff(key, run),
+    hasPage ? h('p', { class: 'small' }, h('a', { href: src, target: '_blank', rel: 'noopener', 'data-action': 'diff-new-tab' }, 'Open in a new tab')) : null,
+    hasPage ? diffFrame(src) : null);
 }
 
 /**
@@ -734,7 +757,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   const triageAgain = h('button', { type: 'button', class: 'sm', 'data-action': 'triage-again',
     onclick: ev => import('./tasks.js').then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }, 'Triage again');
   let body;
-  if (active === 'diff') body = diffTab(key, item.lastRun);
+  if (active === 'diff') body = diffTab(key, item.lastRun, hasDiffPage(item, c));
   else if (active === 'task') body = h('div', { class: 'pdetail-task', 'data-part': 'task-tab' }, opts.taskTab || h('p', { class: 'muted' }, 'Loading the task…'));
   // The tabs come first, then the head (D-055): the big task number, the title, and the actions on the right.
   return h('section', { class: 'panel rp pdetail', 'aria-label': `Task ${item.id}`, 'data-from': from },

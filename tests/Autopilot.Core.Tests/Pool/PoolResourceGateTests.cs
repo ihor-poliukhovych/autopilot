@@ -9,7 +9,7 @@ using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
 
-/// <summary>The pool starts one more agent only while the machine is under the CPU and memory limits (D-069).</summary>
+/// <summary>The pool starts one more agent only while the machine is under the CPU and memory limits (D-070).</summary>
 public sealed class PoolResourceGateTests : IDisposable
 {
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);

@@ -34,7 +34,7 @@ public static class PipelineRunView
     {
         AgentRunRoles.Triage => "Qualify",
         AgentRunRoles.Implementer or AgentRunRoles.Conflicts => "Implement",
-        AgentRunRoles.Reviewer => "Review",
+        AgentRunRoles.Reviewer or AgentRunRoles.SecondOpinion => "Review",
         AgentRunRoles.Gate or AgentRunRoles.Publish => "Gate",
         AgentRunRoles.Merge => "Merge",
         _ => null,

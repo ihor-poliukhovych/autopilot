@@ -24,6 +24,12 @@ public sealed record AutopilotConfig
     public string CommitStyle { get; init; } = CommitStyles.Conventional;
 
     /// <summary>
+    /// When true, the commits the pool makes lose agent trailers: Co-Authored-By lines and "Generated with" lines.
+    /// Default false: messages stay as they are. Commits already made are never rewritten.
+    /// </summary>
+    public bool StripAgentTrailers { get; init; }
+
+    /// <summary>
     /// Optional branch name template with {id}, {slug}, {subject}, {type}, {title}; must contain {id}.
     /// Unset: <see cref="BranchPrefix"/> followed by the id.
     /// </summary>
@@ -124,6 +130,29 @@ public sealed record AutopilotConfig
     public SpecConfig Spec { get; init; } = new();
 
     public ModulesConfig Modules { get; init; } = new();
+
+    /// <summary>The optional second-opinion reviewer: off by default.</summary>
+    public SecondOpinionConfig SecondOpinion { get; init; } = new();
+}
+
+/// <summary>
+/// The second-opinion reviewer: a read-only agent on a different model that reads the finished change after the review and
+/// lists findings with cited lines. It is advice for the person only: it never changes the verdict, never edits a file and
+/// never blocks the gate. It runs only when the task's triage risk is at least <see cref="MinRisk"/>, so it is off for most tasks.
+/// </summary>
+public sealed record SecondOpinionConfig
+{
+    /// <summary>Off by default. When true, <see cref="Model"/> must be set.</summary>
+    public bool Enabled { get; init; }
+
+    /// <summary>The lowest triage risk that gets a second opinion. High by default, so only the riskiest tasks pay for it.</summary>
+    public RiskLevel MinRisk { get; init; } = RiskLevel.High;
+
+    /// <summary>The model of the second opinion. It must differ from the reviewer's model: a second opinion on the same model shares its blind spots.</summary>
+    public string? Model { get; init; }
+
+    /// <summary>The most findings kept; the rest are dropped.</summary>
+    public const int MaxFindings = 5;
 }
 
 public sealed record MergeConfig

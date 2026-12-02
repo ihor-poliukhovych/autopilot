@@ -218,6 +218,15 @@ public sealed record AtResult(string AcceptanceTest, AtStatus Status, string? De
     };
 }
 
+/// <summary>One finding of the second opinion, with the line it cites.</summary>
+public sealed record SecondOpinionFinding(string File, int Line, string Text);
+
+/// <summary>
+/// The advisory second opinion of a different model (see <see cref="Config.SecondOpinionConfig"/>). It is shown with the draft
+/// and never read by the gate or the verdict.
+/// </summary>
+public sealed record SecondOpinion(string Model, IReadOnlyList<SecondOpinionFinding> Findings);
+
 public sealed record Evidence(
     string WorkItemId,
     TriageResult? Triage,
@@ -225,7 +234,10 @@ public sealed record Evidence(
     ReviewResult? Review,
     /// <summary>One result per acceptance test. Null or empty for a task without acceptance tests.</summary>
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    IReadOnlyList<AtResult>? AcceptanceTestResults = null);
+    IReadOnlyList<AtResult>? AcceptanceTestResults = null,
+    /// <summary>The advisory second opinion. Null when none ran. Never read by the gate.</summary>
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    SecondOpinion? SecondOpinion = null);
 
 // ---------- Diagnostics ----------
 

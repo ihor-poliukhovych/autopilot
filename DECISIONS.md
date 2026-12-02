@@ -947,7 +947,7 @@ change, the base commit, the findings, and folded the draft text or why it was r
 build and test log), read from `GET /runs/<id>` when the person opens it; "Person agrees with gate" (n %) joins the
 Pipeline stats once a person has recorded a decision. The draft-PR decision buttons were already in the panel (D-051).
 
-Dropped: the run history table (the panel's log and cost cover each task), the raw diff view of a run (the System diff
+Dropped: the run history table (the panel's log and cost cover each task), the raw diff view of a run (replaced by D-069: the System diff
 tab and the branch hold it), the Running card with Stop (the panel's job section has Stop), the "gate too lenient /
 too strict" counts and the first-pass rate and time-to-merge tiles (unused code). The `/runs` API stays: the Pipeline
 page reads its jobs and stats, and the panel reads one run.
@@ -1211,7 +1211,27 @@ Decision:
 Consequences: `treeTaskRow` takes `last` and `noGap`; `openCountEl` is replaced by `progressEl`. A list row is taller
 than one line when the title wraps, so the row height is no longer fixed beside the panel.
 
-## D-069 One more agent starts only while the machine has room (accepted, 2026-12-02)
+## D-069 The System diff tab shows a raw diff with a scope selector, also without an explainer page (accepted, 2026-12-02)
+
+Context: D-056 dropped the raw diff of a run in favour of the System diff tab and the branch. The tab only existed when an
+explainer page had been generated, and no code generates one yet, so a reviewer could not see what a task changed, nor
+what each step (red test, fix, review fixes) changed on its own (task #215). The owner chose to show it in the tab.
+
+Decision: this replaces the part of D-056 that dropped the raw diff.
+
+- The System diff tab is shown for every task with a run. It opens with the raw diff of the task branch, read from the
+  repository by `GET /runs/<id>/diff?scope=<scope>` (base commit from `base.txt` against the branch head).
+- Scopes: **Whole branch** (always), **Red Test**, **Implement/Fix** and **Self-review**. Self-review means the commits
+  that fix review findings (gate review rounds and slice reviews); it is not a runnable step.
+- The pipeline records the commit of each of those steps in `diff-scopes.json` in the run folder (`DiffScopes`). A step
+  scope is the diff of each recorded commit against its parent. A scope with no commits is not offered; a commit that is no
+  longer on the branch is ignored. The diff is cut at the same limit as the gate report diff.
+- When an explainer page exists, its frame and "Open in a new tab" link stay below the raw diff, as before. The panel still
+  opens on System diff while the draft waits at Merge only when a page exists.
+
+Consequences: runs made before this change have the Whole branch scope only.
+
+## D-070 One more agent starts only while the machine has room (accepted, 2026-12-02)
 
 Context: with `pool.concurrency` above 1 the pool started agents as soon as a slot was free, however busy the machine
 was. A loaded machine made every agent slower and could push builds and tests into timeouts, which looked like task

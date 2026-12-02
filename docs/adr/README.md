@@ -28,3 +28,4 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 |--------|-------|--------|------|
 | [0012](0012-issue-loop-trust-rules.md) | Issue loop trust rules | proposed | 2026-11-30 |
 | [0013](0013-event-log-per-task.md) | Event log per task | proposed | 2026-12-02 |
+| [0014](0014-second-opinion-reviewer.md) | Second-opinion reviewer on a different model | accepted | 2026-12-02 |

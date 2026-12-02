@@ -299,6 +299,44 @@ public static class OutputParser
         return true;
     }
 
+    /// <summary>
+    /// Reads the second opinion's findings. A finding without a file, a line or a text is dropped (a second opinion that cites
+    /// nothing cannot be checked), and at most <see cref="SecondOpinionConfig.MaxFindings"/> are kept.
+    /// </summary>
+    public static bool TryParseSecondOpinion(AgentRunResult run, string model, [NotNullWhen(true)] out SecondOpinion? result, out string error)
+    {
+        result = null;
+        if (!TryGetObject(run, out var json, out error))
+        {
+            return false;
+        }
+
+        var findings = new List<SecondOpinionFinding>();
+        if (TryGetProperty(json, "findings", out var list) && list.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var entry in list.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object))
+            {
+                var file = ReadString(entry, "file")?.Trim().Replace('\\', '/');
+                var text = ReadString(entry, "text")?.Trim();
+                if (string.IsNullOrEmpty(file) || string.IsNullOrEmpty(text)
+                    || !TryGetProperty(entry, "line", out var line) || line.ValueKind != JsonValueKind.Number
+                    || !line.TryGetInt32(out var number) || number < 1)
+                {
+                    continue;
+                }
+
+                findings.Add(new SecondOpinionFinding(file, number, text));
+                if (findings.Count == SecondOpinionConfig.MaxFindings)
+                {
+                    break;
+                }
+            }
+        }
+
+        result = new SecondOpinion(model, findings);
+        return true;
+    }
+
     private static bool TryGetObject(AgentRunResult run, out JsonElement json, out string error)
     {
         error = string.Empty;
