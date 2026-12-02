@@ -123,7 +123,7 @@ globalThis.__api = {
     if (m) return { task: { id: Number(m[1]), number: Number(m[1]), title: `Task ${m[1]}`, body: '', labels: [], state: 'open', closed: false, author: 'me', createdAt: null }, triage: null, triageJob: null, comments: [], history: [] };
     throw new Error('unexpected ' + path);
   },
-  post: async (path, b) => { calls.push('POST ' + path.replace('/projects/k', '')); sent.push({ path, body: b }); return {}; },
+  post: async (path, b) => { calls.push('POST ' + path.replace('/projects/k', '')); sent.push({ path, body: b }); if (state.failPost) throw new Error('The server said no.'); return {}; },
   put: async (path, b) => { calls.push('PUT ' + path.replace('/projects/k', '')); sent.push({ path, body: b }); return {}; },
 };
 
@@ -342,6 +342,24 @@ switch (scenario) {
     const without = sent.at(-1).body.body;
     stop();
     result = { fields, withAt, without };
+    break;
+  }
+  case 'add-form-ok':
+  case 'add-form-fail': {
+    // #597: after a successful Add task the form is gone (a second press cannot add a duplicate); after a failed one it stays with its text.
+    state.failPost = scenario === 'add-form-fail';
+    const { view, stop } = await mount([]);
+    view.querySelectorAll('.tb-new')[0].fire('click'); await settle();
+    const form = walk(view).find(e => e.tagName === 'form' && e.hasClass('card'));
+    const open = () => walk(view).includes(form);
+    const opened = open();
+    walk(form).find(e => e.tagName === 'input' && e.getAttribute('maxlength')).value = 'My task';
+    walk(form).filter(e => e.tagName === 'textarea')[0].value = 'The story';
+    form.fire('submit'); await settle();
+    const posts = sent.filter(s => s.path.endsWith('/tasks')).length;
+    result = { opened, stillOpen: open(), posts, title: walk(form).find(e => e.tagName === 'input' && e.getAttribute('maxlength')).value,
+      body: walk(form).filter(e => e.tagName === 'textarea')[0].value };
+    stop();
     break;
   }
   case 'group-run-summary': {

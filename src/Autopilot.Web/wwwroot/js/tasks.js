@@ -515,6 +515,7 @@ function showAddForm(ctx, holder, reload) {
     try {
       await post(`${base(ctx.key)}/tasks`, { title: title.value, body: composeBody(body.value, at.input.value), labels: labels.value.split(',').map(s => s.trim()).filter(Boolean) });
       toast('Task added.');
+      form.remove();
       await reload();
     } catch (e) { toast(e.message, true); }
   });
