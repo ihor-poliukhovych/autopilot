@@ -4,6 +4,24 @@
     "summary": { "type": "string" },
     "testsThatProveIt": { "type": "array", "items": { "type": "string" } },
     "doubts": { "type": "array", "items": { "type": "string" } },
+    "replan": {
+      "description": "Only when the slice you were given is too big to finish in one round: do not fail it. Split it. 'slices' replace the current slice and every later slice of the plan (at least two, thin end-to-end slices, each with a title and a description). Leave out when the slice fits.",
+      "type": "object",
+      "properties": {
+        "reason": { "type": "string" },
+        "slices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": { "title": { "type": "string" }, "description": { "type": "string" } },
+            "required": ["title"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["reason", "slices"],
+      "additionalProperties": false
+    },
     "acceptanceTestResults": {
       "type": "array",
       "items": {

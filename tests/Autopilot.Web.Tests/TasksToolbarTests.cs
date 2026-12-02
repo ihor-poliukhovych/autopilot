@@ -46,11 +46,11 @@ public sealed class TasksToolbarTests
     public void Stats_strip_shows_counts_filters_and_marks_the_active_one()
     {
         var js = Wwwroot("js/tasks.js");
-        foreach (var label in new[] { "'All'", "'Needs a person'", "'Agent-ready'", "'Not triaged'", "'Stale triage'", "'In the pool'" })
+        foreach (var label in new[] { "'All'", "'Needs you'", "'Ready'", "'Not triaged'", "In the pool" })
             Assert.Contains(label, js);
         Assert.Contains("data-part': 'task-filters'", js);
         Assert.Contains("tb-stat${on ? ' active' : ''}", js);
-        Assert.Contains("class: 'tb-stat-count'", js);
+        Assert.Contains("class: 'bt-c tb-stat-count'", js);
         Assert.Contains("String(data.counts[count])", js);
     }
 
@@ -59,9 +59,9 @@ public sealed class TasksToolbarTests
     {
         var css = Wwwroot("app.css");
         Assert.Contains("gap: var(--gutter)", Regex.Match(css, @"^\.tasks-toolbar \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value);
-        Assert.Contains("min-height: var(--h-control)", Regex.Match(css, @"^\.tb-btn \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value);
+        Assert.Contains("min-height: 28px", Regex.Match(css, @"^\.bt \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value);
         Assert.Matches(@"--h-control:\s*32px", css);
         Assert.Matches(@"--h-touch:\s*44px", css);
-        Assert.Matches(@"@media \(max-width: 640px\) \{\s*\.tasks-toolbar \{[^}]*\}[^@]*\.tb-btn, \.tb-stat \{ min-height: var\(--h-touch\)", css);
+        Assert.Contains(":root .bt { height: var(--h-touch); min-height: var(--h-touch); }", css);
     }
 }

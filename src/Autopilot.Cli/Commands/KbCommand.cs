@@ -132,12 +132,13 @@ public static class KbCommand
             var keeper = new Autopilot.Core.Roles.ClaudeKnowledgeKeeper(
                 ProjectServices.CreateRunner(context, config), target.RepoRoot, Path.Combine(workspace.ProjectFolder(project.Key), "kb-keeper"));
             var maintenance = new KbMaintenanceRun(
-                new PoolMergedTaskSource(new Autopilot.Core.Pool.PoolRunEventStore(workspace), Describe),
+                new PoolMergedTaskSource(new Autopilot.Core.Pool.PoolRunEventStore(workspace, project.Key), Describe),
                 keeper,
                 new KbProposalStore(workspace, project.Key),
                 new WorkspaceKbLastRunMarker(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key),
                 new PoolAgentRunBudget(new Autopilot.Core.Pool.PoolStateStore(workspace, project.Key), config.Pool.Budget.MaxAgentRuns, TimeProvider.System),
-                () => KnowledgeScanner.Scan(target.RepoRoot).Entries);
+                () => KnowledgeScanner.Scan(target.RepoRoot).Entries,
+                p => KbProposalApplier.CannotApplyReason(target.RepoRoot, p));
             var record = await new KbKeeperTrigger(maintenance, new WorkspaceKbKeeperRunLog(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key))
                 .RunAsync(trigger, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync("Knowledge keeper: " + KbKeeperTrigger.Describe(record)).ConfigureAwait(false);

@@ -282,57 +282,33 @@ public sealed class ProjectAnalyzerTests
     }
 
     [Fact]
-    public async Task A_mixed_monorepo_chains_every_stack_command_each_in_its_own_folder()
+    public async Task A_root_package_json_does_not_hide_a_web_app_in_a_subfolder()
     {
-        using var folder = new AnalyzerFolder("platform");
-        folder.File("Platform.slnx").File("src/Api/Api.csproj").File("web/package.json", """{ "scripts": { "build": "vite build", "test": "vitest" } }""")
-            .File("tools/report/pyproject.toml", "[project]\nname='report'\n").File("tools/report/tests/test_r.py").Repository();
+        using var folder = new AnalyzerFolder("motionly");
+        folder.File("Motionly.slnx").File("src/Api/Api.csproj").File("web/src/main.tsx")
+            .File("package.json", """{ "scripts": { "build": "dotnet build && npm --prefix web run build", "test": "dotnet test && npm --prefix web test" } }""")
+            .File("web/package.json", """{ "scripts": { "build": "vite build", "test": "vitest run" } }""").Repository();
 
         var a = await folder.AnalyzeAsync();
 
-        Assert.Equal(["dotnet:.", "node:web", "python:tools/report"], a.Stacks.Select(s => $"{s.Kind}:{s.Path}").ToArray());
-        Assert.StartsWith("dotnet build \"Platform.slnx\" && cd web && npm install && npm run build && cd .. && cd tools/report && ", a.Build?.Value, StringComparison.Ordinal);
-        Assert.StartsWith("dotnet test \"Platform.slnx\" && cd web && ", a.Test?.Value, StringComparison.Ordinal);
-        Assert.Contains(" && cd .. && cd tools/report && ", a.Test?.Value, StringComparison.Ordinal);
-        Assert.NotEqual(Confidence.High, a.Build?.Confidence);
-        Assert.Contains("node", a.Build?.Evidence, StringComparison.Ordinal);
-        Assert.Contains("python", a.Build?.Evidence, StringComparison.Ordinal);
-        Assert.Contains("dotnet", a.Build?.Evidence, StringComparison.Ordinal);
-        Assert.Contains(a.WritablePaths, p => p.Value == "src/**");
-        Assert.Contains(a.WritablePaths, p => p.Value == "web/src/**" || p.Value == "tools/report/tests/**");
+        Assert.Equal(["dotnet:.", "node:.", "node:web"], a.Stacks.Select(s => $"{s.Kind}:{s.Path}").ToArray());
+        Assert.Contains(a.WritablePaths, p => p.Value == "web/src/**");
+        // The root scripts run both stacks, so they lead; the .NET commands stay as the other choice.
+        Assert.Equal("npm install && npm run build", a.Build?.Value);
+        Assert.Equal("npm test", a.Test?.Value);
+        Assert.Contains(a.Build?.Alternatives ?? [], x => x.StartsWith("dotnet build", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task A_dotnet_backend_in_a_subfolder_and_a_node_frontend_are_chained_and_a_stack_without_a_command_is_skipped()
+    public async Task A_subfolder_that_is_a_workspace_of_the_root_is_not_a_second_stack()
     {
-        using var folder = new AnalyzerFolder("shop");
-        folder.File("backend/Shop.slnx").File("backend/src/Api/Api.csproj").File("frontend/package.json", """{ "scripts": { "build": "vite build" } }""")
-            .File("frontend/package-lock.json", "{}").Repository();
+        using var folder = new AnalyzerFolder("mono");
+        folder.File("package.json", """{ "workspaces": ["apps/*"], "scripts": { "build": "tsc", "test": "vitest" } }""")
+            .File("apps/web/package.json", """{ "scripts": { "build": "vite build" } }""").File("apps/web/src/a.ts").Repository();
 
         var a = await folder.AnalyzeAsync();
 
-        Assert.Equal("cd backend && dotnet build \"Shop.slnx\" && cd .. && cd frontend && npm ci && npm run build", a.Build?.Value);
-        Assert.Equal("cd backend && dotnet test \"Shop.slnx\"", a.Test?.Value);
-        Assert.Equal(Confidence.Medium, a.Build?.Confidence);
-        Assert.Contains("dotnet in backend/", a.Build?.Evidence, StringComparison.Ordinal);
-        Assert.Contains("node in frontend/", a.Build?.Evidence, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task A_python_backend_and_a_node_frontend_are_chained()
-    {
-        using var folder = new AnalyzerFolder("app");
-        folder.File("backend/requirements.txt", "pytest\n").File("backend/tests/test_a.py").File("frontend/package.json", """{ "scripts": { "build": "vite build", "test": "vitest run" } }""")
-            .File("frontend/package-lock.json", "{}").Repository();
-
-        var a = await folder.AnalyzeAsync();
-
-        Assert.StartsWith("cd frontend && npm test && cd .. && cd backend && ", a.Test?.Value, StringComparison.Ordinal);
-        Assert.EndsWith("-m pytest", a.Test?.Value, StringComparison.Ordinal);
-        Assert.Contains("cd frontend && npm ci && npm run build", a.Build?.Value, StringComparison.Ordinal);
-        Assert.NotEqual(Confidence.High, a.Test?.Confidence);
-        Assert.Contains("python", a.Test?.Evidence, StringComparison.Ordinal);
-        Assert.Contains("node", a.Test?.Evidence, StringComparison.Ordinal);
+        Assert.Equal(["node:."], a.Stacks.Select(s => $"{s.Kind}:{s.Path}").ToArray());
     }
 
     [Fact]

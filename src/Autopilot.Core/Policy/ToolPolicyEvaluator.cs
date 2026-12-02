@@ -22,7 +22,7 @@ public static class ToolPolicyEvaluator
     /// MCP tools (<c>mcp__*</c>) are also known; they are checked like any other tool.
     /// </summary>
     public static IReadOnlyList<string> KnownTools { get; } =
-        ["Read", "Grep", "Glob", "Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", StructuredOutputTool];
+        ["Read", "Grep", "Glob", "Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "WebFetch", "WebSearch", StructuredOutputTool];
 
     /// <summary>
     /// Shell text that could chain, redirect or substitute commands, expand variables or the home
@@ -45,6 +45,50 @@ public static class ToolPolicyEvaluator
         "--git-dir", "--work-tree", "-C", "--source", "--property", "-p:", "/p:",
     ];
 
+    /// <summary>
+    /// The read-only git commands every role that has the shell may run, whatever its configured list says. <c>git branch</c> is
+    /// allowed only to list (see <see cref="GitBranchProblem"/>), never to create, rename or delete a branch.
+    /// </summary>
+    public static IReadOnlyList<string> ReadOnlyGitCommands { get; } =
+        ["git log", "git show", "git branch", "git diff", "git status", "git rev-parse", "git ls-files"];
+
+    // The options of "git branch" that only list. Any other option can change a branch (-d, -D, -m, -c, -f, -u, ...).
+    private static readonly string[] BranchListOptions =
+    [
+        "--list", "--show-current", "-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "--contains", "--no-contains",
+        "--merged", "--no-merged", "--points-at", "--no-color", "--color", "--column", "--no-column", "--sort", "--abbrev", "--no-abbrev",
+    ];
+
+    // A name without one of these makes git branch create a branch.
+    private static readonly string[] BranchPatternOptions = ["--list", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at"];
+
+    /// <summary>Why this <c>git branch</c> may change a branch (and so is refused), or null when it only lists.</summary>
+    public static string? GitBranchProblem(string arguments)
+    {
+        var tokens = (arguments ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var listing = tokens.Any(t => BranchPatternOptions.Any(o => t.Equals(o, StringComparison.Ordinal) || t.StartsWith(o + "=", StringComparison.Ordinal)));
+        foreach (var token in tokens)
+        {
+            if (!token.StartsWith('-'))
+            {
+                // A name, a pattern or the commit of --contains: only in a listing.
+                if (!listing)
+                {
+                    return $"'git branch {token}' would create a branch; only listing is allowed (git branch --list {token})";
+                }
+
+                continue;
+            }
+
+            if (!BranchListOptions.Any(o => token.Equals(o, StringComparison.Ordinal) || token.StartsWith(o + "=", StringComparison.Ordinal)))
+            {
+                return $"'git branch {token}' can change a branch; only the listing options are allowed";
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>Decides one tool call. callNumber is 1 for the first call of the run.</summary>
     public static PolicyDecision Evaluate(ToolCall call, ToolPolicy policy, int callNumber)
     {
@@ -57,6 +101,99 @@ public static class ToolPolicyEvaluator
             // Fail closed: anything unexpected is a deny.
             return PolicyDecision.Deny($"policy check failed: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// The web tools only reach public https pages: no other scheme, no credentials in the address, no port other than 443,
+    /// no local or private host (loopback, link-local, private ranges, single-label and .local/.internal names).
+    /// A name that resolves to a private address cannot be seen here; the roles that get these tools have no shell and no write access.
+    /// </summary>
+    private static PolicyDecision EvaluateWeb(string tool, JsonElement input)
+    {
+        if (input.ValueKind != JsonValueKind.Object)
+        {
+            return PolicyDecision.Deny($"{tool} needs an input object");
+        }
+
+        if (tool == "WebSearch")
+        {
+            return input.TryGetProperty("query", out var query)
+                && query.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(query.GetString())
+                && query.GetString()!.Length <= 400
+                ? PolicyDecision.Allow("web search")
+                : PolicyDecision.Deny("WebSearch needs a 'query' text of at most 400 characters");
+        }
+
+        if (!input.TryGetProperty("url", out var url) || url.ValueKind != JsonValueKind.String
+            || !Uri.TryCreate(url.GetString(), UriKind.Absolute, out var uri))
+        {
+            return PolicyDecision.Deny("WebFetch needs a 'url' with an absolute address");
+        }
+
+        if (uri.Scheme != Uri.UriSchemeHttps)
+        {
+            return PolicyDecision.Deny("WebFetch reaches https addresses only");
+        }
+
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+        {
+            return PolicyDecision.Deny("WebFetch address must not carry credentials");
+        }
+
+        if (!uri.IsDefaultPort)
+        {
+            return PolicyDecision.Deny("WebFetch address must use the default port");
+        }
+
+        if (uri.AbsoluteUri.Length > 2000)
+        {
+            return PolicyDecision.Deny("WebFetch address is too long");
+        }
+
+        var host = uri.IdnHost.TrimEnd('.').ToLowerInvariant();
+        if (System.Net.IPAddress.TryParse(host.Trim('[', ']'), out var ip))
+        {
+            return IsPublicAddress(ip) ? PolicyDecision.Allow("web fetch") : PolicyDecision.Deny("WebFetch must not reach a private or local address");
+        }
+
+        if (!host.Contains('.', StringComparison.Ordinal)
+            || host == "localhost" || host.EndsWith(".localhost", StringComparison.Ordinal)
+            || host.EndsWith(".local", StringComparison.Ordinal) || host.EndsWith(".internal", StringComparison.Ordinal)
+            || host.EndsWith(".lan", StringComparison.Ordinal) || host.EndsWith(".home.arpa", StringComparison.Ordinal))
+        {
+            return PolicyDecision.Deny("WebFetch must not reach a local host name");
+        }
+
+        return PolicyDecision.Allow("web fetch");
+    }
+
+    private static bool IsPublicAddress(System.Net.IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6)
+        {
+            ip = ip.MapToIPv4();
+        }
+
+        if (System.Net.IPAddress.IsLoopback(ip) || ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast
+            || ip.Equals(System.Net.IPAddress.Any) || ip.Equals(System.Net.IPAddress.IPv6Any))
+        {
+            return false;
+        }
+
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+        {
+            var b6 = ip.GetAddressBytes();
+            return (b6[0] & 0xFE) != 0xFC; // fc00::/7 unique local
+        }
+
+        var b = ip.GetAddressBytes();
+        return !(b[0] == 10
+            || (b[0] == 172 && b[1] is >= 16 and <= 31)
+            || (b[0] == 192 && b[1] == 168)
+            || (b[0] == 169 && b[1] == 254)
+            || (b[0] == 100 && b[1] is >= 64 and <= 127)
+            || b[0] == 0 || b[0] >= 224);
     }
 
     private static PolicyDecision EvaluateCore(ToolCall call, ToolPolicy policy, int callNumber)
@@ -81,7 +218,7 @@ public static class ToolPolicyEvaluator
 
         if (callNumber > policy.MaxToolCalls)
         {
-            return PolicyDecision.Deny($"tool call limit {policy.MaxToolCalls} reached");
+            return PolicyDecision.Deny($"hard ceiling of {policy.MaxToolCalls} tool calls in one run reached (the run made too many calls in total). Give your final answer now.");
         }
 
         if (!(policy.AllowedTools ?? []).Contains(tool, StringComparer.Ordinal))
@@ -92,6 +229,11 @@ public static class ToolPolicyEvaluator
         if (string.IsNullOrWhiteSpace(policy.WorktreeRoot) || !Path.IsPathFullyQualified(policy.WorktreeRoot))
         {
             return PolicyDecision.Deny("the policy has no absolute worktree root");
+        }
+
+        if (tool is "WebFetch" or "WebSearch")
+        {
+            return EvaluateWeb(tool, call.ToolInput);
         }
 
         var input = call.ToolInput;
@@ -263,7 +405,8 @@ public static class ToolPolicyEvaluator
             if (command.Equals(prefix, StringComparison.Ordinal)
                 || command.StartsWith(prefix + " ", StringComparison.Ordinal))
             {
-                var argumentProblem = CheckArguments(command[prefix.Length..]);
+                var argumentProblem = CheckArguments(command[prefix.Length..])
+                    ?? (prefix.Equals("git branch", StringComparison.Ordinal) ? GitBranchProblem(command[prefix.Length..]) : null);
                 return argumentProblem is null
                     ? PolicyDecision.Allow($"shell command matches allowed '{prefix}'")
                     : PolicyDecision.Deny($"shell command '{command}': {argumentProblem}");

@@ -1,7 +1,7 @@
 // Feedback button and form. Builds a prefilled GitHub "new issue" page; the server redacts and shows what is sent.
 // Error-report mode: the server redacts the details, the person edits that text and must confirm before it is handed on.
 import { post } from './api.js';
-import { h, clear, field, toast } from './dom.js';
+import { h, clear, field, toast, svgIcon } from './dom.js';
 
 const KINDS = [['bug', 'Bug'], ['idea', 'Idea'], ['question', 'Question'], ['error', 'Error report']];
 let dialog = null;
@@ -121,6 +121,7 @@ function open() {
   title.focus();
 }
 
-// A link-like button at the end of the header (after the theme icons), as in the design.
-const button = h('button', { id: 'feedback-btn', class: 'link feedback-btn', type: 'button', onclick: open, title: 'Report a bug or share an idea' }, 'Feedback');
+// A link-like button at the end of the header (after the theme button), as in the design.
+const BUBBLE = 'M3 3h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H8l-3 2.5V11H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z';
+const button = h('button', { id: 'feedback-btn', class: 'hc i feedback-btn', type: 'button', onclick: open, title: 'Report a bug or share an idea', 'aria-label': 'Report a bug or share an idea' }, svgIcon(BUBBLE, 16, 16));
 document.getElementById('feedback-slot').replaceWith(button);

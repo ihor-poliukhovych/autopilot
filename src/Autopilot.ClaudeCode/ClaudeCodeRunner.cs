@@ -66,7 +66,11 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         TextCapture stdoutCapture = TextCapture.Start(process.StandardOutput);
         TextCapture stderrCapture = TextCapture.Start(process.StandardError);
 
-        using var timeout = new CancellationTokenSource(Options.Timeout);
+        // The project's roles.<role>.timeoutMinutes wins; without it the runner's own timeout, then the role's default.
+        TimeSpan limit = request.RoleConfig.TimeoutMinutes is { } minutes
+            ? TimeSpan.FromMinutes(minutes)
+            : Options.Timeout ?? request.RoleConfig.TimeoutFor(request.Role);
+        using var timeout = new CancellationTokenSource(limit);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
 
         bool killed = false;
@@ -105,7 +109,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         {
             ct.ThrowIfCancellationRequested();
             return ClaudeResultParser.Failure(
-                $"Claude Code did not finish within {Options.Timeout} and was stopped.",
+                Autopilot.Core.Pool.AgentTimeout.Message(limit),
                 clock.Elapsed);
         }
 

@@ -23,6 +23,7 @@ public static class TaskCommand
         CreateState(options, context, "close", "Close a task.", close: true),
         CreateState(options, context, "reopen", "Reopen a closed task.", close: false),
         CreateLabel(options, context),
+        CreateCloseMerged(options, context),
         CreateImportFiles(options, context),
         CreateUpsert(options, context),
         CreateFind(options, context),
@@ -491,6 +492,46 @@ public static class TaskCommand
             var service = Service(options, parse);
             var changed = close ? service.Close(number) : service.Reopen(number);
             await Print(context, changed ? $"Task {number} {(close ? "closed" : "reopened")}." : $"Task {number} was already {(close ? "closed" : "open")}.").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+        return command;
+    }
+
+    private static Command CreateCloseMerged(ProjectOptions options, CliContext context)
+    {
+        var dryRun = new Option<bool>("--dry-run") { Description = "List the tasks that would be closed and change nothing." };
+        var yes = new Option<bool>("--yes") { Description = "Close them." };
+        var command = new Command("close-merged", "Close the open tasks whose work is already in the base branch (gate passed; never a parked, queued or running task).") { dryRun, yes };
+        command.SetAction(async (parse, ct) =>
+        {
+            if (parse.GetValue(dryRun) == parse.GetValue(yes))
+            {
+                throw new UsageException("Give exactly one of --dry-run and --yes.");
+            }
+
+            var target = options.Resolve(parse);
+            var (project, workspace) = target.RequireRegistered();
+            var tasks = new LocalTaskService(workspace, project.Key);
+            var config = Autopilot.Core.Config.ConfigLoader.Load(target.RepoRoot, target.DataFolder);
+            var repoRoot = await Autopilot.Core.Git.GitClient.FindRepositoryRootAsync(target.RepoRoot, ct).ConfigureAwait(false)
+                ?? throw new UsageException($"{target.RepoRoot} is not in a git repository.");
+            var closer = new MergedTaskCloser(tasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), new Autopilot.Core.Pool.PoolStateStore(workspace, project.Key),
+                new Autopilot.Core.Pool.PoolService(workspace, project.Key), new Autopilot.Core.Git.GitClient(repoRoot), config.BaseBranch);
+            var found = await closer.FindAsync(ct).ConfigureAwait(false);
+            foreach (var task in found)
+            {
+                await Print(context, $"#{task.Number} {task.Title} ({task.Branch})").ConfigureAwait(false);
+            }
+
+            if (parse.GetValue(dryRun))
+            {
+                await Print(context, $"{found.Count} task(s) are already in {config.BaseBranch}. Run with --yes to close them.").ConfigureAwait(false);
+            }
+            else
+            {
+                await Print(context, $"Closed {closer.Close(found)} task(s).").ConfigureAwait(false);
+            }
+
             return ExitCodes.Ok;
         });
         return command;

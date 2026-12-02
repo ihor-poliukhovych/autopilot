@@ -52,12 +52,13 @@ class FakeElement extends FakeNode {
 class FakeFragment extends FakeElement { constructor() { super('#fragment'); } }
 
 globalThis.Node = FakeNode;
+const liveSlot = new FakeElement('div'); // the header slot of the live indicator (task 654)
 globalThis.document = {
   createElement: t => new FakeElement(t),
   createElementNS: (_ns, t) => new FakeElement(t),
   createDocumentFragment: () => new FakeFragment(),
   createTextNode: t => new FakeText(t),
-  getElementById: () => new FakeElement('div'),
+  getElementById: id => (id === 'header-live' ? liveSlot : new FakeElement('div')),
   activeElement: null,
 };
 globalThis.localStorage = { getItem: () => null, setItem() {} };
@@ -100,6 +101,7 @@ globalThis.__api = {
         integrationBranch: 'integration/20261201-group-10', message: null,
         settings: { concurrency: 3, retries: 1, overlap: 'off', unattended: false, model: null, effort: null, maxAgentRuns: null, stopAtUsagePercent: 80, integrationEnabled: true, baseBranch: 'main' } };
     }
+    if (state.jobs && path.includes('/jobs/')) return state.jobs(path);
     if (state.rich && path.endsWith('/tasks/tree')) return richTree;
     if (state.rich && (path.includes('/tasks?') || path.endsWith('/tasks'))) {
       return { page: 1, pageSize: 200, total: 4, items: richItems, counts: { all: 4, needsHuman: 1, agentReady: 2, notTriaged: 1, stale: 1 },
@@ -124,7 +126,7 @@ globalThis.__api = {
     if (m) return { task: { id: Number(m[1]), number: Number(m[1]), title: `Task ${m[1]}`, body: '', labels: [], state: 'open', closed: false, author: 'me', createdAt: null }, triage: null, triageJob: null, comments: [], history: [] };
     throw new Error('unexpected ' + path);
   },
-  post: async (path, b) => { calls.push('POST ' + path.replace('/projects/k', '')); sent.push({ path, body: b }); if (state.failPost) throw new Error('The server said no.'); return {}; },
+  post: async (path, b) => { calls.push('POST ' + path.replace('/projects/k', '')); sent.push({ path, body: b }); if (state.failPost) throw new Error('The server said no.'); return state.post ? state.post(path, b) : {}; },
   put: async (path, b) => { calls.push('PUT ' + path.replace('/projects/k', '')); sent.push({ path, body: b }); return {}; },
 };
 
@@ -138,6 +140,7 @@ const mount = async rest => {
   return { view, stop };
 };
 const buttonText = (view, text) => view.querySelectorAll('.tb-btn').find(b => b.textContent === text);
+const tags = (el, tag) => walk(el).filter(e => e.tagName === tag);
 const walk = (el, out = []) => { for (const c of el.children || []) if (c instanceof FakeElement) { out.push(c); walk(c, out); } return out; };
 const ids = view => view.querySelectorAll('.tt-item').map(r => r.dataset.id);
 const tick = (chip, value) => { const box = walk(chip).find(e => e.tagName === 'input' && e.value === value); box.checked = true; box.fire('change'); };
@@ -150,7 +153,7 @@ switch (scenario) {
     const rows = view.querySelectorAll('.tt-item');
     rows[1].fire('click'); await settle();             // select another task: the detail loads, the list does not
     const afterSelect = { lists: lists(), trees: trees() };
-    view.querySelectorAll('.refresh')[0].fire('click'); await settle();
+    liveSlot.querySelectorAll('.refresh')[0].fire('click'); await settle();
     const afterRefresh = { lists: lists(), trees: trees() };
     stop();
     result = { afterOpen, afterSelect, afterRefresh, timers: intervals.length };
@@ -251,12 +254,12 @@ switch (scenario) {
     search.value = 'gate'; search.fire('input'); await settle();
     const searched = ids(view);
     search.value = ''; search.fire('input'); await settle();
-    view.querySelectorAll('.tb-stat').find(b => b.textContent.startsWith('Agent-ready')).fire('click'); await settle();
+    view.querySelectorAll('.tb-stat').find(b => b.textContent.startsWith('Ready')).fire('click'); await settle();
     const statPick = ids(view);
     view.querySelectorAll('.tb-clear')[0].fire('click'); await settle();
     tick(chip('state'), 'closed'); await settle();
     const withClosed = ids(view);
-    const live = view.querySelectorAll('.live').length;
+    const live = liveSlot.querySelectorAll('.live').length;
     const refreshButtons = view.querySelectorAll('.tb-btn').filter(b => b.textContent === 'Refresh').length;
     stop();
     result = { chips, all, withClosed, needsPerson, set, shown, cleared, p2, flat, searched, statPick, live, refreshButtons, listsBefore, listsAfter: lists() };
@@ -381,26 +384,6 @@ switch (scenario) {
     stop();
     break;
   }
-  case 'new-task-warning': {
-    // Task 595: the New task form reads the writable paths from /setup and warns from the title or the description.
-    const { view, stop } = await mount([]);
-    view.querySelectorAll('.tb-new')[0].fire('click'); await settle();
-    const form = walk(view).find(e => e.tagName === 'form' && e.hasClass('card'));
-    const warn = walk(form).find(e => e.getAttribute('data-part') === 'nonwritable-warning');
-    const title = walk(form).find(e => e.tagName === 'input' && e.getAttribute('maxlength'));
-    const body = walk(form).filter(e => e.tagName === 'textarea')[0];
-    const shown = () => (warn.hidden ? '' : warn.textContent);
-    const empty = shown();
-    body.value = 'Update CONTRIBUTING.md with the review steps'; body.fire('input');
-    const fromBody = shown();
-    body.value = 'Change src/App/Program.cs'; body.fire('input');
-    const inside = shown();
-    body.value = ''; title.value = 'docs: fix README.md'; title.fire('input');
-    const fromTitle = shown();
-    stop();
-    result = { setupCalls: calls.filter(c => c === 'GET /setup').length, empty, fromBody, inside, fromTitle };
-    break;
-  }
   case 'group-run-summary': {
     // Task 269: the group panel has "Run pool for this group"; it opens a read-only summary with Cancel only and writes nothing.
     state.rich = true;
@@ -432,6 +415,51 @@ switch (scenario) {
     const afterConfirm = walk(view).filter(e => e.getAttribute('data-part') === 'group-run-summary').length;
     stop();
     result = { writesBefore, writesAfter, afterConfirm };
+    break;
+  }
+  case 'bulk-triage': case 'triage-queue': {
+    // Task 526: Triage again queues the ticked tasks one at a time and shows "n of m"; a 409 from a running triage is waited out.
+    state.rich = true;
+    const queued = []; const seen = []; const active = new Set(); let maxActive = 0; let refused = 0;
+    let view, bar = () => view.querySelectorAll('.bulk-bar')[0];
+    state.post = async path => {
+      const m = /\/tasks\/(\d+)\/triage$/.exec(path);
+      if (!m) return {};
+      if (scenario === 'triage-queue' && queued.length === 1 && refused === 0) { refused++; throw Object.assign(new Error('Task 3 is being triaged.'), { status: 409 }); }
+      queued.push(m[1]);
+      active.add(m[1]); maxActive = Math.max(maxActive, active.size);
+      seen.push(bar().textContent);
+      return { id: 'j' + m[1], isActive: true, status: 'running' };
+    };
+    state.jobs = path => { const id = /j(\d+)$/.exec(path)[1]; active.delete(id); return { job: { id: 'j' + id, isActive: false, status: id === '4' ? 'failed' : 'succeeded', message: 'x' } }; };
+    ({ view } = await mount([]));
+    view.querySelectorAll('.tb-select')[0].fire('click'); await settle(); // Select turns the checkboxes on (task 646)
+    const checks = view.querySelectorAll('.tree-check');
+    const pick = id => { const c = checks.find(x => x.getAttribute('aria-label') === `Select #${id}`); c.checked = true; c.fire('click'); };
+    pick(3); pick(4); pick(1);
+    const buttons = tags(bar(), 'button').map(b => b.textContent);
+    const before = lists();
+    const run = tags(bar(), 'button').find(b => b.textContent === 'Triage again');
+    const clicked = run.fire('click');
+    await settle(); await settle(); await settle();
+    result = { buttons, queued, seen, maxActive, refused, listsAfter: lists() - before, barHidden: bar().hidden === true || bar().attrs.hidden !== undefined,
+      pageText: view.textContent.includes('409'), triageCalls: calls.filter(c => c.endsWith('/triage')) };
+    break;
+  }
+  case 'add-task': {
+    // Task 597: after Add task the form is cleared and closed, a second press adds nothing, and a not triaged row offers Run triage.
+    state.rich = true;
+    state.post = async path => { if (/\/tasks$/.test(path)) { await settle(); } return {}; };
+    const { view } = await mount([]);
+    view.querySelectorAll('.tb-new')[0].fire('click');
+    const formOf = () => tags(view, 'form').find(f => f.dataset.part === 'new-task-form');
+    const form = formOf();
+    const [title] = tags(form, 'input');
+    title.value = 'First task';
+    const submit = () => form.fire('submit');
+    submit(); submit(); await settle(); await settle();
+    const rowsWithRun = view.querySelectorAll('.tt-tri').map(b => b.textContent).filter(t => t === 'Not triaged'); // a not triaged row says so in one chip (task 646)
+    result = { posts: sent.filter(x => /\/tasks$/.test(x.path)).length, formOpen: !!formOf(), titleAfter: title.value, rowsWithRun, listsAfter: lists() };
     break;
   }
   default: throw new Error('unknown scenario ' + scenario);

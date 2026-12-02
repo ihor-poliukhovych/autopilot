@@ -1,0 +1,260 @@
+using Autopilot.Core;
+using Autopilot.Core.Config;
+using Autopilot.Core.Facts;
+using Autopilot.Core.Gate;
+using Autopilot.Core.Local;
+using Autopilot.Core.Pipeline;
+
+namespace Autopilot.Cli.Tests;
+
+/// <summary>Task 641: a failed gate gets one fix round on the same branch instead of a whole new attempt.</summary>
+public sealed class PipelineGateFixTests
+{
+    private sealed class World
+    {
+        public List<string> Events { get; } = [];
+        public List<string> ImplementerPrompts { get; } = [];
+
+        /// <summary>The reviewer asks for changes this many times (its first answers).</summary>
+        public int ReviewerRequestsChanges { get; set; }
+
+        /// <summary>The gate reports failing tests until the implementer has run this many more times.</summary>
+        public int TestsFailUntilImplementerRun { get; set; }
+
+        /// <summary>The gate reports a size failure (it can never be fixed in a round).</summary>
+        public bool SizeFails { get; set; }
+
+        /// <summary>The reviewer's answer: blocking findings and notes.</summary>
+        public string[] Findings { get; set; } = ["tests/CalcTests.cs: add a negative case"];
+        public string[] Notes { get; set; } = [];
+
+        public int ImplementerRuns { get; set; }
+        public int ReviewerRuns { get; set; }
+        public bool FixChangesNothing { get; set; }
+    }
+
+    private sealed class Facts(World world) : IGateFactsCollector
+    {
+        public Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct)
+        {
+            world.Events.Add("gate");
+            var testsFail = world.ImplementerRuns < world.TestsFailUntilImplementerRun;
+            return Task.FromResult(new GateInput([], new TestFacts(true, !testsFail, 1, 2, 0, testsFail ? "FAILED Calc.Tests.Add: expected 5 but got 4" : "ok"), evidence));
+        }
+    }
+
+    private static GateDecision Decide(World world, GateInput input)
+    {
+        var findings = new List<GateFinding>();
+        if (world.SizeFails)
+        {
+            findings.Add(new("scope.files", "Too many files changed."));
+        }
+
+        if (!input.Tests.TestsSucceeded)
+        {
+            findings.Add(new("tests.pass", "Tests failed on a clean checkout of the branch. See the gate log."));
+        }
+
+        if (input.Evidence.Review?.Verdict != ReviewVerdict.Approve)
+        {
+            findings.Add(new("evidence.review", $"The reviewer said {input.Evidence.Review?.Verdict}, not Approve."));
+        }
+
+        return new GateDecision(findings.Count == 0 ? GateOutcome.Passed : GateOutcome.Rejected, findings);
+    }
+
+    private static async Task<(TestRepo Repo, AutopilotPipeline Pipeline, World World, Autopilot.Core.Runs.AgentRunStore Store)> SetupAsync(World world)
+    {
+        var repo = await PipelineTests.CreateProjectAsync();
+        var runner = new FakeAgentRunner((request, _) =>
+        {
+            switch (request.Role)
+            {
+                case AgentRole.Triage:
+                    return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Small and clear.", acceptanceCriteria = new[] { "Add(2, 3) returns 5" }, risk = "low" });
+                case AgentRole.Implementer:
+                    world.ImplementerRuns++;
+                    world.ImplementerPrompts.Add(request.Prompt);
+                    world.Events.Add("implementer " + world.ImplementerRuns);
+                    if (world.ImplementerRuns == 1 || !world.FixChangesNothing)
+                    {
+                        Directory.CreateDirectory(Path.Combine(request.WorkingDirectory, "tests"));
+                        File.AppendAllText(Path.Combine(request.WorkingDirectory, "tests", "CalcTests.cs"), $"// run {world.ImplementerRuns}\n");
+                        File.WriteAllText(Path.Combine(request.WorkingDirectory, "src", "Calc.cs"), $"public static class Calc {{ /* {world.ImplementerRuns} */ }}\n");
+                    }
+
+                    return FakeAgentRunner.Answer(new { summary = "Done.", testsThatProveIt = new[] { "CalcTests.Add" }, doubts = Array.Empty<string>() });
+                default:
+                    world.ReviewerRuns++;
+                    world.Events.Add("reviewer " + world.ReviewerRuns);
+                    return world.ReviewerRuns <= world.ReviewerRequestsChanges
+                        ? FakeAgentRunner.Answer(new { verdict = "request-changes", findings = world.Findings, notes = world.Notes })
+                        : FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>(), notes = world.Notes });
+            }
+        });
+        var workspace = new Autopilot.Core.Workspace.Workspace(Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]));
+        var store = new Autopilot.Core.Runs.AgentRunStore(workspace, "demo");
+        var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
+        {
+            ProjectRoot = repo.Root,
+            Config = PipelineTests.Config,
+            WorkItems = new LocalWorkItemSource(repo.Root),
+            Runner = runner,
+            Publisher = new LocalPublisher(repo.Root),
+            Git = repo.Git,
+            Facts = new Facts(world),
+            WorktreeRoot = repo.WorktreeRoot,
+            EvaluateGate = (input, _) => Decide(world, input),
+        })
+        {
+            AgentRunRecorder = new Autopilot.Core.Runs.AgentRunRecorder(store),
+        };
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+        return (repo, pipeline, world, store);
+    }
+
+    [Fact]
+    public async Task A_reviewer_request_for_changes_gives_one_fix_round_and_a_passed_gate_without_a_new_attempt()
+    {
+        var (repo, pipeline, world, store) = await SetupAsync(new World { ReviewerRequestsChanges = 2 });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        // The review step has its own two rounds; the reviewer still asks for changes after the second, so the gate's fix round is the third implementer run.
+        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2", "gate", "implementer 3", "reviewer 3", "gate"], world.Events);
+        Assert.Contains("tests/CalcTests.cs: add a negative case", world.ImplementerPrompts[2], StringComparison.Ordinal);
+        var gate = store.ForTask("001").Last(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate);
+        Assert.Equal("fixed-after-review", gate.Outcome);
+        Assert.Equal("1 round", gate.Details);
+        Assert.Single(store.ForTask("001"), r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate);
+    }
+
+    [Fact]
+    public async Task A_test_failure_at_the_gate_gives_a_fix_round_with_the_failing_output_and_the_reviewer_is_not_run_again()
+    {
+        var (repo, pipeline, world, store) = await SetupAsync(new World { TestsFailUntilImplementerRun = 2 });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(["implementer 1", "reviewer 1", "gate", "implementer 2", "gate"], world.Events);
+        Assert.Contains("The test command failed", world.ImplementerPrompts[1], StringComparison.Ordinal);
+        Assert.Contains("expected 5 but got 4", world.ImplementerPrompts[1], StringComparison.Ordinal);
+        Assert.Equal("fixed-after-tests", store.ForTask("001").Single(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate).Outcome);
+    }
+
+    [Fact]
+    public async Task A_size_failure_still_ends_the_attempt_without_a_fix_round()
+    {
+        var (repo, pipeline, world, _) = await SetupAsync(new World { SizeFails = true });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Equal(["implementer 1", "reviewer 1", "gate"], world.Events);
+    }
+
+    [Fact]
+    public async Task A_size_failure_next_to_a_review_request_is_not_fixed_either()
+    {
+        var (repo, pipeline, world, _) = await SetupAsync(new World { SizeFails = true, ReviewerRequestsChanges = 2 });
+        using var _ = repo;
+
+        Assert.Equal(ImplementOutcome.Rejected, (await pipeline.ImplementAsync("001", CancellationToken.None)).Outcome);
+
+        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2", "gate"], world.Events);
+    }
+
+    [Fact]
+    public async Task After_the_fix_round_the_gate_decides_as_before()
+    {
+        var (repo, pipeline, world, store) = await SetupAsync(new World { ReviewerRequestsChanges = 3 });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2", "gate", "implementer 3", "reviewer 3", "gate"], world.Events);
+        Assert.Equal("rejected-after-fix", store.ForTask("001").Single(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate).Outcome);
+    }
+
+    [Fact]
+    public async Task A_fix_round_that_changes_nothing_does_not_run_the_gate_again()
+    {
+        var (repo, pipeline, world, _) = await SetupAsync(new World { ReviewerRequestsChanges = 2, FixChangesNothing = true });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2", "gate", "implementer 3"], world.Events);
+    }
+
+    [Fact]
+    public async Task A_non_blocking_note_does_not_block_and_goes_into_the_draft()
+    {
+        var world = new World { ReviewerRequestsChanges = 0, Notes = ["src/Calc.cs: a more telling name would help"] };
+        var (repo, pipeline, _, _) = await SetupAsync(world);
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(["implementer 1", "reviewer 1", "gate"], world.Events);
+        var draft = Directory.EnumerateFiles(repo.Root, "PULL_REQUEST.md", SearchOption.AllDirectories).First();
+        Assert.Contains("a more telling name would help", File.ReadAllText(draft), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_new_attempt_starts_from_the_last_green_commit_of_the_kept_branch()
+    {
+        var world = new World { ReviewerRequestsChanges = 3 };
+        var (repo, pipeline, _, _) = await SetupAsync(world);
+        using var _ = repo;
+        // Run 1 is green at the gate (tests pass) but rejected on review twice: its gate head is the green commit.
+        Assert.Equal(ImplementOutcome.Rejected, (await pipeline.ImplementAsync("001", CancellationToken.None)).Outcome);
+        var runFolder = ProjectPaths.RunFolder(repo.Root, "001");
+        var green = (await File.ReadAllTextAsync(Path.Combine(runFolder, AutopilotPipeline.GreenCommitFileName))).Trim();
+        // After the green commit the agent of a later round broke things on the kept branch.
+        var branch = "autopilot/001";
+        await repo.GitAsync("branch", "-m", branch, branch + "-attempt-1");
+        var wt = Path.Combine(repo.WorktreeRoot, "scratch");
+        await repo.GitAsync("worktree", "add", wt, branch + "-attempt-1");
+        File.WriteAllText(Path.Combine(wt, "src", "Broken.cs"), "this does not compile\n");
+        await repo.GitAsync("-C", wt, "add", "-A");
+        await repo.GitAsync("-C", wt, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "broken after green");
+        await repo.GitAsync("worktree", "remove", "--force", wt);
+        world.ReviewerRuns = 100; // approve from now on
+
+        var retried = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, retried.Outcome);
+        var files = await repo.GitAsync("ls-tree", "-r", "--name-only", branch);
+        Assert.DoesNotContain("src/Broken.cs", files, StringComparison.Ordinal);
+        Assert.True(await repo.Git.IsAncestorAsync(green, branch));
+        // The kept branch still has the broken commit.
+        Assert.Contains("src/Broken.cs", await repo.GitAsync("ls-tree", "-r", "--name-only", branch + "-attempt-1"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Classify_fixes_review_and_tests_only()
+    {
+        var review = new ReviewResult(ReviewVerdict.RequestChanges, ["x"]);
+        GateDecision Rejected(params string[] rules) => new(GateOutcome.Rejected, [.. rules.Select(r => new GateFinding(r, "m"))]);
+
+        Assert.True(GateFix.Classify(Rejected("evidence.review"), review)!.Review);
+        Assert.Equal("test", GateFix.Classify(Rejected("tests.pass"), null)!.FailedCheck);
+        Assert.Equal("build", GateFix.Classify(Rejected("tests.build"), null)!.FailedCheck);
+        Assert.NotNull(GateFix.Classify(Rejected("evidence.review", "tests.pass"), review));
+        Assert.Null(GateFix.Classify(Rejected("scope.files"), null));
+        Assert.Null(GateFix.Classify(Rejected("paths.risk"), null));
+        Assert.Null(GateFix.Classify(Rejected("tests.pass", "scope.files"), null));
+        Assert.Null(GateFix.Classify(Rejected("evidence.review"), null));
+        Assert.Null(GateFix.Classify(new GateDecision(GateOutcome.Passed, []), null));
+    }
+}

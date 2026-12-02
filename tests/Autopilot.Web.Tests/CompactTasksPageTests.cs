@@ -78,35 +78,38 @@ public sealed class CompactTasksPageTests
             const box = document.createElement('div');
             renderTable(box, treeRows(tree, byId, open), { cards: { 11: { dots: dots('done', 'current'), actionDue: true, actionLabel: 'Answer' } }, expanded: open, onSelect() {}, nodes: tree });
             const rows = find(box, e => has(e, 'tt-item'));
-            const cell = (row, c) => text(find(row, e => has(e, c))[0] || { kids: [] });
+            const chip = row => text(find(row, e => has(e, 'tt-tri'))[0] || { kids: [] });
             console.log(JSON.stringify({
               ids: rows.map(e => e.attrs['data-id']),
               kids: rows.map(e => has(e, 'tt-kid')),
               head: find(box, e => e.attrs.role === 'columnheader').map(text),
-              groupMeta: text(find(rows[0], e => has(e, 'tt-meta'))[0]),
+              groupSum: text(find(rows[0], e => has(e, 'tt-gsum'))[0]),
+              groupCount: text(find(rows[0], e => has(e, 'tt-count'))[0]),
               progress: find(rows[0], e => e.attrs.role === 'progressbar').map(e => e.attrs['aria-valuenow'] + '/' + e.attrs['aria-valuemax']),
-              openMeta: text(find(rows[1], e => has(e, 'tt-meta'))[0]),
-              openTriage: cell(rows[1], 'tt-c1'),
-              openStage: find(rows[1], e => has(e, 'ring'))[0].attrs.title,
-              openLabels: find(rows[1], e => has(e, 'tt-label')).map(e => e.attrs.class),
+              openTip: find(rows[1], e => has(e, 'tt-ttl'))[0].attrs.title,
+              openTriage: chip(rows[1]),
+              openRefresh: find(rows[1], e => has(e, 'tt-refresh')).length,
+              openStage: find(rows[1], e => e.attrs['data-step']).map(e => e.attrs['data-step'] + ':' + e.attrs['data-state']).slice(0, 2).join(),
+              labelsShown: find(rows[1], e => has(e, 'tt-label')).length,
               closedStage: text(find(rows[2], e => e.attrs['data-part'] === 'stage')[0]),
               closedRow: has(rows[2], 'tt-closed'),
-              looseTriage: cell(rows[3], 'tt-c1'),
+              looseTriage: chip(rows[3]),
               collapsed: treeRows(tree, byId, closed).map(x => String(x.node.id)),
             }));
             """);
         if (r is not { } v) return;
         Assert.Equal(["10", "11", "12", "13"], v.GetProperty("ids").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal([false, true, true, false], v.GetProperty("kids").EnumerateArray().Select(x => x.GetBoolean()));
-        Assert.Equal(["Task", "Triage", "Autopilot steps", "Labels", "Updated"], v.GetProperty("head").EnumerateArray().Select(x => x.GetString()).Where(x => x != ""));
-        Assert.StartsWith("group · 2 tasks", v.GetProperty("groupMeta").GetString());
-        Assert.Contains("1 of 2 done", v.GetProperty("groupMeta").GetString());
+        Assert.Equal(["Task", "Triage", "Autopilot steps", "Updated"], v.GetProperty("head").EnumerateArray().Select(x => x.GetString()).Where(x => x != ""));
+        Assert.Equal("1 of 2", v.GetProperty("groupSum").GetString());
+        Assert.Equal("· 2 tasks", v.GetProperty("groupCount").GetString());
         Assert.Equal(["1/2"], v.GetProperty("progress").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal("queue #3 · depends on #12", v.GetProperty("openMeta").GetString());
-        Assert.Equal("Agent-readystale", v.GetProperty("openTriage").GetString());
-        Assert.Equal("Step 2 of 7: Qualify · waits for you", v.GetProperty("openStage").GetString());
-        Assert.Equal(["tt-label p1", "tt-label "], v.GetProperty("openLabels").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal("Done · closed", v.GetProperty("closedStage").GetString());
+        Assert.Contains("queue #3 \u00b7 depends on #12", v.GetProperty("openTip").GetString());
+        Assert.Equal("Ready", v.GetProperty("openTriage").GetString());
+        Assert.Equal(1, v.GetProperty("openRefresh").GetInt32()); // a stale verdict keeps its chip and gets the refresh mark
+        Assert.Equal("Start:done,Qualify:wait", v.GetProperty("openStage").GetString());
+        Assert.Equal(0, v.GetProperty("labelsShown").GetInt32()); // Labels are off until the Columns menu turns them on
+        Assert.Equal("Done \u00b7 closed", v.GetProperty("closedStage").GetString());
         Assert.True(v.GetProperty("closedRow").GetBoolean());
         Assert.Equal("Not triaged", v.GetProperty("looseTriage").GetString());
         Assert.Equal(["10", "13"], v.GetProperty("collapsed").EnumerateArray().Select(x => x.GetString()));
@@ -133,11 +136,11 @@ public sealed class CompactTasksPageTests
         var js = WwwrootFiles.Read("js/tasks.js");
         Assert.Contains("class: 'tb-stats', 'data-part': 'task-filters'", js);
         Assert.Contains("'aria-pressed': String(on), onclick: () => pickTriage(value)", js);
-        Assert.Contains("h('b', { class: 'tb-stat-count' }, String(data.counts[count]))", js);
-        foreach (var label in new[] { "'All'", "'Needs a person'", "'Agent-ready'", "'Not triaged'", "'Stale triage'" }) Assert.Contains(label, js);
+        Assert.Contains("h('span', { class: 'bt-c tb-stat-count' }, String(data.counts[count]))", js);
+        foreach (var label in new[] { "'All'", "'Needs you'", "'Ready'", "'Not triaged'" }) Assert.Contains(label, js);
         Assert.DoesNotContain("h('h1', {}, 'Tasks')", js);
         Assert.DoesNotContain("`${data.counts.all} open`", js);
-        Assert.Contains("'+ New task'", js);
+        Assert.Contains("'+ New task'", js); // the aria-label of the primary button
     }
 
     [Fact]
@@ -158,10 +161,9 @@ public sealed class CompactTasksPageTests
         Assert.Contains("max-width: 100%", Rule(".tasks-layout:not(.has-detail):not(.split)"));
         Assert.Contains("display: none", Rule(".tasks-layout:not(.has-detail):not(.split) > .app-right"));
         Assert.Contains("min-height: var(--h-control)", Rule(".tt-row"));
-        Assert.Contains("min-height: var(--h-control)", Rule(".tb-stat"));
-        Assert.Contains("min-height: var(--h-control)", Rule(".tb-btn"));
+        Assert.Contains("min-height: 28px", Rule(".bt")); // one button system: 28px, 44px on touch (task 646)
+        Assert.Contains(":root .bt { height: var(--h-touch); min-height: var(--h-touch); }", css);
         var phone = Regex.Match(css, @"@media \(max-width: 640px\) \{\s*\.tasks-toolbar \{.*?\n\}", RegexOptions.Singleline).Value;
-        Assert.Contains(".tb-btn, .tb-stat { min-height: var(--h-touch); }", phone);
         Assert.Contains("min-height: var(--h-touch); row-gap: 0;", phone);
         Assert.Contains(".tt-hit { min-width: var(--h-touch); min-height: var(--h-touch); }", phone);
         Assert.Contains(".tt-twist { width: var(--h-touch); height: var(--h-touch); }", phone);

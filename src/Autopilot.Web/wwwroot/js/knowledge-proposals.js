@@ -46,13 +46,14 @@ export async function renderProposals({ view, key, changed }) {
           h('strong', {}, p.targetPath),
           h('span', { class: 'row' }, badge(p.kind, 'info'), h('span', { class: 'muted small' }, ago(p.createdAt)))),
         p.reason ? h('p', { class: 'muted small' }, p.reason) : null,
+        p.needsRewrite ? h('p', { class: 'small', 'data-part': 'kb-needs-rewrite' }, badge('Needs a rewrite', 'warn'), ' ', p.rewriteReason) : null,
         h('pre', { class: 'kb-diff' }, ...diffLines(p)),
         h('div', { class: 'row between' },
           h('span', { class: 'small' }, 'From ',
             ...p.sourceTaskIds.flatMap((id, i) => [i ? ', ' : '', h('a', { href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(id)}` }, `#${id}`)])),
           h('span', { class: 'row' },
             h('button', { type: 'button', class: 'sm', onclick: () => decide(p, 'reject') }, 'Reject'),
-            h('button', { type: 'button', class: 'sm primary', onclick: () => decide(p, 'accept') }, 'Accept')))));
+            p.needsRewrite ? null : h('button', { type: 'button', class: 'sm primary', onclick: () => decide(p, 'accept') }, 'Accept')))));
     }
   }
 

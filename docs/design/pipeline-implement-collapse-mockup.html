@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pipeline, Implement collapsed: mockup for task 621</title>
+<style>
+:root{--page:#1e1e1e;--surface:#252423;--raised:#2d2c2b;--log:#1b1a19;--line:#3b3a39;--line-soft:#323130;--text:#f3f2f1;--muted:#c8c6c4;--faint:#a19f9d;--blue:#4fa3e3;--green:#54b054;--amber:#f1a940;--amber-text:#f1a940;--red:#e05a52;--violet:#b4a0e5;--unlit:#605e5c;--q-bg:#3a3226;
+--blue-soft:color-mix(in srgb,var(--blue) 14%,transparent);--green-soft:color-mix(in srgb,var(--green) 14%,transparent);--amber-soft:color-mix(in srgb,var(--amber) 16%,transparent);--red-soft:color-mix(in srgb,var(--red) 12%,transparent);
+--sans:Overpass,"Segoe UI",system-ui,sans-serif;--mono:"Overpass Mono",Consolas,ui-monospace,monospace}
+:root[data-theme=light]{--page:#faf9f8;--surface:#fff;--raised:#f3f2f1;--log:#f3f2f1;--line:#d2d0ce;--line-soft:#e1dfdd;--text:#201f1e;--muted:#605e5c;--faint:#6f6d6b;--blue:#0078d4;--green:#107c10;--amber:#c87d0a;--amber-text:#8a5300;--red:#c4314b;--violet:#8764b8;--unlit:#c8c6c4;--q-bg:#fdf3e1}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--text);font:13px/1.45 var(--sans)}
+main{max-width:1000px;margin:0 auto;padding:16px;overflow-wrap:anywhere}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:0 0 8px}h3{font-size:13px;margin:0 0 6px}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.frames{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;align-items:flex-start}
+.frame{flex:1 1 460px;min-width:0}
+.frame.phone{flex:0 0 375px;max-width:375px}
+.cap{font-size:12px;color:var(--muted);margin:0 0 6px}.cap b{color:var(--text)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+button,.btn{font:inherit;font-weight:600;border-radius:6px;border:1px solid var(--line);background:var(--raised);color:var(--text);padding:5px 12px;cursor:pointer;text-decoration:none;display:inline-block}
+button.primary{background:var(--blue);border-color:var(--blue);color:var(--surface)}
+button.danger{border-color:var(--red);color:var(--red)}
+button.link{background:none;border:0;color:var(--blue);padding:0}
+button[disabled]{opacity:.55;cursor:not-allowed}
+.phone button,.phone .btn{min-height:44px}
+a{color:var(--blue)}
+.chip{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;background:var(--raised);white-space:nowrap}
+.chip.green{background:var(--green-soft);color:var(--green)}.chip.red{background:var(--red-soft);color:var(--red)}.chip.amber{background:var(--amber-soft);color:var(--amber-text)}.chip.blue{background:var(--blue-soft);color:var(--blue)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--unlit);vertical-align:middle}
+.dot.g{background:var(--green)}.dot.r{background:var(--red)}.dot.a{background:var(--amber)}.dot.b{background:var(--blue)}
+input[type=text],input[type=number],textarea,select{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:5px 8px;width:100%}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}.seg span{padding:4px 12px;border-right:1px solid var(--line)}.seg span:last-child{border:0}.seg .on{background:var(--blue);color:var(--surface);font-weight:600}
+.toggle{display:inline-block;width:34px;height:18px;border-radius:9px;background:var(--blue);position:relative;vertical-align:middle}.toggle:after{content:"";position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--surface)}
+.scrim{background:color-mix(in srgb,#000 55%,transparent);border-radius:8px;padding:18px;display:flex;justify-content:center}
+.dialog{background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.4);width:100%;max-width:520px;padding:14px 16px}
+.dialog .foot{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.note{margin-top:18px;padding:10px 14px;border-left:3px solid var(--violet);background:var(--raised);border-radius:0 8px 8px 0;font-size:12px}
+.note ol,.note ul{margin:4px 0 0;padding-left:18px}
+.tag{display:inline-block;min-width:18px;text-align:center;border-radius:9px;background:var(--violet);color:var(--surface);font-size:11px;font-weight:700;padding:0 5px;margin-right:4px}
+pre{margin:6px 0 0;padding:8px 10px;background:var(--log);border:1px solid var(--line-soft);border-radius:6px;font:12px/1.4 var(--mono);white-space:pre-wrap}
+code{font-family:var(--mono);font-size:12px}
+
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.col{border:1px solid var(--line-soft);border-radius:8px;padding:8px;background:var(--surface);min-width:0}
+.col h3{display:flex;align-items:center;gap:6px;margin:0}
+.sum{width:100%;text-align:left;display:flex;gap:6px;align-items:center;margin-top:6px;background:var(--raised);font-weight:500;font-size:12px}
+.sum .car{color:var(--muted)}
+.list{margin:6px 0 0;padding:0;list-style:none;font-size:12px}
+.list li{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:6px;padding:4px 0;border-top:1px solid var(--line-soft)}
+.list .t{color:var(--muted);font-family:var(--mono)}
+.run{border-color:var(--blue)}.bad{border-color:var(--red)}
+.phone .steps{grid-template-columns:1fr}
+</style>
+</head>
+<body>
+<main>
+<div class="top"><div><h1>Pipeline, Implement collapsed: mockup for task 621</h1><div class="muted">Visual target for the Implement column in the pipeline: one summary line, opened on click.</div></div>
+<button onclick="var r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'">Switch dark / light</button></div>
+<div class="frames">
+<div class="frame" style="flex-basis:100%"><p class="cap"><span class="tag">1</span><b>Collapsed, finished run.</b> One line under Implement: slices · attempt · total time. Click or Enter opens it. The long slice title is not part of the label.</p><div class="steps"><div class="col"><h3><span class="dot g"></span>Qualify</h3></div><div class="col "><h3><span class="dot g"></span>Implement</h3><button class="sum" aria-expanded="false"><span class="car">▸</span><span>4 slices · attempt 2 · 18m 40s</span></button></div><div class="col"><h3><span class="dot"></span>Merge</h3></div><div class="col"><h3><span class="dot"></span>Verify</h3></div></div></div>
+<div class="frame" style="flex-basis:100%"><p class="cap"><span class="tag">2</span><b>Opened.</b> The single slices with their own times; the long title lives here (or in a tooltip).</p><div class="steps"><div class="col"><h3><span class="dot g"></span>Qualify</h3></div><div class="col "><h3><span class="dot g"></span>Implement</h3><button class="sum" aria-expanded="true"><span class="car">▾</span><span>4 slices · attempt 2 · 18m 40s</span></button><ul class="list"><li><span class="dot g"></span><span>Slice 1: mockup</span><span class="t">3m 10s</span></li><li><span class="dot g"></span><span>Slice 2: first change</span><span class="t">6m 02s</span></li><li><span class="dot g"></span><span>Slice 3: tests</span><span class="t">5m 31s</span></li><li><span class="dot g"></span><span>Slice 4: docs</span><span class="t">3m 57s</span></li></ul></div><div class="col"><h3><span class="dot"></span>Merge</h3></div><div class="col"><h3><span class="dot"></span>Verify</h3></div></div></div>
+<div class="frame"><p class="cap"><span class="tag">3</span><b>Running step, collapsed.</b> Blue outline and dot stay visible.</p><div class="steps"><div class="col"><h3><span class="dot g"></span>Qualify</h3></div><div class="col run"><h3><span class="dot b"></span>Implement</h3><button class="sum" aria-expanded="false"><span class="car">▸</span><span>Slice 3 of 4 running · attempt 1 · 11m 05s</span></button></div><div class="col"><h3><span class="dot"></span>Merge</h3></div><div class="col"><h3><span class="dot"></span>Verify</h3></div></div></div>
+<div class="frame"><p class="cap"><span class="tag">4</span><b>Failed step, collapsed.</b> Red outline and the failure in the line.</p><div class="steps"><div class="col"><h3><span class="dot g"></span>Qualify</h3></div><div class="col bad"><h3><span class="dot r"></span>Implement</h3><button class="sum" aria-expanded="false"><span class="car">▸</span><span>Failed at slice 2 · attempt 2 · 9m 12s</span></button></div><div class="col"><h3><span class="dot"></span>Merge</h3></div><div class="col"><h3><span class="dot"></span>Verify</h3></div></div></div>
+<div class="frame"><p class="cap"><span class="tag">5</span><b>Running, opened.</b> A live refresh keeps it opened (or collapsed).</p><div class="steps"><div class="col"><h3><span class="dot g"></span>Qualify</h3></div><div class="col run"><h3><span class="dot b"></span>Implement</h3><button class="sum" aria-expanded="true"><span class="car">▾</span><span>Slice 3 of 4 running · attempt 1 · 11m 05s</span></button><ul class="list"><li><span class="dot g"></span><span>Slice 1: mockup</span><span class="t">3m 10s</span></li><li><span class="dot g"></span><span>Slice 2: first change</span><span class="t">6m 02s</span></li><li><span class="dot b"></span><span>Slice 3: tests</span><span class="t">1m 53s so far</span></li><li><span class="dot "></span><span>Slice 4: docs</span><span class="t"></span></li></ul></div><div class="col"><h3><span class="dot"></span>Merge</h3></div><div class="col"><h3><span class="dot"></span>Verify</h3></div></div></div>
+<div class="frame phone"><p class="cap"><span class="tag">6</span><b>375px, opened failed run.</b> Columns stack; times stay on the right.</p><div class="phone"><div class="steps"><div class="col"><h3><span class="dot g"></span>Qualify</h3></div><div class="col bad"><h3><span class="dot r"></span>Implement</h3><button class="sum" aria-expanded="true"><span class="car">▾</span><span>Failed at slice 2 · attempt 2 · 9m 12s</span></button><ul class="list"><li><span class="dot g"></span><span>Slice 1: mockup</span><span class="t">3m 10s</span></li><li><span class="dot r"></span><span>Slice 2: first change · test command failed</span><span class="t">6m 02s</span></li><li><span class="dot "></span><span>Slice 3: tests</span><span class="t"></span></li><li><span class="dot "></span><span>Slice 4: docs</span><span class="t"></span></li></ul></div><div class="col"><h3><span class="dot"></span>Merge</h3></div><div class="col"><h3><span class="dot"></span>Verify</h3></div></div></div></div>
+</div>
+<div class="note"><b>Notes for the builder.</b> Static mockup, sketch only: build with the classes and tokens of app.css (docs/ui-tokens.md); the CSS here is not to be copied. Sample data is neutral. Nothing is shown that the task does not ask for.</div>
+</main>
+</body></html>

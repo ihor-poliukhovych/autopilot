@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Add project: new repository and git URL, mockup for tasks 644 and 645</title>
+<style>
+:root{--page:#1e1e1e;--surface:#252423;--raised:#2d2c2b;--log:#1b1a19;--line:#3b3a39;--line-soft:#323130;--text:#f3f2f1;--muted:#c8c6c4;--faint:#a19f9d;--blue:#4fa3e3;--green:#54b054;--amber:#f1a940;--amber-text:#f1a940;--red:#e05a52;--violet:#b4a0e5;--unlit:#605e5c;--q-bg:#3a3226;
+--blue-soft:color-mix(in srgb,var(--blue) 14%,transparent);--green-soft:color-mix(in srgb,var(--green) 14%,transparent);--amber-soft:color-mix(in srgb,var(--amber) 16%,transparent);--red-soft:color-mix(in srgb,var(--red) 12%,transparent);
+--sans:Overpass,"Segoe UI",system-ui,sans-serif;--mono:"Overpass Mono",Consolas,ui-monospace,monospace}
+:root[data-theme=light]{--page:#faf9f8;--surface:#fff;--raised:#f3f2f1;--log:#f3f2f1;--line:#d2d0ce;--line-soft:#e1dfdd;--text:#201f1e;--muted:#605e5c;--faint:#6f6d6b;--blue:#0078d4;--green:#107c10;--amber:#c87d0a;--amber-text:#8a5300;--red:#c4314b;--violet:#8764b8;--unlit:#c8c6c4;--q-bg:#fdf3e1}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--text);font:13px/1.45 var(--sans)}
+main{max-width:1000px;margin:0 auto;padding:16px;overflow-wrap:anywhere}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:0 0 8px}h3{font-size:13px;margin:0 0 6px}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.frames{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;align-items:flex-start}
+.frame{flex:1 1 460px;min-width:0}
+.frame.phone{flex:0 0 375px;max-width:375px}
+.cap{font-size:12px;color:var(--muted);margin:0 0 6px}.cap b{color:var(--text)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+button,.btn{font:inherit;font-weight:600;border-radius:6px;border:1px solid var(--line);background:var(--raised);color:var(--text);padding:5px 12px;cursor:pointer;text-decoration:none;display:inline-block}
+button.primary{background:var(--blue);border-color:var(--blue);color:var(--surface)}
+button.danger{border-color:var(--red);color:var(--red)}
+button.link{background:none;border:0;color:var(--blue);padding:0}
+button[disabled]{opacity:.55;cursor:not-allowed}
+.phone button,.phone .btn{min-height:44px}
+a{color:var(--blue)}
+.chip{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;background:var(--raised);white-space:nowrap}
+.chip.green{background:var(--green-soft);color:var(--green)}.chip.red{background:var(--red-soft);color:var(--red)}.chip.amber{background:var(--amber-soft);color:var(--amber-text)}.chip.blue{background:var(--blue-soft);color:var(--blue)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--unlit);vertical-align:middle}
+.dot.g{background:var(--green)}.dot.r{background:var(--red)}.dot.a{background:var(--amber)}.dot.b{background:var(--blue)}
+input[type=text],input[type=number],textarea,select{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:5px 8px;width:100%}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}.seg span{padding:4px 12px;border-right:1px solid var(--line)}.seg span:last-child{border:0}.seg .on{background:var(--blue);color:var(--surface);font-weight:600}
+.toggle{display:inline-block;width:34px;height:18px;border-radius:9px;background:var(--blue);position:relative;vertical-align:middle}.toggle:after{content:"";position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--surface)}
+.scrim{background:color-mix(in srgb,#000 55%,transparent);border-radius:8px;padding:18px;display:flex;justify-content:center}
+.dialog{background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.4);width:100%;max-width:520px;padding:14px 16px}
+.dialog .foot{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.note{margin-top:18px;padding:10px 14px;border-left:3px solid var(--violet);background:var(--raised);border-radius:0 8px 8px 0;font-size:12px}
+.note ol,.note ul{margin:4px 0 0;padding-left:18px}
+.tag{display:inline-block;min-width:18px;text-align:center;border-radius:9px;background:var(--violet);color:var(--surface);font-size:11px;font-weight:700;padding:0 5px;margin-right:4px}
+pre{margin:6px 0 0;padding:8px 10px;background:var(--log);border:1px solid var(--line-soft);border-radius:6px;font:12px/1.4 var(--mono);white-space:pre-wrap}
+code{font-family:var(--mono);font-size:12px}
+</style>
+</head>
+<body>
+<main>
+<div class="top"><div><h1>Add project: a new repository and a git URL, mockup for tasks 644 and 645</h1><div class="muted">Visual target for the Add without a passing build and test choice (644) and the folder-or-URL field with the clone (645).</div></div>
+<button onclick="var r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'">Switch dark / light</button></div>
+<div class="frames">
+
+<div class="frame"><p class="cap"><span class="tag">1</span><b>Task 645. Step 1 takes a folder or a git URL.</b> A URL (https or ssh) shows the parent folder and the folder it will be cloned into. Nothing is stored: git uses your own credentials.</p>
+<div class="panel"><h2>Step 1: the repository folder or git URL</h2>
+<div class="muted" style="margin-bottom:8px">A folder is only read. A URL is cloned first into an empty folder, then read the same way.</div>
+<b>Repository folder or git URL</b>
+<input type="text" value="https://github.com/octocat/Hello-World.git" style="margin:4px 0 8px;font-family:var(--mono)">
+<b>Clone into (parent folder)</b>
+<input type="text" value="D:\code" style="margin:4px 0 4px;font-family:var(--mono)">
+<div class="muted" style="margin-bottom:10px">Will be cloned into <code>D:\code\Hello-World</code>. The folder must not exist or must be empty.</div>
+<div class="row"><button class="primary">Clone and analyze</button></div></div></div>
+
+<div class="frame"><p class="cap"><span class="tag">2</span><b>Clone progress</b>, then the usual analysis. While git runs the page shows the seconds and the size so far (built this way: git has no live output here); git's own output is shown when the clone fails.</p>
+<div class="panel"><h2>Step 1: the repository folder or git URL</h2>
+<p><span class="chip blue">Cloning</span> <span class="muted">D:\code\Hello-World</span></p>
+<pre>Cloning into 'D:\code\Hello-World'...
+remote: Enumerating objects: 13, done.
+Receiving objects:  62% (8/13)</pre>
+<div class="row" style="margin-top:8px"><button disabled>Clone and analyze</button><span class="muted">Then: Reading the folder…</span></div></div></div>
+
+<div class="frame"><p class="cap"><span class="tag">3</span><b>Refusals.</b> A non-empty target folder is refused before git runs; a failed clone shows git's message. Other URL kinds (http, file, ext) are refused.</p>
+<div class="panel" style="border:2px solid var(--red)"><span class="chip red">Not cloned</span>
+<div style="margin-top:6px"><b>D:\code\Hello-World is not empty.</b> Choose another parent folder or an empty folder.</div></div>
+<div class="panel" style="border:2px solid var(--red);margin-top:10px"><span class="chip red">Clone failed</span>
+<pre>fatal: repository 'https://github.com/octocat/nope.git/' not found</pre></div></div>
+
+<div class="frame" style="flex-basis:100%"><p class="cap"><span class="tag">4</span><b>Task 644. The choice</b> sits under the failed checks of the review page and of the summary step. It is off by default; Add this project stays off until a check passes or the choice is ticked.</p>
+<div class="panel"><span class="chip red">2 checks failed: build command, test command</span>
+<div class="muted" style="margin-top:4px">The base branch has no commits yet, or build and test do not pass.</div>
+<div style="margin-top:10px;padding:8px 10px;background:var(--amber-soft);border-radius:6px;border:1px solid var(--amber)">
+<label><input type="checkbox" checked style="width:auto"> <b>Add without a passing build and test</b></label>
+<div style="color:var(--amber-text);margin-top:4px">The project is added with a warning. The pool starts no other task of it until the task "Set up build and test" is merged or you turn the warning off. Detected stack: <b>.NET</b> (no build and test found yet).</div></div>
+<div class="row" style="margin-top:10px"><button>Run the checks again</button><button class="primary">Add this project</button></div></div></div>
+
+<div class="frame" style="flex-basis:100%"><p class="cap"><span class="tag">5</span><b>The Pool page of such a project</b> shows the warning with the turn-off button. The first local task is created once.</p>
+<div class="panel"><div style="padding:8px 10px;background:var(--amber-soft);border-radius:6px;border:1px solid var(--amber)"><span class="chip amber">Setup warning</span> <b>Build and test do not pass yet.</b>
+<div class="muted">The pool starts no other task until task #1 "Set up build and test" is merged.</div>
+<div class="row" style="margin-top:6px"><button>Turn the warning off</button></div></div></div></div>
+
+<div class="frame phone"><p class="cap"><span class="tag">6</span><b>375px.</b></p><div class="panel"><b>Repository folder or git URL</b><input type="text" value="https://github.com/octocat/Hello-World.git" style="margin:4px 0 8px;font-family:var(--mono)"><b>Clone into</b><input type="text" value="D:\code" style="margin:4px 0"><div class="muted" style="margin-bottom:8px">Will be cloned into <code>D:\code\Hello-World</code></div><button class="primary" style="width:100%">Clone and analyze</button></div></div>
+
+</div>
+<div class="note"><b>Notes for the builder.</b> Static mockup, sketch only: build with the classes and tokens of app.css (docs/ui-tokens.md); the CSS here is not to be copied. Sample data is neutral.</div>
+</main>
+</body></html>

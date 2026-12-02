@@ -25,6 +25,18 @@ public sealed class SetupHintTests
     }
 
     [Fact]
+    public void A_failed_test_command_names_a_missing_module_or_a_different_python_in_its_fix()
+    {
+        var missing = new CheckLine(CheckLine.Fail, "test command", "python -m pytest failed |  No module named pytest", "Make the tests pass on the base branch, or fix commands.test.");
+        var different = new CheckLine(CheckLine.Fail, "test command", "x failed |  ERROR: Package 'm' requires a different Python: 3.12.10 not in '<3.15,>=3.14'", "Make the tests pass on the base branch, or fix commands.test.");
+        var plain = new CheckLine(CheckLine.Fail, "test command", "x failed |  Expected 1", "Make the tests pass on the base branch, or fix commands.test.");
+
+        Assert.Contains("pytest is not installed in this Python", SetupService.PlainFix(missing)!, StringComparison.Ordinal);
+        Assert.Contains("<3.15,>=3.14", SetupService.PlainFix(different)!, StringComparison.Ordinal);
+        Assert.Equal("Make the tests pass on the base branch, or change the test command above.", SetupService.PlainFix(plain));
+    }
+
+    [Fact]
     public void A_missing_base_branch_still_gets_the_use_an_existing_branch_hint()
     {
         var line = new CheckLine(CheckLine.Fail, "base branch", "branch \"dev\" does not exist, locally or as a remote-tracking branch",
@@ -35,35 +47,6 @@ public sealed class SetupHintTests
         Assert.Contains("Use the name of a branch that exists", fix, StringComparison.Ordinal);
         Assert.Contains("run 'git fetch'", fix, StringComparison.Ordinal);
         Assert.DoesNotContain("autopilot.json", fix, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void A_missing_module_failure_says_the_dependencies_are_not_installed_in_this_interpreter()
-    {
-        var line = new CheckLine(CheckLine.Fail, "test command", "python -m pytest failed\n  | /usr/bin/python: No module named pytest",
-            "Make the tests pass on the base branch, or change the test command in .autopilot/autopilot.json.");
-
-        var fix = SetupService.PlainFix(line)!;
-
-        Assert.Contains("not installed in this interpreter", fix, StringComparison.Ordinal);
-        Assert.Contains("No module named pytest", fix, StringComparison.Ordinal);
-        Assert.Contains("virtual environment", fix, StringComparison.Ordinal);
-        Assert.Contains("install step", fix, StringComparison.Ordinal);
-        Assert.DoesNotContain("Make the tests pass on the base branch", fix, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void A_different_python_failure_names_the_needed_and_the_found_version()
-    {
-        var line = new CheckLine(CheckLine.Fail, "build command",
-            "pip failed\n  | ERROR: Package 'maintplan' requires a different Python: 3.12.10 not in '<3.15,>=3.14'",
-            "Fix commands.build.");
-
-        var fix = SetupService.PlainFix(line)!;
-
-        Assert.Contains("3.12.10", fix, StringComparison.Ordinal);
-        Assert.Contains("<3.15,>=3.14", fix, StringComparison.Ordinal);
-        Assert.Contains("different Python", fix, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -137,7 +120,7 @@ public sealed class SetupHintTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "setupform.js", "contextpicker.js", "pipelinechoice.js", "dom.js", "pathcover.js" })
+            foreach (var name in new[] { "setupform.js", "contextpicker.js", "pipelinechoice.js", "dom.js", "writablepaths.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));

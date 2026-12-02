@@ -58,21 +58,21 @@ public sealed class PipelineStepsTests
     public void Draft_waiting_for_a_person_makes_Merge_current_with_an_action()
     {
         var dots = PipelineSteps.Dots(new PipelineInput(TriageLabel: "agent-ready", HasRun: true, RunOutcome: "published", GateVerdict: "passed"));
-        Assert.Equal(["done", "done", "done", "current","pending", "pending", "pending"], dots.Select(d => d.State).ToArray());
+        Assert.Equal(["done", "done", "done", "current", "pending", "pending", "pending"], dots.Select(d => d.State).ToArray());
         Assert.Equal((true, "Review draft"), PipelineSteps.ActionDue(dots));
     }
 
     [Fact]
     public void Rejected_by_person_is_a_problem_on_Merge()
     {
-        var dots = PipelineSteps.Dots(new PipelineInput(TriageLabel: "agent-ready", HasRun: true, GateVerdict: "passed", HumanDecision: "rejected"));
+        var dots = PipelineSteps.Dots(new PipelineInput(TriageLabel: "agent-ready", HasRun: true, RunOutcome: "published", GateVerdict: "passed", HumanDecision: "rejected"));
         Assert.Equal("problem", dots[3].State);
     }
 
     [Fact]
     public void Merged_run_makes_Verify_dev_current()
     {
-        var input = new PipelineInput(TriageLabel: "agent-ready", HasRun: true, GateVerdict: "passed", HumanDecision: "merged");
+        var input = new PipelineInput(TriageLabel: "agent-ready", HasRun: true, RunOutcome: "published", GateVerdict: "passed", HumanDecision: "merged");
         Assert.Equal(["done", "done", "done", "done", "current", "pending", "pending"], States(input));
     }
 
@@ -306,5 +306,136 @@ public sealed class PipelineStepsTests
         var detail = PipelineSteps.DetailOf(new WorkItemListEntry("7", "T", null, null, null, null, run, false, null), 1);
         Assert.Equal("build broke", detail.Note);
         Assert.Contains("1 event", detail.Meta.Select(m => m.Text));
+    }
+
+    // ----- Task 626: a draft exists only for a published run with a passed gate -----
+
+    private static PipelineInput Run(string outcome, string? gate = null, bool inPool = false, string? park = null, string? message = null) =>
+        new(TriageLabel: "agent-ready", HasRun: true, RunOutcome: outcome, GateVerdict: gate, InPool: inPool, ParkReason: park, RunMessage: message);
+
+    [Fact]
+    public void A_published_run_with_a_passed_gate_shows_Merge_current_with_Review_draft()
+    {
+        var input = Run("published", "passed");
+        var dots = PipelineSteps.Dots(input);
+        Assert.Equal("current", dots[3].State);
+        Assert.Equal((true, "Review draft"), PipelineSteps.ActionDue(dots));
+        var status = PipelineSteps.StatusOf(input, dots)!;
+        Assert.Equal("Review draft", status.Pill);
+        Assert.Equal(StatusTone.Wait, status.Tone);
+    }
+
+    [Theory]
+    [InlineData("rejected", null)]
+    [InlineData("failed", null)]
+    [InlineData("rejected", "rejected")]
+    [InlineData("published", null)]
+    public void A_run_that_made_no_draft_is_not_Review_draft(string outcome, string? gate)
+    {
+        var dots = PipelineSteps.Dots(Run(outcome, gate, message: "test command failed"));
+        Assert.Equal("problem", dots[2].State);
+        Assert.Equal("pending", dots[3].State);
+        Assert.NotEqual("Review draft", PipelineSteps.ActionDue(dots).Label);
+    }
+
+    [Fact]
+    public void A_harness_rejected_run_that_the_pool_will_retry_keeps_Implement_current_and_says_so()
+    {
+        var input = Run("rejected", inPool: true, message: "no gate verdict");
+        var dots = PipelineSteps.Dots(input);
+        Assert.Equal("current", dots[2].State);
+        Assert.Equal("pending", dots[3].State);
+        Assert.False(PipelineSteps.ActionDue(dots).Due);
+        Assert.Equal("Rejected by the harness: no gate verdict. Will retry.", PipelineSteps.StatusOf(input, dots)!.Text);
+    }
+
+    [Fact]
+    public void A_failed_run_says_where_it_failed_in_red()
+    {
+        var input = Run("failed", message: "Failed at slice 1: test command");
+        var status = PipelineSteps.StatusOf(input, PipelineSteps.Dots(input))!;
+        Assert.Equal("Failed: Failed at slice 1: test command", status.Text);
+        Assert.Equal(StatusTone.Bad, status.Tone);
+    }
+
+    [Fact]
+    public void A_gate_rejection_is_a_red_Gate_failed()
+    {
+        var input = Run("rejected", "rejected", message: "diff too large");
+        var status = PipelineSteps.StatusOf(input, PipelineSteps.Dots(input))!;
+        Assert.Equal("Rejected by the gate: diff too large", status.Text);
+        Assert.Equal("Gate failed", status.Pill);
+        Assert.Equal(StatusTone.Bad, status.Tone);
+    }
+
+    [Fact]
+    public void A_parked_task_with_an_old_published_run_is_never_Review_draft()
+    {
+        var input = Run("published", "passed", park: "waits for #515");
+        var dots = PipelineSteps.Dots(input);
+        Assert.Equal("pending", dots[2].State);
+        Assert.Equal("pending", dots[3].State);
+        Assert.False(PipelineSteps.ActionDue(dots).Due);
+        var status = PipelineSteps.StatusOf(input, dots)!;
+        Assert.Equal("Parked: waits for #515", status.Text);
+        Assert.Equal(StatusTone.Idle, status.Tone);
+    }
+
+    [Fact]
+    public void A_parked_task_whose_last_run_failed_is_red_and_says_parked()
+    {
+        var input = Run("failed", park: "depends on 515");
+        var dots = PipelineSteps.Dots(input);
+        Assert.Equal("problem", dots[2].State);
+        Assert.Equal("Parked: depends on 515", PipelineSteps.StatusOf(input, dots)!.Text);
+        Assert.Equal(StatusTone.Bad, PipelineSteps.StatusOf(input, dots)!.Tone);
+    }
+
+    [Fact]
+    public void A_cancelled_run_with_no_outcome_and_a_task_that_made_no_change_show_no_draft()
+    {
+        // No stored outcome (a cancelled run) and "not ready" (no change made) never count as a draft.
+        Assert.NotEqual("current", PipelineSteps.Dots(new PipelineInput(TriageLabel: "agent-ready", HasRun: true))[3].State);
+        Assert.NotEqual("current", PipelineSteps.Dots(Run("notready"))[3].State);
+    }
+
+    // ----- Task 623: a merged task is Merged and green -----
+
+    [Fact]
+    public void A_task_the_pool_merged_is_Merged_in_the_done_colour_not_Review_draft()
+    {
+        var input = Run("published", "passed") with { MergedInto = "Merged into pool as 3f2a9c1." };
+        var dots = PipelineSteps.Dots(input);
+        Assert.Equal("done", dots[3].State);
+        Assert.False(PipelineSteps.ActionDue(dots).Due || PipelineSteps.ActionDue(dots).Label == "Review draft");
+        var status = PipelineSteps.StatusOf(input, dots)!;
+        Assert.Equal("Merged", status.Pill);
+        Assert.Equal("Merged into pool as 3f2a9c1", status.Text);
+        Assert.Equal(StatusTone.Ok, status.Tone);
+    }
+
+    [Fact]
+    public void A_merged_task_that_is_also_parked_stays_Merged()
+    {
+        var input = Run("published", "passed", park: "waits for #515") with { MergedInto = "Merged" };
+        Assert.Equal("done", PipelineSteps.Dots(input)[3].State);
+    }
+
+    [Fact]
+    public void A_closed_task_reads_Done_in_the_done_colour()
+    {
+        var input = Run("published", "passed") with { TrackerState = "closed" };
+        var status = PipelineSteps.StatusOf(input, PipelineSteps.Dots(input))!;
+        Assert.Equal("Done", status.Text);
+        Assert.Equal(StatusTone.Ok, status.Tone);
+    }
+
+    [Fact]
+    public void The_shared_outcome_list_makes_a_draft_only_for_published_with_a_passed_gate()
+    {
+        Assert.True(RunOutcomes.MadeDraft("Published", "passed"));
+        Assert.False(RunOutcomes.MadeDraft("published", "rejected"));
+        Assert.False(RunOutcomes.MadeDraft("published", null));
+        Assert.All(RunOutcomes.NoDraft, o => Assert.False(RunOutcomes.MadeDraft(o, "passed")));
     }
 }

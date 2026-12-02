@@ -36,6 +36,32 @@ export function poolSignInProblem(status) {
   return f && (f.signIn || isNotSignedInText(f.reason)) ? (f.reason || 'Not logged in') : null;
 }
 
+/** How long a "signed in" answer is reused: the check is a real Claude call and takes several seconds. */
+export const ACCOUNT_CACHE_MS = 10 * 60 * 1000;
+const accountCache = { at: 0, account: null, inflight: null };
+
+/**
+ * The answer of GET /claude/account, read in the background and kept for ACCOUNT_CACHE_MS when it says signed in.
+ * Calls that arrive while a read runs share it. `force` (the "Check again" button) always reads again.
+ * Only a signed-in answer is kept: a person who signs in must not wait ten minutes to be believed.
+ */
+export function cachedAccount({ force = false, fetcher = () => get('/claude/account'), now = Date.now } = {}) {
+  if (!force && accountCache.account && now() - accountCache.at < ACCOUNT_CACHE_MS) return Promise.resolve(accountCache.account);
+  if (!force && accountCache.inflight) return accountCache.inflight;
+  const read = (async () => {
+    try {
+      const account = await fetcher();
+      if (account && account.loggedIn === true) { accountCache.account = account; accountCache.at = now(); } else accountCache.account = null;
+      return account;
+    } finally { if (accountCache.inflight === read) accountCache.inflight = null; }
+  })();
+  accountCache.inflight = read;
+  return read;
+}
+
+/** Forgets the kept answer (tests, and after a sign-in from this page). */
+export function forgetAccount() { accountCache.account = null; accountCache.at = 0; accountCache.inflight = null; }
+
 /** The command to run by hand, in a box with a Copy button. */
 export function commandBox(command) {
   return h('div', { class: 'row' }, h('code', { class: 'copy-box' }, command), ' ',

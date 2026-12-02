@@ -204,4 +204,21 @@ public class ClaudeArgumentBuilderTests
         Assert.DoesNotContain("--max-turns", Build());
         Assert.Equal("12", ValueOf(Build(options: TestData.Options(maxTurns: 12)), "--max-turns"));
     }
+
+    [Fact]
+    public void The_research_role_gets_the_web_tools_and_no_shell_or_editor()
+    {
+        var args = Build(RoleConfig.ResearchDefault);
+        var tools = ValueOf(args, "--tools")!.Split(',');
+        var disallowed = ValueOf(args, "--disallowedTools")!.Split(',');
+
+        Assert.Contains("WebFetch", tools);
+        Assert.Contains("WebSearch", tools);
+        Assert.DoesNotContain("Bash", tools);
+        Assert.DoesNotContain("Edit", tools);
+        Assert.DoesNotContain("Write", tools);
+        Assert.DoesNotContain("WebFetch", disallowed);
+        Assert.DoesNotContain("WebSearch", disallowed);
+        Assert.Contains("Task", disallowed);
+    }
 }

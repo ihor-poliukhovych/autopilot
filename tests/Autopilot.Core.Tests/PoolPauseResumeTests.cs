@@ -1,0 +1,191 @@
+using Autopilot.Core.Config;
+using Autopilot.Core.Pipeline;
+using Autopilot.Core.Pool;
+using Autopilot.Core.Runs;
+using Autopilot.TestSupport;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
+using Ws = Autopilot.Core.Workspace.Workspace;
+
+namespace Autopilot.Core.Tests;
+
+/// <summary>
+/// #664: a running pool leaves an infrastructure pause by itself (its time passes, or a person removes it) and starts
+/// new tasks. #663: while paused, waiting tasks and the self-check name the pause.
+/// </summary>
+public sealed class PoolPauseResumeTests : IDisposable
+{
+    private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+    private readonly Ws _workspace;
+    private readonly PoolService _pool;
+    private readonly PoolStateStore _state;
+    private readonly PoolRunEventStore _events;
+    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 12, 2, 18, 0, 0, TimeSpan.Zero));
+    private int _failures;
+    private readonly PoolConfig _config = new() { Unattended = true, Concurrency = 2 };
+
+    public PoolPauseResumeTests()
+    {
+        _workspace = new Ws(Path.Combine(_temp, "ws"));
+        _pool = new PoolService(_workspace, "demo");
+        _state = new PoolStateStore(_workspace, "demo");
+        _events = new PoolRunEventStore(_workspace, "demo");
+        foreach (var id in new[] { "1", "2", "3" })
+        {
+            _pool.Add(id);
+        }
+    }
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_temp))
+        {
+            Directory.Delete(_temp, recursive: true);
+        }
+    }
+
+    // Disjoint paths, so task 3 would start next to task 2.
+    private static FakeTasks Tasks()
+    {
+        var tasks = new FakeTasks();
+        foreach (var id in new[] { "1", "2", "3" })
+        {
+            tasks.Infos[id] = new PoolTaskInfo("Task " + id, "Body", ["src/" + id + "/**"], []);
+        }
+
+        return tasks;
+    }
+
+    /// <summary>Task 1 fails on the network at once; task 2 works until <paramref name="release"/>; task 3 only counts as started.</summary>
+    private Task<PoolRunResult> Run(TaskCompletionSource release, List<string> started) =>
+        new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, _ => false), "demo",
+            async (id, ct) =>
+            {
+                lock (started) { started.Add(id); }
+                if (id == "1" && Interlocked.Increment(ref _failures) == 1)
+                {
+                    return new ImplementResult(id, ImplementOutcome.Failed, "The service is overloaded", "autopilot/" + id);
+                }
+
+                if (id == "2")
+                {
+                    await release.Task.WaitAsync(ct);
+                }
+
+                return new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id);
+            },
+            new PoolRunOptions
+            {
+                Config = () => _config,
+                Tasks = Tasks(),
+                State = _state,
+                Events = _events,
+                TaskLock = new TaskRunLock(_workspace, _ => false),
+                Clock = _clock,
+                PollInterval = TimeSpan.FromMilliseconds(20),
+            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+    private async Task<(Task<PoolRunResult> Run, TaskCompletionSource Release, List<string> Started)> PausedRunAsync()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new List<string>();
+        var run = Run(release, started);
+        await Wait.UntilAsync(() => _state.CurrentPause() is not null, "the infrastructure pause");
+        return (run, release, started);
+    }
+
+    private bool HasEvent(PoolRunEvent evt) => _events.OfKind(evt).Count > 0;
+
+    [Fact]
+    public async Task A_run_in_an_infrastructure_pause_starts_new_tasks_when_the_pause_time_passes()
+    {
+        var (run, release, started) = await PausedRunAsync();
+        Assert.DoesNotContain("3", started);
+
+        _clock.Advance(TimeSpan.FromMinutes(31));
+        await Wait.UntilAsync(() => { lock (started) { return started.Contains("3"); } }, "task 3 to start after the pause");
+
+        release.SetResult();
+        await Wait.ForAsync(run, "the run to end");
+        Assert.Null(_state.CurrentPause());
+        Assert.True(HasEvent(PoolRunEvent.Resume));
+    }
+
+    [Fact]
+    public async Task A_run_in_an_infrastructure_pause_starts_new_tasks_when_a_person_removes_the_pause()
+    {
+        var (run, release, started) = await PausedRunAsync();
+        Assert.DoesNotContain("3", started);
+
+        Assert.True(_state.Resume());
+        await Wait.UntilAsync(() => { lock (started) { return started.Contains("3"); } }, "task 3 to start after Resume now");
+
+        release.SetResult();
+        await Wait.ForAsync(run, "the run to end");
+        Assert.True(HasEvent(PoolRunEvent.Resume));
+    }
+
+    [Fact]
+    public async Task A_run_keeps_waiting_while_the_pause_lasts()
+    {
+        var (run, release, started) = await PausedRunAsync();
+        await Task.Delay(200);
+        Assert.DoesNotContain("3", started);
+        Assert.False(HasEvent(PoolRunEvent.Resume));
+
+        release.SetResult();
+        await Wait.ForAsync(run, "the run to end");
+    }
+
+    // ---------- #663 ----------
+
+    [Fact]
+    public void A_waiting_task_names_a_timed_pause_and_its_resume_time()
+    {
+        var pause = new PoolPause("The Claude service is overloaded. Try again later.", _clock.GetUtcNow().AddMinutes(30), _clock.GetUtcNow());
+        var wait = PoolWaiting.Classify("3", "ready", null, new PoolSlot("3", "waiting", "all 2 slot(s) are busy", _clock.GetUtcNow()), pause, false, null, TimeZoneInfo.Utc);
+
+        Assert.Equal(PoolWaitCodes.Paused, wait.Code);
+        Assert.Equal(PoolWaitGroup.Pool, wait.Group);
+        Assert.Equal("Paused: The Claude service is overloaded. Try again later · resumes at 18:30", wait.Text);
+    }
+
+    [Theory]
+    [InlineData(PoolStateStore.PersonPauseReason)]
+    [InlineData(PoolStateStore.PersonPauseNowReason)]
+    public void A_waiting_task_says_until_you_resume_for_a_pause_a_person_ends(string reason)
+    {
+        var wait = PoolWaiting.Classify("3", "ready", null, null, new PoolPause(reason, null, _clock.GetUtcNow()), false);
+
+        Assert.Equal($"Paused: {reason} · until you resume", wait.Text);
+    }
+
+    [Theory]
+    [InlineData(Evals.UsageLimit.Reason)]
+    [InlineData("Budget: 40 agent runs in 24 hours are used up.")]
+    public void A_waiting_task_names_a_usage_limit_and_a_budget_pause(string reason)
+    {
+        var at = _clock.GetUtcNow().AddHours(2);
+        var wait = PoolWaiting.Classify("3", "ready", null, null, new PoolPause(reason, at, _clock.GetUtcNow()), false, null, TimeZoneInfo.Utc);
+
+        Assert.StartsWith("Paused: ", wait.Text, StringComparison.Ordinal);
+        Assert.EndsWith("· resumes at 20:00", wait.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("slot", wait.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_self_check_names_the_pause_as_the_reason_for_idle_slots()
+    {
+        _state.Pause("The Claude service is overloaded. Try again later.", _clock.GetUtcNow().AddMinutes(30), _clock.GetUtcNow());
+        _state.SetSlot("3", "waiting", "all 2 slot(s) are busy", _clock.GetUtcNow());
+        var config = new PoolConfig { Concurrency = 2, Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
+        var check = new PoolSelfCheck(_state, _events, _pool, () => config, _clock);
+
+        Assert.Null(check.Tick("run-1"));
+        _clock.Advance(TimeSpan.FromMinutes(config.SelfCheckMinutes));
+        var detail = check.Tick("run-1")!.Line;
+        Assert.Contains("paused: The Claude service is overloaded", detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("reason not known", detail, StringComparison.Ordinal);
+    }
+}

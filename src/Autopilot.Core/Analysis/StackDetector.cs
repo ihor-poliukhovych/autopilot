@@ -31,6 +31,7 @@ internal static class StackDetector
         }
 
         AddTopmost(stacks, "node", [.. index.Files.Where(f => f.NameIs("package.json"))]);
+        AddWebSubfolders(index, stacks);
         AddTopmost(stacks, "python", [.. index.Files.Where(f => f.NameIs("pyproject.toml") || f.NameIs("setup.py") || f.NameIs("setup.cfg") || IsRequirements(f))]);
         AddTopmost(stacks, "go", [.. index.Files.Where(f => f.NameIs("go.mod"))]);
         AddTopmost(stacks, "rust", [.. index.Files.Where(f => f.NameIs("Cargo.toml"))]);
@@ -38,6 +39,53 @@ internal static class StackDetector
         AddTopmost(stacks, "gradle", [.. index.Files.Where(f => f.NameIs("build.gradle") || f.NameIs("build.gradle.kts"))]);
 
         return [.. stacks.OrderBy(s => s.Path == "." ? 0 : 1).ThenBy(s => Array.IndexOf(KindOrder, s.Kind)).ThenBy(s => s.Path, StringComparer.Ordinal)];
+    }
+
+    /// <summary>
+    /// A root package.json hides every package.json below it from <see cref="AddTopmost"/>. A subfolder that the root does not list as
+    /// a workspace (a React app in web/ next to a .NET API) is a stack of its own, so its folder reaches the writable paths.
+    /// </summary>
+    private static void AddWebSubfolders(FolderIndex index, List<DetectedStack> stacks)
+    {
+        if (!stacks.Any(s => s.Kind == "node" && s.Path == ".") || NodeProject.Read(index, ".") is not { } root)
+        {
+            return;
+        }
+
+        var workspaces = root.WorkspaceFolders().Select(w => w.Folder).ToList();
+        var below = index.Files
+            .Where(f => f.NameIs("package.json") && f.Parent != "." && !f.Path.Split('/').Any(part => NotCodeFolders.Contains(part, StringComparer.OrdinalIgnoreCase) || part.StartsWith('.')))
+            .Where(f => !workspaces.Any(w => f.Parent == w || f.Parent.StartsWith(w + "/", StringComparison.Ordinal)))
+            .ToList();
+        var folders = below.GroupBy(f => f.Parent).OrderBy(g => g.Key.Count(c => c == '/')).ThenBy(g => g.Key, StringComparer.Ordinal);
+        var kept = new List<string>();
+        foreach (var group in folders)
+        {
+            if (kept.Any(k => group.Key.StartsWith(k + "/", StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            kept.Add(group.Key);
+            stacks.Add(new DetectedStack("node", group.Key, "package.json below the root package.json, not one of its workspaces"));
+        }
+    }
+
+    /// <summary>True when the root package.json has build and test scripts that also run another detected stack (a dotnet call, or the other stack's folder).</summary>
+    private static bool RootScriptsCoverOtherStacks(FolderIndex index, IReadOnlyList<DetectedStack> stacks)
+    {
+        if (NodeProject.Read(index, ".") is not { } root || root.Script("build") is not { } build || root.Script("test") is not { } test)
+        {
+            return false;
+        }
+
+        var text = build + " " + test;
+        return stacks.Where(s => !(s.Kind == "node" && s.Path == ".")).Any(s =>
+            (s.Path != "." && text.Contains(s.Path, StringComparison.Ordinal))
+            || (s.Kind == "dotnet" && text.Contains("dotnet", StringComparison.OrdinalIgnoreCase))
+            || (s.Kind == "python" && text.Contains("pytest", StringComparison.OrdinalIgnoreCase))
+            || (s.Kind == "go" && text.Contains("go test", StringComparison.OrdinalIgnoreCase))
+            || (s.Kind == "rust" && text.Contains("cargo", StringComparison.OrdinalIgnoreCase)));
     }
 
     /// <summary>Build and test commands: those of the primary stack, with the other stacks' commands as alternatives.</summary>
@@ -48,48 +96,35 @@ internal static class StackDetector
             return (null, null, []);
         }
 
-        if (stacks.Count == 1)
+        var all = stacks.Select(s => (Stack: s, Commands: For(index, s, warnings))).ToList();
+        // A root package.json whose scripts run both stacks is the project's own entry point: it leads.
+        if (all.Count > 1 && all[0].Stack.Kind != "node" && RootScriptsCoverOtherStacks(index, stacks))
         {
-            var only = For(index, stacks[0], warnings);
-            Detected? Same(Detected? d) => d is null ? null : d with { Alternatives = [.. (d.Alternatives ?? []).Distinct()] };
-            return (Same(only.Build), Same(only.Test), only.Checks ?? []);
-        }
-
-        // More than one stack: every stack's command runs in its own folder, chained with && into the one string
-        // the config holds. Each stack's commands are worked out as seen from its own folder.
-        var all = stacks.Select(s => (Stack: s, Commands: For(index.Scope(s.Path), s with { Path = "." }, warnings))).ToList();
-        return (Chain(all, c => c.Build), Chain(all, c => c.Test), []);
-    }
-
-    private static Detected? Chain(List<(DetectedStack Stack, StackCommands Commands)> all, Func<StackCommands, Detected?> pick)
-    {
-        var steps = all.Select(a => (a.Stack, Command: pick(a.Commands))).Where(s => s.Command is not null).Select(s => (s.Stack, Command: s.Command!)).ToList();
-        if (steps.Count == 0)
-        {
-            return null;
-        }
-
-        var parts = new List<string>();
-        for (var i = 0; i < steps.Count; i++)
-        {
-            var (stack, command) = steps[i];
-            if (stack.Path == ".")
+            var root = all.First(a => a.Stack.Kind == "node" && a.Stack.Path == ".");
+            all.Remove(root);
+            all.Insert(0, (root.Stack, root.Commands with
             {
-                parts.Add(command.Value);
-                continue;
+                Build = root.Commands.Build is { } b ? b with { Evidence = b.Evidence + "; the root scripts run the other stacks too" } : null,
+                Test = root.Commands.Test is { } t ? t with { Evidence = t.Evidence + "; the root scripts run the other stacks too" } : null,
+            }));
+        }
+
+        var primary = all[0];
+        var mixed = all.Count > 1;
+        Detected? Finish(Detected? chosen, Func<StackCommands, Detected?> pick)
+        {
+            if (chosen is null)
+            {
+                return null;
             }
 
-            parts.Add($"cd {stack.Path} && {command.Value}");
-            if (i < steps.Count - 1)
-            {
-                parts.Add($"cd {string.Join('/', stack.Path.Split('/').Select(_ => ".."))}");
-            }
+            var others = all.Skip(1).Select(a => pick(a.Commands)).Where(d => d is not null).Select(d => d!.Value).Distinct().ToList();
+            var confidence = mixed && chosen.Confidence == Confidence.High ? Confidence.Medium : chosen.Confidence;
+            var evidence = mixed ? $"{chosen.Evidence}. This folder has more than one stack, so this is the {primary.Stack.Kind} one in {Display(primary.Stack.Path)}" : chosen.Evidence;
+            return chosen with { Evidence = evidence, Confidence = confidence, Alternatives = [.. (chosen.Alternatives ?? []).Concat(others).Distinct()] };
         }
 
-        var included = string.Join("; ", steps.Select(s => $"{s.Stack.Kind} in {Display(s.Stack.Path)}: {s.Command.Evidence}"));
-        var evidence = $"This repository has more than one stack, so the command chains the {string.Join(", ", steps.Select(s => $"{s.Stack.Kind} ({Display(s.Stack.Path)})"))} commands with &&, each in its own folder. {included}";
-        var confidence = steps.Min(s => s.Command.Confidence) == Confidence.Low ? Confidence.Low : Confidence.Medium;
-        return new Detected(string.Join(" && ", parts), evidence, confidence);
+        return (Finish(primary.Commands.Build, c => c.Build), Finish(primary.Commands.Test, c => c.Test), primary.Commands.Checks ?? []);
     }
 
     /// <summary>Top folders of a Node repository that are never code the agent writes.</summary>
@@ -401,12 +436,8 @@ internal static class StackDetector
         var target = d == "." ? string.Empty : " " + d;
         // When a setup command is proposed it creates .venv, so the commands must use that interpreter.
         var py = index.FileExists(Rel(d, "requirements.txt")) || index.FileExists(Rel(d, "pyproject.toml")) ? VenvPython(d) : "python";
-        // uv.lock means uv manages the environment: "uv run pytest" syncs it from the lock file with the right Python.
-        var uv = pytest && index.FileExists(Rel(d, "uv.lock"));
-        Detected? test = uv
-            ? new Detected($"uv run pytest{target}", $"{Rel(d, "uv.lock")} exists, so uv builds the environment from the lock file with the Python version the project asks for. It needs uv installed (https://docs.astral.sh/uv/)", Confidence.High, [$"{py} -m pytest{target}"])
-            : pytest
-            ? new Detected($"{py} -m pytest{target}", evidence, Confidence.High)
+        Detected? test = pytest
+            ? new Detected($"{py} -m pytest{target}", evidence, Confidence.High, index.FileExists(Rel(d, "uv.lock")) ? [$"{PythonHints.UvTest} (uv.lock exists)"] : null)
             : hasTests ? new Detected($"{py} -m unittest discover{(d == "." ? string.Empty : " -s " + d)}", $"A test folder exists in {Display(d)} but nothing says which runner; unittest is the standard one", Confidence.Low) : null;
         var source = index.DirectoryExists(Rel(d, "src")) ? Rel(d, "src") : d;
         var build = new Detected($"{py} -m compileall -q {source}","Python has no build step; this only checks that the code compiles. Replace it if the project has a real one", Confidence.Low);

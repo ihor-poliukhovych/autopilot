@@ -1190,3 +1190,23 @@ Consequences: the tables `pool_park_reviews` and `pool_put_back_undo` are create
 A new used-up park costs up to one master run, and an already-done check also one test run. "Already done" parks of
 older builds are recognised by their text and triaged once more to get criteria. Verification needs a
 `dotnet test` command; with another one the criteria stay unproven. The close button exists only for local tasks.
+
+## D-068 The lists beside the panel are 340px wide, titles take 2 lines, a group shows progress (accepted, 2026-12-02)
+
+Context: with a task open, the Pipeline list was 340px and the Tasks list 459px (`minmax(380px, 1fr) minmax(0, 2fr)`,
+D-053). Both cut a title to one line, the Pipeline list had no `Last` column and an empty gap before `#id`, and a group
+row on the Tasks page showed the count of open tasks, which says little. The owner asked for one width and the mockup
+`docs/design/list-width-mockup.html` was approved.
+
+Decision:
+
+- **One width.** `.tasks-layout.has-detail` is `340px minmax(0, 1fr)`, as the Pipeline list.
+- **2-line titles.** `.tt-ttl` of the shared tree row is clamped to 2 lines; the row grows (`height: auto`, at least
+  `--h-control`).
+- **Pipeline list.** Each item shows the `Last` age before the ring, the head says `Work item` and `Last`, and the
+  chevron gap of the shared row is dropped for tasks (`noGap`).
+- **Group progress.** A group row shows a bar, closed tasks out of all its tasks (`progressEl`), in place of the count
+  of open tasks.
+
+Consequences: `treeTaskRow` takes `last` and `noGap`; `openCountEl` is replaced by `progressEl`. A list row is taller
+than one line when the title wraps, so the row height is no longer fixed beside the panel.

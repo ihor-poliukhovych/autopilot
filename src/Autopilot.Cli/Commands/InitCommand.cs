@@ -293,7 +293,11 @@ public static class InitCommand
         - `gate.requireTestChange`: when non-test code changed, a test file must change too.
         - `roles.triage`, `roles.implementer`, `roles.reviewer`:
           - `model`: Claude Code model name or alias; null for Claude Code's default.
-          - `maxToolCalls`: the hook denies every tool call after this many.
+          - `maxToolCalls`: the hard ceiling: the hook denies every tool call after this many in one run (default 300 for the implementer).
+          - `stallCalls`: the stall check: a run that can change files stops after this many tool calls in a row with no new file
+            change and no new build or test run (default 40).
+          - `timeoutMinutes`: how long one run may take (default 60 for the implementer, 30 for the others). A slice that runs out
+            of time is committed as not finished and the next attempt continues it.
           - `allowedTools`: Claude Code tools the role may use (Read, Grep, Glob, Edit, Write, Bash).
           - `allowedCommands`: shell commands the role may run through Bash. A command is allowed
             when it equals an entry or starts with an entry followed by a space.

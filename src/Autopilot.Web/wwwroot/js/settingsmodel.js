@@ -24,6 +24,7 @@ export const SECTIONS = [
     steps: [5], required: ['identity.name', 'identity.email'],
     fields: ['identity.name', 'identity.email', 'triage.model', 'implementer.model', 'reviewer.model', 'masterModel',
       'triage.maxToolCalls', 'implementer.maxToolCalls', 'reviewer.maxToolCalls',
+      'implementer.stallCalls', 'triage.timeoutMinutes', 'implementer.timeoutMinutes', 'reviewer.timeoutMinutes',
       'implementer.allowedCommands', 'reviewer.allowedCommands', 'maxFilesChanged', 'maxSourceLinesChanged', 'requireTestChange'] },
   { id: 'context', title: 'Context and skills', sentence: 'The documents and repository agent files the agent may read before it works.',
     steps: [], fields: ['repoAssets'], required: [] },

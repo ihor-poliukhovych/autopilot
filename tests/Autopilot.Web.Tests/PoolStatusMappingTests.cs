@@ -74,7 +74,7 @@ public sealed class PoolStatusMappingTests
         var pool = File.ReadAllText(WwwrootFiles.FullPath("js/pool.js"));
         Assert.Contains("putBack(key, row.id", pool, StringComparison.Ordinal);
         Assert.Contains("'Put back'", pool, StringComparison.Ordinal);
-        Assert.Contains("interrupted ? h('button'", pool, StringComparison.Ordinal);
+        Assert.Contains("v.action === 'putback' ? h('button'", pool, StringComparison.Ordinal);
     }
 
     [Fact]

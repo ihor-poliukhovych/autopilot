@@ -67,6 +67,12 @@ public sealed record KbProposal
 
     public DateTimeOffset? DecidedAt { get; init; }
 
+    /// <summary>Why the proposal cannot be applied to the files as they are; empty when it can. Set when it is stored.</summary>
+    public string RewriteReason { get; init; } = "";
+
+    /// <summary>True when the proposal was stored as "needs a rewrite": it stays pending but has no Accept.</summary>
+    public bool NeedsRewrite => RewriteReason.Length > 0;
+
     public string ContentHash => Hash(Content);
 
     /// <summary>Identifies a proposal by kind, target and content hash; source tasks and reason do not count.</summary>

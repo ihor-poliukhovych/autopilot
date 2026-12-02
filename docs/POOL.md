@@ -167,6 +167,14 @@ its verdict, an ordered list of 2 to 6 slices, each with a `title` and a `descri
   after each slice when `reviewEachSlice` is `true`. Then the task gets exactly one gate and one merge. A slice is
   committed before its review. A review or fix that a stop or a usage limit interrupted is not lost: without an
   answer the reviewer reads the slice again, and its findings go to the next slice, which must fix them (D-065).
+- **The pool checks the slice itself (task 628).** When an implementer reports a slice done, the pool runs the project's
+  build and test commands. If one fails, the agent gets the failing output (the end of it) in a second round of the same
+  slice; if the second round fails too, the slice fails as before. The extra round is an ordinary run of the role: it counts
+  toward the role's limits and the retry limits, and there is no new setting.
+- **A slice that is too big can be split (task 637).** The implementer may answer with `replan`: new slices (at least two)
+  that replace the current slice and every later one. The pipeline checks the new plan like triage's (at most 6 slices in total,
+  no bare layers), runs it, keeps what the round did in the worktree, and writes the re-plan into the history of the task. At
+  most two re-plans per run; the plan is kept in the run folder (`slice-plan.json`), so the next attempt works the new plan.
 - **A failed slice keeps the earlier ones.** When slice 3 fails (the run, its build or its tests), slices
   1 and 2 stay committed on the kept branch, and the retry (with `retry.continue`) starts at slice 3.
 - **Shown while it runs.** The run log writes `implementer, slice 2 of 4: <title>` and the Pool page
@@ -190,6 +198,48 @@ N times as much, so a planned task is not rejected for its size. The multiplier 
 
 When the gate refuses a planned task for its size, its finding names the slice count, for example
 "(3 slices)".
+
+## A failed gate gets a fix round, not a new attempt (task 641)
+
+The gate was the slowest step and failed in 46% of its runs, and a failed gate threw the whole attempt away. Now a gate that
+fails **only** because the reviewer asked for changes, or because the build or the tests failed on the clean checkout, does
+not end the attempt:
+
+1. The implementer gets one fix round on the same branch, with the reviewer's blocking findings, or the end of the failing
+   output, or both. It is an implementer run recorded as the next round.
+2. Only the failed part is repeated: the reviewer reads the change again when it was the reviewer who failed it (not when only
+   the tests failed). The gate then collects its facts again, because the head moved, and decides as before.
+3. After that one round the gate decides as it always did. A fix round that changes nothing does not run the gate again.
+
+Size, paths, risk, deleted or skipped tests, a missing triage or a missing reviewer verdict still end the attempt at once.
+The step "Gate" of the task keeps one stored row for all of it; its outcome is `fixed-after-review` or `fixed-after-tests`
+with the detail "1 round" (or `rejected-after-fix`), which is what the Pipeline page shows as "Gate: fixed after review,
+1 round".
+
+**Blocking and non-blocking findings.** The reviewer's answer has `findings` (blocking: wrong behaviour, a missing acceptance
+criterion, a broken or weakened test, a security problem) and `notes` (everything else: style, naming, a possible clean-up).
+Only a blocking finding makes `request-changes`. The notes go into the draft ("Reviewer notes (not blocking)") and never
+block. What an approving reviewer lists as findings is read as notes.
+
+**A new attempt starts from the last green commit.** The pipeline keeps the last commit of the task branch whose build and tests
+passed (a finished slice, or a head the gate built and tested) in `green-commit.txt` of the run folder. A retry continues from
+that commit, not from the broken head of the kept `-attempt-N` branch; the kept branch keeps the later commits.
+
+## Limits protect, they do not stop work (task 637)
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `roles.<role>.maxToolCalls` | 300 for the implementer and the red-test agent, 40 for triage, reviewer, research and spec | The **hard ceiling**: every call after it is denied, and the message says it is the ceiling. A value from an older config is read as the ceiling. |
+| `roles.<role>.stallCalls` | 40 | The **stall check**: a role that can change files stops after this many tool calls in a row with no new file change and no new build or test run. The message says it is a stall. A role that only reads has no stall check (reading is its work), only the ceiling. |
+| `roles.<role>.timeoutMinutes` | 60 for the implementer, 30 for the others | How long one run may take. |
+
+- **Always allowed.** The read-only git commands (`git log`, `git show`, `git diff`, `git status`, `git rev-parse`,
+  `git ls-files`, and `git branch` to list only) are allowed for every role that has the shell. The project's own
+  `commands.setup`, `commands.build` and `commands.test` are always allowed for the implementer, the red-test agent and the
+  reviewer, whatever the language of the project.
+- **A run that ran out of time is not a failure the first time.** The pipeline commits what is there as "not finished" and
+  the pool starts the next attempt from it without using up a retry. A second time counts as a failure as usual.
+- **The settings page** (Agent) shows the three values per role with their hints.
 
 ## A run that died
 
@@ -245,6 +295,14 @@ lists them; `pool decisions revert <id>` (or the button in the UI) takes the ans
 puts the task back in the pool (an answer given for you parks it for your answer) and counts the undo. That count
 will feed the trust levels.
 Parked tasks: `autopilot pool parked`, `pool unpark <id>`.
+
+**An answer that does not unblock the task.** After the master answers, the task is triaged again. If triage
+still says needs-human, the task is parked. That happens when the next step can only be taken by a person (a
+decision a person already made, a count only a person can run). Each such answer counts. After two of them
+the master does not answer the task a third time: the park says so, and the re-check does not put the task
+back. A person who puts it back (an answer in the Inbox, `pool unpark`, an ending) resets the count. The
+Inbox row and `pool parked` show how often the master answered, its last answer, why the task is still
+there and what a person must do (`master` in `pool parked --json`).
 
 **Parked tasks in Autopilot mode.** The pool looks at them again after a park, after a merge and at each
 self-check (D-067). A task comes back when a task it waited for has merged, and once after an infrastructure

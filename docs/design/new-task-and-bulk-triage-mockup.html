@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New task and bulk Triage again: mockup for tasks 597 and 526</title>
+<style>
+:root{--page:#1e1e1e;--surface:#252423;--raised:#2d2c2b;--log:#1b1a19;--line:#3b3a39;--line-soft:#323130;--text:#f3f2f1;--muted:#c8c6c4;--faint:#a19f9d;--blue:#4fa3e3;--green:#54b054;--amber:#f1a940;--amber-text:#f1a940;--red:#e05a52;--violet:#b4a0e5;--unlit:#605e5c;--q-bg:#3a3226;
+--blue-soft:color-mix(in srgb,var(--blue) 14%,transparent);--green-soft:color-mix(in srgb,var(--green) 14%,transparent);--amber-soft:color-mix(in srgb,var(--amber) 16%,transparent);--red-soft:color-mix(in srgb,var(--red) 12%,transparent);
+--sans:Overpass,"Segoe UI",system-ui,sans-serif;--mono:"Overpass Mono",Consolas,ui-monospace,monospace}
+:root[data-theme=light]{--page:#faf9f8;--surface:#fff;--raised:#f3f2f1;--log:#f3f2f1;--line:#d2d0ce;--line-soft:#e1dfdd;--text:#201f1e;--muted:#605e5c;--faint:#6f6d6b;--blue:#0078d4;--green:#107c10;--amber:#c87d0a;--amber-text:#8a5300;--red:#c4314b;--violet:#8764b8;--unlit:#c8c6c4;--q-bg:#fdf3e1}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--text);font:13px/1.45 var(--sans)}
+main{max-width:1000px;margin:0 auto;padding:16px;overflow-wrap:anywhere}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:0 0 8px}h3{font-size:13px;margin:0 0 6px}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.frames{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;align-items:flex-start}
+.frame{flex:1 1 460px;min-width:0}
+.frame.phone{flex:0 0 375px;max-width:375px}
+.cap{font-size:12px;color:var(--muted);margin:0 0 6px}.cap b{color:var(--text)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+button,.btn{font:inherit;font-weight:600;border-radius:6px;border:1px solid var(--line);background:var(--raised);color:var(--text);padding:5px 12px;cursor:pointer;text-decoration:none;display:inline-block}
+button.primary{background:var(--blue);border-color:var(--blue);color:var(--surface)}
+button.danger{border-color:var(--red);color:var(--red)}
+button.link{background:none;border:0;color:var(--blue);padding:0}
+button[disabled]{opacity:.55;cursor:not-allowed}
+.phone button,.phone .btn{min-height:44px}
+a{color:var(--blue)}
+.chip{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;background:var(--raised);white-space:nowrap}
+.chip.green{background:var(--green-soft);color:var(--green)}.chip.red{background:var(--red-soft);color:var(--red)}.chip.amber{background:var(--amber-soft);color:var(--amber-text)}.chip.blue{background:var(--blue-soft);color:var(--blue)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--unlit);vertical-align:middle}
+.dot.g{background:var(--green)}.dot.r{background:var(--red)}.dot.a{background:var(--amber)}.dot.b{background:var(--blue)}
+input[type=text],input[type=number],textarea,select{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:5px 8px;width:100%}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}.seg span{padding:4px 12px;border-right:1px solid var(--line)}.seg span:last-child{border:0}.seg .on{background:var(--blue);color:var(--surface);font-weight:600}
+.toggle{display:inline-block;width:34px;height:18px;border-radius:9px;background:var(--blue);position:relative;vertical-align:middle}.toggle:after{content:"";position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--surface)}
+.scrim{background:color-mix(in srgb,#000 55%,transparent);border-radius:8px;padding:18px;display:flex;justify-content:center}
+.dialog{background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.4);width:100%;max-width:520px;padding:14px 16px}
+.dialog .foot{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.note{margin-top:18px;padding:10px 14px;border-left:3px solid var(--violet);background:var(--raised);border-radius:0 8px 8px 0;font-size:12px}
+.note ol,.note ul{margin:4px 0 0;padding-left:18px}
+.tag{display:inline-block;min-width:18px;text-align:center;border-radius:9px;background:var(--violet);color:var(--surface);font-size:11px;font-weight:700;padding:0 5px;margin-right:4px}
+pre{margin:6px 0 0;padding:8px 10px;background:var(--log);border:1px solid var(--line-soft);border-radius:6px;font:12px/1.4 var(--mono);white-space:pre-wrap}
+code{font-family:var(--mono);font-size:12px}
+
+.bulk{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:8px 12px;background:var(--sel,var(--blue-soft));border:1px solid var(--blue);border-radius:8px}
+.prog{height:6px;background:var(--raised);border-radius:3px;overflow:hidden;margin-top:6px}.prog i{display:block;height:100%;background:var(--blue)}
+.circ{display:inline-flex;width:22px;height:22px;border-radius:50%;border:2px solid var(--unlit);align-items:center;justify-content:center;font-size:11px}
+.legend{font-size:12px;color:var(--muted);margin-top:6px;display:flex;gap:10px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<main>
+<div class="top"><div><h1>New task and bulk Triage again: mockup for tasks 597 and 526</h1><div class="muted">Visual target for the Add task feedback, the Run triage action and the bulk bar.</div></div>
+<button onclick="var r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'">Switch dark / light</button></div>
+<div class="frames">
+<div class="frame"><p class="cap"><span class="tag">1</span><b>Task 597. After Add task:</b> the form clears and closes, so a second press cannot add a duplicate. The toast stays.</p>
+<div class="panel"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Tasks</h2><button class="primary">Add a task</button></div><div class="chip green" style="margin-top:8px">Task added.</div></div></div>
+<div class="frame"><p class="cap"><span class="tag">2</span><b>A new, not triaged task</b> offers its next action in the row.</p>
+<div class="panel"><div class="row" style="justify-content:space-between"><div><b>#640 Write the first task</b><div class="row" style="margin-top:4px"><span class="chip">Not triaged</span></div></div><button class="primary">Run triage</button></div></div></div>
+<div class="frame"><p class="cap"><span class="tag">3</span><b>Pipeline page, step circles</b> get a legend.</p>
+<div class="panel"><div class="row"><span class="circ" title="Start">1</span><span class="circ">2</span><span class="circ">3</span><span class="circ">4</span><span class="circ">5</span><span class="circ">6</span><span class="circ">7</span></div>
+<div class="legend"><span>1 Start</span><span>2 Qualify</span><span>3 Implement</span><span>4 Merge</span><span>5 Verify dev</span><span>6 Verify prod</span><span>7 Done</span></div>
+<div class="faint" style="margin-top:6px">Each circle also has a tooltip with the step name.</div></div></div>
+<div class="frame" style="flex-basis:100%"><p class="cap"><span class="tag">4</span><b>Task 526. Bulk bar</b> (shown when tasks are ticked): <i>Triage again</i> next to Move, Add to the pool and Close.</p>
+<div class="bulk"><b>76 ticked</b><button>Move</button><button>Add to the pool</button><button class="primary">Triage again</button><button>Close</button></div></div>
+<div class="frame"><p class="cap"><span class="tag">5</span><b>While it runs:</b> one at a time, progress n of m, no error for the person.</p>
+<div class="bulk" style="display:block"><div class="row" style="justify-content:space-between"><span><b>Triage again</b> · 31 of 76</span><button class="link">Stop after this one</button></div><div class="prog"><i style="width:41%"></i></div></div></div>
+<div class="frame"><p class="cap"><span class="tag">6</span><b>Stale verdict.</b> A chip on the row and a filter find them.</p>
+<div class="panel"><div class="row" style="justify-content:space-between"><b>#412 Needs a person</b><span class="chip amber">Stale triage</span></div><div class="row" style="margin-top:8px"><span class="chip blue">Filter: Stale triage</span><span class="faint">12 tasks</span></div></div></div>
+</div>
+<div class="note"><b>Notes for the builder.</b> Static mockup, sketch only: build with the classes and tokens of app.css (docs/ui-tokens.md); the CSS here is not to be copied. Sample data is neutral. Nothing is shown that the task does not ask for.</div>
+</main>
+</body></html>

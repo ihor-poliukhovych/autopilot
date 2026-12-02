@@ -89,7 +89,7 @@ public sealed class UsageLimitPipelineViewTests
             const block = logBlock([{ stage: 'Implement', from: 'a', to: 'b', lines: [{ time: 'a', actor: 'implementer', state: 'paused', message: 'Paused: usage limit, resumes at 19:00', problem: false }] }]);
             const card = { actionDue: false, dots: [{ step: 'Start', state: 'done' }, { step: 'Implement', state: 'paused' }] };
             console.log(JSON.stringify({
-              group: find(block, e => e.tag === 'details').map(e => [...e.set].join(' '))[0],
+              group: find(block, e => has(e, 'slog')).map(e => [...e.set].join(' '))[0],
               line: find(block, e => has(e, 'log-line')).map(e => [...e.set].join(' '))[0],
               list: stepLabel(card, null),
               table: stepsOf(card, null),

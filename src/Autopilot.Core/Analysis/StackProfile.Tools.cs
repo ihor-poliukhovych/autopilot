@@ -52,7 +52,10 @@ public static partial class StackProfile
 
         if (kinds.Contains("python"))
         {
-            tools.Add(new ToolRequirement("python", "python --version", null, "A Python project file", "Install Python from https://python.org and put it on PATH."));
+            var python = stacks.First(s => s.Kind == "python");
+            var (pyRange, pyFrom) = PythonHints.RequiredRange(index, python.Path);
+            tools.Add(new ToolRequirement("python", "python --version", pyRange, pyFrom ?? "A Python project file",
+                "Install Python from https://python.org and put it on PATH" + (pyRange is null ? "." : $" in a version that matches {pyRange} (a virtual environment, or uv, can provide it).")));
         }
 
         if (kinds.Contains("go"))

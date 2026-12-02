@@ -98,6 +98,11 @@ internal sealed class FakeTasks : IPoolTasks
         return Task.FromResult(Leftovers.TryGetValue(id, out var said) ? said : null);
     }
 
+    /// <summary>Tasks that are closed or missing: the pool drops them from the queue.</summary>
+    public HashSet<string> Gone { get; } = [];
+
+    public Task<bool> IsGoneAsync(string id, CancellationToken ct) => Task.FromResult(Gone.Contains(id));
+
     public Task<PoolTaskInfo?> DescribeAsync(string id, CancellationToken ct) =>
         Task.FromResult<PoolTaskInfo?>(Infos.TryGetValue(id, out var info) ? info : new PoolTaskInfo("Task " + id, "Body of " + id, ["src/" + id + "/**"], []));
 
@@ -383,6 +388,75 @@ public sealed class PoolUnattendedTests : IDisposable
     }
 
     [Fact]
+    public async Task After_two_answers_that_leave_the_task_needs_human_the_master_does_not_answer_a_third_time()
+    {
+        Add("1");
+        _tasks.Questions["1"] = "A person already decided. Should it stay parked?";
+        _tasks.Retriage = _ => new PoolTriage(PoolTriageState.NeedsHuman, "A person already decided. Should it stay parked?");
+        _master.Answer = _ => new MasterAnswer(true, 1, "Keep it parked.", "A person decided.", PoolCategories.Other, true);
+
+        // The re-check puts a not-ready park back (it keeps what it remembers), so the same task comes round again.
+        async Task<ParkedTask> Round()
+        {
+            await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+            var parked = Assert.Single(_state.Parked());
+            _state.RemoveParked("1");
+            _pool.Add("1");
+            _clock.Advance(TimeSpan.FromHours(1));
+            return parked;
+        }
+
+        var first = await Round();
+        var second = await Round();
+        var third = await Round();
+
+        Assert.Equal(["1", "1"], _master.Asked);
+        Assert.StartsWith(ParkTexts.StillNotReadyPrefix, first.Reason, StringComparison.Ordinal);
+        Assert.StartsWith(ParkTexts.MasterStoppedPrefix + "2 times", second.Reason, StringComparison.Ordinal);
+        Assert.Contains("Should it stay parked?", second.Reason, StringComparison.Ordinal);
+        Assert.StartsWith(ParkTexts.MasterStoppedPrefix + "2 times", third.Reason, StringComparison.Ordinal);
+        Assert.Equal(2, _state.Decisions().Count(d => d.Kind == DecisionKinds.Answer));
+        // The re-check leaves this park for a person.
+        Assert.Null(PoolParkedRecheck.Classify(third, [], []));
+    }
+
+    [Fact]
+    public async Task A_person_putting_the_task_back_lets_the_master_answer_it_again()
+    {
+        Add("1");
+        _tasks.Questions["1"] = "Which order?";
+        _tasks.Retriage = _ => new PoolTriage(PoolTriageState.NeedsHuman, "Which owner?");
+        _master.Answer = _ => new MasterAnswer(true, 1, "By name.", "Fine.", PoolCategories.Other, true);
+        _state.CountMasterAnswerLeftOpen("1");
+        _state.CountMasterAnswerLeftOpen("1");
+
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+        Assert.Empty(_master.Asked);
+        Assert.StartsWith(ParkTexts.MasterStoppedPrefix, Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+
+        _state.Unpark("1");
+        _pool.Add("1");
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal(["1"], _master.Asked);
+        Assert.Equal(1, _state.MasterAnswersLeftOpen("1"));
+    }
+
+    [Fact]
+    public async Task An_answer_that_makes_the_task_agent_ready_forgets_the_count()
+    {
+        Add("1");
+        _tasks.Questions["1"] = "Which order?";
+        _master.Answer = _ => new MasterAnswer(true, 1, "By name.", "Fine.", PoolCategories.Other, true);
+        _state.CountMasterAnswerLeftOpen("1");
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Single(result.Done);
+        Assert.Equal(0, _state.MasterAnswersLeftOpen("1"));
+    }
+
+    [Fact]
     public async Task A_triage_that_gives_no_result_is_parked_with_its_error_and_the_pool_goes_on()
     {
         Add("1", "2");
@@ -599,6 +673,47 @@ public sealed class PoolUnattendedTests : IDisposable
         var always = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Rejected, "gate said no")));
         Assert.Empty(always.Done);
         Assert.Equal("3", Assert.Single(_state.Parked()).WorkItemId);
+    }
+
+    // Task 637: a run that ran out of its time is not a failure the first time; the next attempt continues the not finished work.
+    [Fact]
+    public async Task The_first_timeout_of_a_task_continues_on_the_next_attempt_without_using_a_retry_and_a_second_one_counts()
+    {
+        Add("1", "2");
+        _master.Classify = _ => new FailureVerdict(FailureKind.Task, "Try again.", "It timed out.", null);
+        var timeout = "The implementer run failed: " + AgentTimeout.Message(TimeSpan.FromMinutes(60));
+        var attempts = new Dictionary<string, int>();
+        Task<ImplementResult> Implement(string id)
+        {
+            attempts[id] = attempts.GetValueOrDefault(id) + 1;
+            return Task.FromResult(id == "1" && attempts[id] == 1 ? Result(id, ImplementOutcome.Failed, timeout) : Result(id, ImplementOutcome.Published));
+        }
+
+        var result = await RunAsync(Implement);
+
+        Assert.Equal(2, attempts["1"]);
+        Assert.Equal(["1", "2"], result.Done.Select(d => d.WorkItemId).Order());
+        Assert.Equal(["1"], _tasks.Retried);
+        Assert.Contains(_tasks.Answers, a => a.Text.Contains("ran out of its time", StringComparison.Ordinal));
+        // No retry was used up and the master was not asked.
+        Assert.Equal(0, _state.Failures("1"));
+        Assert.Empty(_state.Decisions());
+    }
+
+    [Fact]
+    public async Task A_second_timeout_of_the_same_task_is_a_failure_like_any_other()
+    {
+        Add("1");
+        _master.Classify = _ => new FailureVerdict(FailureKind.Task, "Try again.", "It timed out.", null);
+        var timeout = "The implementer run failed: " + AgentTimeout.Message(TimeSpan.FromMinutes(60));
+        var calls = 0;
+
+        var result = await RunAsync(id => { calls++; return Task.FromResult(Result(id, ImplementOutcome.Failed, timeout)); });
+
+        // One free continuation, then the master's retry, then parked.
+        Assert.Equal(3, calls);
+        Assert.Empty(result.Done);
+        Assert.Equal("1", Assert.Single(_state.Parked()).WorkItemId);
     }
 
     [Fact]
