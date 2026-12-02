@@ -70,7 +70,7 @@ public static partial class PoolWaiting
     /// <param name="pause">The pool's current pause, if any.</param>
     /// <param name="masterAnswers">True when the pool master answers triage questions (unattended with the master on).</param>
     /// <param name="agentFailure">The reason the agent of this task ended in an error in the last run, if it did.</param>
-    public static PoolWaitReason Classify(string id, string? readiness, ParkedTask? parked, PoolSlot? slot, PoolPause? pause, bool masterAnswers, string? agentFailure = null)
+    public static PoolWaitReason Classify(string id, string? readiness, ParkedTask? parked, PoolSlot? slot, PoolPause? pause, bool masterAnswers, string? agentFailure = null, TimeZoneInfo? zone = null)
     {
         if (parked is not null)
         {
@@ -104,7 +104,7 @@ public static partial class PoolWaiting
 
         if (pause is not null)
         {
-            return new(id, PoolWaitGroup.Pool, PoolWaitCodes.Paused, null, pause.RetryAt is null ? "the pool is paused" : "the pool is paused until its retry time");
+            return new(id, PoolWaitGroup.Pool, PoolWaitCodes.Paused, null, PauseText(pause, zone));
         }
 
         if (slot is { State: "waiting", Detail: { } held } && SharesFiles().Match(held) is { Success: true } files)
@@ -211,6 +211,16 @@ public static partial class PoolWaiting
         }
 
         return new(id, PoolWaitGroup.You, PoolWaitCodes.Parked, null, "parked: " + Short(reason));
+    }
+
+    /// <summary>"Paused: &lt;short reason&gt; · resumes at &lt;time&gt;", or "until you resume" when only a person ends it.</summary>
+    public static string PauseText(PoolPause pause, TimeZoneInfo? zone = null)
+    {
+        var reason = Short(pause.Reason).TrimEnd('.');
+        var ends = pause.RetryAt is { } at
+            ? $"resumes at {PoolPause.ResetTime(at, zone ?? TimeZoneInfo.Local)}"
+            : "until you resume";
+        return $"Paused: {reason} · {ends}";
     }
 
     private static string AfterColon(string reason)

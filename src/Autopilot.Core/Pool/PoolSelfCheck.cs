@@ -190,6 +190,11 @@ public sealed class PoolSelfCheck(
                 why.Add("dependencies");
             }
 
+            if (pause is not null)
+            {
+                why.Insert(0, $"paused: {pause.Reason.TrimEnd('.')}");
+            }
+
             if (why.Count == 0)
             {
                 why.Add("reason not known");
