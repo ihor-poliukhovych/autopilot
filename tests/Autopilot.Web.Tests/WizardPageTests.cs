@@ -38,7 +38,8 @@ public sealed class WizardPageTests
         Assert.Contains("'Analyze the folder'", js);
         foreach (var section in new[] { "section('Project',", "section('Build and test',", "section('Paths',", "section('Task source',", "h('h2', {}, 'Checks')" })
             Assert.Contains(section, js);
-        Assert.Contains("evidenceBox(analysis, group)", js);
+        Assert.DoesNotContain("evidenceBox", js); // the evidence is a tooltip on a small badge now
+        Assert.Contains("detectedBadge(", Asset("js", "setupform.js"));
         Assert.Contains("'Run the checks again'", js);
         Assert.Contains("'Show everything on one page'", js);
         Assert.Contains("'Go through the settings step by step'", js);
@@ -81,7 +82,8 @@ public sealed class WizardPageTests
     {
         var js = Wizard();
         Assert.Contains("await runChecks(4, draft, sourceResults)", js);
-        Assert.Contains("badge('Out of date', 'warn')", js);
+        Assert.Contains("badge('Out of date', 'warn')", Asset("js", "setupform.js"));
+        Assert.Contains("markOutdated(results", js);
         Assert.Contains("onSourceChange: () => run()", js);
     }
 
@@ -105,6 +107,27 @@ public sealed class WizardPageTests
         var failing = r.GetProperty("failing");
         Assert.True(failing.GetProperty("stillStep2").GetBoolean());
         Assert.True(failing.GetProperty("shown").GetBoolean());
+    }
+
+    [Fact]
+    public void A_value_set_by_a_change_event_alone_is_kept_when_switching_views()
+    {
+        if (Page("name-kept-on-change-event") is not { } r) return;
+        Assert.Equal("Motionly", r.GetProperty("review").GetString());
+        Assert.Equal("Motionly", r.GetProperty("back").GetString());
+    }
+
+    [Fact]
+    public void Every_step_tab_opens_its_step_and_analyze_again_reads_the_same_folder()
+    {
+        if (Page("tabs-and-analyze-again") is not { } r) return;
+        Assert.Equal("[\"1. Folder\",\"2. Build and test\",\"3. Paths\",\"4. Task source\",\"5. Agent\",\"6. Summary\"]", r.GetProperty("tabs").GetRawText());
+        Assert.True(r.GetProperty("onStep3").GetBoolean());
+        Assert.Equal(2, r.GetProperty("analyzed").GetInt32());
+        Assert.Equal("Demo", r.GetProperty("displayName").GetString()); // the edit is dropped
+        Assert.False(r.GetProperty("folderStep").GetBoolean());          // and the folder is not asked for again
+        Assert.Equal("[true,true]", r.GetProperty("buttons").GetRawText());
+        Assert.True(r.GetProperty("noCheckThis").GetBoolean());
     }
 
     [Fact]
@@ -162,6 +185,8 @@ public sealed class WizardPageTests
         Assert.True(afterEdit.GetProperty("shownRound").GetBoolean()); // the old results stay, marked
         Assert.False(afterEdit.GetProperty("createEnabled").GetBoolean());
         Assert.Equal(1, r.GetProperty("markers").GetInt32()); // a second edit adds no second marker
+        Assert.True(r.GetProperty("greyed").GetBoolean());
+        Assert.True(afterEdit.GetProperty("noPassedVerdict").GetBoolean()); // no "All checks passed" next to "Out of date"
 
         // "Run the checks again" clears the marker and, once the run passed, enables Create again.
         var done = r.GetProperty("done");
