@@ -1019,3 +1019,29 @@ Rejected:
 Consequences: a run works in the folder the person works in, and nothing checks or merges what it writes. A run needs
 this computer and its Claude Code sign-in. The import needs the repository's
 `.claude/autopilot-runs/automations.json`, which only Go-OPS has.
+
+## D-074 An agent runner declares what it can do, and a caller checks the flag (accepted, 2026-12-03)
+
+Context: `IAgentRunner` had one method and `ClaudeCodeRunner` is its only implementation. Callers assumed what Claude
+Code does (a stored session can be resumed, tokens are reported, the tool list is enforced). A second runner could not
+say which of these it lacks (task 220).
+
+Decision:
+- `IAgentRunner` gets `AgentCapabilities Capabilities` (flags: Streaming, Resume, ReportsTokens, EnforcesToolAllowList,
+  ReadOnlyRun). The default is `None`, so a runner states each capability it really has; the same interface is evolved,
+  there is no second one.
+- `ClaudeCodeRunner` declares Resume, ReportsTokens, EnforcesToolAllowList and ReadOnlyRun, and each has a test that
+  shows the behaviour behind it. It does not declare Streaming: it starts `claude -p --output-format json` and gets one
+  result when the process ends.
+- A caller checks the flag. The pipeline starts a resumable session only when the runner has Resume, even when
+  `pool.retry.resumeSession` is on.
+- Replay fixtures: a recorded output is a file under `tests/Autopilot.ClaudeCode.Tests/Fixtures`, listed with its
+  expected result in `Fixtures/replay/replays.json`, and replayed through `ClaudeResultParser`. The recordings are the
+  existing real Claude Code 2.1.332 outputs; the stream-json transcript is hand-written and says so.
+
+Rejected: a second provider before the interface had proved itself; a capability that a wrapper imitates (a runner that
+cannot resume does not get a fake session); a new interface next to `IAgentRunner`.
+
+Consequences: a new runner starts with no capabilities and gains each by implementing and testing it. Other callers
+(token budgets, the read-only roles) can check their flag the same way when a second runner exists. Real streaming is
+open: it needs a runner that reads `--output-format stream-json`.
