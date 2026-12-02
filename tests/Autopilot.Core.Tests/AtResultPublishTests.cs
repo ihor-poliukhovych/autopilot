@@ -44,6 +44,17 @@ public sealed class AtResultPublishTests : IDisposable
     }
 
     [Fact]
+    public async Task Draft_says_it_is_merged_by_a_person_in_the_text_and_the_file()
+    {
+        var request = Request(new AtResult("a", AtStatus.Passed, "T"));
+
+        Assert.Contains("Merged by: a person", LocalPublisher.PullRequestText(request));
+        var result = await new LocalPublisher(_temp).PublishAsync(request, default);
+        Assert.True(result.Succeeded);
+        Assert.Contains("Merged by: a person", await File.ReadAllTextAsync(Path.Combine(result.Location, "PULL_REQUEST.md")));
+    }
+
+    [Fact]
     public async Task Failed_blocks_the_publish()
     {
         var result = await new LocalPublisher(_temp).PublishAsync(Request(new AtResult("a", AtStatus.Passed, "T"), new AtResult("b", AtStatus.Failed, "T2")), default);

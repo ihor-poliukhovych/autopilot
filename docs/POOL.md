@@ -42,6 +42,7 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | `alwaysAsk` | Topics the master never decides. A question about one of them parks the task. |
 | `budget` | `maxAgentRuns` is the most agent runs (implement attempts and master calls) in a rolling 24 hours. `stopAtUsagePercent` stops the pool when the subscription usage is known and at or above it. |
 | `concurrency` | 1 to 4 agents at once. |
+| `resources` | `maxCpuPercent` (default 75) and `maxMemoryPercent` (default 80), each 1 to 100. While the machine is above either limit the pool starts no further agent: the next task stays queued and its slot reads "machine busy: CPU is over 75%" (or memory). It is looked at again every few seconds and is never marked blocked or parked. The first agent always starts, so a busy machine slows the pool but never stops it. A reading that cannot be taken counts as free. 100 turns a check off. Works on Windows, Linux and macOS. |
 | `overlap` | When a task waits for a running one because of its `Paths`: `off` (default), `serial-list` or `strict`. See "Several agents at once". |
 | `serialPaths` | The hot files of `serial-list` mode, empty by default. Use it for files that clash without a text conflict, such as numbered migrations. |
 | `integration` | See below. |

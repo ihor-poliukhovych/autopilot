@@ -169,6 +169,14 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
             $"SELECT {Columns} FROM agent_runs WHERE project_key = $k AND pipeline_run_id = $p ORDER BY started_at, id", ("$k", projectKey), ("$p", pipelineRunId));
     }
 
+    /// <summary>Every step of the project, oldest first (the Insights panel).</summary>
+    public IReadOnlyList<AgentRunRecord> All()
+    {
+        using var connection = Open();
+        return Db.Query(connection, Read,
+            $"SELECT {Columns} FROM agent_runs WHERE project_key = $k ORDER BY started_at, id", ("$k", projectKey));
+    }
+
     /// <summary>The summed reported cost of every task that has one, in one read (the Pipeline table's COST column).</summary>
     public IReadOnlyDictionary<string, decimal> CostByTask()
     {

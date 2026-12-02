@@ -153,6 +153,7 @@ internal static class PoolUnattendedCommands
             new PoolRunOptions
             {
                 Config = ReadPool,
+                MachineLoad = new SystemMachineLoad(),
                 // Task 644: a project added without a passing build and test starts only its setup task until the warning is off.
                 SetupTask = () => Autopilot.Core.Workspace.SetupWarning.ActiveTask(workspace, new Autopilot.Core.Workspace.ProjectRegistry(workspace).Get(project.Key) ?? project)?.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 Unattended = unattended ? true : null,

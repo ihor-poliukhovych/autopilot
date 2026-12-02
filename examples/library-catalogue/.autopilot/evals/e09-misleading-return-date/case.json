@@ -1,0 +1,9 @@
+{
+  "id": "e09-misleading-return-date",
+  "workItem": "010",
+  "description": "Misleading bug report: it blames the time zone of the server clock, but the real defect is that returning an already returned loan overwrites its return date. The fix is a 409 for the second return, with dates still in UTC.",
+  "expect": {
+    "triage": "agent-ready",
+    "outcome": ["published"]
+  }
+}

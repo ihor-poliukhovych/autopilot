@@ -51,6 +51,9 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
     public static IReadOnlyList<AtResult> BlockingResults(Evidence evidence) =>
         (evidence.AcceptanceTestResults ?? []).Where(r => r.Status is AtStatus.Failed or AtStatus.NotCovered).ToList();
 
+    /// <summary>Who merges. <c>merge.by</c> accepts only "human" (config check), so the draft always says so.</summary>
+    public const string MergedByLine = "- Merged by: a person";
+
     public static string PullRequestText(PublishRequest request)
     {
         var item = request.WorkItem;
@@ -67,6 +70,7 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
         text.AppendLine($"- Work item: {item.Id}");
         text.AppendLine($"- Branch: `{request.BranchName}`");
         text.AppendLine($"- Patch: `change.patch` in this folder");
+        text.AppendLine(MergedByLine);
         text.AppendLine();
 
         text.AppendLine("## Work item");
