@@ -74,7 +74,8 @@ public static class OutputParser
         var reviewEach = slices is not null && TryGetProperty(json, "reviewEachSlice", out var each) && each.ValueKind == JsonValueKind.True;
         // "Already done" is only a claim about a needs-human item: an agent-ready one has work left.
         var alreadyDone = parsedLabel == TriageLabel.NeedsHuman && TryGetProperty(json, "alreadyDone", out var done) && done.ValueKind == JsonValueKind.True;
-        result = new TriageResult(parsedLabel.Value, reason.Trim(), criteria, risk, options, recommended, topic, writePaths, slices, reviewEach, hasTests ? acceptanceTests : null, alreadyDone);
+        result = new TriageResult(parsedLabel.Value, reason.Trim(), criteria, risk, options, recommended, topic, writePaths, slices, reviewEach, hasTests ? acceptanceTests : null, alreadyDone,
+            ReadList(json, "optionActions").Select(Autopilot.Core.Tasks.OptionAction.Normalize).Take(options.Count).ToList());
         return true;
     }
 

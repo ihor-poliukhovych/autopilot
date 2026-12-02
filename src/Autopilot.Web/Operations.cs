@@ -99,7 +99,8 @@ public sealed record RunStatus(bool Busy, int? Pid, string? Owner);
 /// <summary>One question on Needs a person. <see cref="Question"/> is the text without the options; <see cref="Reason"/> is the whole triage reason.</summary>
 public sealed record NeedsHumanItem(
     string Id, string Title, string Question, bool Stale, bool CanAnswer, string? Answer = null,
-    IReadOnlyList<string>? Options = null, int? Recommended = null, string? Reason = null, bool InPool = false);
+    IReadOnlyList<string>? Options = null, int? Recommended = null, string? Reason = null, bool InPool = false,
+    IReadOnlyList<string>? OptionActions = null);
 
 public static class InboxKinds
 {
@@ -473,25 +474,54 @@ public sealed class TaskOperations(WebUiOptions options)
     {
         var triage = i.Triage!;
         var q = TriageQuestion.Resolve(triage.Reason, triage.Options, triage.Recommended);
-        return new NeedsHumanItem(i.Id, i.Title, q.Text, triage.Stale, scope.LocalTasks is not null, AnswerOf(scope, i.Id), q.Options, q.Recommended, triage.Reason, i.InPool);
+        return new NeedsHumanItem(i.Id, i.Title, q.Text, triage.Stale, scope.LocalTasks is not null, AnswerOf(scope, i.Id), q.Options, q.Recommended, triage.Reason, i.InPool, triage.OptionActions);
     }
 
     /// <summary>
     /// Saves the answer, puts the task in the pool and starts its triage again. When another triage is running the
     /// answer and the pool entry are still kept and <see cref="AnswerContinueView.Note"/> says to triage it next.
     /// </summary>
-    public async Task<AnswerContinueView> AnswerAndContinueAsync(ProjectScope scope, int number, string answer, CancellationToken ct)
+    public async Task<AnswerContinueView> AnswerAndContinueAsync(ProjectScope scope, int number, string answer, CancellationToken ct, int? option = null)
     {
         Answer(scope, number, answer);
         var id = number.ToString(System.Globalization.CultureInfo.InvariantCulture);
         // A person puts the task back: an old park goes, and what the re-check remembered about it goes with it.
         new PoolStateStore(scope.Workspace, scope.Project.Key).Unpark(id);
+        if (option is { } picked && await PickedActionAsync(scope, number, picked, ct).ConfigureAwait(false) is { } chosen && OptionAction.Ends(chosen.Action))
+        {
+            // The option ends the task (D-067): close it, take it out of the pool and do not triage it again.
+            var tasks = Local(scope);
+            if (chosen.Action == OptionAction.CloseAndFollowUp)
+            {
+                tasks.Add(chosen.Text, $"Follow-up of task #{number}: {chosen.Text}", [OptionAction.PersonLabel], Author());
+            }
+
+            tasks.Close(number, Author());
+            scope.Pool.Remove(id);
+            return new AnswerContinueView(await DetailAsync(scope, number, ct).ConfigureAwait(false), false, null, null);
+        }
+
         scope.Pool.Add(id);
         JobRecord? job = null;
         string? note = null;
         try { job = StartTriage(scope, id); }
         catch (ConflictException e) { note = e.Message; }
         return new AnswerContinueView(await DetailAsync(scope, number, ct).ConfigureAwait(false), true, job, note);
+    }
+
+    /// <summary>The text and action of option <paramref name="number1"/> (1-based) of the task's stored question, or null.</summary>
+    private static async Task<(string Text, string Action)?> PickedActionAsync(ProjectScope scope, int number, int number1, CancellationToken ct)
+    {
+        var task = Local(scope).Get(number);
+        var summary = task is null ? null : await WorkItemListService.SummarizeAsync(scope.Triage, LocalTaskWorkItemSource.ToItem(task), ct).ConfigureAwait(false);
+        // The answer was just saved, so the stored triage is stale; the options it offered are still the ones the person saw.
+        if (summary is not { Label: "needs-human" })
+        {
+            return null;
+        }
+
+        var q = TriageQuestion.Resolve(summary.Reason, summary.Options, summary.Recommended);
+        return number1 >= 1 && number1 <= q.Options.Count ? (q.Options[number1 - 1], OptionAction.For(summary.OptionActions, number1 - 1)) : null;
     }
 
     /// <summary>The last answer a person gave on the task (the section <see cref="Answer"/> appends), or null.</summary>
