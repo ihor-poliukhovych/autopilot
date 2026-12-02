@@ -188,6 +188,7 @@ public static class KnowledgeSystemPages
         "spec" => "One mockup file of the task.",
         "implement" or "fix" => "Files in the writable paths: " + string.Join(", ", config.WritablePaths) + ".",
         "red-test" => "Test files only: " + string.Join(", ", config.Gate.TestPaths) + ".",
+        "goal-check" => "Nothing. Runs the task's stored check command, when the task has one and the shell policy allows it.",
         "green-test" => "Nothing. Runs the tests.",
         var s when s.StartsWith("review", StringComparison.Ordinal) => "Nothing. Reads the change and lists findings.",
         "gate" => "Nothing. Builds, runs the tests and checks the size limits.",
