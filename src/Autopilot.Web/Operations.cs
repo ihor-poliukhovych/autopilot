@@ -106,6 +106,9 @@ public static class InboxKinds
     public const string Question = "question";
     public const string Parked = "parked";
 
+    /// <summary>A research task whose report is written: a person reads it, then closes the task or acts on its proposals.</summary>
+    public const string Report = "report";
+
     /// <summary>A task triage calls already done, after the pool master and code looked for the proof: a person closes it.</summary>
     public const string Done = "done";
 
@@ -408,11 +411,18 @@ public sealed class TaskOperations(WebUiOptions options)
             .Where(p => !questionIds.Contains(p.WorkItemId) && !answeredIds.Contains(p.WorkItemId))
             .Where(p => PoolWaiting.Classify(p.WorkItemId, "parked", p, null, null, false).Group == PoolWaitGroup.You)
             .Select(p => new InboxItem(InboxKinds.Parked, p.WorkItemId, titles.GetValueOrDefault(p.WorkItemId, p.WorkItemId), p.ParkedAt, p.Reason, null));
+        // A research task with a report waits for a person to read it. It leaves the list when the task is closed.
+        var researchFolder = Path.Combine(scope.Workspace.ProjectFolder(scope.Project.Key), "research");
+        var reports = items
+            .Where(i => Autopilot.Core.Research.ResearchLabels.IsResearch(i.Labels) && File.Exists(Path.Combine(researchFolder, i.Id + ".md")))
+            .Select(i => (Entry: i, Path: Path.Combine(researchFolder, i.Id + ".md")))
+            .Select(r => new InboxItem(InboxKinds.Report, r.Entry.Id, r.Entry.Title, File.GetLastWriteTimeUtc(r.Path), "Report ready: " + r.Path, null))
+            .ToList();
         // A pause the pool set itself is one item for the whole pause; a pause a person set needs nobody.
         var pause = await PoolRestarts.MarkAsync(scope, store.CurrentPause(), ct).ConfigureAwait(false) is { } current && !PoolStateStore.IsPersonPause(current)
             ? new[] { new InboxItem(InboxKinds.Paused, InboxKinds.PausedId, PausedTitle(current), current.CreatedAt, current.Reason, null, current) }
             : [];
-        return [.. pause.Concat(questions.Concat(parked).OrderBy(i => i.CreatedAt))];
+        return [.. pause.Concat(questions.Concat(parked).Concat(reports).OrderBy(i => i.CreatedAt))];
     }
 
     // A question about a task that was checked as already done becomes an item that offers to close it.

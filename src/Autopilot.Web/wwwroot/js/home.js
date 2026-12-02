@@ -14,6 +14,7 @@ const base = key => `/projects/${encodeURIComponent(key)}`;
 export function reasonChip(item) {
   if (item.kind === 'paused') return { label: 'Paused', tone: 'warn' };
   if (item.kind === 'question') return { label: 'Needs an answer', tone: 'warn' };
+  if (item.kind === 'report') return { label: 'Report ready', tone: 'ok' };
   const t = String(item.parkReason || '').toLowerCase();
   if (/undone|undid|rolled back|reverted|after (the )?merge|post-merge/.test(t)) return { label: 'Merge undone', tone: 'bad' };
   if (/stale|branch (has )?moved/.test(t)) return { label: 'Triage stale', tone: 'warn' };

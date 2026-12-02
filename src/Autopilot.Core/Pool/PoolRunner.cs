@@ -52,6 +52,9 @@ public sealed class PoolRunOptions
 
     public IPoolTasks? Tasks { get; init; }
 
+    /// <summary>Does the tasks labelled <c>research</c>: no triage, worktree, gate or merge; the run ends with a report for a person.</summary>
+    public Research.IPoolResearch? Research { get; init; }
+
     public PoolStateStore? State { get; init; }
 
     public TaskRunLock? TaskLock { get; init; }
@@ -174,6 +177,7 @@ public sealed class PoolRunner(
     private sealed record Processed(string Bucket, ImplementResult? Result, string? StopBecause, bool Keep, string? Message = null);
 
     private const string BucketDone = "done";
+    private const string BucketReport = "report-ready";
     private const string BucketRejected = "rejected";
     private const string BucketNeedsHuman = "needs-human";
     private const string BucketParked = "parked";
@@ -620,6 +624,10 @@ public sealed class PoolRunner(
                     break;
                 case BucketSkipped:
                     notReached.Add($"{doneId}: {outcome.Message}");
+                    break;
+                case BucketReport:
+                    // The report is written and the task stays open for a person; the pool is done with it.
+                    pool.Remove(doneId);
                     break;
                 default:
                     runs.Record(outcome.Result!, doneStarted, null, _options.ResolveModels?.Invoke(doneId));
@@ -1138,6 +1146,38 @@ public sealed class PoolRunner(
             var retriages = 0;
             var conflictRequeues = 0;
             var firstAttempt = true;
+
+            // A research task is done by the research agent: no triage, worktree, gate or merge. It ends with a report for a person.
+            if (_options.Research is { } research && await research.IsResearchAsync(id, ct).ConfigureAwait(false))
+            {
+                if (reserve(id, "research") is { } researchBudget)
+                {
+                    return new Processed(BucketStopped, null, researchBudget, true);
+                }
+
+                Stage(PoolStages.Research);
+                try
+                {
+                    var report = await research.RunAsync(id, ct).ConfigureAwait(false);
+                    _options.State?.ClearFailures(id);
+                    record(PoolRunEvent.ReportReady, id, report.ReportPath);
+                    return new Processed(BucketReport, null, null, false, report.ReportPath);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    var failure = AgentFailure.Describe(ex.Message);
+                    if (failure.Environment)
+                    {
+                        // Not signed in, claude missing, usage limit: the run stops once, as for the implementer.
+                        return InfrastructurePause(ex.Message, config) ?? Pause(id, failure.Reason, config);
+                    }
+
+                    _options.State?.SetAgentFailure(id, failure.Reason, clock.GetUtcNow());
+                    record(PoolRunEvent.AgentFailed, id, failure.Reason);
+                    CountFailure();
+                    return new Processed(BucketParked, new ImplementResult(id, ImplementOutcome.Failed, ex.Message), null, false, ex.Message);
+                }
+            }
 
             // Triage comes first: implementing a task that has no triage only wastes an agent run.
             if (master is not null && _options.Tasks is { } preparing)
