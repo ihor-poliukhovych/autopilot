@@ -11,7 +11,7 @@ roles: [triage, implementer, reviewer]
 
 Up to four agents work at once (`pool.concurrency`). Each task has its own worktree and branch, cut from
 the integration branch. This entry is the short picture; the settings are in `docs/POOL.md`, the reasons in
-`DECISIONS.md` (D-021, D-023, D-024, D-025).
+`docs/adr` (ADR 0024, 0026, 0027, 0028).
 
 ## One task, start to merge
 
