@@ -1019,3 +1019,31 @@ Rejected:
 Consequences: a run works in the folder the person works in, and nothing checks or merges what it writes. A run needs
 this computer and its Claude Code sign-in. The import needs the repository's
 `.claude/autopilot-runs/automations.json`, which only Go-OPS has.
+
+## D-074 The pull request watcher only reports and asks, and it has hard stop rules (accepted, 2026-12-03)
+
+Context: task 212. After a pull request opens, Autopilot should follow replies, votes and checks, but never loop for ever and
+never let text from a pull request drive an agent that pushes. The owner chose option A on the task: report only.
+
+Decision:
+
+- **Report only.** `PrWatcher` (`Autopilot.Core/PullRequests`) reads a pull request through `IPrTracker` and tells a person
+  through the same interface. The interface has two methods, `GetSnapshotAsync` and `NotifyAsync`; it offers no push, no
+  ready-marking and no merge, so the watcher cannot do them. A test pins the method list. The notice never goes in as a
+  comment under the pull request, or the watcher would read its own notice.
+- **What it sees.** New comments (asks a person), changed votes (asks only for a negative vote), failed check runs (asks).
+  Comments and votes that exist at the first read are the baseline and are not reported; a failed check is.
+- **Stop rules, all finite.** `PrWatchLimits`, in the style of D-071 with a default and a ceiling: 200 polls (ceiling 1000),
+  2880 minutes (ceiling 10080), 5 USD spent under the pull request (ceiling 20), a poll every 60 seconds (at least 10).
+  The failed check runs the watch reports are the first failure plus `pool.onFailure.steps.testFailure.retries` (D-072), at
+  most 4; there is no second retry table. When a limit is hit the watcher asks a person once, stops and reads no more.
+  A merged or abandoned pull request ends the watch.
+- **Cost** is read from `IPrWatchSpend`; the watcher spends nothing itself, the number is what agents spent under the pull
+  request.
+
+Not built, left for follow-up tasks: the Azure DevOps implementation of `IPrTracker` (threads exist in the client; votes and
+policy evaluations do not), a caller in the pool, and settings for the limits in the config file. Task 64 (re-read the pull
+request before `Resolved` and merge mode) stays open until merge mode is decided.
+
+Rejected: fix rounds that push to the agent branch (untrusted text would drive a pushing agent), and a retry counter of the
+watcher's own.
