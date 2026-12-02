@@ -11,6 +11,8 @@ merge gate written in C#. A person keeps the final say on every merge.
 It is a local .NET tool with a local web UI. Everything around the agent (what it may touch, how its
 work is checked, how we know it got better) is ordinary code with tests, not a prompt.
 
+![Autopilot: the Tasks page with a task open, dark theme](docs/images/readme-task-dark.png)
+
 ## From a task to a merged change
 
 Every task moves through the same steps, shown as the dots of the **Pipeline** page:
@@ -401,20 +403,24 @@ pass@1 100%, pass^3 6 of 6 cases, 296 turns and about 52,000 output tokens for a
   reached in a live run; it is covered by unit tests.
 - Six cases, three runs each, one model, one small .NET project.
 
-## The local web UI
+## Screenshots
 
-`autopilot ui` opens a page on your own computer (127.0.0.1 only, no sign-in, same address on
-every start, can start at sign-in, works offline) over the same services as the command line: see every task move through the pipeline, add projects with a checked
-step-by-step wizard, write and triage tasks, order the pool, run now or at night, follow the
-current step of a run and stop that one job, read the gate report and the diff, answer questions
-that need a person, and edit the settings. Merging stays with a person.
+Taken from a local run on a demo project with sample data (`autopilot ui`, headless Edge). Dark and
+light follow the system theme.
 
-| | |
-|---|---|
-| ![Pipeline, light theme](docs/images/ui-pipeline-light.png) | ![Pipeline, dark theme](docs/images/ui-pipeline-dark.png) |
-| ![A run with its step timeline](docs/images/ui-run-detail-light.png) | ![Pipeline at phone width](docs/images/ui-pipeline-phone-dark.png) |
+| | Dark | Light |
+|---|---|---|
+| **Tasks** | ![Tasks, dark](docs/images/readme-tasks-dark.png) | ![Tasks, light](docs/images/readme-tasks-light.png) |
+| **Pipeline** | ![Pipeline, dark](docs/images/readme-pipeline-dark.png) | ![Pipeline, light](docs/images/readme-pipeline-light.png) |
+| **Pool** | ![Pool, dark](docs/images/readme-pool-dark.png) | ![Pool, light](docs/images/readme-pool-light.png) |
+| **A task** | ![A task, dark](docs/images/readme-task-dark.png) | ![A task, light](docs/images/readme-task-light.png) |
+| **Inbox** | ![Inbox, dark](docs/images/readme-inbox-dark.png) | ![Inbox, light](docs/images/readme-inbox-light.png) |
 
-Details: [docs/UI.md](docs/UI.md).
+On a phone-width screen:
+
+![Tasks at phone width, dark](docs/images/readme-tasks-phone-dark.png)
+
+Details of every page: [docs/UI.md](docs/UI.md).
 
 ## Requirements and current limits
 

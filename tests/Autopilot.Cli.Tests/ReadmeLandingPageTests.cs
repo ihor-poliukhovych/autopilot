@@ -61,4 +61,16 @@ public sealed class ReadmeLandingPageTests
         Assert.Equal("2", review.Parameters["rounds"]);
         Assert.Contains("up to two review rounds", ReadmeAgentSectionTests.ReadmeText());
     }
+
+    [Fact]
+    public void Every_image_the_readme_shows_exists_in_the_repository()
+    {
+        var readme = ReadmeAgentSectionTests.ReadmeText();
+        var images = System.Text.RegularExpressions.Regex.Matches(readme, @"\]\((docs/images/[^)\s]+)\)").Select(m => m.Groups[1].Value).Distinct().ToList();
+        Assert.True(images.Count >= 11, "The README gallery shows the five pages in two themes and a phone screenshot.");
+        foreach (var image in images)
+        {
+            Assert.True(File.Exists(Path.Combine(ReadmeAgentSectionTests.RepoRoot(), image)), $"README.md shows {image}, which does not exist.");
+        }
+    }
 }
