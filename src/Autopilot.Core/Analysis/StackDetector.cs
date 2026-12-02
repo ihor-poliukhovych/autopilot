@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Autopilot.Core.Analysis;
 
 /// <summary>Finds the stacks in a folder and the build and test commands, and writable paths that fit them.</summary>
@@ -404,45 +406,142 @@ internal static class StackDetector
     private static StackCommands Python(FolderIndex index, string d, List<string> warnings)
     {
         var scope = d == "." ? string.Empty : d + "/";
-        var pytest = false;
-        var evidence = string.Empty;
-        foreach (var name in new[] { "pyproject.toml", "setup.cfg", "tox.ini", "pytest.ini", "conftest.py" })
+        var inScope = index.Files.Where(f => f.Path.StartsWith(scope, StringComparison.Ordinal)).ToList();
+        var pytestEvidence = PytestEvidence(index, d, inScope, out var strong);
+        var testFiles = inScope.Where(f => f.HasExtension(".py") && (f.Name.StartsWith("test_", StringComparison.OrdinalIgnoreCase) || f.Name.EndsWith("_test.py", StringComparison.OrdinalIgnoreCase))).ToList();
+        var unittestFile = testFiles.FirstOrDefault(f => Regex.IsMatch(index.Read(f.Path, 20_000), @"^\s*(import unittest|from unittest\b)", RegexOptions.Multiline));
+        var hasTests = testFiles.Count > 0 || TestFolders.Any(t => index.DirectoryExists(Rel(d, t)));
+        var target = d == "." ? string.Empty : " " + d;
+        // When a setup command is proposed it creates .venv, so the commands must use that interpreter.
+        var py = index.FileExists(Rel(d, "requirements.txt")) || index.FileExists(Rel(d, "pyproject.toml")) ? VenvPython(d) : "python";
+        var pytestCommand = $"{py} -m pytest{target}";
+        var unittestCommand = $"{py} -m unittest discover{(d == "." ? string.Empty : " -s " + d)}";
+        var others = new List<string>();
+        if (index.FileExists(Rel(d, "uv.lock")))
         {
-            var path = Rel(d, name);
+            others.Add($"{PythonHints.UvTest} (uv.lock exists)");
+        }
+
+        if (index.FileExists(Rel(d, "tox.ini")))
+        {
+            others.Add("tox (tox.ini exists)");
+        }
+
+        if (index.FileExists(Rel(d, "noxfile.py")))
+        {
+            others.Add("nox (noxfile.py exists)");
+        }
+
+        if (index.FileExists(Rel(d, "Makefile")) && Regex.IsMatch(index.Read(Rel(d, "Makefile")), @"^test\s*:", RegexOptions.Multiline))
+        {
+            others.Add("make test (Makefile has a test target)");
+        }
+
+        foreach (var script in new[] { "scripts/test", "scripts/test.sh" })
+        {
+            if (index.FileExists(Rel(d, script)))
+            {
+                others.Add($"{script} ({script} exists)");
+                break;
+            }
+        }
+
+        Detected? test;
+        if (pytestEvidence is not null && strong)
+        {
+            test = new Detected(pytestCommand, pytestEvidence, Confidence.High, others.Count > 0 ? others : null);
+        }
+        else if (unittestFile is not null)
+        {
+            var alt = pytestEvidence is null ? others : [.. others, $"{pytestCommand} ({pytestEvidence}, but nothing shows it is the test runner)"];
+            test = new Detected(unittestCommand, $"{unittestFile.Path} imports unittest", Confidence.Medium, alt.Count > 0 ? alt : null);
+        }
+        else if (pytestEvidence is not null)
+        {
+            test = new Detected(pytestCommand, $"{pytestEvidence}, but nothing shows it is the test runner (no pytest section, no test files, no dependency entry). Confirm before relying on it", Confidence.Low, others.Count > 0 ? others : null);
+        }
+        else if (hasTests)
+        {
+            test = new Detected(unittestCommand, $"A test folder exists in {Display(d)} but nothing says which runner; unittest is the standard one", Confidence.Low, others.Count > 0 ? others : null);
+        }
+        else
+        {
+            test = null;
+            warnings.Add($"Python: no tests found in {Display(d)}. The test command can stay empty on purpose; the gate's \"requires a test change\" rule then has nothing to run against.");
+        }
+
+        var source = index.DirectoryExists(Rel(d, "src")) ? Rel(d, "src") : d;
+        var build = new Detected($"{py} -m compileall -q {source}","Python has no build step; this only checks that the code compiles. Replace it if the project has a real one", Confidence.Low);
+        warnings.Add("Python: the build and test commands run on a clean checkout, so the dependencies must already be installed for the interpreter that runs them (a virtual environment on PATH, or an install step in the command).");
+        return new StackCommands(build, test);
+    }
+
+    /// <summary>
+    /// Why pytest looks like the test runner, or null when nothing mentions it. <paramref name="strong"/> is true only for real
+    /// evidence: a pytest section or file, or pytest in the declared dependencies together with pytest-style test files.
+    /// A bare mention (a comment, a lint config) returns a description with <paramref name="strong"/> false.
+    /// </summary>
+    private static string? PytestEvidence(FolderIndex index, string d, List<IndexEntry> inScope, out bool strong)
+    {
+        strong = true;
+        foreach (var name in new[] { "pytest.ini", "conftest.py" })
+        {
+            if (index.FileExists(Rel(d, name)))
+            {
+                return $"{Rel(d, name)} exists";
+            }
+        }
+
+        var sections = new (string File, string Pattern)[]
+        {
+            ("pyproject.toml", @"^\s*\[tool\.pytest[^\]]*\]"),
+            ("setup.cfg", @"^\s*\[(tool:pytest|pytest)\]"),
+            ("tox.ini", @"^\s*\[pytest\]"),
+        };
+        foreach (var (file, pattern) in sections)
+        {
+            var path = Rel(d, file);
             if (!index.FileExists(path))
             {
                 continue;
             }
 
-            if (name is "pytest.ini" or "conftest.py" || index.Read(path).Contains("pytest", StringComparison.OrdinalIgnoreCase))
+            var match = Regex.Match(index.Read(path), pattern, RegexOptions.Multiline);
+            if (match.Success)
             {
-                pytest = true;
-                evidence = $"{path} mentions pytest";
-                break;
+                return $"{path} has a {match.Value.Trim()} section";
             }
         }
 
-        if (!pytest)
+        var hasTestFiles = inScope.Any(f => f.HasExtension(".py") && (f.Name.StartsWith("test_", StringComparison.OrdinalIgnoreCase) || f.Name.EndsWith("_test.py", StringComparison.OrdinalIgnoreCase)));
+        var requirement = inScope.FirstOrDefault(f => IsRequirements(f) && Regex.IsMatch(index.Read(f.Path), @"^\s*pytest\s*($|[<>=!~\[;#])", RegexOptions.Multiline | RegexOptions.IgnoreCase));
+        var declared = requirement is not null ? $"{requirement.Path} lists pytest" : null;
+        if (declared is null && index.FileExists(Rel(d, "pyproject.toml")) && Regex.IsMatch(index.Read(Rel(d, "pyproject.toml")), @"[""']pytest\s*(\[[^\]""']*\])?\s*([<>=!~][^""']*)?[""']", RegexOptions.IgnoreCase))
         {
-            var requirement = index.Files.FirstOrDefault(f => f.Path.StartsWith(scope, StringComparison.Ordinal) && IsRequirements(f) && index.Read(f.Path).Contains("pytest", StringComparison.OrdinalIgnoreCase));
-            if (requirement is not null)
+            declared = $"{Rel(d, "pyproject.toml")} lists pytest as a dependency";
+        }
+
+        if (declared is not null && hasTestFiles)
+        {
+            return declared;
+        }
+
+        strong = false;
+        if (declared is not null)
+        {
+            return declared;
+        }
+
+        foreach (var name in new[] { "pyproject.toml", "setup.cfg", "tox.ini" })
+        {
+            var path = Rel(d, name);
+            if (index.FileExists(path) && index.Read(path).Contains("pytest", StringComparison.OrdinalIgnoreCase))
             {
-                pytest = true;
-                evidence = $"{requirement.Path} lists pytest";
+                return $"{path} mentions pytest";
             }
         }
 
-        var hasTests = TestFolders.Any(t => index.DirectoryExists(Rel(d, t)));
-        var target = d == "." ? string.Empty : " " + d;
-        // When a setup command is proposed it creates .venv, so the commands must use that interpreter.
-        var py = index.FileExists(Rel(d, "requirements.txt")) || index.FileExists(Rel(d, "pyproject.toml")) ? VenvPython(d) : "python";
-        Detected? test = pytest
-            ? new Detected($"{py} -m pytest{target}", evidence, Confidence.High, index.FileExists(Rel(d, "uv.lock")) ? [$"{PythonHints.UvTest} (uv.lock exists)"] : null)
-            : hasTests ? new Detected($"{py} -m unittest discover{(d == "." ? string.Empty : " -s " + d)}", $"A test folder exists in {Display(d)} but nothing says which runner; unittest is the standard one", Confidence.Low) : null;
-        var source = index.DirectoryExists(Rel(d, "src")) ? Rel(d, "src") : d;
-        var build = new Detected($"{py} -m compileall -q {source}","Python has no build step; this only checks that the code compiles. Replace it if the project has a real one", Confidence.Low);
-        warnings.Add("Python: the build and test commands run on a clean checkout, so the dependencies must already be installed for the interpreter that runs them (a virtual environment on PATH, or an install step in the command).");
-        return new StackCommands(build, test);
+        return null;
     }
 
     private static void AddTopmost(List<DetectedStack> stacks, string kind, List<IndexEntry> files)
