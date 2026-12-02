@@ -453,7 +453,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
                     if (resolve.Succeeded && !HasConflictMarkers(worktree, conflicts))
                     {
-                        await _git.CommitAllOrEmptyAsync(worktree, message, ct).ConfigureAwait(false);
+                        await _git.CommitAllOrEmptyAsync(worktree, message, ct, dropRunOutput: true).ConfigureAwait(false);
                         resolved = await _git.IsAncestorAsync(baseCommit, branch, ct).ConfigureAwait(false);
                     }
                 }
@@ -735,7 +735,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 writable, ct, round: number, session: $"slice {number}/{plan.Count}", images: item.Images).ConfigureAwait(false);
             if (!run.Succeeded)
             {
-                await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct).ConfigureAwait(false);
+                await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct, dropRunOutput: true).ConfigureAwait(false);
                 return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Failed, $"the implementer run failed: {run.Error}", carried).ConfigureAwait(false), null, 0);
             }
 
@@ -747,11 +747,11 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             var checks = await RunSliceChecksAsync(id, step, worktree, runFolder, ct).ConfigureAwait(false);
             if (checks is not null)
             {
-                await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct).ConfigureAwait(false);
+                await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct, dropRunOutput: true).ConfigureAwait(false);
                 return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Rejected, checks, carried).ConfigureAwait(false), null, 0);
             }
 
-            var commit = await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: true), ct).ConfigureAwait(false);
+            var commit = await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: true), ct, dropRunOutput: true).ConfigureAwait(false);
             if (commit is null)
             {
                 // Work an earlier attempt left on the branch (a "not finished" commit of this slice) counts when the build and tests above pass (D-069).
@@ -763,7 +763,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 }
 
                 // The kept branch already held the whole slice: the marker still has to be on the branch, or the next run does the slice again.
-                await _git.CommitAllOrEmptyAsync(worktree, SliceCommitMessage(item, step, done: true), ct).ConfigureAwait(false);
+                await _git.CommitAllOrEmptyAsync(worktree, SliceCommitMessage(item, step, done: true), ct, dropRunOutput: true).ConfigureAwait(false);
             }
 
             Write($"{id}: {step.Label} committed, build and tests pass");
@@ -824,7 +824,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         if (fix.Succeeded && await RunSliceChecksAsync(id, step, worktree, runFolder, ct).ConfigureAwait(false) is null)
         {
-            await _git.CommitAllAsync(worktree, CommitMessages.Build(_config.CommitStyle, item, 2), ct).ConfigureAwait(false);
+            await _git.CommitAllAsync(worktree, CommitMessages.Build(_config.CommitStyle, item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
             await SaveSliceReviewAsync(runFolder, null, ct).ConfigureAwait(false);
             return new SliceReviewDone(OutputParser.TryParseSelfReview(fix, out var fixReview, out _) ? fixReview : null);
         }
@@ -961,7 +961,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         var resolve = await ResolveConflictsAsync(item, triage, worktree, conflicts, context, ct).ConfigureAwait(false);
         if (resolve.Succeeded && conflicts.Count > 0 && !HasConflictMarkers(worktree, conflicts))
         {
-            await _git.CommitAllAsync(worktree, message, ct).ConfigureAwait(false);
+            await _git.CommitAllAsync(worktree, message, ct, dropRunOutput: true).ConfigureAwait(false);
             if (await _git.IsAncestorAsync(current, branch, ct).ConfigureAwait(false))
             {
                 return current;

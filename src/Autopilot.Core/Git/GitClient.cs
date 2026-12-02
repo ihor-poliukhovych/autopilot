@@ -285,7 +285,7 @@ public sealed class GitClient
     }
 
     /// <summary>
-    /// Run output that never belongs on a branch (D-069): test results, coverage and logs. The gate of a commit drops
+    /// Run output that never belongs on a branch (D-069): test results, coverage and logs. A commit of a run drops
     /// them from the index too, for the folders an agent made for them under another name.
     /// </summary>
     public static readonly IReadOnlyList<string> RunOutputPatterns = ["TestResults/", "*.trx", "coverage*", "*.log"];
@@ -462,12 +462,12 @@ public sealed class GitClient
     /// Stages everything in the worktree and commits it under <see cref="Identity"/>.
     /// Returns the new commit hash, or null when there was nothing to commit.
     /// </summary>
-    public Task<string?> CommitAllAsync(string worktreePath, string message, CancellationToken ct = default) =>
-        CommitAsync(worktreePath, message, [], allowEmpty: false, ct);
+    public Task<string?> CommitAllAsync(string worktreePath, string message, CancellationToken ct = default, bool dropRunOutput = false) =>
+        CommitAsync(worktreePath, message, [], allowEmpty: false, ct, dropRunOutput);
 
     /// <summary>Commits like <see cref="CommitAllAsync"/>, and also when nothing changed, so the message is recorded.</summary>
-    public Task<string?> CommitAllOrEmptyAsync(string worktreePath, string message, CancellationToken ct = default) =>
-        CommitAsync(worktreePath, message, ["--allow-empty"], allowEmpty: true, ct);
+    public Task<string?> CommitAllOrEmptyAsync(string worktreePath, string message, CancellationToken ct = default, bool dropRunOutput = false) =>
+        CommitAsync(worktreePath, message, ["--allow-empty"], allowEmpty: true, ct, dropRunOutput);
 
     /// <summary>
     /// Keeps what an agent had not committed when its run stopped: everything in the worktree becomes one commit on
@@ -513,10 +513,14 @@ public sealed class GitClient
         }
     }
 
-    private async Task<string?> CommitAsync(string worktreePath, string message, IReadOnlyList<string> extra, bool allowEmpty, CancellationToken ct)
+    private async Task<string?> CommitAsync(string worktreePath, string message, IReadOnlyList<string> extra, bool allowEmpty, CancellationToken ct, bool dropRunOutput = false)
     {
         await RunCheckedAsync(worktreePath, ["add", "--all"], ct).ConfigureAwait(false);
-        await RunGitAsync(worktreePath, ["reset", "--quiet", "--", .. RunOutputPathspecs], ct).ConfigureAwait(false);
+        if (dropRunOutput)
+        {
+            await RunGitAsync(worktreePath, ["reset", "--quiet", "--", .. RunOutputPathspecs], ct).ConfigureAwait(false);
+        }
+
         var status = await RunCheckedAsync(worktreePath, ["status", "--porcelain"], ct).ConfigureAwait(false);
         if (!allowEmpty && string.IsNullOrWhiteSpace(status))
         {

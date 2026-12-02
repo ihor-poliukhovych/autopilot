@@ -218,7 +218,7 @@ public sealed partial class AutopilotPipeline
             var message = string.Equals(p._config.CommitStyle, CommitStyles.Plain, StringComparison.Ordinal)
                 ? $"{id}: failing tests for {run.Item.Title}"
                 : $"test: failing tests for {run.Item.Title}\n\nRefs: #{id}";
-            if (await p._git.CommitAllAsync(run.Worktree, message, ct).ConfigureAwait(false) is null)
+            if (await p._git.CommitAllAsync(run.Worktree, message, ct, dropRunOutput: true).ConfigureAwait(false) is null)
             {
                 p.Write($"{id}: the red-test step wrote no test, going on to the implementer");
             }
@@ -359,7 +359,7 @@ public sealed partial class AutopilotPipeline
 
             OutputParser.TryParseSelfReview(implement, out var selfReview, out _);
             run.SelfReview = selfReview;
-            var commit = await p._git.CommitAllAsync(run.Worktree, CommitMessages.Build(p._config.CommitStyle, item, 1), ct).ConfigureAwait(false);
+            var commit = await p._git.CommitAllAsync(run.Worktree, CommitMessages.Build(p._config.CommitStyle, item, 1), ct, dropRunOutput: true).ConfigureAwait(false);
             if (commit is null && run.Retry is null && await p._git.CountCommitsAsync(run.BaseCommit, run.Branch, ct).ConfigureAwait(false) == 0)
             {
                 return await p.RejectAsync(item, run.Branch, run.RunFolder, ImplementOutcome.Rejected, "The implementer made no changes.").ConfigureAwait(false);
@@ -479,7 +479,7 @@ public sealed partial class AutopilotPipeline
                     run.SelfReview = secondSelfReview;
                 }
 
-                await p._git.CommitAllAsync(run.Worktree, CommitMessages.Build(p._config.CommitStyle, run.Item, 2), ct).ConfigureAwait(false);
+                await p._git.CommitAllAsync(run.Worktree, CommitMessages.Build(p._config.CommitStyle, run.Item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
                 reviewRound++;
                 await p.MarkImplementedAsync(run.Branch, run.RunFolder, run.SelfReview, reviewRound, ct).ConfigureAwait(false);
                 review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth).ConfigureAwait(false);

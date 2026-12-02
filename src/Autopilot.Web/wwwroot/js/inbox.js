@@ -144,7 +144,7 @@ export async function render({ view, key }) {
     if (item.kind === 'parked') {
       // Every parked card has an ending (D-069): one click each, no other page.
       const pid = encodeURIComponent(item.id);
-      const note = h('input', { type: 'text', class: 'q-note', 'data-part': 'retry-note', placeholder: 'Note for the retry', 'aria-label': `Note for the retry of #${item.id}` });
+      const note = h('input', { type: 'text', class: 'w-note', 'data-part': 'retry-note', placeholder: 'Note for the retry', 'aria-label': `Note for the retry of #${item.id}` });
       const end = (path, body, message) => async () => {
         try { await post(`${base(key)}/pool/parked/${pid}/${path}`, body); toast(message); await load(); } catch (e) { toast(e.message, true); }
       };
