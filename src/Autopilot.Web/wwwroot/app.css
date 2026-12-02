@@ -148,6 +148,9 @@ pre { background: var(--log); border: 1px solid var(--line); border-radius: var(
 .tabs a:hover { background: var(--raised); color: var(--text); text-decoration: none; }
 .tabs a[aria-current="page"] { color: var(--text); border-bottom-color: var(--blue); }
 .tabs .count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; margin-left: 6px; border-radius: 9px; background: var(--red); color: var(--surface); font-size: 11px; font-weight: 800; }
+/* Release selector (task 198): at the end of the tab row; shown only for a project that defines releases. */
+.release-pick { margin-left: auto; align-self: center; display: inline-flex; align-items: center; gap: 8px; margin-bottom: 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.release-select { height: var(--h-control); max-width: 46vw; }
 main { max-width: var(--page-max); margin-inline: auto; padding: 18px var(--page-pad) 40px; outline: none; }
 main:focus, main:focus-visible { outline: none; } /* the router focuses main for screen readers; no ring around the page */
 

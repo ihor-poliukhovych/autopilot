@@ -55,6 +55,9 @@ public sealed record AutopilotConfig
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? TargetBranchField { get; init; }
 
+    /// <summary>The releases the project defines by hand (name, target branch, iteration, dates, state). Empty: no releases.</summary>
+    public ReleasesConfig Releases { get; init; } = new();
+
     /// <summary>Project-wide model for every role (a known model id). Unset: the built-in default of the role.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Model { get; init; }

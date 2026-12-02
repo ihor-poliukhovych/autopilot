@@ -1,5 +1,6 @@
 using System.CommandLine;
 using Autopilot.Core;
+using Autopilot.Core.Config;
 using Autopilot.Core.Git;
 using Autopilot.Core.Jobs;
 using Autopilot.Core.Local;
@@ -108,7 +109,7 @@ public static class PipelineCommands
                 var result = await RecordedAsync(target, ctx, null, () => pipeline.ImplementAsync(itemId, ct)).ConfigureAwait(false);
                 await PrintImplementAsync(ctx.Out, result).ConfigureAwait(false);
                 return result.Outcome == ImplementOutcome.Published ? ExitCodes.Ok : ExitCodes.Failure;
-            }).ConfigureAwait(false);
+            }, releaseOfItem: itemId).ConfigureAwait(false);
         });
         return command;
     }
@@ -163,7 +164,7 @@ public static class PipelineCommands
                 await PrintImplementAsync(log, result).ConfigureAwait(false);
                 jobs.Finish(jobId, result.Outcome == ImplementOutcome.Published ? JobStatus.Succeeded : JobStatus.Failed, result.Message);
                 return result.Outcome == ImplementOutcome.Published ? ExitCodes.Ok : ExitCodes.Failure;
-            }).ConfigureAwait(false);
+            }, releaseOfItem: itemId).ConfigureAwait(false);
 
             // Finish does nothing for a job that already ended, so this only marks a run that never got that far.
             jobs.Finish(jobId, JobStatus.Failed, "The job could not start; see the log.");
@@ -270,14 +271,41 @@ public static class PipelineCommands
         return repoRoot is not null && await new GitClient(repoRoot).BranchExistsAsync(branch, ct).ConfigureAwait(false) ? branch : null;
     }
 
-    internal static async Task<int> WithPipelineAsync(ProjectTarget target, string? source, CliContext context, CancellationToken ct, Func<AutopilotPipeline, Task<int>> body, bool onIntegrationBranch = false)
+    /// <summary>
+    /// The branch of the release a task belongs to, or null when the project defines no release or the task has none.
+    /// A task that cannot be read gives null here: the run itself then says the task is missing.
+    /// </summary>
+    private static async Task<string?> ReleaseBranchOfAsync(ProjectTarget target, string itemId, CancellationToken ct)
+    {
+        AutopilotConfig config;
+        try
+        {
+            config = ConfigLoader.Load(target.RepoRoot, target.DataFolder);
+        }
+        catch (ConfigException)
+        {
+            return null; // creating the pipeline reports the settings problem
+        }
+
+        if (config.Releases.Items.Count == 0)
+        {
+            return null;
+        }
+
+        var item = await ProjectServices.CreateModules(target.RepoRoot, config, target.DataFolder, target.LocalTasks).WorkItems.GetAsync(itemId, ct).ConfigureAwait(false);
+        return item is null ? null : new ReleaseCatalog(config.Releases).BranchOf(item.Labels, item.Iteration);
+    }
+
+    internal static async Task<int> WithPipelineAsync(ProjectTarget target, string? source, CliContext context, CancellationToken ct, Func<AutopilotPipeline, Task<int>> body, bool onIntegrationBranch = false, string? releaseOfItem = null)
     {
         AutopilotPipeline pipeline;
         try
         {
             var integrationBranch = onIntegrationBranch ? await IntegrationBaseAsync(target, ct).ConfigureAwait(false) : null;
+            // A run of one task builds on the branch of the task's release (task 198); a task without a release keeps the base branch.
+            var releaseBranch = releaseOfItem is null ? null : await ReleaseBranchOfAsync(target, releaseOfItem, ct).ConfigureAwait(false);
             pipeline = await ProjectServices.CreatePipelineAsync(target.RepoRoot, context, ct, source, target.DataFolder, target.LocalTasks,
-                c => integrationBranch is not null && c.Pool.Integration.Enabled ? c with { BaseBranch = integrationBranch } : c,
+                c => releaseBranch is not null ? c with { BaseBranch = releaseBranch } : integrationBranch is not null && c.Pool.Integration.Enabled ? c with { BaseBranch = integrationBranch } : c,
                 TriageLockFor(target, context)).ConfigureAwait(false);
         }
         catch (ProjectSetupException ex)

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Autopilot.Core.Config;
 using Autopilot.Core.Jobs;
 using Autopilot.Core.Local;
 using Autopilot.Core.Pool;
@@ -33,7 +34,7 @@ public sealed record PoolRunningView(string? Stage, int? Attempt, DateTimeOffset
 public sealed record TaskCounts(int All, int NeedsHuman, int AgentReady, int NotTriaged, int Stale);
 
 /// <summary>The list filters: a state, a search text and a page. No page size means everything.</summary>
-public sealed record TaskQuery(string? State = null, string? Search = null, int Page = 1, int? PageSize = null)
+public sealed record TaskQuery(string? State = null, string? Search = null, int Page = 1, int? PageSize = null, string? Release = null)
 {
     public const int MaxPageSize = 200;
     public static readonly string[] States = ["needs-human", "agent-ready", "not-triaged", "stale"];
@@ -53,6 +54,12 @@ public sealed record TaskQuery(string? State = null, string? Search = null, int 
             || item.Id.Equals(Search.Trim().TrimStart('#'), StringComparison.Ordinal));
     }
 }
+
+/// <summary>One release in the selector. <see cref="OpenTasks"/> counts the open tasks of the release.</summary>
+public sealed record ReleaseView(string Name, string Branch, string? Iteration, string? Start, string? End, string State, int OpenTasks);
+
+/// <summary>The project's releases. Empty <see cref="Releases"/>: the project has none and the selector stays hidden.</summary>
+public sealed record ReleasesView(IReadOnlyList<ReleaseView> Releases, string? Current, string? DefaultForNewTasks, int WithoutRelease);
 
 public sealed record GroupingPreview(IReadOnlyList<GroupProposal> Groups, bool CanUndo);
 
@@ -161,7 +168,8 @@ public sealed class TaskOperations(WebUiOptions options)
             throw new ArgumentException($"The state must be one of: {string.Join(", ", TaskQuery.States)}.");
         }
 
-        var all = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        // The release selection narrows the list before anything is counted, so the counters follow it.
+        var all = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).Where(e => ReleaseCatalog.Matches(query.Release, e.Release)).ToList();
         var jobs = scope.Jobs.List();
         var active = jobs.Where(j => j.IsActive && j.Kind == JobKinds.Implement).GroupBy(j => j.WorkItemId, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.Ordinal);
@@ -269,7 +277,23 @@ public sealed class TaskOperations(WebUiOptions options)
     }
 
     public LocalTask Add(ProjectScope scope, string title, string? body, IEnumerable<string>? labels) =>
-        Local(scope).Add(title, body, labels, Author());
+        Local(scope).Add(title, body, ReleasesOf(scope).WithDefault(labels), Author());
+
+    private static ReleaseCatalog ReleasesOf(ProjectScope scope) =>
+        new(ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder).Releases);
+
+    /// <summary>The releases the selector offers, with how many open tasks each holds, and the tasks that have none.</summary>
+    public async Task<ReleasesView> ReleasesAsync(ProjectScope scope, CancellationToken ct)
+    {
+        var catalog = ReleasesOf(scope);
+        var entries = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        var counts = entries.GroupBy(e => e.Release ?? string.Empty, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+        return new ReleasesView(
+            [.. catalog.Items.Select(r => new ReleaseView(r.Name, r.Branch, r.Iteration, r.Start?.ToString("yyyy-MM-dd"), r.End?.ToString("yyyy-MM-dd"), r.State, counts.GetValueOrDefault(r.Name)))],
+            catalog.Current?.Name,
+            catalog.DefaultForNewTasks?.Name,
+            counts.GetValueOrDefault(string.Empty));
+    }
 
     /// <summary>The image store of a project whose tasks are edited here; a tracker project is refused like any change.</summary>
     public TaskAttachments EditableAttachments(ProjectScope scope) => Local(scope).Attachments;
@@ -333,12 +357,13 @@ public sealed class TaskOperations(WebUiOptions options)
     public object GroupUndo(ProjectScope scope) => new { restored = Grouping(scope).Undo() };
 
     /// <summary>The task tree. A group's counts are taken over all its descendant leaf tasks.</summary>
-    public async Task<IReadOnlyList<TaskTreeNode>> TreeAsync(ProjectScope scope, CancellationToken ct)
+    public async Task<IReadOnlyList<TaskTreeNode>> TreeAsync(ProjectScope scope, CancellationToken ct, string? release = null)
     {
         // A tracker project has no local tree: its work items are a flat list (GET /tasks), so the tree is empty.
         if (scope.LocalTasks is null && !scope.LegacyTaskFiles) return [];
         var roots = Local(scope).Tree();
         var entries = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        roots = PruneToRelease(roots, entries, release);
         var needsYou = entries.Where(i => i.Triage is { Label: "needs-human" }).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
         var active = scope.Jobs.List().Where(j => j.IsActive && j.Kind == JobKinds.Implement).Select(j => j.WorkItemId).ToHashSet(StringComparer.Ordinal);
 
@@ -365,6 +390,21 @@ public sealed class TaskOperations(WebUiOptions options)
         }
 
         return roots.Select(Build).ToList();
+    }
+
+    /// <summary>Keeps the leaf tasks of the selected release and the groups that still hold one. No selection keeps everything.</summary>
+    private static IReadOnlyList<TaskNode> PruneToRelease(IReadOnlyList<TaskNode> nodes, IReadOnlyList<WorkItemListEntry> entries, string? release)
+    {
+        if (string.IsNullOrWhiteSpace(release) || string.Equals(release, ReleaseCatalog.All, StringComparison.OrdinalIgnoreCase))
+        {
+            return nodes;
+        }
+
+        var releaseById = entries.ToDictionary(e => e.Id, e => e.Release, StringComparer.Ordinal);
+        List<TaskNode> Prune(IEnumerable<TaskNode> level) => [.. level
+            .Select(n => n.IsGroup ? n with { Children = Prune(n.Children) } : n)
+            .Where(n => n.IsGroup ? n.Children.Count > 0 : ReleaseCatalog.Matches(release, releaseById.GetValueOrDefault(n.Task.Id)))];
+        return Prune(nodes);
     }
 
     /// <summary>Starts one implement job in the background. Refused while another run holds the project.</summary>
@@ -426,7 +466,7 @@ public sealed class TaskOperations(WebUiOptions options)
     }
 
     /// <summary>Everything that waits for a person: needs-human questions and parked tasks, oldest first.</summary>
-    public async Task<IReadOnlyList<InboxItem>> InboxAsync(ProjectScope scope, CancellationToken ct)
+    public async Task<IReadOnlyList<InboxItem>> InboxAsync(ProjectScope scope, CancellationToken ct, string? release = null)
     {
         var items = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
         var titles = items.ToDictionary(i => i.Id, i => i.Title, StringComparer.Ordinal);
@@ -473,7 +513,10 @@ public sealed class TaskOperations(WebUiOptions options)
         var pause = await PoolRestarts.MarkAsync(scope, store.CurrentPause(), ct).ConfigureAwait(false) is { } current && !PoolStateStore.IsPersonPause(current)
             ? new[] { new InboxItem(InboxKinds.Paused, InboxKinds.PausedId, PausedTitle(current), current.CreatedAt, current.Reason, null, current) }
             : [];
-        return [.. pause.Concat(questions.Concat(parked).Concat(reports).OrderBy(i => i.CreatedAt))];
+        // The selection hides the items of other releases only here, after the parked list was pruned against every task.
+        var releaseById = items.ToDictionary(i => i.Id, i => i.Release, StringComparer.Ordinal);
+        bool InRelease(InboxItem i) => ReleaseCatalog.Matches(release, releaseById.GetValueOrDefault(i.Id));
+        return [.. pause.Concat(questions.Concat(parked).Concat(reports).Where(InRelease).OrderBy(i => i.CreatedAt))];
     }
 
     // A question about a task that was checked as already done becomes an item that offers to close it.
@@ -987,7 +1030,7 @@ public static class PoolTaskList
 public sealed class PoolOperations(WebUiOptions options)
 {
     /// <param name="fresh">Drops the cached tracker list first, so the queue shows what the tracker holds now.</param>
-    public async Task<IReadOnlyList<PoolItemView>> ListAsync(ProjectScope scope, CancellationToken ct, bool fresh = false)
+    public async Task<IReadOnlyList<PoolItemView>> ListAsync(ProjectScope scope, CancellationToken ct, bool fresh = false, string? release = null)
     {
         if (fresh)
         {
@@ -1001,9 +1044,11 @@ public sealed class PoolOperations(WebUiOptions options)
         }
 
         var titles = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
-        return [.. entries.Select(e => titles.TryGetValue(e.WorkItemId, out var item)
-            ? new PoolItemView(e.WorkItemId, item.Title, e.Position, item.Triage?.Label, item.Triage?.Risk, item.Triage?.Stale ?? false)
-            : new PoolItemView(e.WorkItemId, "(not open any more)", e.Position, null, null, false))];
+        return [.. entries
+            .Where(e => ReleaseCatalog.Matches(release, titles.TryGetValue(e.WorkItemId, out var known) ? known.Release : null))
+            .Select(e => titles.TryGetValue(e.WorkItemId, out var item)
+                ? new PoolItemView(e.WorkItemId, item.Title, e.Position, item.Triage?.Label, item.Triage?.Risk, item.Triage?.Stale ?? false)
+                : new PoolItemView(e.WorkItemId, "(not open any more)", e.Position, null, null, false))];
     }
 
     public bool Add(ProjectScope scope, string id) =>
