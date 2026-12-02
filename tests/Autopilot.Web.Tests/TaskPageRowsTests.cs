@@ -11,6 +11,8 @@ public sealed class TaskPageRowsTests
         ];
         """;
 
+    private static string[] Strings(System.Text.Json.JsonElement e) => e.EnumerateArray().Select(x => x.GetString()!).ToArray();
+
     [Fact]
     public void An_answered_question_is_a_row_that_opens_to_its_full_text_and_a_green_answer()
     {
@@ -176,5 +178,65 @@ public sealed class TaskPageRowsTests
         var tasks = File.ReadAllText(WwwrootFiles.FullPath("js/tasks.js"));
         Assert.Contains("level: 'task', settingsHref", tasks);
         Assert.DoesNotContain("level: 'task', onSaved", tasks);
+    }
+
+    [Fact]
+    public void An_unanswered_question_with_no_card_is_a_closed_grey_row_and_not_counted_as_open()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Questions + """
+            const block = questionsBlock(list, null);
+            const stale = find(block, e => e.attrs['data-part'] === 'stale-question')[0];
+            console.log(JSON.stringify({ stale: !!stale, open: stale ? !!stale.open : null, text: stale ? text(find(stale, e => e.tag === 'summary')[0]) : '',
+              mark: stale ? [...find(stale, e => has(e, 'mk'))[0].set].join(' ') : '',
+              openRows: find(block, e => e.attrs['data-part'] === 'open-question').length, openCount: find(block, e => has(e, 'open-count')).length,
+              head: text(find(block, e => has(e, 'c'))[0]) }));
+            """);
+        if (r is not { } v) return;
+        Assert.True(v.GetProperty("stale").GetBoolean());
+        Assert.False(v.GetProperty("open").GetBoolean());
+        Assert.Contains("not answered · no longer waiting", v.GetProperty("text").GetString());
+        Assert.Equal("mk none", v.GetProperty("mark").GetString());
+        Assert.Equal(0, v.GetProperty("openRows").GetInt32());
+        Assert.Equal(0, v.GetProperty("openCount").GetInt32());
+        Assert.Equal("2", v.GetProperty("head").GetString());
+    }
+
+    [Fact]
+    public void With_a_card_the_unanswered_question_is_still_open_and_counted()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Questions + """
+            const card = document.createElement('div');
+            const block = questionsBlock(list, card);
+            console.log(JSON.stringify({ stale: find(block, e => e.attrs['data-part'] === 'stale-question').length,
+              open: find(block, e => e.attrs['data-part'] === 'open-question').length, count: find(block, e => has(e, 'open-count')).map(text) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(0, v.GetProperty("stale").GetInt32());
+        Assert.Equal(1, v.GetProperty("open").GetInt32());
+        Assert.Equal(["1 open"], Strings(v.GetProperty("count")));
+    }
+
+    [Fact]
+    public void A_needs_human_task_without_options_still_gets_a_free_text_box_and_Save_answer()
+    {
+        var api = """
+            export const calls = [];
+            export const get = async url => url.endsWith('/needs-human')
+              ? [{ id: '7', title: 'Seven', question: 'Which way?', stale: false, canAnswer: true, options: [], recommended: null, inPool: false }] : {};
+            export const post = async (url, body) => { calls.push({ url, body }); return {}; };
+            export const put = async () => ({});
+            """;
+        var r = PipelineLiveStepsTests.RunNode("""
+            const needs = await import('./needs.js');
+            const view = document.createElement('div');
+            const stop = await needs.render({ view, key: 'k', only: '7', quiet: true, openOnly: true });
+            console.log(JSON.stringify({ options: find(view, e => e.attrs['data-option']).length, boxes: find(view, e => e.tag === 'textarea').length,
+              save: find(view, e => e.tag === 'button' && /^Save/.test(text(e))).map(text) }));
+            stop();
+            """, api);
+        if (r is not { } v) return;
+        Assert.Equal(0, v.GetProperty("options").GetInt32());
+        Assert.Equal(1, v.GetProperty("boxes").GetInt32());
+        Assert.Equal(1, v.GetProperty("save").GetArrayLength());
     }
 }
