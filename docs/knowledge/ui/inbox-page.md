@@ -20,7 +20,11 @@ Part 4 of the new look (#573, D-052), built on the shared base (`look-base.md`).
 - "Waits for you", oldest first, from `GET /api/projects/{key}/inbox`:
   - the pool's own pause (kind `paused`): reason, when it starts again, "Sign in again" when `pause.accountProblem`
     (`signInButton` from `claudeaccount.js`), "Resume now", "Open pool";
-  - parked tasks: reason, "Open in Pipeline", "Retry" (= unpark);
+  - parked tasks (D-069): one line of what is left (`leftover`: the reviewer's first request for a gate rejection, else the
+    first line of the reason) and five endings, one click each: Retry with a note (`POST pool/parked/{n}/retry`, the note
+    goes in as a comment and the task gets fresh retries), Close as done (`close-done`), Close (not needed)
+    (`close-not-needed`), Take it myself (`take`: leaves the pool, label `person`) and Open in Pipeline. The pool master
+    may Retry with a note and Close, with its reason in the decisions list; it never takes a task (`ParkedEndings`);
   - questions: the open one is expanded on `--q-bg` with an amber bar; the others are one line with "Answer".
 - "Answered by the master", newest first, from `GET /api/projects/{key}/inbox/answered`: the pool master's decisions
   since local midnight that nobody undid (`InboxAnsweredAsync`). The first 20 show, the rest behind "Show all".
@@ -34,8 +38,21 @@ Part 4 of the new look (#573, D-052), built on the shared base (`look-base.md`).
 - "Save answer" posts `tasks/{n}/answer-and-continue` with `answerText` (stored as "Option A: ..." although the page
   numbers the options 1, 2, 3). When another triage is running the server says so; the page then waits with
   `triageAndWait` and triages the task after it.
+- Each option has an action set by triage (`optionActions`, D-069): `close`, `close-and-follow-up`, `retry` or `keep`. Save
+  sends the picked option's number (`option`) with the text. For `close` and `close-and-follow-up` the server closes the task,
+  removes it from the pool and starts no triage; the follow-up is a new task labelled `person` with the option's text.
+  `keep` (and an option without an action) works as above.
 - Rows are kept between refreshes and only redrawn when their data changed, so a refresh never takes the focus out of
   the note. The age ("4h 12m") is updated in place.
+
+## A question asked again (D-069)
+
+Triage gets the earlier answers on the task and applies a matching one instead of asking (`EarlierAnswers.Match`: the
+same question, or an option the answer chose). If it still returns needs-human with a question answered in the last
+7 days, the card (`askedAgain` on the question) shows "Asked again after your answer at <time>", the earlier answer and
+three buttons: Close task (`POST tasks/{n}/close`, which also takes the task out of the pool), Back to the pool with a
+note (the note is saved as the answer and triage runs again) and Edit the task (a link to the task). It is not a new
+item. Tests: `AnsweredQuestionTests` (fake triage), `InboxPageTests`.
 
 ## Rules kept from before
 

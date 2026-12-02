@@ -419,7 +419,7 @@ switch (scenario) {
     title.value = 'First task';
     const submit = () => form.fire('submit');
     submit(); submit(); await settle(); await settle();
-    const rowsWithRun = view.querySelectorAll('.tt-run-triage').map(b => b.textContent);
+    const rowsWithRun = view.querySelectorAll('.tt-run-triage').map(b => b.textContent).filter(t => t === 'Run triage');
     result = { posts: sent.filter(x => /\/tasks$/.test(x.path)).length, formOpen: !!formOf(), titleAfter: title.value, rowsWithRun, listsAfter: lists() };
     break;
   }

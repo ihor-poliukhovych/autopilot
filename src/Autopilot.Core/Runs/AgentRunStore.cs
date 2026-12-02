@@ -23,6 +23,9 @@ public static class AgentRunRoles
     /// <summary>The test-first step that writes the failing tests before the implementer (sub-step "Red Test" of Implement).</summary>
     public const string RedTest = "red-test";
 
+    /// <summary>The Spec step: requirements, UX and UI requirements and the mockup of a task, before the implementer.</summary>
+    public const string Spec = "spec";
+
     /// <summary>True for a step that runs no agent and so has no tokens and no cost.</summary>
     public static bool IsHarnessStep(string role) => role is Gate or Publish or Merge;
 }

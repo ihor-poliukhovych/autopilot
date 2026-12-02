@@ -1,0 +1,42 @@
+using Autopilot.Core.Config;
+using Autopilot.Core.Git;
+using Autopilot.Core.Pool;
+using Autopilot.Core.Tasks;
+
+namespace Autopilot.Web;
+
+/// <summary>One open task that is already in the base branch, as the Tasks page lists it before it closes it.</summary>
+public sealed record MergedTaskView(int Number, string Title, string Branch);
+
+/// <summary>What "Close tasks that are already merged" would close: the base branch and the tasks.</summary>
+public sealed record MergedTasksView(string BaseBranch, IReadOnlyList<MergedTaskView> Tasks);
+
+/// <summary>The Tasks page button of task 623: list the open tasks whose work is in main, then close them on confirmation.</summary>
+public sealed class MergedTaskOperations
+{
+    public async Task<MergedTasksView> PreviewAsync(ProjectScope scope, CancellationToken ct)
+    {
+        var (closer, baseBranch) = await CloserAsync(scope, ct).ConfigureAwait(false);
+        var found = closer is null ? [] : await closer.FindAsync(ct).ConfigureAwait(false);
+        return new MergedTasksView(baseBranch, found.Select(t => new MergedTaskView(t.Number, t.Title, t.Branch)).ToList());
+    }
+
+    public async Task<int> CloseAsync(ProjectScope scope, CancellationToken ct)
+    {
+        var (closer, _) = await CloserAsync(scope, ct).ConfigureAwait(false);
+        return closer is null ? 0 : await closer.CloseReleasedAsync(ct).ConfigureAwait(false);
+    }
+
+    private static async Task<(MergedTaskCloser? Closer, string BaseBranch)> CloserAsync(ProjectScope scope, CancellationToken ct)
+    {
+        var config = ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder);
+        var root = await GitClient.FindRepositoryRootAsync(scope.Project.RepositoryFolder, ct).ConfigureAwait(false);
+        if (scope.LocalTasks is not { } tasks || root is null)
+        {
+            return (null, config.BaseBranch);
+        }
+
+        return (new MergedTaskCloser(tasks, scope.Runs, new PoolStateStore(scope.Workspace, scope.Project.Key), scope.Pool, new GitClient(root), config.BaseBranch,
+            () => scope.Jobs.List().Where(j => j.IsActive).Select(j => j.WorkItemId).ToHashSet(StringComparer.Ordinal)), config.BaseBranch);
+    }
+}

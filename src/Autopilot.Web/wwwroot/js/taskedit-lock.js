@@ -41,5 +41,5 @@ export function trackerProps(detail) {
 export async function shellOptions(key, id, get, options = {}) {
   let detail = null;
   try { detail = await get(`/projects/${encodeURIComponent(key)}/tasks/${encodeURIComponent(id)}`); } catch { detail = null; }
-  return { ...options, ...trackerProps(detail) };
+  return { ...options, ...trackerProps(detail), spec: detail?.spec ?? null };
 }

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Feature to tasks: entry screen with the proposed task group (task 630)</title>
+<style>
+:root{--page:#1e1e1e;--surface:#252423;--raised:#2d2c2b;--log:#1b1a19;--line:#3b3a39;--line-soft:#323130;--text:#f3f2f1;--muted:#c8c6c4;--faint:#a19f9d;--blue:#4fa3e3;--green:#54b054;--amber:#f1a940;--amber-text:#f1a940;--red:#e05a52;--violet:#b4a0e5;--unlit:#605e5c;--q-bg:#3a3226;
+--blue-soft:color-mix(in srgb,var(--blue) 14%,transparent);--green-soft:color-mix(in srgb,var(--green) 14%,transparent);--amber-soft:color-mix(in srgb,var(--amber) 16%,transparent);--red-soft:color-mix(in srgb,var(--red) 12%,transparent);
+--sans:Overpass,"Segoe UI",system-ui,sans-serif;--mono:"Overpass Mono",Consolas,ui-monospace,monospace}
+:root[data-theme=light]{--page:#faf9f8;--surface:#fff;--raised:#f3f2f1;--log:#f3f2f1;--line:#d2d0ce;--line-soft:#e1dfdd;--text:#201f1e;--muted:#605e5c;--faint:#6f6d6b;--blue:#0078d4;--green:#107c10;--amber:#c87d0a;--amber-text:#8a5300;--red:#c4314b;--violet:#8764b8;--unlit:#c8c6c4;--q-bg:#fdf3e1}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--text);font:13px/1.45 var(--sans)}
+main{max-width:1000px;margin:0 auto;padding:16px;overflow-wrap:anywhere}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:0 0 8px}h3{font-size:13px;margin:0 0 6px}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.frames{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;align-items:flex-start}
+.frame{flex:1 1 460px;min-width:0}
+.frame.phone{flex:0 0 375px;max-width:375px}
+.cap{font-size:12px;color:var(--muted);margin:0 0 6px}.cap b{color:var(--text)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+button,.btn{font:inherit;font-weight:600;border-radius:6px;border:1px solid var(--line);background:var(--raised);color:var(--text);padding:5px 12px;cursor:pointer;text-decoration:none;display:inline-block}
+button.primary{background:var(--blue);border-color:var(--blue);color:var(--surface)}
+button.danger{border-color:var(--red);color:var(--red)}
+button.link{background:none;border:0;color:var(--blue);padding:0}
+button[disabled]{opacity:.55;cursor:not-allowed}
+.phone button,.phone .btn{min-height:44px}
+a{color:var(--blue)}
+.chip{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;background:var(--raised);white-space:nowrap}
+.chip.green{background:var(--green-soft);color:var(--green)}.chip.red{background:var(--red-soft);color:var(--red)}.chip.amber{background:var(--amber-soft);color:var(--amber-text)}.chip.blue{background:var(--blue-soft);color:var(--blue)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--unlit);vertical-align:middle}
+.dot.g{background:var(--green)}.dot.r{background:var(--red)}.dot.a{background:var(--amber)}.dot.b{background:var(--blue)}
+input[type=text],input[type=number],textarea,select{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:5px 8px;width:100%}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}.seg span{padding:4px 12px;border-right:1px solid var(--line)}.seg span:last-child{border:0}.seg .on{background:var(--blue);color:var(--surface);font-weight:600}
+.toggle{display:inline-block;width:34px;height:18px;border-radius:9px;background:var(--blue);position:relative;vertical-align:middle}.toggle:after{content:"";position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--surface)}
+.scrim{background:color-mix(in srgb,#000 55%,transparent);border-radius:8px;padding:18px;display:flex;justify-content:center}
+.dialog{background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.4);width:100%;max-width:520px;padding:14px 16px}
+.dialog .foot{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.note{margin-top:18px;padding:10px 14px;border-left:3px solid var(--violet);background:var(--raised);border-radius:0 8px 8px 0;font-size:12px}
+.note ol,.note ul{margin:4px 0 0;padding-left:18px}
+.tag{display:inline-block;min-width:18px;text-align:center;border-radius:9px;background:var(--violet);color:var(--surface);font-size:11px;font-weight:700;padding:0 5px;margin-right:4px}
+pre{margin:6px 0 0;padding:8px 10px;background:var(--log);border:1px solid var(--line-soft);border-radius:6px;font:12px/1.4 var(--mono);white-space:pre-wrap}
+code{font-family:var(--mono);font-size:12px}
+.sp{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px}.sp div{border:1px solid var(--line-soft);border-radius:8px;padding:6px 8px;background:var(--surface)}.sp .cur{border-color:var(--blue)}.req li{margin:3px 0}.shot{height:120px;border:1px dashed var(--line);border-radius:6px;display:flex;align-items:center;justify-content:center;color:var(--faint);background:var(--raised)}</style>
+</head>
+<body>
+<main>
+<div class="top"><div><h1>Feature to tasks: type a feature, review the proposed task group</h1><div class="muted">Entry screen for task 630. Sketch only: it shows the order of the parts, not final pixels.</div></div>
+<button onclick="var r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'">Switch dark / light</button></div>
+<div class="frames">
+<div class="frame" style="flex-basis:100%"><p class="cap"><span class="tag">1</span><b>Feature text.</b> One box and one button. Nothing is created yet.</p>
+<div class="panel"><h2>New feature</h2><textarea rows="3">A person can export the task list as a CSV file from the Tasks page.</textarea>
+<div class="row" style="margin-top:8px"><button class="primary">Propose tasks</button><span class="faint">The agent reads the code and proposes a group. Nothing is saved until you press Create.</span></div></div></div>
+<div class="frame"><p class="cap"><span class="tag">2</span><b>Proposed group.</b> Ordered tasks with their acceptance tests. Each row can be edited, moved or dropped.</p>
+<div class="panel"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Export the task list as CSV</h2><span class="chip blue">group, 3 tasks</span></div>
+<ol class="req" style="padding-left:18px;margin:8px 0">
+<li><b>CSV writer for the task list</b> <span class="chip">logic</span><div class="faint">AT: one row per task, quotes escaped.</div></li>
+<li><b>Export endpoint</b> <span class="chip">api</span><div class="faint">AT: GET returns the file with the right name.</div></li>
+<li><b>Export button on the Tasks page</b> <span class="chip amber">UI task</span><div class="faint">AT: button downloads the file. The Spec step adds the mockup.</div></li></ol>
+<div class="row"><button class="primary">Create the group</button><button>Edit</button><button class="link">Start over</button></div></div></div>
+<div class="frame"><p class="cap"><span class="tag">3</span><b>Progress after Create.</b> The group is a normal group row: each task goes through Qualify, Spec, Implement and Merge.</p>
+<div class="panel"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Export the task list as CSV</h2><span class="chip">1 of 3 done</span></div>
+<div class="sp" style="margin-top:8px"><div><span class="dot g"></span> CSV writer<div class="faint">Done</div></div><div class="cur"><span class="dot b"></span> Endpoint<div class="faint">Implement</div></div><div><span class="dot a"></span> Button<div class="faint">Spec: mockup</div></div></div>
+<div class="row" style="margin-top:8px"><button class="primary">Add to the pool</button><span class="faint">Only after a person reads the group.</span></div></div></div>
+</div>
+<div class="note"><b>Notes for the builder.</b> Build with the classes and tokens of app.css (docs/ui-tokens.md); the CSS here is not to be copied. Sample data is neutral. The plan is docs/design/feature-to-tasks.md.</div>
+</main>
+</body></html>

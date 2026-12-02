@@ -95,7 +95,18 @@ public static class PipelineLiveSteps
             chips["Verify prod"].Add(new PipelineSubStep(NotRunByThePool, Off));
         }
 
-        return ChipStages.Select(s => new PipelineStage(s, chips[s].Any(c => c.State == DotState.Current) ? DotState.Current : null, chips[s])).ToList();
+        // A step of Implement that failed and was not run again successfully (the latest chip of that name is a problem) makes
+        // Implement the problem step and keeps Merge pending: the work never reached Gate and Publish (task 626, owner 2 Dec).
+        var implementProblem = !chips["Implement"].Any(c => c.State == DotState.Current)
+            && chips["Implement"].GroupBy(c => Base(c.Name)).Any(g => g.Last().State == DotState.Problem);
+
+        string? StateFor(string stage) =>
+            chips[stage].Any(c => c.State == DotState.Current) ? DotState.Current
+            : stage == "Implement" && implementProblem ? DotState.Problem
+            : stage == "Merge" && implementProblem ? DotState.Pending
+            : null;
+
+        return ChipStages.Select(s => new PipelineStage(s, StateFor(s), chips[s])).ToList();
     }
 
     /// <summary>True when a chip is current: the panel then refreshes by itself.</summary>
@@ -135,7 +146,8 @@ public static class PipelineLiveSteps
         // A skipped step (it has its reason in Error) did not run: it shows as off, not as a problem.
         var state = run.Running ? DotState.Current : run.Skipped ? Off : run.Succeeded == true ? DotState.Done
             : run.StoppedByUsageLimit ? DotState.Paused : DotState.Problem;
-        return new PipelineSubStep(name, state, run.EndedAt is { } end ? Duration(end - run.StartedAt) : null, run.Running ? run.StartedAt : null);
+        return new PipelineSubStep(name, state, run.EndedAt is { } end ? Duration(end - run.StartedAt) : null, run.Running ? run.StartedAt : null,
+            run.EndedAt is { } ended ? Math.Max(0, (int)Math.Round((ended - run.StartedAt).TotalSeconds)) : null);
     }
 
     /// <summary>The chip of a slot stage: its stage and name. Null stage for a stage word this page does not know.</summary>

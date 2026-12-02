@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text;
 using Autopilot.Core.Config;
+using Autopilot.Core.Tasks;
 
 namespace Autopilot.Core.Prompts;
 
@@ -19,17 +20,51 @@ public static class PromptLibrary
         IReadOnlyList<string>? riskPaths = null,
         IReadOnlyList<string>? protectedPaths = null,
         ProjectContext? context = null,
-        IReadOnlyList<TriageDependency>? dependencies = null)
+        IReadOnlyList<TriageDependency>? dependencies = null,
+        IReadOnlyList<TaskQuestion>? earlierAnswers = null)
     {
         var text = new StringBuilder();
         text.AppendLine("Triage this work item.");
         text.AppendLine();
         AppendWorkItem(text, item, criteria: null);
+        AppendEarlierAnswers(text, earlierAnswers ?? []);
         AppendDependencies(text, dependencies ?? []);
         AppendPathRules(text, riskPaths ?? [], protectedPaths ?? []);
         text.Append(context?.Render(AgentRole.Triage));
         return text.ToString();
     }
+
+    /// <summary>The rule triage applies to a question a person already answered on this task.</summary>
+    public const string EarlierAnswerRule =
+        "If your question is one of these, or one of your options is the option that was chosen, do not ask it again: apply the answer and judge the item with it.";
+
+    private static void AppendEarlierAnswers(StringBuilder text, IReadOnlyList<TaskQuestion> earlier)
+    {
+        var answered = EarlierAnswers.Answered(earlier);
+        if (answered.Count == 0)
+        {
+            return;
+        }
+
+        text.AppendLine("## Questions already answered on this task");
+        text.AppendLine();
+        foreach (var q in answered)
+        {
+            text.AppendLine($"- Question: {q.Question.ReplaceLineEndings(" ")}");
+            text.AppendLine($"  Answer: {q.Answer!.ReplaceLineEndings(" ")}");
+        }
+
+        text.AppendLine();
+        text.AppendLine(EarlierAnswerRule);
+        text.AppendLine();
+    }
+
+    /// <summary>Added to the triage prompt when the first answer asked a question a person already answered.</summary>
+    public static string AskedAgainNote(TaskQuestion earlier) =>
+        "## This question was already answered\n\n" +
+        $"Your previous answer asked a person: {earlier.Question.ReplaceLineEndings(" ")}\n" +
+        $"A person already answered it: {earlier.Answer!.ReplaceLineEndings(" ")}\n" +
+        "Do not ask it again. Apply that answer and give your verdict for the item.";
 
     /// <summary>A task this work item declares with a <c>depends-on:N</c> label, and whether it is already in the base branch.</summary>
     public sealed record TriageDependency(string Id, bool Merged, string? Title = null, string? Body = null, IReadOnlyList<WorkItemImage>? Images = null);
@@ -155,7 +190,8 @@ public static class PromptLibrary
         RetryContinuation? retry = null,
         MergeConflicts? conflicts = null,
         SliceStep? slice = null,
-        IReadOnlyList<string>? redTests = null)
+        IReadOnlyList<string>? redTests = null,
+        IReadOnlyList<string>? blockedPaths = null)
     {
         var text = new StringBuilder();
         if (conflicts is null && slice is not null)
@@ -299,6 +335,19 @@ public static class PromptLibrary
             text.AppendLine($"- `{path}`");
         }
 
+        text.AppendLine();
+        var blocked = (blockedPaths ?? Autopilot.Core.Gate.MergeGate.ProtectedPaths).Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+        text.AppendLine("The tool policy blocks only these paths for this run (glob patterns):");
+        text.AppendLine();
+        foreach (var path in blocked)
+        {
+            text.AppendLine($"- `{path}`");
+        }
+
+        text.AppendLine();
+        text.AppendLine("Every other path in the list above may be written, whatever it is: a workflow file, a build file or a config file in the list is yours to change. Do not treat a file as \"only a person may change it\" unless it is blocked here.");
+        text.AppendLine();
+        text.AppendLine("Write run output (test results, `.trx` files, coverage, logs) to the system temp folder, never into the worktree. Files of those kinds are not committed.");
         text.AppendLine();
         text.AppendLine("## Commands");
         text.AppendLine();
@@ -499,6 +548,7 @@ public static class PromptLibrary
         AgentRole.Reviewer => "reviewer",
         AgentRole.RedTest => "red-test",
         AgentRole.Research => "research",
+        AgentRole.Spec => "spec",
         _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
     };
 
