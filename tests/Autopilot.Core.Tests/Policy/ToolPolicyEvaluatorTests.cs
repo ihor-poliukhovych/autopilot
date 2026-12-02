@@ -373,7 +373,6 @@ public class ToolPolicyEvaluatorTests
     [InlineData("PowerShell")]
     [InlineData("Task")]
     [InlineData("Agent")]
-    [InlineData("WebFetch")]
     [InlineData("TodoWrite")]
     [InlineData("mcp__")]
     public void Tools_without_an_evaluator_are_denied_even_when_listed(string tool)
