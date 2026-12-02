@@ -35,7 +35,7 @@ code { font-family: var(--mono); }
 tests/**
 harness/**
 integration/**</textarea>
-    <p class="not-writable" data-part="not-writable"><b>Not writable:</b> <code>CONTRIBUTING.md</code>, <code>README.md</code>, <code>docs/</code>. No writable pattern covers them, so a task that changes one is refused.</p>
+    <p class="not-writable" data-part="not-writable"><b>Not writable:</b> <code>CONTRIBUTING.md</code>, <code>README.md</code>, <code>docs/</code>. Root files are excluded unless a writable pattern covers them, so a task that changes one is refused.</p>
     <span class="hint">One pattern per line. The agent cannot write anywhere else. The line is shown only when a root file or folder is not covered, and it follows the list as you edit it.</span>
   </div>
 </section>
@@ -44,7 +44,7 @@ integration/**</textarea>
   <div class="panel">
     <label>Text</label>
     <input type="text" value="docs: add a short CONTRIBUTING note">
-    <div class="warn" role="status" data-part="not-writable-warning"><span><b>CONTRIBUTING.md is not writable.</b> No writable path matches it, so an agent run would be refused. You can still create the task, or add a pattern in Settings.</span></div>
+    <div class="warn" role="status" data-part="not-writable-warning"><span><b>Not writable: CONTRIBUTING.md.</b> The writable paths do not cover this file, so an agent run that changes it is refused. You can still create the task.</span></div>
     <button>Create task</button>
     <span class="hint">The warning never disables Create. It is hidden when the text names no file or the file matches a writable path.</span>
   </div>
