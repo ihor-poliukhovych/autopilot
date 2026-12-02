@@ -150,7 +150,7 @@ public sealed class PipelineDiffPanelTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "pipeline.js", "dom.js", "ui.js", "pipeline-list.js", "task-row.js", "taskquestions.js" })
+            foreach (var name in new[] { "pipeline.js", "dom.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "taskquestions.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
@@ -256,14 +256,15 @@ public sealed class PipelineDiffPanelTests
     }
 
     [Fact]
-    public void A_refresh_keeps_the_same_frame_and_the_list_card_link_shows_only_with_a_page()
+    public void A_refresh_keeps_the_same_frame_and_the_wide_row_has_no_diff_link_because_the_tab_has_it()
     {
         if (RunNode() is not { } r) return;
         var p = r.GetProperty("pageResult");
         Assert.True(p.GetProperty("sameAfterRefresh").GetBoolean());
         Assert.True(p.GetProperty("noFrameOnProgress").GetBoolean());
         Assert.True(p.GetProperty("newOnForce").GetBoolean());
-        Assert.Equal(["#/p/my%20key/pipeline/7/diff"], Strings(p.GetProperty("cardsWith")));
+        // Task 646: the wide row is the task, the dots and the time; the System diff is the panel's tab, not a link in the row.
+        Assert.Empty(p.GetProperty("cardsWith").EnumerateArray());
         Assert.Empty(p.GetProperty("cardsWithout").EnumerateArray());
         var js = File.ReadAllText(Wwwroot("js/pipeline.js"));
         Assert.DoesNotContain("allow-same-origin", js, StringComparison.Ordinal);

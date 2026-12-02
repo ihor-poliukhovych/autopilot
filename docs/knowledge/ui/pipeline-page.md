@@ -61,3 +61,13 @@ stats bar adds "Person agrees with gate" once a person has recorded a decision.
 
 `PipelineCard.Cost` is the sum of `agent_runs.cost_usd` for the task (`AgentRunStore.CostByTask`), shown as `$7.85`
 or `$12` from $10. `PoolRunningView.Slot` names the pool slot shown in the Next column.
+
+## Lists and task page redesign (task 646)
+
+- **Wide list**: Task, Autopilot steps (the shared step dots), Updated; the same 52px row as the Tasks list, no Triage
+  column. The compact list beside the panel is the same card as on the Tasks page.
+- **Task page pipeline**: step names above, big circles on one line, under each step an always-open list of sub-step pills
+  (done bold with a green dot, not run grey and hollow, running a green pill, failed a red pill, repeats "×2", times only in
+  tooltips). There is no dropdown and no Implement summary line.
+- **Cost**: "Cost $X at API prices" in the title, one row per run (name, when, price on the right).
+  **Log**: one block per step with its time span, a bar on the left and a dark monospace block with one line per event.

@@ -252,7 +252,7 @@ switch (scenario) {
     search.value = 'gate'; search.fire('input'); await settle();
     const searched = ids(view);
     search.value = ''; search.fire('input'); await settle();
-    view.querySelectorAll('.tb-stat').find(b => b.textContent.startsWith('Agent-ready')).fire('click'); await settle();
+    view.querySelectorAll('.tb-stat').find(b => b.textContent.startsWith('Ready')).fire('click'); await settle();
     const statPick = ids(view);
     view.querySelectorAll('.tb-clear')[0].fire('click'); await settle();
     tick(chip('state'), 'closed'); await settle();
@@ -395,6 +395,7 @@ switch (scenario) {
     };
     state.jobs = path => { const id = /j(\d+)$/.exec(path)[1]; active.delete(id); return { job: { id: 'j' + id, isActive: false, status: id === '4' ? 'failed' : 'succeeded', message: 'x' } }; };
     ({ view } = await mount([]));
+    view.querySelectorAll('.tb-select')[0].fire('click'); await settle(); // Select turns the checkboxes on (task 646)
     const checks = view.querySelectorAll('.tree-check');
     const pick = id => { const c = checks.find(x => x.getAttribute('aria-label') === `Select #${id}`); c.checked = true; c.fire('click'); };
     pick(3); pick(4); pick(1);
@@ -419,7 +420,7 @@ switch (scenario) {
     title.value = 'First task';
     const submit = () => form.fire('submit');
     submit(); submit(); await settle(); await settle();
-    const rowsWithRun = view.querySelectorAll('.tt-run-triage').map(b => b.textContent).filter(t => t === 'Run triage');
+    const rowsWithRun = view.querySelectorAll('.tt-tri').map(b => b.textContent).filter(t => t === 'Not triaged'); // a not triaged row says so in one chip (task 646)
     result = { posts: sent.filter(x => /\/tasks$/.test(x.path)).length, formOpen: !!formOf(), titleAfter: title.value, rowsWithRun, listsAfter: lists() };
     break;
   }

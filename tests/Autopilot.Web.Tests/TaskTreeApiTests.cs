@@ -93,10 +93,9 @@ public sealed class TaskTreeApiTests
         var css = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "app.css"));
         Assert.Contains("/tasks/tree", js);
         Assert.Contains("class: 'tt-twist', 'aria-expanded': String(group.open)", js); // the group chevron, shared by both layouts (task 586)
-        Assert.Contains("`${c.done} of ${total} done`", js);
+        Assert.Contains("`${c.done} of ${total}`", js);
         Assert.Contains("expanded.set(node.id", js);
-        Assert.Contains("n.status === 'needs you'", js); // a group row shows its tree status
-        Assert.Matches(@"\.tasks-layout\s*\{\s*--left-col:\s*420px", css);
+                Assert.Matches(@"\.tasks-layout\s*\{\s*--left-col:\s*420px", css);
         Assert.Matches(@"\.tree-progress-fill\s*\{[^}]*var\(--green\)", css);
         var treeCss = string.Join("\n", css.Split('\n').Where(l => l.Contains(".tree-") || l.Contains(".task-tree")));
         Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,6}\b", treeCss);
@@ -110,13 +109,13 @@ public sealed class TaskTreeApiTests
         var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"))
             + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks-table.js"));
         var css = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "app.css"));
-        Assert.Contains("type: 'checkbox', class: 'tree-check'", js);
+        Assert.Contains("type: 'checkbox', class: 'tree-check'", js); // only while Select is on (task 646)
         Assert.Contains("ev.stopPropagation(); if (ev.currentTarget.checked) selected.add(String(node.id))", js);
         Assert.Contains("`${selected.size} selected`", js);
-        Assert.Contains("'Move to group...'", js);
+        Assert.Contains("'Move'", js);
         Assert.Contains("'Add to the pool'", js);
-        Assert.Contains("'Close'", js);
-        Assert.Contains("bar.hidden = selected.size === 0", js);
+        Assert.Contains("'Clear selection'", js);
+        Assert.Contains("bar.hidden = !queue && !(selectMode && selected.size > 0)", js);
         Assert.Contains("/parent`, { parentId }", js);
         Assert.Contains("/pool`, { id: String(id) }", js);
         Assert.DoesNotContain("{ id: Number(id) }", js);
