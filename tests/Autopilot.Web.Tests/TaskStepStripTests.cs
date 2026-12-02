@@ -121,6 +121,25 @@ public sealed class TaskStepStripTests
     }
 
     [Fact]
+    public void A_group_of_29_with_26_done_or_with_a_child_run_never_says_not_started()
+    {
+        var r = Run(Setup + """
+            const kids = n => Array.from({ length: n }, (_, i) => ({ id: 100 + i, title: 'k' + i, counts: null, status: 'x', children: [] }));
+            const tree = [
+              { id: 1, title: 'Done most', counts: { done: 26, inProgress: 0, needsYou: 0, notStarted: 3 }, status: 'not started', children: kids(29) },
+              { id: 2, title: 'A child ran', counts: { done: 0, inProgress: 0, needsYou: 0, notStarted: 2 }, status: 'not started', children: [{ id: 200, title: 'a', counts: null, status: 'x', children: [] }, { id: 201, title: 'b', counts: null, status: 'x', children: [] }] },
+              { id: 3, title: 'No run', counts: { done: 0, inProgress: 0, needsYou: 0, notStarted: 1 }, status: 'not started', children: [{ id: 300, title: 'c', counts: null, status: 'x', children: [] }] }];
+            const cards = { 200: { dots: dots('done', 'done', 'problem') } };
+            const box = document.createElement('div');
+            renderTable(box, treeRows(tree, {}, null), { narrow: false, cards, onSelect() {}, nodes: tree });
+            const rows = find(box, e => has(e, 'tt-group'));
+            console.log(JSON.stringify(rows.map(row => find(row, e => e.attrs['data-part'] === 'stage').map(text).join())));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(["", "", "not started"], v.EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
     public void The_Tasks_toolbar_has_the_Close_merged_button_that_confirms_before_it_closes()
     {
         var button = WwwrootFiles.Read("js/closemerged.js");

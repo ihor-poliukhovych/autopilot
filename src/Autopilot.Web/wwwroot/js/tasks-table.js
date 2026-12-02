@@ -180,7 +180,7 @@ export function renderTable(box, rows, opts) {
     // A group, or a closed task (the tree has it, the list of open items does not), shows its tree status instead of dots.
     // A group's "needs you" is the red chip next to its title, so the stage text is left out for it.
     // A group row stays short (bar and "n of m done"): never "not started" next to a bar that already has done tasks.
-    const status = n => h('div', { class: 'tt-steps' }, n.counts && (n.status === 'needs you' || (n.status === 'not started' && n.counts.done > 0)) ? null
+    const status = n => h('div', { class: 'tt-steps' }, n.counts && (n.status === 'needs you' || (n.status === 'not started' && (n.counts.done > 0 || anyRun(n, cards)))) ? null
       : h('div', { class: `tt-stage ${n.status === 'needs you' ? 'wait' : n.status === 'done' ? 'ok' : 'idle'}`, 'data-part': 'stage' }, n.closed && !n.counts ? 'Done · closed' : n.status));
     // A task shows the shared status ring in place of the step dots (task 586); no step-dot line is drawn.
     const steps = isGroup || (!item && node) ? status(node) : h('div', { class: 'tt-steps' }, stepStripEl(cards[id], jobs[id]));
@@ -203,6 +203,11 @@ export function renderTable(box, rows, opts) {
     if (onMove) wireDrag(row, id, isGroup ? node : null);
     box.append(row);
   }
+}
+
+/** True when a task under the group has a run behind it (a card step past Start), so the group is never "not started". */
+function anyRun(node, cards) {
+  return (node.children || []).some(c => c.counts ? anyRun(c, cards) : ((cards[c.id] && cards[c.id].dots) || []).some(d => d.step !== 'Start' && d.state !== 'pending'));
 }
 
 /** Tree nodes to table rows in display order; the tasks of a collapsed group are left out. */
