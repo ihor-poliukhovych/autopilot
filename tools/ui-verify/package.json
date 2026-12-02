@@ -1,0 +1,14 @@
+{
+  "name": "autopilot-ui-verify",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Headless screenshots of the key Autopilot UI pages in light and dark. Isolated from the .NET solution.",
+  "type": "module",
+  "scripts": {
+    "install-browser": "playwright install chromium",
+    "verify": "node verify.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.65.2"
+  }
+}
