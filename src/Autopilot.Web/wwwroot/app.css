@@ -2095,6 +2095,10 @@ button.more { font-size: 12px; }
 .hc { box-sizing: border-box; height: 30px; min-height: 30px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: 600 12.5px/1 var(--sans); white-space: nowrap; text-decoration: none; cursor: pointer; }
 .hc:hover:not(:disabled), a.hc:hover { background: var(--raised); border-color: var(--line); text-decoration: none; }
 .hc:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+/* Overpass has a tall ascent, so a line box centred in the 30px box puts the capitals ~1.7px above the middle (measured, task 662 follow-up).
+   The label spans of every control drop by --hc-text-dy; dots, knobs and icons stay on the centre line. */
+.hc { --hc-text-dy: 1.5px; }
+.hc .ps-label, .hc .hdr-word, .hc .apm-label { position: relative; top: var(--hc-text-dy); }
 .hc.i { width: 30px; padding: 0; color: var(--muted); }
 .hc.i:hover { color: var(--text); }
 .hc.i svg { width: 16px; height: 16px; }
