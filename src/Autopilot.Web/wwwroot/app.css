@@ -1785,3 +1785,34 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .settings-page .set-result { display: flex; justify-content: space-between; gap: var(--sp-8); width: 100%; min-height: 32px; background: transparent; border: 0; color: var(--text); text-align: left; padding: 0; }
 .settings-page .set-found { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 6px; }
 @media (max-width: 760px) { .settings-page .set-bar-box { bottom: 0; } .settings-page .set-result { min-height: 44px; align-items: center; } .settings-page .set-bar button { flex: 1 1 auto; } .settings-page .set-row-value { max-width: 60%; } }
+
+/* Task step strip (tasks 623, 626, 632): named pills in the wide Tasks list, numbered circles in the compact list and on a phone. */
+.tt-strip .strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); font-size: var(--fs-sm); }
+.tt-strip .st, .st { display: inline-flex; align-items: center; padding: 1px var(--sp-8); border-radius: var(--radius-pill); background: var(--raised); color: var(--muted); white-space: nowrap; }
+.st.g { background: var(--green-soft); color: var(--green); }
+.st.r { background: var(--red-soft); color: var(--red); }
+.st.a { background: var(--amber-soft); color: var(--amber-text); }
+.st.b { background: var(--blue-soft); color: var(--blue); }
+.st.c { box-shadow: inset 0 0 0 1px var(--blue); color: var(--text); }
+.tt-strip .act, .tt-sub .act { margin-top: var(--sp-4); font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+.act.ok { color: var(--green); }
+.act.wait { color: var(--amber-text); }
+.act.bad { color: var(--red); }
+.act.idle { color: var(--muted); }
+.circs { display: inline-flex; gap: var(--sp-4); flex-wrap: wrap; align-items: center; }
+.circ { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--unlit); font-size: 10px; line-height: 1; color: var(--muted); }
+.circ.g { border-color: var(--green); color: var(--green); }
+.circ.r { border-color: var(--red); color: var(--red); }
+.circ.a { border-color: var(--amber); color: var(--amber-text); }
+.circ.b { border-color: var(--blue); color: var(--blue); }
+.circ.c { border-color: var(--blue); }
+.tt-sub { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); padding-left: calc(20px + var(--sp-6)); }
+.tt-sub .act { margin-top: 0; }
+.tt-legend { padding: var(--sp-4) var(--sp-12); font-size: var(--fs-xs); color: var(--faint); border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+.tree-row.tt-item, .plist .it.tree-row { flex-wrap: wrap; }
+.tt-strip .tt-circles { display: none; }
+@media (max-width: 640px) {
+  .tt-strip .strip { display: none; }
+  .tt-strip .tt-circles { display: block; }
+  .tt-strip .tt-sub { padding-left: 0; }
+}

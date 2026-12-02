@@ -39,7 +39,7 @@ public sealed class PipelineListTests
             console.log(JSON.stringify(items.map(i => pl.stepLabel(cards[i.id], running.get(String(i.id))))));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["Implement · Gate|now", "Qualify · Answer the question|wait", "Merge · Review the draft|wait", "Done|done", "Not started|idle"],
+        Assert.Equal(["Implement · Gate|now", "Qualify · Answer the question|wait", "Merge · Review the draft|hold", "Done|done", "Not started|idle"],
             v.EnumerateArray().Select(x => $"{x.GetProperty("text").GetString()}|{x.GetProperty("cls").GetString()}"));
     }
 
@@ -63,7 +63,7 @@ public sealed class PipelineListTests
         Assert.Equal(["ok", "now", "", "", "", "", ""], v.GetProperty("rerun").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["ok", "ok", "", "", "", "", ""], v.GetProperty("queued").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["ok", "wait", "", "", "", "", ""], v.GetProperty("waits").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal(["ok", "ok", "ok", "wait", "", "", ""], v.GetProperty("draft").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["ok", "ok", "ok", "human", "", "", ""], v.GetProperty("draft").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["ok", "ok", "", "", "", ""], v.GetProperty("lines").EnumerateArray().Select(x => x.GetString()));
     }
 
@@ -97,7 +97,7 @@ public sealed class PipelineListTests
         Assert.Equal("Slot 2", v.GetProperty("runNext").GetString());
         Assert.Contains("is-running", v.GetProperty("runCls").GetString());
         // The compact item is the shared one-line tree row: #id, title, Last, ring (no gap, no step dots, no label line).
-        Assert.Equal(["tt-id", "tt-ttl", "tt-last", "dot ring wait"], v.GetProperty("it").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["tt-id", "tt-ttl", "tt-last", "dot ring wait", "tt-sub"], v.GetProperty("it").EnumerateArray().Select(x => x.GetString()));
         Assert.Contains("cur", v.GetProperty("itCls").GetString());
         Assert.Equal("true", v.GetProperty("itCurrent").GetString());
     }

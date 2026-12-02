@@ -27,12 +27,81 @@ export function ringOf(card, job) {
   else if (cur && card.actionDue) { state = 'human'; word = 'waits for you'; }
   else if (cur && cur.step !== 'Start') { blue = true; word = 'waiting'; }
   else if (!cur && skipped.length) { state = 'skip'; word = 'skipped'; }
+  // Merged by the pool is done work (green); a parked task says why in its tooltip, not "not started".
+  const status = card && card.status;
+  if (!allDone && status && status.pill === 'Merged') { state = 'ok'; word = 'merged'; blue = false; }
   const lastSkip = skipped[skipped.length - 1];
   const title = allDone ? `All ${total} steps done`
+    : status && status.pill === 'Merged' ? status.text
+    : status && !cur && /^Parked/.test(status.text) ? status.text
     : !cur && lastSkip ? `Step ${dots.indexOf(lastSkip) + 1} of ${total}: ${lastSkip.step} · skipped`
     : cur && cur.step !== 'Start' ? `Step ${curAt + 1} of ${total}: ${cur.step} · ${word}`
       : 'Not started';
-  return { state, fill: total ? Math.round(100 * done / total) : 0, blue, title };
+  return { state, fill: total ? Math.round(100 * done / total) : 0, blue, title, circles: { card, running: !!job } };
+}
+
+
+/**
+ * The step strip of a task (tasks 626, 632): one pill per step up to the furthest step reached, named. A pill is green when
+ * done, red when it failed, amber when it waits for a person or a usage limit paused it, blue while an agent works on it.
+ * The last pill may carry the card's own name for it ("Merged", "Review draft", "Gate failed"), and a line under the pills
+ * says why, in the colour of the card's status tone (red failure, amber waits for you, green merged or done).
+ */
+export function stripOf(card, running = false) {
+  const dots = (card && card.dots) || [];
+  const status = (card && card.status) || null;
+  let last = -1;
+  dots.forEach((d, i) => { if (d.state !== 'pending') last = i; });
+  if (dots.length && dots.every(d => d.state === 'done')) last = dots.length - 1;
+  const shown = dots.slice(0, Math.max(last, 0) + 1);
+  const pills = shown.map((d, i) => {
+    const cls = d.state === 'done' ? 'g' : d.state === 'problem' ? 'r' : d.state === 'paused' ? 'a'
+      : d.state === 'current' ? (running ? 'b' : card.actionDue ? 'a' : 'c') : '';
+    const text = i === shown.length - 1 && status && status.pill ? status.pill : d.step;
+    return { step: d.step, state: d.state, cls, text };
+  });
+  // A merge by the pool and the closing of a task are green whatever the last stored run says.
+  if (status && status.pill === 'Merged' && pills.length) pills[pills.length - 1].cls = 'g';
+  return { pills, note: status ? { text: status.text, tone: status.tone } : null };
+}
+
+/** The wide list's strip: the named pills and the line under them. */
+export function stepStripEl(card, job) {
+  const { pills, note } = stripOf(card, !!job);
+  if (!pills.length) pills.push({ step: 'Start', state: 'current', cls: 'c', text: 'Not started' });
+  // The same cell holds the numbered circles for a phone width: CSS shows the named pills or the circles, never both.
+  return h('div', { class: 'tt-strip', 'data-part': 'strip' },
+    h('div', { class: 'tt-circles', 'data-part': 'phone-circles' }, circlesEl({ card, running: !!job }, false)),
+    h('div', { class: 'strip', role: 'list' }, pills.map(p => h('span', { class: `st${p.cls ? ' ' + p.cls : ''}`, role: 'listitem', 'data-step': p.step, 'data-state': p.state, title: `${p.step}${p.state === 'pending' ? '' : ' · ' + p.state}` }, p.text))),
+    note ? h('div', { class: `act ${note.tone || ''}`, 'data-part': 'status' }, note.text) : null);
+}
+
+/** The legend of the circles: "1 Start · 2 Qualify … 7 Done". */
+export function legendText(names) {
+  const list = names && names.length ? names : ['Start', 'Qualify', 'Implement', 'Merge', 'Verify dev', 'Verify prod', 'Done'];
+  return `${list.map((n, i) => `${i + 1} ${n}`).join(' · ')}`;
+}
+
+/** The compact list's strip: seven numbered circles with a tooltip each, and the status line (the legend is under the list header). */
+export function circlesEl({ card, running }, withNote = true) {
+  const dots = (card && card.dots) || [];
+  const status = card && card.status;
+  const { pills } = stripOf(card, running);
+  const stateOf = d => d.state === 'done' ? 'g' : d.state === 'problem' ? 'r' : d.state === 'paused' ? 'a'
+    : d.state === 'current' ? (running ? 'b' : card.actionDue ? 'a' : 'c') : '';
+  const names = dots.map(d => d.step);
+  const sub = h('span', { class: 'tt-sub', 'data-part': 'circles', title: legendText(names) },
+    h('span', { class: 'circs', role: 'list' }, dots.map((d, i) => {
+      const nm = pills[i] ? pills[i].text : d.step;
+      return h('span', { class: `circ ${stateOf(d)}`.trim(), role: 'listitem', 'data-state': d.state, 'aria-label': `${i + 1} ${nm}`, title: `${i + 1} ${nm}${d.state === 'pending' ? '' : ' · ' + d.state}` }, String(i + 1));
+    })),
+    withNote && status ? h('span', { class: `act ${status.tone || ''}` }, status.text) : null);
+  return sub;
+}
+
+/** The small legend of the numbered circles, once above a compact list. */
+export function legendEl(names) {
+  return h('div', { class: 'tt-legend', 'data-part': 'legend' }, legendText(names));
 }
 
 /** The ring element: a small `.dot` that fills by the share of steps done. */
@@ -88,6 +157,7 @@ export function treeTaskRow(o) {
     needChipEl(group),
     progressEl(group),
     last ? h('span', { class: 'tt-last' }, last) : null,
-    ring ? ringEl(ring) : null]);
+    ring ? ringEl(ring) : null,
+    ring && ring.circles && ring.circles.card && ring.circles.card.dots ? circlesEl(ring.circles) : null]);
   return row;
 }
