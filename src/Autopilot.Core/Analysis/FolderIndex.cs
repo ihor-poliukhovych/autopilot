@@ -163,6 +163,26 @@ public sealed class FolderIndex
         return new FolderIndex(root, [.. entries.OrderBy(e => e.Path.Count(c => c == '/')).ThenBy(e => e.Path, StringComparer.Ordinal)], truncated, commit);
     }
 
+    /// <summary>The same index seen from <paramref name="folder"/>: paths are relative to it and only its entries stay.</summary>
+    public FolderIndex Scope(string folder)
+    {
+        if (folder == ".")
+        {
+            return this;
+        }
+
+        var prefix = folder.TrimEnd('/') + "/";
+        var entries = Entries.Where(e => e.Path.StartsWith(prefix, StringComparison.Ordinal)).Select(e => e with { Path = e.Path[prefix.Length..] }).ToList();
+        return new FolderIndex(System.IO.Path.Combine(Root, folder), entries, Truncated, _commit)
+        {
+            _gitRoot = _gitRoot ?? Root,
+            _prefix = _prefix + prefix,
+        };
+    }
+
+    private string? _gitRoot;
+    private string _prefix = string.Empty;
+
     public bool DirectoryExists(string path) => Entries.Any(e => e.IsDirectory && e.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
 
     public bool FileExists(string path) => Entries.Any(e => !e.IsDirectory && e.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
@@ -181,7 +201,7 @@ public sealed class FolderIndex
 
         try
         {
-            using var reader = new StreamReader(System.IO.Path.Combine(Root, relativePath));
+            using var reader = new StreamReader(System.IO.Path.Combine(_gitRoot ?? Root, _prefix, relativePath));
             var buffer = new char[maxChars];
             var count = reader.ReadBlock(buffer, 0, maxChars);
             return new string(buffer, 0, count);
@@ -198,7 +218,7 @@ public sealed class FolderIndex
         {
             var start = new System.Diagnostics.ProcessStartInfo("git")
             {
-                WorkingDirectory = Root,
+                WorkingDirectory = _gitRoot ?? Root,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
@@ -206,7 +226,7 @@ public sealed class FolderIndex
                 StandardOutputEncoding = System.Text.Encoding.UTF8,
             };
             start.ArgumentList.Add("show");
-            start.ArgumentList.Add($"{_commit}:{relativePath}");
+            start.ArgumentList.Add($"{_commit}:{_prefix}{relativePath}");
             start.Environment["GIT_TERMINAL_PROMPT"] = "0";
             using var process = System.Diagnostics.Process.Start(start);
             if (process is null)
