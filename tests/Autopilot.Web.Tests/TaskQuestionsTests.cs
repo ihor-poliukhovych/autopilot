@@ -71,7 +71,7 @@ public sealed class TaskQuestionsTests
             }));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["pq answered", "pq open qopen"], v.GetProperty("items").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["q pq answered", "q pq open qopen has-text"], v.GetProperty("items").EnumerateArray().Select(x => x.GetString()));
         Assert.Contains("Split it or not?", v.GetProperty("answered").GetString());
         Assert.Contains("→ Option A: split it.", v.GetProperty("answered").GetString());
         Assert.Equal(1, v.GetProperty("openHasCard").GetInt32());
@@ -109,8 +109,8 @@ public sealed class TaskQuestionsTests
               tracker: find(trackerOnly, e => has(e, 'pq')).map(e => [...e.set].join(' ')) }));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["pq answered"], v.GetProperty("answered").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal(["pq open qopen"], v.GetProperty("tracker").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["q pq answered"], v.GetProperty("answered").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["q pq open qopen"], v.GetProperty("tracker").EnumerateArray().Select(x => x.GetString()));
     }
 
     [Fact]
