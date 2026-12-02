@@ -17,6 +17,7 @@ import { installScopeGuard } from './projectscope.js';
 import { watchBuild } from './build.js';
 import { updateBanner } from './update.js';
 import { projectSwitch } from './projectswitch.js';
+import { pageTitle } from './projectswitchmodel.js';
 import { rememberProject, startRedirect, touchRecent } from './projectswitchkeys.js';
 import './feedback.js';
 import { pauseBanner } from './pausebanner.js';
@@ -138,7 +139,7 @@ async function route() {
       } else if (projectPage(r.tab) === 'not-found') {
         renderTabs(tabBar, r, null);
         clear(tabs).append(tabBar);
-        document.title = `Not found · ${project.displayName} · Autopilot`;
+        document.title = pageTitle('Not found', project.displayName);
         stage.append(notFound(location.hash, `#/p/${encodeURIComponent(r.key)}/inbox`, `Go to the ${project.displayName} Inbox`));
       } else {
         const page = projectPage(r.tab);
@@ -148,20 +149,22 @@ async function route() {
         const current = isLegacy ? 'inbox' : page;
         renderTabs(tabBar, r, current);
         clear(tabs).append(tabBar);
-        document.title = `${project.displayName} · Autopilot`;
+        document.title = pageTitle(TABS.find(t => t[0] === current)[1], project.displayName);
         // Each page draws its own columns and its own live indicator (the Pool page in its state bar, #574); the shell reserves none.
         stop = await screen.render({ view: stage, project, key: r.key, rest: r.rest, state, go, refreshState }) || null;
       }
     } else if (r.name === 'new') {
+      document.title = pageTitle('Add a project');
       stop = await wizard.render({ view: stage, mode: 'new', state, go, refreshState }) || null;
     } else if (r.name === 'not-found') {
-      document.title = 'Not found · Autopilot';
+      document.title = pageTitle('Not found');
       stage.append(notFound(r.path, '#/projects', 'Go to Projects'));
     } else if (r.name === 'needs') {
-      document.title = 'Needs you · Autopilot';
+      document.title = pageTitle('Needs you');
       await refreshState();
       stop = await home.render({ view: stage, state, go }) || null;
     } else {
+      document.title = pageTitle('Projects');
       await refreshState();
       stop = await projects.render({ view: stage, state, go }) || null;
     }

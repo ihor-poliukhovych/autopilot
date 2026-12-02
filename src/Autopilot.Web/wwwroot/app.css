@@ -421,6 +421,23 @@ td.actions { white-space: nowrap; text-align: right; }
 .wizard .modes .view-link { display: inline; width: auto; min-height: 0; margin: 0; padding: 0; }
 .wizard .check.focus { outline: 2px solid var(--red); outline-offset: 2px; }
 .wizard .card, .wizard .check, .wizard .evidence, .wizard .evidence-row { min-width: 0; max-width: 100%; }
+/* wizard fixes (task 643): "detected" badge with a tooltip, one-line help with "more", greyed old results, clickable step tabs */
+.wizard .lbl-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); }
+.wizard .det { position: relative; display: inline-block; padding: 0 var(--sp-8); border-radius: var(--radius-pill); font-size: var(--fs-sm); font-weight: 600; background: var(--blue-soft); color: var(--link); cursor: help; }
+.wizard .det.low, .wizard .det.none { background: var(--amber-soft); color: var(--amber-text); }
+.wizard .det .tip { display: none; position: absolute; left: 0; top: calc(100% + var(--sp-4)); z-index: 5; width: min(320px, 80vw); padding: var(--sp-6) var(--sp-8); background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-control); color: var(--text); font-weight: 400; box-shadow: var(--pop); }
+.wizard .det:hover .tip, .wizard .det:focus .tip, .wizard .det:focus-within .tip { display: block; }
+.wizard .det .tip-line { display: block; overflow-wrap: anywhere; }
+.wizard .det .tip-line + .tip-line { margin-top: var(--sp-4); }
+.wizard .help .help-toggle { display: inline; width: auto; min-height: 0; margin-left: var(--sp-4); padding: 0; font-size: var(--fs-sm); font-weight: 400; }
+.wizard .where { display: inline-block; margin-top: var(--sp-4); padding: 0 var(--sp-6); border: 1px solid var(--line); border-radius: var(--radius-control); font-size: var(--fs-sm); color: var(--faint); }
+.wizard .outdated { opacity: .5; filter: grayscale(1); }
+.wizard .steps .step-tab { display: inline; width: auto; min-height: 0; padding: 0; font: inherit; color: inherit; text-align: left; }
+.wizard .steps li.current .step-tab { font-weight: 600; }
+.ps-count.loading { color: var(--faint); background: var(--raised); }
+.ps-legend { display: flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-12); padding: var(--sp-6) var(--sp-8) 0; font-size: var(--fs-sm); color: var(--muted); }
+.ps-legend > span { display: inline-flex; align-items: center; gap: var(--sp-4); }
+
 .wizard .evidence-row code, .wizard .context-doc, .wizard .check .detail { overflow-wrap: anywhere; word-break: break-word; }
 .wizard fieldset { min-width: 0; max-width: 100%; }
 .wizard .radio-line > span, .wizard .radio-line .stack, .wizard .context-picker .stack { min-width: 0; max-width: 100%; }
