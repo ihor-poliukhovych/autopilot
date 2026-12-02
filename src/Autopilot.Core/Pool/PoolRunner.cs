@@ -410,7 +410,7 @@ public sealed class PoolRunner(
         // Autopilot mode: after each merge and at each self-check the master looks at the parked tasks again, one
         // at a time in the background; what it puts back is taken into this run's queue again.
         var recheck = state is not null && _options.Tasks is { } recheckTasks
-            ? new PoolParkedRecheck(state, pool, recheckTasks, _options.Config, clock)
+            ? new PoolParkedRecheck(state, pool, recheckTasks, _options.Config, clock, _options.Master)
             : null;
         var mergedAt = new System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset>(StringComparer.Ordinal);
         // Each put-back and each start gets the next number, so a put-back is never cleaned up after its task started.
@@ -640,6 +640,8 @@ public sealed class PoolRunner(
                             parked.Add(new ParkedTask(doneId, null, outcome.Message ?? outcome.Result!.Message, clock.GetUtcNow()));
                             Record(PoolRunEvent.TaskParked, doneId, outcome.Message ?? outcome.Result!.Message);
                             failedIds.Add(doneId);
+                            // Autopilot mode looks at a new park at once: used-up retries and "already done" need no merge.
+                            Recheck();
                             break;
                         default:
                             rejected.Add(outcome.Result!);
@@ -928,7 +930,8 @@ public sealed class PoolRunner(
             try
             {
                 var triage = await _options.Tasks!.RetriageAsync(id, token).ConfigureAwait(false);
-                if (triage.State == PoolTriageState.NeedsHuman)
+                // "Already done" is not a question to answer: the task's own run parks it, and the re-check verifies it.
+                if (triage.State == PoolTriageState.NeedsHuman && !triage.AlreadyDone)
                 {
                     await AnswerAheadAsync(id, triage, token).ConfigureAwait(false);
                 }
@@ -1188,7 +1191,7 @@ public sealed class PoolRunner(
 
                 switch (result.Outcome)
                 {
-                    case ImplementOutcome.Published:
+                    case var made when DraftOutcomes.Contains(made):
                         _options.State?.ClearNotes(id);
                         // All merges share one lock: until it is free the slot shows that it waits, not that it merges.
                         Stage(PoolStages.MergeWait, attempts + 1);
@@ -1285,7 +1288,7 @@ public sealed class PoolRunner(
                                     continue;
                                 }
 
-                                return Parked(result, null, $"It failed {attempts + 1} time(s) and the retries are used up: {Excerpt(result.Message)}");
+                                return Parked(result, null, await NameBlockedFilesAsync(tasks, config, $"It failed {attempts + 1} time(s) and the retries are used up: {Excerpt(result.Message)}").ConfigureAwait(false));
                         }
                     }
 
@@ -1321,6 +1324,44 @@ public sealed class PoolRunner(
 
             ReportStage(id, stage);
         }
+
+        bool AutopilotMode(PoolConfig config) =>
+            PoolSettingsResolver.Resolve(config, _options.State?.Override(), _options.State?.AutopilotMode()).AnswerHumanQuestions?.Value == true;
+
+        // Autopilot mode: when the task needed a file the agents cannot write, the park says so first, because that
+        // is what a person can act on.
+        async Task<string> NameBlockedFilesAsync(IPoolTasks tasks, PoolConfig config, string reason)
+        {
+            if (!AutopilotMode(config))
+            {
+                return reason;
+            }
+
+            ParkEvidence? evidence;
+            try
+            {
+                evidence = await tasks.ParkEvidenceAsync(id, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return reason;
+            }
+
+            if (evidence is not { Blocked.Count: > 0 } || _options.State is not { } store)
+            {
+                return reason;
+            }
+
+            store.SetParkReview(id, store.ParkReview(id) with { Blocked = [.. evidence.Blocked.Select(b => b.ToString())] });
+            return ParkTexts.Blocked(evidence.Blocked, reason);
+        }
+
+        // In Autopilot mode a task triage calls already done is not put to the master as a question: it is parked,
+        // and the re-check of parked tasks verifies it. Null otherwise.
+        Processed? AlreadyDonePark(PoolTriage triage, PoolConfig config) =>
+            triage is { State: PoolTriageState.NeedsHuman, AlreadyDone: true } && AutopilotMode(config)
+                ? NotReadyPark(null, $"{ParkTexts.AlreadyDonePrefix}: {Excerpt(triage.Detail)}")
+                : null;
 
         Processed Parked(ImplementResult result, string? category, string reason)
         {
@@ -1358,6 +1399,11 @@ public sealed class PoolRunner(
             if (triage.State == PoolTriageState.AgentReady)
             {
                 return null;
+            }
+
+            if (AlreadyDonePark(triage, config) is { } done)
+            {
+                return done;
             }
 
             var info = await tasks.DescribeAsync(id, ct).ConfigureAwait(false);
@@ -1401,7 +1447,8 @@ public sealed class PoolRunner(
             triage = await tasks.RetriageAsync(id, ct).ConfigureAwait(false);
             return triage.State == PoolTriageState.AgentReady
                 ? null
-                : NotReadyPark(verdict.Category, $"The task is still not ready after the master's answer. Triage says {triage.Label}: {Excerpt(triage.Detail)}");
+                : AlreadyDonePark(triage, config)
+                    ?? NotReadyPark(verdict.Category, $"The task is still not ready after the master's answer. Triage says {triage.Label}: {Excerpt(triage.Detail)}");
         }
 
         // When a live process (the web UI) holds the triage lock of this task, the pool does not triage it: it parks

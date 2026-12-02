@@ -54,7 +54,7 @@ public sealed record RepoAssetsView(string Warning, IReadOnlyList<string> Values
 public sealed record EffectiveModel(string Role, string Model, string Source, IReadOnlyList<string> Problems);
 
 /// <summary>The result of the checks of one wizard step.</summary>
-public sealed record StepCheckResult(int Step, bool Passed, IReadOnlyList<CheckLine> Checks);
+public sealed record StepCheckResult(int Step, bool Passed, IReadOnlyList<CheckLine> Checks, bool Reused = false);
 
 /// <summary>
 /// The logic behind the add-project wizard and the settings page: defaults for a folder, the draft, the
@@ -187,10 +187,41 @@ public sealed partial class SetupService(WebUiOptions options)
             .Select(r => new EffectiveModel(r.Role.ToString().ToLowerInvariant(), r.Model, ModelResolver.SourceName(r.ModelSource), r.Problems))];
     }
 
-    /// <summary>Runs the checks of one step (1 to 5) or all of them (6).</summary>
-    public Task<StepCheckResult> CheckAsync(int step, ProjectDraft draft, CancellationToken ct) => CheckAsync(step, draft, withHistory: true, ct);
+    /// <summary>
+    /// Runs the checks of one step (1 to 5) or all of them (6). Steps 2 and 6 reuse the last passed build and test result
+    /// when nothing it depends on changed; <paramref name="force"/> (the person's "Run the checks again") always runs them.
+    /// </summary>
+    public Task<StepCheckResult> CheckAsync(int step, ProjectDraft draft, CancellationToken ct, bool force = false) =>
+        CheckCoreAsync(step, draft, withHistory: true, force, ct);
 
-    private async Task<StepCheckResult> CheckAsync(int step, ProjectDraft draft, bool withHistory, CancellationToken ct)
+    private readonly object _passedLock = new();
+    private readonly Dictionary<PassedKey, PassedBuild> _passed = [];
+
+    /// <summary>What a passed build and test result depends on. Only the server builds this; the browser sends none of it as a result.</summary>
+    private sealed record PassedKey(string Build, string Test, string Folder, string BaseBranch, string BaseCommit);
+
+    private sealed record PassedBuild(CheckLine Build, CheckLine Test, DateTimeOffset At);
+
+    private async Task<PassedKey?> PassedKeyAsync(ProjectDraft draft, string folder, CancellationToken ct)
+    {
+        var branch = draft.BaseBranch.Trim();
+        string? commit;
+        try
+        {
+            commit = options.BaseCommit is { } resolve
+                ? await resolve(folder, branch, ct).ConfigureAwait(false)
+                : (await new GitClient(folder).ResolveBranchAsync(branch, ct).ConfigureAwait(false))?.Commit;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            commit = null;
+        }
+
+        // Without a commit there is nothing to tell a new state from the old one, so nothing is reused.
+        return string.IsNullOrWhiteSpace(commit) ? null : new PassedKey(draft.BuildCommand.Trim(), draft.TestCommand.Trim(), folder, branch, commit);
+    }
+
+    private async Task<StepCheckResult> CheckCoreAsync(int step, ProjectDraft draft, bool withHistory, bool force, CancellationToken ct)
     {
         if (step is < 1 or > LastStep)
         {
@@ -198,6 +229,7 @@ public sealed partial class SetupService(WebUiOptions options)
         }
 
         var lines = new List<CheckLine>();
+        var reused = false;
         var early = Early(step, draft);
         lines.AddRange(early);
         var folder = SafeFolder(draft.RepositoryFolder);
@@ -205,7 +237,60 @@ public sealed partial class SetupService(WebUiOptions options)
         {
             var useSource = step is 4 or LastStep;
             var checkDraft = useSource ? draft : draft with { TaskSource = ProjectRegistry.LocalSource };
-            var all = await RunDoctorAsync(checkDraft, folder, skipBuild: step is not (2 or LastStep), ct).ConfigureAwait(false);
+            var withBuild = step is 2 or LastStep;
+            var key = withBuild ? await PassedKeyAsync(draft, folder, ct).ConfigureAwait(false) : null;
+            PassedBuild? hit = null;
+            if (key is not null && !force)
+            {
+                lock (_passedLock)
+                {
+                    _passed.TryGetValue(key, out hit);
+                }
+            }
+
+            if (withBuild && await PythonVersionLineAsync(folder, ct).ConfigureAwait(false) is { } pythonLine)
+            {
+                lines.Add(pythonLine);
+            }
+
+            if (withBuild && await UvLineAsync(draft, folder, ct).ConfigureAwait(false) is { } uvLine)
+            {
+                lines.Add(uvLine);
+            }
+
+            var all = await RunDoctorAsync(checkDraft, folder, skipBuild: !withBuild || hit is not null, ct).ConfigureAwait(false);
+            if (hit is not null && !all.Any(l => l.Name == "config" && l.Status == CheckLine.Fail))
+            {
+                var note = $" (reused: it passed at {hit.At.ToLocalTime():HH:mm:ss} for the same commands, folder, base branch and base commit; press \"Run the checks again\" to run it for real)";
+                all = [.. all.Select(l => l.Name switch
+                {
+                    "build command" => hit.Build with { Detail = hit.Build.Detail + note },
+                    "test command" => hit.Test with { Detail = hit.Test.Detail + note },
+                    _ => l,
+                })];
+                reused = true;
+            }
+            else if (key is not null && withBuild)
+            {
+                // Only a real run that passed is kept; a failed, skipped or missing result is never reused.
+                var build = all.FirstOrDefault(l => l.Name == "build command");
+                var test = all.FirstOrDefault(l => l.Name == "test command");
+                if (build?.Status is CheckLine.Ok or CheckLine.Warn && test?.Status is CheckLine.Ok or CheckLine.Warn)
+                {
+                    lock (_passedLock)
+                    {
+                        _passed[key] = new PassedBuild(build, test, DateTimeOffset.UtcNow);
+                    }
+                }
+                else
+                {
+                    lock (_passedLock)
+                    {
+                        _passed.Remove(key);
+                    }
+                }
+            }
+
             // In the steps that run the build, a broken config is shown too: the build and test checks are skipped while it is broken.
             lines.AddRange(step == LastStep ? all : all.Where(l => Belongs(step, l.Name) || (step == 2 && l.Name == "config" && l.Status == CheckLine.Fail)));
             if (withHistory && step is 5 or LastStep)
@@ -217,7 +302,70 @@ public sealed partial class SetupService(WebUiOptions options)
         // A check that was skipped did not prove anything, so it does not count as passed.
         var passed = lines.All(l => l.Status != CheckLine.Fail)
             && Required(step).All(name => lines.Any(l => l.Name == name && l.Status is CheckLine.Ok or CheckLine.Warn));
-        return new StepCheckResult(step, passed, lines);
+        return new StepCheckResult(step, passed, lines, reused);
+    }
+
+    /// <summary>
+    /// A warning when requires-python, .python-version or uv.lock does not fit the interpreter found. It comes before the
+    /// build and test check, which takes long and would only fail with an unrelated error. Null when nothing conflicts.
+    /// </summary>
+    private async Task<CheckLine?> PythonVersionLineAsync(string folder, CancellationToken ct)
+    {
+        var requirements = PythonVersionCheck.Requirements(folder);
+        if (requirements.Count == 0)
+        {
+            return null;
+        }
+
+        string? found;
+        try
+        {
+            found = options.PythonVersion is { } probe
+                ? await probe(folder, ct).ConfigureAwait(false)
+                : (await Autopilot.Core.Process.ShellRunner.RunAsync("python --version", folder, TimeSpan.FromSeconds(10), ct: ct).ConfigureAwait(false)) is { Succeeded: true } r ? r.Output : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            found = null;
+        }
+
+        return PythonVersionCheck.Warning(requirements, found) is { } warning
+            ? new CheckLine(CheckLine.Warn, "python version", warning,
+                "Install the Python version the project asks for and make the build and test commands use it (for example through a virtual environment made with it), or check the files above if the requirement is wrong.")
+            : null;
+    }
+
+    /// <summary>
+    /// When a command uses uv, or uv.lock exists, says whether uv is installed. A warning when it is missing: the
+    /// proposed "uv run pytest" cannot run without it. Null when uv is not needed or is installed.
+    /// </summary>
+    private async Task<CheckLine?> UvLineAsync(ProjectDraft draft, string folder, CancellationToken ct)
+    {
+        static bool UsesUv(string command) => command.TrimStart().StartsWith("uv ", StringComparison.OrdinalIgnoreCase) || command.Contains("&& uv ", StringComparison.OrdinalIgnoreCase);
+        var uses = UsesUv(draft.BuildCommand ?? string.Empty) || UsesUv(draft.TestCommand ?? string.Empty);
+        if (!uses && !File.Exists(Path.Combine(folder, "uv.lock")))
+        {
+            return null;
+        }
+
+        string? found;
+        try
+        {
+            found = options.UvVersion is { } probe
+                ? await probe(folder, ct).ConfigureAwait(false)
+                : (await Autopilot.Core.Process.ShellRunner.RunAsync("uv --version", folder, TimeSpan.FromSeconds(10), ct: ct).ConfigureAwait(false)) is { Succeeded: true } r ? r.Output : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            found = null;
+        }
+
+        return string.IsNullOrWhiteSpace(found)
+            ? new CheckLine(CheckLine.Warn, "uv", uses
+                ? "uv is not installed on this computer, but a command uses it, so the build and test check will fail."
+                : "uv.lock exists, so \"uv run pytest\" is the proposed test command, but uv is not installed on this computer.",
+                "Install uv (https://docs.astral.sh/uv/getting-started/installation/) and run the checks again, or use a test command that does not need it (for example a virtual environment and python -m pytest).")
+            : null;
     }
 
     /// <summary>Shows items from Azure DevOps for the draft's settings, so a person sees the query finds the right work.</summary>
@@ -276,11 +424,15 @@ public sealed partial class SetupService(WebUiOptions options)
             throw new SetupRefusedException(problems);
         }
 
-        // Cheap checks again on the server: a client cannot skip them. The build and tests were checked in step 2.
-        var result = await CheckAsync(5, draft with { RepositoryFolder = folder }, withHistory: false, ct).ConfigureAwait(false);
-        if (!result.Passed)
+        // Cheap checks again on the server: a client cannot skip them. The build and tests run only when no passed result
+        // exists for these values and this base commit; the server decides, a result from the browser is not looked at.
+        foreach (var step in new[] { 5, 2 })
         {
-            throw new SetupRefusedException([.. result.Checks.Where(c => c.Status == CheckLine.Fail).Select(c => $"{c.Name}: {c.Detail}")]);
+            var result = await CheckCoreAsync(step, draft with { RepositoryFolder = folder }, withHistory: false, force: false, ct).ConfigureAwait(false);
+            if (!result.Passed)
+            {
+                throw new SetupRefusedException([.. result.Checks.Where(c => c.Status == CheckLine.Fail).Select(c => $"{c.Name}: {c.Detail}")]);
+            }
         }
 
         var record = registry.Add(new NewProject(draft.Key, folder, NameOf(draft), draft.BaseBranch.Trim(), draft.TaskSource));
@@ -629,6 +781,11 @@ public sealed partial class SetupService(WebUiOptions options)
             "base branch" => "Use the name of a branch that exists in that repository, for example main. If it only exists on the server, run 'git fetch' first.",
             "writable paths" => "Change the writable paths above so that each one points at a folder or file that exists in the repository.",
             "context" => "Commit the listed context files to the base branch, or remove them from the context list.",
+            "build command" or "test command" when RequiresOtherPython(line.Detail) is { } versions =>
+                $"The project needs a different Python than the one found: {versions}. Install that Python version (or create a virtual environment with it) and make sure this command uses it, then check again.",
+            "build command" or "test command" when NoModuleRegex().Match(line.Detail) is { Success: true } missing =>
+                $"The dependencies are not installed in this interpreter (Python says: No module named {missing.Groups[1].Value}). " +
+                "Add an install step before the test command (for example 'python -m pip install -q -e .[dev] && ...'), or run it inside a virtual environment that has the dependencies installed.",
             "build command" => "Make the build pass on the base branch, or change the build command above.",
             "test command" => "Make the tests pass on the base branch, or change the test command above.",
             "config" => "Fix the value the line above names. It may be in an earlier step; the build and tests cannot be checked until the settings are valid.",
@@ -638,6 +795,24 @@ public sealed partial class SetupService(WebUiOptions options)
             _ => line.Fix,
         };
     }
+
+    /// <summary>"found X, needed Y" from pip's "requires a different Python: 3.12.10 not in '&lt;3.15,&gt;=3.14'", else null.</summary>
+    private static string? RequiresOtherPython(string detail)
+    {
+        if (!detail.Contains("requires a different Python", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var m = DifferentPythonRegex().Match(detail);
+        return m.Success ? $"found Python {m.Groups[1].Value}, needed {m.Groups[2].Value}" : "see the pip message above for the needed version";
+    }
+
+    [GeneratedRegex(@"No module named '?([\w.\-]+)'?", RegexOptions.IgnoreCase)]
+    private static partial Regex NoModuleRegex();
+
+    [GeneratedRegex(@"requires a different Python:\s*([\w.]+)\s+not in\s+'([^']+)'", RegexOptions.IgnoreCase)]
+    private static partial Regex DifferentPythonRegex();
 
     /// <summary>The checks write their logs into a temporary folder that is deleted afterwards, so a pointer to a log file would lead nowhere.</summary>
     private static string DropLogPointer(string detail) =>

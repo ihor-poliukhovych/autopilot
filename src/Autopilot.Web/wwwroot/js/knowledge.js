@@ -6,6 +6,7 @@ import { renderProposals } from './knowledge-proposals.js';
 import { renderEntry } from './knowledge-reader.js';
 import { renderEditor, isEditable } from './knowledge-editor.js';
 import { createSearch } from './knowledge-search.js';
+import { analysisAction } from './knowledge-analysis.js';
 
 export { diffLines } from './knowledge-proposals.js';
 
@@ -63,7 +64,8 @@ export async function render(ctx) {
   const newBtn = h('button', { type: 'button', class: 'sm primary', 'data-part': 'kb-new', onclick: () => startNew() }, 'New entry');
   left.append(h('section', { class: 'card kb-tree-card' },
     h('div', { class: 'kb-head' }, h('h2', {}, 'Knowledge'), count, h('span', { class: 'kb-head-actions' }, proposalsBtn, newBtn)),
-    search.box, search.results, treeBox));
+    search.box, search.results, treeBox,
+    analysisAction({ key, onProposals: () => select(null, { open: true }) })));
 
   function paintTree() {
     count.textContent = `${page.entries.length} ${page.entries.length === 1 ? 'entry' : 'entries'}`;
@@ -76,7 +78,16 @@ export async function render(ctx) {
     renderKbTree(treeBox, { groups: page.groups, selected: page.selected, expanded, onSelect: path => select(path) });
   }
 
+  // The number of proposals that wait, shown on the Proposals button.
+  async function loadWaiting() {
+    try {
+      const items = await get(`${api(key)}/proposals`);
+      proposalsBtn.textContent = items.length ? `Proposals (${items.length})` : 'Proposals';
+    } catch { /* the proposals view shows the error */ }
+  }
+
   async function loadTree() {
+    loadWaiting();
     try {
       const tree = await get(`${api(key)}/tree`);
       page.entries = flattenEntries(tree.roots);

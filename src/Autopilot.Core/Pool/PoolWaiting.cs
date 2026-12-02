@@ -39,6 +39,8 @@ public static class PoolWaitCodes
     public const string Paused = "paused";
     public const string TriageElsewhere = "triage-elsewhere";
     public const string AgentFailed = "agent-failed";
+    public const string BlockedFiles = "blocked-files";
+    public const string AlreadyDone = "already-done";
 }
 
 /// <summary>Why one task waits: its group, a reason code, the task it waits for (if any) and a short text.</summary>
@@ -143,6 +145,24 @@ public static partial class PoolWaiting
     private static PoolWaitReason OfParked(string id, ParkedTask parked)
     {
         var reason = parked.Reason ?? string.Empty;
+        // What the re-check says about a park comes first: the older words behind it must not decide the text.
+        if (reason.StartsWith(ParkTexts.BlockedPrefix, StringComparison.Ordinal))
+        {
+            var end = reason.IndexOf(". Allow it", StringComparison.Ordinal);
+            var what = end < 0 ? reason : "agents cannot " + reason[ParkTexts.BlockedPrefix.Length..end];
+            return new(id, PoolWaitGroup.You, PoolWaitCodes.BlockedFiles, null, Short(what) + ": allow it or edit it yourself");
+        }
+
+        if (reason.StartsWith(ParkTexts.StaysPrefix, StringComparison.Ordinal))
+        {
+            return new(id, PoolWaitGroup.You, PoolWaitCodes.Parked, null, "stays for you: " + Short(reason[ParkTexts.StaysPrefix.Length..]));
+        }
+
+        if (reason.StartsWith(ParkTexts.AlreadyDonePrefix, StringComparison.Ordinal))
+        {
+            return new(id, PoolWaitGroup.You, PoolWaitCodes.AlreadyDone, null, "already done? check the evidence, then close it");
+        }
+
         if (DependencyFailedPark().Match(reason) is { Success: true } failed)
         {
             var other = failed.Groups[1].Value;

@@ -11,6 +11,9 @@ namespace Autopilot.Core.Local;
 /// </summary>
 public sealed class LocalPublisher(string projectRoot, string? dataFolder = null) : IPublisher
 {
+    /// <summary>The draft's description in the run folder. A published run without it has no draft left to review.</summary>
+    public const string PullRequestFileName = "PULL_REQUEST.md";
+
     public async Task<PublishResult> PublishAsync(PublishRequest request, CancellationToken ct)
     {
         if (BlockingResults(request.Evidence) is { Count: > 0 } blocking)
@@ -27,7 +30,7 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             var gateJson = request.Report?.ToJson() ?? JsonSerializer.Serialize(request.Decision, ConfigLoader.JsonOptions);
             await File.WriteAllTextAsync(Path.Combine(folder, GateReport.FileName), gateJson, ct).ConfigureAwait(false);
             await File.WriteAllTextAsync(Path.Combine(folder, "evidence.json"), JsonSerializer.Serialize(request.Evidence, ConfigLoader.JsonOptions), ct).ConfigureAwait(false);
-            await File.WriteAllTextAsync(Path.Combine(folder, "PULL_REQUEST.md"), PullRequestText(request), ct).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(folder, PullRequestFileName), PullRequestText(request), ct).ConfigureAwait(false);
             return new PublishResult(true, folder, null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

@@ -1,7 +1,7 @@
 // Model and effort of the project, the pool or one task (task 315). The server resolves every value with
 // ModelResolver and names its source; this file only shows what it sends and posts what the person picked.
 import { get, put } from './api.js';
-import { h, clear, toast, busy } from './dom.js';
+import { h, clear, put as fill, toast, busy } from './dom.js';
 
 const SOURCE_TEXT = { cli: 'command line', task: 'task label', pool: 'pool', project: 'project', default: 'default' };
 
@@ -67,7 +67,7 @@ export function modelPanel({ url, level, onSaved } = {}) {
       });
     };
     clear(holder);
-    holder.append(
+    fill(holder,
       h('div', { class: 'purpose' }, intro),
       resolvedTable(view),
       view.problems.length ? h('ul', { class: 'banner bad model-problems', 'data-part': 'model-problems' }, view.problems.map(p => h('li', {}, p))) : null,

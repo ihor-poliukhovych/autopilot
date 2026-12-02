@@ -33,7 +33,10 @@ under the columns), the `/* ===== Pool page */` block of `app.css`. Tests: `Pool
   time on the task) and the Queue (position, id, title, what it waits for, Put back for an interrupted task, the row
   menu: move to top, up, down, open, remove) on the left; Events (time, event, text, newest first) and Settings in
   effect on the right. "Change" opens the settings panel in place (`aria-controls="pool-editor"`).
-- **Under the columns**: the integration branch block, parked tasks, answers in Autopilot mode, the master's decisions.
+- **Under the columns**: parked tasks, answers in Autopilot mode, the master's decisions. The Integration branch card is
+  gone (#613): the state bar has the branch, the final PR link (while open, else "Open the final PR (draft)…" once tasks
+  are merged) and a "N tasks merged" disclosure (`finalPrControl`, `mergedTasks` in `poolintegration.js`). A task's branch
+  is in the meta line of the task panel (Task and Pipeline tabs).
 
 ## Whom a task waits for (#523)
 

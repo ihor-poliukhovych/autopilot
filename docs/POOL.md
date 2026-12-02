@@ -242,8 +242,24 @@ tasks continue as after any kill.
 
 Every decision is stored (task, question, answer, reason, topic, time). `autopilot pool decisions`
 lists them; `pool decisions revert <id>` (or the button in the UI) takes the answer out of the task,
-puts the task back in the pool and counts the undo. That count will feed the trust levels.
+puts the task back in the pool (an answer given for you parks it for your answer) and counts the undo. That count
+will feed the trust levels.
 Parked tasks: `autopilot pool parked`, `pool unpark <id>`.
+
+**Parked tasks in Autopilot mode.** The pool looks at them again after a park, after a merge and at each
+self-check (D-067). A task comes back when a task it waited for has merged, and once after an infrastructure
+error. When its retries are used up:
+
+- if it needs a file the agents cannot write or delete, the park reason names it. Allow it in
+  `.autopilot/autopilot.json` or make the change yourself. Once it is allowed, the task gets one attempt;
+- else the master reads why it failed. The task gets one attempt when the base has a newer fix of the failed
+  tests, when they are unstable, or when the master has concrete notes, and code agrees. Otherwise the reason
+  starts with "Stays for you:". There is one such attempt per task until you put it back.
+
+A task that triage calls already done is checked: for each acceptance criterion a file, a line and a test that
+passes. The Inbox shows the result with **Close task** and **Not done, build it**; the pool never closes a task.
+Undo of a put-back parks the task again as it stood, and the pool leaves it until you put it back. Pause the pool
+first when the task is running.
 
 Questions are answered only for tasks kept in the workspace. For a project whose tasks live in a
 tracker the master cannot write the answer, so those tasks are parked.
@@ -338,6 +354,18 @@ need more rights for sign-in triggers) you get a note, and you can run `schedule
 
 The Pool page has the same: date, time, repeat, stop time, limit, a confirmation that describes
 what will happen, the next run, and a button to cancel.
+
+## The knowledge keeper after a run
+
+When a pool run merged something, the knowledge keeper reads the merged tasks and stores proposals (new entry,
+change as a diff, possibly stale, and an ADR when a default, a rule or a rejected option is not in the code). A
+second run happens once a day by the project schedule (`kb keeper --trigger daily`). It is skipped when nothing was
+merged since its last run, and it stops, with the reason recorded, when the pool's agent run budget is used up. It
+shares that budget with the pool.
+
+The end of a pool run prints how many proposals wait ("N knowledge proposal(s) wait for a person"), and the
+Proposals button on the Knowledge page shows the same count. Nothing is written to `docs/knowledge` or `docs/adr`
+until a person accepts a proposal.
 
 ## Running the pool from an app container
 

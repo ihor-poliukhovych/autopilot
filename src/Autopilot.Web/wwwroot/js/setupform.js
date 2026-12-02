@@ -1,7 +1,9 @@
 // The setup steps, shared by the add-project wizard (one step at a time) and the settings page (all at once).
 import { get, post } from './api.js';
-import { h, clear, field, badge, toast, busy } from './dom.js';
+import { h, clear, put, field, badge, toast, busy } from './dom.js';
 import { contextPicker } from './contextpicker.js';
+import { pipelineField } from './pipelinechoice.js';
+import { notWritable } from './pathcover.js';
 
 const getPath = (obj, path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), obj);
 function setPath(obj, path, value) {
@@ -230,8 +232,17 @@ export const STEPS = [
       const contextLines = lines(draft, 'context', 3);
       // When the folder was analyzed, the rule documents found on the base commit are offered as checkboxes, all off.
       const picker = ctx.analysis ? contextPicker(draft, ctx.analysis.context, ctx.contextWarning || '', list => { contextLines.value = list.join('\n'); }) : null;
+      const writableArea = lines(draft, 'writablePaths');
+      const notWritableLine = h('p', { class: 'muted small', 'data-part': 'not-writable' });
+      const drawNotWritable = () => {
+        const names = ctx.analysis ? notWritable(ctx.analysis.rootEntries, draft.writablePaths) : [];
+        notWritableLine.hidden = !names.length;
+        notWritableLine.textContent = names.length ? 'Not writable: ' + names.join(', ') + '. Root files are excluded unless a writable pattern covers them, so a task that changes one is refused.' : '';
+      };
+      writableArea.addEventListener('input', drawNotWritable);
+      drawNotWritable();
       return h('div', { class: 'form-grid' },
-        field('Writable paths', lines(draft, 'writablePaths'), 'One pattern per line, for example src/** and tests/**. The agent cannot write anywhere else.'),
+        field('Writable paths', h('div', { class: 'stack' }, writableArea, notWritableLine), 'One pattern per line, for example src/** and tests/**. The agent cannot write anywhere else.'),
         field('Risk paths', lines(draft, 'riskPaths', 7), 'Patterns for security, configuration and project files. The agent cannot write them either.'),
         field('Test files', lines(draft, 'testPaths', 5), 'Patterns that mark a test file for the gate, for example **/*.test.ts or **/*Tests/**. With "a source change must come with a test change" on, a change must touch one of them.'),
         picker,
@@ -337,6 +348,7 @@ export const STEPS = [
           path === 'triage' ? null : field('Allowed commands', lines(draft, `${path}.allowedCommands`, 6), 'One command per line. A shell command runs when it equals a line or starts with it followed by a space. The configured build and test commands are always allowed for the implementer.')));
       refresh();
       return h('div', { class: 'stack' },
+        pipelineField(draft),
         h('fieldset', {}, h('legend', {}, 'Agent identity'), h('div', { class: 'form-grid' },
           field('Name', text(draft, 'identity.name'), 'The author name of the agent\'s commits.'),
           field('Email', text(draft, 'identity.email'), 'An address without spaces, for example autopilot@localhost.'))),
@@ -414,7 +426,7 @@ export function elapsedText(ms) {
 }
 
 /** Runs the checks of a step and shows them in `target`. Resolves to the result (or null on a transport error). */
-export async function runChecks(step, draft, target, { projectKey } = {}) {
+export async function runChecks(step, draft, target, { projectKey, force = false } = {}) {
   clear(target);
   // The progress line shows how long the checks have been running; the timer stops when they end or fail.
   const started = Date.now();
@@ -423,10 +435,12 @@ export async function runChecks(step, draft, target, { projectKey } = {}) {
   target.append(h('p', {}, h('span', { class: 'spinner' }), ' Checking… ', elapsed, ' ', step === 2 || step === 6 ? h('span', { class: 'muted' }, 'The build and the tests run, this can take a few minutes.') : null));
   try {
     const result = projectKey
-      ? await post(`/projects/${encodeURIComponent(projectKey)}/setup/check`, { step, draft })
-      : await post('/wizard/check', { step, draft });
+      ? await post(`/projects/${encodeURIComponent(projectKey)}/setup/check`, { step, draft, force })
+      : await post('/wizard/check', { step, draft, force });
     clear(target);
-    target.append(h('p', {}, result.passed ? badge('All checks passed', 'ok') : badge('Something needs fixing', 'bad')), renderChecks(result));
+    put(target, h('p', {}, result.passed ? badge('All checks passed', 'ok') : badge('Something needs fixing', 'bad')),
+      result.reused ? h('p', { class: 'muted', 'data-part': 'reused-note' }, 'The build and the tests were not run again: the last passed result is reused because nothing they depend on changed. Press "Run the checks again" (or "Check this step") to run them for real.') : null,
+      renderChecks(result));
     return result;
   } catch (e) {
     clear(target);

@@ -23,6 +23,18 @@ public sealed class TasksPageRequestTests
     }
 
     [Fact]
+    public void New_task_form_warns_from_the_title_or_description_when_the_named_file_is_not_writable()
+    {
+        if (Run("new-task-warning") is not { } r) return;
+        Assert.Equal(1, r.GetProperty("setupCalls").GetInt32());
+        Assert.Equal("", r.GetProperty("empty").GetString());
+        Assert.Contains("CONTRIBUTING.md", r.GetProperty("fromBody").GetString(), StringComparison.Ordinal);
+        Assert.StartsWith("Not writable:", r.GetProperty("fromBody").GetString(), StringComparison.Ordinal);
+        Assert.Equal("", r.GetProperty("inside").GetString());
+        Assert.Contains("README.md", r.GetProperty("fromTitle").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Opening_a_task_by_address_does_not_reload_the_list_or_the_tree()
     {
         if (Run("deeplink") is not { } r) return;

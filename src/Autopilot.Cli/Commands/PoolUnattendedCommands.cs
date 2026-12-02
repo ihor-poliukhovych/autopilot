@@ -233,6 +233,9 @@ internal static class PoolUnattendedCommands
         }
 
         await context.Out.WriteLineAsync($"Report: {result.ReportPath}").ConfigureAwait(false);
+        // The only line outside the item's paths: the pool run is where "after a pool run" happens. The logic is in KbCommand.
+        await KbCommand.AfterPoolRunAsync(target, context, result.Done.Count, ct).ConfigureAwait(false);
+
         if (onlyOn is not null && (await schedule.ShowAsync(ct).ConfigureAwait(false))?.Plan.Repeat == ScheduleRepeats.None)
         {
             await schedule.RemoveAsync(ct).ConfigureAwait(false);
@@ -443,15 +446,18 @@ internal static class PoolUnattendedCommands
                 return ExitCodes.Failure;
             }
 
-            if (decision.Kind == DecisionKinds.Answer && target.LocalTasks is { } tasks && LocalTaskService.TryParseNumber(decision.WorkItemId, out var number) && tasks.Get(number) is { } task)
+            // The same undo as the web UI: a put-back parks the task again, an answer leaves the task.
+            if (!SelfAnsweredAudit.Undo(state, new PoolService(workspace, project.Key), target.LocalTasks, decision.Id, "person", DateTimeOffset.UtcNow))
             {
-                tasks.Update(number, null, MasterGuard.RetractAnswers(task.Body), "person");
+                await context.Error.WriteLineAsync($"Task {decision.WorkItemId} runs now, so its put-back cannot be undone. Pause the pool first.").ConfigureAwait(false);
+                return ExitCodes.Failure;
             }
 
-            state.Revert(decision.Id, DateTimeOffset.UtcNow);
-            state.Unpark(decision.WorkItemId);
-            new PoolService(workspace, project.Key).Add(decision.WorkItemId);
-            await context.Out.WriteLineAsync($"Undone. Task {decision.WorkItemId} is back in the pool; triage it again before the next run.").ConfigureAwait(false);
+            await context.Out.WriteLineAsync(decision.Kind == DecisionKinds.PutBack
+                ? $"Undone. Task {decision.WorkItemId} is parked again."
+                : decision.SelfAnsweredForHuman
+                    ? $"Undone. Task {decision.WorkItemId} is parked for your answer."
+                    : $"Undone. Task {decision.WorkItemId} is back in the pool; triage it again before the next run.").ConfigureAwait(false);
             return ExitCodes.Ok;
         });
         command.Subcommands.Add(revert);

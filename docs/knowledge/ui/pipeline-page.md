@@ -15,7 +15,7 @@ table row, the compact list item, the mini stepper and its label, the stats, the
 
 ## The page
 
-- **Bar**: the counts (Work items, Running, Needs you from the Inbox, Drafts to review, Not started, Stale triage)
+- **Bar**: the counts (Work items, Running, Needs you, Drafts to review, Not started, Stale triage)
   and the live indicator (reads every 10 s).
 - **Filters**: the shared chips State, Step, Next, Label and Owner, Running only, Clear, the search (#id or title
   words) and "N of M". All filters work on the loaded list; nothing is sent to the server.
