@@ -145,6 +145,31 @@ public sealed record PoolFailureConfig
 
     /// <summary>How long the pool stays paused after an infrastructure failure, in minutes.</summary>
     public int PauseMinutes { get; init; } = 30;
+
+    /// <summary>The most any kind of failure may be tried again.</summary>
+    public const int MaxRetries = 3;
+
+    /// <summary>
+    /// The retry table: rows by <see cref="StepFailureKind"/> name in camel case (<c>testFailure</c>, <c>network</c>), each
+    /// overriding the defaults of its kind. Without a row a kind uses <see cref="Retries"/> and <see cref="PauseMinutes"/>,
+    /// except the goal check, which already loops inside the run within its caps and defaults to no retry.
+    /// </summary>
+    public IReadOnlyDictionary<string, StepRetryPolicy> Steps { get; init; } = new Dictionary<string, StepRetryPolicy>();
+
+    /// <summary>The key of a kind in <see cref="Steps"/>.</summary>
+    public static string KeyOf(StepFailureKind kind) => char.ToLowerInvariant(kind.ToString()[0]) + kind.ToString()[1..];
+
+    /// <summary>The numbers for a kind: its row where set, else the default of the kind.</summary>
+    public ResolvedStepPolicy PolicyFor(StepFailureKind kind)
+    {
+        StepRetryPolicy? row = null;
+        Steps?.TryGetValue(KeyOf(kind), out row);
+        var retries = kind == StepFailureKind.GoalCheck ? 0 : Retries;
+        return new ResolvedStepPolicy(row?.Retries ?? retries, row?.WaitMinutes ?? PauseMinutes);
+    }
+
+    /// <summary>The highest number of retries any kind may use.</summary>
+    public int HighestRetries() => Enum.GetValues<StepFailureKind>().Max(k => PolicyFor(k).Retries);
 }
 
 public static class PoolFailureActions

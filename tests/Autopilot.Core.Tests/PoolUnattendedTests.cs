@@ -3,6 +3,7 @@ using Microsoft.Extensions.Time.Testing;
 using System.Text.Json;
 using Autopilot.Core.Config;
 using Autopilot.Core.Evals;
+using Autopilot.Core.Gate;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
@@ -673,6 +674,111 @@ public sealed class PoolUnattendedTests : IDisposable
         var always = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Rejected, "gate said no")));
         Assert.Empty(always.Done);
         Assert.Equal("3", Assert.Single(_state.Parked()).WorkItemId);
+    }
+
+    // Task 222: each kind of failure has its own retry policy.
+    private static ImplementResult Rejected(string id, string ruleId) =>
+        Result(id, ImplementOutcome.Rejected, "gate said no") with { Decision = new GateDecision(GateOutcome.Rejected, [new GateFinding(ruleId, "It failed.")]) };
+
+    [Fact]
+    public async Task A_test_failure_is_tried_again_as_often_as_its_row_says_and_every_retry_resumes_from_the_kept_attempt()
+    {
+        Add("1");
+        _config = _config with { OnFailure = new PoolFailureConfig { Steps = new Dictionary<string, StepRetryPolicy> { ["testFailure"] = new() { Retries = 2 } } } };
+        var calls = 0;
+
+        var result = await RunAsync(id => { calls++; return Task.FromResult(Rejected(id, "tests.pass")); });
+
+        Assert.Equal(3, calls);
+        Assert.Empty(result.Done);
+        Assert.Equal("1", Assert.Single(_state.Parked()).WorkItemId);
+        // Each retry goes through the task's retry preparation, which keeps the attempt's branch and checkpoint.
+        Assert.Equal(["1", "1"], _tasks.Retried);
+    }
+
+    [Fact]
+    public async Task Other_failures_keep_the_default_of_one_retry_while_a_test_failure_row_is_set()
+    {
+        Add("1");
+        _config = _config with { OnFailure = new PoolFailureConfig { Steps = new Dictionary<string, StepRetryPolicy> { ["testFailure"] = new() { Retries = 3 } } } };
+        var calls = 0;
+
+        await RunAsync(id => { calls++; return Task.FromResult(Rejected(id, "paths.protected")); });
+
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task A_failed_goal_check_is_not_tried_again_by_default_and_a_row_can_allow_it()
+    {
+        Add("1");
+        var calls = 0;
+        await RunAsync(id => { calls++; return Task.FromResult(Rejected(id, "goalcheck.failed")); });
+        Assert.Equal(1, calls);
+        Assert.Equal("1", Assert.Single(_state.Parked()).WorkItemId);
+
+        _state.Unpark("1");
+        Add("1");
+        _config = _config with { OnFailure = new PoolFailureConfig { Steps = new Dictionary<string, StepRetryPolicy> { ["goalCheck"] = new() { Retries = 1 } } } };
+        calls = 0;
+        await RunAsync(id => { calls++; return Task.FromResult(Rejected(id, "goalcheck.failed")); });
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task The_wait_after_a_network_failure_comes_from_its_row()
+    {
+        Add("1");
+        _config = _config with { OnFailure = new PoolFailureConfig { Steps = new Dictionary<string, StepRetryPolicy> { ["network"] = new() { WaitMinutes = 10 } } } };
+        _master.Classify = _ => new FailureVerdict(FailureKind.Infrastructure, string.Empty, "The network is down.", null);
+
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Failed, "could not reach the host")));
+
+        Assert.Equal(_clock.GetUtcNow().AddMinutes(10), _state.CurrentPause()!.RetryAt);
+    }
+
+    [Fact]
+    public async Task A_timeout_row_of_zero_makes_the_first_timeout_an_ordinary_failure()
+    {
+        Add("1");
+        _config = _config with { OnFailure = new PoolFailureConfig { Steps = new Dictionary<string, StepRetryPolicy> { ["timeout"] = new() { Retries = 0 } } } };
+        _master.Classify = _ => new FailureVerdict(FailureKind.Task, "Try again.", "It timed out.", null);
+        var timeout = "The implementer run failed: " + AgentTimeout.Message(TimeSpan.FromMinutes(60));
+
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Failed, timeout)));
+
+        // No free continuation: the master was asked at once, and the failure used the agent-failure retry.
+        Assert.NotEmpty(_state.Decisions());
+        Assert.Equal("1", Assert.Single(_state.Parked()).WorkItemId);
+    }
+
+    [Fact]
+    public void The_retry_table_is_read_from_the_file_and_checked()
+    {
+        var config = ConfigLoader.Parse("""{ "pool": { "onFailure": { "retries": 1, "steps": { "testFailure": { "retries": 2 }, "network": { "waitMinutes": 5 } } } } }""");
+        Assert.Empty(ConfigLoader.Validate(config));
+        var failure = config.Pool.OnFailure;
+        Assert.Equal(new ResolvedStepPolicy(2, 30), failure.PolicyFor(StepFailureKind.TestFailure));
+        Assert.Equal(new ResolvedStepPolicy(1, 5), failure.PolicyFor(StepFailureKind.Network));
+        Assert.Equal(new ResolvedStepPolicy(0, 30), failure.PolicyFor(StepFailureKind.GoalCheck));
+        Assert.Equal(new ResolvedStepPolicy(1, 30), failure.PolicyFor(StepFailureKind.AgentFailure));
+        Assert.Equal(2, failure.HighestRetries());
+
+        string[] Problems(string steps) => [.. ConfigLoader.Validate(ConfigLoader.Parse($$"""{ "pool": { "onFailure": { "steps": {{steps}} } } }"""))];
+        Assert.Contains(Problems("""{ "gossip": {} }"""), p => p.Contains("unknown kind \"gossip\"", StringComparison.Ordinal));
+        Assert.Contains(Problems("""{ "agentFailure": { "retries": 4 } }"""), p => p.Contains("agentFailure.retries", StringComparison.Ordinal));
+        Assert.Contains(Problems("""{ "network": { "waitMinutes": 0 } }"""), p => p.Contains("network.waitMinutes", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_failed_run_is_sorted_into_its_kind()
+    {
+        Assert.Equal(StepFailureKind.UsageLimit, StepFailures.Classify(Result("1", ImplementOutcome.Failed, "You have hit your limit")));
+        Assert.Equal(StepFailureKind.Timeout, StepFailures.Classify(Result("1", ImplementOutcome.Failed, AgentTimeout.Message(TimeSpan.FromMinutes(60)))));
+        Assert.Equal(StepFailureKind.GoalCheck, StepFailures.Classify(Rejected("1", "goalcheck.failed")));
+        Assert.Equal(StepFailureKind.TestFailure, StepFailures.Classify(Rejected("1", "greentest.failed")));
+        Assert.Equal(StepFailureKind.AgentFailure, StepFailures.Classify(Rejected("1", "paths.protected")));
+        Assert.Equal(StepFailureKind.AgentFailure, StepFailures.Classify(Result("1", ImplementOutcome.Failed, "boom")));
     }
 
     // Task 637: a run that ran out of its time is not a failure the first time; the next attempt continues the not finished work.

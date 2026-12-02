@@ -957,3 +957,34 @@ report the result (the model would declare success), and no cap on spend (a loop
 Consequences: the next slices are the site (a field on the task page that shows and sets the check and a round list) and
 spend for the whole run instead of the fix rounds only. The pipeline definitions have a new step id, so a custom
 definition without it never runs a goal check.
+
+## D-072 Each kind of failure has its own retry policy, in a table in the pool config (accepted, 2026-12-02)
+
+Context: task 222. The pool had one number, `pool.onFailure.retries`, for every failure of an agent run, and one wait,
+`pool.onFailure.pauseMinutes`. A network error, a usage limit, a failed test, a failed goal check (D-071) and a timeout
+fail for different reasons and cost differently to try again. Resuming already works: a retry goes through
+`PrepareRetryAsync`, which keeps the attempt's branch and `RunCheckpoint`, so a retried step continues from there
+(`pool.retry.continue`).
+
+Decision:
+
+- **A table by failure kind.** `pool.onFailure.steps` holds rows named by `StepFailureKind` in camel case: `network`,
+  `usageLimit`, `testFailure`, `goalCheck`, `agentFailure`, `mergeConflict`, `timeout`. A row sets `retries` (0 to 3) for
+  the kinds that run again and `waitMinutes` (at least 1) for the kinds that pause the pool. A field that is not set keeps
+  the default of its kind.
+- **Defaults are conservative and change nothing today.** Without a row a kind uses `onFailure.retries` (1) and
+  `onFailure.pauseMinutes` (30). The one exception is `goalCheck`, whose default is 0: the goal check already loops inside
+  the run within its own caps, so a retry would pay for the same loop again. A reset time that is known still wins over
+  `waitMinutes`.
+- **One counter.** The failures counted for a task (D-037) stay one number; each failure compares it with the retries of
+  its own kind. A timeout counts `timeout.retries` free continuations first, then is an `agentFailure`. A merge conflict
+  counts `mergeConflict.retries`, the first conflict still free.
+- **The kind comes from the result.** `StepFailures.Classify` reads the run's message and the gate findings
+  (`goalcheck.failed`, `tests.build`, `tests.pass`, `greentest.failed`, `slice.failed`); the pool master still decides
+  whether a failure is the task's own, infrastructure or an Autopilot defect.
+- **Replaced:** the single use of `onFailure.retries` and `onFailure.pauseMinutes` in the pool runner. The two keys stay as
+  the base numbers of the table, so no config file breaks.
+
+Out of scope, left for follow-up tasks: a "restart from step" action in the web UI and the CLI, and a new run state machine.
+
+Rejected: a separate retry path next to the old one, and a counter per kind (more state for the same behaviour).
