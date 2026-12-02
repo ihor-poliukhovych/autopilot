@@ -135,6 +135,8 @@ export async function render({ view, key, rest = [] }) {
   let stopped = false;
   let items = [];
   let status = null;
+  let pipelineName = '';
+  get(`${base(key)}/pipelines`).then(c => { pipelineName = c.currentName || ''; if (status) topView(); },() => { /* the header shows no pipeline */ });
   let counts = null;
   let showAllRows = false;
   let showAllEvents = false;
@@ -172,6 +174,7 @@ export async function render({ view, key, rest = [] }) {
         h('span', { class: 'pool-meta' },
           started ? `started ${hhmm(started)}` : plural(total, 'task') + ' in the pool',
           ` · ${plural(status?.settings?.concurrency ?? 1, 'slot')} · `, h('code', { class: 'pool-branch' }, branch),
+          pipelineName ? [' · ', h('span', { class: 'pool-pipeline', 'data-part': 'pool-pipeline', title: 'The pipeline of this project' }, `Pipeline: ${pipelineName}`)] : null,
           finalPr ? [' · ', finalPr] : null,
           merged ? [' · ', merged] : null)),
       h('div', { class: 'pool-actions' }, live, action,
