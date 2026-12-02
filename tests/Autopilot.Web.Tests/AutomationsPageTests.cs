@@ -1,0 +1,158 @@
+using System.Text.RegularExpressions;
+
+namespace Autopilot.Web.Tests;
+
+/// <summary>The Automations tab (task 585): the tab sits between Pool and Knowledge, the table has the columns of the design, the switch calls on and off, and the page reads itself every 10 s only while a run runs.</summary>
+public sealed class AutomationsPageTests
+{
+    private const string Api = """
+        export const calls = [];
+        const run = (state, needsLook = false) => ({ id: 1, state, startedAt: '2026-12-01T03:00:00Z', finishedAt: state === 'running' ? null : '2026-12-01T03:12:00Z', summary: 'Report written.', firstLine: 'Report written.', costUsd: 0.95, needsLook });
+        const row = (id, name, over) => ({ id, name, prompt: 'p', repeat: 'daily', at: '03:00', when: 'every day 03:00', model: null, timeLimitMinutes: 45,
+          mcpServers: [], extraWriteFolders: [], enabled: true, importedFrom: null, nextRun: '2026-12-02T03:00:00Z', needsLook: false, running: false,
+          lastRun: run('done'), last7: ['none', 'none', 'none', 'none', 'none', 'failed', 'done'], runs: [run('done')], ...over });
+        export let schedules = [
+          row('broken', 'Broken one', { needsLook: true, lastRun: run('failed', true), last7: ['done', 'done', 'done', 'done', 'done', 'stopped', 'failed'] }),
+          row('docs', 'Nightly docs', {}),
+          row('weekly', 'Weekly', { enabled: false, nextRun: null, lastRun: null, last7: ['none', 'none', 'none', 'none', 'none', 'none', 'none'], when: 'Mon 08:00' }),
+        ];
+        export const setRunning = on => { schedules = schedules.map(s => s.id === 'docs' ? { ...s, running: on, lastRun: run(on ? 'running' : 'done') } : s); };
+        export const get = async url => {
+          calls.push({ method: 'GET', url });
+          const one = schedules.find(s => url.endsWith('/schedules/' + s.id));
+          if (one) return one;
+          return { scheduler: 'Windows Task Scheduler', timeZone: 'Europe/Warsaw', on: 2, off: 1, needsLook: 1, mcpServers: [], schedules };
+        };
+        export const post = async (url, body) => { calls.push({ method: 'POST', url, body }); return {}; };
+        export const put = async () => ({});
+        export const del = async () => ({});
+        """;
+
+    private const string Setup = """
+        const intervals = [];
+        globalThis.setInterval = (fn, ms) => { const t = { fn, ms, live: true, unref() {} }; intervals.push(t); return t; };
+        globalThis.clearInterval = t => { if (t) t.live = false; };
+        globalThis.requestAnimationFrame = f => { f(); return 0; };
+        globalThis.document.hidden = false;
+        const api = await import('./api.js');
+        const page = await import('./automations.js');
+        const view = document.createElement('div');
+        const stop = await page.render({ view, key: 'k' });
+        const flush = () => new Promise(r => setTimeout(r, 0));
+        const polling = () => intervals.filter(t => t.live && t.ms === 10000).length;
+
+        """;
+
+    [Fact]
+    public void The_tab_sits_between_Pool_and_Knowledge()
+    {
+        var routes = File.ReadAllText(WwwrootFiles.FullPath("js/routes.js"));
+        var ids = Regex.Match(routes, @"TAB_IDS\s*=\s*\[(?<ids>[^\]]*)\]").Groups["ids"].Value;
+        Assert.Matches(@"'pool',\s*'automations',\s*'knowledge'", ids);
+
+        var app = File.ReadAllText(WwwrootFiles.FullPath("js/app.js"));
+        Assert.Matches(@"\['pool'[^\]]*\],\s*\['automations', 'Automations', automations\],\s*\['knowledge'", app);
+    }
+
+    [Fact]
+    public void The_table_has_the_design_columns_and_keeps_the_order_the_server_sent()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const heads = find(view, e => e.tag === 'th').map(text);
+            const rows = find(view, e => e.tag === 'tr' && e.attrs.tabindex === '0');
+            const chips = find(view, e => has(e, 'auto-head') || e.tag === 'h1').map(text);
+            const headText = text(find(view, e => has(e, 'auto-head'))[0]);
+            console.log(JSON.stringify({
+              heads, names: rows.map(e => text(find(e, c => has(c, 'name'))[0])),
+              first: text(rows[0]), second: text(rows[1]), off: [...rows[2].set].join(' '),
+              bars: rows.map(e => find(e, c => c.tag === 'i').map(c => [...c.set].join(''))),
+              switches: rows.map(e => find(e, c => has(c, 'auto-switch')).map(c => c.attrs['aria-checked'])),
+              headText,
+              hasNew: find(view, e => e.tag === 'button' && text(e) === 'New schedule').length,
+            }));
+            stop();
+            """, Api);
+        if (r is not { } v) return;
+        Assert.Equal(["Name", "When", "Next run", "Last run", "Last 7", "On"], v.GetProperty("heads").EnumerateArray().Select(x => x.GetString()!));
+        Assert.Equal(["Broken one", "Nightly docs", "Weekly"], v.GetProperty("names").EnumerateArray().Select(x => x.GetString()!));
+        Assert.Contains("broken", v.GetProperty("first").GetString(), StringComparison.Ordinal);
+        Assert.Contains("every day 03:00", v.GetProperty("second").GetString(), StringComparison.Ordinal);
+        Assert.Contains("$0.95", v.GetProperty("second").GetString(), StringComparison.Ordinal);
+        Assert.Contains("off", v.GetProperty("off").GetString(), StringComparison.Ordinal);
+        var bars = v.GetProperty("bars")[1].EnumerateArray().Select(x => x.GetString()!).ToArray();
+        Assert.Equal(["n", "n", "n", "n", "n", "f", ""], bars);
+        Assert.Equal(["true", "true", "false"], v.GetProperty("switches").EnumerateArray().Select(x => x[0].GetString()!));
+        var head = v.GetProperty("headText").GetString()!;
+        Assert.Contains("2 on", head, StringComparison.Ordinal);
+        Assert.Contains("1 off", head, StringComparison.Ordinal);
+        Assert.Contains("1 needs a look", head, StringComparison.Ordinal);
+        Assert.Contains("Windows Task Scheduler", head, StringComparison.Ordinal);
+        Assert.Contains("Europe/Warsaw", head, StringComparison.Ordinal);
+        Assert.Equal(1, v.GetProperty("hasNew").GetInt32());
+    }
+
+    [Fact]
+    public void The_switch_turns_a_schedule_off_or_on_through_the_API_without_opening_the_panel()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const rows = () => find(view, e => e.tag === 'tr' && e.attrs.tabindex === '0');
+            const sw = i => find(rows()[i], c => has(c, 'auto-switch'))[0];
+            sw(1).listeners.click({ stopPropagation() {} });
+            await flush();
+            sw(2).listeners.click({ stopPropagation() {} });
+            await flush();
+            console.log(JSON.stringify({
+              posts: api.calls.filter(c => c.method === 'POST').map(c => c.url),
+              panel: find(view, e => has(e, 'auto-panel')).length,
+            }));
+            stop();
+            """, Api);
+        if (r is not { } v) return;
+        Assert.Equal(["/projects/k/schedules/docs/off", "/projects/k/schedules/weekly/on"], v.GetProperty("posts").EnumerateArray().Select(x => x.GetString()!));
+        Assert.Equal(0, v.GetProperty("panel").GetInt32());
+    }
+
+    [Fact]
+    public void A_row_opens_the_panel_with_its_form_and_the_page_reads_every_10_s_only_while_a_run_runs()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const idle = polling();
+            api.setRunning(true);
+            // A manual read (what the page's refresh button does) sees the running run and starts the 10 s read.
+            await find(view, e => has(e, 'live'))[0].refresh();
+            const whileRunning = polling();
+            api.setRunning(false);
+            await find(view, e => has(e, 'live'))[0].refresh();
+            const after = polling();
+            const rows = find(view, e => e.tag === 'tr' && e.attrs.tabindex === '0');
+            rows[1].listeners.click();
+            await flush();
+            const panel = find(view, e => has(e, 'auto-panel'))[0];
+            const labels = find(panel, e => e.tag === 'label').map(e => text(e));
+            console.log(JSON.stringify({
+              idle, whileRunning, after,
+              labels: labels.map(t => t.slice(0, 10)),
+              buttons: find(panel, e => e.tag === 'button').map(text).filter(Boolean),
+              prompt: find(panel, e => e.tag === 'textarea' && e.attrs.id === 'auto-prompt').length,
+              runs: find(panel, e => has(e, 'auto-run')).length,
+            }));
+            stop();
+            """, Api);
+        if (r is not { } v) return;
+        Assert.Equal(0, v.GetProperty("idle").GetInt32());
+        Assert.Equal(1, v.GetProperty("whileRunning").GetInt32());
+        Assert.Equal(0, v.GetProperty("after").GetInt32());
+        var labels = string.Join('|', v.GetProperty("labels").EnumerateArray().Select(x => x.GetString()!));
+        foreach (var label in new[] { "Name", "Repeats", "At", "Prompt", "Model", "Stop after", "MCP serve", "Folders ou" })
+        {
+            Assert.Contains(label, labels, StringComparison.Ordinal);
+        }
+
+        var buttons = v.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()!).ToArray();
+        Assert.Contains("Save", buttons);
+        Assert.Contains("Run now", buttons);
+        Assert.Contains("Delete", buttons);
+        Assert.Equal(1, v.GetProperty("prompt").GetInt32());
+        Assert.Equal(1, v.GetProperty("runs").GetInt32());
+    }
+}

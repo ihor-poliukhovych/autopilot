@@ -1,0 +1,43 @@
+# How schedules run (the Automations tab)
+
+An automation is a prompt with a trigger: a time (`repeat` daily, weekdays or days), a single date (`repeat` none) or
+an event of the project. The decision is D-073.
+
+## One run
+
+- `autopilot schedule on <id>` installs one OS scheduler job per schedule, named `Autopilot <project> schedule <id>`
+  (Task Scheduler on Windows, crontab elsewhere). The job runs `autopilot schedule run <id> --project <key> --scheduled`.
+  A `--scheduled` start on a day the repeat does not include does nothing; a second one while a run is going prints
+  `already running` and exits 0.
+- The run is one headless Claude Code run in the project's repository folder: no worktree, no gate, no merge, no PR. The
+  prompt is the schedule's prompt, unchanged; only an event's facts, or why and next step, go above it.
+  `--permission-mode dontAsk` stays.
+- Tools: Read, Grep, Glob, Bash, Write, Edit, Skill, and the MCP servers picked on the schedule. The path guard allows the
+  repository folder and the schedule's extra write folders; everything else is denied.
+- It stops after the schedule's time limit (default 45 minutes); a stopped run counts as failed.
+
+## Where things are
+
+- Schedules and runs are in the workspace database (tables of `PromptScheduleStore`, per project).
+- The log of a run is a file under `schedule-runs` in the project's workspace folder; the page opens it from the run list.
+- Cost is the CLI's `total_cost_usd` (an API-price equivalent), shown as `$0.00`. The summary is the final text, first 2000
+  characters.
+
+## Needs a look
+
+A run needs a look when it failed, or when its final text matches `\b(stopped|halted|blocked)\b|остановлен|остановил`
+(ignore case). The tab lists such rows first.
+
+Such a run also reaches the Inbox: one item per schedule ("Schedule <name> stopped: <first line>", kind `schedule`, linked to
+the schedule). `ScheduleInbox.Entries` reads the latest finished run, so a second failure adds no second item and the next
+done run closes it.
+
+## The tab
+
+`GET/POST/PUT/DELETE /api/projects/{key}/schedules`, `/{id}/on`, `/off`, `/run`; writes need `X-Autopilot-Request: 1`. The
+page reads again every 10 s while a run is running (`js/automations.js`).
+
+## Why imports start off
+
+Importing from the Claude app is a one-time copy. The Claude app task keeps running until the person turns it
+off there, so an imported schedule starts off and nothing runs twice.

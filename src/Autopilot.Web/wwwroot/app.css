@@ -2164,6 +2164,68 @@ button.more { font-size: 12px; }
   .hdr-state:not([hidden]) + .header-live:not([hidden]) { padding-left: 0; border-left: 0; margin-left: 0; }
 }
 
+/* ===== Automations page (task 585): prompts that run on a schedule. Look: docs/design/schedules-page.html, tokens of the shared base. */
+.auto-page { display: grid; gap: 12px; }
+.auto-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.auto-head h1 { font-size: 20px; margin: 0 8px 0 0; }
+.auto-head .hint { margin: 0; }
+.auto-banner { display: flex; align-items: center; gap: 12px; margin: 12px 0; padding: 8px 14px; background: var(--blue-soft); border: 1px solid var(--line); border-radius: 8px; }
+.auto-import { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+.auto-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
+.auto-main.with-panel { grid-template-columns: minmax(0, 1fr) 440px; }
+.auto-main .panel-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line-soft); font-weight: 700; }
+.auto-main .panel-head.flat { padding: 0 0 6px; border: 0; }
+.auto-main .panel-head .muted { font-weight: 400; }
+.auto-table table { width: 100%; border-collapse: collapse; }
+.auto-table th { text-align: left; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--line-soft); }
+.auto-table td { padding: 9px 10px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
+.auto-table tbody tr { cursor: pointer; }
+.auto-table tbody tr:hover td { background: var(--raised); }
+.auto-table tr.sel td { background: var(--sel); }
+.auto-table tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--blue); }
+.auto-table tr.off td { color: var(--faint); }
+.auto-table .name { font-weight: 600; }
+.auto-table .sub, .auto-page .sub { color: var(--faint); font-size: 12px; }
+.auto-table .mono, .auto-panel .mono { font-family: var(--mono); font-size: 12px; }
+.auto-runs { display: inline-flex; gap: 3px; }
+.auto-runs i { width: 8px; height: 14px; border-radius: 2px; background: var(--green); display: inline-block; }
+.auto-runs i.f { background: var(--red); }
+.auto-runs i.s { background: var(--amber); }
+.auto-runs i.r { background: var(--blue); }
+.auto-runs i.n { background: var(--unlit); }
+.auto-switch { all: unset; box-sizing: border-box; width: 30px; height: 16px; border-radius: 999px; background: var(--unlit); position: relative; display: inline-block; cursor: pointer; }
+.auto-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); transition: left .12s; }
+.auto-switch.on { background: var(--green); }
+.auto-switch.on::after { left: 16px; }
+.auto-switch:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.auto-body { padding: 12px 14px; display: grid; gap: 12px; }
+.auto-panel label.f { display: grid; gap: 4px; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); font-weight: 600; }
+.auto-panel label.f[hidden], .auto-panel .days[hidden] { display: none; }
+.auto-panel input, .auto-panel select, .auto-panel textarea { font: inherit; color: var(--text); background: var(--log); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; text-transform: none; letter-spacing: 0; }
+.auto-panel textarea { font-family: var(--mono); font-size: 12px; min-height: 60px; resize: vertical; }
+.auto-panel textarea#auto-prompt { min-height: 130px; }
+.auto-panel input[readonly] { color: var(--faint); }
+.auto-panel .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
+.auto-panel .days { display: flex; gap: 3px; }
+.auto-panel .days button { min-height: 0; height: 26px; padding: 0 7px; font-size: 12px; color: var(--faint); }
+.auto-panel .days button[aria-pressed="true"] { background: var(--blue-soft); color: var(--link); border-color: transparent; }
+.auto-panel .tags { display: flex; gap: 6px; flex-wrap: wrap; text-transform: none; letter-spacing: 0; }
+.auto-panel .tag { height: 24px; min-height: 0; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.auto-panel .tag.on { background: var(--blue-soft); color: var(--link); border-color: transparent; }
+.auto-panel .hint { text-transform: none; letter-spacing: 0; font-weight: 400; margin: 0; }
+.auto-actions { display: flex; gap: 8px; align-items: center; }
+.auto-run-item { border-top: 1px solid var(--line-soft); }
+.auto-run { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 14px 92px minmax(0, 1fr) 54px; gap: 8px; padding: 7px 0; align-items: baseline; cursor: pointer; }
+.auto-run:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.auto-run .d { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+.auto-run .d.f { background: var(--red); }
+.auto-run .d.s { background: var(--amber); }
+.auto-run .d.run { background: var(--blue); }
+.auto-run .bad-text { color: var(--red); }
+.auto-log { margin: 0 0 8px; padding: 8px 10px; background: var(--log); border: 1px solid var(--line-soft); border-radius: 6px; font: 12px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.auto-log[hidden] { display: none; }
+@media (max-width: 1100px) { .auto-main.with-panel { grid-template-columns: minmax(0, 1fr); } }
+
 /* Settings page (settings.js): stats strip, a 340px left column with one 36px row per group and the Save panel,
    group header bands on the right. Every rule is scoped to .settings-page; 44px touch sizes are in the touch block. */
 .settings-page .settings-stats { height: auto; min-height: 34px; flex-wrap: wrap; justify-content: flex-start; gap: var(--sp-4) var(--sp-16); padding: var(--sp-6) var(--sp-12); }
