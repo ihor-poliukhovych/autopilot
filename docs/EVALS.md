@@ -100,3 +100,13 @@ infrastructure error are not graded: pass rate and means use the graded runs onl
 
 Runs use the Claude subscription's usage limits. `--runs` and the roles' tool-call limits
 are the only cost controls.
+
+## Lab line in the pull request description
+
+A change to prompts or autopilot rules changes how the agent behaves, so it should be measured, not trusted.
+When the diff touches a file in a `prompts` folder, `.claude/`, `docs/autonomy.md` or `docs/decisions/`, the
+pull request description gets a "Lab" section with the line `Lab: not run.` and the files that triggered it.
+Run `autopilot eval --runs N` and put the pass rate, turns and tokens from its report in that line.
+
+The line only reports. No gate rule blocks a pull request for a missing eval; that can be added once the count
+of such changes merged without a run shows it is needed.
