@@ -137,12 +137,15 @@ public sealed class GitPusher(Uri organizationUrl) : IGitPusher
 
     private static Dictionary<string, string?> AuthEnvironment(AzureDevOpsCredential credential) => new()
     {
-        ["GIT_CONFIG_COUNT"] = "2",
+        ["GIT_CONFIG_COUNT"] = "3",
         ["GIT_CONFIG_KEY_0"] = "http.extraHeader",
         ["GIT_CONFIG_VALUE_0"] = credential.ToGitExtraHeader(),
         // No credential helper: nothing may prompt for, or store, a password during this call.
         ["GIT_CONFIG_KEY_1"] = "credential.helper",
         ["GIT_CONFIG_VALUE_1"] = string.Empty,
+        // A redirect is not followed, so the header cannot travel to another host.
+        ["GIT_CONFIG_KEY_2"] = "http.followRedirects",
+        ["GIT_CONFIG_VALUE_2"] = "false",
     };
 
     /// <summary>Refuses anything that is not a plain branch name under the agent prefix.</summary>
