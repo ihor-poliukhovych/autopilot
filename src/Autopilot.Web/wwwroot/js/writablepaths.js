@@ -49,6 +49,11 @@ export function filesNamed(text) {
     const name = m[1].replace(/^\.\//, '').replace(/\.+$/, '');
     if (!SKIP.test(name) && !found.includes(name)) found.push(name);
   }
+  // The upper-case name of a root doc without its extension ("a short CONTRIBUTING note") names that file too.
+  for (const m of withoutLinks.matchAll(/(?<![\w./-])(README|CONTRIBUTING|CHANGELOG)(?![\w./-])/g)) {
+    const name = `${m[1]}.md`;
+    if (!found.includes(name)) found.push(name);
+  }
   return found;
 }
 

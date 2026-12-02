@@ -17,6 +17,7 @@ public sealed class WritablePathsTests
           line: m.notWritableText(w),
           covered: m.notWritableText(['*.md']),
           warning: m.outsideWarning('docs: add a short CONTRIBUTING note\nUpdate CONTRIBUTING.md and README.md', w),
+          bare: m.outsideWarning('docs: add a short CONTRIBUTING note', w),
           inside: m.outsideWarning('fix src/app/main.ts and tests/a_test.py', w),
           link: m.outsideWarning('see https://example.com/guide.html and version 3.14.2', w),
           named: m.filesNamed('edit docs/guide.md, then src/x.cs.'),
@@ -77,6 +78,7 @@ public sealed class WritablePathsTests
         if (Run() is not { } r) return;
         var warning = r.GetProperty("warning").GetString()!;
         Assert.StartsWith("CONTRIBUTING.md, README.md are not writable in this project", warning, StringComparison.Ordinal);
+        Assert.StartsWith("CONTRIBUTING.md is not writable in this project", r.GetProperty("bare").GetString(), StringComparison.Ordinal);
         Assert.Equal(string.Empty, r.GetProperty("inside").GetString());
         Assert.Equal(string.Empty, r.GetProperty("link").GetString());
         Assert.Equal(["docs/guide.md", "src/x.cs"], r.GetProperty("named").EnumerateArray().Select(e => e.GetString()).ToArray());
