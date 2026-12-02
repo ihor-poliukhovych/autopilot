@@ -248,6 +248,16 @@ public sealed partial class SetupService(WebUiOptions options)
                 }
             }
 
+            if (withBuild && await PythonVersionLineAsync(folder, ct).ConfigureAwait(false) is { } pythonLine)
+            {
+                lines.Add(pythonLine);
+            }
+
+            if (withBuild && await UvLineAsync(draft, folder, ct).ConfigureAwait(false) is { } uvLine)
+            {
+                lines.Add(uvLine);
+            }
+
             var all = await RunDoctorAsync(checkDraft, folder, skipBuild: !withBuild || hit is not null, ct).ConfigureAwait(false);
             if (hit is not null && !all.Any(l => l.Name == "config" && l.Status == CheckLine.Fail))
             {
@@ -293,6 +303,69 @@ public sealed partial class SetupService(WebUiOptions options)
         var passed = lines.All(l => l.Status != CheckLine.Fail)
             && Required(step).All(name => lines.Any(l => l.Name == name && l.Status is CheckLine.Ok or CheckLine.Warn));
         return new StepCheckResult(step, passed, lines, reused);
+    }
+
+    /// <summary>
+    /// A warning when requires-python, .python-version or uv.lock does not fit the interpreter found. It comes before the
+    /// build and test check, which takes long and would only fail with an unrelated error. Null when nothing conflicts.
+    /// </summary>
+    private async Task<CheckLine?> PythonVersionLineAsync(string folder, CancellationToken ct)
+    {
+        var requirements = PythonVersionCheck.Requirements(folder);
+        if (requirements.Count == 0)
+        {
+            return null;
+        }
+
+        string? found;
+        try
+        {
+            found = options.PythonVersion is { } probe
+                ? await probe(folder, ct).ConfigureAwait(false)
+                : (await Autopilot.Core.Process.ShellRunner.RunAsync("python --version", folder, TimeSpan.FromSeconds(10), ct: ct).ConfigureAwait(false)) is { Succeeded: true } r ? r.Output : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            found = null;
+        }
+
+        return PythonVersionCheck.Warning(requirements, found) is { } warning
+            ? new CheckLine(CheckLine.Warn, "python version", warning,
+                "Install the Python version the project asks for and make the build and test commands use it (for example through a virtual environment made with it), or check the files above if the requirement is wrong.")
+            : null;
+    }
+
+    /// <summary>
+    /// When a command uses uv, or uv.lock exists, says whether uv is installed. A warning when it is missing: the
+    /// proposed "uv run pytest" cannot run without it. Null when uv is not needed or is installed.
+    /// </summary>
+    private async Task<CheckLine?> UvLineAsync(ProjectDraft draft, string folder, CancellationToken ct)
+    {
+        static bool UsesUv(string command) => command.TrimStart().StartsWith("uv ", StringComparison.OrdinalIgnoreCase) || command.Contains("&& uv ", StringComparison.OrdinalIgnoreCase);
+        var uses = UsesUv(draft.BuildCommand ?? string.Empty) || UsesUv(draft.TestCommand ?? string.Empty);
+        if (!uses && !File.Exists(Path.Combine(folder, "uv.lock")))
+        {
+            return null;
+        }
+
+        string? found;
+        try
+        {
+            found = options.UvVersion is { } probe
+                ? await probe(folder, ct).ConfigureAwait(false)
+                : (await Autopilot.Core.Process.ShellRunner.RunAsync("uv --version", folder, TimeSpan.FromSeconds(10), ct: ct).ConfigureAwait(false)) is { Succeeded: true } r ? r.Output : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            found = null;
+        }
+
+        return string.IsNullOrWhiteSpace(found)
+            ? new CheckLine(CheckLine.Warn, "uv", uses
+                ? "uv is not installed on this computer, but a command uses it, so the build and test check will fail."
+                : "uv.lock exists, so \"uv run pytest\" is the proposed test command, but uv is not installed on this computer.",
+                "Install uv (https://docs.astral.sh/uv/getting-started/installation/) and run the checks again, or use a test command that does not need it (for example a virtual environment and python -m pytest).")
+            : null;
     }
 
     /// <summary>Shows items from Azure DevOps for the draft's settings, so a person sees the query finds the right work.</summary>
@@ -708,6 +781,11 @@ public sealed partial class SetupService(WebUiOptions options)
             "base branch" => "Use the name of a branch that exists in that repository, for example main. If it only exists on the server, run 'git fetch' first.",
             "writable paths" => "Change the writable paths above so that each one points at a folder or file that exists in the repository.",
             "context" => "Commit the listed context files to the base branch, or remove them from the context list.",
+            "build command" or "test command" when RequiresOtherPython(line.Detail) is { } versions =>
+                $"The project needs a different Python than the one found: {versions}. Install that Python version (or create a virtual environment with it) and make sure this command uses it, then check again.",
+            "build command" or "test command" when NoModuleRegex().Match(line.Detail) is { Success: true } missing =>
+                $"The dependencies are not installed in this interpreter (Python says: No module named {missing.Groups[1].Value}). " +
+                "Add an install step before the test command (for example 'python -m pip install -q -e .[dev] && ...'), or run it inside a virtual environment that has the dependencies installed.",
             "build command" => "Make the build pass on the base branch, or change the build command above.",
             "test command" => "Make the tests pass on the base branch, or change the test command above.",
             "config" => "Fix the value the line above names. It may be in an earlier step; the build and tests cannot be checked until the settings are valid.",
@@ -717,6 +795,24 @@ public sealed partial class SetupService(WebUiOptions options)
             _ => line.Fix,
         };
     }
+
+    /// <summary>"found X, needed Y" from pip's "requires a different Python: 3.12.10 not in '&lt;3.15,&gt;=3.14'", else null.</summary>
+    private static string? RequiresOtherPython(string detail)
+    {
+        if (!detail.Contains("requires a different Python", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var m = DifferentPythonRegex().Match(detail);
+        return m.Success ? $"found Python {m.Groups[1].Value}, needed {m.Groups[2].Value}" : "see the pip message above for the needed version";
+    }
+
+    [GeneratedRegex(@"No module named '?([\w.\-]+)'?", RegexOptions.IgnoreCase)]
+    private static partial Regex NoModuleRegex();
+
+    [GeneratedRegex(@"requires a different Python:\s*([\w.]+)\s+not in\s+'([^']+)'", RegexOptions.IgnoreCase)]
+    private static partial Regex DifferentPythonRegex();
 
     /// <summary>The checks write their logs into a temporary folder that is deleted afterwards, so a pointer to a log file would lead nowhere.</summary>
     private static string DropLogPointer(string detail) =>

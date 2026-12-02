@@ -38,6 +38,35 @@ public sealed class SetupHintTests
     }
 
     [Fact]
+    public void A_missing_module_failure_says_the_dependencies_are_not_installed_in_this_interpreter()
+    {
+        var line = new CheckLine(CheckLine.Fail, "test command", "python -m pytest failed\n  | /usr/bin/python: No module named pytest",
+            "Make the tests pass on the base branch, or change the test command in .autopilot/autopilot.json.");
+
+        var fix = SetupService.PlainFix(line)!;
+
+        Assert.Contains("not installed in this interpreter", fix, StringComparison.Ordinal);
+        Assert.Contains("No module named pytest", fix, StringComparison.Ordinal);
+        Assert.Contains("virtual environment", fix, StringComparison.Ordinal);
+        Assert.Contains("install step", fix, StringComparison.Ordinal);
+        Assert.DoesNotContain("Make the tests pass on the base branch", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_different_python_failure_names_the_needed_and_the_found_version()
+    {
+        var line = new CheckLine(CheckLine.Fail, "build command",
+            "pip failed\n  | ERROR: Package 'maintplan' requires a different Python: 3.12.10 not in '<3.15,>=3.14'",
+            "Fix commands.build.");
+
+        var fix = SetupService.PlainFix(line)!;
+
+        Assert.Contains("3.12.10", fix, StringComparison.Ordinal);
+        Assert.Contains("<3.15,>=3.14", fix, StringComparison.Ordinal);
+        Assert.Contains("different Python", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_step_check_shows_the_remote_copy_hint_for_a_base_branch_warning()
     {
         await using var ui = new UiFixture();
@@ -108,7 +137,7 @@ public sealed class SetupHintTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "setupform.js", "contextpicker.js", "dom.js" })
+            foreach (var name in new[] { "setupform.js", "contextpicker.js", "dom.js", "pathcover.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));

@@ -118,6 +118,7 @@ globalThis.__api = {
         // Task 1 went through the pipeline, task 2 did not.
         cards: { 1: { dots: [], stages: [], detail: { meta: [], result: '-', note: '-' }, outsideAutopilot: false }, 2: { dots: [], stages: [], detail: { meta: [], result: '-', note: '-' }, outsideAutopilot: true } } };
     }
+    if (path.endsWith('/setup')) return { writablePaths: ['src/**', 'tests/**'] };
     if (path.endsWith('/tasks/9/card')) return { item: { id: 9, title: 'Task nine', lastRun: null }, card: { dots: [], stages: [], detail: { meta: [], result: '-', note: '-' }, outsideAutopilot: false } };
     const m = /\/tasks\/(\d+)$/.exec(path);
     if (m) return { task: { id: Number(m[1]), number: Number(m[1]), title: `Task ${m[1]}`, body: '', labels: [], state: 'open', closed: false, author: 'me', createdAt: null }, triage: null, triageJob: null, comments: [], history: [] };
@@ -360,6 +361,26 @@ switch (scenario) {
     result = { opened, stillOpen: open(), posts, title: walk(form).find(e => e.tagName === 'input' && e.getAttribute('maxlength')).value,
       body: walk(form).filter(e => e.tagName === 'textarea')[0].value };
     stop();
+    break;
+  }
+  case 'new-task-warning': {
+    // Task 595: the New task form reads the writable paths from /setup and warns from the title or the description.
+    const { view, stop } = await mount([]);
+    view.querySelectorAll('.tb-new')[0].fire('click'); await settle();
+    const form = walk(view).find(e => e.tagName === 'form' && e.hasClass('card'));
+    const warn = walk(form).find(e => e.getAttribute('data-part') === 'nonwritable-warning');
+    const title = walk(form).find(e => e.tagName === 'input' && e.getAttribute('maxlength'));
+    const body = walk(form).filter(e => e.tagName === 'textarea')[0];
+    const shown = () => (warn.hidden ? '' : warn.textContent);
+    const empty = shown();
+    body.value = 'Update CONTRIBUTING.md with the review steps'; body.fire('input');
+    const fromBody = shown();
+    body.value = 'Change src/App/Program.cs'; body.fire('input');
+    const inside = shown();
+    body.value = ''; title.value = 'docs: fix README.md'; title.fire('input');
+    const fromTitle = shown();
+    stop();
+    result = { setupCalls: calls.filter(c => c === 'GET /setup').length, empty, fromBody, inside, fromTitle };
     break;
   }
   case 'group-run-summary': {
