@@ -203,10 +203,15 @@ public static partial class DoctorCommand
 
         // Config.
         AutopilotConfig? config = null;
+        var configProblem = "needs a valid config";
         try
         {
             var loaded = ConfigLoader.Load(projectRoot, options.DataFolder);
             var problems = ConfigLoader.Validate(loaded);
+            if (problems.Count > 0)
+            {
+                configProblem = $"needs a valid config; the setting to fix: {problems[0]}";
+            }
             if (problems.Count == 0)
             {
                 config = loaded;
@@ -228,7 +233,7 @@ public static partial class DoctorCommand
         GitClient? git = isRepoRoot ? new GitClient(projectRoot) : null;
         if (config is null || git is null)
         {
-            await Report(new CheckResult(CheckStatus.Skip, "base branch", "needs a valid config and a git repository")).ConfigureAwait(false);
+            await Report(new CheckResult(CheckStatus.Skip, "base branch", git is null && config is not null ? "needs a git repository" : configProblem)).ConfigureAwait(false);
         }
         else
         {
@@ -293,7 +298,7 @@ public static partial class DoctorCommand
         // Modules.
         if (config is null)
         {
-            await Report(new CheckResult(CheckStatus.Skip, "work items", "needs a valid config")).ConfigureAwait(false);
+            await Report(new CheckResult(CheckStatus.Skip, "work items", configProblem)).ConfigureAwait(false);
         }
         else
         {
@@ -629,7 +634,7 @@ public static partial class DoctorCommand
         int? total;
         if (counts.Found)
         {
-            countText = $", {counts.Total} tests, {counts.Skipped} skipped (from TRX)";
+            countText = $", {counts.Total} .NET test{(counts.Total == 1 ? string.Empty : "s")} counted (only .NET TRX results are counted), {counts.Skipped} skipped";
             total = counts.Total;
         }
         else
