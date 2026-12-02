@@ -281,6 +281,24 @@ switch (scenario) {
     result = { dts, dds, buttons, body, comments, formBefore, formText };
     break;
   }
+  case 'untriaged-next': {
+    // Task 597: a not-triaged task shows a "Run triage" button that starts triage and a hint line; a triaged one shows neither.
+    const part = (view, p) => walk(view).filter(e => e.getAttribute('data-part') === p);
+    const triageButton = view => walk(view).find(e => e.tagName === 'button' && ['run-triage', 'triage-task'].includes(e.getAttribute('data-action')));
+    const first = await mount(['2']);
+    const btn = triageButton(first.view);
+    const untriaged = { action: btn?.getAttribute('data-action'), text: btn?.textContent, hint: part(first.view, 'next-hint').map(e => e.textContent) };
+    btn.fire('click'); await settle();
+    const posts = sent.map(s => s.path);
+    first.stop();
+    state.rich = true;
+    const second = await mount(['2']);
+    const tbtn = triageButton(second.view);
+    const triaged = { action: tbtn?.getAttribute('data-action'), text: tbtn?.textContent, hint: part(second.view, 'next-hint').length };
+    second.stop();
+    result = { untriaged, triaged, posts };
+    break;
+  }
   case 'at-page': {
     // #601: the AT show as their own list under the story, the triage criteria in another list marked "from triage".
     state.rich = true;
