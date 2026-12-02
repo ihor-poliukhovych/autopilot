@@ -336,6 +336,11 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot schedule import`: Copy the Claude app scheduled tasks into schedules, once; they start off
   - `autopilot schedule tick`: Run the event automations whose event happened and has not fired yet
 - `autopilot runs`: List the implement runs: the gate's verdict and what a person decided
+- `autopilot feedback`: Send a feedback or error report from a script: add (preview only), confirm, list, show
+  - `autopilot feedback add`: Redact and store a report and print it exactly as it would be sent; sends nothing
+  - `autopilot feedback confirm`: Send the previewed text, unchanged; there is no --yes, preview first
+  - `autopilot feedback list`: List the stored reports, newest first
+  - `autopilot feedback show`: Show one report: status, redacted text, adapter result and what it created
 - `autopilot stats`: How often the gate and the person agreed (the base for trust levels)
 - `autopilot decide`: Record whether a person merged or rejected a run's draft, so agreement with the gate can be counted
 - `autopilot mcp`: MCP servers that Claude Code starts during an agent run
