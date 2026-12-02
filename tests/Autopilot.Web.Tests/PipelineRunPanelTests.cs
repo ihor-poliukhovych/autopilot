@@ -167,7 +167,8 @@ public sealed class PipelineRunPanelTests
     public void Pool_projects_and_tasks_links_point_to_pipeline_not_the_runs_list()
     {
         var pool = File.ReadAllText(Wwwroot("js/pool.js"));
-        Assert.DoesNotContain("}/runs`", pool); // #648: the header menu is gone; the Pipeline is its own tab
+        // The header menu with Add tasks / Open the Pipeline was removed (owner, 2 Dec): the tabs already do that.
+        Assert.DoesNotContain("'More pool actions'", pool);
         Assert.Contains("href: pipelineTaskHref(key, s.id)", pool);
         Assert.DoesNotContain("}/runs`", pool);
         var projects = File.ReadAllText(Wwwroot("js/projects.js"));

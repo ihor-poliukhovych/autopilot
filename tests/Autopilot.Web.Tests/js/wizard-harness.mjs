@@ -160,7 +160,7 @@ const count = p => calls.filter(c => c === p).length;
 
 const all = (el, out = []) => { for (const c of el.children || []) if (c instanceof FakeElement) { out.push(c); all(c, out); } return out; };
 const button = (view, text) => all(view).find(e => e.tagName === 'button' && e.textContent === text);
-const fieldInput = (view, label) => all(view).find(e => e.className === 'field' && e.children[0]?.textContent === label)?.children[1];
+const fieldInput = (view, label) => all(view).find(e => e.className === 'field' && e.children[0]?.textContent.startsWith(label))?.children[1];
 const folderInput = view => all(view).find(e => e.tagName === 'input' && e.attrs['aria-label'] === 'Repository folder');
 const click = async el => { await Promise.all(fire(el, 'click')); await settle(); };
 const type = (el, value) => { el.value = value; fire(el, 'input'); };
@@ -254,7 +254,7 @@ switch (scenario) {
     const view = await mount();
     await analyze(view, 'C:\\code\\demo');
     const before = !!saved('c:/code/demo');
-    const pending = fire(button(view, 'Choose another folder'), 'click');
+    const pending = fire(button(view, 'Choose another folder (start again)'), 'click');
     await settle();
     await click(button(elements.dialog, 'Start again'));
     await Promise.all(pending); await settle();
@@ -286,9 +286,10 @@ switch (scenario) {
     const text = () => view.textContent;
     const afterRun = { outdated: text().includes('Out of date'), createEnabled: !create().disabled, round: text().includes('Round 1') };
     type(fieldInput(view, 'Display name'), 'Edited');
-    const afterEdit = { outdated: text().includes('Out of date'), editedText: text().includes('A value changed after these checks ran'), shownRound: text().includes('Round 1'), createEnabled: !create().disabled };
+    const afterEdit = { outdated: text().includes('Out of date'), editedText: text().includes('A value changed after these checks ran'), shownRound: text().includes('Round 1'), noPassedVerdict: !text().includes('All checks passed'), createEnabled: !create().disabled };
     type(fieldInput(view, 'Display name'), 'Edited again');
-    const markers = all(view).filter(e => e.className === 'stale').length;
+    const markers = all(view).filter(e => e.attrs['data-part'] === 'check-verdict' && e.textContent.includes('Out of date')).length;
+    const greyed = all(view).some(e => e.className === 'outdated');
 
     // Run the checks again, held open: Create is disabled and the progress line counts the elapsed time.
     holdChecks = true;
@@ -316,7 +317,7 @@ switch (scenario) {
     await release(); await Promise.all(again); await settle();
     const editedDuringRun = { duringEditCreateDisabled, createEnabled: !create().disabled, outdated: text().includes('Out of date'), round: text().includes('Round 3') };
     stop();
-    result = { afterRun, afterEdit, markers, during, done, editedDuringRun };
+    result = { afterRun, afterEdit, markers, greyed, during, done, editedDuringRun };
     break;
   }
   case 'summary-running': {
@@ -405,7 +406,8 @@ switch (scenario) {
       defaultSteps: { stepCount: view.textContent.includes('Step 1 of 6'), strip: li(), link: !!button(view, 'Show everything on one page'), addButton: !!button(view, 'Add this project'), stored: store.get('autopilot.wizard.view') ?? null, checks: count('POST /wizard/check') },
     };
     // the check result renders right below the step's fields, before the buttons
-    await click(button(view, 'Check this step'));
+    await click(button(view, 'Check and continue')); // the check passes and step 2 opens
+    await click(button(view, 'Back'));              // step 1 shows its last result below the fields
     const live = all(view).find(e => e.attrs['aria-live'] === 'polite');
     const sibling = live.parentNode.children[live.parentNode.children.indexOf(live) + 1];
     o.resultBelowFields = { hasResult: live.textContent.includes('Round 1'), nextIsButtons: sibling?.className === 'row' };
@@ -455,14 +457,14 @@ switch (scenario) {
     await analyze(view, 'C:\\code\\demo');
     const first = !!button(view, 'Show everything on one page');
     await toReview(view);
-    const pending = fire(button(view, 'Choose another folder'), 'click');
+    const pending = fire(button(view, 'Choose another folder (start again)'), 'click');
     await settle();
     await click(button(elements.dialog, 'Start again'));
     await Promise.all(pending); await settle();
     await analyze(view, 'C:\\code\\other');
     const inReview = !!button(view, 'Go through the settings step by step') && !!button(view, 'Add this project');
     store.delete('autopilot.wizard.view');
-    const p2 = fire(button(view, 'Choose another folder'), 'click');
+    const p2 = fire(button(view, 'Choose another folder (start again)'), 'click');
     await settle();
     await click(button(elements.dialog, 'Start again'));
     await Promise.all(p2); await settle();
@@ -512,46 +514,82 @@ switch (scenario) {
     break;
   }
   case 'account-held': {
-    // The /claude/account answer is pending: Analyze is off and a click or Enter sends nothing.
+    // The /claude/account answer is pending: Analyze stays on and works at once; the answer is read once, in the background.
     holdAccount = true;
     const view = await mount();
     const btn = () => button(view, 'Analyze the folder');
-    const o = { duringDisabled: btn().disabled, duringReason: all(view).find(e => e.attrs['data-part'] === 'analyze-reason').textContent };
+    const o = { duringDisabled: btn().disabled, duringState: all(view).find(e => e.attrs['data-part'] === 'account-state').textContent };
     type(folderInput(view), 'C:\\code\\demo');
     await click(btn());
-    const enter = { type: 'keydown', target: folderInput(view), key: 'Enter', preventDefault() {}, stopPropagation() {} };
-    for (const fn of folderInput(view).listeners.keydown) await fn(enter);
-    await settle();
     o.duringAnalyzePosts = count('POST /wizard/analyze');
-    o.duringMessage = all(view).find(e => e.attrs['data-part'] === 'analyze-blocked')?.textContent ?? '';
-    o.duringStillDisabled = btn().disabled;
     o.accountCallsDuring = count('GET /claude/account');
     holdAccount = false;
     await releaseAccount();
-    o.afterDisabled = btn().disabled;
-    o.afterMessage = !!all(view).find(e => e.attrs['data-part'] === 'analyze-blocked');
-    o.afterNotice = !!all(view).find(e => e.attrs['data-part'] === 'account-notice')?.firstChild;
     o.accountCalls = count('GET /claude/account');
-    await click(btn());
-    o.analyzed = count('POST /wizard/analyze');
     stop();
     result = o;
     break;
   }
   case 'account-blocked-click': {
-    // Signed out: a click or Enter on Analyze shows the reason and sends no request; Analyze stays disabled.
+    // Signed out: Analyze still works (the analysis needs no sign-in); the notice stays.
     account = { loggedIn: false, problem: 'Claude Code is not signed in on this computer.', signInCommand: 'claude auth login' };
     const view = await mount();
     const btn = button(view, 'Analyze the folder');
     type(folderInput(view), 'C:\\code\\demo');
     await click(btn);
-    const enter = { type: 'keydown', target: folderInput(view), key: 'Enter', preventDefault() {}, stopPropagation() {} };
-    for (const fn of folderInput(view).listeners.keydown) await fn(enter);
+    result = { disabled: btn.disabled, posts: count('POST /wizard/analyze') };
+    stop();
+    break;
+  }
+  case 'account-cached': {
+    // A signed-in answer is kept for ten minutes: coming back to the folder step (or opening the page again) reads nothing.
+    let view = await mount();
+    const first = count('GET /claude/account');
+    await analyze(view, 'C:\\code\\demo');
+    const pending = fire(button(view, 'Choose another folder (start again)'), 'click');
     await settle();
-    result = {
-      disabled: btn.disabled, posts: count('POST /wizard/analyze'),
-      message: all(view).find(e => e.attrs['data-part'] === 'analyze-blocked')?.textContent ?? '',
-    };
+    await click(button(elements.dialog, 'Start again'));
+    await Promise.all(pending); await settle();
+    const afterBack = count('GET /claude/account');
+    stop(); stop = null;
+    view = await mount();
+    const afterReopen = count('GET /claude/account');
+    tick(11 * 60 * 1000);
+    stop(); stop = null;
+    view = await mount();
+    const afterExpiry = count('GET /claude/account');
+    stop();
+    result = { first, afterBack, afterReopen, afterExpiry };
+    break;
+  }
+  case 'name-kept-on-change-event': {
+    // A value set by a change event only (no keystroke) reaches the draft: it survives "Show everything on one page".
+    const view = await mount();
+    await analyze(view, 'C:\\code\\demo');
+    const input = fieldInput(view, 'Display name');
+    input.value = 'Motionly';
+    fire(input, 'change');
+    await toReview(view);
+    const review = fieldInput(view, 'Display name')?.value;
+    await toSteps(view);
+    result = { review, back: fieldInput(view, 'Display name')?.value };
+    stop();
+    break;
+  }
+  case 'tabs-and-analyze-again': {
+    // Every step tab opens its step; "Analyze again" reads the same folder again and drops the edits.
+    const view = await mount();
+    await analyze(view, 'C:\\code\\demo');
+    const tabs = all(view).filter(e => e.tagName === 'button' && e.className.includes('step-tab')).map(e => e.textContent);
+    await click(all(view).find(e => e.className.includes('step-tab') && e.textContent === '3. Paths'));
+    const onStep3 = view.textContent.includes('Step 3 of 6');
+    await click(all(view).find(e => e.className.includes('step-tab') && e.textContent === '1. Folder'));
+    type(fieldInput(view, 'Display name'), 'Edited');
+    const pending = fire(button(view, 'Analyze again'), 'click');
+    await settle();
+    await click(button(elements.dialog, 'Analyze again'));
+    await Promise.all(pending); await settle();
+    result = { tabs, onStep3, analyzed: count('POST /wizard/analyze'), displayName: fieldInput(view, 'Display name')?.value, folderStep: !!folderInput(view), buttons: [!!button(view, 'Choose another folder (start again)'), !!button(view, 'Analyze again')], noCheckThis: !button(view, 'Check this step') };
     stop();
     break;
   }
@@ -576,8 +614,7 @@ switch (scenario) {
     const text = () => view.textContent;
     const part = name => all(view).find(e => e.attrs['data-part'] === name);
     const state = () => ({
-      notice: !!part('account-notice')?.firstChild, text: part('account-notice')?.textContent ?? '', reason: part('analyze-reason')?.textContent ?? '',
-      analyzeDisabled: button(view, 'Analyze the folder').disabled, checkAgain: !!button(view, 'Check again'), signIn: !!button(view, 'Sign in'),
+      notice: !!part('account-notice')?.firstChild, text: part('account-notice')?.textContent ?? '',       analyzeDisabled: button(view, 'Analyze the folder').disabled, state: part('account-state')?.textContent ?? '', checkAgain: !!button(view, 'Check again'), signIn: !!button(view, 'Sign in'),
       commandBox: all(view).some(e => e.className === 'copy-box'), claimsSignedIn: /is signed in|signed in\./i.test(part('account-notice')?.textContent ?? ''),
     });
     const o = { first: state(), accountCalls: count('GET /claude/account'), otherCalls: calls.filter(c => c !== 'GET /claude/account') };

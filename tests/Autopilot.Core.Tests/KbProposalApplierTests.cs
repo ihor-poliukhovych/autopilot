@@ -197,4 +197,53 @@ public sealed class KbProposalApplierTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(_repo, "docs", "other")));
         Assert.Empty(Directory.GetFiles(Path.Combine(_repo, "docs", "knowledge")));
     }
+
+    private const string Doc = "---\ntitle: Mode\n---\n# Mode\n\n## What the pool does\n- one\n- two\n\n## Other\n- three\n";
+
+    [Fact]
+    public void ApplyDiff_numbered_header_still_works()
+    {
+        var diff = "--- a/x.md\n+++ b/x.md\n@@ -7,2 +7,3 @@\n - one\n+- one and a half\n - two\n";
+        Assert.Contains("- one\n- one and a half\n- two", KbProposalApplier.ApplyDiff(Doc, diff));
+    }
+
+    [Fact]
+    public void ApplyDiff_section_name_header_applies_by_content()
+    {
+        var result = KbProposalApplier.ApplyDiff(Doc, "@@ ## What the pool does\n - two\n+- two and a half\n \n ## Other\n");
+        Assert.Contains("- two\n- two and a half\n\n## Other", result);
+        var two = KbProposalApplier.ApplyDiff(Doc, "@@ ## A\n - one\n+- x\n@@ ## B\n-- three\n+- four\n");
+        Assert.Contains("- x", two);
+        Assert.Contains("- four", two);
+        Assert.DoesNotContain("- three", two);
+    }
+
+    [Fact]
+    public void ApplyDiff_ambiguous_or_missing_block_is_refused_with_the_first_old_line()
+    {
+        var twice = "a\nsame\nb\nsame\n";
+        var ambiguous = Assert.Throws<KbProposalException>(() => KbProposalApplier.ApplyDiff(twice, "@@ x\n-same\n+other\n"));
+        Assert.Contains("hunk 1", ambiguous.Message);
+        Assert.Contains("same", ambiguous.Message);
+        var missing = Assert.Throws<KbProposalException>(() => KbProposalApplier.ApplyDiff(twice, "@@ x\n-nothing here\n+y\n"));
+        Assert.Contains("hunk 1 does not match the file", missing.Message);
+        Assert.Contains("nothing here", missing.Message);
+    }
+
+    [Fact]
+    public void CannotApplyReason_flags_a_diff_that_does_not_match_and_accept_refuses_a_flagged_proposal()
+    {
+        Write("docs/knowledge/mode.md", Doc);
+        var good = new KbProposal(KbProposalKind.ChangeEntry, "docs/knowledge/mode.md", "@@ ## S\n - one\n+- uno\n", ["7"]);
+        Assert.Null(KbProposalApplier.CannotApplyReason(_repo, good));
+        var bad = new KbProposal(KbProposalKind.ChangeEntry, "docs/knowledge/mode.md", "@@ ## S\n-- gone\n+- y\n", ["7"]);
+        var reason = KbProposalApplier.CannotApplyReason(_repo, bad);
+        Assert.NotNull(reason);
+        var stored = _store.Add(bad, reason)!;
+        Assert.True(stored.NeedsRewrite);
+        Assert.True(_store.Get(stored.Id)!.NeedsRewrite);
+        var ex = Assert.Throws<KbProposalException>(() => Accept(stored.Id));
+        Assert.Contains("needs a rewrite", ex.Message);
+        Assert.Equal(KbProposalStatus.Pending, _store.Get(stored.Id)!.Status);
+    }
 }

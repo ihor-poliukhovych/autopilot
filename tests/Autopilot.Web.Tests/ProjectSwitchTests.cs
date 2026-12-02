@@ -86,13 +86,13 @@ public sealed class ProjectSwitchTests
     }
 
     [Fact]
-    public void Rows_carry_the_source_and_the_counters_and_a_missing_count_is_zero()
+    public void Rows_carry_the_source_and_the_counters_and_a_missing_count_is_loading()
     {
         if (Run("counts") is not { } r) return;
         var items = r.GetProperty("items").EnumerateArray().ToArray();
         Assert.Equal(["local", "azure", "local"], items.Select(i => i.GetProperty("source").GetString()!).ToArray());
-        Assert.Equal([2, 3, 0], items.Select(i => i.GetProperty("inbox").GetInt32()).ToArray());
-        Assert.Equal([1, 0, 0], items.Select(i => i.GetProperty("running").GetInt32()).ToArray());
+        Assert.Equal([2, 3, -1], items.Select(i => i.GetProperty("inbox").ValueKind == System.Text.Json.JsonValueKind.Null ? -1 : i.GetProperty("inbox").GetInt32()).ToArray()); // not read yet: loading, not 0
+        Assert.Equal([1, 0, -1], items.Select(i => i.GetProperty("running").ValueKind == System.Text.Json.JsonValueKind.Null ? -1 : i.GetProperty("running").GetInt32()).ToArray());
     }
 
     [Fact]
@@ -163,7 +163,7 @@ public sealed class ProjectSwitchTests
         Assert.False(r.GetProperty("addInList").GetBoolean());
         Assert.Equal("BUTTON", r.GetProperty("addIsButton").GetString());
         var parts = r.GetProperty("dividerBeforeAdd").GetString()!.Split('|');
-        Assert.Equal(["ps-list", "ps-divider", "ps-add"], parts);
+        Assert.Equal(["ps-list", "ps-legend", "ps-divider", "ps-add"], parts);
     }
 
     [Fact]

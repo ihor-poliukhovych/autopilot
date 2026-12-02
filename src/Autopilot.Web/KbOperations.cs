@@ -41,6 +41,8 @@ public sealed class KbOperations
         diff = p.Kind == KbProposalKind.ChangeEntry ? p.Content : null,
         content = p.Content,
         p.Reason,
+        needsRewrite = p.NeedsRewrite,
+        rewriteReason = p.RewriteReason,
         p.SourceTaskIds,
         status = p.Status.ToString().ToLowerInvariant(),
         p.CreatedAt,

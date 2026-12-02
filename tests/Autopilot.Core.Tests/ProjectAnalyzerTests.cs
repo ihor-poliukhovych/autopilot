@@ -280,6 +280,36 @@ public sealed class ProjectAnalyzerTests
     }
 
     [Fact]
+    public async Task A_root_package_json_does_not_hide_a_web_app_in_a_subfolder()
+    {
+        using var folder = new AnalyzerFolder("motionly");
+        folder.File("Motionly.slnx").File("src/Api/Api.csproj").File("web/src/main.tsx")
+            .File("package.json", """{ "scripts": { "build": "dotnet build && npm --prefix web run build", "test": "dotnet test && npm --prefix web test" } }""")
+            .File("web/package.json", """{ "scripts": { "build": "vite build", "test": "vitest run" } }""").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal(["dotnet:.", "node:.", "node:web"], a.Stacks.Select(s => $"{s.Kind}:{s.Path}").ToArray());
+        Assert.Contains(a.WritablePaths, p => p.Value == "web/src/**");
+        // The root scripts run both stacks, so they lead; the .NET commands stay as the other choice.
+        Assert.Equal("npm install && npm run build", a.Build?.Value);
+        Assert.Equal("npm test", a.Test?.Value);
+        Assert.Contains(a.Build?.Alternatives ?? [], x => x.StartsWith("dotnet build", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_subfolder_that_is_a_workspace_of_the_root_is_not_a_second_stack()
+    {
+        using var folder = new AnalyzerFolder("mono");
+        folder.File("package.json", """{ "workspaces": ["apps/*"], "scripts": { "build": "tsc", "test": "vitest" } }""")
+            .File("apps/web/package.json", """{ "scripts": { "build": "vite build" } }""").File("apps/web/src/a.ts").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal(["node:."], a.Stacks.Select(s => $"{s.Kind}:{s.Path}").ToArray());
+    }
+
+    [Fact]
     public async Task A_folder_that_is_not_a_git_repository_is_analyzed_and_flagged()
     {
         using var folder = new AnalyzerFolder("loose-files");

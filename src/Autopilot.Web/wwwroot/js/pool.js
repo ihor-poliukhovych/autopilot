@@ -2,7 +2,7 @@ import { get, post, put as putJson } from './api.js';
 import { openSettingsDialog, saveSession } from './pooleditor.js';
 import { h, clear, put, toast, emptyState, ask, liveIndicator } from './dom.js';
 import { statusDot } from './ui.js';
-import { pipelineHref, pipelineTaskHref } from './pipelinelink.js';
+import { pipelineTaskHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
 import { modelPanel } from './modelpanel.js';
 import { selfCheckLine, selfCheckBanner } from './poolselfcheck.js';

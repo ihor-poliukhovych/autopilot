@@ -1,0 +1,135 @@
+using System.Diagnostics;
+using System.Text.Json;
+
+namespace Autopilot.Web.Tests;
+
+/// <summary>
+/// Runs the real js/markdown.js, js/attachments.js and js/imageviewer.js in Node on a tiny fake DOM: how a task
+/// description renders as Markdown, how its images become one grid of tiles, and how the viewer behaves.
+/// The tests do nothing on a machine without Node.
+/// </summary>
+public sealed class TaskDescriptionUiTests
+{
+    private const string Setup = """
+        class Node {}
+        class Text extends Node { constructor(t) { super(); this.data = t; } get textContent() { return this.data; } }
+        class El extends Node {
+          constructor(tag) { super(); this.tagName = tag; this.attrs = {}; this.children = []; this.listeners = {}; this.className = ''; this.hidden = false; this.style = {}; this.disabled = false; this.parent = null; }
+          setAttribute(k, v) { this.attrs[k] = String(v); }
+          removeAttribute(k) { delete this.attrs[k]; }
+          getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+          addEventListener(t, f) { (this.listeners[t] ||= []).push(f); }
+          append(...c) { for (const x of c) { if (x instanceof El) x.parent = this; this.children.push(x); } }
+          remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); this.parent = null; }
+          focus() { document.activeElement = this; }
+          fire(t, ev = {}) { const e = { preventDefault() { this.prevented = true; }, target: this, ...ev }; for (const f of this.listeners[t] || []) f(e); return e; }
+          click(ev = {}) { return this.fire('click', ev); }
+          get textContent() { return this.children.map(c => c.textContent).join(''); }
+          set textContent(v) { this.children = [new Text(v)]; }
+        }
+        globalThis.Node = Node;
+        const docListeners = {};
+        globalThis.document = {
+          createElement: t => new El(t), createTextNode: t => new Text(t), body: new El('body'), activeElement: null,
+          addEventListener: (t, f) => (docListeners[t] ||= []).push(f),
+          removeEventListener: (t, f) => { docListeners[t] = (docListeners[t] || []).filter(x => x !== f); },
+        };
+        const key = (k, extra = {}) => { const ev = { key: k, prevented: false, preventDefault() { this.prevented = true; }, ...extra }; for (const f of [...(docListeners.keydown || [])]) f(ev); return ev; };
+        const all = (el, out = []) => { out.push(el); for (const c of el.children) if (c instanceof El) all(c, out); return out; };
+        const tags = (el, t) => all(el).filter(e => e.tagName === t);
+        const N1 = '0123456789abcdef0123456789abcdef.png';
+        const N2 = 'f'.repeat(32) + '.jpg';
+        const render = text => m.descriptionNodes(text, 'demo')[0];
+        const shape = el => el.children.map(c => c.tagName);
+        """;
+
+    private static string? Run(string body)
+    {
+        var module = new Uri(WwwrootFiles.FullPath("js/attachments.js")).AbsoluteUri;
+        var script = Setup + $"\nconst m = await import('{module}');\n{body}";
+        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        info.ArgumentList.Add("--input-type=module");
+        info.ArgumentList.Add("-e");
+        info.ArgumentList.Add(script);
+        Process? started;
+        try { started = Process.Start(info); }
+        catch (System.ComponentModel.Win32Exception) { return null; }
+
+        using var process = started ?? throw new InvalidOperationException("node did not start");
+        var output = process.StandardOutput.ReadToEnd();
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, error);
+        return JsonDocument.Parse(output).RootElement.GetRawText();
+    }
+
+    [Fact]
+    public void Every_markdown_element_becomes_a_node()
+    {
+        var r = Run("""
+            const root = render('# Title\n\nSome **bold**, *it* and `code` here.\n\n- one\n- two\n\n1. first\n2. second\n\n> quoted\n\n---\n\n```\nlet a = 1 < 2;\n```');
+            console.log(JSON.stringify([shape(root), tags(root, 'strong')[0].textContent, tags(root, 'em')[0].textContent,
+              tags(root, 'code').map(c => c.textContent), tags(root, 'li').length, tags(root, 'blockquote')[0].textContent,
+              tags(root, 'pre')[0].textContent]));
+            """);
+        if (r is null) return;
+        Assert.Equal("""[["h1","p","ul","ol","blockquote","hr","pre"],"bold","it",["code","let a = 1 < 2;"],4,"quoted","let a = 1 < 2;"]""", r);
+    }
+
+    [Fact]
+    public void Html_stays_text_and_only_http_links_are_links()
+    {
+        var r = Run("""
+            const root = render('<script>x</script> <b>y</b> [ok](https://example.com/a?b=1) [bad](javascript:alert(1)) [d](data:text/html,x) [rel](/tasks/1) ![remote](https://example.com/p.png) ![x](javascript:alert(1))');
+            const links = tags(root, 'a');
+            console.log(JSON.stringify([tags(root, 'script').length, tags(root, 'b').length, tags(root, 'img').length,
+              links.map(a => a.attrs.href), links.map(a => a.attrs.rel), links.map(a => a.attrs.target),
+              root.textContent.includes('<script>x</script> <b>y</b>'), root.textContent.includes('[bad](javascript:alert(1))')]));
+            """);
+        if (r is null) return;
+        Assert.Equal("""[0,0,0,["https://example.com/a?b=1","https://example.com/p.png"],["noopener noreferrer","noopener noreferrer"],["_blank","_blank"],true,true]""", r);
+    }
+
+    [Fact]
+    public void Neighbouring_images_form_one_grid_and_a_single_image_is_one_tile()
+    {
+        var r = Run("""
+            const many = render(`Shots:\n![a](attachment:${N1})\n![b](attachment:${N2}) ![c](attachment:${N1})\n\n![d](attachment:${N2})\n\nThen text ![e](attachment:${N1}) more`);
+            const grids = all(many).filter(e => e.className === 'desc-grid');
+            const one = render(`![only](attachment:${N1})`);
+            const tile = tags(one, 'a')[0];
+            console.log(JSON.stringify([shape(many), grids.map(g => g.children.length), shape(one), tags(one, 'a').length,
+              tile.className.includes('desc-tile'), tags(tile, 'span')[0].textContent, tile.attrs.href.endsWith(N1)]));
+            """);
+        if (r is null) return;
+        Assert.Equal("""[["p","div","p","div","p"],[4,1],["div"],1,true,"only",true]""", r);
+    }
+
+    [Fact]
+    public void The_viewer_opens_moves_closes_and_returns_the_focus()
+    {
+        var r = Run("""
+            const root = render(`![a](attachment:${N1}) ![b](attachment:${N2}) ![c](attachment:${N1})`);
+            const tiles = tags(root, 'a');
+            tiles[1].focus();
+            const click = tiles[1].click();
+            const viewer = () => document.body.children.find(c => c.className === 'iv');
+            const title = () => tags(viewer(), 'span').find(s => s.className === 'iv-title').textContent.replace(/[^\x20-\x7e]/g, '|');
+            const opened = [!!viewer(), click.prevented, title()];
+            key('ArrowRight'); const afterNext = title();
+            key('ArrowRight'); const wrapped = title();
+            key('ArrowLeft'); const afterPrev = title();
+            const next = tags(viewer(), 'button').find(b => b.className.includes('iv-next')); next.click();
+            const byButton = title();
+            const original = tags(viewer(), 'a')[0];
+            const keep = [original.attrs.target, original.attrs.href.endsWith(N1) || original.attrs.href.endsWith(N2)];
+            key('Escape');
+            const closed = !viewer(); const back = document.activeElement === tiles[1];
+            tiles[0].click({ ctrlKey: true }); const modified = !viewer();
+            tiles[0].click(); const overlay = viewer(); overlay.fire('click', { target: overlay });
+            console.log(JSON.stringify([opened, afterNext, wrapped, afterPrev, byButton, keep, closed, back, modified, !viewer()]));
+            """);
+        if (r is null) return;
+        Assert.Equal("""[[true,true,"b | 2 of 3"],"c | 3 of 3","a | 1 of 3","c | 3 of 3","a | 1 of 3",["_blank",true],true,true,true,true]""", r);
+    }
+}

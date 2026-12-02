@@ -1,9 +1,9 @@
 import { get, post } from './api.js';
-import { signInButton, signInGuide, commandBox } from './claudeaccount.js';
+import { signInButton, signInGuide, commandBox, cachedAccount } from './claudeaccount.js';
 import { h, clear, put, toast, busy, badge, field, ask } from './dom.js';
 import { connectAzureDevOps } from './connect.js';
 import { repoAssetsBlock } from './repoassets.js';
-import { STEPS, runChecks, analyzeFolder, renderChecks, evidenceBox, needsBox, identityFields } from './setupform.js';
+import { STEPS, runChecks, analyzeFolder, renderChecks, needsBox, identityFields, verdictLine, markOutdated } from './setupform.js';
 import { namingBlock } from './naming.js';
 import { leaveGuard } from './taskedit-guard.js';
 import { wizardDrafts } from './wizard-draft.js';
@@ -111,14 +111,46 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     draw();
   };
 
-  const chooseAnotherButton = () => h('button', { type: 'button', onclick: async () => {
-    if (await ask({ title: 'Start again?', body: 'Your changes on this page and the draft saved in this browser are dropped, and the folder is analyzed again.', confirm: 'Start again' })) {
+  // Reads the folder again (nothing is written) and replaces the draft by the new analysis.
+  const runAnalysis = async folder => {
+    const found = await analyzeFolder(folder);
+    folderText = folder;
+    draft = found.draft;
+    analysis = found.analysis;
+    contextWarning = found.contextWarning;
+    naming = found.naming ?? null;
+    // Local tasks stay the default; a detected Azure DevOps remote is offered as the labelled alternative, its values kept in the draft.
+    draft.taskSource = 'local';
+    passed.clear();
+    last.clear();
+    earlier.clear();
+    mode = readView();
+    step = 1;
+  };
+
+  // Back to the empty first screen to pick another folder. Nothing is analyzed here.
+  const chooseAnotherButton = () => h('button', { type: 'button', 'data-part': 'choose-another', onclick: async () => {
+    if (await ask({ title: 'Start again?', body: 'Your changes on this page and the draft saved in this browser are dropped, and you go back to the first screen to choose a folder.', confirm: 'Start again' })) {
       drafts.remove(folderText);
       draft = null;
       mode = 'folder';
       draw();
     }
-  } }, 'Choose another folder');
+  } }, 'Choose another folder (start again)');
+
+  // The same folder is read again; the settings you changed here are replaced by what the folder says now.
+  const analyzeAgainButton = () => {
+    const button = h('button', { type: 'button', 'data-part': 'analyze-again' }, 'Analyze again');
+    button.addEventListener('click', async () => {
+      if (!await ask({ title: 'Analyze again?', body: 'Your changes on this page and the draft saved in this browser are dropped, and the same folder is read again.', confirm: 'Analyze again' })) return;
+      await busy(button, async () => {
+        const folder = folderText;
+        drafts.remove(folder);
+        try { await runAnalysis(folder); draw(); } catch (e) { toast(e.message, true); }
+      });
+    });
+    return button;
+  };
 
   const earlierNote = () => h('p', {}, badge('From earlier', 'info'), ' ', h('span', { class: 'muted' }, 'These results were saved when you were here before. The checks run again before the project is created.'));
 
@@ -127,37 +159,29 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     const input = h('input', { type: 'text', class: 'mono', placeholder: 'C:\\code\\my-app  or  /home/me/my-app', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Repository folder' });
     input.value = folderText;
     const message = h('div', { 'aria-live': 'polite' });
-    const analyze = h('button', { class: 'primary', type: 'button', disabled: true }, 'Analyze the folder');
-    // The agent CLI account (task 614): checked once when the step opens, by the same read as Settings (607).
-    // Analyze is disabled from the start and enabled only when the answer says signed in; the reason is shown.
+    const analyze = h('button', { class: 'primary', type: 'button' }, 'Analyze the folder');
+    // The agent CLI account (task 614) is read in the background, by the same read as Settings (607), and the answer is
+    // kept for ten minutes. It never holds Analyze back: the analysis uses no model. Its state sits next to the button.
     const accountNotice = h('div', { 'aria-live': 'polite', 'data-part': 'account-notice' });
-    const analyzeReason = h('p', { class: 'muted', 'data-part': 'analyze-reason' }, 'Checking the agent CLI sign-in…');
-    let accountBlocked = true; // off until /claude/account says signed in
-    let checking = true;
-    let blockedNote = null; // the message of a blocked Analyze click, removed when the check answers
+    const accountState = h('span', { class: 'muted', 'data-part': 'account-state' }, 'Agent CLI sign-in: checking in the background…');
     const showAccount = (state, account) => {
-      checking = false;
-      blockedNote?.remove(); blockedNote = null;
-      clear(accountNotice); clear(analyzeReason);
-      accountBlocked = state !== 'ok';
-      analyze.disabled = accountBlocked;
-      if (!accountBlocked) return;
+      clear(accountNotice); clear(accountState);
+      accountState.append('Agent CLI sign-in: ', state === 'ok' ? badge('signed in', 'ok') : state === 'no' ? badge('not signed in', 'bad') : badge('could not be checked', 'warn'));
+      if (state === 'ok') return;
       const check = h('button', { type: 'button', 'data-part': 'account-check' }, 'Check again');
-      check.addEventListener('click', () => busy(check, checkAccount));
+      check.addEventListener('click', () => busy(check, () => checkAccount(true)));
       const guide = h('div');
       const body = h('div', { class: 'stack' });
       if (state === 'no') {
-        body.append(h('p', {}, h('b', {}, 'The agent CLI is not signed in. '), account.problem || 'Sign in to Claude Code on this computer before adding a project.'));
+        body.append(h('p', {}, h('b', {}, 'The agent CLI is not signed in. '), account.problem || 'Sign in to Claude Code on this computer before agents can run.'));
         const command = account.signInCommand || 'claude auth login';
         const signIn = signInButton('primary sm', 'Sign in', start => { clear(guide); guide.append(signInGuide(start)); });
         body.append(h('div', { class: 'row' }, signIn, check), guide,
-          h('p', { class: 'muted' }, 'If the sign-in cannot be started from here, run this in a terminal on this computer, sign in, then press Check again:'), commandBox(command));
-        analyzeReason.append('Analyze the folder is off until the agent CLI is signed in.');
+          h('p', { class: 'muted' }, 'You can analyze the folder now. If the sign-in cannot be started from here, run this in a terminal on this computer, sign in, then press Check again:'), commandBox(command));
       } else {
         body.append(h('p', {}, h('b', {}, 'Could not check the agent CLI sign-in. '), account.problem || 'The check did not answer.'),
-          h('p', {}, 'Make sure the claude program is installed and on PATH (run "claude --version" in a terminal), then press Check again. If it is installed, run "claude auth login" and sign in.'),
+          h('p', {}, 'You can analyze the folder now. Make sure the claude program is installed and on PATH (run "claude --version" in a terminal), then press Check again. If it is installed, run "claude auth login" and sign in.'),
           h('div', { class: 'row' }, check));
-        analyzeReason.append('Analyze the folder is off until the sign-in of the agent CLI can be checked.');
       }
       accountNotice.append(h('div', { class: 'banner warn', role: 'alert' }, body));
     };
@@ -170,46 +194,23 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       if (/not signed in|not logged in|real call failed/i.test(p)) return false;
       return p.length > 0 && !/sign|log ?in|auth/i.test(p);
     };
-    const checkAccount = async () => {
-      checking = true;
+    const checkAccount = async (force = false) => {
       let account;
-      try { account = await get('/claude/account'); }
+      try { account = await cachedAccount({ force }); }
       catch (e) { showAccount('unknown', { problem: e.message }); return; }
       if (!account || typeof account.loggedIn !== 'boolean') showAccount('unknown', {});
       else if (account.loggedIn) showAccount('ok', account);
       else if (isUnknownProblem(account.problem)) showAccount('unknown', account);
       else showAccount('no', account);
     };
-    const run = async () => {
-      if (accountBlocked) {
-        clear(message);
-        blockedNote = h('div', { class: 'banner warn', 'data-part': 'analyze-blocked' }, checking
-          ? 'Checking the agent CLI sign-in. Wait for the check to finish.'
-          : 'Sign in to the agent CLI first. Analyze the folder works after the sign-in is confirmed.');
-        message.append(blockedNote);
-        return;
-      }
-      await busy(analyze, analyzeNow);
-      analyze.disabled = accountBlocked; // busy() re-enables the button in its finally block
-    };
+    const run = async () => { await busy(analyze, analyzeNow); };
     const analyzeNow = async () => {
       folderText = input.value.trim();
       clear(message);
       if (!folderText) { message.append(h('div', { class: 'banner bad' }, 'Type or paste the full path of the repository folder first.')); return; }
       message.append(h('p', {}, h('span', { class: 'spinner' }), ' Reading the folder…'));
       try {
-        const found = await analyzeFolder(folderText);
-        draft = found.draft;
-        analysis = found.analysis;
-        contextWarning = found.contextWarning;
-        naming = found.naming ?? null;
-        // Local tasks stay the default; a detected Azure DevOps remote is offered as the labelled alternative, its values kept in the draft.
-        draft.taskSource = 'local';
-        passed.clear();
-        last.clear();
-        earlier.clear();
-        mode = readView();
-        step = 1;
+        await runAnalysis(folderText);
         draw();
       } catch (e) {
         clear(message);
@@ -241,8 +242,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
         h('div', { class: 'purpose' }, 'Only reads the folder: it never writes into it, uses no model and sends nothing anywhere. A folder inside a repository is treated as the whole repository.'),
         field('Repository folder', input, 'The top folder of the git repository (the one that contains .git).'),
         resume,
-        h('div', { class: 'row' }, analyze),
-        analyzeReason,
+        h('div', { class: 'row' }, analyze, accountState),
         message));
     input.focus();
     checkAccount();
@@ -256,13 +256,10 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     // Every field edit counts up; Create is enabled only when the newest run passed on the values as they are now.
     let edits = 0;
     let running = false;
-    let staleNote = null;
     const markStale = text => {
-      if (results.firstChild && staleNote?.parentNode !== results) {
-        staleNote = h('p', { class: 'stale' }, badge('Out of date', 'warn'), ' ', text);
-        results.prepend(staleNote);
-      }
-      if (results.firstChild && !running) showBar([h('b', {}, 'Out of date. '), 'A value changed after the checks ran. Press "Run the checks again".'], 'warn');
+      // The shown results are greyed and their verdict becomes "Out of date": no "All checks passed" next to it.
+      if (!markOutdated(results, text)) return;
+      if (!running) showBar([h('b', {}, 'Out of date. '), 'A value changed after the checks ran. Press "Run the checks again".'], 'warn');
     };
     const editedText = 'A value changed after these checks ran. Press "Run the checks again" to check everything.';
     reviewEdit = () => {
@@ -341,8 +338,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       }
     });
 
-    const section = (title, purpose, group, body) => h('section', { class: 'card stack' },
-      h('h2', {}, title), h('div', { class: 'purpose' }, purpose), group ? evidenceBox(analysis, group) : null, body);
+    const section = (title, purpose, body) => h('section', { class: 'card stack' }, h('h2', {}, title), h('div', { class: 'purpose' }, purpose), body);
     const steps = Object.fromEntries(STEPS.map(s => [s.id, s]));
     const build = id => steps[id].build(draft, { mode: 'review', analysis, contextWarning });
 
@@ -367,24 +363,24 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
           h('button', { type: 'button', class: 'link view-link', 'data-part': 'view-link', onclick: () => switchView('advanced') }, 'Go through the settings step by step'), '.'))),
       bar,
       h('section', { class: 'card stack' }, h('h2', {}, 'What still needs you'), needsBox(analysis)),
-      section('Project', 'The repository, the branch the agent starts from, and the name of the project.', 'folder', identityFields(draft)),
-      section('Build and test', 'The commands that must pass on the base branch. The checks below run them on a clean copy of that branch, like the merge gate, so this can take a few minutes.', 'commands', build(2)),
-      section('Paths', 'Where the agent may write, which changes always need a close look, and the rule documents the agent reads on every run.', 'paths', build(3)),
-      section('Naming', 'How branches, commits and pull request titles are named. Proposed from the history of the repository; change a template if the proposal is wrong. An empty field uses the default.', null, namingBody),
-      section('Repository assets', 'The repository\'s own agent files that were found, and which of them the agent may see. Everything is off by default.', null, repoAssetsBlock(draft, { folder: draft.repositoryFolder })),
-      section('Task source', 'Where the work comes from. Secrets are never typed here: only the names of environment variables that hold them.', 'source', sourceBody),
-      section('Agent', 'Who the agent commits as, the commands each role may run (detected from the stack), and the limits the gate enforces.', 'agent', build(5)),
+      section('Project', 'The repository, the branch the agent starts from, and the name of the project.', identityFields(draft, analysis)),
+      section('Build and test', 'The commands that must pass on the base branch. The checks below run them on a clean copy of that branch, like the merge gate, so this can take a few minutes.', build(2)),
+      section('Paths', 'Where the agent may write, which changes always need a close look, and the rule documents the agent reads on every run.', build(3)),
+      section('Naming', 'How branches, commits and pull request titles are named. Proposed from the history of the repository; change a template if the proposal is wrong. An empty field uses the default.', namingBody),
+      section('Repository assets', 'The repository\'s own agent files that were found, and which of them the agent may see. Everything is off by default.', repoAssetsBlock(draft, { folder: draft.repositoryFolder })),
+      section('Task source', 'Where the work comes from. Secrets are never typed here: only the names of environment variables that hold them.', sourceBody),
+      section('Agent', 'Who the agent commits as, the commands each role may run (detected from the stack), and the limits the gate enforces.', build(5)),
       h('section', { class: 'card stack' },
         h('h2', {}, 'Checks'),
         h('div', { class: 'purpose' }, 'Every required check runs on these values: the folder, the base branch, the build and the tests on a clean checkout, the paths, the task source and its connection. The project can be created only when none fails.'),
         h('div', { class: 'row' }, recheck),
         results),
-      h('div', { class: 'row' }, chooseAnotherButton()));
+      h('div', { class: 'row' }, chooseAnotherButton(), analyzeAgainButton()));
     // Restored from a saved draft: show the earlier results (labelled) once instead of running the long checks again.
     if (earlier.has(6) && last.has(6)) {
       const prior = last.get(6);
       earlier.delete(6);
-      results.append(earlierNote(), h('p', {}, prior.passed ? badge('All checks passed', 'ok') : badge('Something needs fixing', 'bad')), renderChecks(prior));
+      results.append(earlierNote(), verdictLine(prior.passed ? badge('All checks passed', 'ok') : badge('Something needs fixing', 'bad')), renderChecks(prior));
       passedAt = prior.passed ? edits : -1;
       create.disabled = !prior.passed || !namingOk;
       summarize(prior);
@@ -402,37 +398,49 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
         h('button', { type: 'button', class: 'link view-link', 'data-part': 'view-link', onclick: () => switchView('review') }, 'Show everything on one page'))),
       h('p', { class: 'step-count muted', 'data-part': 'step-count' }, `Step ${step} of ${titles.length}`),
       h('ol', { class: 'steps', 'aria-label': 'Progress' }, titles.map((title, i) =>
-        h('li', { class: i + 1 === step ? 'current' : passed.has(i + 1) ? 'done' : '', 'aria-current': i + 1 === step ? 'step' : null }, `${i + 1}. ${title}`))));
+        h('li', { class: i + 1 === step ? 'current' : passed.has(i + 1) ? 'done' : '', 'aria-current': i + 1 === step ? 'step' : null },
+          // Every tab can be opened at any time: a step needs a passing check only for the summary, not to be looked at.
+          h('button', { type: 'button', class: 'link step-tab', 'data-step': String(i + 1), onclick: () => { step = i + 1; draw(); } }, `${i + 1}. ${title}`)))));
     if (step <= STEPS.length) drawStep(STEPS[step - 1]); else drawSummary();
   }
 
   function drawStep(def) {
     const results = h('div', { 'aria-live': 'polite' });
-    if (last.has(def.id)) put(results, earlier.has(def.id) ? earlierNote() : null, h('p', {}, last.get(def.id).passed ? badge('Last check passed', 'ok') : badge('Last check failed', 'bad')), renderChecks(last.get(def.id)));
+    if (last.has(def.id)) put(results, earlier.has(def.id) ? earlierNote() : null, verdictLine(last.get(def.id).passed ? badge('Last check passed', 'ok') : badge('Last check failed', 'bad')), renderChecks(last.get(def.id)));
     const next = h('button', { class: 'primary', type: 'button' }, step === STEPS.length ? 'Check and go to the summary' : 'Check and continue');
-    const checkOnly = h('button', { type: 'button' }, 'Check this step');
-    const run = async (force = false) => {
-      const result = await runChecks(def.id, draft, results, { force });
-      if (result) { last.set(def.id, result); earlier.delete(def.id); }
-      if (result?.passed) passed.add(def.id); else passed.delete(def.id);
-      persist();
-      return result;
+    // A value edited after the check: the shown result is greyed and says "Out of date"; the step needs its check again.
+    let running = false;
+    let edits = 0;
+    reviewEdit = () => {
+      edits += 1;
+      if (running) return;
+      passed.delete(def.id);
+      markOutdated(results, 'A value changed after this check ran. Press "Check and continue".');
     };
-    checkOnly.addEventListener('click', () => busy(checkOnly, () => run(true)));
+    const run = async (force = false) => {
+      await Promise.resolve(); // a change event reaches the page's edit listener after the field's own handler, which may have started this run
+      const at = edits;
+      running = true;
+      let result;
+      try { result = await runChecks(def.id, draft, results, { force }); } finally { running = false; }
+      if (result) { last.set(def.id, result); earlier.delete(def.id); }
+      if (result?.passed && edits === at) passed.add(def.id); else passed.delete(def.id);
+      if (result && edits !== at) markOutdated(results, 'A value changed while this check ran. Press "Check and continue".');
+      persist();
+      return result && edits === at ? result : (result ? { ...result, passed: false } : result);
+    };
     next.addEventListener('click', () => busy(next, async () => {
       const result = await run();
       if (result?.passed) { step += 1; draw(); }
     }));
-    const group = { 1: 'folder', 2: 'commands', 3: 'paths', 4: 'source', 5: 'agent' }[def.id];
     holder.append(h('section', { class: 'card stack' },
       h('h2', {}, `Step ${def.id}: ${def.title}`),
       h('div', { class: 'purpose' }, def.purpose),
-      group ? evidenceBox(analysis, group) : null,
-      def.id === 1 ? identityFields(draft) : def.build(draft, { mode: 'new', analysis, contextWarning, onSourceChange: () => run() }),
+      def.id === 1 ? identityFields(draft, analysis) : def.build(draft, { mode: 'new', analysis, contextWarning, onSourceChange: () => run() }),
       results,
       h('div', { class: 'row' },
-        step > 1 ? h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back') : chooseAnotherButton(),
-        checkOnly, next)));
+        step > 1 ? h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back') : h('span', { class: 'row' }, chooseAnotherButton(), analyzeAgainButton()),
+        next)));
   }
 
   async function drawSummary() {
