@@ -181,4 +181,22 @@ public sealed class PoolDashboardTests
         Assert.Equal("The pool is busy.", r.GetProperty("toast").GetString());
         Assert.Equal("The pool is busy.The pool is busy.", r.GetProperty("toastAfterKey").GetString());
     }
+
+    // ----- the self-check strip is the first thing in the card -----
+
+    [Fact]
+    public void A_self_check_warning_is_the_first_thing_in_the_card_and_not_in_the_meta_line()
+    {
+        var r = Run("dashWarn");
+        Assert.Equal(["pool-selfcheck-warning", "pool-progress", "pool-tiles", "pool-meta"], Strings(r.GetProperty("order")));
+        Assert.Contains("Self-check 10 min ago: warning", r.GetProperty("warning").GetString());
+        Assert.DoesNotContain("Self-check", r.GetProperty("meta").GetString());
+    }
+
+    [Fact]
+    public void A_self_check_problem_is_the_first_thing_in_the_card_too()
+    {
+        var text = Run("dash").GetProperty("dash").GetString()!;
+        Assert.StartsWith("Self-check 10 min ago:", text);
+    }
 }

@@ -20,8 +20,8 @@ let order = [['11', 'First'], ['12', 'Second'], ['13', 'Third'], ['14', 'Fourth'
 const posts = [];
 const scenarioName = process.argv[2];
 const dashData = scenarioName === 'dash' || scenarioName === 'dashOk';
-const problem = scenarioName === 'dash'
-  ? { selfCheck: { intervalMinutes: 20, stale: false, nextAt: new Date(Date.now() + 600000).toISOString(), last: { verdict: 'problem', reason: '3 of 4 slots idle', action: 'start the pool', at: new Date(Date.now() - 600000).toISOString() } } }
+const problem = scenarioName === 'dash' || scenarioName === 'dashWarn'
+  ? { selfCheck: { intervalMinutes: 20, stale: false, nextAt: new Date(Date.now() + 600000).toISOString(), last: { verdict: scenarioName === 'dash' ? 'problem' : 'warning', reason: '3 of 4 slots idle', action: 'start the pool', at: new Date(Date.now() - 600000).toISOString() } } }
   : {};
 let failMoves = false;
 const statusBody = () => ({
@@ -102,6 +102,12 @@ if (dashData) {
   await tick();
   out.filtered = ids();
   out.chip = part('pool-q-filter') ? text(part('pool-q-filter')) : null;
+}
+if (scenario === 'dashWarn') {
+  const dash = view.querySelector('[data-part="pool-dash"]');
+  out.order = dash.children.map(c => c.getAttribute('data-part') ?? c.className);
+  out.meta = dash.querySelector('[data-part="pool-meta"]').textContent;
+  out.warning = dash.querySelector('[data-part="pool-selfcheck-warning"]')?.textContent ?? null;
 }
 if (scenario === 'drag') {
   // Row 1 (y 17) dragged to the middle of row 3 (y 85): it lands after row 3.
