@@ -146,14 +146,14 @@ public sealed class DoctorAdoptionTests
     [Fact]
     public void A_long_output_is_not_cut_in_the_middle_and_has_no_ellipsis()
     {
-        var output = string.Join('\n', Enumerable.Range(1, 40).Select(i => $"line {i}"));
+        var output = string.Join('\n', Enumerable.Range(1, 18).Select(i => i == 5 ? "error X: boom" : $"line {i}"));
 
         var lines = DoctorCommand.RelevantLines(output);
 
-        Assert.Equal(40, lines.Count);
+        Assert.Equal(18, lines.Count);
         Assert.Equal("line 1", lines[0]);
-        Assert.Equal("line 20", lines[19]);
-        Assert.Equal("line 40", lines[^1]);
+        Assert.Equal("error X: boom", lines[4]);
+        Assert.Equal("line 18", lines[^1]);
         Assert.DoesNotContain("...", lines);
     }
 

@@ -70,7 +70,7 @@ public static partial class DoctorCommand
     private static readonly TimeSpan BuildTimeout = TimeSpan.FromMinutes(30);
 
     /// <summary>Most lines of a failed build or test shown in the doctor output.</summary>
-    public const int MaxExcerptLines = 80;
+    public const int MaxExcerptLines = 20;
 
     /// <summary>Name of the clean checkout doctor builds in (internal names start with '@').</summary>
     public const string CheckoutName = "doctor";
