@@ -944,7 +944,6 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 }
 
 .timing { max-width: var(--page-max); margin-inline: auto; padding: var(--s2) var(--page-pad); color: var(--faint); font: 400 11.5px/1.4 var(--mono); text-align: right; }
-.timing [data-slow="true"] { color: var(--red); font-weight: 600; }
 
 
 /* ===== Pool page (#574, D-054): the GoOps look of the Pool board ===== */

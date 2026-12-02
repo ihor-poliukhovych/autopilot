@@ -2,7 +2,7 @@ import { get, post, put as putJson, del } from './api.js';
 import { openSettingsDialog, saveSession } from './pooleditor.js';
 import { h, clear, put, toast, emptyState, ask, liveIndicator } from './dom.js';
 import { statusDot } from './ui.js';
-import { pipelineHref, pipelineTaskHref } from './pipelinelink.js';
+import { pipelineTaskHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
 import { modelPanel } from './modelpanel.js';
 import { selfCheckLine, selfCheckBanner } from './poolselfcheck.js';
@@ -185,11 +185,7 @@ export async function render({ view, key, rest = [] }) {
           h('li', {}, h('code', { class: 'pool-branch' }, branch)),
           finalPr ? h('li', {}, finalPr) : null,
           merged ? h('li', {}, merged) : null].filter(Boolean))),
-      h('div', { class: 'pool-actions' }, live, action,
-        kebab('More pool actions', [
-          { label: 'Add tasks', run: () => { location.hash = `#/p/${encodeURIComponent(key)}/tasks`; } },
-          { label: 'Open the Pipeline', run: () => { location.hash = pipelineHref(key, !!status?.busy); } },
-        ])));
+      h('div', { class: 'pool-actions' }, live, action));
 
     clear(notices);
     const problem = selfCheckBanner(status);
