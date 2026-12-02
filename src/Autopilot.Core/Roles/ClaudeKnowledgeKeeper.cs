@@ -19,7 +19,9 @@ public sealed class ClaudeKnowledgeKeeper(IAgentRunner runner, string workingDir
         Propose only what a future agent or person would miss without it:
         - "new-entry": a topic no entry covers. content is the full entry: front matter (title, kind, tags, sources) and a short body.
           path is a new file under docs/knowledge.
-        - "change-entry": an entry is now wrong or incomplete. path is that entry, content is a unified diff against it.
+        - "change-entry": an entry is now wrong or incomplete. path is that entry, content is a unified diff against it with
+          standard hunk headers that carry line numbers (@@ -start,count +start,count @@), never a section name. Copy the context and
+          removed lines exactly from the current file.
         - "mark-stale": an entry may no longer be true after a task. path is that entry, content is the evidence, one or two sentences.
 
         Also propose an ADR when a merged task made a decision that the code does not show: a default changed, a rule was added,

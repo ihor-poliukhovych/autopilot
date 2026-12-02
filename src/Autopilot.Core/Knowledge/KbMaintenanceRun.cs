@@ -71,14 +71,16 @@ public sealed record KbMaintenanceResult(KbMaintenanceOutcome Outcome, int Added
     };
 }
 
-/// <summary>Reads tasks finished since the last run, asks the knowledge keeper for proposals and stores them. It never writes KB files.</summary>
+/// <summary>Reads tasks finished since the last run, asks the knowledge keeper for proposals and stores them. It never writes KB files.
+/// A proposal that cannot apply to the files (<paramref name="cannotApply"/> gives the reason) is stored as "needs a rewrite".</summary>
 public sealed class KbMaintenanceRun(
     IFinishedTaskSource tasks,
     IKnowledgeKeeper keeper,
     KbProposalStore store,
     IKbLastRunMarker marker,
     IAgentRunBudget budget,
-    Func<IReadOnlyList<KbEntry>>? entries = null)
+    Func<IReadOnlyList<KbEntry>>? entries = null,
+    Func<KbProposal, string?>? cannotApply = null)
 {
     public async Task<KbMaintenanceResult> RunAsync(CancellationToken cancellationToken = default)
     {
@@ -100,7 +102,7 @@ public sealed class KbMaintenanceRun(
         int added = 0, dropped = 0;
         foreach (var proposal in proposals)
         {
-            if (store.Add(proposal) is null)
+            if (store.Add(proposal, cannotApply?.Invoke(proposal)) is null)
             {
                 dropped++;
             }
