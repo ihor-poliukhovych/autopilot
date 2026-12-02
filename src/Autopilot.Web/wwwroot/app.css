@@ -1380,9 +1380,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .tt-tri.human { color: var(--amber-text); border-color: var(--amber); }
 .tt-tri.human i { background: var(--amber); }
 .tt-tri.none { border-style: dashed; }
-.tt-stale, .tt-note { display: block; margin-top: 2px; font-size: var(--fs-xs); color: var(--amber-text); }
-.tt-note.now { color: var(--blue); }
-.tt-note.bad { color: var(--red); }
+.tt-reason { display: block; margin-top: 4px; font-size: var(--fs-xs); line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
 .tt-dots { display: flex; align-items: center; list-style: none; margin: 0; padding: 0; }
 .tt-step { display: flex; align-items: center; }
 .tt-step + .tt-step::before { content: ""; width: 20px; height: 2px; background: var(--unlit); }
