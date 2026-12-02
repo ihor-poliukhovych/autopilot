@@ -101,6 +101,16 @@ public static class ConfigLoader
         File.WriteAllText(path, Serialize(config) + Environment.NewLine);
     }
 
+    private static void ValidateAdrPath(string? path, List<string> problems)
+    {
+        var slashed = (path ?? string.Empty).Trim().Replace('\\', '/');
+        if (slashed.Length == 0 || Path.IsPathRooted(slashed) || slashed.StartsWith('/') || slashed.Contains(':')
+            || slashed.Split('/').Any(part => part is ".." or "."))
+        {
+            problems.Add($"adr.path is \"{path}\". Use a folder inside the project, for example \"docs/adr\".");
+        }
+    }
+
     /// <summary>Returns every problem in plain English. An empty list means the config is usable.</summary>
     public static IReadOnlyList<string> Validate(AutopilotConfig config)
     {
@@ -203,6 +213,7 @@ public static class ConfigLoader
             problems.Add($"targetBranchTemplate is \"{config.TargetBranchTemplate}\". It needs a wildcard (*) or a placeholder such as {{major}} or {{minor}}, for example \"release/release-{{major}}.{{minor}}.*\". Remove it to take no target from the task.");
         }
 
+        ValidateAdrPath(config.Adr?.Path, problems);
         ValidateWebhook(config.Notifications?.Webhook, problems);
         ValidateIntake(config.Intake?.Github, problems);
         ValidatePool(config, problems);

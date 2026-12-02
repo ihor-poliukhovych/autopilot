@@ -2164,6 +2164,25 @@ button.more { font-size: 12px; }
   .hdr-state:not([hidden]) + .header-live:not([hidden]) { padding-left: 0; border-left: 0; margin-left: 0; }
 }
 
+/* Decisions page: the Knowledge layout with a 420px list column; the rows carry number, title, status chip and date. */
+.dec-layout { --left-col: 420px; grid-template-columns: var(--left-col) minmax(0, 1fr); }
+@media (max-width: 900px) { .dec-layout { grid-template-columns: minmax(0, 1fr); } }
+.dec-filters { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-6); padding: var(--sp-8) var(--sp-10); border-bottom: 1px solid var(--line); }
+.dec-rows { list-style: none; margin: 0; padding: 0; }
+.dec-rows li + li { border-top: 1px solid var(--line); }
+.dec-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-2) var(--sp-8); width: 100%; min-height: var(--h-control); padding: var(--sp-6) var(--sp-10); text-align: left; border: 0; border-left: 3px solid transparent; border-radius: 0; background: none; color: var(--text); font: inherit; cursor: pointer; }
+.dec-row:hover { background: var(--raised); }
+.dec-row.selected { background: var(--sel); border-left-color: var(--blue); }
+.dec-row:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.dec-num { color: var(--muted); font-size: var(--fs-sm); }
+.dec-title { font-weight: 600; overflow-wrap: anywhere; }
+.dec-meta { grid-column: 2; display: flex; align-items: center; gap: var(--sp-8); flex-wrap: wrap; }
+.dec-none { padding: var(--sp-10); margin: 0; }
+.dec-changes { padding: var(--sp-10) var(--sp-12); display: grid; gap: var(--sp-6); }
+.dec-changes h2 { margin: 0; font-size: var(--fs-lg); }
+.dec-changes p { margin: 0; }
+.dec-changed { margin: 0; padding-left: var(--sp-16); overflow-wrap: anywhere; }
+
 /* Settings page (settings.js): stats strip, a 340px left column with one 36px row per group and the Save panel,
    group header bands on the right. Every rule is scoped to .settings-page; 44px touch sizes are in the touch block. */
 .settings-page .settings-stats { height: auto; min-height: 34px; flex-wrap: wrap; justify-content: flex-start; gap: var(--sp-4) var(--sp-16); padding: var(--sp-6) var(--sp-12); }
@@ -2213,3 +2232,4 @@ button.more { font-size: 12px; }
 .settings-page .set-result { display: flex; justify-content: space-between; gap: var(--sp-8); width: 100%; min-height: 32px; background: transparent; border: 0; color: var(--text); text-align: left; padding: 0; }
 .settings-page .set-found { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 6px; }
 @media (max-width: 760px) { .settings-page .set-bar-box { bottom: 0; } .settings-page .set-result { min-height: 44px; align-items: center; } .settings-page .set-bar button { flex: 1 1 auto; } .settings-page .set-row-value { max-width: 60%; } }
+

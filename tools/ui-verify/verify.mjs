@@ -31,8 +31,15 @@ function seed(temp) {
   const git = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
   git('init', '-q', '-b', 'main');
   writeFileSync(join(repo, 'README.md'), '# Demo\n');
+  // Decision records for the Decisions page; the second one is edited after the commit, so the page lists a changed file.
+  const adr = (number, title, status, date) => `# ${number}. ${title}\n\n## Status\n\n${status}\n\n## Date\n\n${date}\n\n## Context\n\nThe demo needs a place for this decision.\n\n## Decision\n\nWe keep it in a markdown file.\n\n## Consequences\n\nGood: it is easy to read. Bad: it is easy to forget.\n`;
+  mkdirSync(join(repo, 'docs', 'adr'), { recursive: true });
+  writeFileSync(join(repo, 'docs', 'adr', '0001-keep-tasks-in-files.md'), adr('0001', 'Keep tasks in files', 'superseded by 0003', '2026-10-02'));
+  writeFileSync(join(repo, 'docs', 'adr', '0002-no-secrets-in-the-repo.md'), adr('0002', 'No secrets in the repository', 'accepted', '2026-10-09'));
+  writeFileSync(join(repo, 'docs', 'adr', '0003-tasks-live-in-a-database.md'), adr('0003', 'Tasks live in a database', 'proposed', '2026-11-05'));
   git('add', '.');
   git('-c', 'user.name=demo', '-c', 'user.email=demo@example.com', 'commit', '-q', '-m', 'init');
+  writeFileSync(join(repo, 'docs', 'adr', '0002-no-secrets-in-the-repo.md'), adr('0002', 'No secrets in the repository', 'accepted', '2026-10-10'));
   const cli = (...args) => run([cliDll, '--workspace', workspace, ...args]);
   cli('project', 'add', config.project, '--repo', repo, '--name', 'Demo project', '--source', 'local', '--base-branch', 'main');
   const task = (title, body, ...labels) => cli('--project', config.project, 'task', 'add', title, '--body', body, ...labels.flatMap(l => ['--label', l]), '--at', 'The page loads without an error.');

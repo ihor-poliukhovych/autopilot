@@ -1,12 +1,12 @@
 [
   {
     "rule": "color-contrast",
-    "pages": ["projects", "task-detail"],
+    "pages": ["projects", "task-detail", "decisions"],
     "reason": "Status colours .info and .ok (light theme) and .danger (dark theme) are below 4.5:1. Needs a colour decision in app.css."
   },
   {
     "rule": "label-content-name-mismatch",
-    "pages": ["projects", "tasks", "task-detail", "pool", "settings"],
+    "pages": ["projects", "tasks", "task-detail", "pool", "settings", "decisions"],
     "reason": "The project switch button (.ps-btn, projectswitch.js) has aria-label=\"Project\" but shows the project name. Needs a JS change."
   },
   {
