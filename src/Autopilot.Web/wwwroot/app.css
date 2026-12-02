@@ -2275,3 +2275,19 @@ button.more { font-size: 12px; }
 .settings-page .set-result { display: flex; justify-content: space-between; gap: var(--sp-8); width: 100%; min-height: 32px; background: transparent; border: 0; color: var(--text); text-align: left; padding: 0; }
 .settings-page .set-found { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 6px; }
 @media (max-width: 760px) { .settings-page .set-bar-box { bottom: 0; } .settings-page .set-result { min-height: 44px; align-items: center; } .settings-page .set-bar button { flex: 1 1 auto; } .settings-page .set-row-value { max-width: 60%; } }
+
+/* Project checklist (task 321): 44px targets, one column on a phone, colours from the theme tokens (light and dark). */
+.onb-checklist { margin-bottom: var(--s4); }
+.onb-list { list-style: none; margin: var(--s3) 0 0; padding: 0; display: grid; gap: var(--s2); }
+.onb-item { display: grid; grid-template-columns: 6rem 1fr auto; gap: var(--s3); align-items: center; padding: var(--s2) 0; border-top: 1px solid var(--line-soft); }
+.onb-item:first-child { border-top: 0; }
+.onb-mark { font-weight: 600; font-size: .85rem; }
+.onb-item.done .onb-mark { color: var(--green); }
+.onb-item.open .onb-mark { color: var(--amber-text); }
+.onb-item.skipped .onb-mark { color: var(--muted); }
+.onb-actions { display: flex; gap: var(--s2); flex-wrap: wrap; }
+.onb-btn { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; padding: 0 var(--s4); text-decoration: none; }
+@media (max-width: 760px) {
+  .onb-item { grid-template-columns: 1fr; gap: var(--s2); }
+  .onb-actions .onb-btn { flex: 1; }
+}
