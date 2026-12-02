@@ -28,6 +28,14 @@ public sealed class HeaderStyleTests
     }
 
     [Fact]
+    public void Header_labels_are_nudged_down_so_the_capitals_sit_on_the_centre_line_of_the_30px_box()
+    {
+        var css = Css();
+        Assert.Matches(@"\.hc \{ --hc-text-dy: 1\.5px; \}", css);
+        Assert.Matches(@"\.hc \.ps-label, \.hc \.hdr-word, \.hc \.apm-label \{ position: relative; top: var\(--hc-text-dy\); \}", css);
+    }
+
+    [Fact]
     public void The_update_pill_keeps_working_but_is_not_shown_in_the_header()
     {
         Assert.Matches(@"\.update-host \{ display: none; \}", Css());
