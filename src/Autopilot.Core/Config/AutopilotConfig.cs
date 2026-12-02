@@ -239,12 +239,16 @@ public sealed record RolesConfig
     /// <summary>The test-first step's agent: writes failing tests only, in the test paths.</summary>
     public RoleConfig RedTest { get; init; } = RoleConfig.RedTestDefault;
 
+    /// <summary>The research agent: reads the web and the repository, returns a report as its answer, writes nothing.</summary>
+    public RoleConfig Research { get; init; } = RoleConfig.ResearchDefault;
+
     public RoleConfig For(AgentRole role) => role switch
     {
         AgentRole.Triage => Triage,
         AgentRole.Implementer => Implementer,
         AgentRole.Reviewer => Reviewer,
         AgentRole.RedTest => RedTest,
+        AgentRole.Research => Research,
         _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
     };
 }
@@ -286,6 +290,16 @@ public sealed record RoleConfig
         AllowedCommands = ["dotnet build", "dotnet test", "git diff", "git status"],
     };
 
+    /// <summary>
+    /// Web access and read-only repository tools. No Bash, Edit or Write: the report is the agent's answer and
+    /// Autopilot stores it, so the role cannot change the repository or anything else on disk.
+    /// </summary>
+    public static RoleConfig ResearchDefault { get; } = new()
+    {
+        MaxToolCalls = 40,
+        AllowedTools = ["Read", "Grep", "Glob", "WebFetch", "WebSearch"],
+    };
+
     public static RoleConfig ReviewerDefault { get; } = new()
     {
         MaxToolCalls = 30,
@@ -300,6 +314,7 @@ public enum AgentRole
     Implementer,
     Reviewer,
     RedTest,
+    Research,
 }
 
 public sealed record ModulesConfig

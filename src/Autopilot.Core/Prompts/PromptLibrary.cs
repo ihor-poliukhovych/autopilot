@@ -498,6 +498,7 @@ public static class PromptLibrary
         AgentRole.Implementer => "implementer",
         AgentRole.Reviewer => "reviewer",
         AgentRole.RedTest => "red-test",
+        AgentRole.Research => "research",
         _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
     };
 
