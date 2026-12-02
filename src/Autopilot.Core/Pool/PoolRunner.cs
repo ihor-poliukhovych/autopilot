@@ -79,6 +79,9 @@ public sealed class PoolRunOptions
     /// </summary>
     public Func<DateTimeOffset, int?, CancellationToken, Task<string?>>? ScheduleRestart { get; init; }
 
+    /// <summary>Reads the load of the machine before one more agent starts (<c>pool.resources</c>). Null: no check.</summary>
+    public IMachineLoad? MachineLoad { get; init; }
+
     /// <summary>How often a pool with waiting tasks looks at the settings again while agents work.</summary>
     public TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(2);
 
@@ -630,6 +633,14 @@ public sealed class PoolRunner(
                     if (running.Count >= slots)
                     {
                         SetWait(id, $"all {slots} slot(s) are busy");
+                        i++;
+                        continue;
+                    }
+
+                    // The first agent always starts; one more waits while the machine is over a limit.
+                    if (running.Count > 0 && BusyReason() is { } busy)
+                    {
+                        SetWait(id, busy);
                         i++;
                         continue;
                     }
@@ -1197,6 +1208,26 @@ public sealed class PoolRunner(
             }
 
             return null;
+        }
+
+        // The reason names the limit, not the reading, so it does not change at every look.
+        string? BusyReason()
+        {
+            if (_options.MachineLoad is not { } machine)
+            {
+                return null;
+            }
+
+            var limits = _options.Config().Resources;
+            var load = machine.Read();
+            if (load.CpuPercent is { } cpu && limits.MaxCpuPercent < 100 && cpu > limits.MaxCpuPercent)
+            {
+                return $"machine busy: CPU is over {limits.MaxCpuPercent}%";
+            }
+
+            return load.MemoryPercent is { } memory && limits.MaxMemoryPercent < 100 && memory > limits.MaxMemoryPercent
+                ? $"machine busy: memory is over {limits.MaxMemoryPercent}%"
+                : null;
         }
 
         void SetWait(string id, string reason)

@@ -457,6 +457,23 @@ public static class ConfigLoader
             problems.Add($"pool.triage.concurrency is {pool.Triage.Concurrency}. Use a number of 1 or more.");
         }
 
+        if (pool.Resources is null)
+        {
+            problems.Add("pool.resources is missing. Remove it to use the defaults.");
+        }
+        else
+        {
+            if (pool.Resources.MaxCpuPercent is < 1 or > 100)
+            {
+                problems.Add($"pool.resources.maxCpuPercent is {pool.Resources.MaxCpuPercent}. Use a number from 1 to 100.");
+            }
+
+            if (pool.Resources.MaxMemoryPercent is < 1 or > 100)
+            {
+                problems.Add($"pool.resources.maxMemoryPercent is {pool.Resources.MaxMemoryPercent}. Use a number from 1 to 100.");
+            }
+        }
+
         if (pool.Master is null)
         {
             problems.Add("pool.master is missing. Remove it to use the defaults.");

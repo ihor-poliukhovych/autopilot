@@ -1230,3 +1230,27 @@ Decision: this replaces the part of D-056 that dropped the raw diff.
   opens on System diff while the draft waits at Merge only when a page exists.
 
 Consequences: runs made before this change have the Whole branch scope only.
+
+## D-070 One more agent starts only while the machine has room (accepted, 2026-12-02)
+
+Context: with `pool.concurrency` above 1 the pool started agents as soon as a slot was free, however busy the machine
+was. A loaded machine made every agent slower and could push builds and tests into timeouts, which looked like task
+failures. Task 88 asked for the start to depend on free CPU and memory and for the task to stay queued instead of
+failing. The owner chose a setting with conservative defaults; measuring one agent over three runs to tune them is
+left for later.
+
+Decision:
+
+- **Setting.** `pool.resources.maxCpuPercent` (default 75) and `pool.resources.maxMemoryPercent` (default 80), 1 to 100;
+  100 turns a check off.
+- **Gate.** `PoolRunner` asks `IMachineLoad` before it starts a task while at least one agent already runs. Over a
+  limit the task keeps waiting with the reason "machine busy: CPU is over N%" (or memory) and is looked at again at the
+  next pool poll. It is not parked and not marked blocked.
+- **First agent.** With nothing running the task always starts, otherwise a busy machine would leave the pool idle and
+  the "nothing can start" check would park the queue.
+- **Reader.** `SystemMachineLoad` reads Windows (`GetSystemTimes`, `GlobalMemoryStatusEx`), Linux (`/proc/stat`,
+  `/proc/meminfo`) and macOS (`sysctl`, `vm_stat`; CPU is the one-minute load average per core). A reading that fails
+  or is not yet available is null and never holds a task back.
+
+Consequences: the reason text names the limit, not the reading, so the slot detail does not change at every look. The
+default limits are guesses until measured. A task queued behind the gate is not shown anywhere but its slot detail.
