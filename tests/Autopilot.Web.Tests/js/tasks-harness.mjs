@@ -356,7 +356,7 @@ switch (scenario) {
     const opened = open();
     walk(form).find(e => e.tagName === 'input' && e.getAttribute('maxlength')).value = 'My task';
     walk(form).filter(e => e.tagName === 'textarea')[0].value = 'The story';
-    form.fire('submit'); await settle();
+    form.fire('submit'); form.fire('submit'); await settle(); // a second press while the request runs
     const posts = sent.filter(s => s.path.endsWith('/tasks')).length;
     result = { opened, stillOpen: open(), posts, title: walk(form).find(e => e.tagName === 'input' && e.getAttribute('maxlength')).value,
       body: walk(form).filter(e => e.tagName === 'textarea')[0].value };

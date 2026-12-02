@@ -505,6 +505,7 @@ function showAddForm(ctx, holder, reload) {
   get(`${base(ctx.key)}/setup`).then(s => { writable = (s && s.writablePaths) || []; warn.refresh(); }).catch(() => {});
   const warn = warningLine(h, body, () => writable, () => title.value);
   title.addEventListener('input', () => warn.refresh());
+  const submit = h('button', { class: 'primary', type: 'submit' }, 'Add task');
   const form = h('form', { class: 'card stack' },
     h('h2', {}, 'New task'),
     field('Title', title),
@@ -514,17 +515,20 @@ function showAddForm(ctx, holder, reload) {
     at.label,
     field('Labels', labels),
     h('div', { class: 'row' },
-      h('button', { class: 'primary', type: 'submit' }, 'Add task'),
+      submit,
       h('button', { type: 'button', onclick: () => form.remove() }, 'Cancel')));
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
-    await images.settled();
+    // A second press while the request runs must not create a duplicate.
+    if (submit.disabled) return;
+    submit.disabled = true;
     try {
+      await images.settled();
       await post(`${base(ctx.key)}/tasks`, { title: title.value, body: composeBody(body.value, at.input.value), labels: labels.value.split(',').map(s => s.trim()).filter(Boolean) });
       toast('Task added.');
       form.remove();
       await reload();
-    } catch (e) { toast(e.message, true); }
+    } catch (e) { toast(e.message, true); submit.disabled = false; }
   });
   holder.children[0].after(form);
   title.focus();
