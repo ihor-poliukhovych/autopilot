@@ -84,12 +84,28 @@ the Task tab only calls it. The full editor route `#/p/{key}/tasks/{id}/edit` (`
 
 ## Moving tasks
 
-Checkboxes feed the selection bar (Move to group..., Triage selected, Add to the pool, Close). A row dragged onto a
+Checkboxes feed the selection bar (Move to group..., Add to the pool, Triage again, Close). A row dragged onto a
 group row moves into that group; dropped on the header row it leaves its group. Both go to `POST /tasks/{id}/parent`,
 and `canMoveTo` from `tree.js` refuses a move into the task itself or its own descendants.
+
+## Triage again and stale triage
+
+**Triage again** (bulk bar, `tasks-triage.js`) queues the ticked tasks one after another through the existing triage job
+queue: `POST /tasks/{id}/triage`, then follow the job until it ends, then the next. While it runs the bar shows
+"Triage again · n of m" (n = finished) with a progress bar and "Stop after this one". A 409 (another triage holds the
+queue, for example the pool) is not shown: the queue waits for that job and asks again. A failed triage is counted and the
+queue goes on; at the end one toast says how many, the selection is cleared and the list reloads.
+
+A verdict stores the triage prompt version (`PromptVersion` in `TriageRecord`, a hash of the triage system prompt and schema,
+`TriagePromptVersion`). When the version differs (or the record has none) the task is **Stale triage**: the row shows the chip,
+`triage.stale` is true and `triage.rulesChanged` says why, and the stats strip / Triage chip filter "Stale triage" finds them.
+`autopilot triage <id>` goes through the same pipeline and saves its verdict with the current version.
+
+**New task** (`showAddForm`): after Add task succeeds the form is cleared and closed (a second press while it posts is ignored)
+and the toast stays. A task with no verdict shows a **Run triage** button in its Triage cell.
 
 ## Tests
 
 `TasksLookTests` (chips, live indicator, Task tab, split), `TasksToolbarTests`, `CompactTasksPageTests`,
-`TasksPageRequestTests`, `TasksCentredWidthTests`, `SharedTaskPanelTests`; the Node harness is
+`TasksBulkTriageTests` (scenarios `bulk-triage`, `triage-queue`, `add-task`), `TriagePromptVersionTests`, `TasksPageRequestTests`, `TasksCentredWidthTests`, `SharedTaskPanelTests`; the Node harness is
 `tests/Autopilot.Web.Tests/js/tasks-harness.mjs` (scenarios `look-filters`, `look-tasktab`).
