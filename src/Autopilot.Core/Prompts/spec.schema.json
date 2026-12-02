@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "properties": {
+    "requirements": { "type": "array", "items": { "type": "string" } },
+    "uxAndUi": { "type": "array", "items": { "type": "string" } },
+    "mockupWritten": { "type": "boolean" },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "question": { "type": "string" },
+          "answer": { "type": "string" }
+        },
+        "required": ["question", "answer"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["requirements", "uxAndUi", "mockupWritten", "decisions"],
+  "additionalProperties": false
+}

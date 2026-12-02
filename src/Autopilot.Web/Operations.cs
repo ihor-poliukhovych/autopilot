@@ -88,7 +88,8 @@ public sealed record TaskDetailView(
     IReadOnlyList<TaskHistoryEntry> History,
     TriageSummary? Triage,
     JobRecord? TriageJob,
-    DateTimeOffset? LastSyncedAt = null)
+    DateTimeOffset? LastSyncedAt = null,
+    Autopilot.Core.Spec.SpecSummary? Spec = null)
 {
     /// <summary>The number of history entries of the task; the editor sends it back when it saves.</summary>
     public int Version => History.Count;
@@ -246,7 +247,22 @@ public sealed class TaskOperations(WebUiOptions options)
         var job = scope.Jobs.List().FirstOrDefault(j => j.Kind == JobKinds.Triage && j.WorkItemId == detail.Task.Id);
         // Only a tracker project has a last sync time; a local project has no tracker to read from.
         var lastSynced = tracker ? source.LastSyncedAt() : null;
-        return new TaskDetailView(detail.Task, detail.Comments, detail.History, triage, job, lastSynced);
+        // The Spec tab: the kind of task and the parts of its Spec section, read with the project's own UI rule.
+        var spec = Autopilot.Core.Spec.SpecSummary.Of(SpecRule(scope), LocalTaskWorkItemSource.ToItem(detail.Task));
+        return new TaskDetailView(detail.Task, detail.Comments, detail.History, triage, job, lastSynced, spec);
+    }
+
+    // A project without a readable settings file uses the built-in rule.
+    private static Autopilot.Core.Config.SpecConfig SpecRule(ProjectScope scope)
+    {
+        try
+        {
+            return scope.Settings.Read().Config.Spec ?? new Autopilot.Core.Config.SpecConfig();
+        }
+        catch (Exception ex) when (ex is Autopilot.Core.Config.ConfigException or IOException)
+        {
+            return new Autopilot.Core.Config.SpecConfig();
+        }
     }
 
     public LocalTask Add(ProjectScope scope, string title, string? body, IEnumerable<string>? labels) =>

@@ -50,6 +50,7 @@ public static class PoolStages
     public const string Implementer = "implementer";
     public const string Gate = "gate";
     public const string Research = "research";
+    public const string Spec = "spec";
     public const string MergeWait = "waiting to merge";
     public const string Merging = "merging";
 

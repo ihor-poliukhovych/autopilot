@@ -256,6 +256,15 @@ public static class ConfigLoader
             }
         }
 
+        if (config.Spec is null)
+        {
+            problems.Add("spec is missing. Remove the \"spec\" key to use the defaults.");
+        }
+        else if (config.Spec.UiPaths is null || config.Spec.UiWords is null)
+        {
+            problems.Add("spec.uiPaths and spec.uiWords must be lists. Remove them to use the defaults, or use [] for none.");
+        }
+
         foreach (var name in config.PassEnvironment ?? [])
         {
             if (string.IsNullOrWhiteSpace(name))
