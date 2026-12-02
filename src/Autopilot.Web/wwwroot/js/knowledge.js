@@ -1,4 +1,4 @@
-import { get, del } from './api.js';
+import { get, del, post } from './api.js';
 import { h, clear, toast, emptyState, ask } from './dom.js';
 import { expandedStore } from './tree.js';
 import { flattenEntries, groupByKind, renderKbTree } from './knowledge-tree.js';
@@ -41,7 +41,7 @@ export async function render(ctx) {
   const phone = () => globalThis.matchMedia?.('(max-width: 640px)').matches === true;
 
   // mode: 'read' (reader or proposals), 'edit' (the selected entry) or 'new' (a new entry).
-  const page = { key, selected: pathFromRest(ctx.rest), entries: [], groups: [], mode: 'read', dirty: false };
+  const page = { key, selected: pathFromRest(ctx.rest), entries: [], groups: [], mode: 'read', dirty: false, preset: null };
   if (page.selected) setScreen('entry');
 
   function showList() {
@@ -62,15 +62,17 @@ export async function render(ctx) {
   // While the search box holds text its results take the place of the tree; a picked result opens in the reader.
   const search = createSearch({ key, onOpen: path => select(path), onActive: on => { treeBox.hidden = on; } });
   const newBtn = h('button', { type: 'button', class: 'sm primary', 'data-part': 'kb-new', onclick: () => startNew() }, 'New entry');
+  const skillBtn = h('button', { type: 'button', class: 'sm', 'data-part': 'kb-add-skill', onclick: () => startNew({ kind: 'skill', folder: 'skills' }) }, 'Add skill');
   left.append(h('section', { class: 'card kb-tree-card' },
-    h('div', { class: 'kb-head' }, h('h2', {}, 'Knowledge'), count, h('span', { class: 'kb-head-actions' }, proposalsBtn, newBtn)),
+    h('div', { class: 'kb-head' }, h('h2', {}, 'Knowledge'), count, h('span', { class: 'kb-head-actions' }, proposalsBtn, skillBtn, newBtn)),
     search.box, search.results, treeBox,
     analysisAction({ key, onProposals: () => select(null, { open: true }) })));
 
   function paintTree() {
     count.textContent = `${page.entries.length} ${page.entries.length === 1 ? 'entry' : 'entries'}`;
+    const system = page.groups.some(g => g.kind === 'system');
     proposalsBtn.setAttribute('aria-pressed', String(page.selected === null && page.mode !== 'new'));
-    if (!page.entries.length) {
+    if (!page.entries.length && !system) {
       clear(treeBox);
       treeBox.append(emptyState('Add Markdown files under docs/knowledge in the project and they show up here, grouped by kind.', null, 'No entries yet'));
       return;
@@ -91,7 +93,9 @@ export async function render(ctx) {
     try {
       const tree = await get(`${api(key)}/tree`);
       page.entries = flattenEntries(tree.roots);
-      page.groups = groupByKind(page.entries);
+      // The System group comes first: generated pages, read only, never counted as entries.
+      const system = (tree.system || []).map(e => ({ path: e.path, title: e.title, kind: 'system', tags: e.tags || [] }));
+      page.groups = [...(system.length ? [{ kind: 'system', label: 'System', entries: system }] : []), ...groupByKind(page.entries)];
     } catch (e) {
       page.entries = []; page.groups = [];
       toast(e.message, true);
@@ -124,21 +128,21 @@ export async function render(ctx) {
       return;
     }
     if (mine !== drawn) return;
-    if (page.mode === 'edit' && isEditable(entry.path)) {
+    if (page.mode === 'edit' && !entry.generated && isEditable(entry.path)) {
       clear(pane).append(editor(entry));
       announce.textContent = `Editing ${entry.title || entry.path}`;
       return;
     }
     page.mode = 'read';
     const known = new Set(page.entries.map(x => x.path));
-    const edit = isEditable(entry.path)
+    const edit = entry.generated ? null : isEditable(entry.path)
       ? h('button', { type: 'button', class: 'sm', 'data-part': 'kb-edit', onclick: () => { page.mode = 'edit'; paintRight(); } }, 'Edit')
       : h('button', { type: 'button', class: 'sm', 'data-part': 'kb-edit', disabled: true, title: 'Decision records outside docs/knowledge are read only here' }, 'Edit');
     // Only entries under docs/knowledge can be deleted here; decision records elsewhere get no Delete button.
-    const remove = isEditable(entry.path)
+    const remove = !entry.generated && isEditable(entry.path)
       ? h('button', { type: 'button', class: 'sm danger', 'data-part': 'kb-delete', onclick: ev => removeEntry(entry, ev.currentTarget) }, 'Delete')
       : null;
-    clear(pane).append(renderEntry({ entry, key, known, onOpen: path => select(path), actions: remove ? [edit, remove] : [edit] }));
+    clear(pane).append(renderEntry({ entry, key, known, onOpen: path => select(path), actions: entry.generated ? [] : remove ? [edit, remove] : [edit] }));
     announce.textContent = `Opened ${entry.title || entry.path}`;
   }
 
@@ -172,7 +176,7 @@ export async function render(ctx) {
 
   function editor(entry) {
     return renderEditor({
-      entry, key,
+      entry, key, preset: page.preset,
       onDirty: dirty => { page.dirty = dirty; },
       onError: text => { announce.textContent = text; },
       onClose: () => { page.mode = 'read'; page.dirty = false; paintTree(); paintRight(); },
@@ -194,9 +198,10 @@ export async function render(ctx) {
     return ok;
   }
 
-  async function startNew() {
+  async function startNew(preset = null) {
     if (!await mayLeave()) return;
     page.mode = 'new';
+    page.preset = preset;
     paintTree();
     await paintRight();
     showEntry();
@@ -220,6 +225,8 @@ export async function render(ctx) {
   const beforeUnload = ev => { if (page.dirty) { ev.preventDefault(); ev.returnValue = ''; } };
   globalThis.addEventListener?.('beforeunload', beforeUnload);
 
+  // The starter entries are written once per project; a failure only means the tree shows what is there.
+  try { await post(`${api(key)}/starters`); } catch { /* the tree below shows any real problem */ }
   await loadTree();
   await paintRight();
   return () => globalThis.removeEventListener?.('beforeunload', beforeUnload);
