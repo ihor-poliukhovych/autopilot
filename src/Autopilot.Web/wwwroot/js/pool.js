@@ -13,7 +13,7 @@ import { poolBanner } from './settingsautopilot.js';
 import {
   statePill, subChips, progressSegments, rowPill, queueWindow, eventView, eventWindow,
   readinessCounts, waitingPlace, estimateAgentRuns, startedAt, EVENT_CAP, workingSlots, doneCounts,
-  interruptedText, agentFailureText, putBack, summarySentence, waitChips, waitLine, waitOf, estimateLines, slotSteps, elapsedText,
+  interruptedText, agentFailureText, queueRowView, putBack, summarySentence, waitChips, waitLine, waitOf, estimateLines, slotSteps, elapsedText,
 } from './poolstatus.js';
 
 // The Pool page in the GoOps look (#574, D-054): the state bar with the live indicator and Pause pool, the Autopilot
@@ -292,6 +292,13 @@ export async function render({ view, key, rest = [] }) {
     ], { upward: total > 3 && rank >= total - 2, id: row.id });
   }
 
+  // The existing triage call (the Tasks page and Needs a person use it too); the job runs on its own, the page refreshes.
+  async function triageAgain(id, button) {
+    button.disabled = true;
+    try { await post(`${base(key)}/tasks/${encodeURIComponent(id)}/triage`); toast(`Triage of #${id} started.`); await refresh(true); }
+    catch (e) { toast(e.message, true); button.disabled = false; }
+  }
+
   function queueView() {
     clear(queue);
     const all = status?.queue ?? [];
@@ -307,14 +314,18 @@ export async function render({ view, key, rest = [] }) {
     put(queue, h('ul', { class: 'pool-q-list' }, win.visible.map((row, rank) => {
       const slot = slotOf(row.id);
       const interrupted = slot?.state === 'interrupted';
-      const pill = rowPill(row, slot, waitOf(status, row.id));
+      const v = queueRowView(row, slot, waitOf(status, row.id));
+      const reason = interrupted ? interruptedText(slot) : v.reason;
       return h('li', { class: 'pool-q' + (interrupted ? ' interrupted' : ''), 'data-id': row.id },
         h('span', { class: 'p' }, String(all.indexOf(row) + 1)),
         h('a', { class: 'id', href: pipelineTaskHref(key, row.id) }, '#' + row.id),
-        h('span', { class: 'pool-q-title', title: slot?.detail ? `${row.title}\n${slot.detail}` : row.title }, row.title,
-          interrupted ? h('span', { class: 'pool-q-note' }, interruptedText(slot)) : null),
-        h('span', { class: 'rd ' + pill.tone, title: pill.text }, statusDot(DOT_OF[pill.tone] ?? ''), h('span', {}, withTaskLink(key, pill.text, pill.waitsFor))),
-        interrupted ? h('button', { type: 'button', class: 'sm pool-putback', onclick: () => putBack(key, row.id, { post, toast, reload: () => refresh(true) }) }, 'Put back') : null,
+        h('div', { class: 'pool-q-main' },
+          h('span', { class: 'pool-q-title', title: slot?.detail ? `${row.title}
+${slot.detail}` : row.title }, row.title),
+          reason ? h('span', { class: 'pool-q-reason', 'data-part': 'pool-q-reason' }, withTaskLink(key, reason, v.waitsFor)) : null),
+        h('span', { class: (CHIP_OF[v.tone] ?? 'chip') + ' sm pool-q-chip', 'data-part': 'pool-q-chip' }, v.chip),
+        v.action === 'putback' ? h('button', { type: 'button', class: 'sm pool-putback', 'data-part': 'pool-q-action', onclick: () => putBack(key, row.id, { post, toast, reload: () => refresh(true) }) }, 'Put back')
+          : v.action === 'triage' ? h('button', { type: 'button', class: 'sm pool-triage', 'data-part': 'pool-q-action', onclick: ev => triageAgain(row.id, ev.currentTarget) }, v.again ? 'Triage again' : 'Triage') : null,
         rowMenu(row, rank, win.visible.length));
     })));
     if (win.hidden) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'link', onclick: () => { showAllRows = true; queueView(); } }, `Show all ${rows.length}`)));

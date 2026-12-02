@@ -64,7 +64,7 @@ public sealed class PoolStatusUiTests
         Assert.Contains("status?.timeline", status);
         Assert.Contains("status?.agentRunsToday", status);
         Assert.Contains("entry?.taskId", status);
-        Assert.Contains("rowPill(row, slot, waitOf(status, row.id))", js);
+        Assert.Contains("queueRowView(row, slot, waitOf(status, row.id))", js);
         Assert.Contains("queueWindow(rows, showAllRows)", js);
         Assert.Contains("eventWindow(status?.timeline, showAllEvents)", js);
         Assert.Contains("/pool/status", js);
@@ -98,7 +98,7 @@ public sealed class PoolStatusUiTests
         Assert.Contains("role: 'menuitem'", js);
         Assert.Contains("ev.key === 'Escape'", js);
         Assert.Contains("ev.key === 'ArrowDown'", js);
-        Assert.Matches(@"\.pool-q\s*\{[^}]*height: 44px", css);
+        Assert.Matches(@"\.pool-q\s*\{[^}]*min-height: 44px", css);
         Assert.Matches(@"button\.pool-kebab\s*\{[^}]*width: 44px; height: 44px", css);
     }
 

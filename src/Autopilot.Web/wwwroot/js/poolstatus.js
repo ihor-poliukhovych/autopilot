@@ -410,6 +410,32 @@ export function rowPill(row, slot, wait = null) {
   return { text: word || 'Unknown', tone: 'idle' };
 }
 
+const sentence = text => { const t = String(text ?? '').trim(); return t ? t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.') : ''; };
+// Bare words of a triage state must never stand alone in a row (#634): they become a sentence.
+const LOOSE_WORDS = { stale: 'The earlier verdict is out of date.', 'triage failed': 'Triage failed; the earlier verdict is out of date.', 'stale triage': 'The earlier verdict is out of date.' };
+
+/**
+ * One queue row as three things (#634): one status chip, one grey reason sentence and one action.
+ * `action` is 'triage' (the existing triage call), 'putback' or null. No data beyond what rowPill and waitOf have.
+ */
+export function queueRowView(row, slot, wait = null) {
+  const pill = rowPill(row, slot, wait);
+  const word = String(row?.readiness ?? '').toLowerCase();
+  const loose = LOOSE_WORDS[pill.text.trim().toLowerCase()] ?? LOOSE_WORDS[word];
+  let chip = pill.text;
+  let reason = '';
+  let action = null;
+  if (slot?.state === 'interrupted') { action = 'putback'; }
+  else if (slot?.state === 'running') { /* the chip says it all */ }
+  else if (wait && wait.code !== 'queued') {
+    chip = wait.group === 'you' ? 'Needs a person' : wait.group === 'pool' ? 'Held' : wait.waitsFor ? `Waits for #${wait.waitsFor}` : 'Waiting';
+    reason = sentence(wait.text);
+    if (wait.code === 'not-triaged') { chip = 'Not triaged'; action = 'triage'; }
+  } else if (loose) { chip = 'Needs a person'; reason = loose; action = 'triage'; }
+  else if (word === 'not triaged') { reason = 'The pool triages it when its turn comes.'; action = 'triage'; }
+  return { chip, tone: pill.tone, reason, action, waitsFor: pill.waitsFor ?? null, again: !!loose };
+}
+
 /** The queue rows: all of them, or the first `cap` with the count that stays hidden. */
 export function queueWindow(rows, expanded, cap = QUEUE_CAP) {
   const all = rows ?? [];
