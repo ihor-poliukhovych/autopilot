@@ -19,7 +19,7 @@ public sealed class PipelinesCommandTests
         Assert.Equal(0, exit);
         Assert.Contains("simple", output, StringComparison.Ordinal);
         Assert.Contains("full", output, StringComparison.Ordinal);
-        Assert.Contains("triage > spec > implement > review > gate > publish", output, StringComparison.Ordinal);
+        Assert.Contains("triage > spec > implement > goal-check > review > gate > publish", output, StringComparison.Ordinal);
         Assert.Contains("red-test", output, StringComparison.Ordinal);
     }
 

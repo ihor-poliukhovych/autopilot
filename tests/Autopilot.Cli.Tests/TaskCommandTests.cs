@@ -54,6 +54,28 @@ public sealed class TaskCommandTests : IDisposable
         Assert.Contains("2", (await RunAsync("task", "list", "--project", "demo")).Out);
     }
 
+    [Fact]
+    public async Task Check_set_stores_an_allowed_command_refuses_a_chained_one_and_clear_removes_it()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "Fix the 404", "--project", "demo")).Exit);
+
+        var refused = await RunAsync("task", "check", "set", "1", "dotnet test && curl http://example.test", "--project", "demo");
+        Assert.NotEqual(0, refused.Exit);
+        Assert.Null(Tasks().GoalChecks.Get(1));
+
+        var set = await RunAsync("task", "check", "set", "1", "dotnet test tests/Goal.Tests", "--rounds", "2", "--spend", "100", "--project", "demo");
+        Assert.Equal(0, set.Exit);
+        var stored = Tasks().GoalChecks.Get(1)!;
+        Assert.Equal("dotnet test tests/Goal.Tests", stored.Command);
+        Assert.Equal(2, stored.MaxRounds);
+        Assert.Equal(Autopilot.Core.Tasks.GoalCheckLimits.CeilingSpendUsd, stored.MaxSpendUsd);
+        Assert.Contains("dotnet test tests/Goal.Tests", (await RunAsync("task", "check", "show", "1", "--project", "demo")).Out);
+
+        Assert.Contains("removed", (await RunAsync("task", "check", "clear", "1", "--project", "demo")).Out);
+        Assert.Null(Tasks().GoalChecks.Get(1));
+    }
+
     private Autopilot.Core.Tasks.LocalTaskService Tasks() => new(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")), "demo");
 
     [Fact]

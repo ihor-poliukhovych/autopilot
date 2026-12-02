@@ -101,6 +101,9 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     /// <summary>The images of this project's task descriptions.</summary>
     public TaskAttachments Attachments => TaskAttachments.For(workspace, projectKey);
 
+    /// <summary>The goal checks of this project's tasks (D-070).</summary>
+    public GoalCheckStore GoalChecks => new(workspace, projectKey);
+
     public LocalTask Add(string title, string? body = null, IEnumerable<string>? labels = null, string? author = null) =>
         Create(RequireTitle(title), body ?? string.Empty, NormalizeLabels(labels), author ?? DefaultAuthor(), null, null, false, HistoryKind.Created, "Task created.");
 

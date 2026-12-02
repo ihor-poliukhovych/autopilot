@@ -89,6 +89,20 @@ public static class ToolPolicyEvaluator
         return null;
     }
 
+    /// <summary>
+    /// Decides a shell command line a person stored on a task (the goal check, D-070) by the same rules as the shell of an
+    /// agent: a project command exactly as configured, otherwise a command on the allowed list with arguments that pass
+    /// <see cref="ForbiddenArgumentPrefixes"/> and without chaining, redirection, substitution, variables or quotes.
+    /// </summary>
+    public static PolicyDecision EvaluateShellCommand(string command, IReadOnlyList<string> allowedCommands, IReadOnlyList<string> configuredCommands)
+    {
+        ArgumentNullException.ThrowIfNull(allowedCommands);
+        ArgumentNullException.ThrowIfNull(configuredCommands);
+        var input = JsonSerializer.SerializeToElement(new { command = command ?? string.Empty });
+        var policy = new ToolPolicy(Config.AgentRole.Implementer, Path.GetTempPath(), ["Bash"], [], [], allowedCommands, 1, string.Empty, configuredCommands);
+        return Evaluate(new ToolCall("Bash", input), policy, 1);
+    }
+
     /// <summary>Decides one tool call. callNumber is 1 for the first call of the run.</summary>
     public static PolicyDecision Evaluate(ToolCall call, ToolPolicy policy, int callNumber)
     {

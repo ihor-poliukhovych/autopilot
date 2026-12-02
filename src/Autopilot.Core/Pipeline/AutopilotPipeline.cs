@@ -89,6 +89,15 @@ public sealed record AutopilotPipelineOptions
     /// Only the implementer runs use them; the other roles keep their own configured model.
     /// </summary>
     public Models.CliModelSelection? ModelSelection { get; init; }
+
+    /// <summary>
+    /// The goal checks a person stored on tasks (D-070). A task that has one gets the goal check step after its implementer
+    /// run. Null: no task has one.
+    /// </summary>
+    public Tasks.IGoalCheckSource? GoalChecks { get; init; }
+
+    /// <summary>The clock of the goal check's minutes cap. Null is the system clock; tests give a fake one.</summary>
+    public TimeProvider? Clock { get; init; }
 }
 
 /// <summary>
