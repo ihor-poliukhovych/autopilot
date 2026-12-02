@@ -10,6 +10,7 @@ import { taskActions } from './taskedit-actions.js';
 import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel, runningOf, poolStateOf, phoneWidth } from './pipeline.js';
 import { descriptionNodes, imageInput } from './attachments.js';
 import { parseAcceptance, composeBody, acceptanceField, acceptanceBlock } from './acceptance.js';
+import { commentsSection } from './taskcomments.js';
 import { runTriageQueue } from './tasks-triage.js';
 import { closeMergedButton } from './closemerged.js';
 import { renderTable, treeRows, triagePill, labelClass, dayTime } from './tasks-table.js';
@@ -750,13 +751,10 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
       editing
         ? editTaskForm({ key, task: t, onSaved: async () => { editing = false; await load(); }, onCancel: () => { editing = false; load(); } })
         : (story ? h('div', { class: 'task-body prewrap', 'data-part': 'task-body' }, descriptionNodes(story, key)) : h('p', { class: 'muted task-nobody' }, 'No description.')),
-      editing ? null : acceptanceBlock(atItems, tr && tr.acceptanceCriteria),
-      h('section', { class: 'task-comments', 'data-part': 'task-comments' },
-        h('h3', { class: 'task-sec' }, `Comments · ${detail.comments.length}`),
-        detail.comments.map(c => h('div', { class: 'cmt' }, h('span', { class: 'cwho' }, c.author), h('span', { class: 'when' }, dayTime(c.createdAt)), h('p', { class: 'prewrap' }, c.body))),
-        h('div', { class: 'stack task-comment-form' }, comment, h('div', {}, h('button', { type: 'button', class: 'sm', onclick: async ev => {
+      editing ? null : acceptanceBlock(atItems, tr && tr.acceptanceCriteria, { onEdit: () => { editing = true; load(); } }),
+      commentsSection(detail.comments, h('div', { class: 'stack task-comment-form' }, comment, h('div', {}, h('button', { type: 'button', class: 'sm', onclick: async ev => {
           await busy(ev.currentTarget, async () => { try { await post(`${base(key)}/tasks/${t.number}/comments`, { text: comment.value }); await load(); } catch (e) { toast(e.message, true); } });
-        } }, 'Add comment')))),
+        } }, 'Add comment'))), { you: t.author, when: dayTime }),
       h('details', { class: 'task-history', 'data-part': 'task-history' },
         h('summary', { class: 'task-sec' }, `History · ${detail.history.length}`),
         detail.history.length ? h('ul', { class: 'task-history-list' }, detail.history.map(e => h('li', {}, `${e.summary} `, h('span', { class: 'when' }, dayTime(e.createdAt)), e.detail ? h('div', { class: 'muted small prewrap' }, e.detail) : null))) : h('p', { class: 'muted' }, 'Nothing yet.'))]);

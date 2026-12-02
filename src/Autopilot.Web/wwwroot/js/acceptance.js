@@ -56,16 +56,53 @@ export function acceptanceField(items = []) {
   return { label, input };
 }
 
-/** The two lists under the user story: the AT (one row each), and the criteria from triage marked "from triage". */
-export function acceptanceBlock(items, criteria) {
-  const at = items && items.length
-    ? h('ol', { class: 'at-list', 'data-part': 'at-list' }, items.map(t => h('li', { class: 'at-row' }, t)))
-    : h('p', { class: 'muted at-empty', 'data-part': 'at-empty' }, 'No acceptance tests yet. Add them with Edit, one per line.');
-  const tri = criteria && criteria.length
-    ? h('ul', { class: 'at-list at-triage', 'data-part': 'triage-criteria' },
-      criteria.map(t => h('li', { class: 'at-row' }, t, h('span', { class: 'at-tag' }, 'from triage'))))
-    : null;
+const LONG_ROW = 170;
+const FIRST_CRITERIA = 5;
+const circle = (state, n) => h('span', { class: `num${state === 'passed' ? ' ok' : state === 'failed' ? ' bad' : ''}`, 'aria-hidden': 'true' }, state === 'passed' ? '\u2713' : state === 'failed' ? '\u2715' : String(n));
+
+/** A row text cut to two lines when it is long, with a "Show more" button that opens it (and "Show less" that cuts it again). */
+function clampedText(text, long = LONG_ROW) {
+  const body = h('span', { class: text.length > long ? 'clamp' : '' }, text);
+  if (text.length <= long) return body;
+  const more = h('button', { type: 'button', class: 'link more', 'data-action': 'show-more', 'aria-expanded': 'false', onclick: () => {
+    const open = body.classList.contains('clamp');
+    body.classList.toggle('clamp', !open);
+    more.setAttribute('aria-expanded', String(open));
+    more.textContent = open ? 'Show less' : 'Show more';
+  } }, 'Show more');
+  return h('span', { class: 'clamped' }, body, more);
+}
+
+/**
+ * The two sections under the user story. Acceptance tests: a numbered checklist, the circle from the last gate (`states[i]`
+ * is { state: 'passed' | 'failed', run } when the gate knows the item, else a grey number); empty: a dashed box with one
+ * button. Criteria: numbered, the source named once in the title, long rows cut to two lines, 5 rows first.
+ * `opts.onEdit` opens the task's edit form.
+ */
+export function acceptanceBlock(items, criteria, opts = {}) {
+  const list = items || [];
+  const states = opts.states || [];
+  const edit = opts.onEdit ? h('button', { type: 'button', class: 'link act', 'data-action': 'edit-at', onclick: opts.onEdit }, 'Edit') : null;
+  const at = list.length
+    ? h('ol', { class: 'at-list ol', 'data-part': 'at-list' }, list.map((t, i) => {
+      const st = states[i] || null;
+      const label = st && st.state === 'passed' ? 'passed' : st && st.state === 'failed' ? `failed${st.run ? ` in run #${st.run}` : ''}` : 'not checked yet';
+      return h('li', { class: 'at-row' }, circle(st && st.state, i + 1), h('span', {}, t), h('span', { class: `st ${st ? (st.state === 'passed' ? 'ok' : 'bad') : ''}` }, label));
+    }))
+    : h('div', { class: 'at-empty empty', 'data-part': 'at-empty' }, 'No acceptance tests yet.',
+      opts.onEdit ? h('button', { type: 'button', class: 'sm', 'data-action': 'add-at', onclick: opts.onEdit }, 'Add acceptance tests') : null);
+  let tri = null;
+  if (criteria && criteria.length) {
+    const rows = criteria.map((t, i) => h('li', { class: 'at-row' }, circle(null, i + 1), clampedText(t), h('span', {})));
+    const list2 = h('ol', { class: 'at-list at-triage ol', 'data-part': 'triage-criteria' }, rows.slice(0, FIRST_CRITERIA));
+    if (rows.length > FIRST_CRITERIA) {
+      const rest = rows.length - FIRST_CRITERIA;
+      const more = h('button', { type: 'button', class: 'link more', 'data-action': 'show-criteria', onclick: () => { more.parentElement.remove(); list2.append(...rows.slice(FIRST_CRITERIA)); } }, `Show ${rest} more`);
+      list2.append(h('li', { class: 'at-row at-more' }, h('span', {}), more, h('span', {})));
+    }
+    tri = list2;
+  }
   return h('section', { class: 'at-block', 'data-part': 'at-block' },
-    h('h3', { class: 'task-sec' }, `Acceptance tests · ${items ? items.length : 0}`), at,
-    tri ? h('h3', { class: 'task-sec' }, `Criteria · ${criteria.length}`) : null, tri);
+    h('h3', { class: 'task-sec sec' }, `Acceptance tests \u00b7 ${list.length}`, list.length ? edit : null), at,
+    tri ? h('h3', { class: 'task-sec sec' }, `Criteria \u00b7 ${criteria.length}`, h('span', { class: 'at-tag src' }, 'from triage')) : null, tri);
 }
