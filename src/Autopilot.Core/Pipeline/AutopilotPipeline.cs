@@ -52,6 +52,12 @@ public sealed record AutopilotPipelineOptions
     public Func<string, IDisposable>? AcquireTriageLock { get; init; }
 
     /// <summary>
+    /// Writes the "## Spec" section (work item id, its content) into the stored task text. Null leaves the task as it is:
+    /// the Spec still reaches the implementer of this run. A tracker task is not written.
+    /// </summary>
+    public Func<string, Spec.SpecContent, CancellationToken, Task>? SaveSpec { get; init; }
+
+    /// <summary>
     /// Runs one configured command line (the build, then the tests) in the task's worktree after a slice of a slice
     /// plan; the arguments are the command line and the worktree. Null runs it in the shell.
     /// </summary>

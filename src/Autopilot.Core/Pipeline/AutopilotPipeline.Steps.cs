@@ -15,7 +15,7 @@ public sealed class PipelineDefinitionException(string message) : Exception(mess
 /// <summary>What the steps of one run share. A step reads what earlier steps left and leaves its own result.</summary>
 internal sealed class StepRun(WorkItem item)
 {
-    public WorkItem Item { get; } = item;
+    public WorkItem Item { get; set; } = item;
     public string Id => Item.Id;
     public TriageResult Triage { get; set; } = null!;
     public string Branch { get; set; } = string.Empty;
@@ -59,6 +59,7 @@ public sealed partial class AutopilotPipeline
     private static readonly (string Id, Func<AutopilotPipeline, IPipelineStep> Create)[] StepClasses =
     [
         ("triage", p => new TriageStep(p)),
+        (SpecStepId, p => new SpecStep(p)),
         (RedTestPlan.StepId, p => new RedTestStep(p)),
         ("implement", p => new ImplementStep(p)),
         (FixStepId, p => new ImplementStep(p, fix: true)),

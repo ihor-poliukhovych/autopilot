@@ -81,7 +81,20 @@ public static class ProjectServices
             Log = context.Out,
             DiagnosticsServer = diagnosticsServer,
             AcquireTriageLock = acquireTriageLock,
+            SaveSpec = tasks is null ? null : (id, spec, _) => SaveSpec(tasks, id, spec),
         });
+    }
+
+    /// <summary>Writes the Spec section into the stored text of a local task (the existing task update). Anything but a task number is left alone.</summary>
+    private static Task SaveSpec(LocalTaskService tasks, string id, Autopilot.Core.Spec.SpecContent spec)
+    {
+        if (int.TryParse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number)
+            && tasks.Get(number) is { } stored)
+        {
+            tasks.Update(number, null, Autopilot.Core.Spec.SpecSection.Write(stored.Body, spec), "autopilot");
+        }
+
+        return Task.CompletedTask;
     }
 
     /// <summary>The agent runner: the one the context gives (tests), otherwise Claude Code headless.</summary>
