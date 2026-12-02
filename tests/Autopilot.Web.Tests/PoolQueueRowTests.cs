@@ -73,12 +73,11 @@ public sealed class PoolQueueRowTests
     public void The_queue_row_draws_one_chip_one_reason_and_at_most_one_action_and_triages_with_the_existing_call()
     {
         var js = WwwrootFiles.Read("js/pool.js");
-        var row = js[js.IndexOf("const v = queueRowView(", StringComparison.Ordinal)..js.IndexOf("rowMenu(row, rank, win", StringComparison.Ordinal)];
-        Assert.Single(Regex.Matches(row, "data-part': 'pool-q-chip'"));
-        Assert.Single(Regex.Matches(row, "'data-part': 'pool-q-reason'"));
+        var row = js[js.IndexOf("const v = queueRowView(", StringComparison.Ordinal)..js.IndexOf("list.addEventListener('keydown'", StringComparison.Ordinal)];
+        Assert.Single(Regex.Matches(row, "data-part': 'pool-q-chip'")); // #648: one short note, the reason is in the row's tooltip
+        Assert.DoesNotContain("pool-q-reason", row);
         Assert.Equal(2, Regex.Matches(row, "'data-part': 'pool-q-action'").Count); // the one action is Put back or Triage, never both
         Assert.Contains("/tasks/${encodeURIComponent(id)}/triage", js);
-        Assert.DoesNotContain("pool-q-note", js);
     }
 
     [Fact]
@@ -86,8 +85,8 @@ public sealed class PoolQueueRowTests
     {
         var js = WwwrootFiles.Read("js/pool.js");
         var css = WwwrootFiles.Read("app.css");
-        Assert.Contains("h('ul', { class: 'pool-meta', 'data-part': 'pool-meta' }", js);
-        Assert.DoesNotContain("' · '", js[js.IndexOf("pool-meta", StringComparison.Ordinal)..js.IndexOf("pool-actions", StringComparison.Ordinal)]);
+        Assert.Contains("h('ul', { class: 'pool-meta meta', 'data-part': 'pool-meta' }", js);
+        Assert.DoesNotContain("' · '", js[js.IndexOf("pool-meta", StringComparison.Ordinal)..js.IndexOf("// ----- running now", StringComparison.Ordinal)]);
         Assert.Matches(@"\.pool-meta\s*\{[^}]*display: flex; flex-wrap: wrap", css);
         Assert.Matches(@"\.pool-meta > li\s*\{[^}]*white-space: nowrap", css);
         Assert.Matches(@"\.pool-meta > li:not\(:last-child\)::after\s*\{[^}]*content: ""·""", css);
