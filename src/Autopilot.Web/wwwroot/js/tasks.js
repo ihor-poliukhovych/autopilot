@@ -396,6 +396,9 @@ async function renderList(ctx, sel, select) {
     sel.data = data; // the detail panel takes the task's card from here, so selecting a task loads no list
     sel.tree = tree;
     clear(notes);
+    if (!data.localTasks && !data.legacyTaskFiles) {
+      notes.append(h('p', { class: 'muted small', 'data-part': 'tracker-note' }, 'Tasks come from the tracker; edit them there.'));
+    }
     if (data.legacyTaskFiles) {
       notes.append(h('div', { class: 'banner' }, 'This project still has task files in its folder. Run ', h('code', {}, 'autopilot task import-files'), ' to move them into the workspace so you can edit them here.'));
     }
