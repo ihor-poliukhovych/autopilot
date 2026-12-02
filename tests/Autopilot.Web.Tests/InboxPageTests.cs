@@ -182,6 +182,62 @@ public sealed class InboxPageTests
         export const put = async () => ({});
         """;
 
+    private const string MasterApi = """
+        export const calls = [];
+        const master = (answers, stopped) => ({ answers, stopped, lastAnswer: 'Keep it parked.', lastAnswerAt: '2026-12-02T18:47:00Z',
+          why: 'After the answer triage still says needs-human: A person already decided.', personMust: 'Decide: Should it stay parked? Then answer it, close the task, or take it yourself.' });
+        const q = (id, createdAt, m) => ({ kind: 'question', id, title: 'Task ' + id, createdAt, parkReason: 'Parked.', master: m,
+          question: { id, title: 'Task ' + id, question: 'Should it stay parked?', stale: false, canAnswer: true, options: ['Yes', 'No'], recommended: 0, inPool: false } });
+        const items = [
+          q('22', '2026-12-02T08:00:00Z', master(2, true)),
+          q('18', '2026-12-02T09:00:00Z', master(1, false)),
+          { kind: 'parked', id: '473', title: 'Task 473', createdAt: '2026-12-02T10:00:00Z', parkReason: 'Still not ready.', leftover: 'Still not ready.', question: null, master: master(3, true) },
+          { kind: 'parked', id: '590', title: 'Task 590', createdAt: '2026-12-02T11:00:00Z', parkReason: 'Retries are used up.', leftover: 'Retries are used up.', question: null, master: null },
+        ];
+        export const get = async url => {
+          calls.push({ method: 'GET', url });
+          if (url.includes('/inbox/answered')) return [];
+          if (url.endsWith('/inbox')) return items;
+          return {};
+        };
+        export const post = async () => ({});
+        export const put = async () => ({});
+        """;
+
+    [Fact]
+    public void An_item_the_master_answered_shows_a_chip_a_why_line_and_in_the_open_question_the_full_diagnosis()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const row = id => rows().find(e => e.attrs['data-id'] === id);
+            const part = (id, name) => find(row(id), e => e.attrs['data-part'] === name);
+            const chip = id => part(id, 'master-chip').map(text)[0] ?? null;
+            const diag = id => part(id, 'master-diag');
+            const result = {
+              chips: ['22', '18', '473', '590'].map(chip),
+              open: has(row('22'), 'open'),
+              openBox: diag('22').map(e => find(e, x => x.tag === 'p').map(text)).flat(),
+              closedLine: diag('18').map(text),
+              parkedLine: diag('473').map(text),
+              none: diag('590').length,
+            };
+            stop();
+            console.log(JSON.stringify(result));
+            """, MasterApi);
+        if (r is not { } v) return;
+        Assert.Equal(["Master ×2, stopped", "Master ×1", "Master ×3, stopped", null], v.GetProperty("chips").EnumerateArray().Select(x => x.ValueKind == System.Text.Json.JsonValueKind.Null ? null : x.GetString()));
+        Assert.True(v.GetProperty("open").GetBoolean());
+        var box = v.GetProperty("openBox").EnumerateArray().Select(x => x.GetString()!).ToList();
+        Assert.Equal(3, box.Count);
+        Assert.StartsWith("The master answered 2 times and stopped", box[0], StringComparison.Ordinal);
+        Assert.EndsWith(": Keep it parked.", box[0], StringComparison.Ordinal);
+        Assert.Equal("Why it is still here: After the answer triage still says needs-human: A person already decided.", box[1]);
+        Assert.StartsWith("You: Decide: Should it stay parked?", box[2], StringComparison.Ordinal);
+        Assert.Equal("After the answer triage still says needs-human: A person already decided. · You: Decide: Should it stay parked? Then answer it, close the task, or take it yourself.",
+            Assert.Single(v.GetProperty("closedLine").EnumerateArray()).GetString());
+        Assert.Single(v.GetProperty("parkedLine").EnumerateArray());
+        Assert.Equal(0, v.GetProperty("none").GetInt32());
+    }
+
     [Fact]
     public void A_parked_card_shows_the_leftover_and_each_ending_removes_it_Retry_sends_the_note()
     {

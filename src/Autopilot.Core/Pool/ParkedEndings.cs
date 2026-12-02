@@ -19,6 +19,9 @@ public static class ParkedEndings
     public const string CloseDoneKind = "parked-close-done";
     public const string CloseNotNeededKind = "parked-close-not-needed";
 
+    /// <summary>The question of the decision the master stores when it ends a parked card (not an answer to triage).</summary>
+    public const string EndingQuestion = "Parked task";
+
     private const string ReviewerHeading = "The reviewer asked for:";
     private const int LeftoverMax = 200;
 
@@ -85,7 +88,7 @@ public static class ParkedEndings
     {
         if (actor == EndingActor.Master)
         {
-            state.AddDecision(id, "answer", "Parked task", answer, string.IsNullOrWhiteSpace(reason) ? "No reason given." : reason, null, DateTimeOffset.UtcNow);
+            state.AddDecision(id, "answer", EndingQuestion, answer, string.IsNullOrWhiteSpace(reason) ? "No reason given." : reason, null, DateTimeOffset.UtcNow);
         }
     }
 

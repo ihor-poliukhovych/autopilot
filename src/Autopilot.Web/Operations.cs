@@ -137,6 +137,9 @@ public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOff
 {
     /// <summary>What is left of a parked task in one line (D-069); null for the other kinds.</summary>
     public string? Leftover { get; init; }
+
+    /// <summary>Why the task is still here although the pool master answered it; null when the master never answered it.</summary>
+    public MasterAnswerDiagnosis? Master { get; init; }
 }
 
 /// <summary>One answer of the pool master today, for the Inbox's "Answered by the master" group (#573).</summary>
@@ -439,10 +442,13 @@ public sealed class TaskOperations(WebUiOptions options)
         // An answered question waits for triage, not for a person: the answer made the verdict stale. It comes back only
         // when a new triage asks again (then the verdict is no longer stale).
         bool Answered(WorkItemListEntry i) => i.Triage is { Stale: true } && AnswerOf(scope, i.Id) is not null;
+        // Each item says how often the master answered it and why that did not unblock it.
+        var decisions = store.Decisions(1000);
         var questions = items
             .Where(i => i.Triage is { Label: "needs-human" } && !WaitsForOpenTask(i) && !Answered(i))
             .Select(i => new InboxItem(InboxKinds.Question, i.Id, i.Title, i.Triage!.TriagedAt, reasons.GetValueOrDefault(i.Id), Needs(scope, i)))
             .Select(item => Checked(store, item))
+            .Select(item => item with { Master = MasterAnswerDiagnoses.For(item.Id, decisions, item.ParkReason, item.Question?.Question) })
             .ToList();
         var questionIds = questions.Select(q => q.Id).ToHashSet(StringComparer.Ordinal);
         // A parked task whose question was answered after it was parked waits for triage, not for a person.
@@ -451,7 +457,11 @@ public sealed class TaskOperations(WebUiOptions options)
         var parked = parkedEntries
             .Where(p => !questionIds.Contains(p.WorkItemId) && !answeredIds.Contains(p.WorkItemId))
             .Where(p => PoolWaiting.Classify(p.WorkItemId, "parked", p, null, null, false).Group == PoolWaitGroup.You)
-            .Select(p => new InboxItem(InboxKinds.Parked, p.WorkItemId, titles.GetValueOrDefault(p.WorkItemId, p.WorkItemId), p.ParkedAt, p.Reason, null) { Leftover = ParkedEndings.Leftover(p.Reason) });
+            .Select(p => new InboxItem(InboxKinds.Parked, p.WorkItemId, titles.GetValueOrDefault(p.WorkItemId, p.WorkItemId), p.ParkedAt, p.Reason, null)
+            {
+                Leftover = ParkedEndings.Leftover(p.Reason),
+                Master = MasterAnswerDiagnoses.For(p.WorkItemId, decisions, p.Reason, null),
+            });
         // A research task with a report waits for a person to read it. It leaves the list when the task is closed.
         var researchFolder = Path.Combine(scope.Workspace.ProjectFolder(scope.Project.Key), "research");
         var reports = items

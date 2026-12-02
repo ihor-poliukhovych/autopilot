@@ -388,6 +388,75 @@ public sealed class PoolUnattendedTests : IDisposable
     }
 
     [Fact]
+    public async Task After_two_answers_that_leave_the_task_needs_human_the_master_does_not_answer_a_third_time()
+    {
+        Add("1");
+        _tasks.Questions["1"] = "A person already decided. Should it stay parked?";
+        _tasks.Retriage = _ => new PoolTriage(PoolTriageState.NeedsHuman, "A person already decided. Should it stay parked?");
+        _master.Answer = _ => new MasterAnswer(true, 1, "Keep it parked.", "A person decided.", PoolCategories.Other, true);
+
+        // The re-check puts a not-ready park back (it keeps what it remembers), so the same task comes round again.
+        async Task<ParkedTask> Round()
+        {
+            await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+            var parked = Assert.Single(_state.Parked());
+            _state.RemoveParked("1");
+            _pool.Add("1");
+            _clock.Advance(TimeSpan.FromHours(1));
+            return parked;
+        }
+
+        var first = await Round();
+        var second = await Round();
+        var third = await Round();
+
+        Assert.Equal(["1", "1"], _master.Asked);
+        Assert.StartsWith(ParkTexts.StillNotReadyPrefix, first.Reason, StringComparison.Ordinal);
+        Assert.StartsWith(ParkTexts.MasterStoppedPrefix + "2 times", second.Reason, StringComparison.Ordinal);
+        Assert.Contains("Should it stay parked?", second.Reason, StringComparison.Ordinal);
+        Assert.StartsWith(ParkTexts.MasterStoppedPrefix + "2 times", third.Reason, StringComparison.Ordinal);
+        Assert.Equal(2, _state.Decisions().Count(d => d.Kind == DecisionKinds.Answer));
+        // The re-check leaves this park for a person.
+        Assert.Null(PoolParkedRecheck.Classify(third, [], []));
+    }
+
+    [Fact]
+    public async Task A_person_putting_the_task_back_lets_the_master_answer_it_again()
+    {
+        Add("1");
+        _tasks.Questions["1"] = "Which order?";
+        _tasks.Retriage = _ => new PoolTriage(PoolTriageState.NeedsHuman, "Which owner?");
+        _master.Answer = _ => new MasterAnswer(true, 1, "By name.", "Fine.", PoolCategories.Other, true);
+        _state.CountMasterAnswerLeftOpen("1");
+        _state.CountMasterAnswerLeftOpen("1");
+
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+        Assert.Empty(_master.Asked);
+        Assert.StartsWith(ParkTexts.MasterStoppedPrefix, Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+
+        _state.Unpark("1");
+        _pool.Add("1");
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal(["1"], _master.Asked);
+        Assert.Equal(1, _state.MasterAnswersLeftOpen("1"));
+    }
+
+    [Fact]
+    public async Task An_answer_that_makes_the_task_agent_ready_forgets_the_count()
+    {
+        Add("1");
+        _tasks.Questions["1"] = "Which order?";
+        _master.Answer = _ => new MasterAnswer(true, 1, "By name.", "Fine.", PoolCategories.Other, true);
+        _state.CountMasterAnswerLeftOpen("1");
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Single(result.Done);
+        Assert.Equal(0, _state.MasterAnswersLeftOpen("1"));
+    }
+
+    [Fact]
     public async Task A_triage_that_gives_no_result_is_parked_with_its_error_and_the_pool_goes_on()
     {
         Add("1", "2");

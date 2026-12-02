@@ -331,7 +331,52 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     {
         ClearFailures(workItemId);
         ClearParkReview(workItemId);
+        ClearMasterAnswers(workItemId);
         return RemoveParked(workItemId);
+    }
+
+    // ---------- answers of the master that left the task needs-human ----------
+
+    // The store creates the table itself, like pool_park_reviews (D-030).
+    private const string CreateMasterAnswers = """
+        CREATE TABLE IF NOT EXISTS pool_master_answers (
+            project_key  TEXT NOT NULL,
+            work_item_id TEXT NOT NULL,
+            answers      INTEGER NOT NULL,
+            PRIMARY KEY (project_key, work_item_id)
+        );
+        """;
+
+    /// <summary>How many answers of the master left this task needs-human since a person last put it back.</summary>
+    public int MasterAnswersLeftOpen(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateMasterAnswers);
+        return Db.Query(connection, r => r.GetInt32(0),
+            "SELECT answers FROM pool_master_answers WHERE project_key = $k AND work_item_id = $i",
+            ("$k", projectKey), ("$i", workItemId)).FirstOrDefault();
+    }
+
+    /// <summary>Counts one more answer of the master after which triage still said needs-human; returns the new count.</summary>
+    public int CountMasterAnswerLeftOpen(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateMasterAnswers);
+        Db.Execute(connection,
+            "INSERT INTO pool_master_answers (project_key, work_item_id, answers) VALUES ($k, $i, 1) "
+            + "ON CONFLICT (project_key, work_item_id) DO UPDATE SET answers = answers + 1",
+            ("$k", projectKey), ("$i", workItemId));
+        return Db.Query(connection, r => r.GetInt32(0),
+            "SELECT answers FROM pool_master_answers WHERE project_key = $k AND work_item_id = $i",
+            ("$k", projectKey), ("$i", workItemId)).First();
+    }
+
+    /// <summary>Forgets the count: a person put the task back, or an answer made it agent-ready.</summary>
+    public void ClearMasterAnswers(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateMasterAnswers);
+        Db.Execute(connection, "DELETE FROM pool_master_answers WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
     }
 
     /// <summary>Takes the park entry away and nothing else. The re-check uses it: what it remembers about the task stays.</summary>

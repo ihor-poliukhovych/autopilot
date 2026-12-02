@@ -60,6 +60,7 @@ public sealed partial class PoolParkedRecheck(
         "defect in Autopilot",
         "retries are used up",
         "decisions in this run",
+        ParkTexts.MasterStoppedMarker,
     ];
 
     private const string UsedUpMarker = "retries are used up";

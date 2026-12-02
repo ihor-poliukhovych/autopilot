@@ -1729,6 +1729,11 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .inbox .kind { display: inline-block; padding: 0 7px; border: 1px solid var(--line); border-radius: 10px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 .inbox .kind.act { color: var(--red); border-color: var(--red); }
 .inbox .kind.q { color: var(--amber-text); border-color: var(--amber); }
+.inbox .kind.mst { color: var(--violet); border-color: var(--violet); }
+.inbox .w-why.mdiag { color: var(--faint); }
+.inbox .mdiag-box { margin: 8px 0 0 19px; padding: 8px 10px; border-left: 3px solid var(--violet); background: color-mix(in srgb, var(--violet) 8%, transparent); border-radius: 0 6px 6px 0; font-size: 12.5px; overflow-wrap: anywhere; }
+.inbox .mdiag-box p { margin: 0 0 4px; }
+.inbox .mdiag-box p:last-child { margin: 0; }
 .inbox .w-id { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
 .inbox .w-title { font-weight: 600; min-width: 0; flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .inbox .w-end { margin-left: auto; display: flex; gap: 12px; align-items: center; flex: none; }

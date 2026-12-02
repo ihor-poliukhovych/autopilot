@@ -20,6 +20,32 @@ function setBadge(key, count) {
 }
 
 /** "4h 12m", "12m", "2d 3h": how long an item has waited. */
+/** "Master ×2" (", stopped" once it stopped answering): the task was answered by the pool master and is still here. */
+function masterChip(m) {
+  if (!m) return null;
+  return h('span', { class: 'kind mst', 'data-part': 'master-chip', title: `The pool master answered this task ${times(m.answers)}.` },
+    `Master ×${m.answers}${m.stopped ? ', stopped' : ''}`);
+}
+
+function times(n) { return n === 1 ? 'once' : `${n} times`; }
+
+/** One grey line in a closed row: why the answer did not unblock it and what you do; the whole text is the tooltip. */
+function masterLine(m) {
+  if (!m) return null;
+  const text = `${m.why} · You: ${m.personMust}`;
+  return h('div', { class: 'w-why mdiag', 'data-part': 'master-diag', title: `Last answer of the master: ${m.lastAnswer}\n${text}` }, text);
+}
+
+/** The open question: how often the master answered, its last answer, why it is still here and what you do. */
+function masterBox(m) {
+  if (!m) return null;
+  const at = m.lastAnswerAt ? new Date(m.lastAnswerAt).toLocaleString() : '';
+  return h('div', { class: 'mdiag-box', 'data-part': 'master-diag' },
+    h('p', {}, h('b', {}, `The master answered ${times(m.answers)}${m.stopped ? ' and stopped' : ''}`), ` (last ${at}): ${m.lastAnswer}`),
+    h('p', {}, h('b', {}, 'Why it is still here: '), m.why),
+    h('p', {}, h('b', {}, 'You: '), m.personMust));
+}
+
 export function waited(iso, now = Date.now()) {
   if (!iso) return '';
   const minutes = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000));
@@ -149,9 +175,10 @@ export async function render({ view, key }) {
         try { await post(`${base(key)}/pool/parked/${pid}/${path}`, body); toast(message); await load(); } catch (e) { toast(e.message, true); }
       };
       put(li,
-        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Parked'), idLink, title,
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Parked'), masterChip(item.master), idLink, title,
           h('span', { class: 'w-end' }, age, h('a', { class: 'lnk', href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
         h('div', { class: 'w-why', 'data-part': 'leftover', title: item.parkReason || '' }, item.leftover || item.parkReason || ''),
+        masterLine(item.master),
         h('div', { class: 'w-acts' }, note,
           h('button', { type: 'button', class: 'outline sm', 'data-action': 'retry-with-note', onclick: () => {
             const text = (note.value || '').trim();
@@ -184,17 +211,19 @@ export async function render({ view, key }) {
     const parkedChip = item.parkReason ? h('span', { class: 'kind act', title: item.parkReason }, 'Parked') : null;
     if (!open) {
       put(li, 
-        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, idLink, title,
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, masterChip(item.master), idLink, title,
           h('span', { class: 'w-end' }, age,
             h('button', { type: 'button', class: 'outline sm', onclick: () => { openId = item.id; paint(); } }, 'Answer'))),
-        h('div', { class: 'w-why', title: q.question || '' }, firstLine(q.question) || item.parkReason || ''));
+        h('div', { class: 'w-why', title: q.question || '' }, firstLine(q.question) || item.parkReason || ''),
+        masterLine(item.master));
       return { el: li, age };
     }
 
     put(li, 
-      h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, idLink, title,
+      h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, masterChip(item.master), idLink, title,
         h('span', { class: 'w-end' }, age, h('a', { class: 'lnk', href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
       h('p', { class: 'qt' }, q.question || ''),
+      masterBox(item.master),
       item.parkReason ? h('p', { class: 'w-why wrap' }, `Parked: ${item.parkReason}`) : null,
       q.canAnswer === false
         ? h('p', { class: 'qfoot' }, 'This task lives in the tracker. Answer in a comment there.')

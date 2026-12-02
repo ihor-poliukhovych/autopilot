@@ -1539,6 +1539,13 @@ public sealed class PoolRunner(
                 return done;
             }
 
+            // The master already answered this task as often as it may and triage kept asking: a third answer would
+            // not unblock it either, so it waits for a person without one.
+            if (_options.State?.MasterAnswersLeftOpen(id) is { } answered && answered >= ParkTexts.MaxMasterAnswers)
+            {
+                return NotReadyPark(null, ParkTexts.MasterStopped(answered, triage.Label, Excerpt(triage.Detail)));
+            }
+
             var info = await tasks.DescribeAsync(id, ct).ConfigureAwait(false);
             AnswerVerdict verdict;
             try
@@ -1578,10 +1585,22 @@ public sealed class PoolRunner(
             }
 
             triage = await tasks.RetriageAsync(id, ct).ConfigureAwait(false);
-            return triage.State == PoolTriageState.AgentReady
-                ? null
-                : AlreadyDonePark(triage, config)
-                    ?? NotReadyPark(verdict.Category, $"The task is still not ready after the master's answer. Triage says {triage.Label}: {Excerpt(triage.Detail)}");
+            if (triage.State == PoolTriageState.AgentReady)
+            {
+                _options.State?.ClearMasterAnswers(id);
+                return null;
+            }
+
+            if (AlreadyDonePark(triage, config) is { } doneAfter)
+            {
+                return doneAfter;
+            }
+
+            // Each answer that leaves the task needs-human counts; at the cap the park says the master stops here.
+            var leftOpen = _options.State?.CountMasterAnswerLeftOpen(id) ?? 1;
+            return NotReadyPark(verdict.Category, leftOpen >= ParkTexts.MaxMasterAnswers
+                ? ParkTexts.MasterStopped(leftOpen, triage.Label, Excerpt(triage.Detail))
+                : $"{ParkTexts.StillNotReadyPrefix} Triage says {triage.Label}: {Excerpt(triage.Detail)}");
         }
 
         // When a live process (the web UI) holds the triage lock of this task, the pool does not triage it: it parks
