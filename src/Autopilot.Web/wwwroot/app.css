@@ -1885,6 +1885,78 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .substeps[hidden] { display: none; }
 @media (max-width: 640px) { .stepper .impl-sum { min-height: var(--h-touch); } }
 
+/* ===== Task page: questions, gate report and result as clear rows (task 649) ===== */
+.q-list { display: grid; gap: 8px; }
+.q { border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface); overflow: hidden; }
+.q .q-sum { list-style: none; cursor: pointer; display: grid; grid-template-columns: 18px minmax(0, 1fr) auto 14px; gap: 10px; align-items: center; padding: 10px 12px; }
+.q .q-sum::-webkit-details-marker { display: none; }
+.q .q-sum:hover { background: var(--raised); }
+.q .q-sum:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.q .q-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.q .q-title b { font-weight: 600; }
+.q .when { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; text-align: right; }
+.q .car { color: var(--muted); display: inline-flex; transition: transform .15s; }
+.q[open] .car { transform: rotate(90deg); }
+.q.qopen .car { visibility: hidden; }
+.q .q-body { padding: 4px 14px 14px 40px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.q .q-body > * { min-width: 0; }
+.q:not([open]) .q-body { display: none; }
+.q .full { line-height: 1.55; }
+.q .mk { width: 16px; height: 16px; border-radius: 50%; display: inline-grid; place-items: center; color: var(--surface); flex: none; }
+.q .mk.ok { background: var(--green); }
+.q .mk.no { background: var(--red); }
+.q .mk.op { border: 2px solid var(--amber); }
+.q .mk.none { border: 2px solid var(--unlit); }
+.q .mk svg { width: 10px; height: 10px; }
+.q .ans { margin: 0; border-left: 3px solid var(--green); background: var(--green-soft); border-radius: 0 6px 6px 0; padding: 8px 12px; }
+.q .ans .who { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+.q .ans .ch { font-weight: 600; }
+.q .q-change { display: grid; gap: 8px; justify-items: start; }
+.q .q-change textarea { width: 100%; }
+.q.qopen { margin-top: 0; padding: 0; border-color: var(--amber); background: var(--q-bg); }
+.q.qopen .q-sum:hover { background: none; cursor: default; }
+.q.qopen .card { margin: 0; padding: 0; border: 0; box-shadow: none; background: none; }
+/* the open card inside the row: no second heading, and the full question is the row's own text */
+.q.qopen .need > .row.between { display: none; }
+.q.qopen.has-text .need .question { display: none; }
+/* answer options as radio cards, the recommended one marked */
+.q.qopen .options { gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.q.qopen button.option { white-space: normal; height: auto; }
+.q.qopen button.option .text { min-width: 0; }
+.q.qopen button.option { min-height: 0; align-items: flex-start; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-weight: 500; }
+.q.qopen button.option .key { width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; border: 2px solid var(--track); background: none; font-size: 0; }
+.q.qopen button.option.recommended { border: 1px solid var(--blue); background: var(--surface); font-weight: 500; }
+.q.qopen button.option.recommended .key { background: none; }
+.q.qopen button.option.picked { outline: 0; border-color: var(--blue); background: var(--sel); }
+.q.qopen button.option.picked .key { border-color: var(--blue); background: radial-gradient(circle, var(--blue) 0 38%, transparent 42%); }
+.rp h4.sec .c .open-count { color: var(--amber-text); }
+/* the gate report row */
+.q.gate .gate-facts { color: var(--muted); font-weight: 400; }
+.q.gate .gate-report { padding: 0; }
+.q .fx { display: grid; gap: 4px; font-size: 12.5px; }
+.q .fx > div { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 8px; }
+.q .fx .k { color: var(--muted); }
+.q .fx .bad { color: var(--red); }
+.q .fx .bad .k { color: var(--muted); }
+/* result and notes */
+.rp .result-rows dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.rp .result-rows .chip { min-height: 22px; }
+/* models on the task page: one read-only line */
+.task-models { margin: 0 0 12px; }
+.task-models h4.sec { margin: 14px 0 8px; padding-top: 10px; }
+.tm-line { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 13px; }
+.tm-change { margin-left: auto; font-size: 12px; }
+@media (max-width: 640px) {
+  .q .q-sum { grid-template-columns: 18px minmax(0, 1fr) 14px; }
+  .q .q-sum .when { display: none; }
+  .q.qopen button.option { flex-wrap: wrap; }
+  .q.qopen button.option .text { flex-basis: calc(100% - 30px); }
+  .q.qopen button.option .badge { margin-left: 26px; }
+  .q .q-body { padding: 4px 12px 12px 12px; }
+  .q.qopen button.option, .q button.link, .q .q-change button { min-height: 44px; }
+  .tm-change { margin-left: 0; width: 100%; }
+}
+
 /* Settings page (settings.js): stats strip, a 340px left column with one 36px row per group and the Save panel,
    group header bands on the right. Every rule is scoped to .settings-page; 44px touch sizes are in the touch block. */
 .settings-page .settings-stats { height: auto; min-height: 34px; flex-wrap: wrap; justify-content: flex-start; gap: var(--sp-4) var(--sp-16); padding: var(--sp-6) var(--sp-12); }
@@ -1934,3 +2006,4 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .settings-page .set-result { display: flex; justify-content: space-between; gap: var(--sp-8); width: 100%; min-height: 32px; background: transparent; border: 0; color: var(--text); text-align: left; padding: 0; }
 .settings-page .set-found { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 6px; }
 @media (max-width: 760px) { .settings-page .set-bar-box { bottom: 0; } .settings-page .set-result { min-height: 44px; align-items: center; } .settings-page .set-bar button { flex: 1 1 auto; } .settings-page .set-row-value { max-width: 60%; } }
+
