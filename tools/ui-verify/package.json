@@ -6,9 +6,15 @@
   "type": "module",
   "scripts": {
     "install-browser": "playwright install chromium",
-    "verify": "node verify.mjs"
+    "verify": "node verify.mjs",
+    "verify:update": "node verify.mjs --update-baselines"
   },
   "dependencies": {
     "playwright": "1.65.2"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "pixelmatch": "^8.0.0",
+    "pngjs": "^7.0.0"
   }
 }
