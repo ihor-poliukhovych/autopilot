@@ -116,18 +116,20 @@ public sealed class PoolStatusUiTests
     }
 
     [Fact]
-    public void Settings_open_in_place_from_Settings_in_effect_and_the_columns_follow_the_board()
+    public void Settings_open_in_a_modal_dialog_from_Settings_in_effect_and_the_columns_follow_the_board()
     {
         var js = Wwwroot("js/pool.js");
         var unattended = Wwwroot("js/poolunattended.js");
-        // #574: running now and the queue on the left, events and the settings in effect on the right; Change opens
-        // the settings editor (the same panel as before) inside the Settings in effect panel.
+        // #574: running now and the queue on the left, events and the settings in effect on the right. #618: Change opens
+        // the settings (the same panel as before) in a modal dialog instead of inside the Settings in effect panel.
         Assert.Contains("h('div', { class: 'pool-col' }, slotsPanel, queue)", js);
         Assert.Contains("h('div', { class: 'pool-col' }, events, facts)", js);
-        Assert.Contains("put(editor, extra.element)", js);
-        Assert.Contains("'aria-controls': 'pool-editor'", js);
+        Assert.Contains("'data-part': 'pool-change', 'aria-haspopup': 'dialog', onclick: openEditor", js);
+        Assert.DoesNotContain("'aria-controls': 'pool-editor'", js);
+        Assert.DoesNotContain("put(editor, extra.element)", js);
+        Assert.Contains("openSettingsDialog({", js);
         Assert.Contains("h('details', { class: 'card pool-panel', open: true", unattended);
-        Assert.Contains("return { element: holder };", unattended);
+        Assert.Contains("return { element: holder, collect:", unattended);
         Assert.Contains("extra.element", js);
     }
 
@@ -233,7 +235,8 @@ public sealed class PoolStatusUiTests
     {
         var js = Wwwroot("js/poolunattended.js");
         Assert.Contains("h('span', { class: 'pool-numbox' }, input, unit ? h('span', { class: 'pool-unit'", js);
-        Assert.Contains("n => ({ stopAtUsagePercent: n }), '%')", js);
+        // #618: a number field keeps its text in the dialog's draft; Save checks it (the unit is still the '%' suffix).
+        Assert.Contains("number('set-stop-at', 'stopAtUsagePercent', 1, 100, '80', '%')", js);
         Assert.DoesNotContain("pool-with-unit", js);
     }
 

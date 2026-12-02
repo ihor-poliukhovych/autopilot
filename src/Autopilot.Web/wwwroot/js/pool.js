@@ -1,4 +1,5 @@
-import { get, post, del } from './api.js';
+import { get, post, put as putJson, del } from './api.js';
+import { openSettingsDialog, saveSession } from './pooleditor.js';
 import { h, clear, put, toast, emptyState, ask, liveIndicator } from './dom.js';
 import { statusDot } from './ui.js';
 import { pipelineHref, pipelineTaskHref } from './pipelinelink.js';
@@ -129,7 +130,6 @@ export async function render({ view, key, rest = [] }) {
   const queue = h('section', { class: 'panel pool-queue', 'data-part': 'pool-queue', 'aria-label': 'Queue' });
   const events = h('section', { class: 'panel pool-events', 'data-part': 'pool-events', 'aria-label': 'Pool events' });
   const facts = h('section', { class: 'panel pool-facts', 'data-part': 'pool-facts', 'aria-label': 'Settings in effect' });
-  const editor = h('div', { class: 'pool-editor', id: 'pool-editor', hidden: true });
   const live = liveIndicator({ every: EVERY_S, onRefresh: () => refresh() });
   view.append(holder);
   let stopped = false;
@@ -138,7 +138,6 @@ export async function render({ view, key, rest = [] }) {
   let counts = null;
   let showAllRows = false;
   let showAllEvents = false;
-  let editing = false;
   let focusAfter = null;
   let drawn = null;
 
@@ -344,17 +343,35 @@ export async function render({ view, key, rest = [] }) {
     })));
   }
 
-  // ----- the settings in effect; Change opens the settings editor in place -----
+  // ----- the settings in effect; Change opens the settings in a modal dialog (#618) -----
+  let dialog = null;
+  const reloadBehind = () => refresh(true);
+  async function openEditor() {
+    if (dialog) return;
+    let session = null;
+    try {
+      const extra = await unattended.render({ key, reload: reloadBehind, onSubmit: () => dialog?.submit() });
+      session = extra;
+      dialog = openSettingsDialog({
+        // The dialog is gone: draw the card behind from the newest read (live refreshes redraw it behind the dialog; this makes sure it shows the state after the last save or schedule action).
+        onClose: async () => { dialog = null; drawn = null; await refresh(true); },
+        content: [extra.element, modelPanel({ url: `${base(key)}/pool/models`, level: 'pool' })],
+        isDirty: () => session.dirty(),
+        returnFocus: () => facts.querySelector('[data-part="pool-change"]'),
+        save: async () => {
+          const problems = await saveSession(session, change => putJson(`${base(key)}/settings`, change));
+          if (!problems.length) toast('Pool settings saved.');
+          return problems;
+        },
+      });
+    } catch (e) { dialog = null; toast(e.message, true); }
+  }
+
   function factsView() {
     clear(facts);
     const s = status?.settings;
     if (!s) return;
-    const change = h('button', { type: 'button', class: 'link', 'aria-expanded': String(editing), 'aria-controls': 'pool-editor', onclick: () => {
-      editing = !editing;
-      editor.hidden = !editing;
-      change.setAttribute('aria-expanded', String(editing));
-      change.textContent = editing ? 'Done' : 'Change';
-    } }, editing ? 'Done' : 'Change');
+    const change = h('button', { type: 'button', class: 'link', 'data-part': 'pool-change', 'aria-haspopup': 'dialog', onclick: openEditor }, 'Change');
     const row = (k, v) => [h('dt', {}, k), h('dd', {}, v)];
     const overlap = { off: 'never wait', 'serial-list': 'hot files only', strict: 'any shared path' }[s.overlap ?? 'off'] ?? s.overlap;
     put(facts, panelHead('Settings in effect', null, change),
@@ -365,8 +382,7 @@ export async function render({ view, key, rest = [] }) {
         row('Without a person', s.unattended ? `on${s.masterEnabled ? ', the pool master answers' : ''}` : 'off'),
         row('Always a person', (s.alwaysAsk ?? []).join(' · ') || 'nothing'),
         row('Agent runs a day', s.maxAgentRuns ? String(s.maxAgentRuns) : 'no limit'),
-        row('Stop at usage', `${s.stopAtUsagePercent} %`)),
-      editor);
+        row('Stop at usage', `${s.stopAtUsagePercent} %`)));
   }
 
   /** Reads the real queue and the live parts of the page again. The settings fields are left alone. */
@@ -434,11 +450,7 @@ export async function render({ view, key, rest = [] }) {
     status = nextStatus;
     counts = nextTasks?.counts ?? null;
     drawn = JSON.stringify([items, status, counts]);
-    const extra = await unattended.render({ key, reload: load });
     clear(holder);
-    clear(editor);
-    put(editor, extra.element);
-    put(editor, modelPanel({ url: `${base(key)}/pool/models`, level: 'pool' }));
     live.beat(true);
     redraw();
     holder.append(top, notices, poolBanner(), selfCheck, tiles, progress,
@@ -454,5 +466,5 @@ export async function render({ view, key, rest = [] }) {
     if (!run.attrs.disabled) runPool(run.resume).catch(e => toast(e.message, true));
   }
   live.start();
-  return () => { stopped = true; live.stop(); menuOpen = false; afterMenu = null; };
+  return () => { stopped = true; live.stop(); menuOpen = false; afterMenu = null; if (dialog) { const d = dialog; dialog = null; d.discard(); } };
 }

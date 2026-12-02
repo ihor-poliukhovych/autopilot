@@ -1048,9 +1048,26 @@ a.pool-chip { text-decoration: underline; }
 .pool-facts .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; padding: 10px 16px; font-size: 12.5px; }
 .pool-facts dt { color: var(--muted); }
 .pool-facts dd { margin: 0; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
-.pool-editor { border-top: 1px solid var(--line); background: var(--page); padding: 10px; display: grid; gap: 10px; }
-.pool-editor[hidden] { display: none; }
-.pool-editor .card { margin: 0; }
+/* The pool settings dialog (#618): head, a body that scrolls, errors, and Close / Save that always stay in view. */
+.pool-dlg { width: min(720px, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); padding: 0; overflow: hidden; }
+.pool-dlg[open] { display: flex; flex-direction: column; }
+.pool-dlg-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.pool-dlg-head h2 { margin: 0; font-size: 16px; }
+.pool-dlg-x { width: 32px; padding: 0; font-size: 20px; line-height: 1; }
+.pool-dlg-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 10px; display: grid; gap: 10px; background: var(--page); }
+.pool-dlg-body .card { margin: 0; min-width: 0; }
+.pool-dlg-errors { padding: 8px 16px; color: var(--red); background: var(--red-soft); border-top: 1px solid var(--line); font-size: 13px; }
+.pool-dlg-errors[hidden] { display: none; }
+.pool-dlg-errors p { margin: 2px 0; }
+.pool-dlg-foot { display: flex; justify-content: flex-end; gap: var(--s3); padding: 10px 16px; border-top: 1px solid var(--line); background: var(--surface); }
+.pool-set[hidden] { display: none; }
+@media (max-width: 640px) {
+  .pool-dlg { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  .pool-dlg .pool-set { flex-wrap: wrap; }
+  .pool-dlg .pool-set .control { flex: 1 1 100%; justify-content: flex-start; }
+  .pool-dlg .pool-paths { width: 100%; box-sizing: border-box; }
+  .pool-dlg-foot button { flex: 1; }
+}
 .pool-extra, .pool-extra > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
 .pool-extra .card { min-width: 0; overflow-wrap: anywhere; }
 .pool-extra .card { margin: 0; }
