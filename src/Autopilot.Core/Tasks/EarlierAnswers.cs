@@ -6,7 +6,7 @@ namespace Autopilot.Core.Tasks;
 public sealed record TaskQuestion(string Question, DateTimeOffset AskedAt, string? Answer, DateTimeOffset? AnsweredAt);
 
 /// <summary>
-/// The questions of a local task and their answers, and the check whether a new question was answered already (D-067).
+/// The questions of a local task and their answers, and the check whether a new question was answered already (D-069).
 /// The questions come from the task's history (each needs-human triage is one) and the answers from the comments that
 /// start with <see cref="AnswerPrefix"/>: the first one after a question, before the next question, answers it.
 /// </summary>

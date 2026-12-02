@@ -190,7 +190,8 @@ public static class PromptLibrary
         RetryContinuation? retry = null,
         MergeConflicts? conflicts = null,
         SliceStep? slice = null,
-        IReadOnlyList<string>? redTests = null)
+        IReadOnlyList<string>? redTests = null,
+        IReadOnlyList<string>? blockedPaths = null)
     {
         var text = new StringBuilder();
         if (conflicts is null && slice is not null)
@@ -334,6 +335,19 @@ public static class PromptLibrary
             text.AppendLine($"- `{path}`");
         }
 
+        text.AppendLine();
+        var blocked = (blockedPaths ?? Autopilot.Core.Gate.MergeGate.ProtectedPaths).Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+        text.AppendLine("The tool policy blocks only these paths for this run (glob patterns):");
+        text.AppendLine();
+        foreach (var path in blocked)
+        {
+            text.AppendLine($"- `{path}`");
+        }
+
+        text.AppendLine();
+        text.AppendLine("Every other path in the list above may be written, whatever it is: a workflow file, a build file or a config file in the list is yours to change. Do not treat a file as \"only a person may change it\" unless it is blocked here.");
+        text.AppendLine();
+        text.AppendLine("Write run output (test results, `.trx` files, coverage, logs) to the system temp folder, never into the worktree. Files of those kinds are not committed.");
         text.AppendLine();
         text.AppendLine("## Commands");
         text.AppendLine();

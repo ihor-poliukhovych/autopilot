@@ -3,7 +3,7 @@ using Autopilot.Core.Tasks;
 
 namespace Autopilot.Web.Tests;
 
-/// <summary>Every parked card has an ending (D-067): each endpoint takes the card out of the Inbox.</summary>
+/// <summary>Every parked card has an ending (D-069): each endpoint takes the card out of the Inbox.</summary>
 public sealed class ParkedEndingsApiTests
 {
     private const string Inbox = "/api/projects/demo/inbox";

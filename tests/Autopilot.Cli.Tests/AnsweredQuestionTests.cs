@@ -8,7 +8,7 @@ using Autopilot.Core.Tasks;
 
 namespace Autopilot.Cli.Tests;
 
-/// <summary>D-067: a question a person answered is not asked again; triage gets the answer and applies it.</summary>
+/// <summary>D-069: a question a person answered is not asked again; triage gets the answer and applies it.</summary>
 public sealed class AnsweredQuestionTests
 {
     private sealed class NoFacts : IGateFactsCollector

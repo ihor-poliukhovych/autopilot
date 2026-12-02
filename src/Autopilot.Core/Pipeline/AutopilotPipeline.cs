@@ -487,7 +487,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         Write($"{item.Id}: the merge conflicts in {(conflicts.Count > 0 ? string.Join(", ", conflicts) : "unknown files")}; the implementer resolves them");
         var writable = _config.WritablePaths;
         return RunAgentAsync(item.Id, AgentRole.Implementer, worktree,
-            PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, context: context,
+            PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, blockedPaths: BlockedPaths(), context: context,
                 conflicts: new PromptLibrary.MergeConflicts(_config.BaseBranch, conflicts)), writable, ct, Runs.AgentRunRoles.Conflicts, images: item.Images);
     }
 
@@ -610,8 +610,17 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         Write($"{item.Id}: triage");
         var tests = Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body).Items;
         var dependencies = await ReadDependenciesAsync(item, baseCommit, ct).ConfigureAwait(false);
+        // A task whose Paths include a path the tool policy blocks needs a person for that path: say so now, not after two failed runs (D-069).
+        if (Autopilot.Core.Pool.PoolTaskHints.PathsFrom(item.Body).FirstOrDefault(path => Autopilot.Core.Paths.GlobMatcher.IsMatch(path, BlockedPaths())) is { } blocked)
+        {
+            var needs = new TriageResult(TriageLabel.NeedsHuman, $"Needs a person for {blocked}: the tool policy blocks that path, so no agent can change it.", [], RiskLevel.High);
+            await _triageStore.SaveAsync(item, needs, ct).ConfigureAwait(false);
+            await options.WorkItems.RecordTriageAsync(item.Id, needs, ct).ConfigureAwait(false);
+            return new TriageItemResult(item.Id, item.Title, needs, null);
+        }
+
         var answered = EarlierAnswers.Answered(ReadEarlierQuestions(item.Id));
-        var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, MergeGate.ProtectedPaths.Concat(ContextPaths.ProtectedPatterns(_config.Context)).ToList(), context, dependencies, answered);
+        var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, BlockedPaths(), context, dependencies, answered);
         var images = (item.Images ?? []).Concat(dependencies.SelectMany(d => d.Images ?? [])).ToList();
         var run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt, [], ct, images: images).ConfigureAwait(false);
         if (!run.Succeeded)
@@ -656,6 +665,9 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         await _triageStore.SaveBaseCommitAsync(item.Id, baseCommit, ct).ConfigureAwait(false);
         return new TriageItemResult(item.Id, item.Title, triage, null);
     }
+
+    /// <summary>The paths the tool policy blocks for every run: the always-protected ones and the project's context files.</summary>
+    internal IReadOnlyList<string> BlockedPaths() => MergeGate.ProtectedPaths.Concat(ContextPaths.ProtectedPatterns(_config.Context)).ToList();
 
     private sealed record SlicedRun(ImplementResult? Failure, SelfReview? SelfReview, int NextReviewRound);
 
@@ -719,7 +731,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             ReportStage(id, Pool.PoolStages.Slice(step.Label));
             Write($"{id}: implementer, {step.Label}");
             var run = await RunAgentAsync(id, AgentRole.Implementer, worktree,
-                PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, carried, context, number == first ? retry : null, slice: step),
+                PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, carried, context, number == first ? retry : null, slice: step, blockedPaths: BlockedPaths()),
                 writable, ct, round: number, session: $"slice {number}/{plan.Count}", images: item.Images).ConfigureAwait(false);
             if (!run.Succeeded)
             {
@@ -742,7 +754,10 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             var commit = await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: true), ct).ConfigureAwait(false);
             if (commit is null)
             {
-                if (!(number == first && retry is not null))
+                // Work an earlier attempt left on the branch (a "not finished" commit of this slice) counts when the build and tests above pass (D-069).
+                var onBranch = (number == first && retry is not null)
+                    || await _git.HasCommitMessageAsync(branch, "^" + Regex.Escape(step.Label) + @" \(not finished", ct).ConfigureAwait(false);
+                if (!onBranch)
                 {
                     return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Rejected, "the implementer made no changes", carried).ConfigureAwait(false), null, 0);
                 }
@@ -800,7 +815,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         var head = await _git.GetCommitAsync(branch, ct).ConfigureAwait(false);
         var writable = _config.WritablePaths;
         var fix = await RunAgentAsync(id, AgentRole.Implementer, worktree,
-            PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, review.Findings, context, slice: step), writable, ct, round: step.Number, images: item.Images).ConfigureAwait(false);
+            PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, review.Findings, context, slice: step, blockedPaths: BlockedPaths()), writable, ct, round: step.Number, images: item.Images).ConfigureAwait(false);
         if (!fix.Succeeded && Evals.InfrastructureErrors.Classify(fix.Error) is not null)
         {
             await TrySaveUnfinishedAsync(id, worktree).ConfigureAwait(false);

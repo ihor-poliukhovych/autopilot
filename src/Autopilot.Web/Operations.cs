@@ -102,7 +102,7 @@ public sealed record NeedsHumanItem(
     IReadOnlyList<string>? Options = null, int? Recommended = null, string? Reason = null, bool InPool = false,
     IReadOnlyList<string>? OptionActions = null)
 {
-    /// <summary>Set when triage asked again a question a person answered in the last 7 days (D-067); the card shows the earlier answer.</summary>
+    /// <summary>Set when triage asked again a question a person answered in the last 7 days (D-069); the card shows the earlier answer.</summary>
     public AskedAgainView? AskedAgain { get; init; }
 }
 
@@ -134,7 +134,7 @@ public static class InboxKinds
 /// </summary>
 public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question, PoolPause? Pause = null, bool? Proven = null)
 {
-    /// <summary>What is left of a parked task in one line (D-067); null for the other kinds.</summary>
+    /// <summary>What is left of a parked task in one line (D-069); null for the other kinds.</summary>
     public string? Leftover { get; init; }
 }
 
@@ -287,7 +287,7 @@ public sealed class TaskOperations(WebUiOptions options)
             return Local(scope).Reopen(number, Author());
         }
 
-        // A closed task leaves the pool too, so its Inbox card does not come back (D-067).
+        // A closed task leaves the pool too, so its Inbox card does not come back (D-069).
         var changed = Local(scope).Close(number, Author());
         scope.Pool.Remove(number.ToString(System.Globalization.CultureInfo.InvariantCulture));
         return changed;
@@ -525,7 +525,7 @@ public sealed class TaskOperations(WebUiOptions options)
         new PoolStateStore(scope.Workspace, scope.Project.Key).Unpark(id);
         if (option is { } picked && await PickedActionAsync(scope, number, picked, ct).ConfigureAwait(false) is { } chosen && OptionAction.Ends(chosen.Action))
         {
-            // The option ends the task (D-067): close it, take it out of the pool and do not triage it again.
+            // The option ends the task (D-069): close it, take it out of the pool and do not triage it again.
             var tasks = Local(scope);
             if (chosen.Action == OptionAction.CloseAndFollowUp)
             {
@@ -1507,7 +1507,7 @@ public sealed class PoolOperations(WebUiOptions options)
         return removed;
     }
 
-    /// <summary>Retry with a note: the note is a comment, the task gets fresh retries and goes back in the pool (D-067).</summary>
+    /// <summary>Retry with a note: the note is a comment, the task gets fresh retries and goes back in the pool (D-069).</summary>
     public bool RetryParked(ProjectScope scope, string id, string? note, bool byMaster = false, string? reason = null) =>
         End(scope, id, (tasks, state, number) => ParkedEndings.RetryWithNote(tasks, state, scope.Pool, number, note ?? string.Empty, LocalTaskService.DefaultAuthor(), Actor(byMaster), reason));
 

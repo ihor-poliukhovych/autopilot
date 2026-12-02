@@ -1,7 +1,7 @@
 namespace Autopilot.Core.Tasks;
 
 /// <summary>
-/// What saving an answer option does (D-067): <see cref="Close"/> ends the task, <see cref="CloseAndFollowUp"/> ends it and
+/// What saving an answer option does (D-069): <see cref="Close"/> ends the task, <see cref="CloseAndFollowUp"/> ends it and
 /// creates a task for a person, <see cref="Retry"/> puts it back in the pool with the answer as a note, <see cref="Keep"/>
 /// only stores the answer and triages again. An option without a known action is <see cref="Keep"/>.
 /// </summary>

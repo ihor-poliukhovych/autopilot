@@ -2,7 +2,7 @@ using Autopilot.Core.Tasks;
 
 namespace Autopilot.Core.Pool;
 
-/// <summary>Who ends a parked card. The pool master may use every ending except <see cref="ParkedEndings.TakeIt"/> (D-067).</summary>
+/// <summary>Who ends a parked card. The pool master may use every ending except <see cref="ParkedEndings.TakeIt"/> (D-069).</summary>
 public enum EndingActor
 {
     Person,
@@ -10,7 +10,7 @@ public enum EndingActor
 }
 
 /// <summary>
-/// The ways a parked task ends (D-067): retry with a note, close as done, close as not needed, take it. Each one removes
+/// The ways a parked task ends (D-069): retry with a note, close as done, close as not needed, take it. Each one removes
 /// the parked entry, so the card leaves the Inbox. The master uses the same calls with its reason; every use is a decision.
 /// </summary>
 public static class ParkedEndings

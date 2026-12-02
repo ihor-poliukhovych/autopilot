@@ -142,7 +142,7 @@ export async function render({ view, key }) {
     }
 
     if (item.kind === 'parked') {
-      // Every parked card has an ending (D-067): one click each, no other page.
+      // Every parked card has an ending (D-069): one click each, no other page.
       const pid = encodeURIComponent(item.id);
       const note = h('input', { type: 'text', class: 'q-note', 'data-part': 'retry-note', placeholder: 'Note for the retry', 'aria-label': `Note for the retry of #${item.id}` });
       const end = (path, body, message) => async () => {
@@ -227,7 +227,7 @@ export async function render({ view, key }) {
   });
 
 
-  /** A question a person answered in the last 7 days, asked again (D-067): the earlier answer and three ways to end it. */
+  /** A question a person answered in the last 7 days, asked again (D-069): the earlier answer and three ways to end it. */
   function askedAgainCard(item, q) {
     const id = item.id;
     const busy = working.has(id);
