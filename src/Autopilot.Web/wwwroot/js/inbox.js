@@ -142,14 +142,25 @@ export async function render({ view, key }) {
     }
 
     if (item.kind === 'parked') {
-      put(li, 
+      // Every parked card has an ending (D-067): one click each, no other page.
+      const pid = encodeURIComponent(item.id);
+      const note = h('input', { type: 'text', class: 'q-note', 'data-part': 'retry-note', placeholder: 'Note for the retry', 'aria-label': `Note for the retry of #${item.id}` });
+      const end = (path, body, message) => async () => {
+        try { await post(`${base(key)}/pool/parked/${pid}/${path}`, body); toast(message); await load(); } catch (e) { toast(e.message, true); }
+      };
+      put(li,
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Parked'), idLink, title,
-          h('span', { class: 'w-end' }, age,
-            h('a', { class: 'lnk', href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'),
-            h('button', { type: 'button', class: 'outline sm', 'data-action': 'back-to-pool', title: 'Back to the pool: put the task back in the pool', onclick: async () => {
-              try { await post(`${base(key)}/pool/parked/${encodeURIComponent(item.id)}/unpark`); toast(`#${item.id} is back in the pool.`); await load(); } catch (e) { toast(e.message, true); }
-            } }, 'Retry'))),
-        h('div', { class: 'w-why', title: item.parkReason || '' }, item.parkReason || ''));
+          h('span', { class: 'w-end' }, age, h('a', { class: 'lnk', href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
+        h('div', { class: 'w-why', 'data-part': 'leftover', title: item.parkReason || '' }, item.leftover || item.parkReason || ''),
+        h('div', { class: 'w-acts' }, note,
+          h('button', { type: 'button', class: 'outline sm', 'data-action': 'retry-with-note', onclick: () => {
+            const text = (note.value || '').trim();
+            if (!text) { toast('Write the note first.', true); return undefined; }
+            return end('retry', { text }, `#${item.id} is back in the pool with your note.`)();
+          } }, 'Retry with a note'),
+          h('button', { type: 'button', class: 'outline sm', 'data-action': 'close-done', onclick: end('close-done', undefined, `#${item.id} is closed as done.`) }, 'Close as done'),
+          h('button', { type: 'button', class: 'outline sm', 'data-action': 'close-not-needed', onclick: end('close-not-needed', undefined, `#${item.id} is closed.`) }, 'Close (not needed)'),
+          h('button', { type: 'button', class: 'outline sm', 'data-action': 'take-it', title: 'Remove it from the pool and label it person', onclick: end('take', undefined, `#${item.id} is yours: it left the pool and has the label person.`) }, 'Take it myself')));
       return { el: li, age };
     }
 

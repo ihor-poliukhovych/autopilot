@@ -20,7 +20,11 @@ Part 4 of the new look (#573, D-052), built on the shared base (`look-base.md`).
 - "Waits for you", oldest first, from `GET /api/projects/{key}/inbox`:
   - the pool's own pause (kind `paused`): reason, when it starts again, "Sign in again" when `pause.accountProblem`
     (`signInButton` from `claudeaccount.js`), "Resume now", "Open pool";
-  - parked tasks: reason, "Open in Pipeline", "Retry" (= unpark);
+  - parked tasks (D-067): one line of what is left (`leftover`: the reviewer's first request for a gate rejection, else the
+    first line of the reason) and five endings, one click each: Retry with a note (`POST pool/parked/{n}/retry`, the note
+    goes in as a comment and the task gets fresh retries), Close as done (`close-done`), Close (not needed)
+    (`close-not-needed`), Take it myself (`take`: leaves the pool, label `person`) and Open in Pipeline. The pool master
+    may Retry with a note and Close, with its reason in the decisions list; it never takes a task (`ParkedEndings`);
   - questions: the open one is expanded on `--q-bg` with an amber bar; the others are one line with "Answer".
 - "Answered by the master", newest first, from `GET /api/projects/{key}/inbox/answered`: the pool master's decisions
   since local midnight that nobody undid (`InboxAnsweredAsync`). The first 20 show, the rest behind "Show all".

@@ -163,6 +163,64 @@ public sealed class InboxPageTests
         Assert.Equal(0, v.GetProperty("left").GetInt32());
     }
 
+    private const string ParkedApi = """
+        export const calls = [];
+        let items = ['10', '11', '12', '13'].map(id => ({ kind: 'parked', id, title: 'Task ' + id, createdAt: '2026-11-29T09:00:00Z',
+          parkReason: 'The merge gate rejected the change (1 finding(s)):\n- [evidence.review] x\nThe reviewer asked for:\n- Add a test for X', leftover: 'Add a test for X', question: null }));
+        export const get = async url => {
+          calls.push({ method: 'GET', url });
+          if (url.includes('/inbox/answered')) return [];
+          if (url.endsWith('/inbox')) return items;
+          return {};
+        };
+        export const post = async (url, body) => {
+          calls.push({ method: 'POST', url, body });
+          const m = /\/parked\/(\d+)\//.exec(url);
+          if (m) items = items.filter(i => i.id !== m[1]);
+          return {};
+        };
+        export const put = async () => ({});
+        """;
+
+    [Fact]
+    public void A_parked_card_shows_the_leftover_and_each_ending_removes_it_Retry_sends_the_note()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const row = id => rows().find(e => e.attrs['data-id'] === id);
+            const act = (id, name) => find(row(id), e => e.attrs['data-action'] === name)[0];
+            const buttons = find(row('10'), e => e.tag === 'button').map(text);
+            const leftover = text(find(row('10'), e => e.attrs['data-part'] === 'leftover')[0]);
+            const pipelineLink = find(row('10'), e => e.tag === 'a' && text(e) === 'Open in Pipeline').length;
+            await act('10', 'retry-with-note').listeners.click();
+            await flush();
+            const withoutNote = api.calls.filter(c => c.method === 'POST').length;
+            find(row('10'), e => e.attrs['data-part'] === 'retry-note')[0].value = 'Use the new helper.';
+            await act('10', 'retry-with-note').listeners.click();
+            await flush();
+            await act('11', 'close-done').listeners.click();
+            await flush();
+            await act('12', 'close-not-needed').listeners.click();
+            await flush();
+            await act('13', 'take-it').listeners.click();
+            await flush();
+            const posts = api.calls.filter(c => c.method === 'POST');
+            const left = rows().length;
+            stop();
+            console.log(JSON.stringify({ buttons, leftover, pipelineLink, withoutNote, posts, left }));
+            """, ParkedApi);
+        if (r is not { } v) return;
+        Assert.Equal(["Retry with a note", "Close as done", "Close (not needed)", "Take it myself"], v.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal("Add a test for X", v.GetProperty("leftover").GetString());
+        Assert.Equal(1, v.GetProperty("pipelineLink").GetInt32());
+        Assert.Equal(0, v.GetProperty("withoutNote").GetInt32());
+        var posts = v.GetProperty("posts").EnumerateArray().ToList();
+        Assert.Equal(
+            ["/projects/k/pool/parked/10/retry", "/projects/k/pool/parked/11/close-done", "/projects/k/pool/parked/12/close-not-needed", "/projects/k/pool/parked/13/take"],
+            posts.Select(p => p.GetProperty("url").GetString()));
+        Assert.Equal("Use the new helper.", posts[0].GetProperty("body").GetProperty("text").GetString());
+        Assert.Equal(0, v.GetProperty("left").GetInt32());
+    }
+
     [Fact]
     public void Back_to_the_pool_with_a_note_needs_the_note_and_then_sends_it_as_the_answer()
     {

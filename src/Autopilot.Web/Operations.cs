@@ -132,7 +132,11 @@ public static class InboxKinds
 /// the paused pool carries <see cref="Pause"/>. An already-done item carries the evidence in <see cref="ParkReason"/>,
 /// and <see cref="Proven"/> says whether every criterion was proven.
 /// </summary>
-public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question, PoolPause? Pause = null, bool? Proven = null);
+public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question, PoolPause? Pause = null, bool? Proven = null)
+{
+    /// <summary>What is left of a parked task in one line (D-067); null for the other kinds.</summary>
+    public string? Leftover { get; init; }
+}
 
 /// <summary>One answer of the pool master today, for the Inbox's "Answered by the master" group (#573).</summary>
 public sealed record InboxAnsweredItem(long Id, string WorkItemId, string Title, string Kind, string Question, string Answer, string Reason, DateTimeOffset CreatedAt);
@@ -428,7 +432,7 @@ public sealed class TaskOperations(WebUiOptions options)
         var parked = parkedEntries
             .Where(p => !questionIds.Contains(p.WorkItemId) && !answeredIds.Contains(p.WorkItemId))
             .Where(p => PoolWaiting.Classify(p.WorkItemId, "parked", p, null, null, false).Group == PoolWaitGroup.You)
-            .Select(p => new InboxItem(InboxKinds.Parked, p.WorkItemId, titles.GetValueOrDefault(p.WorkItemId, p.WorkItemId), p.ParkedAt, p.Reason, null));
+            .Select(p => new InboxItem(InboxKinds.Parked, p.WorkItemId, titles.GetValueOrDefault(p.WorkItemId, p.WorkItemId), p.ParkedAt, p.Reason, null) { Leftover = ParkedEndings.Leftover(p.Reason) });
         // A research task with a report waits for a person to read it. It leaves the list when the task is closed.
         var researchFolder = Path.Combine(scope.Workspace.ProjectFolder(scope.Project.Key), "research");
         var reports = items
@@ -1501,6 +1505,38 @@ public sealed class PoolOperations(WebUiOptions options)
         }
 
         return removed;
+    }
+
+    /// <summary>Retry with a note: the note is a comment, the task gets fresh retries and goes back in the pool (D-067).</summary>
+    public bool RetryParked(ProjectScope scope, string id, string? note, bool byMaster = false, string? reason = null) =>
+        End(scope, id, (tasks, state, number) => ParkedEndings.RetryWithNote(tasks, state, scope.Pool, number, note ?? string.Empty, LocalTaskService.DefaultAuthor(), Actor(byMaster), reason));
+
+    /// <summary>Closes a parked task: as done, or as not needed. The card leaves the Inbox.</summary>
+    public bool CloseParked(ProjectScope scope, string id, bool done, bool byMaster = false, string? reason = null) =>
+        End(scope, id, (tasks, state, number) => ParkedEndings.Close(tasks, state, scope.Pool, number, done, LocalTaskService.DefaultAuthor(), Actor(byMaster), reason));
+
+    /// <summary>A person takes the task: it leaves the pool and gets the label person. Only a person; the master cannot.</summary>
+    public bool TakeParked(ProjectScope scope, string id) =>
+        End(scope, id, (tasks, state, number) => ParkedEndings.TakeIt(tasks, state, scope.Pool, number, LocalTaskService.DefaultAuthor()));
+
+    private static EndingActor Actor(bool byMaster) => byMaster ? EndingActor.Master : EndingActor.Person;
+
+    private static bool End(ProjectScope scope, string id, Action<LocalTaskService, PoolStateStore, int> ending)
+    {
+        var tasks = scope.LocalTasks ?? throw new ConflictException("The tasks of this project live in its tracker; end the task there.");
+        if (!LocalTaskService.TryParseNumber(id, out var number) || tasks.Get(number) is null)
+        {
+            throw new NotFoundException($"There is no task {id}.");
+        }
+
+        var state = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        if (!state.Parked().Any(p => p.WorkItemId == id))
+        {
+            return false;
+        }
+
+        ending(tasks, state, number);
+        return true;
     }
 
     /// <summary>Puts an interrupted task back: its slot goes away and the task is queued again. False, and nothing changes, when the slot is missing or not interrupted.</summary>
