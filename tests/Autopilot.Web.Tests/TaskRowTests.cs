@@ -130,7 +130,7 @@ public sealed class TaskRowTests
     }
 
     [Fact]
-    public void The_narrow_row_is_one_line_with_no_step_dot_line_and_the_ring_at_the_end()
+    public void The_narrow_row_is_one_line_with_the_ring_before_the_number_and_no_trailing_circle_cell()
     {
         var r = Run(Setup + """
             const tree = [{ id: 7, title: 'A long title that must stay on one line', counts: null, status: 'x', children: [] }];
@@ -141,19 +141,26 @@ public sealed class TaskRowTests
             console.log(JSON.stringify({
               dots: find(row, e => has(e, 'tt-dots') || has(e, 'tt-step') || has(e, 'tt-stage')).length,
               kids: row.kids.map(k => k.attrs ? k.attrs.class : 'text'),
+              slotRing: find(row.kids[0], e => has(e, 'ring')).length,
               ttl: find(row, e => has(e, 'tt-ttl')).map(e => e.attrs.title),
               id: text(find(row, e => has(e, 'tt-id'))[0]),
             }));
             """);
         if (r is not { } v) return;
         Assert.Equal(0, v.GetProperty("dots").GetInt32());
-        Assert.EndsWith("ring wait", v.GetProperty("kids").EnumerateArray().Last().GetString()!.Replace(" cur", ""));
+        Assert.EndsWith("tt-sub", v.GetProperty("kids").EnumerateArray().Last().GetString()!);
+        // The circle sits in the first slot, before the #number; the row has no circle cell at its end.
+        var kids = v.GetProperty("kids").EnumerateArray().Select(k => k.GetString()!).ToArray();
+        Assert.Equal("tt-ring-slot", kids[0]);
+        Assert.Equal(1, v.GetProperty("slotRing").GetInt32());
+        Assert.Equal("tt-id", kids[1]);
+        Assert.DoesNotContain(kids, k => k.StartsWith("dot ring"));
         Assert.Equal("#7", v.GetProperty("id").GetString());
         Assert.Equal(["A long title that must stay on one line"], v.GetProperty("ttl").EnumerateArray().Select(x => x.GetString()));
     }
 
     [Fact]
-    public void The_full_table_row_has_the_ring_and_no_step_dot_line_and_the_updated_time_only_there()
+    public void The_full_table_row_has_the_step_strip_and_no_ring_and_the_updated_time_only_there()
     {
         var r = Run(Setup + """
             const tree = [{ id: 7, title: 'Task seven', counts: null, status: 'x', children: [] }];
@@ -165,13 +172,15 @@ public sealed class TaskRowTests
             console.log(JSON.stringify({
               dots: find(full, e => has(e, 'tt-dots') || has(e, 'tt-step') || has(e, 'tt-stage')).length,
               ring: find(full, e => has(e, 'ring')).map(e => e.attrs.class + '|' + e.attrs.title),
+              strip: find(full, e => e.attrs.role === 'listitem' && e.attrs['data-step']).map(e => e.attrs['data-step']),
               lastFull: text(find(full, e => has(e, 'tt-last'))[0]),
               lastNarrow: find(narrow, e => has(e, 'tt-last')).length,
             }));
             """);
         if (r is not { } v) return;
         Assert.Equal(0, v.GetProperty("dots").GetInt32());
-        Assert.Equal(["dot ring wait|Step 3 of 8: Implement · failed"], v.GetProperty("ring").EnumerateArray().Select(x => x.GetString()).Select(s => s!.Replace(" cur", "")));
+        Assert.Empty(v.GetProperty("ring").EnumerateArray());
+        Assert.Equal(["Start", "Qualify", "Implement"], v.GetProperty("strip").EnumerateArray().Select(x => x.GetString()));
         Assert.NotEqual("", v.GetProperty("lastFull").GetString());
         Assert.Equal(0, v.GetProperty("lastNarrow").GetInt32());
     }

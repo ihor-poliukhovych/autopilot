@@ -100,20 +100,21 @@ pre { background: var(--log); border: 1px solid var(--line); border-radius: var(
 /* Project switcher (#195): button + popover, a bottom sheet at phone width. */
 .pswitch { --ps-hue: 210; position: relative; display: inline-flex; }
 .ps-btn { display: inline-flex; align-items: center; gap: 8px; max-width: 46vw; padding: 0 10px; }
-.ps-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ps-mark { flex: none; width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; font-weight: 700; line-height: 1; color: var(--surface); background: hsl(var(--ps-hue) 55% 42%); }
+.ps-btn > svg, .ps-source svg { display: block; flex: none; }
+.ps-label { flex: 0 1 auto; min-width: 0; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ps-mark { flex: none; width: 18px; height: 18px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; line-height: 1; color: var(--surface); background: hsl(var(--ps-hue) 55% 42%); }
 .ps-pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; min-width: 240px; max-width: 90vw; padding: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
 .ps-pop[hidden] { display: none; }
 .ps-list { list-style: none; margin: 0; padding: 0; }
 .ps-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
 .ps-row:hover, .ps-row:focus-visible { background: var(--sel); }
-.ps-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ps-source { display: inline-flex; color: var(--muted); }
-.ps-counts { display: inline-flex; gap: 4px; }
-.ps-count { min-width: 20px; padding: 0 6px; border-radius: 999px; font: 600 11.5px/18px var(--mono); text-align: center; color: var(--faint); background: var(--raised); }
+.ps-name { flex: 1; min-width: 0; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ps-source { display: inline-flex; align-items: center; flex: none; color: var(--muted); }
+.ps-counts { display: inline-flex; align-items: center; flex: none; gap: 4px; }
+.ps-count { flex: none; min-width: 20px; padding: 0 6px; border-radius: 999px; font: 600 11.5px/18px var(--mono); text-align: center; color: var(--faint); background: var(--raised); }
 .ps-count.has.ps-inbox { color: var(--red); background: var(--red-soft); }
 .ps-count.has.ps-running { color: var(--green); background: var(--green-soft); }
-.ps-check { width: 14px; color: var(--link); font-weight: 700; }
+.ps-check { flex: none; width: 14px; line-height: 18px; text-align: center; color: var(--link); font-weight: 700; }
 .ps-divider { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
 .ps-add { width: 100%; justify-content: center; }
 .ps-search { width: 100%; box-sizing: border-box; margin-bottom: 6px; }
@@ -360,6 +361,15 @@ td.actions { white-space: nowrap; text-align: right; }
 .update-log { max-height: 12rem; white-space: pre-wrap; word-break: break-word; font-size: var(--fs-sm); }
 .update-commits ul { margin: var(--s2) 0 0 var(--s4); padding: 0; }
 .update-busy { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
+/* Update while work runs (task 611): what runs, two ways to update, the live wait */
+.update-choice { display: grid; gap: var(--sp-8); }
+.update-choice button { box-sizing: border-box; width: 100%; height: auto; min-height: var(--h-control); padding-block: var(--sp-6); justify-content: center; white-space: normal; text-align: center; }
+.update-rec { font-weight: 400; }
+.update-manual { display: grid; gap: var(--sp-6); }
+.update-manual .badge { justify-self: start; }
+.update-wait { display: grid; gap: var(--sp-6); }
+.update-wait h2 { margin: 0; font-size: var(--fs-lg); }
+@media (max-width: 640px) { .update-choice button { min-height: var(--h-touch); } }
 
 /* wizard and checks */
 .check { display: grid; grid-template-columns: auto 1fr; gap: .15rem .6rem; padding: .55rem .7rem; border-radius: var(--radius-sm); border: 1px solid var(--line); margin: .4rem 0; background: var(--surface); }
@@ -410,6 +420,24 @@ td.actions { white-space: nowrap; text-align: right; }
   .wizard .wizard-summary { grid-template-columns: minmax(0, 1fr); }
   .wizard .wizard-summary dd { margin-bottom: var(--sp-8); }
 }
+/* add-project review (594) and hints (593, 595): the result bar stays under the title, the failed check is outlined, long text wraps */
+.wizard .review-result { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); margin: 0 0 var(--gutter); padding: var(--sp-10) var(--sp-12); border-radius: var(--radius-panel); border: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow); }
+.wizard .review-result.bad { background: color-mix(in srgb, var(--red) 14%, var(--page)); border-color: var(--red); }
+.wizard .review-result.ok { background: color-mix(in srgb, var(--green) 14%, var(--page)); border-color: var(--green); }
+.wizard .review-result.warn { background: color-mix(in srgb, var(--amber) 16%, var(--page)); border-color: var(--amber-text); }
+.wizard .review-result .what { flex: 1 1 260px; min-width: 0; }
+.wizard .review-result .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); }
+.wizard .modes { margin: var(--sp-4) 0 0; font-size: var(--fs-sm); color: var(--muted); }
+.wizard .modes .view-link { display: inline; width: auto; min-height: 0; margin: 0; padding: 0; }
+.wizard .check.focus { outline: 2px solid var(--red); outline-offset: 2px; }
+.wizard .card, .wizard .check, .wizard .evidence, .wizard .evidence-row { min-width: 0; max-width: 100%; }
+.wizard .evidence-row code, .wizard .context-doc, .wizard .check .detail { overflow-wrap: anywhere; word-break: break-word; }
+.wizard fieldset { min-width: 0; max-width: 100%; }
+.wizard .radio-line > span, .wizard .radio-line .stack, .wizard .context-picker .stack { min-width: 0; max-width: 100%; }
+.wizard pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wizard .not-writable { padding: var(--sp-6) var(--sp-8); border-radius: var(--radius-control); background: var(--amber-soft); }
+.wizard .not-writable[hidden], .writable-hint[hidden] { display: none; }
+@media (max-width: 640px) { .wizard .review-result .acts { width: 100%; } .wizard .review-result .acts > button { flex: 1 1 0; min-height: var(--h-touch); } }
 
 /* stat */
 .stat { font-size: var(--fs-stat); font-weight: 700; line-height: 1.1; }
@@ -1733,6 +1761,57 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
   .home-bar, .home-filters { flex-direction: column; align-items: stretch; }
   .home-search, .home-project-filter { width: 100%; min-width: 0; }
 }
+
+/* Task step strip (tasks 623, 626, 632): named pills in the wide Tasks list, numbered circles in the compact list and on a phone. */
+.tt-strip .strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); font-size: var(--fs-sm); }
+.tt-strip .st, .st { display: inline-flex; align-items: center; padding: 1px var(--sp-8); border-radius: var(--radius-pill); background: var(--raised); color: var(--muted); white-space: nowrap; }
+.st.g { background: var(--green-soft); color: var(--green); }
+.st.r { background: var(--red-soft); color: var(--red); }
+.st.a { background: var(--amber-soft); color: var(--amber-text); }
+.st.b { background: var(--blue-soft); color: var(--blue); }
+.st.c { box-shadow: inset 0 0 0 1px var(--blue); color: var(--text); }
+.tt-strip .act, .tt-sub .act { margin-top: var(--sp-4); font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+.act.ok { color: var(--green); }
+.act.wait { color: var(--amber-text); }
+.act.bad { color: var(--red); }
+.act.idle { color: var(--muted); }
+.circs { display: inline-flex; gap: var(--sp-4); flex-wrap: wrap; align-items: center; }
+.circ { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--unlit); font-size: 10px; line-height: 1; color: var(--muted); }
+.circ.g { border-color: var(--green); color: var(--green); }
+.circ.r { border-color: var(--red); color: var(--red); }
+.circ.a { border-color: var(--amber); color: var(--amber-text); }
+.circ.b { border-color: var(--blue); color: var(--blue); }
+.circ.c { border-color: var(--blue); }
+.tt-ring-slot { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; }
+.tt-ring-slot .dot.ring { margin: 0; }
+@media (max-width: 640px) { .tt-ring-slot { width: var(--h-touch); height: var(--h-touch); } }
+.tt-sub { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); padding-left: calc(20px + var(--sp-6)); }
+.tt-sub .act { margin-top: 0; }
+.tt-legend { padding: var(--sp-4) var(--sp-12); font-size: var(--fs-xs); color: var(--faint); border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+.tree-row.tt-item, .plist .it.tree-row { flex-wrap: wrap; }
+.tree-row.tt-item .tt-ttl, .plist .it.tree-row .tt-ttl { flex: 1 1 0; }
+.tt-strip .tt-circles { display: none; }
+.tt-legend-phone { display: none; }
+@media (max-width: 640px) {
+  .tt-legend-phone { display: block; }
+  .tt-strip .strip { display: none; }
+  .tt-strip .tt-circles { display: block; }
+  .tt-strip .tt-sub { padding-left: 0; flex-basis: auto; }
+  /* On a phone the steps go on a row of their own under the title, from the title's left edge. */
+  .tt-row .tt-c2 { grid-column: 2 / -1; grid-row: 2; padding-bottom: var(--sp-4); }
+  .tt-row .tt-c4 { grid-row: 1; }
+}
+
+/* The Implement steps collapsed into one line (task 621): a button under the stage, the steps listed when it is opened. */
+.stepper .impl-sum { white-space: normal; align-self: stretch; box-sizing: border-box; display: flex; align-items: center; gap: var(--sp-6); width: 100%; margin-top: var(--sp-6); padding: var(--sp-4) var(--sp-8); border: 1px solid var(--line-soft); border-radius: var(--radius-control); background: var(--raised); color: var(--text); font: inherit; font-size: var(--fs-sm); font-weight: 500; text-align: left; cursor: pointer; min-height: 0; }
+.stepper .impl-sum .car { color: var(--muted); flex: none; }
+.stepper .impl-sum .sum-text { min-width: 0; overflow-wrap: anywhere; }
+.stepper .impl-sum.run { border-color: var(--blue); }
+.stepper .impl-sum.bad { border-color: var(--red); color: var(--red); font-weight: 600; }
+.stepper .impl-sum.hold { border-color: var(--amber); color: var(--amber-text); }
+.stepper .impl-sum:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.substeps[hidden] { display: none; }
+@media (max-width: 640px) { .stepper .impl-sum { min-height: var(--h-touch); } }
 
 /* Settings page (settings.js): stats strip, a 340px left column with one 36px row per group and the Save panel,
    group header bands on the right. Every rule is scoped to .settings-page; 44px touch sizes are in the touch block. */

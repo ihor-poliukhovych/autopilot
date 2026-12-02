@@ -8,6 +8,7 @@ using Autopilot.Core.Pool;
 using Autopilot.Core.Scheduling;
 using Autopilot.Core.Settings;
 using Autopilot.Core.Tasks;
+using Autopilot.Core.Updates;
 
 namespace Autopilot.Cli.Commands;
 
@@ -170,6 +171,10 @@ internal static class PoolUnattendedCommands
                 IntegrationBranch = () => branch,
                 FinalPrUrl = () => integration.Info().FinalPrUrl,
                 AppContainerDetector = () => inAppContainer,
+                ReleaseCheck = target.LocalTasks is { } releaseTasks
+                    ? token => new Autopilot.Core.Tasks.MergedTaskCloser(releaseTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
+                        new PoolService(workspace, project.Key), git, config.BaseBranch).CloseReleasedAsync(token)
+                    : null,
                 ScheduleRestart = async (at, left, token) =>
                 {
                     var command = BackendCommands.ProgramCommandLine(context, project.Key, workspace) + " pool run --unattended --resume-limit"
@@ -221,6 +226,22 @@ internal static class PoolUnattendedCommands
         if (branch is not null)
         {
             await context.Out.WriteLineAsync($"Integration branch: {branch} (task branches start from it; nothing is merged into {integration.BaseBranch}).").ConfigureAwait(false);
+        }
+
+        // So that Update can start this run again the same way (same program, project and options).
+        try
+        {
+            var (file, prefix) = ProgramLocation.Current(context);
+            List<string> again = [.. prefix, "pool", "run", "--project", project.Key, "--workspace", workspace.Root];
+            if (unattended) { again.Add("--unattended"); }
+            if (limit is { } max) { again.AddRange(["--limit", max.ToString(System.Globalization.CultureInfo.InvariantCulture)]); }
+            if (stopAt is { } stopTime) { again.AddRange(["--until", stopTime.ToString("HH\\:mm",System.Globalization.CultureInfo.InvariantCulture)]); }
+            if (integrationBranch is not null) { again.AddRange(["--integration-branch", integrationBranch]); }
+            PoolRunCommandStore.Save(workspace, project.Key, new PoolRunCommand(Environment.ProcessId, file, again, target.RepoRoot));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            await context.Error.WriteLineAsync($"Could not record how this run was started, so Update cannot start it again: {ex.Message}").ConfigureAwait(false);
         }
 
         var result = await runner.RunAsync(limit, workspace.ProjectFolder(project.Key), ct).ConfigureAwait(false);

@@ -10,7 +10,9 @@ import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel, runni
 import { descriptionNodes, imageInput } from './attachments.js';
 import { parseAcceptance, composeBody, acceptanceField, acceptanceBlock } from './acceptance.js';
 import { runTriageQueue } from './tasks-triage.js';
+import { closeMergedButton } from './closemerged.js';
 import { renderTable, treeRows, triagePill, labelClass, dayTime } from './tasks-table.js';
+import { writableHint } from './writablehint.js';
 
 const TRACKER_NOTE = /live in its tracker/i;
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -269,7 +271,7 @@ async function renderList(ctx, sel, select) {
       stats.append(h('span', { class: 'tb-stat tb-stat-plain' }, 'In the pool', h('b', { class: 'tb-stat-count' }, String(pooled))));
     }
     clear(controls).append(live);
-    if (data.localTasks) controls.append(groupMenu(ctx, go), h('button', { class: 'primary tb-btn tb-new', type: 'button', 'aria-label': '+ New task', onclick: () => showAddForm(ctx, holder, load) }, svgIcon(PLUS, 12, 12), 'New task'));
+    if (data.localTasks) controls.append(closeMergedButton(ctx.key, load), groupMenu(ctx, go), h('button', { class: 'primary tb-btn tb-new', type: 'button', 'aria-label': '+ New task', onclick: () => showAddForm(ctx, holder, load) }, svgIcon(PLUS, 12, 12), 'New task'));
   }
 
   // Triage again (task 526): the ticked tasks go through the triage queue one at a time; the bar shows "n of m".
@@ -396,6 +398,9 @@ async function renderList(ctx, sel, select) {
     sel.data = data; // the detail panel takes the task's card from here, so selecting a task loads no list
     sel.tree = tree;
     clear(notes);
+    if (!data.localTasks && !data.legacyTaskFiles) {
+      notes.append(h('p', { class: 'muted small', 'data-part': 'tracker-note' }, 'Tasks come from the tracker; edit them there.'));
+    }
     if (data.legacyTaskFiles) {
       notes.append(h('div', { class: 'banner' }, 'This project still has task files in its folder. Run ', h('code', {}, 'autopilot task import-files'), ' to move them into the workspace so you can edit them here.'));
     }
@@ -548,6 +553,7 @@ function showAddForm(ctx, holder, reload) {
     } catch (e) { toast(e.message, true); if (submit) submit.disabled = false; }
     finally { adding = false; }
   });
+  writableHint(form, ctx.key, [title, body]);
   holder.children[0].after(form);
   title.focus();
 }

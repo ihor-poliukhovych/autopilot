@@ -109,10 +109,12 @@ public sealed class DoctorAdoptionTests
         var build = Check(results, "build command");
         Assert.Equal(CheckStatus.Fail, build.Status);
         var shown = build.Detail.Split('\n').Where(l => l.TrimStart().StartsWith('|')).Select(l => l.Trim().TrimStart('|').Trim()).ToList();
-        Assert.Equal("src/App.cs(3,5): error CS1002: ; expected", shown[0]);
-        Assert.True(shown.Count <= DoctorCommand.MaxExcerptLines + 1, string.Join('\n', shown));
+        // A log that fits is shown whole and in order: the error line stays where it was, nothing is cut from the middle.
+        Assert.Equal(40, shown.Count);
+        Assert.Equal("src/App.cs(3,5): error CS1002: ; expected", shown[6]);
         Assert.Contains("noise line 40", shown);
-        Assert.DoesNotContain("noise line 2", shown);
+        Assert.Contains("noise line 2", shown);
+        Assert.DoesNotContain(shown, l => l.Contains("not shown", StringComparison.Ordinal) || l == "...");
         var logFile = Path.Combine(repo.Root, ".autopilot", "out", "doctor", "build.log");
         Assert.Contains($"Full log: {logFile}", build.Detail, StringComparison.Ordinal);
         Assert.Contains("noise line 2", File.ReadAllText(logFile), StringComparison.Ordinal);
@@ -140,7 +142,18 @@ public sealed class DoctorAdoptionTests
 
         var lines = DoctorCommand.RelevantLines(output, max: 4);
 
-        Assert.Equal(["error X1: first", "...", "Failed: 0", "more", "last line"], lines);
+        Assert.Equal(["error X1: first", "[the lines in between are not shown]", "Failed: 0", "more", "last line"], lines);
+    }
+
+    [Fact]
+    public void A_short_log_is_returned_whole_without_a_gap_marker()
+    {
+        var output = string.Join(Environment.NewLine, "pip install", "ERROR: Package 'x' requires a different Python: 3.12.10 not in '<3.15,>=3.14'", "last line");
+
+        var lines = DoctorCommand.RelevantLines(output);
+
+        Assert.Equal(["pip install", "ERROR: Package 'x' requires a different Python: 3.12.10 not in '<3.15,>=3.14'", "last line"], lines);
+        Assert.DoesNotContain(lines, l => l.Contains("...", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -25,6 +25,18 @@ public sealed class SetupHintTests
     }
 
     [Fact]
+    public void A_failed_test_command_names_a_missing_module_or_a_different_python_in_its_fix()
+    {
+        var missing = new CheckLine(CheckLine.Fail, "test command", "python -m pytest failed |  No module named pytest", "Make the tests pass on the base branch, or fix commands.test.");
+        var different = new CheckLine(CheckLine.Fail, "test command", "x failed |  ERROR: Package 'm' requires a different Python: 3.12.10 not in '<3.15,>=3.14'", "Make the tests pass on the base branch, or fix commands.test.");
+        var plain = new CheckLine(CheckLine.Fail, "test command", "x failed |  Expected 1", "Make the tests pass on the base branch, or fix commands.test.");
+
+        Assert.Contains("pytest is not installed in this Python", SetupService.PlainFix(missing)!, StringComparison.Ordinal);
+        Assert.Contains("<3.15,>=3.14", SetupService.PlainFix(different)!, StringComparison.Ordinal);
+        Assert.Equal("Make the tests pass on the base branch, or change the test command above.", SetupService.PlainFix(plain));
+    }
+
+    [Fact]
     public void A_missing_base_branch_still_gets_the_use_an_existing_branch_hint()
     {
         var line = new CheckLine(CheckLine.Fail, "base branch", "branch \"dev\" does not exist, locally or as a remote-tracking branch",
@@ -108,7 +120,7 @@ public sealed class SetupHintTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "setupform.js", "contextpicker.js", "dom.js" })
+            foreach (var name in new[] { "setupform.js", "contextpicker.js", "dom.js", "writablepaths.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));

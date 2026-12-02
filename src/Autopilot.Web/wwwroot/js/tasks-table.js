@@ -1,7 +1,7 @@
 import { h, clear } from './dom.js';
 import { canMoveTo } from './tree.js';
 import { sortHeader } from './ui.js';
-import { ringEl, ringOf, treeTaskRow, chevronEl, needChipEl, progressEl } from './task-row.js';
+import { stepStripEl, legendEl, ringOf, treeTaskRow, chevronEl, needChipEl, progressEl } from './task-row.js';
 
 /**
  * The Tasks page list as one table (task 436): columns Task, Triage, Autopilot steps, Labels and Last.
@@ -128,6 +128,10 @@ export function renderTable(box, rows, opts) {
     });
   }
   box.append(head);
+  // The numbered circles of the compact list say what each number is, once above the rows.
+  // The wide table carries the same legend for a phone width, where its rows show the circles (CSS shows it there only).
+  const firstCard = Object.values(cards).find(c => c && c.dots && c.dots.length);
+  box.append(legendEl(firstCard ? firstCard.dots.map(d => d.step) : [], !narrow));
 
   // A row is dragged onto a group row to move into it.
   const wireDrag = (row, id, node) => {
@@ -191,10 +195,11 @@ export function renderTable(box, rows, opts) {
     const view = item && !isGroup ? triageCellView(item, triageJobs[id]) : null;
     // A group, or a closed task (the tree has it, the list of open items does not), shows its tree status instead of dots.
     // A group's "needs you" is the red chip next to its title, so the stage text is left out for it.
-    const status = n => h('div', { class: 'tt-steps' }, n.counts && n.status === 'needs you' ? null
+    // A group row stays short (bar and "n of m done"): never "not started" next to a bar that already has done tasks.
+    const status = n => h('div', { class: 'tt-steps' }, n.counts && (n.status === 'needs you' || (n.status === 'not started' && n.counts.done > 0)) ? null
       : h('div', { class: `tt-stage ${n.status === 'needs you' ? 'wait' : n.status === 'done' ? 'ok' : 'idle'}`, 'data-part': 'stage' }, n.closed && !n.counts ? 'Done · closed' : n.status));
     // A task shows the shared status ring in place of the step dots (task 586); no step-dot line is drawn.
-    const steps = isGroup || (!item && node) ? status(node) : h('div', { class: 'tt-steps' }, ringEl(ringOf(cards[id], jobs[id])));
+    const steps = isGroup || (!item && node) ? status(node) : h('div', { class: 'tt-steps' }, stepStripEl(cards[id], jobs[id]));
     const labels = ((item && item.labels) || []).filter(l => !DEPENDS.test(l));
     const when = isGroup ? null : lastOf(item);
 

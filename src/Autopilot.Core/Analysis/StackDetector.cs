@@ -377,7 +377,7 @@ internal static class StackDetector
         // When a setup command is proposed it creates .venv, so the commands must use that interpreter.
         var py = index.FileExists(Rel(d, "requirements.txt")) || index.FileExists(Rel(d, "pyproject.toml")) ? VenvPython(d) : "python";
         Detected? test = pytest
-            ? new Detected($"{py} -m pytest{target}", evidence, Confidence.High)
+            ? new Detected($"{py} -m pytest{target}", evidence, Confidence.High, index.FileExists(Rel(d, "uv.lock")) ? [$"{PythonHints.UvTest} (uv.lock exists)"] : null)
             : hasTests ? new Detected($"{py} -m unittest discover{(d == "." ? string.Empty : " -s " + d)}", $"A test folder exists in {Display(d)} but nothing says which runner; unittest is the standard one", Confidence.Low) : null;
         var source = index.DirectoryExists(Rel(d, "src")) ? Rel(d, "src") : d;
         var build = new Detected($"{py} -m compileall -q {source}","Python has no build step; this only checks that the code compiles. Replace it if the project has a real one", Confidence.Low);

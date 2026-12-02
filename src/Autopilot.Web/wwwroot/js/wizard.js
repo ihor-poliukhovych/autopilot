@@ -262,6 +262,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
         staleNote = h('p', { class: 'stale' }, badge('Out of date', 'warn'), ' ', text);
         results.prepend(staleNote);
       }
+      if (results.firstChild && !running) showBar([h('b', {}, 'Out of date. '), 'A value changed after the checks ran. Press "Run the checks again".'], 'warn');
     };
     const editedText = 'A value changed after these checks ran. Press "Run the checks again" to check everything.';
     reviewEdit = () => {
@@ -270,8 +271,39 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       create.disabled = true;
       markStale(editedText);
     };
+    // The result bar: first thing under the title and sticky, it says what the checks found and keeps Add this project next to it.
+    const barText = h('div', { class: 'what', 'data-part': 'result-text' }, 'Checking the project…');
+    const jump = h('button', { type: 'button', 'data-part': 'goto-failed', hidden: true }, 'Go to the failed check');
+    const bar = h('div', { class: 'review-result', role: 'status', 'data-part': 'review-result' }, barText, h('div', { class: 'acts' }, jump, create));
+    const failedNames = result => result.checks.filter(c => c.status === 'fail').map(c => c.name);
+    const showBar = (text, tone, failed = false) => {
+      clear(barText);
+      barText.append(...text);
+      bar.className = `review-result${tone ? ` ${tone}` : ''}`;
+      jump.hidden = !failed;
+    };
+    // Scrolls to the first failed check and outlines it.
+    const focusFailed = () => {
+      const el = results.querySelector?.('.check.fail');
+      if (!el) return;
+      for (const old of results.querySelectorAll('.check.focus')) old.classList.remove('focus');
+      el.classList.add('focus');
+      el.setAttribute('tabindex', '-1');
+      el.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+      el.focus?.({ preventScroll: true });
+    };
+    jump.addEventListener('click', focusFailed);
+    const summarize = result => {
+      if (!result) return showBar(['The checks could not run. Press "Run the checks again".'], 'bad');
+      const failed = failedNames(result);
+      if (failed.length) showBar([h('b', {}, `${failed.length} check${failed.length === 1 ? '' : 's'} failed: `), `${failed.join(', ')}. Add this project is off until ${failed.length === 1 ? 'it passes' : 'they pass'}.`], 'bad', true);
+      else if (result.passed) showBar([h('b', {}, 'All checks passed. '), 'The project can be added.'], 'ok');
+      else showBar([h('b', {}, 'Something needs fixing. '), 'Add this project is off until the checks pass.'], 'bad');
+    };
     // The edit count at which the newest run passed (-1: none); creating is set while Create runs the checks and POST /projects.
     let passedAt = -1;
+    // The edit count of a run that passed on this visit: Add this project trusts it and does not run the checks again.
+    let freshAt = -1;
     let creating = false;
     // Invalid naming templates block creating the project; the message sits in the Naming section.
     let namingOk = true;
@@ -281,9 +313,13 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       running = true;
       create.disabled = true;
       let result;
+      showBar(['Checking… ', h('span', { class: 'muted' }, 'The build and the tests run on a clean checkout, this can take a minute.')], '');
       try { result = await runChecks(6, draft, results, { force }); } finally { running = false; }
       if (result) { last.set(6, result); earlier.delete(6); persist(); }
       passedAt = result?.passed ? at : -1;
+      freshAt = passedAt;
+      summarize(result);
+      if (result && !result.passed) focusFailed();
       create.disabled = creating || !ready();
       if (result && edits !== at) markStale(editedText);
       return result;
@@ -295,7 +331,8 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       create.disabled = true;
       recheck.disabled = true;
       try {
-        const result = await check();
+        // The last run passed on these values on this visit: reuse it instead of running the 30 s check again.
+        const result = freshAt === edits && ready() ? last.get(6) : await check();
         if (result?.passed && ready()) await createProject(results);
       } finally {
         creating = false;
@@ -326,7 +363,9 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     holder.append(
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Review the project'),
         h('p', {}, 'Everything below was found in the folder. Change anything that is wrong, then create the project once the checks pass.'),
-        h('button', { type: 'button', class: 'link view-link', 'data-part': 'view-link', onclick: () => switchView('advanced') }, 'Go through the settings step by step'))),
+        h('p', { class: 'modes', 'data-part': 'modes' }, 'Prefer one setting at a time? ',
+          h('button', { type: 'button', class: 'link view-link', 'data-part': 'view-link', onclick: () => switchView('advanced') }, 'Go through the settings step by step'), '.'))),
+      bar,
       h('section', { class: 'card stack' }, h('h2', {}, 'What still needs you'), needsBox(analysis)),
       section('Project', 'The repository, the branch the agent starts from, and the name of the project.', 'folder', identityFields(draft)),
       section('Build and test', 'The commands that must pass on the base branch. The checks below run them on a clean copy of that branch, like the merge gate, so this can take a few minutes.', 'commands', build(2)),
@@ -338,7 +377,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       h('section', { class: 'card stack' },
         h('h2', {}, 'Checks'),
         h('div', { class: 'purpose' }, 'Every required check runs on these values: the folder, the base branch, the build and the tests on a clean checkout, the paths, the task source and its connection. The project can be created only when none fails.'),
-        h('div', { class: 'row' }, recheck, create),
+        h('div', { class: 'row' }, recheck),
         results),
       h('div', { class: 'row' }, chooseAnotherButton()));
     // Restored from a saved draft: show the earlier results (labelled) once instead of running the long checks again.
@@ -348,6 +387,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       results.append(earlierNote(), h('p', {}, prior.passed ? badge('All checks passed', 'ok') : badge('Something needs fixing', 'bad')), renderChecks(prior));
       passedAt = prior.passed ? edits : -1;
       create.disabled = !prior.passed || !namingOk;
+      summarize(prior);
     } else {
       busy(recheck, check);
     }

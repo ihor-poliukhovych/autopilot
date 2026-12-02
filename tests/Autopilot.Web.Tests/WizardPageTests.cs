@@ -264,4 +264,20 @@ public sealed class WizardPageTests
         var block = css[start..end];
         Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", block);
     }
+
+    [Fact]
+    public void The_review_has_a_sticky_result_bar_that_jumps_to_the_failed_check_and_reuses_a_fresh_pass()
+    {
+        var js = Wizard();
+        Assert.Contains("'data-part': 'review-result'", js);
+        Assert.Contains("'data-part': 'goto-failed'", js);
+        Assert.Contains("el.classList.add('focus')", js);
+        Assert.Contains("scrollIntoView", js);
+        // the first Add click trusts a pass that ran on this visit on the same values
+        Assert.Contains("freshAt === edits && ready() ? last.get(6) : await check()", js);
+        Assert.Contains("Prefer one setting at a time?", js);
+        var css = Css();
+        Assert.Contains(".wizard .review-result { position: sticky; top: 0;", css);
+        Assert.Contains(".wizard fieldset { min-width: 0;", css);
+    }
 }

@@ -87,7 +87,7 @@ public sealed class CompactTasksPageTests
               progress: find(rows[0], e => e.attrs.role === 'progressbar').map(e => e.attrs['aria-valuenow'] + '/' + e.attrs['aria-valuemax']),
               openMeta: text(find(rows[1], e => has(e, 'tt-meta'))[0]),
               openTriage: cell(rows[1], 'tt-c1'),
-              openStage: find(rows[1], e => has(e, 'ring'))[0].attrs.title,
+              openStage: find(rows[1], e => e.attrs.role === 'listitem' && e.attrs['data-step']).map(e => e.attrs['data-step'] + ':' + e.attrs['data-state']).join(),
               openLabels: find(rows[1], e => has(e, 'tt-label')).map(e => e.attrs.class),
               closedStage: text(find(rows[2], e => e.attrs['data-part'] === 'stage')[0]),
               closedRow: has(rows[2], 'tt-closed'),
@@ -104,7 +104,7 @@ public sealed class CompactTasksPageTests
         Assert.Equal(["1/2"], v.GetProperty("progress").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("queue #3 · depends on #12", v.GetProperty("openMeta").GetString());
         Assert.Equal("Stale triageThe text changed; the earlier verdict is out of date.", v.GetProperty("openTriage").GetString());
-        Assert.Equal("Step 2 of 7: Qualify · waits for you", v.GetProperty("openStage").GetString());
+        Assert.Equal("Start:done,Qualify:current", v.GetProperty("openStage").GetString());
         Assert.Equal(["tt-label p1", "tt-label "], v.GetProperty("openLabels").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("Done · closed", v.GetProperty("closedStage").GetString());
         Assert.True(v.GetProperty("closedRow").GetBoolean());
