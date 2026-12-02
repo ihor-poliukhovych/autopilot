@@ -112,7 +112,9 @@ export function renderTable(box, rows, opts) {
   }
   box.append(head);
   // The numbered circles of the compact list say what each number is, once above the rows.
-  if (narrow) box.append(legendEl());
+  // The wide table carries the same legend for a phone width, where its rows show the circles (CSS shows it there only).
+  const firstCard = Object.values(cards).find(c => c && c.dots && c.dots.length);
+  box.append(legendEl(firstCard ? firstCard.dots.map(d => d.step) : [], !narrow));
 
   // A row is dragged onto a group row to move into it.
   const wireDrag = (row, id, node) => {

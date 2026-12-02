@@ -68,7 +68,7 @@ export function stripOf(card, running = false) {
 /** The wide list's strip: the named pills and the line under them. */
 export function stepStripEl(card, job) {
   const { pills, note } = stripOf(card, !!job);
-  if (!pills.length) pills.push({ step: 'Start', state: 'current', cls: 'c', text: 'Not started' });
+  if (!pills.length) pills.push({ step: '', state: 'current', cls: 'c', text: 'Not started' });
   // The same cell holds the numbered circles for a phone width: CSS shows the named pills or the circles, never both.
   return h('div', { class: 'tt-strip', 'data-part': 'strip' },
     h('div', { class: 'tt-circles', 'data-part': 'phone-circles' }, circlesEl({ card, running: !!job }, false)),
@@ -78,8 +78,8 @@ export function stepStripEl(card, job) {
 
 /** The legend of the circles: "1 Start · 2 Qualify … 7 Done". */
 export function legendText(names) {
-  const list = names && names.length ? names : ['Start', 'Qualify', 'Implement', 'Merge', 'Verify dev', 'Verify prod', 'Done'];
-  return `${list.map((n, i) => `${i + 1} ${n}`).join(' · ')}`;
+  // The names come from the cards' own steps (PipelineSteps.Steps on the server), never from a list kept here.
+  return (names || []).map((n, i) => `${i + 1} ${n}`).join(' · ');
 }
 
 /** The compact list's strip: seven numbered circles with a tooltip each, and the status line (the legend is under the list header). */
@@ -100,8 +100,8 @@ export function circlesEl({ card, running }, withNote = true) {
 }
 
 /** The small legend of the numbered circles, once above a compact list. */
-export function legendEl(names) {
-  return h('div', { class: 'tt-legend', 'data-part': 'legend' }, legendText(names));
+export function legendEl(names, phoneOnly = false) {
+  return h('div', { class: phoneOnly ? 'tt-legend tt-legend-phone' : 'tt-legend', 'data-part': phoneOnly ? 'legend-phone' : 'legend' }, legendText(names));
 }
 
 /** The ring element: a small `.dot` that fills by the share of steps done. */

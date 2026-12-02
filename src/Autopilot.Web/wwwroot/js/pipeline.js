@@ -348,11 +348,14 @@ export function implementSummary(subSteps, state, now = Date.now()) {
 const implementOpen = new Set();
 export const isImplementOpen = key => implementOpen.has(String(key));
 
+// The stage that carries the collapsed line: the one place this page names it (renamed with the other steps, task 635).
+const IMPLEMENT_STEP = 'Implement';
+
 function stepper(stages, models, reason = null, openKey = null, repaint = null) {
   const first = reason ? stages.findIndex(s => s.state !== 'done' && s.state !== 'current' && s.state !== 'problem') : -1;
   return h('ol', { class: 'stepper', 'aria-label': 'Pipeline stages' }, stages.map((s, n) => {
     const subs = latestSubSteps(s.subSteps);
-    const summary = s.step === 'Implement' ? implementSummary(s.subSteps, s.state) : null;
+    const summary = s.step === IMPLEMENT_STEP ? implementSummary(s.subSteps, s.state) : null;
     const key = `${openKey}`;
     const opened = !!summary && openKey !== null && implementOpen.has(key);
     const list = subs.length ? h('ul', { class: 'substeps', id: summary ? `impl-${key}` : null, hidden: summary && !opened ? true : null, 'data-part': summary ? 'implement-steps' : null }, subs.map(x => {
@@ -963,7 +966,7 @@ export async function render({ view, key, rest, go }) {
       const empty = rows.length ? null : emptyState(filters.running ? 'Nothing runs right now.' : 'No work item matches these filters.', null, 'Nothing to show');
       list.className = compact ? 'plist panel compact' : 'plist panel';
       clear(list);
-      list.append(compact ? h('div', { class: 'list-head' }, h('span', {}, 'Work item'), h('span', {}, 'Last')) : ui.head, ...(compact ? [legendEl()] : []), ...built, ...(empty ? [empty] : []));
+      list.append(compact ? h('div', { class: 'list-head' }, h('span', {}, 'Work item'), h('span', {}, 'Last')) : ui.head, ...(compact ? [legendEl(tasks.items.map(i => cardOf(tasks, i)).find(c => c.dots.length)?.dots.map(d => d.step) || [])] : []), ...built, ...(empty ? [empty] : []));
     };
     const clearAll = () => {
       for (const name of Object.keys(picks)) { picks[name] = []; ui.chips[name].choose([]); }

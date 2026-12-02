@@ -258,21 +258,21 @@ public static class PipelineSteps
     public static PipelineStatus? StatusOf(PipelineInput i, IReadOnlyList<PipelineDot> dots)
     {
         string StateOf(string step) => dots.First(d => d.Step == step).State;
-        var closed = StateOf("Done") == DotState.Done;
-        var merged = StateOf("Merge") == DotState.Done;
+        var closed = StateOf(Steps[6]) == DotState.Done;
+        var merged = StateOf(Steps[3]) == DotState.Done;
         var message = FirstLine(i.RunMessage);
         string WithMessage(string head) => message.Length > 0 ? $"{head}: {message}" : head;
 
         if (closed) return new PipelineStatus("Done", StatusTone.Ok);
         if (merged) return new PipelineStatus(string.IsNullOrWhiteSpace(i.MergedInto) ? "Merged" : FirstLine(i.MergedInto).TrimEnd('.'), StatusTone.Ok, "Merged");
         if (!string.IsNullOrWhiteSpace(i.ParkReason))
-            return new PipelineStatus($"Parked: {FirstLine(i.ParkReason)}", StateOf("Implement") == DotState.Problem ? StatusTone.Bad : StatusTone.Idle);
-        if (StateOf("Qualify") == DotState.Problem) return new PipelineStatus("Waits for an answer", StatusTone.Wait);
-        if (StateOf("Merge") == DotState.Problem) return new PipelineStatus("Rejected by a person", StatusTone.Bad, "Rejected");
-        if (StateOf("Merge") == DotState.Current) return new PipelineStatus("Draft waits for you", StatusTone.Wait, "Review draft");
+            return new PipelineStatus($"Parked: {FirstLine(i.ParkReason)}", StateOf(Steps[2]) == DotState.Problem ? StatusTone.Bad : StatusTone.Idle);
+        if (StateOf(Steps[1]) == DotState.Problem) return new PipelineStatus("Waits for an answer", StatusTone.Wait);
+        if (StateOf(Steps[3]) == DotState.Problem) return new PipelineStatus("Rejected by a person", StatusTone.Bad, "Rejected");
+        if (StateOf(Steps[3]) == DotState.Current) return new PipelineStatus("Draft waits for you", StatusTone.Wait, "Review draft");
         if (string.Equals(i.GateVerdict, "rejected", StringComparison.OrdinalIgnoreCase)) return new PipelineStatus(WithMessage("Rejected by the gate"), StatusTone.Bad, "Gate failed");
         if (RunOutcomes.Is(i.RunOutcome, RunOutcomes.Failed) && !i.StoppedByUsageLimit) return new PipelineStatus(WithMessage("Failed"), StatusTone.Bad);
-        if (StateOf("Implement") == DotState.Paused) return new PipelineStatus("Paused: usage limit", StatusTone.Wait);
+        if (StateOf(Steps[2]) == DotState.Paused) return new PipelineStatus("Paused: usage limit", StatusTone.Wait);
         if (i.HasRun && !i.JobActive && i.RunOutcome is not null && RunOutcomes.Is(i.RunOutcome, RunOutcomes.Rejected))
             return new PipelineStatus(WithMessage("Rejected by the harness") + (i.InPool ? ". Will retry." : string.Empty), i.InPool ? StatusTone.Wait : StatusTone.Bad);
         return null;
