@@ -113,6 +113,9 @@ public sealed record AutopilotConfig
     /// <summary>Outgoing notifications. Off until <c>notifications.webhook.url</c> is set.</summary>
     public NotificationsConfig Notifications { get; init; } = new();
 
+    /// <summary>Tasks that come from outside: GitHub issues (off by default).</summary>
+    public IntakeConfig Intake { get; init; } = new();
+
     public GateConfig Gate { get; init; } = new();
 
     public RolesConfig Roles { get; init; } = new();

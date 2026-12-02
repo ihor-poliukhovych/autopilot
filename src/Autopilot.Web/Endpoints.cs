@@ -148,6 +148,9 @@ internal static class Endpoints
         project.MapPut("/tasks/{number:int}/models", (string key, int number, ModelChangeBody b, ProjectScopes p, ModelOperations m) => m.SaveTask(p.Get(key), number, b));
         project.MapGet("/notifications", (string key, ProjectScopes p, NotificationOperations n) => n.Get(p.Get(key)));
         project.MapPut("/notifications", (string key, WebhookChangeBody b, ProjectScopes p, NotificationOperations n) => n.Save(p.Get(key), b));
+        project.MapGet("/intake-github", (string key, ProjectScopes p, IntakeOperations i) => i.Get(p.Get(key)));
+        project.MapPut("/intake-github", (string key, IntakeChangeBody b, ProjectScopes p, IntakeOperations i) => i.Save(p.Get(key), b));
+        project.MapPost("/intake-github/check", (string key, ProjectScopes p, IntakeOperations i, CancellationToken ct) => i.CheckNowAsync(p.Get(key), ct));
         project.MapGet("/repo-assets",(string key, ProjectScopes p) => SetupService.RepoAssetsOf(p.Get(key).Project.RepositoryFolder));
         project.MapPost("/setup/naming-check", (string key, ProjectDraft draft, ProjectScopes p, SetupService s, CancellationToken ct) =>
             s.NamingCheckAsync(p.Get(key), draft with { Key = key }, ct));

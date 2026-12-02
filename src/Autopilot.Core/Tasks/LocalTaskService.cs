@@ -396,6 +396,29 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         return Db.Query(connection, r => Db.ParseStampOrNull(r, 0), "SELECT last_synced_at FROM projects WHERE key = $k", ("$k", projectKey)).FirstOrDefault();
     }
 
+    /// <summary>Stores when the GitHub issues were last read and what that did (projects.last_intake_at, last_intake_note).</summary>
+    public void MarkIntake(DateTimeOffset at, string note)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, "UPDATE projects SET last_intake_at = $t, last_intake_note = $n WHERE key = $k", ("$t", Db.Stamp(at)), ("$n", note), ("$k", projectKey));
+    }
+
+    /// <summary>The last GitHub issue check: when and what it did; null before the first one.</summary>
+    public (DateTimeOffset At, string Note)? LastIntake()
+    {
+        using var connection = workspace.Open();
+        return Db.Query(connection, r => Db.ParseStampOrNull(r, 0) is { } at ? ((DateTimeOffset, string)?)(at, Db.StringOrNull(r, 1) ?? string.Empty) : null,
+            "SELECT last_intake_at, last_intake_note FROM projects WHERE key = $k", ("$k", projectKey)).FirstOrDefault();
+    }
+
+    /// <summary>How many tasks carry an external id that starts with <paramref name="prefix"/> (for example "github:owner/repo#").</summary>
+    public int CountByExternalPrefix(string prefix)
+    {
+        using var connection = workspace.Open();
+        return Db.Query(connection, r => r.GetInt32(0),
+            "SELECT COUNT(*) FROM tasks WHERE project_key = $k AND external_id IS NOT NULL AND substr(external_id, 1, length($p)) = $p", ("$k", projectKey), ("$p", prefix)).FirstOrDefault();
+    }
+
     public LocalTask? FindByExternalId(string externalId)
     {
         using var connection = workspace.Open();

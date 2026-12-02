@@ -6,6 +6,7 @@ import { importPanel } from './importpanel.js';
 import { connectAzureDevOps } from './connect.js';
 import { modelPanel } from './modelpanel.js';
 import { notifyPanel } from './notifypanel.js';
+import { intakePanel } from './intakepanel.js';
 import { settingsNamingBlock } from './naming.js';
 import { repoAssetsBlock } from './repoassets.js';
 import { STEPS, trustField, runChecks, gateLimitProblems, MODEL_FIELDS, modelsSection, modelIdProblem } from './setupform.js';
@@ -339,6 +340,7 @@ export async function render({ view, key, refreshState }) {
     }
     for (const stepId of s.steps) body.append(stepCard(STEPS.find(d => d.id === stepId), id));
     if (id === 'tasks' && draft.taskSource !== 'local') body.append(importPanel(key));
+    if (id === 'tasks' && draft.taskSource === 'local') body.append(intakePanel({ url: `${base(key)}/intake-github` }));
     if (id === 'agent') {
       if (knownModels === null) {
         try { knownModels = await get('/models/known'); } catch { knownModels = []; /* the selectors then offer Default and Other only */ }
