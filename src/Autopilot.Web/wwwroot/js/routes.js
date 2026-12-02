@@ -1,7 +1,7 @@
 // Pure route decisions for the hash router; app.js draws the pages. Kept free of imports so Node tests can load it.
 
 /** Project tabs shown in the tab bar. */
-export const TAB_IDS = ['inbox', 'tasks', 'pipeline', 'pool', 'knowledge', 'settings'];
+export const TAB_IDS = ['inbox', 'tasks', 'pipeline', 'pool', 'automations', 'knowledge', 'settings'];
 
 /** Old project addresses that still open their page (they sit under the Inbox tab). Run addresses redirect (D-056). */
 export const LEGACY_IDS = ['needs'];

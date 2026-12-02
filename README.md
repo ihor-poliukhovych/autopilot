@@ -38,6 +38,7 @@ Every task moves through the same steps, shown as the dots of the **Pipeline** p
 | **Tasks** | Write, triage and label tasks; the acceptance tests and the Spec of each. |
 | **Pipeline** | Every task as dots through the steps above; click one for its stepper, cost and log. |
 | **Pool** | The queue, what runs now, whom each task waits for, events and the settings in effect. Run, pause and resume. |
+| **Automations** | Prompts that run on a timer, once or on an event, as headless agents in the repository folder; import of the Claude app's scheduled tasks. |
 | **Knowledge** | The project knowledge base the agents read, and the changes they propose. |
 | **Settings** | Models, pool, Autopilot mode, notifications, the Claude Code account. |
 
@@ -322,11 +323,18 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot job list`: List the jobs, newest first
   - `autopilot job show`: Show one job
   - `autopilot job cancel`: Stop this one job
-- `autopilot schedule`: Run the pool every night
+- `autopilot schedule`: Run the pool every night, or a prompt on a timer (Automations tab)
   - `autopilot schedule set`: Plan or install a scheduled run of the pool
   - `autopilot schedule catch-up`: Start the scheduled run now when it was missed (the computer was off) and its stop time has not passed
   - `autopilot schedule show`: Show the night schedule
   - `autopilot schedule remove`: Remove the night schedule
+  - `autopilot schedule add`: Add a prompt schedule (id, name, time, repeat or date, prompt file); it starts off
+  - `autopilot schedule list`: List the prompt schedules of the project
+  - `autopilot schedule run`: Run a prompt schedule now, or from its OS job with --scheduled
+  - `autopilot schedule on`: Turn a prompt schedule on: install its operating system job
+  - `autopilot schedule off`: Turn a prompt schedule off: remove its job
+  - `autopilot schedule import`: Copy the Claude app scheduled tasks into schedules, once; they start off
+  - `autopilot schedule tick`: Run the event automations whose event happened and has not fired yet
 - `autopilot runs`: List the implement runs: the gate's verdict and what a person decided
 - `autopilot stats`: How often the gate and the person agreed (the base for trust levels)
 - `autopilot decide`: Record whether a person merged or rejected a run's draft, so agreement with the gate can be counted

@@ -35,6 +35,12 @@ public sealed class WebUiOptions
 
     public IScheduler? Scheduler { get; init; }
 
+    /// <summary>The Claude app's scheduled-tasks folder the import reads. Null means <c>~/.claude/scheduled-tasks</c>.</summary>
+    public string? ClaudeTasksFolder { get; init; }
+
+    /// <summary>The clock and local time zone of the Automations page (next runs, the zone shown). Tests set a fake one.</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
     public Func<int, bool>? IsProcessAlive { get; init; }
 
     /// <summary>Looks up an environment variable (the wizard only reports whether a named variable is set).</summary>
