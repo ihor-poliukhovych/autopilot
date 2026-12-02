@@ -177,7 +177,7 @@ public sealed class TaskOperations(WebUiOptions options)
         var page = Math.Clamp(query.Page, 1, pages);
         var items = matching.Skip((page - 1) * pageSize).Take(pageSize).ToList();
         // A task the pool worked on is merged by the final PR, not by a person per task (D-051).
-        var byPool = new PoolRunEventStore(scope.Workspace).TaskIds().ToHashSet(StringComparer.Ordinal);
+        var byPool = new PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().ToHashSet(StringComparer.Ordinal);
         var costs = scope.AgentRuns.CostByTask();
         var facts = PipelineFacts.Read(scope);
         var eventCounts = scope.Runs.List().GroupBy(r => r.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
@@ -216,7 +216,7 @@ public sealed class TaskOperations(WebUiOptions options)
         var item = all.FirstOrDefault(i => string.Equals(i.Id, id, StringComparison.Ordinal)) ?? throw new NotFoundException($"There is no task {id}.");
         var active = scope.Jobs.List().Any(j => j.IsActive && j.Kind == JobKinds.Implement && string.Equals(j.WorkItemId, id, StringComparison.Ordinal));
         var events = scope.Runs.List().Count(r => string.Equals(r.WorkItemId, id, StringComparison.Ordinal));
-        return new TaskCardView(item, PipelineSteps.CardOf(item, active, events, item.LastRun is not null && HasSystemDiff(scope, id), new PoolRunEventStore(scope.Workspace).TaskIds().Contains(id, StringComparer.Ordinal),
+        return new TaskCardView(item, PipelineSteps.CardOf(item, active, events, item.LastRun is not null && HasSystemDiff(scope, id), new PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().Contains(id, StringComparer.Ordinal),
             scope.AgentRuns.CostByTask().TryGetValue(id, out var cost) ? cost : null, PipelineFacts.Read(scope).ParkReasonOf(id), PipelineFacts.Read(scope).MergedIntoOf(item)));
     }
 
@@ -1226,7 +1226,7 @@ public sealed class PoolOperations(WebUiOptions options)
         var titles = entries.ToDictionary(e => e.Key, e => e.Value.Title, StringComparer.Ordinal);
         var integration = Integration(scope, view.Config).Info();
 
-        var events = new PoolRunEventStore(scope.Workspace);
+        var events = new PoolRunEventStore(scope.Workspace, scope.Project.Key);
         var runId = events.LatestRunId();
         var runEvents = runId is null ? [] : events.Read(runId);
         var snapshot = PoolRunStatusFolder.Fold(runEvents);
@@ -1332,7 +1332,7 @@ public sealed class PoolOperations(WebUiOptions options)
         var entries = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
         var titles = entries.ToDictionary(e => e.Key, e => e.Value.Title, StringComparer.Ordinal);
 
-        var events = new PoolRunEventStore(scope.Workspace);
+        var events = new PoolRunEventStore(scope.Workspace, scope.Project.Key);
         var runId = events.LatestRunId();
         var runMerges = (runId is null ? [] : events.Read(runId)).Where(e => e.Event == PoolRunEvent.TaskMerged).ToList();
         var merges = which == PoolTaskList.ScopeAll ? events.OfKind(PoolRunEvent.TaskMerged) : runMerges;

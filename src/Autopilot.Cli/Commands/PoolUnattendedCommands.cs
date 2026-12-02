@@ -166,7 +166,7 @@ internal static class PoolUnattendedCommands
                 IsProcessAlive = context.IsProcessAlive,
                 Clock = clock,
                 Until = stopAt,
-                Events = new PoolRunEventStore(workspace),
+                Events = new PoolRunEventStore(workspace, project.Key),
                 History = new PoolRunHistoryStore(workspace),
                 IntegrationBranch = () => branch,
                 FinalPrUrl = () => integration.Info().FinalPrUrl,

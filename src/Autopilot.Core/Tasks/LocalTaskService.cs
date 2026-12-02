@@ -138,7 +138,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         using var connection = workspace.Open();
         using var transaction = connection.BeginTransaction();
         var task = RequireTask(connection, number);
-        if (task.Closed || new PoolRunEventStore(workspace).MergedTaskIds().Contains(task.Id, StringComparer.Ordinal))
+        if (task.Closed || new PoolRunEventStore(workspace, projectKey).MergedTaskIds().Contains(task.Id, StringComparer.Ordinal))
         {
             throw new WorkspaceException($"Task {number} is closed or merged; it cannot be changed.");
         }

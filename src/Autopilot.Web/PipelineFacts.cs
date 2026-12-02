@@ -22,7 +22,7 @@ public sealed class PipelineFacts
     {
         var parked = new PoolStateStore(scope.Workspace, scope.Project.Key).Parked()
             .ToDictionary(p => p.WorkItemId, p => p.Reason, StringComparer.Ordinal);
-        var merged = new PoolRunEventStore(scope.Workspace).OfKind(PoolRunEvent.TaskMerged)
+        var merged = new PoolRunEventStore(scope.Workspace, scope.Project.Key).OfKind(PoolRunEvent.TaskMerged)
             .Where(e => e.TaskId is not null)
             .GroupBy(e => e.TaskId!, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);

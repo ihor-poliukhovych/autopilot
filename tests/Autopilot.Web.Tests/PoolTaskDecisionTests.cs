@@ -37,7 +37,7 @@ public sealed class PoolTaskDecisionTests
         await ui.CreateProjectAsync();
         await ui.PostAsync("/api/projects/demo/tasks", new { title = "Pool task", body = "Do it." });
         await ui.PostAsync("/api/projects/demo/tasks", new { title = "Single task", body = "Do it." });
-        new PoolRunEventStore(ui.Workspace).Append("run-1", PoolRunEvent.SlotGranted, DateTimeOffset.UtcNow, "1");
+        new PoolRunEventStore(ui.Workspace, "demo").Append("run-1", PoolRunEvent.SlotGranted, DateTimeOffset.UtcNow, "1");
 
         var (_, body) = await ui.GetAsync("/api/projects/demo/tasks");
 
