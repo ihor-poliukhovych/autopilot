@@ -41,6 +41,15 @@ Part 4 of the new look (#573, D-052), built on the shared base (`look-base.md`).
 - Rows are kept between refreshes and only redrawn when their data changed, so a refresh never takes the focus out of
   the note. The age ("4h 12m") is updated in place.
 
+## A question asked again (D-067)
+
+Triage gets the earlier answers on the task and applies a matching one instead of asking (`EarlierAnswers.Match`: the
+same question, or an option the answer chose). If it still returns needs-human with a question answered in the last
+7 days, the card (`askedAgain` on the question) shows "Asked again after your answer at <time>", the earlier answer and
+three buttons: Close task (`POST tasks/{n}/close`, which also takes the task out of the pool), Back to the pool with a
+note (the note is saved as the answer and triage runs again) and Edit the task (a link to the task). It is not a new
+item. Tests: `AnsweredQuestionTests` (fake triage), `InboxPageTests`.
+
 ## Rules kept from before
 
 An answered question leaves the Inbox (in or outside the pool); a question of a task that waits for an open task is not

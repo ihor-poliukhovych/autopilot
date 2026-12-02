@@ -8,6 +8,7 @@ using Autopilot.Core.Gate;
 using Autopilot.Core.Git;
 using Autopilot.Core.Local;
 using Autopilot.Core.Prompts;
+using Autopilot.Core.Tasks;
 
 namespace Autopilot.Core.Pipeline;
 
@@ -50,6 +51,13 @@ public sealed record AutopilotPipelineOptions
     /// Throws <see cref="Pool.TaskLockHeldException"/> when a live process already triages that task. Null means no lock.
     /// </summary>
     public Func<string, IDisposable>? AcquireTriageLock { get; init; }
+
+    /// <summary>
+    /// The questions triage asked on a task, with their answers (<see cref="EarlierAnswers"/>). Triage gets the answered
+    /// ones, and a new question that repeats one is not kept: triage is asked once more with the answer. Null for a task
+    /// source that keeps no answers.
+    /// </summary>
+    public Func<string, IReadOnlyList<TaskQuestion>>? EarlierQuestions { get; init; }
 
     /// <summary>
     /// Runs one configured command line (the build, then the tests) in the task's worktree after a slice of a slice
@@ -590,12 +598,20 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         return found;
     }
 
+    // A failing read of the answers never stops a triage: it then runs as before.
+    private IReadOnlyList<TaskQuestion> ReadEarlierQuestions(string id)
+    {
+        try { return options.EarlierQuestions?.Invoke(id) ?? []; }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return []; }
+    }
+
     private async Task<TriageItemResult> TriageOneAsync(WorkItem item, string worktree, string baseCommit, ProjectContext context, CancellationToken ct)
     {
         Write($"{item.Id}: triage");
         var tests = Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body).Items;
         var dependencies = await ReadDependenciesAsync(item, baseCommit, ct).ConfigureAwait(false);
-        var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, MergeGate.ProtectedPaths.Concat(ContextPaths.ProtectedPatterns(_config.Context)).ToList(), context, dependencies);
+        var answered = EarlierAnswers.Answered(ReadEarlierQuestions(item.Id));
+        var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, MergeGate.ProtectedPaths.Concat(ContextPaths.ProtectedPatterns(_config.Context)).ToList(), context, dependencies, answered);
         var images = (item.Images ?? []).Concat(dependencies.SelectMany(d => d.Images ?? [])).ToList();
         var run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt, [], ct, images: images).ConfigureAwait(false);
         if (!run.Succeeded)
@@ -615,6 +631,19 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             }
 
             parsed = OutputParser.TryParseTriage(run, out triage, out error, tests);
+        }
+
+        // A question a person already answered is not asked again: triage gets the answer and judges the item once more.
+        // When it asks the same thing again, the question stays and the UI shows it as asked again.
+        if (parsed && triage is { Label: TriageLabel.NeedsHuman } asked
+            && EarlierAnswers.Match(asked.Reason, asked.Options, answered) is { } repeated)
+        {
+            Write($"{item.Id}: the question was answered already; applying the answer");
+            var again = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt + "\n\n" + PromptLibrary.AskedAgainNote(repeated), [], ct, images: images).ConfigureAwait(false);
+            if (again.Succeeded && OutputParser.TryParseTriage(again, out var applied, out _, tests) && applied is not null)
+            {
+                triage = applied;
+            }
         }
 
         if (!parsed || triage is null)

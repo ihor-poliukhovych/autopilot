@@ -100,7 +100,14 @@ public sealed record RunStatus(bool Busy, int? Pid, string? Owner);
 public sealed record NeedsHumanItem(
     string Id, string Title, string Question, bool Stale, bool CanAnswer, string? Answer = null,
     IReadOnlyList<string>? Options = null, int? Recommended = null, string? Reason = null, bool InPool = false,
-    IReadOnlyList<string>? OptionActions = null);
+    IReadOnlyList<string>? OptionActions = null)
+{
+    /// <summary>Set when triage asked again a question a person answered in the last 7 days (D-067); the card shows the earlier answer.</summary>
+    public AskedAgainView? AskedAgain { get; init; }
+}
+
+/// <summary>The earlier answer of a question that triage asked again, and when it was given.</summary>
+public sealed record AskedAgainView(string Answer, DateTimeOffset AnsweredAt);
 
 public static class InboxKinds
 {
@@ -269,8 +276,18 @@ public sealed class TaskOperations(WebUiOptions options)
 
     public TaskComment Comment(ProjectScope scope, int number, string text) => Local(scope).Comment(number, text, Author());
 
-    public bool SetClosed(ProjectScope scope, int number, bool closed) =>
-        closed ? Local(scope).Close(number, Author()) : Local(scope).Reopen(number, Author());
+    public bool SetClosed(ProjectScope scope, int number, bool closed)
+    {
+        if (!closed)
+        {
+            return Local(scope).Reopen(number, Author());
+        }
+
+        // A closed task leaves the pool too, so its Inbox card does not come back (D-067).
+        var changed = Local(scope).Close(number, Author());
+        scope.Pool.Remove(number.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return changed;
+    }
 
     /// <summary>Moves a task or group under another task, or to the root (null). Cycles and unknown ids are rejected.</summary>
     public LocalTask SetParent(ProjectScope scope, int number, int? parentId) => Local(scope).SetParent(number, parentId);
@@ -474,7 +491,22 @@ public sealed class TaskOperations(WebUiOptions options)
     {
         var triage = i.Triage!;
         var q = TriageQuestion.Resolve(triage.Reason, triage.Options, triage.Recommended);
-        return new NeedsHumanItem(i.Id, i.Title, q.Text, triage.Stale, scope.LocalTasks is not null, AnswerOf(scope, i.Id), q.Options, q.Recommended, triage.Reason, i.InPool, triage.OptionActions);
+        return new NeedsHumanItem(i.Id, i.Title, q.Text, triage.Stale, scope.LocalTasks is not null, AnswerOf(scope, i.Id), q.Options, q.Recommended, triage.Reason, i.InPool, triage.OptionActions)
+        {
+            AskedAgain = triage.Stale ? null : AskedAgainOf(scope, i.Id, triage.Reason, q.Options),
+        };
+    }
+
+    /// <summary>
+    /// The answer of an earlier question on the task that this (fresh) question repeats, when it was given in the last
+    /// 7 days. The answered question that is open now is the newest history entry, so only older ones count.
+    /// </summary>
+    private static AskedAgainView? AskedAgainOf(ProjectScope scope, string id, string reason, IReadOnlyList<string> options)
+    {
+        var answered = EarlierAnswers.Answered(TaskQuestions.For(scope, id));
+        return EarlierAnswers.Match(reason, options, answered, DateTimeOffset.UtcNow - EarlierAnswers.AskedAgainWindow) is { } earlier
+            ? new AskedAgainView(earlier.Answer!, earlier.AnsweredAt!.Value)
+            : null;
     }
 
     /// <summary>

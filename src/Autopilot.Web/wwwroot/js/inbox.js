@@ -187,7 +187,7 @@ export async function render({ view, key }) {
       item.parkReason ? h('p', { class: 'w-why wrap' }, `Parked: ${item.parkReason}`) : null,
       q.canAnswer === false
         ? h('p', { class: 'qfoot' }, 'This task lives in the tracker. Answer in a comment there.')
-        : answerForm(item, q));
+        : q.askedAgain ? askedAgainCard(item, q) : answerForm(item, q));
     return { el: li, age };
   }
 
@@ -214,6 +214,37 @@ export async function render({ view, key }) {
       triageAndWait(key, item.id, () => stopped, () => {}).then(() => load()).catch(e => toast(e.message, true));
     }
   });
+
+
+  /** A question a person answered in the last 7 days, asked again (D-067): the earlier answer and three ways to end it. */
+  function askedAgainCard(item, q) {
+    const id = item.id;
+    const busy = working.has(id);
+    const note = noteFor(id);
+    const again = q.askedAgain;
+    const run = async (fn, message) => {
+      if (working.has(id)) return;
+      working.add(id); paint();
+      try { await fn(); toast(message); } catch (e) { toast(e.message, true); }
+      working.delete(id);
+      await load().catch(() => paint());
+    };
+    return [
+      h('p', { class: 'w-why wrap', 'data-part': 'asked-again' }, `Asked again after your answer at ${new Date(again.answeredAt).toLocaleString()}`),
+      h('p', { class: 'qt', 'data-part': 'earlier-answer' }, again.answer || ''),
+      note,
+      h('div', { class: 'qfoot' },
+        h('button', { type: 'button', class: 'outline sm', disabled: busy, 'data-action': 'close-task', onclick: () =>
+          run(() => post(`${base(key)}/tasks/${encodeURIComponent(id)}/close`), `#${id} is closed.`) }, 'Close task'),
+        h('button', { type: 'button', class: 'outline sm', disabled: busy, 'data-action': 'back-with-note', onclick: () => {
+          const text = note.value.trim();
+          if (!text) { noteShown.add(id); toast('Write the note first.', true); paint(); return; }
+          return run(async () => { await post(`${base(key)}/tasks/${encodeURIComponent(id)}/answer-and-continue`, { text }); writeDraft(key, id, ''); note.value = ''; notes.delete(id); },
+            `The note is saved. #${id} is back in the pool.`);
+        } }, 'Back to the pool with a note'),
+        h('a', { class: 'lnk', 'data-action': 'edit-task', href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(id)}` }, 'Edit the task')),
+    ];
+  }
 
   function noteFor(id) {
     let note = notes.get(id);
