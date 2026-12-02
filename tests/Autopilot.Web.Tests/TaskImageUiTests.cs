@@ -82,16 +82,18 @@ public sealed class TaskImageUiTests
     }
 
     [Fact]
-    public void A_plain_description_keeps_its_text_and_shows_only_stored_images()
+    public void A_description_shows_stored_images_as_tiles_and_never_loads_remote_ones()
     {
         var r = Run("""
-            const nodes = m.descriptionNodes(`Before <b>\n![shot](attachment:${NAME})\nafter ![r](https://example.com/p.png)`, 'demo');
-            const link = nodes[1];
-            console.log(JSON.stringify([nodes.length, nodes[0], link.tagName, link.attrs.href.endsWith(NAME), link.children[0].tagName,
-              link.children[0].attrs.src === link.attrs.href, link.children[0].attrs.alt, nodes[2], m.descriptionNodes('no image', 'demo')]));
+            const root = m.descriptionNodes(`Before <b>\n![shot](attachment:${NAME})\nafter ![r](https://example.com/p.png)`, 'demo')[0];
+            const tile = tags(root, 'a').find(a => a.className.includes('desc-tile'));
+            const remote = tags(root, 'a').find(a => a.attrs.href === 'https://example.com/p.png');
+            console.log(JSON.stringify([root.children.map(c => c.tagName), tile.attrs.href.endsWith(NAME), tile.children[0].tagName,
+              tile.children[0].attrs.src === tile.attrs.href, tile.children[0].attrs.alt, !!remote, tags(root, 'img').length,
+              root.children[0].textContent, m.descriptionNodes('no image', 'demo')[0].children[0].textContent]));
             """);
         if (r is null) return;
-        Assert.Equal("""[3,"Before <b>\n","a",true,"img",true,"shot","\nafter ![r](https://example.com/p.png)",["no image"]]""", r);
+        Assert.Equal("""[["p","div","p"],true,"img",true,"shot",true,1,"Before <b>\n","no image"]""", r);
     }
 
     [Fact]
