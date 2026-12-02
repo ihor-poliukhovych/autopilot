@@ -1927,6 +1927,8 @@ button.more { font-size: 12px; }
   .at-list.ol .at-row { grid-template-columns: 26px minmax(0, 1fr); }
   .at-list.ol .at-row .st { grid-column: 2; margin-top: 0; }
   button.more { min-height: 44px; }
+}
+
 /* ===== Task page: questions, gate report and result as clear rows (task 649) ===== */
 .q-list { display: grid; gap: 8px; }
 .q { border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface); overflow: hidden; }
