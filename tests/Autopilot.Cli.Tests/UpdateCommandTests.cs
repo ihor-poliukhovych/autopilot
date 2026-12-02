@@ -1,5 +1,8 @@
 using System.Net;
+using Autopilot.Core.Jobs;
+using Autopilot.Core.Pool;
 using Autopilot.Core.Updates;
+using Autopilot.Core.Workspace;
 using Microsoft.Data.Sqlite;
 
 namespace Autopilot.Cli.Tests;
@@ -14,6 +17,8 @@ public sealed class UpdateCommandTests : IDisposable
     private readonly Feed _feed = new();
     private readonly List<string[]> _runs = [];
     private string _dirty = string.Empty;
+    private readonly HashSet<int> _alive = [];
+    private readonly List<(string File, string[] Args)> _launched = [];
 
     public UpdateCommandTests() => Directory.CreateDirectory(_temp.Combine("clone", ".git"));
 
@@ -46,6 +51,15 @@ public sealed class UpdateCommandTests : IDisposable
         }
     }
 
+    private sealed class Launcher(UpdateCommandTests owner) : IJobLauncher
+    {
+        public int Launch(string fileName, IReadOnlyList<string> arguments, string workingDirectory)
+        {
+            owner._launched.Add((fileName, [.. arguments]));
+            return 77;
+        }
+    }
+
     private sealed class Runner(UpdateCommandTests owner) : IUpdateRunner
     {
         public Task<RunOutcome> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory, CancellationToken ct)
@@ -69,6 +83,8 @@ public sealed class UpdateCommandTests : IDisposable
         var context = new CliContext(TextReader.Null, output, new StringWriter())
         {
             DoctorChecksTools = false,
+            IsProcessAlive = _alive.Contains,
+            JobLauncher = new Launcher(this),
             Updates = new UpdateOptions
             {
                 Current = new AppVersion("0.9.0", "abc1234"),
@@ -79,6 +95,7 @@ public sealed class UpdateCommandTests : IDisposable
                 ProcessPath = globalTool ? Path.Combine(tools, "autopilot") : _temp.Combine("elsewhere", "autopilot"),
                 BuiltFrom = _temp.Combine("clone"),
                 RunsInPlace = true,
+                IsProcessAlive = _alive.Contains,
             },
         };
         var exit = await CliApp.RunAsync([.. args, "--workspace", _temp.Combine("ws")], context);
@@ -167,5 +184,83 @@ public sealed class UpdateCommandTests : IDisposable
 
         Assert.Equal(0, exit);
         Assert.Contains(_runs, r => r[0] == "git" && r[1] == "pull");
+    }
+
+    // ---------- while a pool runs: --wait and --force ----------
+
+    /// <summary>A pool run of project shop with one agent. It ends on its own once the pool is paused (or paused now).</summary>
+    private Task StartFakePool(bool recordCommand = true)
+    {
+        var workspace = new Workspace(_temp.Combine("ws"));
+        var repo = _temp.Combine("repo");
+        Directory.CreateDirectory(Path.Combine(repo, ".git"));
+        new ProjectRegistry(workspace).Add(new NewProject("shop", repo));
+        var state = new PoolStateStore(workspace, "shop");
+        _alive.Add(4321);
+        state.Beat(4321, DateTimeOffset.UtcNow);
+        state.SetSlot("7", "running", null, DateTimeOffset.UtcNow, PoolStages.Implementer);
+        if (recordCommand)
+        {
+            PoolRunCommandStore.Save(workspace, "shop", new PoolRunCommand(4321, "autopilot", ["pool", "run", "--project", "shop"], repo));
+        }
+
+        return Task.Run(async () =>
+        {
+            while (state.CurrentPause() is null)
+            {
+                await Task.Delay(20);
+            }
+
+            await Task.Delay(100);
+            state.ClearSlots();
+            state.EndBeat(4321);
+            _alive.Remove(4321);
+        });
+    }
+
+    [Fact]
+    public async Task Update_while_a_pool_runs_is_refused_and_names_both_flags()
+    {
+        _ = StartFakePool();
+
+        var (exit, output) = await RunAsync(true, "update");
+
+        Assert.Equal(1, exit);
+        Assert.Contains("--wait", output, StringComparison.Ordinal);
+        Assert.Contains("--force", output, StringComparison.Ordinal);
+        Assert.Empty(_runs);
+        Assert.Null(new PoolStateStore(new Workspace(_temp.Combine("ws")), "shop").CurrentPause());
+    }
+
+    [Theory]
+    [InlineData("--wait")]
+    [InlineData("--force")]
+    public async Task The_flag_pauses_the_pool_updates_and_starts_the_pool_again(string flag)
+    {
+        var pool = StartFakePool();
+
+        var (exit, output) = await RunAsync(true, "update", flag);
+        await pool;
+
+        Assert.Equal(0, exit);
+        Assert.Contains("is installed", output, StringComparison.Ordinal);
+        Assert.Contains(_runs, r => r is ["dotnet", "tool", "update", ..]);
+        var started = Assert.Single(_launched);
+        Assert.Equal(["pool", "run", "--project", "shop"], started.Args);
+        Assert.Null(new PoolStateStore(new Workspace(_temp.Combine("ws")), "shop").CurrentPause());
+    }
+
+    [Fact]
+    public async Task A_pool_run_that_cannot_be_started_again_gets_its_command_printed()
+    {
+        var pool = StartFakePool(recordCommand: false);
+
+        var (exit, output) = await RunAsync(true, "update", "--wait");
+        await pool;
+
+        Assert.Equal(0, exit);
+        Assert.Empty(_launched);
+        Assert.Contains("Start it yourself:", output, StringComparison.Ordinal);
+        Assert.Contains("autopilot pool run --project shop", output, StringComparison.Ordinal);
     }
 }
