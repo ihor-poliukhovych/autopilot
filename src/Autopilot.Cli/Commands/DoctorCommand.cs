@@ -937,8 +937,5 @@ public static partial class DoctorCommand
         return Directory.Exists(path) || File.Exists(path);
     }
 
-    private static bool SamePath(string a, string b) => string.Equals(
-        Path.GetFullPath(a).TrimEnd('\\', '/'),
-        Path.GetFullPath(b).TrimEnd('\\', '/'),
-        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+    private static bool SamePath(string a, string b) => Autopilot.Core.Paths.SamePathComparer.Same(a, b);
 }
