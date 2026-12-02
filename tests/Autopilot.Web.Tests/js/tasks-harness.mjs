@@ -52,12 +52,13 @@ class FakeElement extends FakeNode {
 class FakeFragment extends FakeElement { constructor() { super('#fragment'); } }
 
 globalThis.Node = FakeNode;
+const liveSlot = new FakeElement('div'); // the header slot of the live indicator (task 654)
 globalThis.document = {
   createElement: t => new FakeElement(t),
   createElementNS: (_ns, t) => new FakeElement(t),
   createDocumentFragment: () => new FakeFragment(),
   createTextNode: t => new FakeText(t),
-  getElementById: () => new FakeElement('div'),
+  getElementById: id => (id === 'header-live' ? liveSlot : new FakeElement('div')),
   activeElement: null,
 };
 globalThis.localStorage = { getItem: () => null, setItem() {} };
@@ -151,7 +152,7 @@ switch (scenario) {
     const rows = view.querySelectorAll('.tt-item');
     rows[1].fire('click'); await settle();             // select another task: the detail loads, the list does not
     const afterSelect = { lists: lists(), trees: trees() };
-    view.querySelectorAll('.refresh')[0].fire('click'); await settle();
+    liveSlot.querySelectorAll('.refresh')[0].fire('click'); await settle();
     const afterRefresh = { lists: lists(), trees: trees() };
     stop();
     result = { afterOpen, afterSelect, afterRefresh, timers: intervals.length };
@@ -257,7 +258,7 @@ switch (scenario) {
     view.querySelectorAll('.tb-clear')[0].fire('click'); await settle();
     tick(chip('state'), 'closed'); await settle();
     const withClosed = ids(view);
-    const live = view.querySelectorAll('.live').length;
+    const live = liveSlot.querySelectorAll('.live').length;
     const refreshButtons = view.querySelectorAll('.tb-btn').filter(b => b.textContent === 'Refresh').length;
     stop();
     result = { chips, all, withClosed, needsPerson, set, shown, cleared, p2, flat, searched, statPick, live, refreshButtons, listsBefore, listsAfter: lists() };

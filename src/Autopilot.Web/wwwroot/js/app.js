@@ -1,5 +1,5 @@
 import { get, ApiError } from './api.js';
-import { h, clear, toast, loading } from './dom.js';
+import { h, clear, toast, loading, clearLive } from './dom.js';
 import * as projects from './projects.js';
 import * as inbox from './inbox.js';
 import * as home from './home.js';
@@ -114,6 +114,7 @@ async function route() {
   if (build && build.changed()) { location.reload(); return; }
   const mine = ++generation;
   if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
+  clearLive();
   closeDialog();
   const r = parse();
   scope.enter(r.name === 'project' ? r.key : null);

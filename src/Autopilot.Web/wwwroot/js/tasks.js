@@ -1,5 +1,5 @@
 import { get, post, put } from './api.js';
-import { h, clear, append, toast, badge, ago, field, emptyState, busy, ask, liveIndicator, svgIcon } from './dom.js';
+import { h, clear, append, toast, badge, ago, field, emptyState, busy, ask, liveIndicator, mountLive, svgIcon } from './dom.js';
 import { filterChip } from './ui.js';
 import { btn, icon as btnIcon } from './buttons.js';
 import { modelPanel } from './modelpanel.js';
@@ -280,7 +280,7 @@ async function renderList(ctx, sel, select) {
       const pooled = data.items.filter(i => i.inPool).length;
       stats.append(h('span', { class: 'tb-stat-plain muted' }, 'In the pool ', h('b', { class: 'tb-stat-count' }, String(pooled))));
     }
-    clear(controls).append(live);
+    clear(controls);
     if (hasTasks) controls.append(selectButton(), columnsMenu());
     if (data.localTasks) controls.append(closeMergedButton(ctx.key, load), groupMenu(ctx, go), btn({ label: 'New task', kind: 'primary', icon: 'plus', attrs: { class: 'tb-btn tb-new', 'aria-label': '+ New task' }, onclick: () => showAddForm(ctx, holder, load) }));
   }
@@ -465,6 +465,7 @@ async function renderList(ctx, sel, select) {
   if (phoneQuery && phoneQuery.addEventListener) phoneQuery.addEventListener('change', onPhone);
   sel.reloadList = () => load().catch(() => {});
   await load();
+  mountLive(live);
   return () => { stopped = true; if (phoneQuery && phoneQuery.removeEventListener) phoneQuery.removeEventListener('change', onPhone); if (timer) clearInterval(timer); timer = null; clearTimeout(debounce); live.stop(); };
 }
 

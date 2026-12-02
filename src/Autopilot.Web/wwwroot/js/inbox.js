@@ -1,5 +1,5 @@
 import { get, post } from './api.js';
-import { h, clear, put, toast, ask, emptyState, liveIndicator, clock } from './dom.js';
+import { h, clear, put, toast, ask, emptyState, liveIndicator, mountLive, clock } from './dom.js';
 import { answerText, readDraft, writeDraft, triageAndWait } from './needs.js';
 import { signInButton } from './claudeaccount.js';
 import { pipelineTaskHref } from './pipelinelink.js';
@@ -372,9 +372,10 @@ export async function render({ view, key }) {
 
   await load();
   live.beat(true);
+  mountLive(live);
   live.start();
   view.append(h('div', { class: 'inbox', 'data-page': 'inbox' },
-    h('div', { class: 'inbox-bar' }, stats, live),
+    h('div', { class: 'inbox-bar' }, stats),
     h('div', { class: 'inbox-cols' },
       h('section', { class: 'panel', 'data-part': 'waits', 'aria-label': 'Waits for you' },
         h('div', { class: 'w-head' }, h('h3', {}, 'Waits for you'), waitsCount, h('span', { class: 'sub' }, 'oldest first')),

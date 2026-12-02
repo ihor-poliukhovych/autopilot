@@ -38,11 +38,11 @@ public sealed class PoolDashboardTests
     // ----- the dashboard card -----
 
     [Fact]
-    public void The_header_has_only_the_name_the_state_Updated_and_the_action()
+    public void The_header_has_only_the_name_the_state_and_the_action()
     {
         var header = Run("dash").GetProperty("header").GetString()!;
         Assert.StartsWith("Pool", header);
-        Assert.Contains("Updated", header);
+        Assert.DoesNotContain("Updated", header); // the live indicator moved into the page header (task 654)
         Assert.Contains("Run pool", header);
         // started, slots, branch, final PR and merged count moved into the dashboard
         foreach (var gone in new[] { "started", "slot", "integration/", "Final PR", "merged" }) Assert.DoesNotContain(gone, header);

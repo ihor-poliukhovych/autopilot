@@ -1,6 +1,6 @@
 import { get, post, put as putJson } from './api.js';
 import { openSettingsDialog, saveSession } from './pooleditor.js';
-import { h, clear, put, toast, emptyState, ask, liveIndicator } from './dom.js';
+import { h, clear, put, toast, emptyState, ask, liveIndicator, mountLive } from './dom.js';
 import { statusDot } from './ui.js';
 import { pipelineHref, pipelineTaskHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
@@ -125,7 +125,7 @@ export async function render({ view, key, rest = [] }) {
       h('div', { class: 'pool-state' },
         h('h1', {}, 'Pool'),
         h('span', { class: CHIP_OF[p.tone] ?? 'chip', title: summarySentence(status) }, h('span', { class: 'dot', 'aria-hidden': 'true' }), p.text + sub)),
-      h('div', { class: 'pool-actions' }, live, action));
+      h('div', { class: 'pool-actions' }, action));
 
     clear(notices);
     const failureText = status?.busy ? null : agentFailureText(status);
@@ -477,6 +477,7 @@ export async function render({ view, key, rest = [] }) {
     const run = runPoolButton(items.length, status?.pause);
     if (!run.attrs.disabled) runPool(run.resume).catch(e => toast(e.message, true));
   }
+  mountLive(live);
   live.start();
   return () => { stopped = true; live.stop(); stopDrag?.(); if (dialog) { const d = dialog; dialog = null; d.discard(); } };
 }

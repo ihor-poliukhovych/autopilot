@@ -65,7 +65,7 @@ public sealed class InboxPageTests
               answerButtons: find(view, e => e.tag === 'button' && text(e) === 'Answer').length,
               signIn: find(paused, e => e.tag === 'button' && text(e) === 'Sign in again').length,
               parkedText: text(parked),
-              live: find(view, e => e.attrs['data-part'] === 'live').length,
+              live: find(liveSlot, e => e.attrs['data-part'] === 'live').length,
               answered: find(view, e => has(e, 'dec')).map(text),
               stats: find(view, e => has(e, 'inbox-stats')).map(text),
             };

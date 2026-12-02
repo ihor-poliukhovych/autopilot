@@ -1,5 +1,5 @@
 import { get, post } from './api.js';
-import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, svgIcon } from './dom.js';
+import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, mountLive, svgIcon } from './dom.js';
 import { filterChip, sortHeader } from './ui.js';
 
 // The sign-in helpers load on demand: only a task whose run failed with "Not logged in" needs them.
@@ -811,7 +811,7 @@ export async function render({ view, key, rest, go }) {
     if (!tasks.items.length) {
       ui = null; shown = null;
       clear(holder);
-      holder.append(h('div', { class: 'bar' }, h('div', { class: 'stats' }), live), h('div', { class: 'card' }, emptyState(
+      holder.append(h('div', { class: 'bar' }, h('div', { class: 'stats' })), h('div', { class: 'card' }, emptyState(
         tasks.localTasks ? 'Add a task and it appears here. Triage it, put it in the pool, and the agent turns it into a draft pull request.' : 'No open work items were found in the tracker.',
         tasks.localTasks ? { label: 'Add your first task', href: link(key, 'tasks') } : { label: 'Check the task source', href: link(key, 'settings') },
         'Nothing in the pipeline yet')));
@@ -935,7 +935,7 @@ export async function render({ view, key, rest, go }) {
         h('div', { class: 'app-left' }, list), h('div', { class: 'app-right open' }, detail));
       ui.layout.className = `app-layout ${selected ? 'pipe-split' : 'pipe-wide'}`;
       clear(holder);
-      holder.append(h('div', { class: 'bar', 'data-part': 'pipeline-bar' }, ui.stats, live),
+      holder.append(h('div', { class: 'bar', 'data-part': 'pipeline-bar' }, ui.stats),
         h('div', { class: 'pipeline-page' }, filterBar, ui.layout));
     }
     keepStickyFit(detail);
@@ -944,6 +944,7 @@ export async function render({ view, key, rest, go }) {
 
   // One read now, then every 10 s while the tab is visible; the selection, the open tab and the scroll stay.
   await load().then(() => live.beat(true), e => { live.beat(false); throw e; });
+  mountLive(live);
   live.start();
   return () => { live.stop(); dropQuestion(); };
 }

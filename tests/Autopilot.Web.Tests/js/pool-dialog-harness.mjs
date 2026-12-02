@@ -73,12 +73,13 @@ class FakeElement extends FakeNode {
 
 globalThis.Node = FakeNode;
 globalThis.CSS = { escape: s => s };
+const liveSlot = new FakeElement('div'); // the header slot of the live indicator (task 654)
 globalThis.document = {
   body: new FakeElement('body'),
   createElement: t => new FakeElement(t),
   createTextNode: t => new FakeText(t),
   createElementNS: (ns, t) => new FakeElement(t),
-  getElementById: id => (id === 'toasts' ? toasts : id === 'dialog' ? askDialog : null),
+  getElementById: id => (id === 'toasts' ? toasts : id === 'dialog' ? askDialog : id === 'header-live' ? liveSlot : null),
   addEventListener() {}, removeEventListener() {},
   hidden: false,
   activeElement: null,
@@ -260,7 +261,7 @@ async function realPage() {
   const find = sel => view.querySelector(sel);
   const dlg = () => document.body.querySelector('#pool-settings-dialog');
   const facts = () => find('[data-part="pool-facts"]').textContent;
-  const refreshNow = async () => { find('.refresh').click(); await tick(); };
+  const refreshNow = async () => { liveSlot.querySelector('.refresh').click(); await tick(); };
   return { view, cleanup, find, dlg, facts, refreshNow };
 }
 const realPart = name => document.body.querySelector('#pool-settings-dialog').querySelector(`[data-part="${name}"]`);
