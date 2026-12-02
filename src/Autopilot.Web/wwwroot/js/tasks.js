@@ -15,6 +15,7 @@ import { runTriageQueue } from './tasks-triage.js';
 import { closeMergedButton } from './closemerged.js';
 import { renderTable, treeRows, triagePill, labelClass, dayTime } from './tasks-table.js';
 import { writableHint } from './writablehint.js';
+import { githubIssue } from './taskedit-lock.js';
 
 const TRACKER_NOTE = /live in its tracker/i;
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -746,6 +747,7 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
         fact('Labels', shownLabels.length ? h('span', { class: 'tt-labels' }, shownLabels.map(l => h('span', { class: `tt-label ${labelClass(l)}` }, l))) : h('span', { class: 'muted' }, 'none')),
         fact('Parent', t.parentNumber ? taskRef(key, t.parentNumber, titles, open) : h('span', { class: 'muted' }, 'none')),
         fact('Depends on', deps.length ? deps.map((d, i) => [i ? ', ' : null, taskRef(key, d, titles, open)]) : h('span', { class: 'muted' }, 'nothing')),
+        githubIssue(t) ? fact('Source', h('a', { class: 'chip', 'data-part': 'task-github', href: githubIssue(t).url, target: '_blank', rel: 'noopener noreferrer' }, githubIssue(t).text + ' ↗')) : null,
         fact('Created', `${t.author} · ${dayTime(t.createdAt)}`, t.updatedAt && t.updatedAt !== t.createdAt ? ` · updated ${dayTime(t.updatedAt)}` : null)),
       triageNotes(detail),
       modelPanel({ url: `${base(key)}/tasks/${t.number}/models`, level: 'task', settingsHref: `#/p/${encodeURIComponent(key)}/settings` }),

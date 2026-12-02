@@ -40,7 +40,7 @@ export function isSaveKey(ev) {
 export function renderShell(id, { store, state = 'open', readOnly = false, onSave, history = [], comments = [], project, postComment,
   isNew = false, actions = {}, onCreated, onTriage, onAddToPool, confirm, version = null, onReload,
   clipboard = globalThis.navigator?.clipboard, phone = isPhoneLayout(), tracker = readOnly, trackerUrl = null, onBack,
-  markers = {}, imageProject = project, lastSyncedAt = null, openTracker, spec = null } = {}) {
+  markers = {}, imageProject = project, lastSyncedAt = null, openTracker, spec = null, issue = null } = {}) {
   // The Spec tab (and, on the phone, the Spec section) shows when the task detail carried a spec summary.
   const specEl = spec && !isNew ? specPanel({ spec, projectKey: project ?? imageProject, id }) : null;
   const changes = store || createChangeStore({ title: { label: 'Title', value: '' }, text: { label: 'Text', value: '' } });
@@ -59,7 +59,7 @@ export function renderShell(id, { store, state = 'open', readOnly = false, onSav
     : null;
   head = editHeader({
     store: changes, number: isNew ? null : id, state, readOnly, onSave, isNew, onTriage, onAddToPool, confirm, saver, multiline: phone,
-    trackerUrl, ...(openTracker ? { openTracker } : {}),
+    trackerUrl, issue, ...(openTracker ? { openTracker } : {}),
     onCreate: actions.create && (() => actions.create({ title: changes.get('title'), text: changes.get('text'), labels: changes.get('labels') })),
     onCreated: task => {
       panel.setNew(false);

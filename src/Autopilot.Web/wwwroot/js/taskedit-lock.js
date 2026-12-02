@@ -24,12 +24,24 @@ export function trackerBannerText(lastSyncedAt) {
   return `Title, text and labels are edited in the tracker. ${when ? `Last sync: ${when}` : 'Not synced yet'}.`;
 }
 
+/** { url, text } of the GitHub issue a task came from ("GitHub #41"), or null. Only an https github.com link is used. */
+export function githubIssue(task) {
+  const m = /^github:[^#]+#(\d+)$/i.exec(task?.externalId || '');
+  if (!m) return null;
+  let url = null;
+  try { const u = new URL(task.externalUrl || ''); if (u.protocol === 'https:' && u.hostname === 'github.com') url = u.href; } catch { url = null; }
+  return url ? { url, text: `GitHub #${m[1]}` } : null;
+}
+
 /**
  * Tracker props for renderShell from a task detail (TaskDetailView as JSON): a task with an external id or url
  * is a tracker task. Returns { readOnly, trackerUrl, lastSyncedAt }.
  */
 export function trackerProps(detail) {
   const task = detail?.task || {};
+  // A task taken in from a GitHub issue (task 625) is a local task: it stays editable and only links to its issue.
+  const issue = githubIssue(task);
+  if (issue) return { readOnly: false, trackerUrl: null, lastSyncedAt: null, issue };
   const readOnly = !!(task.externalId || task.externalUrl);
   return { readOnly, trackerUrl: readOnly ? task.externalUrl || null : null, lastSyncedAt: readOnly ? detail?.lastSyncedAt ?? null : null };
 }

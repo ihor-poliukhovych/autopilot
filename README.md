@@ -278,6 +278,8 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot ui status`: Show where the UI runs, whether it starts at sign-in, and whether a key is needed
   - `autopilot ui link`: Print the sign-in link for this machine (only when a key is required)
   - `autopilot ui require-key`: Ask for a key before the UI answers (for shared machines)
+- `autopilot intake`: Take in work from outside. Reads only; nothing is written to the source.
+  - `autopilot intake github`: Turn the open GitHub issues of intake.github.repository (with the configured labels) into tasks in the Inbox. Safe to repeat: an imported issue is never imported twice.
 - `autopilot kb`: Search the project knowledge base
   - `autopilot kb index`: Rebuild the knowledge base search index
   - `autopilot kb search`: Search the knowledge base; prints ranked chunks with the path and a snippet
