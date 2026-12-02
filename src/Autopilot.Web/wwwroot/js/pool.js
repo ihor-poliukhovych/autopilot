@@ -10,6 +10,7 @@ import { runPoolButton } from './poolrun.js';
 import { signInButton } from './claudeaccount.js';
 import { finalPrControl, mergedTasks } from './poolintegration.js';
 import { poolBanner } from './settingsautopilot.js';
+import { insightsPanel } from './poolinsights.js';
 import { attachDrag, keyTarget } from './pooldrag.js';
 import {
   statePill, subChips, progressSegments, rowPill, queueWindow, eventView, eventWindow,
@@ -462,7 +463,7 @@ export async function render({ view, key, rest = [] }) {
   }
 
   async function load() {
-    const [nextItems, nextStatus, nextTasks] = await Promise.all([get(`${base(key)}/pool`), get(`${base(key)}/pool/status`), get(`${base(key)}/pool/tasks`).catch(() => null)]);
+    const [nextItems, nextStatus, nextTasks, nextInsights] = await Promise.all([get(`${base(key)}/pool`), get(`${base(key)}/pool/status`), get(`${base(key)}/pool/tasks`).catch(() => null), get(`${base(key)}/insights`).catch(() => null)]);
     items = nextItems;
     status = nextStatus;
     counts = nextTasks?.counts ?? null;
@@ -473,7 +474,8 @@ export async function render({ view, key, rest = [] }) {
     holder.append(top, notices, poolBanner(), nothing, dash,
       h('div', { class: 'pool-cols' },
         h('div', { class: 'pool-col' }, slotsPanel, queue),
-        h('div', { class: 'pool-col' }, events, facts)));
+        h('div', { class: 'pool-col' }, events, facts)),
+      ...(nextInsights ? [insightsPanel(nextInsights)] : []));
   }
 
   await load();
