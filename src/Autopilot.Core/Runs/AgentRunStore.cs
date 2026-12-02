@@ -13,6 +13,9 @@ public static class AgentRunRoles
     public const string Implementer = "implementer";
     public const string Reviewer = "reviewer";
 
+    /// <summary>The optional read-only second opinion on another model, after the review. Advice only.</summary>
+    public const string SecondOpinion = "second-opinion";
+
     /// <summary>The implementer run that resolves a merge conflict with the moved base branch.</summary>
     public const string Conflicts = "conflicts";
     public const string Gate = "gate";
@@ -53,7 +56,7 @@ public sealed record AgentRunRecord(
     /// <summary>An agent step the account's usage limit ended: it is paused, not failed. A harness step is never one.</summary>
     public bool StoppedByUsageLimit =>
         Succeeded == false
-        && Role is AgentRunRoles.Triage or AgentRunRoles.RedTest or AgentRunRoles.Implementer or AgentRunRoles.Reviewer or AgentRunRoles.Conflicts or AgentRunRoles.Master
+        && Role is AgentRunRoles.Triage or AgentRunRoles.RedTest or AgentRunRoles.Implementer or AgentRunRoles.Reviewer or AgentRunRoles.SecondOpinion or AgentRunRoles.Conflicts or AgentRunRoles.Master
         && Evals.UsageLimit.IsUsageLimit(Error);
 
     /// <summary>A step that did not run: it ended with no result, and <see cref="Error"/> holds the reason.</summary>

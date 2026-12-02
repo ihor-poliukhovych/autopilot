@@ -1170,6 +1170,49 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         return OutputParser.TryParseReview(run, out var review, out _) ? review : null;
     }
 
+    /// <summary>The file in the run folder that holds the second opinion.</summary>
+    public const string SecondOpinionFileName = "second-opinion.json";
+
+    /// <summary>
+    /// The optional second opinion (<see cref="SecondOpinionConfig"/>): a read-only agent on a different model reads the diff and lists
+    /// findings with cited lines. It runs once per run, only when it is enabled and the task's triage risk is at least the configured one.
+    /// It is advice: the result goes to the draft and to <c>second-opinion.json</c>, never to the verdict, and an error is logged and skipped.
+    /// </summary>
+    private async Task RunSecondOpinionAsync(StepRun run, CancellationToken ct)
+    {
+        var setting = _config.SecondOpinion;
+        if (setting is not { Enabled: true } || string.IsNullOrWhiteSpace(setting.Model) || run.SecondOpinion is not null || run.Triage.Risk < setting.MinRisk)
+        {
+            return;
+        }
+
+        var id = run.Id;
+        var model = setting.Model.Trim();
+        try
+        {
+            ReportStage(id, Pool.PoolStages.Reviewer(run.ReviewRound));
+            Write($"{id}: second opinion ({model}), risk {run.Triage.Risk}");
+            var diff = await _git.GetDiffAsync(run.BaseCommit, run.Branch, ct).ConfigureAwait(false);
+            var readOnly = new RoleConfig { MaxToolCalls = RoleConfig.ReviewerDefault.MaxToolCalls, AllowedTools = ["Read", "Grep", "Glob"], TimeoutMinutes = _config.Roles.Reviewer.TimeoutMinutes };
+            var overrides = new AgentOverrides("secondopinion", model, PromptLibrary.SecondOpinionSystemPrompt(), PromptLibrary.SecondOpinionSchema(), readOnly);
+            var result = await RunAgentOnceAsync(id, AgentRole.Reviewer, run.Worktree, PromptLibrary.SecondOpinionPrompt(run.Item, run.Triage, diff), [], ct,
+                Runs.AgentRunRoles.SecondOpinion, run.ReviewRound, null, null, false, null, overrides).ConfigureAwait(false);
+            if (!OutputParser.TryParseSecondOpinion(result, model, out var opinion, out var error))
+            {
+                Write($"{id}: second opinion skipped: {error}");
+                return;
+            }
+
+            run.SecondOpinion = opinion;
+            await File.WriteAllTextAsync(Path.Combine(run.RunFolder, SecondOpinionFileName),
+                System.Text.Json.JsonSerializer.Serialize(opinion, ConfigLoader.JsonOptions), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Write($"{id}: second opinion skipped: {ex.Message}");
+        }
+    }
+
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyList<string>> _labels = new(StringComparer.Ordinal);
 
     private async Task<IReadOnlyList<string>> LabelsAsync(string id, CancellationToken ct)
@@ -1231,26 +1274,30 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         return result;
     }
 
+    /// <summary>What a run of a role changes: the second opinion reuses the reviewer's role but has its own model, prompt, schema and read-only tools.</summary>
+    private sealed record AgentOverrides(string Name, string Model, string SystemPrompt, string OutputSchema, RoleConfig RoleConfig);
+
     private async Task<AgentRunResult> RunAgentOnceAsync(
         string id, AgentRole role, string workingDirectory, string prompt, IReadOnlyList<string> writablePaths, CancellationToken ct,
-        string? recordAs, int? round, Func<Task<string?>>? postCheck, string? sessionId, bool resumeSession, IReadOnlyList<WorkItemImage>? images)
+        string? recordAs, int? round, Func<Task<string?>>? postCheck, string? sessionId, bool resumeSession, IReadOnlyList<WorkItemImage>? images,
+        AgentOverrides? overrides = null)
     {
         var runFolder = ProjectPaths.RunFolder(_projectRoot, id, options.DataFolder);
         var number = NextRunNumber(runFolder);
-        var roleName = role.ToString().ToLowerInvariant();
+        var roleName = overrides?.Name ?? role.ToString().ToLowerInvariant();
         var runDirectory = Path.Combine(runFolder, $"{number}-{roleName}");
         Directory.CreateDirectory(runDirectory);
 
-        var roleConfig = _config.Roles.For(role);
+        var roleConfig = overrides?.RoleConfig ?? _config.Roles.For(role);
         IReadOnlyDictionary<string, McpServerSpec>? mcpServers = null;
-        if (options.DiagnosticsServer is { } diagnostics && DiagnosticsMcp.RoleUsesDiagnostics(role))
+        if (overrides is null && options.DiagnosticsServer is { } diagnostics && DiagnosticsMcp.RoleUsesDiagnostics(role))
         {
             roleConfig = DiagnosticsMcp.WithDiagnosticsTools(roleConfig);
             mcpServers = new Dictionary<string, McpServerSpec> { [DiagnosticsMcp.ServerName] = diagnostics };
         }
 
         // Every role that has the shell may read the history: the read-only git commands are always allowed.
-        if (roleConfig.AllowedTools.Contains("Bash", StringComparer.Ordinal))
+        if (overrides is null && roleConfig.AllowedTools.Contains("Bash", StringComparer.Ordinal))
         {
             roleConfig = roleConfig with
             {
@@ -1261,7 +1308,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         // The implementer and the reviewer may always run the project's own commands (setup, build, test), exactly as configured,
         // whatever the language of the project.
         IReadOnlyList<string>? configuredCommands = null;
-        if (role is AgentRole.Implementer or AgentRole.RedTest or AgentRole.Reviewer)
+        if (overrides is null && role is AgentRole.Implementer or AgentRole.RedTest or AgentRole.Reviewer)
         {
             configuredCommands = ConfiguredCommands(_config);
             roleConfig = roleConfig with
@@ -1280,14 +1327,19 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             effort = resolved.Effort;
         }
 
+        if (overrides is not null)
+        {
+            model = overrides.Model;
+        }
+
         var request = new AgentRunRequest(
             role,
             workingDirectory,
-            PromptLibrary.SystemPrompt(role),
+            overrides?.SystemPrompt ?? PromptLibrary.SystemPrompt(role),
             prompt,
             roleConfig,
             writablePaths,
-            PromptLibrary.OutputSchema(role),
+            overrides?.OutputSchema ?? PromptLibrary.OutputSchema(role),
             runDirectory,
             _config.RiskPaths.Concat(ContextPaths.ProtectedPatterns(_config.Context)).Distinct(StringComparer.Ordinal).ToList(),
             mcpServers,

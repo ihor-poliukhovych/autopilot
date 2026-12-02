@@ -33,6 +33,9 @@ internal sealed class StepRun(WorkItem item)
 
     public SelfReview? SelfReview { get; set; }
     public ReviewResult? Review { get; set; }
+
+    /// <summary>The advisory second opinion. Null when it did not run or gave no answer.</summary>
+    public SecondOpinion? SecondOpinion { get; set; }
     public int ReviewRound { get; set; } = 1;
 
     /// <summary>The depth the review step asked the reviewer for; a review after a fix round at the gate uses the same.</summary>
@@ -505,6 +508,8 @@ public sealed partial class AutopilotPipeline
                 await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { Review = review, SelfReview = run.SelfReview }, ct).ConfigureAwait(false);
             }
 
+            // Advice only: it runs after the review, changes neither the verdict nor the files, and its failure never fails the run.
+            await p.RunSecondOpinionAsync(run, ct).ConfigureAwait(false);
             return null;
         }
     }
@@ -554,7 +559,7 @@ public sealed partial class AutopilotPipeline
                     atResults = Autopilot.Core.Tasks.AtVerifier.Resolve(acceptanceTests, run.SelfReview, run.Review, atDiff, Autopilot.Core.Tasks.AtVerifier.RepoLookup(run.Worktree));
                 }
 
-                evidence = new Evidence(id, run.Triage, run.SelfReview, run.Review, atResults);
+                evidence = new Evidence(id, run.Triage, run.SelfReview, run.Review, atResults, run.SecondOpinion);
                 try
                 {
                     input = await p.Options.Facts.CollectAsync(id, baseCommit, headCommit, evidence, ct).ConfigureAwait(false);

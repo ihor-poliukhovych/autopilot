@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "properties": {
+    "findings": {
+      "description": "At most 5 real problems, the most important first, each citing a file and a line. Empty when there is nothing to report.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string", "description": "Relative path of the file the finding is about." },
+          "line": { "type": "integer", "minimum": 1, "description": "Line number in the changed file." },
+          "text": { "type": "string", "description": "One or two sentences." }
+        },
+        "required": ["file", "line", "text"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["findings"],
+  "additionalProperties": false
+}
