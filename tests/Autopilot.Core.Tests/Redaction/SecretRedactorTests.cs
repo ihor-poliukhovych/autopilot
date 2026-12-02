@@ -244,7 +244,10 @@ public sealed class SecretRedactorTests
         // text this long runs into it, which the redactor reports as Unprocessable. That timeout counts wall-clock
         // time, so the text is no longer than the check needs: the slowest case stays far below it on an idle
         // machine and keeps room on a busy one (docs/TESTING.md).
-        var text = string.Concat(Enumerable.Repeat(unit, 30_000));
+        // 15_000 units, not 30_000: on a shared macOS runner the "password" case ran into the 2 s match timeout on the
+        // longer text although the pattern does not backtrack. A text half as long still shows a pattern that goes
+        // quadratic or worse, and leaves room on a slow machine.
+        var text = string.Concat(Enumerable.Repeat(unit, 15_000));
         var output = SecretRedactor.Redact(text);
         Assert.NotEqual(SecretRedactor.Unprocessable, output);
     }
