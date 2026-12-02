@@ -110,6 +110,9 @@ public enum PoolRunEvent
 
     /// <summary>A research task ended with a report; the detail is the path of the report.</summary>
     ReportReady,
+
+    /// <summary>A queued task was dropped from the pool because it is closed or missing; no state change.</summary>
+    TaskDropped,
 }
 
 /// <summary>The result of a transition: allowed with the new state, or refused with a reason.</summary>

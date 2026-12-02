@@ -221,6 +221,30 @@ public sealed class PoolRunner(
         var eventLock = new object();
         // The tasks whose agent ended in an error in this run: they are not counted as worked.
         var agentFailed = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+        // A closed or missing task is dropped from the queue with a pool event, so it never starts.
+        async Task<IReadOnlyList<string>> DropGoneAsync(IReadOnlyList<string> ids, CancellationToken cancel, Func<string, bool>? busy = null)
+        {
+            if (_options.Tasks is not { } gate)
+            {
+                return ids;
+            }
+
+            var kept = new List<string>();
+            foreach (var id in ids)
+            {
+                if ((busy?.Invoke(id) ?? false) || !await gate.IsGoneAsync(id, cancel).ConfigureAwait(false))
+                {
+                    kept.Add(id);
+                    continue;
+                }
+
+                pool.Remove(id);
+                Record(PoolRunEvent.TaskDropped, id, "Removed from the pool: the task is closed or missing.");
+            }
+
+            return kept;
+        }
+
         void Record(PoolRunEvent runEvent, string? taskId = null, string? detail = null)
         {
             if (runEvent == PoolRunEvent.AgentFailed && taskId is not null)
@@ -289,7 +313,7 @@ public sealed class PoolRunner(
 
         Record(PoolRunEvent.Enqueue);
         Record(PoolRunEvent.Start);
-        var queue = pool.List().Select(e => e.WorkItemId).ToList();
+        var queue = (await DropGoneAsync(pool.List().Select(e => e.WorkItemId).ToList(), ct).ConfigureAwait(false)).ToList();
         var done = new List<ImplementResult>();
         var rejected = new List<ImplementResult>();
         var needsHuman = new List<ImplementResult>();
@@ -486,7 +510,7 @@ public sealed class PoolRunner(
 
             // Read the queue again: a task added, unparked or moved by a person takes effect at once, and a task
             // removed while it waits is never started. Tasks this run already started or parked are not added again.
-            var current = pool.List().Select(e => e.WorkItemId).Where(id => !handled.Contains(id) && !running.Values.Any(r => r.Id == id)).ToList();
+            var current = (await DropGoneAsync(pool.List().Select(e => e.WorkItemId).ToList(), ct, id => running.Values.Any(r => r.Id == id)).ConfigureAwait(false)).Where(id => !handled.Contains(id) && !running.Values.Any(r => r.Id == id)).ToList();
             foreach (var gone in pending.Except(current, StringComparer.Ordinal).ToList())
             {
                 state?.ClearSlot(gone);
