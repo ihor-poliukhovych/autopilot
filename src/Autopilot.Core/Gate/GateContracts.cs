@@ -29,7 +29,11 @@ public sealed record TestFacts(
 public sealed record GateInput(
     IReadOnlyList<FileChange> Changes,
     TestFacts Tests,
-    Evidence Evidence);
+    Evidence Evidence)
+{
+    /// <summary>The task's own gate limits, already checked for who wrote them. Null: none.</summary>
+    public TaskGateOverrideResult? TaskOverride { get; init; }
+}
 
 public enum GateOutcome
 {

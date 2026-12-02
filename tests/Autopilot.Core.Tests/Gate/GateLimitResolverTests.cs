@@ -57,4 +57,63 @@ public class GateLimitResolverTests
         Assert.Equal((10, 200), (r.MaxFilesChanged, r.MaxSourceLinesChanged));
         Assert.False(r.MaxFilesChangedFromPool || r.MaxSourceLinesChangedFromPool);
     }
+
+    [Fact]
+    public void Task_override_wins_over_pool_and_project()
+    {
+        var r = GateLimitResolver.Resolve(new PoolGateLimits(MaxFilesChanged: 3), Project, new TaskGateOverride(40, 1500));
+        Assert.Equal((40, 1500), (r.MaxFilesChanged, r.MaxSourceLinesChanged));
+        Assert.True(r.MaxFilesChangedFromTask && r.MaxSourceLinesChangedFromTask);
+        Assert.False(r.MaxFilesChangedFromPool);
+    }
+
+    [Fact]
+    public void Partial_task_override_leaves_the_other_limit_to_the_project()
+    {
+        var r = GateLimitResolver.Resolve(null, Project, new TaskGateOverride(MaxFilesChanged: 40));
+        Assert.Equal((40, 200), (r.MaxFilesChanged, r.MaxSourceLinesChanged));
+        Assert.False(r.MaxSourceLinesChangedFromTask);
+    }
+
+    [Fact]
+    public void Built_in_defaults_are_unchanged()
+    {
+        var g = new GateConfig();
+        Assert.Equal((6, 150), (g.MaxFilesChanged, g.MaxSourceLinesChanged));
+    }
+
+    [Fact]
+    public void Parser_reads_the_gate_line_from_the_first_lines()
+    {
+        var r = TaskGateOverrideParser.Parse("Gate: files=40 source=1500 tests=2000\n\nDo the thing", GateOverrideSource.Human);
+        Assert.Equal(new TaskGateOverride(40, 1500, 2000), r.Override);
+        Assert.Empty(r.Warnings);
+    }
+
+    [Fact]
+    public void Parser_ignores_a_gate_line_after_the_first_lines()
+    {
+        var body = string.Join("\n", Enumerable.Repeat("text", 6)) + "\nGate: files=40";
+        Assert.True(TaskGateOverrideParser.Parse(body, GateOverrideSource.Master).Override.IsEmpty);
+    }
+
+    [Theory]
+    [InlineData("Gate: files=0")]
+    [InlineData("Gate: files=-3")]
+    [InlineData("Gate: files=abc")]
+    [InlineData("Gate: files=")]
+    public void Parser_drops_an_invalid_value_and_warns(string body)
+    {
+        var r = TaskGateOverrideParser.Parse(body, GateOverrideSource.Human);
+        Assert.Null(r.Override.MaxFilesChanged);
+        Assert.Single(r.Warnings);
+    }
+
+    [Fact]
+    public void Parser_ignores_an_override_written_by_the_agent()
+    {
+        var r = TaskGateOverrideParser.Parse("Gate: files=400", GateOverrideSource.Agent);
+        Assert.True(r.Override.IsEmpty);
+        Assert.Single(r.Warnings);
+    }
 }

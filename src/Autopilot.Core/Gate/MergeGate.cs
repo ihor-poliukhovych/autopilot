@@ -27,7 +27,16 @@ public static class MergeGate
         // Test files do not count toward the size limits: more tests never make a change riskier (D-034).
         // A task with a slice plan may change as much as its slices together, up to gate.maxSliceMultiplier times.
         var limits = SizeLimits(gate, input.Evidence?.Triage?.SliceCount ?? 1);
-        var withSlices = limits.Multiplier > 1 ? $" ({limits.Multiplier} slices)" : string.Empty;
+        var taskOverride = input.TaskOverride?.Override;
+        foreach (var w in input.TaskOverride?.Warnings ?? [])
+        {
+            warnings.Add(new("gate.override", w));
+        }
+
+        // A task's own limit is the whole limit: the person or master chose it for this task, so no slice multiplier on top.
+        var resolved = GateLimitResolver.Resolve(null, new GateConfig { MaxFilesChanged = limits.MaxFilesChanged, MaxSourceLinesChanged = limits.MaxSourceLinesChanged }, taskOverride);
+        var withSlices = limits.Multiplier > 1 && !resolved.MaxFilesChangedFromTask ? $" ({limits.Multiplier} slices)" : string.Empty;
+        limits = limits with { MaxFilesChanged = resolved.MaxFilesChanged, MaxSourceLinesChanged = resolved.MaxSourceLinesChanged };
         var sourceFiles = changes.Count(c => !IsTest(c.Path));
         if (sourceFiles > limits.MaxFilesChanged)
         {
