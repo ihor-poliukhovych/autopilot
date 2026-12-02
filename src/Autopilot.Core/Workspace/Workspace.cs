@@ -148,7 +148,12 @@ public sealed class Workspace
         }
     }
 
-    private static List<(int Version, string Name, string Sql)> Migrations()
+    // Read once: every database open asks for the list, and the pool and its tests open the database many times a second.
+    private static readonly Lazy<List<(int Version, string Name, string Sql)>> KnownMigrations = new(ReadMigrations);
+
+    private static List<(int Version, string Name, string Sql)> Migrations() => KnownMigrations.Value;
+
+    private static List<(int Version, string Name, string Sql)> ReadMigrations()
     {
         var assembly = typeof(Workspace).Assembly;
         var list = new List<(int Version, string Name, string Sql)>();
