@@ -1475,6 +1475,19 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .te-comment-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .te-composer { display: flex; flex-direction: column; gap: var(--sp-6); margin-top: var(--sp-8); }
 .te-comment-input { width: 100%; box-sizing: border-box; resize: vertical; }
+
+/* Spec tab of the task panel (task 627) */
+.te-spec { display: flex; flex-direction: column; gap: var(--sp-12); min-width: 0; overflow-wrap: anywhere; }
+.te-spec-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); flex-wrap: wrap; }
+.te-spec-title { margin: 0; font-size: var(--fs-body); }
+.te-spec-kind { background: var(--blue-soft); color: var(--blue); }
+.te-spec-part { display: flex; flex-direction: column; gap: var(--sp-4); }
+.te-spec-label { margin: 0; font-size: var(--fs-sm); font-weight: 600; }
+.te-spec-list { margin: 0; padding-left: var(--sp-16); display: flex; flex-direction: column; gap: var(--sp-4); }
+.te-spec-shot { padding: var(--sp-8) var(--sp-12); border: 1px dashed var(--line); border-radius: var(--radius); background: var(--raised); color: var(--muted); font-size: var(--fs-sm); }
+.te-spec-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); }
+.te-spec-hint { font-size: var(--fs-sm); flex-basis: 100%; }
+@media (max-width: 640px) { .te-spec-add { min-height: var(--h-touch); } }
 .te-composer-row { display: flex; justify-content: flex-end; }
 .te-comment-error { margin: var(--sp-6) 0 0; color: var(--amber-text); font-size: var(--fs-sm); }
 @media (max-width: 900px) { .te-tabs-strip { width: 100%; } }

@@ -223,7 +223,7 @@ public sealed class PipelineTests
 
             await pipeline.RunAsync(limit: null, CancellationToken.None);
 
-            var runs = store.ForTask("001");
+            var runs = store.ForTask("001").Where(r => r.Role != Autopilot.Core.Runs.AgentRunRoles.Spec).ToList(); // the Spec step is skipped for this task
             Assert.Equal(
                 ["triage", "implementer round 1", "reviewer round 1", "implementer round 2", "reviewer round 2", "gate", "publish"],
                 runs.Select(r => r.Name));

@@ -164,4 +164,28 @@ public sealed class SpecRulesTests
             Assert.True(ids.IndexOf("spec") < ids.FindIndex(i => i is "implement" or "red-test"));
         }
     }
+
+    [Fact]
+    public void The_summary_of_a_task_reads_the_parts_of_its_spec()
+    {
+        var spec = new SpecContent(["Change opens a dialog.", "Escape closes it."], ["Light and dark."], "docs/design/task-7-mockup.html",
+            [new SpecDecision("Confirm on close?", "Yes, only with unsaved changes.")]);
+        var item = Item("Redesign the update banner", SpecSection.Write("Story.", spec));
+
+        var summary = SpecSummary.Of(Default, item);
+
+        Assert.True(summary.IsUi);
+        Assert.True(summary.HasSpec);
+        Assert.True(summary.HasMockup);
+        Assert.Equal("docs/design/task-7-mockup.html", summary.Mockup);
+        Assert.Equal(["Change opens a dialog.", "Escape closes it."], summary.Requirements);
+        Assert.Equal(["Light and dark."], summary.UxAndUi);
+        Assert.Equal(new SpecDecision("Confirm on close?", "Yes, only with unsaved changes."), Assert.Single(summary.Decisions));
+
+        var bare = SpecSummary.Of(Default, Item("Redesign the update banner"));
+        Assert.True(bare.IsUi);
+        Assert.False(bare.HasSpec);
+        Assert.False(bare.HasMockup);
+        Assert.Null(bare.Mockup);
+    }
 }
