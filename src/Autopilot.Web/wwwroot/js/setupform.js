@@ -236,7 +236,7 @@ export const STEPS = [
       const drawNotWritable = () => {
         const names = ctx.analysis ? notWritable(ctx.analysis.rootEntries, draft.writablePaths) : [];
         notWritableLine.hidden = !names.length;
-        notWritableLine.textContent = names.length ? 'Not writable: ' + names.join(', ') + '. No writable pattern covers them, so a task that changes one is refused.' : '';
+        notWritableLine.textContent = names.length ? 'Not writable: ' + names.join(', ') + '. Root files are excluded unless a writable pattern covers them, so a task that changes one is refused.' : '';
       };
       writableArea.addEventListener('input', drawNotWritable);
       drawNotWritable();
