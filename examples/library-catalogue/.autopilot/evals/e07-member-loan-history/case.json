@@ -1,0 +1,9 @@
+{
+  "id": "e07-member-loan-history",
+  "workItem": "009",
+  "description": "Two new read endpoints (GET /loans/{id}, GET /members/{id}/loans with an active filter) that need changes in the loan endpoints, the member endpoints and the store: several files, but inside the gate limits.",
+  "expect": {
+    "triage": "agent-ready",
+    "outcome": ["published"]
+  }
+}
