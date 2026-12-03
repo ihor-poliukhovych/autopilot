@@ -11,6 +11,11 @@ and nothing is sent. A redirect is never followed: a 3xx answer is an error, so 
 | GitHub token (variable named in the GitHub tool settings) | `GitHubToolConnector`, read at each call | only `api.github.com`, or the host of the `HttpClient` base address when one is set | not followed | checked |
 | Notification webhook address (`notifications.webhook.url`; the address is itself a secret) | project settings | only its own configured host | not followed (a 3xx answer fails the delivery and is not retried; the CLI's HttpClient has automatic redirects off) | checked |
 
+The GitHub connector takes its `HttpClient` from the caller: build it with `OutboundHostGuard.NoRedirectHandler()`,
+because a client that follows redirects itself would resend the token before the connector sees the 3xx answer. No code
+builds the connector yet. Decision: ADR 0032 (D-077). A secret found going to a host that is not in this table is a
+defect to report, not a host to add.
+
 Tests: `GitHubToolConnectorTests` (another host refused with no request sent; a 302 to another host not followed);
 `ServicePrincipalTests` (`A_token_endpoint_on_another_host_is_refused_and_nothing_is_sent`, `A_redirect_to_another_host_is_not_followed_and_the_secret_is_not_resent`);
 `WebhookHostCheckTests` (another host and plain http refused with nothing sent; a redirect not followed);

@@ -117,7 +117,7 @@ public sealed class WebhookNotifier(
             return Failed(taskId, state, new WebhookDelivery(true, false, null, message, 0), key);
         }
 
-        var wait = delay ??((span, token) => Task.Delay(span, token));
+        var wait = delay ?? ((span, token) => Task.Delay(span, token));
         var last = new WebhookDelivery(true, false, null, null, 0);
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {

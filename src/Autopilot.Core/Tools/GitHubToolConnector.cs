@@ -26,7 +26,7 @@ public sealed class GitHubToolConnector : IToolConnector
     /// <param name="owner">The repository owner (user or organisation).</param>
     /// <param name="repo">The repository name.</param>
     /// <param name="tokenEnvVar">The name of the environment variable that holds the GitHub token.</param>
-    /// <param name="http">The HTTP client; its BaseAddress is used when set, else https://api.github.com/.</param>
+    /// <param name="http">The HTTP client; its BaseAddress is used when set, else https://api.github.com/. Build it with <see cref="OutboundHostGuard.NoRedirectHandler"/>: a client that follows redirects itself would resend the token before the connector sees the 3xx answer.</param>
     /// <param name="readEnv">Reads an environment variable; <see cref="Environment.GetEnvironmentVariable(string)"/> when null.</param>
     public GitHubToolConnector(string owner, string repo, string tokenEnvVar, HttpClient http, Func<string, string?>? readEnv = null)
     {

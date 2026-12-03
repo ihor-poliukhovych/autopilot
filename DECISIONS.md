@@ -1117,3 +1117,16 @@ Slice 2 (same task), also decided here:
 - **Counts follow the release.** The Pool task list and its counts take `?release=`; a finished task that is no longer
   open has no readable release and shows under "All releases" only. The project switcher counts (Inbox and running)
   use each project's remembered choice, or the current release when none was made.
+
+## D-077 A secret goes only to its own host, checked in code (accepted, 2026-12-03)
+
+Context: task 28. A person listed each secret and the one host it may reach and confirmed the agent may build the checks. Same record as ADR 0032; the table is `docs/SECRETS.md`.
+
+Decision:
+
+- **One check in code.** `OutboundHostGuard` compares the host of the target address with the allowed host before the request is built (https only, loopback http for local fakes). A mismatch is refused and nothing is sent.
+- **Redirects are never followed.** Clients that send a secret have automatic redirects off, a 3xx answer is an error, git runs with `http.followRedirects=false`.
+- **Hosts.** Azure DevOps token and git header: the `organizationUrl` host. Service principal client secret: `login.microsoftonline.com` only (no sovereign clouds, not configurable). GitHub token: `api.github.com` or the host of the `HttpClient` base address. Webhook address: its own configured host.
+- **One refusal test per secret** (another host refused, nothing sent; redirect not followed).
+
+Consequences: a new secret needs a code check, a test and a row in the table. A secret found going to a host that is not in the table is reported, not allowed. The GitHub connector takes its `HttpClient` from the caller, who must build it with `NoRedirectHandler()`; nothing builds the connector yet.
