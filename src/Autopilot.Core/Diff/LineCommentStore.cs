@@ -78,6 +78,48 @@ public sealed class LineCommentStore(string dataFolder)
         }
     }
 
+    /// <summary>Changes the text of a comment that is not yet in a rework run. It is not posted to the pull request again.</summary>
+    public LineComment Edit(string id, string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            throw new ArgumentException("The comment is empty. Write what should change on this line.");
+        }
+
+        lock (Gate)
+        {
+            var all = Load();
+            var index = IndexOfOpen(all, id);
+            all[index] = all[index] with { Text = text.Trim() };
+            Save(all);
+            return all[index];
+        }
+    }
+
+    /// <summary>Removes the local copy of a comment that is not yet in a rework run. A thread on the pull request stays.</summary>
+    public void Delete(string id)
+    {
+        lock (Gate)
+        {
+            var all = Load();
+            all.RemoveAt(IndexOfOpen(all, id));
+            Save(all);
+        }
+    }
+
+    private static int IndexOfOpen(List<LineComment> all, string id)
+    {
+        var index = all.FindIndex(c => c.Id == id);
+        if (index < 0)
+        {
+            throw new KeyNotFoundException($"There is no comment {id}.");
+        }
+
+        return all[index].ReworkJobId is { } sent
+            ? throw new CommentLockedException($"The comment on {all[index].File}:{all[index].Line} is already in rework run {sent} and can no longer change.")
+            : index;
+    }
+
     /// <summary>The comments of one task that are not yet in a rework run, oldest first.</summary>
     public IReadOnlyList<LineComment> Pending(string taskId) => ForTask(taskId).Where(c => c.ReworkJobId is null).ToList();
 
@@ -128,3 +170,6 @@ public sealed class LineCommentStore(string dataFolder)
         File.Move(temp, PathOfFile, overwrite: true);
     }
 }
+
+/// <summary>A comment that was sent into a rework run is read-only.</summary>
+public sealed class CommentLockedException(string message) : InvalidOperationException(message);

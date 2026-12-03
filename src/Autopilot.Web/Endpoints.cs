@@ -387,6 +387,15 @@ internal static class Endpoints
         project.MapPost("/line-comments/{commentId}/mirror", async (string key, string commentId, ProjectScopes p, CancellationToken ct) =>
             await DiffLineOperations.MirrorAsync(p.Get(key), commentId, ct).ConfigureAwait(false));
         project.MapGet("/tasks/{taskId}/line-comments", (string key, string taskId, ProjectScopes p) => DiffLineOperations.List(p.Get(key), taskId));
+        project.MapPut("/line-comments/{commentId}", (string key, string commentId, LineCommentEdit b, ProjectScopes p) =>
+            DiffLineOperations.Edit(p.Get(key), commentId, b));
+        project.MapDelete("/line-comments/{commentId}", (string key, string commentId, ProjectScopes p) =>
+        {
+            DiffLineOperations.Delete(p.Get(key), commentId);
+            return Results.NoContent();
+        });
+        project.MapGet("/tasks/{taskId}/rework-state", (string key, string taskId, long runId, ProjectScopes p) =>
+            DiffLineOperations.State(p.Get(key), taskId, runId));
         project.MapPost("/tasks/{taskId}/rework", (string key, string taskId, ReworkBody b, ProjectScopes p, WebUiOptions o) =>
             Results.Accepted(null, DiffLineOperations.StartRework(p.Get(key), o, taskId, b)));
         project.MapPost("/runs/{id:long}/decision", (string key, long id, DecisionBody b, ProjectScopes p, RunOperations r) =>

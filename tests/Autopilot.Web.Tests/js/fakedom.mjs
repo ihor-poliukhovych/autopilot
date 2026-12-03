@@ -26,6 +26,7 @@ export class FakeElement extends FakeNode {
   get id() { return this.attrs.id ?? ''; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return this.attrs[k] ?? null; }
+  removeAttribute(k) { delete this.attrs[k]; }
   addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
   focus() { document.activeElement = this; }
   contains(n) { for (let x = n; x; x = x.parentNode) if (x === this) return true; return false; }
