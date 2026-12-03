@@ -232,9 +232,9 @@ public sealed class PromptAndParserTests
     [Fact]
     public void Review_and_self_review_from_text_with_a_json_block()
     {
-        Assert.True(OutputParser.TryParseReview(Text("Here you go:\n```json\n{\"verdict\": \"request-changes\", \"findings\": [\"src/A.cs: off by one\"]}\n```"), out var review, out _));
+        Assert.True(OutputParser.TryParseReview(Text("Here you go:\n```json\n{\"verdict\": \"request-changes\", \"findings\": [{\"severity\": \"major\", \"file\": \"src/A.cs\", \"line\": 7, \"text\": \"off by one\", \"scenario\": \"n = 3 returns 2.\", \"fix\": \"Use <= instead of <.\"}]}\n```"), out var review, out _));
         Assert.Equal(ReviewVerdict.RequestChanges, review.Verdict);
-        Assert.Equal(["src/A.cs: off by one"], review.Findings);
+        Assert.Equal(["src/A.cs:7: off by one Fails when: n = 3 returns 2. Fix: Use <= instead of <."], review.Findings);
 
         Assert.True(OutputParser.TryParseSelfReview(Text("{\"summary\": \"Did it.\", \"testsThatProveIt\": [\"T1\"], \"doubts\": []}"), out var self, out _));
         Assert.Equal("Did it.", self.Summary);

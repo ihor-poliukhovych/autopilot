@@ -222,6 +222,13 @@ criterion, a broken or weakened test, a security problem) and `notes` (everythin
 Only a blocking finding makes `request-changes`. The notes go into the draft ("Reviewer notes (not blocking)") and never
 block. What an approving reviewer lists as findings is read as notes.
 
+**Findings carry evidence (task 203, [ADR 0029](adr/0029-review-findings-need-evidence-and-code-drops-the-rest.md)).** A finding is an
+object: `severity` (`blocker`, `major`, `minor`), `file`, `line`, `text`, `scenario` or `ruleId`, `fix`. An answer that does not match is
+asked for once more; two bad answers are no verdict, and the gate rejects. Code drops a finding with no file and line, no fix, no scenario
+or rule id, a style-only text (linters cover that) or speculative wording; merges repeats; and keeps at most 5 blocker or major findings
+per round, with minors in one note. The model's verdict is never changed: a `request-changes` still rejects, and the dropped findings with
+their reasons are shown in `REJECTED.md` ("Reviewer findings dropped by code") and the draft. The second opinion follows the same evidence rules.
+
 **A new attempt starts from the last green commit.** The pipeline keeps the last commit of the task branch whose build and tests
 passed (a finished slice, or a head the gate built and tested) in `green-commit.txt` of the run folder. A retry continues from
 that commit, not from the broken head of the kept `-attempt-N` branch; the kept branch keeps the later commits.

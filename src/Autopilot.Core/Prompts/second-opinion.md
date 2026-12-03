@@ -9,6 +9,11 @@ Look for what a first review tends to miss:
 
 You may read the code around the diff to understand it. Do not run anything.
 
-Report only real problems, at most 5, the most important first. Every finding must cite the line it is about: the file (relative path) and the line number in the changed file. A finding without a file and a line is dropped. Do not report style, naming or formatting. Say nothing when you find nothing: an empty list is a good answer.
+Report only real problems, at most 5, the most important first. Every finding must carry evidence, or code drops it:
+- `file` (relative path) and `line` (the line number in the changed file);
+- `scenario`: the concrete failing case, with the input or state and the wrong result; or `ruleId`: the violated acceptance criterion or project rule;
+- `fix`: how to fix it, in one sentence.
 
-Answer only with the JSON object the schema asks for: `findings`, each with `file`, `line` and `text` (one or two sentences).
+Do not report what linters and analyzers cover: style, naming, formatting, unused imports, missing comments. Do not report guesses ("possible", "might", "consider") without a concrete failing case. Say nothing when you find nothing: an empty list is a good answer.
+
+Answer only with the JSON object the schema asks for: `findings`, each with `file`, `line`, `text` (one or two sentences), `scenario` or `ruleId`, and `fix`.
