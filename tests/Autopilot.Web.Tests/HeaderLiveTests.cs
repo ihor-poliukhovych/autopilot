@@ -61,6 +61,6 @@ public sealed class HeaderLiveTests
     public void The_empty_slot_keeps_the_width_of_the_refresh_icon_from_the_first_paint()
     {
         Assert.DoesNotMatch(@"id=""header-live""[^>]*\bhidden\b", WwwrootFiles.Read("index.html"));
-        Assert.Matches(@"\.header-live:empty::before\s*\{[^}]*width:\s*22px", WwwrootFiles.Read("app.css"));
+        Assert.Matches(@"(?m)^\.header-live\s*\{[^}]*min-width:\s*22px", WwwrootFiles.Read("app.css"));
     }
 }
