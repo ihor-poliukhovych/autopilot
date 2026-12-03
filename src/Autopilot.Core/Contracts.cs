@@ -153,6 +153,12 @@ public sealed record AgentRunResult(
 
 public interface IAgentRunner
 {
+    /// <summary>
+    /// What this runner can do. The default declares nothing, so a runner states each capability it has; a caller that
+    /// depends on one checks it before the run and does not assume it.
+    /// </summary>
+    AgentCapabilities Capabilities => AgentCapabilities.None;
+
     Task<AgentRunResult> RunAsync(AgentRunRequest request, CancellationToken ct);
 }
 
