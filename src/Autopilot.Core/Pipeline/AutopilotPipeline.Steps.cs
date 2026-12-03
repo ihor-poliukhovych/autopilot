@@ -451,9 +451,10 @@ public sealed partial class AutopilotPipeline
                     }
                 }
 
-                findings.AddRange(RedTestGuard.Check(run.RedTests, run.Worktree, run.SelfReview?.Doubts ?? []).Findings);
+                var doubts = run.SelfReview?.Doubts ?? [];
+                findings.AddRange(RedTestGuard.Check(run.RedTests, run.Worktree, doubts).Findings);
                 var existing = await ExistingTestsAsync(run, ct).ConfigureAwait(false);
-                findings.AddRange(RedTestGuard.CheckExisting(existing, run.Worktree).Findings);
+                findings.AddRange(RedTestGuard.CheckExisting(existing, run.Worktree, doubts).Findings);
             }
             catch (Exception ex)
             {

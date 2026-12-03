@@ -27,12 +27,12 @@ public sealed class ExistingTestGuardTests
         return folder;
     }
 
-    private static RedTestCheck Check(string? now)
+    private static RedTestCheck Check(string? now, params string[] doubts)
     {
         var folder = Worktree(now);
         try
         {
-            return RedTestGuard.CheckExisting(new RedTestSnapshot([new(OldPath, OldText)]), folder);
+            return RedTestGuard.CheckExisting(new RedTestSnapshot([new(OldPath, OldText)]), folder, doubts);
         }
         finally
         {
@@ -89,11 +89,29 @@ public sealed class ExistingTestGuardTests
     }
 
     [Fact]
-    public void New_tests_added_to_an_existing_file_pass()
+    public void Another_edit_to_an_existing_file_is_unreported_when_not_named_in_the_doubts()
     {
         var text = OldText.TrimEnd().TrimEnd('}') + "\n    [Fact]\n    public void Three()\n    {\n        Assert.Equal(3, Old.Three());\n    }\n}\n";
 
-        Assert.True(Check(text).Passed);
+        var finding = Assert.Single(Check(text).Findings);
+        Assert.Equal(RedTestGuard.ExistingUnreportedRule, finding.RuleId);
+        Assert.Contains(OldPath, finding.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Another_edit_to_an_existing_file_passes_when_the_doubts_name_the_file()
+    {
+        var text = "using System;\n" + OldText;
+
+        Assert.True(Check(text, "OldTests.cs needed a using for the new code").Passed);
+    }
+
+    [Fact]
+    public void A_violation_is_not_excused_by_naming_the_file()
+    {
+        var text = OldText.Replace("Assert.Equal(2, Old.Two())", "Assert.NotNull(Old.Two())", StringComparison.Ordinal);
+
+        Assert.Contains(Check(text, OldPath).Findings, f => f.RuleId == RedTestGuard.ExistingLoosenedRule);
     }
 
     private const string RedPath = "tests/CalcTests.cs";
@@ -189,6 +207,20 @@ public sealed class ExistingTestGuardTests
 
         Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
         Assert.Contains(result.Decision!.Findings, f => f.RuleId == RedTestGuard.ExistingLoosenedRule);
+    }
+
+    [Fact]
+    public async Task The_green_step_rejects_an_unreported_edit_to_an_existing_test()
+    {
+        var result = await RunFixAsync(worktree =>
+        {
+            AddCalc(worktree);
+            var path = Path.Combine(worktree, OldPath);
+            File.WriteAllText(path, "using System;\n" + File.ReadAllText(path));
+        });
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains(result.Decision!.Findings, f => f.RuleId == RedTestGuard.ExistingUnreportedRule && f.Message.Contains(OldPath, StringComparison.Ordinal));
     }
 
     [Fact]

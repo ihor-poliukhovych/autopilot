@@ -104,6 +104,7 @@ public static partial class RedTestGuard
     public const string ExistingRemovedRule = "existingtest.removed";
     public const string ExistingSkippedRule = "existingtest.skipped";
     public const string ExistingLoosenedRule = "existingtest.loosened";
+    public const string ExistingUnreportedRule = "existingtest.unreported";
 
     [GeneratedRegex(@"\b(Assert\w*|Assume|Verify\w*)\s*\.|\bassert\w*\s*[\.(]|\bexpect\s*\(|\.Should\w*\s*[\.(]|\bShould\w*\s*\(|\bThrows\w*\s*[<(]|^\s*assert\s", RegexOptions.CultureInvariant)]
     private static partial Regex AssertionPattern();
@@ -160,14 +161,16 @@ public static partial class RedTestGuard
 
     /// <summary>
     /// Compares the test files that existed at the base commit (the red test files left out) with the worktree: a deleted
-    /// file, a removed test method or assertion, an added skip marker or a changed assertion is a violation. Other changes,
-    /// new tests included, are allowed.
+    /// file, a removed test method or assertion, an added skip marker or a changed assertion is a violation. Any other
+    /// change (new tests included) is allowed only when the implementer named the file in its doubts.
     /// </summary>
-    public static RedTestCheck CheckExisting(RedTestSnapshot baseFiles, string worktree)
+    public static RedTestCheck CheckExisting(RedTestSnapshot baseFiles, string worktree, IReadOnlyList<string> doubts)
     {
         ArgumentNullException.ThrowIfNull(baseFiles);
         ArgumentException.ThrowIfNullOrWhiteSpace(worktree);
+        ArgumentNullException.ThrowIfNull(doubts);
         var findings = new List<GateFinding>();
+        var setup = new List<string>();
         foreach (var path in baseFiles.Paths.Order(StringComparer.Ordinal))
         {
             var full = Path.Combine(worktree, path);
@@ -178,13 +181,27 @@ public static partial class RedTestGuard
             }
 
             var now = File.ReadAllText(full);
-            if (RedTestSnapshot.Hash(now) != baseFiles.HashOf(path))
+            if (RedTestSnapshot.Hash(now) == baseFiles.HashOf(path))
             {
-                findings.AddRange(Compare(path, baseFiles.ContentOf(path), now, existing: true));
+                continue;
+            }
+
+            var problems = Compare(path, baseFiles.ContentOf(path), now, existing: true);
+            if (problems.Count > 0)
+            {
+                findings.AddRange(problems);
+                continue;
+            }
+
+            setup.Add(path);
+            if (!IsReported(path, doubts))
+            {
+                findings.Add(new GateFinding(ExistingUnreportedRule,
+                    $"The existing test file {path} changed but the implementer did not name it in its doubts."));
             }
         }
 
-        return new RedTestCheck(findings, []);
+        return new RedTestCheck(findings, setup);
     }
 
     private static List<GateFinding> Compare(string path, string before, string now, bool existing = false)
