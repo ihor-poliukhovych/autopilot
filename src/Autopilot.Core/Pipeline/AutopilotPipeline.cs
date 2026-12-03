@@ -1213,7 +1213,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     private async Task<string> CatchUpAsync(WorkItem item, TriageResult triage, string branch, string baseCommit, string worktree, ProjectContext context, CancellationToken ct)
     {
         var id = item.Id;
-        var current = (await _git.ResolveBaseAsync(_config.BaseBranch, ct).ConfigureAwait(false))?.Branch.Commit;
+        var current = (await _git.ResolveBaseAsync(_config.BaseBranch, _config.Remote, ct).ConfigureAwait(false))?.Branch.Commit;
         if (current is null || current == baseCommit)
         {
             return baseCommit;
@@ -1620,7 +1620,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// </summary>
     private async Task<string?> ResolveBaseAsync(CancellationToken ct)
     {
-        var resolution = await _git.ResolveBaseAsync(_config.BaseBranch, ct).ConfigureAwait(false);
+        var resolution = await _git.ResolveBaseAsync(_config.BaseBranch, _config.Remote, ct).ConfigureAwait(false);
         var resolved = resolution?.Branch;
         if (resolved?.RemoteNote is { } note && !resolution!.UsesOrigin && !_baseNoteWritten)
         {
@@ -1637,7 +1637,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             }
             else if (resolution.StaleLocal)
             {
-                Write($"Warning: {resolution.Note}. Push or merge the local commits so the branch contains origin/{_config.BaseBranch}, to build on the newer code.");
+                Write($"Warning: {resolution.Note}. Push or merge the local commits so the branch contains {_config.Remote}/{_config.BaseBranch}, to build on the newer code.");
             }
         }
 

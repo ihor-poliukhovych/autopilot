@@ -148,31 +148,31 @@ public sealed class GitClient
     /// <c>origin/&lt;branch&gt;</c> when the local branch is behind it and has no commit of its own, else what
     /// <see cref="ResolveBranchAsync"/> finds. A local branch with commits of its own is kept, and the result says it is behind.
     /// </summary>
-    public async Task<BaseResolution?> ResolveBaseAsync(string branch, CancellationToken ct = default)
+    public async Task<BaseResolution?> ResolveBaseAsync(string branch, string remote = "origin", CancellationToken ct = default)
     {
         var resolved = await ResolveBranchAsync(branch, ct).ConfigureAwait(false);
         if (resolved is null || resolved.RemoteOnly || !resolved.Ref.StartsWith(HeadsPrefix, StringComparison.Ordinal))
         {
-            return resolved is null ? null : new BaseResolution(resolved, 0, 0);
+            return resolved is null ? null : new BaseResolution(resolved, 0, 0, null, remote);
         }
 
-        var originRef = $"{RemotesPrefix}origin/{resolved.Name}";
+        var originRef = $"{RemotesPrefix}{remote}/{resolved.Name}";
         var origin = await TryGetCommitAsync(originRef, ct).ConfigureAwait(false);
         if (origin is null || origin == resolved.Commit)
         {
-            return new BaseResolution(resolved, 0, 0);
+            return new BaseResolution(resolved, 0, 0, null, remote);
         }
 
         var behind = await CountAsync($"{resolved.Commit}..{origin}", ct).ConfigureAwait(false);
         if (behind == 0)
         {
-            return new BaseResolution(resolved, 0, 0);
+            return new BaseResolution(resolved, 0, 0, null, remote);
         }
 
         var ahead = await CountAsync($"{origin}..{resolved.Commit}", ct).ConfigureAwait(false);
         return ahead == 0
-            ? new BaseResolution(new ResolvedBranch(resolved.Name, originRef, origin), behind, 0, resolved.Commit)
-            : new BaseResolution(resolved, behind, ahead);
+            ? new BaseResolution(new ResolvedBranch(resolved.Name, originRef, origin), behind, 0, resolved.Commit, remote)
+            : new BaseResolution(resolved, behind, ahead, null, remote);
     }
 
     private async Task<int> CountAsync(string range, CancellationToken ct)
@@ -185,7 +185,7 @@ public sealed class GitClient
     /// How many commits <c>origin/&lt;branch&gt;</c> has that the local branch lacks, from the refs already
     /// fetched (nothing is fetched). Null when there is no local branch or no origin ref; 0 when not behind. Never throws.
     /// </summary>
-    public async Task<int?> GetCommitsBehindOriginAsync(string branch, CancellationToken ct = default)
+    public async Task<int?> GetCommitsBehindOriginAsync(string branch, string remote = "origin", CancellationToken ct = default)
     {
         try
         {
@@ -196,13 +196,13 @@ public sealed class GitClient
 
             var name = branch.Trim();
             var local = await TryGetCommitAsync(HeadsPrefix + name, ct).ConfigureAwait(false);
-            var remote = await TryGetCommitAsync($"{RemotesPrefix}origin/{name}", ct).ConfigureAwait(false);
-            if (local is null || remote is null)
+            var remoteCommit = await TryGetCommitAsync($"{RemotesPrefix}{remote}/{name}", ct).ConfigureAwait(false);
+            if (local is null || remoteCommit is null)
             {
                 return null;
             }
 
-            var result = await RunGitAsync(RepositoryPath, ["rev-list", "--count", $"{HeadsPrefix}{name}..{RemotesPrefix}origin/{name}"], ct).ConfigureAwait(false);
+            var result = await RunGitAsync(RepositoryPath, ["rev-list", "--count", $"{HeadsPrefix}{name}..{RemotesPrefix}{remote}/{name}"], ct).ConfigureAwait(false);
             return result.Succeeded && int.TryParse(result.StandardOutput.Trim(), out var count) ? count : null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -787,7 +787,7 @@ public sealed record ResolvedBranch(string Name, string Ref, string Commit)
 /// The base commit work starts from (<see cref="GitClient.ResolveBaseAsync"/>). <see cref="Behind"/> is how many commits
 /// origin has that the local branch lacks; <see cref="LocalCommit"/> is set when origin was used instead of the stale local branch.
 /// </summary>
-public sealed record BaseResolution(ResolvedBranch Branch, int Behind, int Ahead, string? LocalCommit = null)
+public sealed record BaseResolution(ResolvedBranch Branch, int Behind, int Ahead, string? LocalCommit = null, string Remote = "origin")
 {
     /// <summary>True when the local branch was behind and had no commit of its own, so origin/&lt;branch&gt; is used.</summary>
     public bool UsesOrigin => LocalCommit is not null;
@@ -797,9 +797,9 @@ public sealed record BaseResolution(ResolvedBranch Branch, int Behind, int Ahead
 
     /// <summary>What a person should know about the choice, or null when the local branch is up to date.</summary>
     public string? Note => UsesOrigin
-        ? $"the local {Branch.Name} is {Behind} commits behind origin/{Branch.Name} and has no commit of its own, so origin/{Branch.Name} ({Short(Branch.Commit)}) is used"
+        ? $"the local {Branch.Name} is {Behind} commits behind {Remote}/{Branch.Name} and has no commit of its own, so {Remote}/{Branch.Name} ({Short(Branch.Commit)}) is used"
         : StaleLocal
-            ? $"the local {Branch.Name} ({Short(Branch.Commit)}) is {Behind} commits behind origin/{Branch.Name} and has {Ahead} commit(s) of its own, so the local branch is used"
+            ? $"the local {Branch.Name} ({Short(Branch.Commit)}) is {Behind} commits behind {Remote}/{Branch.Name} and has {Ahead} commit(s) of its own, so the local branch is used"
             : null;
 
     private static string Short(string commit) => commit[..Math.Min(12, commit.Length)];

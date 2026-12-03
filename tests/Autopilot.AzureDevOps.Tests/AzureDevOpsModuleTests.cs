@@ -33,6 +33,18 @@ public class AzureDevOpsModuleTests
     }
 
     [Fact]
+    public void Remote_falls_back_to_the_project_remote_and_an_explicit_module_value_wins()
+    {
+        var fallback = AzureDevOpsSettings.FromModule(
+            Ado.Module(("organizationUrl", "https://dev.azure.com/contoso"), ("project", "Shop")), requireRepository: false, projectRemote: "upstream");
+        Assert.Equal("upstream", fallback.Remote);
+
+        var explicitRemote = AzureDevOpsSettings.FromModule(
+            Ado.Module(("organizationUrl", "https://dev.azure.com/contoso"), ("project", "Shop"), ("remote", "ado")), requireRepository: false, projectRemote: "upstream");
+        Assert.Equal("ado", explicitRemote.Remote);
+    }
+
+    [Fact]
     public void The_query_tag_is_a_setting_and_an_older_stored_tag_keeps_selecting_its_items()
     {
         var older = AzureDevOpsSettings.FromModule(

@@ -14,6 +14,9 @@ public sealed record AutopilotConfig
     /// <summary>Branch that agent branches start from and that draft PRs target.</summary>
     public string BaseBranch { get; init; } = "main";
 
+    /// <summary>Git remote that the base branch is compared with and published to. Default "origin".</summary>
+    public string Remote { get; init; } = "origin";
+
     /// <summary>Prefix for agent branches, followed by the work item id.</summary>
     public string BranchPrefix { get; init; } = "autopilot/";
 

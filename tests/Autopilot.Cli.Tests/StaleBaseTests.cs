@@ -77,6 +77,23 @@ public sealed class StaleBaseTests
     }
 
     [Fact]
+    public async Task Doctor_names_the_configured_remote_in_the_behind_warning()
+    {
+        using var repo = await RepoAsync(2);
+        await repo.GitAsync("update-ref", "refs/remotes/upstream/main", "refs/remotes/origin/main");
+        await repo.GitAsync("update-ref", "-d", "refs/remotes/origin/main");
+        ConfigLoader.Save(new AutopilotConfig { Remote = "upstream", WritablePaths = ["src/**"] }, repo.Root);
+
+        var results = await DoctorAsync(repo);
+
+        var warn = results.Single(r => r.Name == "base freshness");
+        Assert.Equal(CheckStatus.Warn, warn.Status);
+        Assert.Contains("main is 2 commits behind upstream/main", warn.Detail);
+        Assert.DoesNotContain("origin/", warn.Detail);
+        Assert.Contains("from upstream/main", results.Single(r => r.Name == "base branch").Detail);
+    }
+
+    [Fact]
     public async Task The_base_is_origin_only_when_the_local_branch_has_no_commit_of_its_own()
     {
         using var repo = await RepoAsync(2);
