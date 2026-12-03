@@ -213,6 +213,7 @@ public static class PromptLibrary
                 : "This is the first slice: the tracer bullet through every layer the item touches.");
             text.AppendLine("Do only this slice; later slices come in their own rounds. When you finish, the build and the tests must pass: the harness runs them before the next slice starts. Answer with a self-review of this slice.");
             text.AppendLine("If this slice is too big to finish in one round, do not fail it and do not leave it half done: split it. Finish what already builds and passes, and give `replan` in your answer with the slices that replace this one and every later one (at least two, each a thin end-to-end change). The harness runs the plan you gave.");
+            text.AppendLine("If earlier slices already met the goal of this slice and nothing is left to change, do not invent a change: give `alreadyDone` in your answer with the reason and the evidence (file and line in the code). The harness checks the evidence and runs the build and the tests before it counts the slice as done.");
             if (slice.ReplanReason is { Length: > 0 } replanned)
             {
                 text.AppendLine($"The round before found this slice too big and split it ({replanned}). What it did so far is in this worktree, not committed yet: keep it if it is right, and finish only this smaller slice.");
