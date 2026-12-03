@@ -162,6 +162,15 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             AppendList(text, noted.Notes!);
         }
 
+        if (evidence.Review is { Dropped.Count: > 0 } withDropped)
+        {
+            text.AppendLine("### Reviewer findings dropped by code (not posted)");
+            text.AppendLine();
+            text.AppendLine("Kept for measurement. They had no evidence, were style-only or speculative, repeated another finding, or went over the limit of 5 per round. The verdict above is the reviewer's own.");
+            text.AppendLine();
+            AppendList(text, withDropped.Dropped!.Select(d => $"{d.Finding} (dropped: {d.Reason})").ToList());
+        }
+
         if (evidence.SecondOpinion is { } second)
         {
             text.AppendLine("## Second opinion (advice only)");
@@ -175,7 +184,10 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             }
             else
             {
-                AppendList(text, second.Findings.Select(f => $"`{f.File}:{f.Line}`: {f.Text}").ToList());
+                AppendList(text, second.Findings.Select(f => $"`{f.File}:{f.Line}`: {f.Text}"
+                    + (string.IsNullOrWhiteSpace(f.Scenario) ? string.Empty : $" Fails when: {f.Scenario}")
+                    + (string.IsNullOrWhiteSpace(f.RuleId) ? string.Empty : $" Rule: {f.RuleId}.")
+                    + (string.IsNullOrWhiteSpace(f.Fix) ? string.Empty : $" Fix: {f.Fix}")).ToList());
             }
         }
 
