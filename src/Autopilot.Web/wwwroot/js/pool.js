@@ -6,7 +6,7 @@ import { statusDot } from './ui.js';
 import { pipelineHref, pipelineTaskHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
 import { modelPanel } from './modelpanel.js';
-import { selfCheckLine, selfCheckBanner } from './poolselfcheck.js';
+import { selfCheckLine, selfCheckBanner, selfCheckHidden, hiddenCheckAt, hideCheck } from './poolselfcheck.js';
 import { runPoolButton } from './poolrun.js';
 import { signInButton } from './claudeaccount.js';
 import { finalPrControl, mergedTasks } from './poolintegration.js';
@@ -160,7 +160,9 @@ export async function render({ view, key, rest = [] }) {
     const s = status?.settings ?? {};
     const w = status?.waitCounts;
     const started = startedAt(status);
-    const problem = selfCheckBanner(status);
+    // A person can hide the strip of the latest check; the next check shows again.
+    const hidden = selfCheckHidden(status, hiddenCheckAt(globalThis.localStorage, key));
+    const problem = hidden ? null : selfCheckBanner(status);
     const done = doneCounts(status);
     const percent = seg.total ? Math.round((seg.done / seg.total) * 100) : 0;
     const left = est ? est.main : (minutesLeft(status) ? `about ${duration(minutesLeft(status))} left` : '');
@@ -173,8 +175,10 @@ export async function render({ view, key, rest = [] }) {
     // A problem shows once, as the strip; the quiet line in the meta row is for the other states.
     const checkLine = problem ? null : selfCheckLine(status, new Date());
     // A warning of the self-check is a strip at the top too, not a line at the bottom; only an ok or a pending check stays quiet in the meta row.
-    const warning = checkLine && status.selfCheck.last?.verdict === 'warning' ? checkLine : null;
-    const check = warning ? null : checkLine;
+    const warning = !hidden && checkLine && status.selfCheck.last?.verdict === 'warning' ? checkLine : null;
+    const check = warning || hidden ? null : checkLine;
+    const hideButton = () => h('button', { type: 'button', class: 'link', 'data-part': 'pool-selfcheck-hide', title: 'Hide until the next self-check',
+      onclick: () => { hideCheck(globalThis.localStorage, key, status.selfCheck.last.at); dashView(); } }, 'Hide');
 
     // The legend is the only list of counts. Done, running and "wait for you" open their lists; the waiting groups filter the queue below.
     const legend = [
@@ -204,8 +208,9 @@ export async function render({ view, key, rest = [] }) {
     put(dash,
       problem ? h('div', { class: 'warn', role: 'alert', 'data-part': 'pool-selfcheck-problem' },
         h('span', { class: 'warn-text' }, h('b', {}, `Self-check ${Math.max(0, Math.round((Date.now() - new Date(problem.at)) / 60000))} min ago: `), problem.reason),
-        problem.action ? h('button', { type: 'button', class: 'link why', 'aria-expanded': String(whyOpen), onclick: () => { whyOpen = !whyOpen; dashView(); } }, 'Why?') : null) : null,
-      warning ? h('div', { class: 'warn', role: 'status', 'data-part': 'pool-selfcheck-warning' }, h('span', { class: 'warn-text' }, warning)) : null,
+        problem.action ? h('button', { type: 'button', class: 'link why', 'aria-expanded': String(whyOpen), onclick: () => { whyOpen = !whyOpen; dashView(); } }, 'Why?') : null,
+        hideButton()) : null,
+      warning ? h('div', { class: 'warn', role: 'status', 'data-part': 'pool-selfcheck-warning' }, h('span', { class: 'warn-text' }, warning), hideButton()) : null,
       problem?.action && whyOpen ? h('p', { class: 'warn-why' }, h('b', {}, 'Suggested: '), problem.action) : null,
       h('div', { class: 'prog', 'data-part': 'pool-progress', role: 'group', 'aria-label': 'Progress' },
         h('div', { class: 'ptop' },
