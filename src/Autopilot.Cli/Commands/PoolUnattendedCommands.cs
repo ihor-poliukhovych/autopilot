@@ -210,7 +210,7 @@ internal static class PoolUnattendedCommands
                 AgentRuns = agentRuns,
                 ResolveModels = id => ModelFlags.ResolveImplementer(target, context, id),
                 Notifier = new Autopilot.Core.Notifications.WebhookNotifier(
-                    new HttpClient { Timeout = Autopilot.Core.Notifications.WebhookNotifier.Timeout },
+                    new HttpClient(Autopilot.Core.Net.OutboundHostGuard.NoRedirectHandler(), disposeHandler: true) { Timeout = Autopilot.Core.Notifications.WebhookNotifier.Timeout },
                     () =>
                     {
                         // Its own read: no shared state with ReadPool, which the run loop uses. A bad file keeps the last good webhook.

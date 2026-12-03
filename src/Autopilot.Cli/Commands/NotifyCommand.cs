@@ -40,7 +40,7 @@ public static class NotifyCommand
             var sample = webhook with { Events = WebhookEvents.All };
             using var http = context.WebhookHandler is { } handler
                 ? new HttpClient(handler, disposeHandler: false) { Timeout = WebhookNotifier.Timeout }
-                : new HttpClient { Timeout = WebhookNotifier.Timeout };
+                : new HttpClient(Autopilot.Core.Net.OutboundHostGuard.NoRedirectHandler(), disposeHandler: true) { Timeout = WebhookNotifier.Timeout };
             var notifier = new WebhookNotifier(http, () => sample, (_, _) => Task.FromResult<string?>("Autopilot test notification"),
                 secret: secret);
             var delivery = await notifier.NotifyAsync("test", SampleState, null, ct).ConfigureAwait(false);
