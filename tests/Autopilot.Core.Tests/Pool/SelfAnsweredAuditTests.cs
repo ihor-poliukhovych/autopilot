@@ -126,6 +126,31 @@ public sealed class SelfAnsweredAuditTests : IDisposable
     }
 
     [Fact]
+    public void The_report_counts_zero_merges_without_a_verdict_when_every_done_task_was_approved()
+    {
+        var approved = new Autopilot.Core.Gate.GateDecision(Autopilot.Core.Gate.GateOutcome.Passed, []);
+        var result = new PoolRunResult([Done("1") with { Decision = approved }], [], [], [], null, null);
+
+        var report = PoolRunner.Report(result, _at);
+
+        Assert.Contains("Merges without a reviewer verdict or gate verdict: 0 (target: 0).", report, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_report_counts_done_tasks_with_no_decision_or_a_rejecting_decision()
+    {
+        var rejected = new Autopilot.Core.Gate.GateDecision(
+            Autopilot.Core.Gate.GateOutcome.Rejected, [new Autopilot.Core.Gate.GateFinding("evidence.review", "No review.")]);
+        var approved = new Autopilot.Core.Gate.GateDecision(Autopilot.Core.Gate.GateOutcome.Passed, []);
+        var result = new PoolRunResult(
+            [Done("1"), Done("2") with { Decision = rejected }, Done("3") with { Decision = approved }], [], [], [], null, null);
+
+        var report = PoolRunner.Report(result, _at);
+
+        Assert.Contains("Merges without a reviewer verdict or gate verdict: 2 (target: 0).", report, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_report_section_reads_empty_when_nothing_was_self_answered()
     {
         var result = new PoolRunResult([], [], [], [], null, null)

@@ -1830,6 +1830,9 @@ public sealed class PoolRunner(
             text.AppendLine($"**{result.StoppedBecause}**");
         }
 
+        var unreviewed = MergesWithoutVerdict(result);
+        text.AppendLine();
+        text.AppendLine($"Merges without a reviewer verdict or gate verdict: {unreviewed.ToString(CultureInfo.InvariantCulture)} (target: 0).");
         Section(text, "Done (drafts waiting for a person)", result.Done.Select(r => $"{r.WorkItemId}: {r.Message}{Where(r)}"));
         Section(text, "Rejected", result.Rejected.Select(r => $"{r.WorkItemId}: {r.Message}{Where(r)}"));
         Section(text, "Needs a person", result.NeedsHuman.Select(r => $"{r.WorkItemId}: {r.Message}"));
@@ -1843,6 +1846,16 @@ public sealed class PoolRunner(
         text.AppendLine();
         text.AppendLine($"Agent runs used: {result.AgentRuns.ToString(CultureInfo.InvariantCulture)}.");
         return text.ToString();
+    }
+
+    /// <summary>
+    /// Done results with no gate decision (null) or a decision that is not an approval. The gate rejects a change
+    /// without a reviewer verdict, so an approving decision proves both verdicts exist. The target is 0.
+    /// </summary>
+    public static int MergesWithoutVerdict(PoolRunResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return result.Done.Count(r => r.Decision is null || r.Decision.Outcome != Gate.GateOutcome.Passed);
     }
 
     private static string Where(ImplementResult r) =>
