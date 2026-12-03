@@ -191,12 +191,21 @@ public enum ReviewVerdict
     RequestChanges,
 }
 
-/// <summary>The reviewer's verdict. <paramref name="Findings"/> are the blocking ones (they make request-changes); <paramref name="Notes"/> are non-blocking remarks that go into the draft and never block. <paramref name="AcceptanceTestResults"/> is its confirmed or corrected status per acceptance test (null: none given).</summary>
+/// <summary>A reviewer finding that code dropped, with the reason. It is not sent to the implementer and not counted; it stays in the report so a rejection can be understood and the reviewer measured.</summary>
+public sealed record DroppedFinding(string Finding, string Reason);
+
+/// <summary>
+/// The reviewer's verdict. <paramref name="Findings"/> are the blocking ones that survived the evidence filter (blocker or major);
+/// <paramref name="Notes"/> are non-blocking remarks, with the minor findings in one summary entry, that go into the draft and never block.
+/// <paramref name="AcceptanceTestResults"/> is its confirmed or corrected status per acceptance test (null: none given).
+/// <paramref name="Dropped"/> are the findings code dropped (null: none). The verdict is the model's own: the filter never changes it.
+/// </summary>
 public sealed record ReviewResult(
     ReviewVerdict Verdict,
     IReadOnlyList<string> Findings,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Notes = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Notes = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<DroppedFinding>? Dropped = null);
 
 /// <summary>The implementer's self-review. <paramref name="AcceptanceTestResults"/> is its status per acceptance test (null: none given).</summary>
 public sealed record SelfReview(string Summary, IReadOnlyList<string> TestsThatProveIt, IReadOnlyList<string> Doubts, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null);
@@ -226,8 +235,8 @@ public sealed record AtResult(string AcceptanceTest, AtStatus Status, string? De
     };
 }
 
-/// <summary>One finding of the second opinion, with the line it cites.</summary>
-public sealed record SecondOpinionFinding(string File, int Line, string Text);
+/// <summary>One finding of the second opinion: the line it cites, the failing scenario or the rule id, and the fix.</summary>
+public sealed record SecondOpinionFinding(string File, int Line, string Text, string? Scenario = null, string? RuleId = null, string? Fix = null);
 
 /// <summary>
 /// The advisory second opinion of a different model (see <see cref="Config.SecondOpinionConfig"/>). It is shown with the draft
