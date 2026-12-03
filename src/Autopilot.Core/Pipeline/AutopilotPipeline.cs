@@ -1014,7 +1014,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     // One build or test command of the checks after a slice or a fix. The test command gets the gate's rule for flaky
     // tests (D-029): few failed tests are run once more alone. What was flaky is logged and kept in <outputBase>-flaky.txt.
-    private async Task<SliceCommandResult> RunCheckAsync(string id, string label, string name, string command, string worktree, string outputBase, CancellationToken ct)
+    private async Task<SliceCommandResult> RunCheckAsync(string id, string label, string name, string command, string worktree, string outputBase, CancellationToken ct, string? testCommand = null)
     {
         if (name != "test")
         {
@@ -1028,7 +1028,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 var ran = await RunCommandAsync(line, worktree, token).ConfigureAwait(false);
                 return new Process.ProcessResult(ran.Succeeded ? 0 : 1, ran.Output, string.Empty, ran.Output, false, TimeSpan.Zero);
             };
-        var tests = await new GateFactsCollector(_git, _config, options.WorktreeRoot).RunTestsAsync(id, label, worktree, shell, ct).ConfigureAwait(false);
+        var tests = await new GateFactsCollector(_git, _config, options.WorktreeRoot).RunTestsAsync(id, label, worktree, shell, ct, testCommand).ConfigureAwait(false);
         if (tests.FlakyTests.Count > 0)
         {
             Write($"{id}: {label}: flaky, passed when run again alone: {string.Join(", ", tests.FlakyTests)}");
