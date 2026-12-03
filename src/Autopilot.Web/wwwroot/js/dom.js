@@ -151,7 +151,7 @@ export function liveIndicator({ every = 10, onRefresh } = {}) {
     timer = setInterval(() => (globalThis.document && document.hidden ? undefined : run().catch(() => {})), every * 1000);
     if (timer && typeof timer.unref === 'function') timer.unref();
   };
-  el.stop = () => { if (timer) clearInterval(timer); timer = null; if (mounted === el) { mounted = null; const slot = globalThis.document && document.getElementById(LIVE_SLOT); if (slot) { slot.replaceChildren(); slot.hidden = true; } } };
+  el.stop = () => { if (timer) clearInterval(timer); timer = null; if (mounted === el) { mounted = null; const slot = globalThis.document && document.getElementById(LIVE_SLOT); if (slot) { slot.replaceChildren();} } };
   return el;
 }
 
