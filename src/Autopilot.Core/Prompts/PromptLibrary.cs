@@ -201,7 +201,8 @@ public static class PromptLibrary
         SliceStep? slice = null,
         IReadOnlyList<string>? redTests = null,
         IReadOnlyList<string>? blockedPaths = null,
-        CheckFailure? checkFailure = null)
+        CheckFailure? checkFailure = null,
+        bool fixStep = false)
     {
         var text = new StringBuilder();
         if (conflicts is null && slice is not null)
@@ -394,6 +395,11 @@ public static class PromptLibrary
             AppendRedTests(text, redTests);
         }
 
+        if (fixStep || redTests is { Count: > 0 })
+        {
+            AppendFixStepRules(text);
+        }
+
         text.Append(context?.Render(AgentRole.Implementer));
         return text.ToString();
     }
@@ -459,7 +465,11 @@ public static class PromptLibrary
             text.AppendLine($"- `{file}`");
         }
 
-        text.AppendLine();
+    }
+
+    /// <summary>The rules of the fix step: they hold whether or not it has red tests.</summary>
+    private static void AppendFixStepRules(StringBuilder text)
+    {
         text.AppendLine("## Fix step rules");
         text.AppendLine();
         text.AppendLine("- Read the decision records for the area before coding.");

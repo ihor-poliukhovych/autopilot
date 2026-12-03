@@ -260,6 +260,20 @@ public sealed class ExistingTestGuardTests
     }
 
     [Fact]
+    public void The_fix_prompt_carries_the_rules_without_red_tests()
+    {
+        var item = new WorkItem("1", "Add", "Body", []);
+        var triage = new TriageResult(TriageLabel.AgentReady, "Clear.", ["Add returns 5"], RiskLevel.Low);
+
+        var prompt = PromptLibrary.ImplementerPrompt(item, triage, ["src/**"], new CommandsConfig(), fixStep: true);
+
+        Assert.Contains("## Fix step rules", prompt, StringComparison.Ordinal);
+        Assert.Contains("Do not replace the task's check with an easier one", prompt, StringComparison.Ordinal);
+        Assert.Contains("ask a question that names the record", prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("Red tests are fixed", prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_prompt_without_red_tests_has_no_fix_step_rules()
     {
         var item = new WorkItem("1", "Add", "Body", []);
