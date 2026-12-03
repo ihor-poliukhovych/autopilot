@@ -144,6 +144,9 @@ public sealed class PoolRunOptions
 
     /// <summary>Tells an outside tool when a task reaches a final state (the project webhook). Null sends nothing.</summary>
     public Notifications.ITaskNotifier? Notifier { get; init; }
+
+    /// <summary>Runs the project's <c>sync.onChange</c> command when a task with an external id changes state. Null runs nothing.</summary>
+    public Autopilot.Core.Sync.ITaskSyncPublisher? Sync { get; init; }
 }
 
 /// <summary>
@@ -322,9 +325,51 @@ public sealed class PoolRunner(
             }));
         }
 
+        // The sync command (sync.onChange) runs the same way: beside the pool, its failure caught here.
+        void SyncTask(string taskId, string syncEvent, string state, string? branch = null, string? pullRequest = null, string? reason = null)
+        {
+            if (_options.Sync is not { } publisher)
+            {
+                return;
+            }
+
+            deliveries.Add(Task.Run(async () =>
+            {
+                try
+                {
+                    await publisher.PublishAsync(new Autopilot.Core.Sync.TaskSyncEvent(taskId, syncEvent, state, branch, pullRequest, reason), CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // A publisher must not throw; if it does, the pool still goes on.
+                }
+            }));
+        }
+
+        if (_options.Sync is { } syncPublisher)
+        {
+            // What an earlier run left in the sync outbox goes out now, beside the pool.
+            deliveries.Add(Task.Run(async () =>
+            {
+                try
+                {
+                    await syncPublisher.FlushPendingAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // A publisher must not throw; if it does, the pool still goes on.
+                }
+            }));
+        }
+
         Record(PoolRunEvent.Enqueue);
         Record(PoolRunEvent.Start);
         var queue = (await DropGoneAsync(pool.List().Select(e => e.WorkItemId).ToList(), ct).ConfigureAwait(false)).ToList();
+        foreach (var queuedId in queue)
+        {
+            SyncTask(queuedId, Autopilot.Core.Config.SyncEvents.Queued, "queued");
+        }
+
         var done = new List<ImplementResult>();
         var rejected = new List<ImplementResult>();
         var needsHuman = new List<ImplementResult>();
@@ -659,6 +704,7 @@ public sealed class PoolRunner(
                     var slot = Enumerable.Range(1, slots).First(n => running.Values.All(r => r.Slot != n));
                     state?.SetSlot(id, "running", $"slot {slot}", started);
                     Record(PoolRunEvent.SlotGranted, id, $"slot {slot}");
+                    SyncTask(id, Autopilot.Core.Config.SyncEvents.Started, "started");
                     running[Work(id, unattended, (w, k) => Reserve(w, k), decisions, bugs, cleanedUp, () => Interlocked.Increment(ref decisionsMade), Record, AheadWaitAsync, stopNow.Token)] = (id, started, slot);
                 }
             }
@@ -804,6 +850,29 @@ public sealed class PoolRunner(
                         BucketNeedsHuman or BucketParked => WebhookEvents.NeedsHuman,
                         _ => WebhookEvents.Failed,
                     }, outcome.Result?.Location);
+
+                    switch (outcome.Bucket)
+                    {
+                        case BucketDone:
+                            if (!string.IsNullOrWhiteSpace(outcome.Result?.Location))
+                            {
+                                SyncTask(doneId, Autopilot.Core.Config.SyncEvents.PullRequest, "pull-request", outcome.Result?.BranchName, outcome.Result?.Location);
+                            }
+
+                            SyncTask(doneId, Autopilot.Core.Config.SyncEvents.Merged, "merged", outcome.Result?.BranchName, outcome.Result?.Location, outcome.Message);
+                            SyncTask(doneId, Autopilot.Core.Config.SyncEvents.Done, "done", outcome.Result?.BranchName, outcome.Result?.Location);
+                            break;
+                        case BucketNeedsHuman:
+                        case BucketParked:
+                            SyncTask(doneId, Autopilot.Core.Config.SyncEvents.NeedsHuman, "needs-human", outcome.Result?.BranchName, outcome.Result?.Location,
+                                outcome.Message ?? outcome.Result?.Message);
+                            break;
+                        default:
+                            SyncTask(doneId, Autopilot.Core.Config.SyncEvents.Failed, "failed", outcome.Result?.BranchName, outcome.Result?.Location,
+                                outcome.Message ?? outcome.Result?.Message);
+                            break;
+                    }
+
                     break;
             }
         }
