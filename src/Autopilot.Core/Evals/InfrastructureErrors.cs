@@ -37,6 +37,11 @@ public static class InfrastructureErrors
             return UsageLimit.Reason;
         }
 
+        if (Facts.GateTimeout.Reason(message) is { } gateTimeout)
+        {
+            return gateTimeout;
+        }
+
         foreach (var (needle, reason) in Patterns)
         {
             if (message.Contains(needle, StringComparison.OrdinalIgnoreCase))

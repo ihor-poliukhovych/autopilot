@@ -58,6 +58,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0031](0031-the-approval-tier-of-a-change-is-advice-computed-from-its-paths.md) | The approval tier of a change is advice, computed from its paths | accepted | 2026-12-03 |
 | [0030](0030-knowledge-base-changes-go-to-a-kb-updates-branch-and-a-draft-pull-request.md) | Knowledge base changes go to a kb/updates branch and a draft pull request | accepted | 2026-11-28 |
 | [0032](0032-a-secret-goes-only-to-its-own-host-checked-in-code.md) | A secret goes only to its own host, checked in code | accepted | 2026-12-03 |
+| [0033](0033-a-gate-command-that-times-out-is-an-infrastructure-stop-not-a-task-failure.md) | A gate command that times out is an infrastructure stop, not a task failure | accepted | 2026-12-03 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number
