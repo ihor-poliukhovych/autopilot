@@ -19,6 +19,45 @@ public sealed record GateReportEvidence(
     int ReviewFindings,
     int TestLinesAdded);
 
+/// <summary>The approval tier of the diff and the people it asks for. Advice only: it never changes the gate outcome.</summary>
+public sealed record GateReportApproval(string Tier, int RequiredPeople, IReadOnlyList<string> RequiredGroups, bool BotMayApprove, int PeopleWithFindings, bool OpenFindings, string Line)
+{
+    public static GateReportApproval From(ApprovalTierResult tier, bool openFindings)
+    {
+        var people = tier.PeopleFor(openFindings);
+        var groups = tier.RequiredGroups.Count == 0 ? string.Empty : $", one from {string.Join(" / ", tier.RequiredGroups)}";
+        var bot = tier.BotMayApprove ? "; the automated review may approve" : string.Empty;
+        var extra = openFindings && tier.EscalateOnFindings > 0 ? " (open review findings)" : string.Empty;
+        var line = $"{tier.Tier}: {people} {(people == 1 ? "person" : "people")} needed{extra}{groups}{bot}. A person still merges.";
+        return new GateReportApproval(tier.Tier, tier.RequiredPeople, tier.RequiredGroups, tier.BotMayApprove, people, openFindings, line);
+    }
+
+    /// <summary>The one-line approval advice stored in the <c>gate.json</c> of a run folder, or null when there is none or it cannot be read.</summary>
+    public static string? ReadLine(string runFolder)
+    {
+        try
+        {
+            var file = System.IO.Path.Combine(runFolder, GateReport.FileName);
+            if (!File.Exists(file))
+            {
+                return null;
+            }
+
+            using var json = JsonDocument.Parse(File.ReadAllText(file));
+            return json.RootElement.TryGetProperty("approval", out var approval)
+                && approval.ValueKind == JsonValueKind.Object
+                && approval.TryGetProperty("line", out var line)
+                && line.ValueKind == JsonValueKind.String
+                    ? line.GetString()
+                    : null;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+}
+
 /// <summary>
 /// The gate's decision together with the facts it decided on. Written as <c>gate.json</c> next to
 /// <c>PULL_REQUEST.md</c> or <c>REJECTED.md</c>, so a person can check the decision without re-running it.
@@ -38,7 +77,8 @@ public sealed record GateReport(
     int SkipsAdded,
     bool TestCountsKnown,
     GateReportEvidence Evidence,
-    IReadOnlyList<GateFinding>? Warnings = null)
+    IReadOnlyList<GateFinding>? Warnings = null,
+    GateReportApproval? Approval = null)
 {
     public const string FileName = "gate.json";
 
@@ -82,7 +122,10 @@ public sealed record GateReport(
                 evidence?.Review is null ? null : evidence.Review.Verdict == ReviewVerdict.Approve ? "approve" : "request-changes",
                 evidence?.Review?.Findings.Count ?? 0,
                 files.Where(f => f.Test && f.Kind != FileChangeKind.Deleted).Sum(f => f.Added)),
-            decision.Warnings);
+            decision.Warnings,
+            GateReportApproval.From(
+                ApprovalTierClassifier.Classify(files.Select(f => f.Path).Concat(files.Where(f => f.OldPath is not null).Select(f => f.OldPath!)), config),
+                (evidence?.Review?.Findings.Count ?? 0) > 0));
     }
 
     public string ToJson() => JsonSerializer.Serialize(this, ConfigLoader.JsonOptions);
@@ -111,6 +154,11 @@ public sealed record GateReport(
         text.AppendLine($"| Triage | {Evidence.Triage ?? "none"} |");
         text.AppendLine($"| Self-review | {(Evidence.SelfReviewPresent ? "present" : "missing")} |");
         text.AppendLine($"| Reviewer | {Evidence.ReviewVerdict ?? "no review"} |");
+        if (Approval is not null)
+        {
+            text.AppendLine($"| Approval tier (advice only) | {Approval.Line} |");
+        }
+
         text.AppendLine();
         if (Files.Count > 0)
         {

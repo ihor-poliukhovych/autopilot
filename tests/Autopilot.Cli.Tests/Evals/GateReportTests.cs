@@ -70,6 +70,29 @@ public sealed class GateReportTests
     }
 
     [Fact]
+    public void Report_shows_the_approval_tier_as_advice_and_the_outcome_does_not_depend_on_it()
+    {
+        var plain = new AutopilotConfig();
+        var strict = new AutopilotConfig
+        {
+            Approval = new ApprovalConfig { Tiers = [new ApprovalTierRule { Name = "everything", Paths = ["**"], RequiredPeople = 9 }] },
+        };
+
+        var decisionPlain = MergeGate.Evaluate(Input(), plain);
+        var decisionStrict = MergeGate.Evaluate(Input(), strict);
+        var report = GateReport.Create(Input(), decisionPlain, plain);
+        var strictReport = GateReport.Create(Input(), decisionStrict, strict);
+
+        Assert.Equal(decisionPlain.Outcome, decisionStrict.Outcome);
+        Assert.Equal(decisionPlain.Findings.Select(f => f.RuleId), decisionStrict.Findings.Select(f => f.RuleId));
+        Assert.Equal(report.Outcome, strictReport.Outcome);
+        Assert.Contains("| Approval tier (advice only) | code: 1 person needed.", report.FactsTable());
+        Assert.Contains("everything: 9 people needed.", strictReport.FactsTable());
+        using var json = JsonDocument.Parse(report.ToJson());
+        Assert.Equal("code", json.RootElement.GetProperty("approval").GetProperty("tier").GetString());
+    }
+
+    [Fact]
     public void Unknown_test_counts_are_said_plainly()
     {
         var input = Input() with { Tests = new TestFacts(true, false, 0, 0, 0, "log", TestCountsKnown: false) };
