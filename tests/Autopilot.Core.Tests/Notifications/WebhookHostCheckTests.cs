@@ -1,4 +1,3 @@
-#if SLICE5_WEBHOOK_HOST_CHECK
 using System.Net;
 using Autopilot.Core.Config;
 using Autopilot.Core.Notifications;
@@ -80,4 +79,3 @@ public class WebhookHostCheckTests
         Assert.Equal(1, handler.Calls);
     }
 }
-#endif

@@ -218,14 +218,34 @@ public class GitHubToolConnectorTests
     [Fact]
     public async Task A_target_on_another_host_is_refused_and_no_request_is_sent()
     {
-        // Through the connector's own check: a base address on a host other than the one the guard is told to allow.
+        // Through the connector itself, with the handler wired: a plain-http base address on a remote host is not an allowed
+        // target for the token, so the call is refused before any request exists.
         var handler = new FakeHandler(HttpStatusCode.Created, "{}");
-        var target = new Uri("https://evil.example/repos/acme/widgets/issues");
-        var ex = Assert.Throws<InvalidOperationException>(() =>
-            Autopilot.Core.Net.OutboundHostGuard.EnsureAllowed(target, "GitHub token", "api.github.com", "api.github.test"));
-        Assert.Contains("evil.example", ex.Message);
+        var registry = new ToolRegistry();
+        registry.AddConnector(new GitHubToolConnector("acme", "widgets", EnvVar,
+            new HttpClient(handler) { BaseAddress = new Uri("http://api.evil.example/") }, n => n == EnvVar ? FakeToken : null));
+        registry.Enable(GitHubToolConnector.CreateIssueTool);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            registry.InvokeAsync(GitHubToolConnector.CreateIssueTool, JsonNode.Parse("""{"title":"t"}""")));
+
+        Assert.Contains("api.evil.example", ex.Message);
+        Assert.Contains("Nothing was sent", ex.Message);
+        Assert.DoesNotContain(FakeToken, ex.Message);
         Assert.Empty(handler.Requests);
-        await Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task Without_a_base_address_the_token_goes_only_to_api_github_com()
+    {
+        var handler = new FakeHandler(HttpStatusCode.Created, """{"number":1,"html_url":"u"}""");
+        var registry = new ToolRegistry();
+        registry.AddConnector(new GitHubToolConnector("acme", "widgets", EnvVar, new HttpClient(handler), n => n == EnvVar ? FakeToken : null));
+        registry.Enable(GitHubToolConnector.CreateIssueTool);
+
+        await registry.InvokeAsync(GitHubToolConnector.CreateIssueTool, JsonNode.Parse("""{"title":"t"}"""));
+
+        Assert.Equal("api.github.com", Assert.Single(handler.Requests).Uri!.Host);
     }
 
     [Theory]
