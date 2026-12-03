@@ -30,7 +30,7 @@ public sealed class SyncOutboxTests : IDisposable
     /// <summary>A fake command that appends its standard input to <see cref="Out"/>.</summary>
     private string AppendStdin => OperatingSystem.IsWindows() ? $"findstr \"^\" >> \"{Out}\"" : $"cat >> \"{Out}\"";
 
-    private int Deliveries => File.Exists(Out) ? File.ReadAllLines(Out).Count(l => l.Contains("idempotencyKey", StringComparison.Ordinal)) : 0;
+    private int Deliveries => File.Exists(Out) ? System.Text.RegularExpressions.Regex.Count(File.ReadAllText(Out), "\"idempotencyKey\"") : 0;
 
     private static LocalTask Task(int number) => new(
         number, "Fix the login", "body", false, [], "jira:ABC-12", null, "person",

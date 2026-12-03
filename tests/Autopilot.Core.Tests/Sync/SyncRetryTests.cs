@@ -73,7 +73,7 @@ public sealed class SyncRetryTests : IDisposable
         await service.PublishAsync(new TaskSyncEvent("7", SyncEvents.Started, "started"), CancellationToken.None);
 
         Assert.Equal(2, _waits.Count);
-        Assert.Equal(1, File.ReadAllLines(Out).Count(l => l.Contains("idempotencyKey", StringComparison.Ordinal)));
+        Assert.Equal(1, System.Text.RegularExpressions.Regex.Count(File.ReadAllText(Out), "\"idempotencyKey\""));
         Assert.Empty(new SyncOutbox(OutboxFolder).Pending());
         Assert.Equal(3, Assert.Single(new SyncOutbox(OutboxFolder).All()).Attempts);
     }
