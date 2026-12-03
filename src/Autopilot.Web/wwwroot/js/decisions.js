@@ -1,6 +1,7 @@
 import { get, post, put, del } from './api.js';
 import { h, clear, toast, emptyState, ask, badge, busy } from './dom.js';
 import { renderMarkdown } from './taskedit-editor.js';
+import { savedText, pendingNote, pendingBadge } from './kb-updates.js';
 import {
   recordHref, fileFromRest, filterRecords, missingHeadings, statusTone, statusText, linkRecords, fileOfAddress,
   supersedeChoices, defaultReplacement, changedLine, withoutTitle, STATUS_FILTERS,
@@ -13,7 +14,8 @@ const api = key => `/projects/${encodeURIComponent(key)}/decisions`;
 /**
  * The Decisions page: the architecture decision records (markdown files in adr.path) of the project. The list sits in the
  * 420px left column, the reader in the wide right column; the layout and the phone behaviour are the Knowledge page's.
- * Every change is a file change in the working tree; nothing is committed, and the page lists the changed files.
+ * Every change goes to the kb/updates branch and its one draft pull request (ADR 0030); rows that wait show "Pending in PR #N".
+ * A project without a remote keeps the changes as uncommitted files and the page lists them.
  */
 export async function render(ctx) {
   const { view, key } = ctx;
@@ -28,7 +30,7 @@ export async function render(ctx) {
   const phone = () => globalThis.matchMedia?.('(max-width: 640px)').matches === true;
 
   // mode: 'read', 'edit' (the selected record) or 'new' (the title form).
-  const page = { selected: fileFromRest(ctx.rest), items: [], changed: null, folder: 'docs/adr', exists: true, mode: 'read', dirty: false, q: '', status: '' };
+  const page = { selected: fileFromRest(ctx.rest), items: [], changed: null, pending: null, pullRequest: false, folder: 'docs/adr', exists: true, mode: 'read', dirty: false, q: '', status: '' };
   if (page.selected) setScreen('entry');
 
   const showList = () => { setScreen('list'); search.focus?.(); };
@@ -42,7 +44,7 @@ export async function render(ctx) {
   const listBox = h('div', { 'data-part': 'dec-list' });
   search.addEventListener('input', () => { page.q = search.value; paintList(); });
   filter.addEventListener('change', () => { page.status = filter.value; paintList(); });
-  const changedBox = h('section', { class: 'card dec-changes', 'data-part': 'dec-changes', 'aria-label': 'Uncommitted changes' });
+  const changedBox = h('section', { class: 'card dec-changes', 'data-part': 'dec-changes', 'aria-label': 'Changes waiting for a merge' });
   left.append(
     h('section', { class: 'card kb-tree-card' },
       h('div', { class: 'kb-head' }, h('h2', {}, 'Decisions'), count, h('span', { class: 'kb-head-actions' }, newBtn)),
@@ -66,14 +68,20 @@ export async function render(ctx) {
       },
       h('span', { class: 'dec-num mono' }, r.number),
       h('span', { class: 'dec-title' }, r.title),
-      h('span', { class: 'dec-meta' }, badge(statusText(r), statusTone(r.statusKind)), r.date ? h('span', { class: 'muted small' }, r.date) : null))))));
+      h('span', { class: 'dec-meta' }, badge(statusText(r), statusTone(r.statusKind)), pendingBadge(page.pending, `${page.folder}/${r.file}`), r.date ? h('span', { class: 'muted small' }, r.date) : null))))));
   }
 
-  // What is still to commit: the changed files of the folder, and what the page does and does not do with git.
+  // What waits for a merge: the pull request with its files, or, without a remote, the uncommitted files of the folder.
   function paintChanged() {
     clear(changedBox);
+    if (page.pullRequest) {
+      changedBox.append(h('h2', {}, 'Pull request'),
+        h('p', { class: 'small' }, `Changes to ${page.folder} are committed to one branch and collected in one draft pull request. A person merges it; the page never merges. Agent runs read the merged files.`));
+      changedBox.append(pendingNote(page.pending) || h('p', { class: 'muted small', 'data-part': 'dec-changes-none' }, 'Nothing waits for a merge.'));
+      return;
+    }
     changedBox.append(h('h2', {}, 'Not committed'),
-      h('p', { class: 'small' }, `Changes are saved as files in ${page.folder} and stay in the project folder. Commit them in a pull request: the page never runs git. Agent runs read the committed files, so a change counts for them once it is merged.`));
+      h('p', { class: 'small' }, `This project has no remote to open a pull request on. Changes are saved as files in ${page.folder} and stay uncommitted in the project folder: commit them yourself. Agent runs read the committed files.`));
     if (page.changed === null) changedBox.append(h('p', { class: 'muted small', 'data-part': 'dec-changes-unknown' }, 'The changed files cannot be read (the folder is not a git repository).'));
     else if (!page.changed.length) changedBox.append(h('p', { class: 'muted small', 'data-part': 'dec-changes-none' }, 'No file in this folder differs from the last commit.'));
     else changedBox.append(h('ul', { class: 'dec-changed mono small', 'data-part': 'dec-changed' }, page.changed.map(c => h('li', {}, changedLine(c)))));
@@ -84,10 +92,12 @@ export async function render(ctx) {
       const data = await get(api(key));
       page.items = data.items || [];
       page.changed = data.changed ?? null;
+      page.pending = data.pending || null;
+      page.pullRequest = data.pullRequest === true;
       page.folder = data.path || page.folder;
       page.exists = data.exists !== false;
     } catch (e) {
-      page.items = []; page.changed = null;
+      page.items = []; page.changed = null; page.pending = null;
       toast(e.message, true);
     }
     paintList();
@@ -180,7 +190,7 @@ export async function render(ctx) {
       try {
         const result = await busy(save, () => put(`${api(key)}/record`, { file: record.file, markdown: area.value, version }));
         version = result.version; saved = area.value; page.dirty = false;
-        toast(`Saved ${record.file} (not committed).`);
+        toast(savedText(`Saved ${record.file}.`, result.update));
         page.mode = 'read';
         await loadList();
         await select(record.file, { force: true });
@@ -213,7 +223,7 @@ export async function render(ctx) {
       if (!title.value.trim()) { error.textContent = 'The title must not be empty.'; error.hidden = false; title.focus(); return; }
       try {
         const record = await busy(create, () => post(`${api(key)}/record`, { title: title.value }));
-        toast(`Created ${record.file} (not committed).`);
+        toast(savedText(`Created ${record.file}.`, record.update));
         page.mode = 'edit';
         await loadList();
         await select(record.file, { force: true, keepMode: true });
@@ -249,15 +259,16 @@ export async function render(ctx) {
     });
     if (!ok) return;
     if (button) button.disabled = true;
+    let superseded = null;
     try {
-      await post(`${api(key)}/supersede`, { file: record.file, by: pick.value, version: record.version });
+      superseded = await post(`${api(key)}/supersede`, { file: record.file, by: pick.value, version: record.version });
     } catch (e) {
       if (button) button.disabled = false;
       announce.textContent = `Supersede failed: ${e.message}`;
       toast(e.message, true);
       return;
     }
-    toast(`${record.number} is superseded by ${pick.value} (not committed).`);
+    toast(savedText(`${record.number} is superseded by ${pick.value}.`, superseded?.update));
     await loadList();
     await select(record.file, { force: true });
   }
@@ -280,15 +291,16 @@ export async function render(ctx) {
     });
     if (!ok) return;
     if (button) button.disabled = true;
+    let deleted = null;
     try {
-      await del(`${api(key)}/record?file=${encodeURIComponent(record.file)}&version=${encodeURIComponent(record.version ?? '')}`);
+      deleted = await del(`${api(key)}/record?file=${encodeURIComponent(record.file)}&version=${encodeURIComponent(record.version ?? '')}`);
     } catch (e) {
       if (button) button.disabled = false;
       announce.textContent = `Delete failed: ${e.message}`;
       toast(e.message, true);
       return;
     }
-    toast(`Deleted ${record.file} (not committed).`);
+    toast(savedText(`Deleted ${record.file}.`, deleted?.update));
     await loadList();
     await select(null, { force: true });
     announce.textContent = `Deleted ${record.file}`;

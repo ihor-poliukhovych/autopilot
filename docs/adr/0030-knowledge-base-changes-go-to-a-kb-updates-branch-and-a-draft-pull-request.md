@@ -40,10 +40,9 @@ Good: history and review come for free, and nothing is lost or left loose in a w
 Bad: there is one long-lived pull request that a person has to merge regularly, and agents see changes
 only after the merge.
 
-Not built yet: the Decisions page (PR 162) and the Knowledge page currently keep their edits as
-uncommitted changes in the project folder. Both must move to the `kb/updates` branch and draft pull
-request flow described here. No open task for that implementation exists at the time of writing (checked
-in the open task list on 3 December 2026).
+Built (task 683): saving an entry, accepting a proposal and New, Edit, Supersede and Delete on the Decisions page
+write on the `kb/updates` branch and open or update the draft pull request. See docs/KNOWLEDGE.md. The command line
+`kb proposals accept` still writes uncommitted files in the project folder.
 
 ## Alternatives considered
 

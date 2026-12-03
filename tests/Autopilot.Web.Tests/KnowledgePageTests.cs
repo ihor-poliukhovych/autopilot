@@ -177,7 +177,7 @@ public sealed class KnowledgePageTests
 
         var done = r.GetProperty("afterDelete");
         Assert.Equal(2, done.GetProperty("deletes").GetArrayLength());
-        Assert.Equal("Deleted docs/knowledge/coding-style.md (not committed).", done.GetProperty("toast").GetString());
+        Assert.Equal("Deleted docs/knowledge/coding-style.md. Not committed: this project has no remote, so the files stay as uncommitted changes.", done.GetProperty("toast").GetString());
         Assert.True(done.GetProperty("treeReloaded").GetBoolean());
         Assert.False(done.GetProperty("reader").GetBoolean());
         Assert.True(done.GetProperty("proposals").GetBoolean());

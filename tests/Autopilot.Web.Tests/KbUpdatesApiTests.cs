@@ -1,0 +1,299 @@
+using System.Diagnostics;
+using System.Net;
+using Autopilot.Core.Knowledge;
+
+namespace Autopilot.Web.Tests;
+
+/// <summary>
+/// ADR 0030: saving a knowledge entry, accepting a proposal and editing a decision record commit to the branch for the
+/// knowledge base and open or update ONE draft pull request. The tests use a temp git repository with a bare remote and a
+/// fake publisher; they never touch the live workspace or a real remote.
+/// </summary>
+public sealed class KbUpdatesApiTests
+{
+    private const string Entry = "/api/projects/demo/kb/entry";
+    private const string Branch = "autopilot/kb/updates";
+    private const string Path1 = "docs/knowledge/rules/a.md";
+
+    private sealed class FakePullRequests : IKbPullRequests
+    {
+        public List<KbPullRequestRequest> Requests { get; } = [];
+
+        public Exception? Failure { get; set; }
+
+        public Task<KbPullRequest> EnsureDraftAsync(KbPullRequestRequest request, CancellationToken ct)
+        {
+            if (Failure is not null) throw Failure;
+            Requests.Add(request);
+            // A second request for the same branch updates the pull request, as the real publishers do.
+            var created = Requests.Count(r => r.Branch == request.Branch) == 1;
+            return Task.FromResult(new KbPullRequest(42, "https://example.test/pr/42", created));
+        }
+    }
+
+    private sealed record Repo(string Folder, string Remote);
+
+    // Git writes its object files read-only, which a plain recursive delete cannot remove on Windows.
+    private sealed class GitCleanup(UiFixture ui) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            var root = Path.GetDirectoryName(ui.RepoFolder)!;
+            if (Directory.Exists(root))
+            {
+                foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+                {
+                    File.SetAttributes(file, FileAttributes.Normal);
+                }
+            }
+
+            await ui.DisposeAsync();
+        }
+    }
+
+    private static string Git(string folder, params string[] args)
+    {
+        var info = new ProcessStartInfo("git") { WorkingDirectory = folder, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var a in args) info.ArgumentList.Add(a);
+        using var process = Process.Start(info)!;
+        var output = process.StandardOutput.ReadToEnd();
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, $"git {string.Join(' ', args)}: {error}");
+        return output.Trim();
+    }
+
+    // Replaces the fake .git of the fixture with a real repository on main that has a bare remote called origin.
+    private static async Task<(UiFixture Ui, Repo Repo, FakePullRequests Prs)> StartAsync(bool withRemote = true)
+    {
+        var prs = new FakePullRequests();
+        var ui = new UiFixture(kbPullRequests: prs);
+        await ui.CreateProjectAsync();
+        var folder = ui.RepoFolder;
+        Directory.Delete(Path.Combine(folder, ".git"), recursive: true);
+        Git(folder, "init", "-q", "-b", "main");
+        Git(folder, "config", "core.autocrlf", "false");
+        Git(folder, "config", "user.name", "Pat Person");
+        Git(folder, "config", "user.email", "pat@example.test");
+        File.WriteAllText(Path.Combine(folder, "README.md"), "# Demo\n");
+        Git(folder, "add", "--all");
+        Git(folder, "commit", "-q", "-m", "chore: start");
+        var remote = Path.Combine(Path.GetDirectoryName(folder)!, "remote.git");
+        if (withRemote)
+        {
+            Directory.CreateDirectory(remote);
+            Git(remote, "init", "-q", "--bare", "-b", "main");
+            Git(folder, "remote", "add", "origin", remote);
+            Git(folder, "push", "-q", "-u", "origin", "main");
+        }
+
+        return (ui, new Repo(folder, remote), prs);
+    }
+
+    private static object Body(string path = Path1, string title = "Alpha", string? version = null, string markdown = "Body A\n") =>
+        new { path, title, kind = "rule", tags = new[] { "x" }, markdown, version };
+
+    private static string RemoteHeads(Repo repo) => Git(repo.Remote, "for-each-ref", "--format=%(refname:short) %(objectname:short)", "refs/heads");
+
+    [Fact]
+    public async Task Saving_an_entry_commits_on_the_branch_pushes_it_and_opens_one_draft_pull_request()
+    {
+        var (ui, repo, prs) = await StartAsync();
+        await using var _ = new GitCleanup(ui);
+        var mainBefore = Git(repo.Remote, "rev-parse", "main");
+
+        var (status, body) = await ui.SendAsync(HttpMethod.Post, Entry, Body());
+
+        Assert.Equal(HttpStatusCode.Created, status);
+        var update = body.GetProperty("update");
+        Assert.Equal("pull-request", update.GetProperty("mode").GetString());
+        Assert.Equal(Branch, update.GetProperty("branch").GetString());
+        Assert.Equal(42, update.GetProperty("number").GetInt32());
+        Assert.Equal(Path1, update.GetProperty("files")[0].GetProperty("path").GetString());
+        // The base branch and the project's checked-out branch are untouched; the file is only on the branch.
+        Assert.Equal(mainBefore, Git(repo.Remote, "rev-parse", "main"));
+        Assert.Equal("main", Git(repo.Folder, "rev-parse", "--abbrev-ref", "HEAD"));
+        Assert.False(File.Exists(Path.Combine(repo.Folder, Path1)));
+        Assert.Contains("Body A", Git(repo.Remote, "show", $"{Branch}:{Path1}"));
+        // The commit is the person's own git identity, with a conventional title.
+        Assert.Equal("Pat Person <pat@example.test>", Git(repo.Remote, "log", "-1", "--format=%an <%ae>", Branch));
+        Assert.StartsWith("docs(kb): add knowledge entry", Git(repo.Remote, "log", "-1", "--format=%s", Branch));
+        var request = Assert.Single(prs.Requests);
+        Assert.Equal(Branch, request.Branch);
+        Assert.Equal("main", request.BaseBranch);
+        Assert.Equal("[autopilot] Knowledge base updates", request.Title);
+        Assert.Contains(Path1, request.Body);
+        // The page's list shows the file as pending in the pull request.
+        var (_, tree) = await ui.GetAsync("/api/projects/demo/kb/tree");
+        Assert.Equal(42, tree.GetProperty("pending").GetProperty("number").GetInt32());
+        Assert.Contains("Alpha", tree.ToString());
+    }
+
+    [Fact]
+    public async Task A_second_save_adds_a_commit_to_the_same_branch_and_updates_the_same_pull_request()
+    {
+        var (ui, repo, prs) = await StartAsync();
+        await using var _ = new GitCleanup(ui);
+        await ui.SendAsync(HttpMethod.Post, Entry, Body());
+        // The page reads the pending entry from the branch, so its version is the one to edit with.
+        var (_, loaded) = await ui.GetAsync($"{Entry}?path={Path1}");
+        Assert.Equal(42, loaded.GetProperty("pending").GetProperty("number").GetInt32());
+
+        var (status, body) = await ui.SendAsync(HttpMethod.Put, Entry, Body(version: loaded.GetProperty("version").GetString(), markdown: "Body B\n"));
+        var (_, other) = await ui.SendAsync(HttpMethod.Post, Entry, Body("docs/knowledge/rules/b.md", "Beta"));
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(42, body.GetProperty("update").GetProperty("number").GetInt32());
+        Assert.Equal(3, int.Parse(Git(repo.Remote, "rev-list", "--count", $"main..{Branch}")));
+        Assert.Equal(3, prs.Requests.Count);
+        Assert.All(prs.Requests, r => Assert.Equal(Branch, r.Branch));
+        Assert.Equal(2, other.GetProperty("update").GetProperty("files").GetArrayLength());
+        Assert.Contains("Body B", Git(repo.Remote, "show", $"{Branch}:{Path1}"));
+        Assert.Single(RemoteHeads(repo).Split('\n'), l => l.StartsWith(Branch, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Accepting_a_proposal_writes_it_on_the_branch_and_marks_it_accepted()
+    {
+        var (ui, repo, prs) = await StartAsync();
+        await using var _ = new GitCleanup(ui);
+        var proposal = new KbProposalStore(ui.Workspace, "demo").Add(new KbProposal(KbProposalKind.NewEntry, "docs/knowledge/rules/p.md", "# P\n\nText.\n", ["7"], "Learned it."))!;
+
+        var (status, body) = await ui.PostAsync($"/api/projects/demo/kb/proposals/{proposal.Id}/accept");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("accepted", body.GetProperty("status").GetString());
+        Assert.Equal(42, body.GetProperty("update").GetProperty("number").GetInt32());
+        Assert.Contains("Text.", Git(repo.Remote, "show", $"{Branch}:docs/knowledge/rules/p.md"));
+        Assert.False(File.Exists(Path.Combine(repo.Folder, "docs/knowledge/rules/p.md")));
+        Assert.Single(prs.Requests);
+    }
+
+    [Fact]
+    public async Task A_decision_record_goes_to_the_same_branch_and_the_list_marks_it_pending()
+    {
+        var (ui, repo, prs) = await StartAsync();
+        await using var _ = new GitCleanup(ui);
+
+        var (status, body) = await ui.PostAsync("/api/projects/demo/decisions/record", new { title = "Use a branch" });
+        var (_, list) = await ui.GetAsync("/api/projects/demo/decisions");
+
+        Assert.Equal(HttpStatusCode.Created, status);
+        Assert.Equal(42, body.GetProperty("update").GetProperty("number").GetInt32());
+        Assert.Contains("Use a branch", Git(repo.Remote, "show", $"{Branch}:docs/adr/0001-use-a-branch.md"));
+        Assert.True(list.GetProperty("pullRequest").GetBoolean());
+        Assert.Equal(JsonValueKindNull, list.GetProperty("changed").ValueKind);
+        Assert.Equal("docs/adr/0001-use-a-branch.md", list.GetProperty("pending").GetProperty("files")[0].GetProperty("path").GetString());
+        Assert.Equal("0001", list.GetProperty("items")[0].GetProperty("number").GetString());
+        Assert.DoesNotContain("uncommitted", list.GetProperty("note").GetString());
+        Assert.Single(prs.Requests);
+    }
+
+    private const System.Text.Json.JsonValueKind JsonValueKindNull = System.Text.Json.JsonValueKind.Null;
+
+    [Fact]
+    public async Task After_the_pull_request_is_squash_merged_the_page_shows_nothing_pending_and_the_next_save_opens_a_new_pull_request()
+    {
+        var (ui, repo, prs) = await StartAsync();
+        await using var _ = new GitCleanup(ui);
+        await ui.SendAsync(HttpMethod.Post, Entry, Body());
+        // A person squash-merges the pull request into the base branch.
+        Git(repo.Folder, "fetch", "-q", "origin");
+        Git(repo.Folder, "merge", "-q", "--squash", $"origin/{Branch}");
+        Git(repo.Folder, "commit", "-q", "-m", "docs: merge the knowledge updates (#42)");
+        Git(repo.Folder, "push", "-q", "origin", "main");
+
+        var (_, tree) = await ui.GetAsync("/api/projects/demo/kb/tree");
+        var (status, body) = await ui.SendAsync(HttpMethod.Post, Entry, Body("docs/knowledge/rules/b.md", "Beta"));
+
+        Assert.Equal(JsonValueKindNull, tree.GetProperty("pending").ValueKind);
+        Assert.Equal(HttpStatusCode.Created, status);
+        var files = body.GetProperty("update").GetProperty("files");
+        Assert.Equal(1, files.GetArrayLength());
+        Assert.Equal("docs/knowledge/rules/b.md", files[0].GetProperty("path").GetString());
+        Assert.DoesNotContain(Path1, prs.Requests.Last().Body);
+    }
+
+    [Fact]
+    public async Task A_failed_pull_request_says_the_change_is_on_the_branch_and_the_next_save_publishes_it()
+    {
+        var (ui, repo, prs) = await StartAsync();
+        await using var _ = new GitCleanup(ui);
+        prs.Failure = new InvalidOperationException("gh is not signed in");
+
+        var (status, body) = await ui.SendAsync(HttpMethod.Post, Entry, Body());
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Contains("committed and pushed", body.ToString());
+        Assert.Contains("gh is not signed in", body.ToString());
+        Assert.Contains(Branch, RemoteHeads(repo));
+        prs.Failure = null;
+        var (next, saved) = await ui.SendAsync(HttpMethod.Post, Entry, Body("docs/knowledge/rules/b.md", "Beta"));
+        Assert.Equal(HttpStatusCode.Created, next);
+        Assert.Equal(2, saved.GetProperty("update").GetProperty("files").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task A_refused_write_leaves_nothing_on_the_branch()
+    {
+        var (ui, repo, prs) = await StartAsync();
+        await using var _ = new GitCleanup(ui);
+        await ui.SendAsync(HttpMethod.Post, Entry, Body());
+
+        var (status, _) = await ui.SendAsync(HttpMethod.Put, Entry, Body(version: "stale"));
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Equal(1, int.Parse(Git(repo.Remote, "rev-list", "--count", $"main..{Branch}")));
+        Assert.Single(prs.Requests);
+    }
+
+    [Fact]
+    public async Task Deleting_an_entry_that_is_only_on_the_base_branch_commits_the_deletion_to_the_branch()
+    {
+        var (ui, repo, _) = await StartAsync();
+        await using var _ = new GitCleanup(ui);
+        Directory.CreateDirectory(Path.Combine(repo.Folder, "docs/knowledge/rules"));
+        File.WriteAllText(Path.Combine(repo.Folder, Path1), "---\ntitle: Old\nkind: rule\n---\nOld\n");
+        Git(repo.Folder, "add", "--all");
+        Git(repo.Folder, "commit", "-q", "-m", "docs: add a");
+        Git(repo.Folder, "push", "-q", "origin", "main");
+        var (_, loaded) = await ui.GetAsync($"{Entry}?path={Path1}");
+
+        var (status, body) = await ui.SendAsync(HttpMethod.Delete, $"{Entry}?path={Path1}&version={loaded.GetProperty("version").GetString()}");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("deleted", body.GetProperty("update").GetProperty("files")[0].GetProperty("state").GetString());
+        Assert.True(File.Exists(Path.Combine(repo.Folder, Path1)));
+    }
+
+    [Fact]
+    public async Task A_project_without_a_remote_keeps_the_change_as_an_uncommitted_file_and_lists_it()
+    {
+        var (ui, repo, prs) = await StartAsync(withRemote: false);
+        await using var _ = new GitCleanup(ui);
+
+        var (status, body) = await ui.SendAsync(HttpMethod.Post, Entry, Body());
+
+        Assert.Equal(HttpStatusCode.Created, status);
+        Assert.Equal("working-tree", body.GetProperty("update").GetProperty("mode").GetString());
+        Assert.Equal(Path1, body.GetProperty("update").GetProperty("files")[0].GetProperty("path").GetString());
+        Assert.True(File.Exists(Path.Combine(repo.Folder, Path1)));
+        Assert.Empty(prs.Requests);
+        var (_, list) = await ui.GetAsync("/api/projects/demo/decisions");
+        Assert.False(list.GetProperty("pullRequest").GetBoolean());
+        Assert.Contains("uncommitted", list.GetProperty("note").GetString());
+    }
+
+    [Fact]
+    public async Task A_project_without_a_publisher_keeps_the_change_as_an_uncommitted_file()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+
+        var (status, body) = await ui.SendAsync(HttpMethod.Post, Entry, Body());
+
+        Assert.Equal(HttpStatusCode.Created, status);
+        Assert.Equal("working-tree", body.GetProperty("update").GetProperty("mode").GetString());
+        Assert.True(File.Exists(Path.Combine(ui.RepoFolder, Path1)));
+    }
+}

@@ -173,6 +173,19 @@ switch (scenario) {
     result = { list: part(view, 'dec-list').textContent, count: part(view, 'dec-count').textContent, none: part(view, 'dec-changes-none') !== null };
     break;
   }
+  case 'pull-request': {
+    // A project with a remote: the rows that wait show their pull request, and the box lists its files instead of git status.
+    const pending = { branch: 'autopilot/kb/updates', number: 42, url: 'https://example.test/pr/42', files: [{ path: 'docs/adr/0003-database.md', state: 'added' }] };
+    routes = baseRoutes({ 'GET /projects/demo/decisions': () => [200, { path: 'docs/adr', exists: true, items, changed: null, pullRequest: true, pending }] });
+    const view = await page();
+    result = {
+      chips: rows(view).map(r => r.querySelector('.dec-meta').textContent),
+      box: part(view, 'dec-changes').textContent,
+      pendingNote: part(view, 'kb-pending')?.textContent ?? null,
+      notCommittedHeading: part(view, 'dec-changes').textContent.includes('Not committed'),
+    };
+    break;
+  }
   case 'unknown-changes': {
     routes = baseRoutes({ 'GET /projects/demo/decisions': () => [200, { path: 'docs/adr', exists: true, items, changed: null }] });
     const view = await page();

@@ -8,7 +8,7 @@ namespace Autopilot.Core.Knowledge;
 public sealed class KbProposalException(string message) : Exception(message);
 
 /// <summary>
-/// Applies a pending proposal to the knowledge base files as an uncommitted change. It writes only after every
+/// Applies a pending proposal to the knowledge base files in the given folder. It writes only after every
 /// check passed, marks the proposal accepted in the store last, and never runs git.
 /// </summary>
 public static partial class KbProposalApplier

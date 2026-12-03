@@ -265,30 +265,41 @@ internal static class Endpoints
         // ----- knowledge base proposals -----
         var kb = project.MapGroup("/kb/proposals");
         kb.MapGet("/", (string key, ProjectScopes p, KbOperations k) => k.Pending(p.Get(key)));
-        kb.MapPost("/{id:long}/accept", (string key, long id, ProjectScopes p, KbOperations k) => k.Accept(p.Get(key), id));
+        kb.MapPost("/{id:long}/accept", (string key, long id, ProjectScopes p, KbOperations k, CancellationToken ct) => k.AcceptAsync(p.Get(key), id, ct));
         kb.MapPost("/{id:long}/reject", (string key, long id, ProjectScopes p, KbOperations k) => k.Reject(p.Get(key), id));
 
-        // ----- knowledge base: read only -----
-        project.MapGet("/kb/tree", (string key, ProjectScopes p) => KnowledgeReader.Tree(p.Get(key)));
-        project.MapGet("/kb/entry", (string key, string? path, ProjectScopes p) => KnowledgeReader.Entry(p.Get(key), path));
-        project.MapGet("/kb/search", (string key, string? q, string? kind, int? limit, ProjectScopes p) => KnowledgeSearch.Search(p.Get(key), q, kind, limit));
+        // ----- knowledge base: reads show what is pending in the kb/updates pull request (ADR 0030) -----
+        project.MapGet("/kb/tree", (string key, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => KnowledgeReader.Tree(v.Scope)));
+        project.MapGet("/kb/entry", (string key, string? path, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => KnowledgeReader.Entry(v.Scope, path)));
+        project.MapGet("/kb/search", (string key, string? q, string? kind, int? limit, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => KnowledgeSearch.Search(v.Scope, q, kind, limit)));
 
-        // ----- knowledge base: writes stay uncommitted in the working tree -----
+        // ----- knowledge base: writes go to the kb/updates branch and its draft pull request, or stay uncommitted without a remote -----
         // Starter entries: written once per project, never over a file that exists (see KnowledgeStarters).
         project.MapPost("/kb/starters", (string key, ProjectScopes p) => new { created = KnowledgeStarters.EnsureCreated(p.Get(key)) });
-        project.MapPost("/kb/entry", (string key, KnowledgeBody b, ProjectScopes p) =>
-            Results.Created($"/api/projects/{key}/kb/entry?path={Uri.EscapeDataString(b.Path ?? string.Empty)}", KnowledgeWriter.Create(p.Get(key), b)));
-        project.MapPut("/kb/entry", (string key, KnowledgeBody b, ProjectScopes p) => KnowledgeWriter.Update(p.Get(key), b));
-        project.MapDelete("/kb/entry", (string key, string? path, string? version, ProjectScopes p) => KnowledgeWriter.Delete(p.Get(key), path, version));
+        project.MapPost("/kb/entry", async (string key, KnowledgeBody b, ProjectScopes p, CancellationToken ct) =>
+            Results.Created($"/api/projects/{key}/kb/entry?path={Uri.EscapeDataString(b.Path ?? string.Empty)}",
+                await KbUpdateFlow.SaveAsync(p.Get(key), $"add knowledge entry {b.Path}", s => KnowledgeWriter.Create(s, b), ct)));
+        project.MapPut("/kb/entry", (string key, KnowledgeBody b, ProjectScopes p, CancellationToken ct) =>
+            KbUpdateFlow.SaveAsync(p.Get(key), $"update knowledge entry {b.Path}", s => KnowledgeWriter.Update(s, b), ct));
+        project.MapDelete("/kb/entry", (string key, string? path, string? version, ProjectScopes p, CancellationToken ct) =>
+            KbUpdateFlow.SaveAsync(p.Get(key), $"delete knowledge entry {path}", s => KnowledgeWriter.Delete(s, path, version), ct));
 
-        // ----- decisions: ADR files in adr.path; changes stay uncommitted in the working tree -----
+        // ----- decisions: ADR files in adr.path; changes go to the kb/updates branch and its draft pull request -----
         var decisions = project.MapGroup("/decisions");
-        decisions.MapGet("/", (string key, ProjectScopes p, CancellationToken ct) => DecisionRecords.ListAsync(p.Get(key), ct));
-        decisions.MapGet("/record", (string key, string? file, ProjectScopes p) => DecisionRecords.Read(p.Get(key), file));
-        decisions.MapPost("/record", (string key, AdrBody b, ProjectScopes p) => Results.Created($"/api/projects/{key}/decisions/record", DecisionRecords.Create(p.Get(key), b)));
-        decisions.MapPut("/record", (string key, AdrBody b, ProjectScopes p) => DecisionRecords.Update(p.Get(key), b));
-        decisions.MapPost("/supersede", (string key, AdrBody b, ProjectScopes p) => DecisionRecords.Supersede(p.Get(key), b));
-        decisions.MapDelete("/record", (string key, string? file, string? version, ProjectScopes p) => DecisionRecords.Delete(p.Get(key), file, version));
+        decisions.MapGet("/", async (string key, ProjectScopes p, CancellationToken ct) =>
+        {
+            var view = await KbUpdateFlow.ViewAsync(p.Get(key), ct).ConfigureAwait(false);
+            return KbUpdateFlow.With(view, await DecisionRecords.ListAsync(view.Scope, ct, view.PullRequestMode).ConfigureAwait(false));
+        });
+        decisions.MapGet("/record", (string key, string? file, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => DecisionRecords.Read(v.Scope, file)));
+        decisions.MapPost("/record", async (string key, AdrBody b, ProjectScopes p, CancellationToken ct) =>
+            Results.Created($"/api/projects/{key}/decisions/record", await KbUpdateFlow.SaveAsync(p.Get(key), $"add decision record {b.Title}", s => DecisionRecords.Create(s, b), ct)));
+        decisions.MapPut("/record", (string key, AdrBody b, ProjectScopes p, CancellationToken ct) =>
+            KbUpdateFlow.SaveAsync(p.Get(key), $"update decision record {b.File}", s => DecisionRecords.Update(s, b), ct));
+        decisions.MapPost("/supersede", (string key, AdrBody b, ProjectScopes p, CancellationToken ct) =>
+            KbUpdateFlow.SaveAsync(p.Get(key), $"supersede decision record {b.File}", s => DecisionRecords.Supersede(s, b), ct));
+        decisions.MapDelete("/record", (string key, string? file, string? version, ProjectScopes p, CancellationToken ct) =>
+            KbUpdateFlow.SaveAsync(p.Get(key), $"delete decision record {file}", s => DecisionRecords.Delete(s, file, version), ct));
 
         // ----- pool and the night run -----
         var pool = project.MapGroup("/pool");

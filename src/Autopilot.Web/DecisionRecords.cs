@@ -15,8 +15,9 @@ public sealed record AdrBody(string? File, string? Title, string? Markdown, stri
 /// <summary>
 /// The Decisions page: lists, reads, creates, edits, supersedes and deletes architecture decision records, which are
 /// plain markdown files named <c>NNNN-title.md</c> in the project's adr.path folder. Only files of that name shape inside
-/// that folder are touched (so a path, a traversal, a link or a non-markdown name never gets through). Nothing is
-/// committed: the changes stay in the working tree, and the list says which files changed (a read-only git status).
+/// that folder are touched (so a path, a traversal, a link or a non-markdown name never gets through). Where the files
+/// go is decided by <see cref="KbUpdateFlow"/>: the kb/updates branch and its draft pull request, or, without a remote,
+/// uncommitted changes in the working tree (the list then says which files changed, a read-only git status).
 /// </summary>
 public static partial class DecisionRecords
 {
@@ -35,11 +36,11 @@ public static partial class DecisionRecords
     [GeneratedRegex(@"\d{4}")]
     private static partial Regex Number();
 
-    public static async Task<object> ListAsync(ProjectScope scope, CancellationToken ct)
+    public static async Task<object> ListAsync(ProjectScope scope, CancellationToken ct, bool pullRequest = false)
     {
         var (rel, abs) = Folder(scope, create: false);
         var records = Scan(abs);
-        var changed = await ChangedAsync(scope, rel, ct).ConfigureAwait(false);
+        var changed = pullRequest ? null : await ChangedAsync(scope, rel, ct).ConfigureAwait(false);
         return new
         {
             path = rel,
@@ -47,7 +48,10 @@ public static partial class DecisionRecords
             hasTemplate = abs is not null && File.Exists(System.IO.Path.Combine(abs, "template.md")),
             items = records.Select(r => new { r.File, r.Number, r.Title, r.Status, r.StatusKind, r.SupersededBy, r.Date }).ToList(),
             changed,
-            note = "Changes are saved as files and stay uncommitted: commit them in a pull request. Agent runs read the committed files.",
+            pullRequest,
+            note = pullRequest
+                ? "Changes are committed to one branch and collected in one draft pull request. A person merges it. Agent runs read the committed files, so a change acts after the merge."
+                : "This project has no remote to open a pull request on. Changes are saved as files and stay uncommitted in the project folder: commit them yourself. Agent runs read the committed files.",
         };
     }
 
