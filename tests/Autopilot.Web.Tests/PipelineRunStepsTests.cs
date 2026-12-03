@@ -117,7 +117,7 @@ public sealed class PipelineRunStepsTests
         {
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), "export const get = () => {}; export const post = () => {}; export const put = () => {};");
-            foreach (var name in new[] { "pipeline.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "taskquestions.js" })
+            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "taskquestions.js" })
                 File.Copy(WwwrootFiles.FullPath("js/" + name), Path.Combine(work, name));
             File.WriteAllText(Path.Combine(work, "check.mjs"), FakeDom + body);
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work, StandardOutputEncoding = System.Text.Encoding.UTF8 };

@@ -404,9 +404,29 @@ public sealed class TaskOperations(WebUiOptions options)
         }
 
         var releaseById = entries.ToDictionary(e => e.Id, e => e.Release, StringComparer.Ordinal);
-        List<TaskNode> Prune(IEnumerable<TaskNode> level) => [.. level
-            .Select(n => n.IsGroup ? n with { Children = Prune(n.Children) } : n)
-            .Where(n => n.IsGroup ? n.Children.Count > 0 : ReleaseCatalog.Matches(release, releaseById.GetValueOrDefault(n.Task.Id)))];
+        List<TaskNode> Prune(IEnumerable<TaskNode> level)
+        {
+            var kept = new List<TaskNode>();
+            foreach (var node in level)
+            {
+                if (node.IsGroup)
+                {
+                    // A group stays only while it holds a task of the release; its own release does not count.
+                    var children = Prune(node.Children);
+                    if (children.Count > 0)
+                    {
+                        kept.Add(node with { Children = children });
+                    }
+                }
+                else if (ReleaseCatalog.Matches(release, releaseById.GetValueOrDefault(node.Task.Id)))
+                {
+                    kept.Add(node);
+                }
+            }
+
+            return kept;
+        }
+
         return Prune(nodes);
     }
 
