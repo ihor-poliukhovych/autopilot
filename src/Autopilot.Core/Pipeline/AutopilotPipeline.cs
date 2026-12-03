@@ -234,7 +234,26 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
     }
 
-    public async Task<ImplementResult> ImplementAsync(string workItemId, CancellationToken ct)
+    /// <summary>
+    /// The review points of a rework instruction: its bullet lines (each comment prefixed with file:line), or the whole text
+    /// as one point when it has none. They reach the implementer like the findings of REJECTED.md.
+    /// </summary>
+    public static IReadOnlyList<string> ReworkFindings(string instruction)
+    {
+        var bullets = instruction.ReplaceLineEndings("\n").Split('\n')
+            .Where(l => l.StartsWith("- ", StringComparison.Ordinal) && l.Length > 2)
+            .Select(l => l[2..])
+            .ToList();
+        return bullets.Count > 0 ? bullets : [instruction.Trim()];
+    }
+
+    /// <summary>
+    /// Runs the pipeline for one item. With <paramref name="reworkInstruction"/> it continues on the task's existing branch
+    /// (no 'branch already exists' failure, no clean start) and the instruction is what the implementer must fix.
+    /// </summary>
+    public Task<ImplementResult> ImplementAsync(string workItemId, CancellationToken ct) => ImplementAsync(workItemId, ct, null);
+
+    public async Task<ImplementResult> ImplementAsync(string workItemId, CancellationToken ct, string? reworkInstruction)
     {
         if (!ProjectPaths.IsValidId(workItemId))
         {
@@ -284,7 +303,14 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         var branch = _config.BranchPrefix + id;
-        if (await _git.BranchExistsAsync(branch, ct).ConfigureAwait(false))
+        var rework = !string.IsNullOrWhiteSpace(reworkInstruction);
+        var branchExists = await _git.BranchExistsAsync(branch, ct).ConfigureAwait(false);
+        if (rework && !branchExists)
+        {
+            return new ImplementResult(id, ImplementOutcome.Failed, $"A rework needs the existing branch {branch}, and it does not exist.", branch);
+        }
+
+        if (!rework && branchExists)
         {
             return new ImplementResult(id, ImplementOutcome.Failed,
                 $"Branch {branch} already exists from an earlier run. Review it, then delete it with 'git branch -D {branch}' to try again.", branch);
@@ -322,7 +348,21 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         var worktree = Path.Combine(options.WorktreeRoot, id);
         await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
-        var created = await CreateWorktreeAsync(run, branch, baseCommit, worktree, runFolder, context, previousFindings, saved, ct).ConfigureAwait(false);
+        CreatedWorktree created;
+        if (rework)
+        {
+            // The earlier checkpoint belongs to the finished run; the comments are the only open points.
+            saved = null;
+            Write($"{id}: rework: continuing on the existing branch {branch}");
+            await _git.AddWorktreeOnBranchAsync(worktree, branch, ct).ConfigureAwait(false);
+            previousFindings = [.. ReworkFindings(reworkInstruction!)];
+            created = new CreatedWorktree(new PromptLibrary.RetryContinuation(1, previousFindings), null);
+        }
+        else
+        {
+            created = await CreateWorktreeAsync(run, branch, baseCommit, worktree, runFolder, context, previousFindings, saved, ct).ConfigureAwait(false);
+        }
+
         if (created.Failure is not null)
         {
             return new ImplementResult(id, ImplementOutcome.Failed, created.Failure, branch, runFolder);

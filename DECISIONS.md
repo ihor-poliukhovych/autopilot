@@ -1180,3 +1180,27 @@ Decision:
 - **Configurable.** `gate.commandTimeoutMinutes`, default 30, 1 to 1440, refused outside that range like `roles.<role>.timeoutMinutes`.
 
 Consequences: a real hang is retried after the pause instead of rejected after two tries. Doctor keeps its own fixed build time.
+
+## D-081 Line comments on a diff are mirrored to Azure DevOps and start a rework only after a confirm (accepted, 2026-12-03)
+
+Context: task 213. A person points at lines of a run's diff and the agent reworks exactly that. The owner chose Azure
+DevOps only, and a run only after a confirm click. Full record: ADR 0035.
+
+Decision:
+
+- **The diff lines are drawn by the app**, in a "Changed lines" section under the explainer frame of the System diff
+  tab (the frame is sandboxed and cannot host an editor). GET /runs/{id}/diff-lines parses the run's branch against
+  the base branch; a branch that cannot be read is an error with a reason, never an empty list.
+- **Comments** (task, run, file, side, line, text, author, time) are kept in the project's data folder. Edit and delete
+  work until the comment is sent into a rework run; then it is read-only with the run number.
+- **The mirror is Azure DevOps only** and writes one pull request thread per comment, idempotent by the comment id. An
+  edit is not posted again; a delete removes only the local copy. A failure keeps the comment as "Not sent to PR" with
+  the reason and "Send again". Other trackers and runs without a pull request stay local, and the section says so.
+- **A rework starts only from the confirm dialog** (POST /tasks/{id}/rework with confirm and the listed comment
+  ids): one run of the same task on its existing branch (implement --rework-file), the comments as the instruction,
+  each prefixed with ile:line. The server refuses with 409 while a run of the task is active or when a listed comment
+  is already locked. Comment text is data for the agent, never a command.
+
+Consequences: a person should check that posting comment text to the pull request is acceptable for their
+organisation, and that threads do not follow edits or deletes. The run number shown on a locked comment is the id of
+the job that took it.

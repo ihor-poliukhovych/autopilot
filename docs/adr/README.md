@@ -60,6 +60,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0032](0032-a-secret-goes-only-to-its-own-host-checked-in-code.md) | A secret goes only to its own host, checked in code | accepted | 2026-12-03 |
 | [0033](0033-task-events-go-to-another-system-through-a-command-hook-and-an-outbox.md) | Task events go to another system through a command hook and an outbox | accepted | 2026-12-03 |
 | [0034](0034-a-gate-command-that-times-out-is-an-infrastructure-stop-not-a-task-failure.md) | A gate command that times out is an infrastructure stop, not a task failure | accepted | 2026-12-03 |
+| [0035](0035-line-comments-on-a-diff-are-mirrored-to-azure-devops-and-start-a-rework-only-after-a-confirm.md) | Line comments on a diff are mirrored to Azure DevOps and start a rework only after a confirm | accepted | 2026-12-03 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

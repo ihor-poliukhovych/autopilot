@@ -20,6 +20,12 @@ public sealed class AzureDevOpsKbPullRequestsTests
             Calls.Add($"update {pullRequestId} {title}");
             return Task.FromResult(new DraftPullRequestResult(pullRequestId, "https://dev.azure.com/o/p/_git/r/pullrequest/9", false, true));
         }
+
+        public Task<bool> PostLineThreadAsync(int pullRequestId, string filePath, int line, string side, string text, string key, CancellationToken ct)
+        {
+            Calls.Add($"line {pullRequestId} {filePath}:{line}");
+            return Task.FromResult(true);
+        }
     }
 
     private static readonly KbPullRequestRequest Request = new("kb/updates", "main", "Knowledge base updates", "Changed files:");

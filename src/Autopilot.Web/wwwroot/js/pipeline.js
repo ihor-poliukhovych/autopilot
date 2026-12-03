@@ -678,10 +678,14 @@ export function rawDiff(key, run) {
 /** The System diff tab: the raw diff by scope always; the explainer page (frame and link) when one was generated. */
 export function diffTab(key, run, hasPage = false) {
   const src = diffUrl(key, run.id);
+  // The 'Changed lines' section (task 213) loads on demand, like the other parts that only some tasks need.
+  const lines = h('div', { 'data-part': 'changed-lines-slot' });
+  import('./linecomments.js').then(m => lines.append(m.changedLines(key, run))).catch(() => {});
   return h('div', { class: 'pdetail-diff', 'data-part': 'diff' },
     rawDiff(key, run),
     hasPage ? h('p', { class: 'small' }, h('a', { href: src, target: '_blank', rel: 'noopener', 'data-action': 'diff-new-tab' }, 'Open in a new tab')) : null,
-    hasPage ? diffFrame(src) : null);
+    hasPage ? diffFrame(src) : null,
+    lines);
 }
 
 /**
