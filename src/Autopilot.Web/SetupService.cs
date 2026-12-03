@@ -194,6 +194,21 @@ public sealed partial class SetupService(WebUiOptions options)
         return ProjectDraft.FromConfig(view.Config, scope.Project.Key, scope.Project.DisplayName, scope.Project.RepositoryFolder, scope.Project.TaskSource);
     }
 
+    /// <summary>One style fact of the repository for the wizard step "Style facts": what was found, how many files follow it, examples.</summary>
+    public sealed record StyleFactView(string Name, string Value, double Share, IReadOnlyList<string> ExamplePaths);
+
+    /// <summary>The style facts of a folder (read only). Facts that could not be determined are only counted.</summary>
+    public static object StyleFactsOf(string folder)
+    {
+        var path = SafeFolder(folder) ?? throw new ArgumentException($"There is no folder \"{folder}\".");
+        var all = StyleFactsReader.ReadAll(path);
+        return new
+        {
+            facts = all.Where(f => !f.IsUnknown).Select(f => new StyleFactView(f.Name, f.Value, f.Share, f.ExamplePaths)).ToArray(),
+            unknown = all.Count(f => f.IsUnknown),
+        };
+    }
+
     /// <summary>The repository's own agent assets in a folder (read only), grouped, with the prompt injection warning.</summary>
     public static RepoAssetsView RepoAssetsOf(string folder)
     {

@@ -62,7 +62,7 @@ public sealed class SecondOpinionConfigTests
     [Fact]
     public void Parser_keeps_only_cited_findings_and_at_most_five()
     {
-        var findings = Enumerable.Range(1, 8).Select(i => (object)new { file = "src/A.cs", line = i, text = $"Problem {i}." })
+        var findings = Enumerable.Range(1, 8).Select(i => (object)new { file = "src/A.cs", line = i, text = $"Problem {i}.", scenario = $"Input {i} fails.", fix = "Fix it." })
             .Prepend(new { file = "src/A.cs", text = "No line." }).ToArray();
         var run = new AgentRunResult(true, "", JsonSerializer.SerializeToElement(new { findings }), 1, TokenUsage.Zero, TimeSpan.Zero, "m", null);
 

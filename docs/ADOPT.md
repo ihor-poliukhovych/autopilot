@@ -60,6 +60,9 @@ Open `.autopilot/autopilot.json` and check at least:
 - `stripAgentTrailers`: `true` removes `Co-Authored-By:` and "Generated with ..." lines from the
   commits the pool makes. Default `false`: messages stay as they are. Commits already made are
   not rewritten.
+- `adr.path`: the folder of your architecture decision records (markdown files named
+  `NNNN-title.md`), default `docs/adr`. The Decisions page lists, edits, supersedes and deletes them
+  there; it only touches files in this folder and never commits.
 - `roles.*.model`: the Claude model per role, for example `"sonnet"`. Empty means
   Claude Code's default.
 

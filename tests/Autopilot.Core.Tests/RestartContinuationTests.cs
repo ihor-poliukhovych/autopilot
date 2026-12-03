@@ -58,8 +58,10 @@ public sealed class RestartContinuationTests : IDisposable
             Task.FromResult(new GateInput([], new TestFacts(true, true, 1, 2, 0, "log"), evidence));
     }
 
-    private sealed class Agent(Func<AgentRunRequest, AgentRunResult> respond) : IAgentRunner
+    private sealed class Agent(Func<AgentRunRequest, AgentRunResult> respond, AgentCapabilities capabilities) : IAgentRunner
     {
+        public AgentCapabilities Capabilities => capabilities;
+
         public Task<AgentRunResult> RunAsync(AgentRunRequest request, CancellationToken ct) => Task.FromResult(respond(request));
     }
 
@@ -109,7 +111,8 @@ public sealed class RestartContinuationTests : IDisposable
     private async Task<AutopilotPipeline> PipelineAsync(
         Func<AgentRunRequest, AgentRunResult> implement, Func<AgentRunRequest, AgentRunResult>? review = null,
         AutopilotConfig? config = null, object[]? slices = null, Func<GateInput, AutopilotConfig, GateDecision>? gate = null,
-        bool reviewEachSlice = false, Func<string, SliceCommandResult>? check = null, TextWriter? log = null)
+        bool reviewEachSlice = false, Func<string, SliceCommandResult>? check = null, TextWriter? log = null,
+        AgentCapabilities capabilities = AgentCapabilities.Resume)
     {
         var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
         {
@@ -127,7 +130,7 @@ public sealed class RestartContinuationTests : IDisposable
 
                 _requests.Add(request);
                 return request.Role == AgentRole.Implementer ? implement(request) : (review?.Invoke(request) ?? Approved());
-            }),
+            }, capabilities),
             Publisher = new LocalPublisher(Root),
             Git = _git,
             Facts = new PassingFacts(),
@@ -354,6 +357,24 @@ public sealed class RestartContinuationTests : IDisposable
     }
 
     [Fact]
+    public async Task A_runner_that_cannot_resume_gets_no_session_even_with_resume_switched_on()
+    {
+        await InitAsync();
+        var pipeline = await PipelineAsync(
+            r =>
+            {
+                Edit(r.WorkingDirectory);
+                return Implemented();
+            },
+            capabilities: AgentCapabilities.None);
+
+        await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.All(_requests, r => Assert.Null(r.SessionId));
+        Assert.All(_requests, r => Assert.False(r.ResumeSession));
+    }
+
+    [Fact]
     public async Task With_resume_switched_off_no_session_is_kept()
     {
         await InitAsync();
@@ -424,7 +445,7 @@ public sealed class RestartContinuationTests : IDisposable
 
     private const string Limit = "You've hit your limit · resets 7pm";
 
-    private static AgentRunResult ChangesRequested() => Answer(new { verdict = "request-changes", findings = new[] { Finding } });
+    private static AgentRunResult ChangesRequested() => Answer(new { verdict = "request-changes", findings = new[] { new { severity = "major", file = "src/A.cs", line = 1, text = Finding, scenario = "A null first number throws.", fix = "Guard against null." } } });
 
     private static bool IsConflictRun(AgentRunRequest request) => request.Prompt.Contains("## Files with conflicts", StringComparison.Ordinal);
 

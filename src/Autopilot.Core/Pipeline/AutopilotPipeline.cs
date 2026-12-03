@@ -1144,7 +1144,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// The gate's findings and, when the reviewer asked for changes, what it asked for: the pool master reads this
     /// message to classify the failure and write the notes for the next attempt (D-037).
     /// </summary>
-    public static string RejectedMessage(GateDecision decision, IReadOnlyList<string>? reviewFindings)
+    public static string RejectedMessage(GateDecision decision, IReadOnlyList<string>? reviewFindings, IReadOnlyList<DroppedFinding>? droppedFindings = null)
     {
         ArgumentNullException.ThrowIfNull(decision);
         var text = new StringBuilder($"The merge gate rejected the change ({decision.Findings.Count} finding(s)):");
@@ -1159,6 +1159,17 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             foreach (var finding in reviewFindings)
             {
                 text.Append($"\n- {finding}");
+            }
+        }
+
+        // The reviewer said request-changes but code dropped all its findings (no evidence, style, a guess): the gate still rejects,
+        // and the dropped findings show why, so the rejection can be understood.
+        if (droppedFindings is { Count: > 0 } && decision.Findings.Any(f => f.RuleId == "evidence.review"))
+        {
+            text.Append("\nThe reviewer's findings that code dropped:");
+            foreach (var dropped in droppedFindings)
+            {
+                text.Append($"\n- {dropped.Finding} (dropped: {dropped.Reason})");
             }
         }
 
@@ -1178,9 +1189,30 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         ReportStage(item.Id, Pool.PoolStages.Reviewer(round));
         Write($"{item.Id}: reviewer");
         var diff = await _git.GetDiffAsync(baseCommit, branch, ct).ConfigureAwait(false);
-        var run = await RunAgentAsync(item.Id, AgentRole.Reviewer, worktree, PromptLibrary.ReviewerPrompt(item, triage, diff, context, depth), [], ct, round: round, images: item.Images).ConfigureAwait(false);
-        return OutputParser.TryParseReview(run, out var review, out _) ? review : null;
+        var prompt = PromptLibrary.ReviewerPrompt(item, triage, diff, context, depth);
+        var seen = _reviewKeys.GetOrAdd(item.Id, _ => new HashSet<string>(StringComparer.Ordinal));
+        var run = await RunAgentAsync(item.Id, AgentRole.Reviewer, worktree, prompt, [], ct, round: round, images: item.Images).ConfigureAwait(false);
+        if (OutputParser.TryParseReview(run, out var review, out var error, seen))
+        {
+            return review;
+        }
+
+        // The answer did not match the schema (a finding as plain text, an unknown severity): ask once more, then give up.
+        // No verdict is not an approval: the gate rejects a change without one.
+        if (!run.Succeeded)
+        {
+            return null;
+        }
+
+        Write($"{item.Id}: the reviewer's answer was not valid ({error}), asking once more");
+        var again = await RunAgentAsync(item.Id, AgentRole.Reviewer, worktree,
+            $"{prompt}\n\nYour previous answer was rejected: {error}. Answer again with the JSON object the schema asks for, every finding with severity, file, line, text, scenario or ruleId, and fix.",
+            [], ct, round: round, images: item.Images).ConfigureAwait(false);
+        return OutputParser.TryParseReview(again, out review, out _, seen) ? review : null;
     }
+
+    // Keys of the findings kept in earlier review rounds of a task, so a finding that comes again is merged (ReviewFindingFilter).
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, HashSet<string>> _reviewKeys = new(StringComparer.Ordinal);
 
     /// <summary>The file in the run folder that holds the second opinion.</summary>
     public const string SecondOpinionFileName = "second-opinion.json";
@@ -1250,7 +1282,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         string? recordAs = null, int? round = null, Func<Task<string?>>? postCheck = null, string? session = null, IReadOnlyList<WorkItemImage>? images = null)
     {
         var runFolder = ProjectPaths.RunFolder(_projectRoot, id, options.DataFolder);
-        if (session is null || _config.Pool.Retry is not { Continue: true, ResumeSession: true })
+        if (session is null || _config.Pool.Retry is not { Continue: true, ResumeSession: true } || !options.Runner.Capabilities.HasFlag(AgentCapabilities.Resume))
         {
             return await RunAgentOnceAsync(id, role, workingDirectory, prompt, writablePaths, ct, recordAs, round, postCheck, null, false, images).ConfigureAwait(false);
         }
@@ -1595,7 +1627,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     }
 
     private static async Task WriteRejectedAsync(
-        string runFolder, WorkItem item, string branch, string reason, IReadOnlyList<GateFinding> findings, GateDecision? decision, GateReport? report = null, IReadOnlyList<string>? reviewerFindings = null)
+        string runFolder, WorkItem item, string branch, string reason, IReadOnlyList<GateFinding> findings, GateDecision? decision, GateReport? report = null, IReadOnlyList<string>? reviewerFindings = null,
+        IReadOnlyList<DroppedFinding>? droppedFindings = null)
     {
         var text = new StringBuilder();
         text.AppendLine($"# Rejected: {item.Id} {item.Title}");
@@ -1621,6 +1654,19 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             foreach (var finding in reviewerFindings)
             {
                 text.AppendLine($"- {finding}");
+            }
+
+            text.AppendLine();
+        }
+
+        if (droppedFindings is { Count: > 0 })
+        {
+            // Not "## Reviewer findings": these are not asked of the implementer. They explain a rejection whose findings were all dropped.
+            text.AppendLine("## Reviewer findings dropped by code");
+            text.AppendLine();
+            foreach (var dropped in droppedFindings)
+            {
+                text.AppendLine($"- {dropped.Finding} (dropped: {dropped.Reason})");
             }
 
             text.AppendLine();

@@ -25,7 +25,7 @@ public sealed class PipelineGateFixTests
         public bool SizeFails { get; set; }
 
         /// <summary>The reviewer's answer: blocking findings and notes.</summary>
-        public string[] Findings { get; set; } = ["tests/CalcTests.cs: add a negative case"];
+        public object[] Findings { get; set; } = [PipelineTests.NegativeCaseFinding];
         public string[] Notes { get; set; } = [];
 
         public int ImplementerRuns { get; set; }
@@ -125,7 +125,7 @@ public sealed class PipelineGateFixTests
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
         // The review step has its own two rounds; the reviewer still asks for changes after the second, so the gate's fix round is the third implementer run.
         Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2", "gate", "implementer 3", "reviewer 3", "gate"], world.Events);
-        Assert.Contains("tests/CalcTests.cs: add a negative case", world.ImplementerPrompts[2], StringComparison.Ordinal);
+        Assert.Contains("tests/CalcTests.cs:1: add a negative case", world.ImplementerPrompts[2], StringComparison.Ordinal);
         var gate = store.ForTask("001").Last(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate);
         Assert.Equal("fixed-after-review", gate.Outcome);
         Assert.Equal("1 round", gate.Details);

@@ -39,7 +39,7 @@ A full run takes about 1.5 minutes. The screenshots land in `tools/ui-verify/out
 
 ## Baselines
 
-`baselines/` holds 20 PNGs (5 pages x 2 viewports x 2 themes), committed. Update them with `--update-baselines` after
+`baselines/` holds 24 PNGs (6 pages x 2 viewports x 2 themes), committed. Update them with `--update-baselines` after
 an intended UI change and commit the new files.
 
 Fonts and text rendering differ per OS (and per Chromium version), so the diff is meant for one machine: the baselines
@@ -53,8 +53,8 @@ Remove an entry when the issue is fixed.
 
 | Rule | Pages | Cause |
 |---|---|---|
-| `color-contrast` (serious) | projects, task-detail | Status colours `.info` and `.ok` (light) and `.danger` (dark) are below 4.5:1 |
-| `label-content-name-mismatch` (serious) | all five | The project switch button `.ps-btn` has `aria-label="Project"` but shows the project name |
+| `color-contrast` (serious) | projects, task-detail, decisions | Status colours `.info` and `.ok` (light) and `.danger` (dark) are below 4.5:1 |
+| `label-content-name-mismatch` (serious) | all six | The project switch button `.ps-btn` has `aria-label="Project"` but shows the project name |
 | `aria-required-children` (critical) | tasks, task-detail | Task rows (`div[data-id]`) and the `.ptabs` tab list have an ARIA role without its required child roles |
 
 None of these is an `app.css`-only fix, so they are left for their own task.
@@ -70,6 +70,7 @@ The list and the viewports are in `pages.json`; edit it to change what is checke
 | task-detail | `#/p/demo/tasks/1` | Detail |
 | pool | `#/p/demo/pool` | The page the agent work is driven from |
 | settings | `#/p/demo/settings` | Settings |
+| decisions | `#/p/demo/decisions/0002-no-secrets-in-the-repo.md` | Decision records (three are seeded, one edited after the commit) |
 
 The app has no login page (no sign-in on this computer), so the Pool page is the fifth key page instead.
 

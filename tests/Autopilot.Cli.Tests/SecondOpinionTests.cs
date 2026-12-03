@@ -95,7 +95,9 @@ public sealed class SecondOpinionTests
     {
         using var repo = await PipelineTests.CreateProjectAsync();
         var runner = Runner("high", () => Findings(
-            new { file = "src/Calc.cs", line = 1, text = "Add overflows for large ints." },
+            new { file = "src/Calc.cs", line = 1, text = "Add overflows for large ints.", scenario = "Add(int.MaxValue, 1) wraps to a negative number.", fix = "Use a checked addition." },
+            new { file = "src/Calc.cs", line = 3, text = "Might be slow." , scenario = "n/a", fix = "Cache it." },
+            new { file = "src/Calc.cs", line = 4, text = "Add returns the wrong sum." , fix = "Fix it." },
             new { file = "src/Calc.cs", line = 0, text = "No real line." },
             new { file = "", line = 2, text = "No file." }));
 
@@ -111,7 +113,9 @@ public sealed class SecondOpinionTests
 
         var pr = File.ReadAllText(Path.Combine(folder, "PULL_REQUEST.md"));
         Assert.Contains("## Second opinion (advice only)", pr, StringComparison.Ordinal);
-        Assert.Contains("`src/Calc.cs:1`: Add overflows for large ints.", pr, StringComparison.Ordinal);
+        Assert.Contains("`src/Calc.cs:1`: Add overflows for large ints. Fails when: Add(int.MaxValue, 1) wraps to a negative number. Fix: Use a checked addition.", pr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Might be slow.", pr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Add returns the wrong sum.", pr, StringComparison.Ordinal);
         Assert.DoesNotContain("No real line.", pr, StringComparison.Ordinal);
         Assert.DoesNotContain("No file.", pr, StringComparison.Ordinal);
         Assert.Contains("\"line\": 1", File.ReadAllText(Path.Combine(folder, AutopilotPipeline.SecondOpinionFileName)), StringComparison.Ordinal);

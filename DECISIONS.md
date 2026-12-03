@@ -1020,7 +1020,61 @@ Consequences: a run works in the folder the person works in, and nothing checks 
 this computer and its Claude Code sign-in. The import needs the repository's
 `.claude/autopilot-runs/automations.json`, which only Go-OPS has.
 
-## D-074 A project can define releases; a selector filters the lists and a run of one task builds on its release's branch (accepted, 2026-12-03)
+## D-074 The pull request watcher only reports and asks, and it has hard stop rules (accepted, 2026-12-03)
+
+Context: task 212. After a pull request opens, Autopilot should follow replies, votes and checks, but never loop for ever and
+never let text from a pull request drive an agent that pushes. The owner chose option A on the task: report only.
+
+Decision:
+
+- **Report only.** `PrWatcher` (`Autopilot.Core/PullRequests`) reads a pull request through `IPrTracker` and tells a person
+  through the same interface. The interface has two methods, `GetSnapshotAsync` and `NotifyAsync`; it offers no push, no
+  ready-marking and no merge, so the watcher cannot do them. A test pins the method list. The notice never goes in as a
+  comment under the pull request, or the watcher would read its own notice.
+- **What it sees.** New comments (asks a person), changed votes (asks only for a negative vote), failed check runs (asks).
+  Comments and votes that exist at the first read are the baseline and are not reported; a failed check is.
+- **Stop rules, all finite.** `PrWatchLimits`, in the style of D-071 with a default and a ceiling: 200 polls (ceiling 1000),
+  2880 minutes (ceiling 10080), 5 USD spent under the pull request (ceiling 20), a poll every 60 seconds (at least 10).
+  The failed check runs the watch reports are the first failure plus `pool.onFailure.steps.testFailure.retries` (D-072), at
+  most 4; there is no second retry table. When a limit is hit the watcher asks a person once, stops and reads no more.
+  A merged or abandoned pull request ends the watch.
+- **Cost** is read from `IPrWatchSpend`; the watcher spends nothing itself, the number is what agents spent under the pull
+  request.
+
+Not built, left for follow-up tasks: the Azure DevOps implementation of `IPrTracker` (threads exist in the client; votes and
+policy evaluations do not), a caller in the pool, and settings for the limits in the config file. Task 64 (re-read the pull
+request before `Resolved` and merge mode) stays open until merge mode is decided.
+
+Rejected: fix rounds that push to the agent branch (untrusted text would drive a pushing agent), and a retry counter of the
+watcher's own.
+
+## D-075 An agent runner declares what it can do, and a caller checks the flag (accepted, 2026-12-03)
+
+Context: `IAgentRunner` had one method and `ClaudeCodeRunner` is its only implementation. Callers assumed what Claude
+Code does (a stored session can be resumed, tokens are reported, the tool list is enforced). A second runner could not
+say which of these it lacks (task 220).
+
+Decision:
+- `IAgentRunner` gets `AgentCapabilities Capabilities` (flags: Streaming, Resume, ReportsTokens, EnforcesToolAllowList,
+  ReadOnlyRun). The default is `None`, so a runner states each capability it really has; the same interface is evolved,
+  there is no second one.
+- `ClaudeCodeRunner` declares Resume, ReportsTokens, EnforcesToolAllowList and ReadOnlyRun, and each has a test that
+  shows the behaviour behind it. It does not declare Streaming: it starts `claude -p --output-format json` and gets one
+  result when the process ends.
+- A caller checks the flag. The pipeline starts a resumable session only when the runner has Resume, even when
+  `pool.retry.resumeSession` is on.
+- Replay fixtures: a recorded output is a file under `tests/Autopilot.ClaudeCode.Tests/Fixtures`, listed with its
+  expected result in `Fixtures/replay/replays.json`, and replayed through `ClaudeResultParser`. The recordings are the
+  existing real Claude Code 2.1.332 outputs; the stream-json transcript is hand-written and says so.
+
+Rejected: a second provider before the interface had proved itself; a capability that a wrapper imitates (a runner that
+cannot resume does not get a fake session); a new interface next to `IAgentRunner`.
+
+Consequences: a new runner starts with no capabilities and gains each by implementing and testing it. Other callers
+(token budgets, the read-only roles) can check their flag the same way when a second runner exists. Real streaming is
+open: it needs a runner that reads `--output-format stream-json`.
+
+## D-076 A project can define releases; a selector filters the lists and a run of one task builds on its release's branch (accepted, 2026-12-03)
 
 Context: task 198. Work in one project often belongs to more than one release (a current one and the next), each with its
 own branch. Until now a project had one `baseBranch`, and every list showed every task.
