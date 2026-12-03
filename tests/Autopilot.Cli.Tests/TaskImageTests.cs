@@ -102,7 +102,7 @@ public sealed class TaskImageTests : IDisposable
                     return FakeAgentRunner.Answer(new { summary = "Done.", testsThatProveIt = new[] { "CalcTests.Add" }, doubts = Array.Empty<string>() });
                 default:
                     return ++reviews == 1
-                        ? FakeAgentRunner.Answer(new { verdict = "request-changes", findings = new[] { "once more" } })
+                        ? FakeAgentRunner.Answer(new { verdict = "request-changes", findings = new[] { PipelineTests.NegativeCaseFinding } })
                         : FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() });
             }
         });
