@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Autopilot.Core.Config;
 using Autopilot.Core.Git;
+using Autopilot.Core.Paths;
 
 namespace Autopilot.Core.Knowledge;
 
@@ -154,7 +155,8 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
 
         foreach (var other in await _git.WorktreesOfBranchAsync(branch, ct).ConfigureAwait(false))
         {
-            if (!string.Equals(Path.GetFullPath(other).TrimEnd('\\', '/'), folder.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+            // git reports the worktree with links resolved (on macOS /var/... comes back as /private/var/...).
+            if (!SamePathComparer.Same(other, folder))
             {
                 throw new GitException($"The branch '{branch}' is checked out in {other}. Check out another branch there, then save again.");
             }
