@@ -47,6 +47,27 @@ public sealed class GitExcludeFileTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Install_folders_are_not_committed_by_any_commit_even_without_an_exclude_entry()
+    {
+        File.WriteAllText(Path.Combine(_repo, "a.txt"), "a");
+        Directory.CreateDirectory(Path.Combine(_repo, "node_modules", "dep"));
+        File.WriteAllText(Path.Combine(_repo, "node_modules", "dep", "i.js"), "x");
+        Directory.CreateDirectory(Path.Combine(_repo, "app", ".venv"));
+        File.WriteAllText(Path.Combine(_repo, "app", ".venv", "p.py"), "x");
+        var git = new GitClient(_repo);
+
+        Assert.NotNull(await git.SaveUnfinishedWorkAsync(_repo, "unfinished"));
+        File.WriteAllText(Path.Combine(_repo, "b.txt"), "b");
+        Assert.NotNull(await git.CommitAllOrEmptyAsync(_repo, "empty or not"));
+
+        var files = (await GitClient.RunAsync(_repo, ["ls-tree", "-r", "--name-only", "HEAD"])).StandardOutput;
+        Assert.Contains("a.txt", files);
+        Assert.Contains("b.txt", files);
+        Assert.DoesNotContain("node_modules", files);
+        Assert.DoesNotContain(".venv", files);
+    }
+
     private void Git(params string[] args)
     {
         var start = new ProcessStartInfo("git") { WorkingDirectory = _repo, RedirectStandardOutput = true, RedirectStandardError = true };

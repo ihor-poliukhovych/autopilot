@@ -315,10 +315,13 @@ public sealed class GitClient
     /// Run output that never belongs on a branch (D-069): test results, coverage and logs. A commit of a run drops
     /// them from the index too, for the folders an agent made for them under another name.
     /// </summary>
-    public static readonly IReadOnlyList<string> RunOutputPatterns = ["TestResults/", "*.trx", "coverage*", "*.log"];
+    public static readonly IReadOnlyList<string> RunOutputPatterns = ["TestResults/", "*.trx", "coverage*", "*.log", "node_modules/", ".venv/"];
 
     private static readonly string[] RunOutputPathspecs =
         [":(glob)**/TestResults/**", ":(glob)**/*.trx", ":(glob)**/coverage*", ":(glob)**/coverage*/**", ":(glob)**/*.log"];
+
+    // Install folders made by commands.setup: never committed, even when .gitignore does not list them.
+    private static readonly string[] InstallFolderPathspecs = [":(glob)**/node_modules/**", ":(glob)**/.venv/**"];
 
     /// <summary>Adds <see cref="RunOutputPatterns"/> to <c>info/exclude</c> of the repository the worktree belongs to, once.</summary>
     public async Task ExcludeRunOutputAsync(string worktreePath, CancellationToken ct = default)
@@ -587,6 +590,7 @@ public sealed class GitClient
         }
 
         await RunCheckedAsync(worktreePath, ["add", "--all"], ct).ConfigureAwait(false);
+        await RunGitAsync(worktreePath, ["reset", "--quiet", "--", .. InstallFolderPathspecs], ct).ConfigureAwait(false);
         if (dropRunOutput)
         {
             await RunGitAsync(worktreePath, ["reset", "--quiet", "--", .. RunOutputPathspecs], ct).ConfigureAwait(false);

@@ -557,6 +557,13 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 }
 
                 await _git.AddWorktreeAsync(worktree, branch, start, ct).ConfigureAwait(false);
+                if (await RunWorktreeSetupAsync(id, worktree, runFolder, ct).ConfigureAwait(false) is { } setupFailure)
+                {
+                    await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
+                    await _git.DeleteBranchAsync(branch, ct).ConfigureAwait(false);
+                    return new CreatedWorktree(null, saved, Failure: setupFailure);
+                }
+
                 var message = $"Merge {_config.BaseBranch} into {branch}";
                 var (head, conflicts) = await _git.StartMergeAsync(worktree, baseCommit, message, ct).ConfigureAwait(false);
                 var resolved = false;
@@ -598,7 +605,57 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         // Without a kept branch the unfinished run had committed nothing; its conversation can still be resumed.
         Write($"{id}: creating worktree on {branch} from {_config.BaseBranch}");
         await _git.AddWorktreeAsync(worktree, branch, baseCommit, ct).ConfigureAwait(false);
+        if (await RunWorktreeSetupAsync(id, worktree, runFolder, ct).ConfigureAwait(false) is { } failure)
+        {
+            await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
+            await _git.DeleteBranchAsync(branch, ct).ConfigureAwait(false);
+            return new CreatedWorktree(null, saved, Failure: failure);
+        }
+
         return new CreatedWorktree(null, saved);
+    }
+
+    /// <summary>File in the run folder with the output of <c>commands.setup</c> run in the worktree.</summary>
+    public const string SetupOutputFileName = "setup.txt";
+
+    // commands.setup in the new worktree, before any agent turn, with the lockfile-keyed cache of the gate.
+    // Null when it passed, was skipped or is not configured; else the failure message (an infrastructure error).
+    private async Task<string?> RunWorktreeSetupAsync(string id, string worktree, string runFolder, CancellationToken ct)
+    {
+        var command = _config.Commands?.Setup;
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            return null;
+        }
+
+        Write($"{id}: setup: {command.Trim()}");
+        var outcome = await SetupStep.RunAsync(command, worktree, ProjectPaths.SetupCacheFolder(_projectRoot, options.DataFolder),
+            TimeSpan.FromMinutes(30), GateFactsCollector.CommandEnvironment, _config.PassEnvironment, ct).ConfigureAwait(false);
+        if (outcome.Skipped)
+        {
+            Write($"{id}: setup skipped (cache hit, key {outcome.Key})");
+            return null;
+        }
+
+        var output = outcome.Result is { } r ? $"{r.StandardOutput}\n{r.StandardError}".Trim() : string.Empty;
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(runFolder, SetupOutputFileName), output, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The output file is only a record.
+        }
+
+        if (outcome.Ok)
+        {
+            Write($"{id}: setup ran (output in {SetupOutputFileName})");
+            return null;
+        }
+
+        Write($"{id}: setup failed (output in {SetupOutputFileName})");
+        var tail = output.Length > 2000 ? output[^2000..] : output;
+        return $"{Evals.InfrastructureErrors.SetupFailedMarker}: the command \"{command.Trim()}\" did not succeed, so no agent was run.\n{tail}".Trim();
     }
 
     /// <summary>One implementer run that resolves, in place, the conflicts of a merge of the base branch.</summary>
