@@ -104,6 +104,7 @@ export function renderKbTree(box, opts) {
       },
       icon('entry'),
       h('span', { class: 'tree-title' }, e.title),
+      opts.pendingPaths?.has(e.path) ? h('span', { class: 'tree-tag', 'data-part': 'kb-pending-tag' }, opts.pendingLabel || 'Pending') : null,
       e.tags.slice(0, 2).map(t => h('span', { class: 'tree-tag' }, t))));
     }
   }

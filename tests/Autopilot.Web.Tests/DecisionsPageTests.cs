@@ -58,14 +58,28 @@ public sealed class DecisionsPageTests
     }
 
     [Fact]
-    public void The_page_says_changes_are_not_committed_and_lists_the_changed_files()
+    public void Without_a_remote_the_page_says_changes_are_not_committed_and_lists_the_changed_files()
     {
         if (Run("list") is not { } r) return;
         Assert.Equal(["modified docs/adr/0002-secrets.md", "new docs/adr/0003-database.md"], Strings(r.GetProperty("changed")));
         var note = r.GetProperty("note").GetString()!;
-        Assert.Contains("stay in the project folder", note);
-        Assert.Contains("never runs git", note);
+        Assert.Contains("no remote", note);
+        Assert.Contains("stay uncommitted in the project folder", note);
         Assert.Contains("Agent runs read the committed files", note);
+    }
+
+    [Fact]
+    public void With_a_remote_the_rows_show_Pending_in_the_pull_request_and_the_box_names_the_pull_request()
+    {
+        if (Run("pull-request") is not { } r) return;
+        var chips = Strings(r.GetProperty("chips"));
+        Assert.DoesNotContain("Pending", chips[0]);
+        Assert.DoesNotContain("Pending", chips[1]);
+        Assert.Contains("Pending in PR #42", chips[2]);
+        Assert.Contains("Pending in PR #42", r.GetProperty("pendingNote").GetString());
+        Assert.Contains("added docs/adr/0003-database.md", r.GetProperty("pendingNote").GetString());
+        Assert.Contains("one draft pull request", r.GetProperty("box").GetString());
+        Assert.False(r.GetProperty("notCommittedHeading").GetBoolean());
     }
 
     [Fact]

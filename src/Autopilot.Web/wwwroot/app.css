@@ -2185,6 +2185,9 @@ button.more { font-size: 12px; }
 .dec-changes h2 { margin: 0; font-size: var(--fs-lg); }
 .dec-changes p { margin: 0; }
 .dec-changed { margin: 0; padding-left: var(--sp-16); overflow-wrap: anywhere; }
+.kb-pending { display: grid; gap: var(--sp-6); padding: var(--sp-8) var(--sp-12); }
+.kb-pending p, .kb-pending ul { margin: 0; }
+.kb-pending ul { padding-left: var(--sp-16); overflow-wrap: anywhere; }
 /* ===== Automations page (task 585): prompts that run on a schedule. Look: docs/design/schedules-page.html, tokens of the shared base. */
 .auto-page { display: grid; gap: 12px; }
 .auto-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

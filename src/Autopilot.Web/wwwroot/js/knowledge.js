@@ -2,6 +2,7 @@ import { get, del, post } from './api.js';
 import { h, clear, toast, emptyState, ask } from './dom.js';
 import { expandedStore } from './tree.js';
 import { flattenEntries, groupByKind, renderKbTree } from './knowledge-tree.js';
+import { savedText, pendingNote, pendingPaths, pendingLabel } from './kb-updates.js';
 import { renderProposals } from './knowledge-proposals.js';
 import { renderEntry } from './knowledge-reader.js';
 import { renderEditor, isEditable } from './knowledge-editor.js';
@@ -57,6 +58,7 @@ export async function render(ctx) {
   }
   const expanded = expandedStore(`autopilot.kb.closed.${key}`);
   const treeBox = h('div', { 'data-part': 'kb-tree' });
+  const pendingBox = h('div', { 'data-part': 'kb-pending-box' });
   const count = h('span', { class: 'muted small', 'data-part': 'kb-count' });
   const proposalsBtn = h('button', { type: 'button', class: 'sm', 'data-part': 'kb-proposals-btn', onclick: () => select(null, { open: true }) }, 'Proposals');
   // While the search box holds text its results take the place of the tree; a picked result opens in the reader.
@@ -65,11 +67,14 @@ export async function render(ctx) {
   const skillBtn = h('button', { type: 'button', class: 'sm', 'data-part': 'kb-add-skill', onclick: () => startNew({ kind: 'skill', folder: 'skills' }) }, 'Add skill');
   left.append(h('section', { class: 'card kb-tree-card' },
     h('div', { class: 'kb-head' }, h('h2', {}, 'Knowledge'), count, h('span', { class: 'kb-head-actions' }, proposalsBtn, skillBtn, newBtn)),
-    search.box, search.results, treeBox,
+    search.box, search.results, pendingBox, treeBox,
     analysisAction({ key, onProposals: () => select(null, { open: true }) })));
 
   function paintTree() {
     count.textContent = `${page.entries.length} ${page.entries.length === 1 ? 'entry' : 'entries'}`;
+    clear(pendingBox);
+    const note = pendingNote(page.pending);
+    if (note) pendingBox.append(note);
     const system = page.groups.some(g => g.kind === 'system');
     proposalsBtn.setAttribute('aria-pressed', String(page.selected === null && page.mode !== 'new'));
     if (!page.entries.length && !system) {
@@ -77,7 +82,7 @@ export async function render(ctx) {
       treeBox.append(emptyState('Add Markdown files under docs/knowledge in the project and they show up here, grouped by kind.', null, 'No entries yet'));
       return;
     }
-    renderKbTree(treeBox, { groups: page.groups, selected: page.selected, expanded, onSelect: path => select(path) });
+    renderKbTree(treeBox, { groups: page.groups, selected: page.selected, expanded, onSelect: path => select(path), pendingPaths: pendingPaths(page.pending), pendingLabel: pendingLabel(page.pending) });
   }
 
   // The number of proposals that wait, shown on the Proposals button.
@@ -93,11 +98,12 @@ export async function render(ctx) {
     try {
       const tree = await get(`${api(key)}/tree`);
       page.entries = flattenEntries(tree.roots);
+      page.pending = tree.pending || null;
       // The System group comes first: generated pages, read only, never counted as entries.
       const system = (tree.system || []).map(e => ({ path: e.path, title: e.title, kind: 'system', tags: e.tags || [] }));
       page.groups = [...(system.length ? [{ kind: 'system', label: 'System', entries: system }] : []), ...groupByKind(page.entries)];
     } catch (e) {
-      page.entries = []; page.groups = [];
+      page.entries = []; page.groups = []; page.pending = null;
       toast(e.message, true);
     }
     paintTree();
@@ -160,15 +166,16 @@ export async function render(ctx) {
     const ok = await ask({ title: 'Delete this entry?', body, confirm: 'Delete', danger: true });
     if (!ok) return;
     if (button) button.disabled = true;
+    let deleted = null;
     try {
-      await del(`${api(key)}/entry?path=${encodeURIComponent(entry.path)}&version=${encodeURIComponent(entry.version ?? '')}`);
+      deleted = await del(`${api(key)}/entry?path=${encodeURIComponent(entry.path)}&version=${encodeURIComponent(entry.version ?? '')}`);
     } catch (e) {
       if (button) button.disabled = false;
       announce.textContent = `Delete failed: ${e.message}`;
       toast(e.message, true);
       return;
     }
-    toast(`Deleted ${entry.path} (not committed).`);
+    toast(savedText(`Deleted ${entry.path}.`, deleted?.update));
     await loadTree();
     await select(null, { force: true });
     announce.textContent = `Deleted ${entry.path}`;
@@ -181,7 +188,7 @@ export async function render(ctx) {
       onError: text => { announce.textContent = text; },
       onClose: () => { page.mode = 'read'; page.dirty = false; paintTree(); paintRight(); },
       onSaved: async saved => {
-        toast(entry ? `Saved ${saved.path} (not committed).` : `Created ${saved.path} (not committed).`);
+        toast(savedText(entry ? `Saved ${saved.path}.` : `Created ${saved.path}.`, saved.update));
         page.mode = 'read'; page.dirty = false;
         await loadTree();
         await select(saved.path, { force: true });

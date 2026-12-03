@@ -20,6 +20,12 @@ public sealed class WebUiOptions
 
     public IAzureDevOpsProbe? AzureDevOps { get; init; }
 
+    /// <summary>
+    /// The project's publisher for the knowledge base pull request (repository folder, config). Null, or a null result,
+    /// means the project has none, so knowledge and decision changes stay uncommitted files in the project folder.
+    /// </summary>
+    public Func<string, Autopilot.Core.Config.AutopilotConfig, CancellationToken, Task<Autopilot.Core.Knowledge.IKbPullRequests?>>? KbPullRequests { get; init; }
+
     /// <summary>The Claude Code sign-in of this computer. Null means the UI cannot read or renew it.</summary>
     public IClaudeAccount? ClaudeAccount { get; init; }
 

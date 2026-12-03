@@ -1,5 +1,6 @@
 import { get, post } from './api.js';
 import { h, clear, toast, badge, emptyState, ago } from './dom.js';
+import { savedText } from './kb-updates.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}/kb/proposals`;
 
@@ -26,8 +27,8 @@ export async function renderProposals({ view, key, changed }) {
 
   async function decide(proposal, action) {
     try {
-      await post(`${base(key)}/${proposal.id}/${action}`);
-      toast(action === 'accept' ? `Applied ${proposal.targetPath} (not committed).` : 'Proposal rejected.');
+      const result = await post(`${base(key)}/${proposal.id}/${action}`);
+      toast(action === 'accept' ? savedText(`Applied ${proposal.targetPath}.`, result?.update) : 'Proposal rejected.');
     } catch (e) { toast(e.message, true); }
     await paint();
     changed?.();

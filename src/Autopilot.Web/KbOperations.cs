@@ -8,11 +8,14 @@ public sealed class KbOperations
     public IReadOnlyList<object> Pending(ProjectScope scope) =>
         [.. Store(scope).List(KbProposalStatus.Pending).Select(Shape)];
 
-    public object Accept(ProjectScope scope, long id)
+    /// <summary>Applies the proposal on the kb/updates branch and its draft pull request (ADR 0030), or as uncommitted files without a remote.</summary>
+    public async Task<object> AcceptAsync(ProjectScope scope, long id, CancellationToken ct)
     {
         var store = Store(scope);
         Require(store, id);
-        return Shape(KbProposalApplier.Accept(store, scope.Project.RepositoryFolder, id, DateOnly.FromDateTime(DateTime.Now)));
+        var target = store.Get(id)!.TargetPath;
+        return await KbUpdateFlow.SaveAsync(scope, $"accept proposal {id} for {target}",
+            s => Shape(KbProposalApplier.Accept(store, s.Project.RepositoryFolder, id, DateOnly.FromDateTime(DateTime.Now))), ct).ConfigureAwait(false);
     }
 
     public object Reject(ProjectScope scope, long id)

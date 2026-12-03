@@ -35,3 +35,16 @@ API: `GET /api/projects/{key}/kb/tree` returns the pages as `system`; `GET .../k
 | Context | Project context (a template until the onboarding analysis fills it) |
 
 Each starter has a short template and a hint line to delete once it is filled in.
+
+## Where a change goes: the kb/updates branch and one draft pull request
+
+Saving or deleting an entry, accepting a proposal and New, Edit, Supersede and Delete on the Decisions page do not leave loose files in the project folder (decision record 0030). The change is written on a separate branch, in its own worktree under the project's data folder, so the project's checked-out branch and the base branch are never touched.
+
+- The branch is named by the project's branch template for the work item `kb/updates` (with the default template: `autopilot/kb/updates`) and is cut from the project's base branch.
+- Each save is one commit with the title `docs(kb): ...` under the git identity configured for the repository (`user.name`, `user.email`). The branch is pushed, never forced.
+- The project's publisher opens ONE draft pull request for it, with the title from the project's PR title template (default `[autopilot] Knowledge base updates`), or updates its description with the list of changed files. GitHub projects use `gh`; Azure DevOps projects use the publisher module. Autopilot never marks it ready and never merges it.
+- The Knowledge tree and the Decisions list show the pending files as "Pending in PR #N" and read them from the branch, so a person can keep editing them. Agents read the committed base branch, so a change acts after the merge.
+- When the base branch moves on, it is merged into the branch on the next save; once the pull request is merged (also by squash) nothing is pending and the next save opens a new pull request.
+- A project without the remote `origin`, or without a publisher, keeps today's behaviour: the files are written in the project folder as uncommitted changes and the response and the Decisions page list the changed files.
+
+The write endpoints answer with the usual result plus `update`: `{ mode: "pull-request", branch, number, url, files, commit }` or `{ mode: "working-tree", files }`. The read endpoints (`kb/tree`, `kb/entry`, `kb/search`, `decisions`, `decisions/record`) add `pending` (`branch`, `number`, `url`, `files`, or null).
