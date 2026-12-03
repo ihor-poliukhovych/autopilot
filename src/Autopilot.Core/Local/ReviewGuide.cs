@@ -166,7 +166,7 @@ public static class ReviewGuide
         var colon = prefix.Length == 0 ? ":" : string.Empty;
         var reason = evidence?.Triage?.Reason;
         AppendSection(text, $"{prefix}Triage reason{colon}", string.IsNullOrWhiteSpace(reason) ? null : [reason], 1);
-        AppendSection(text, $"{prefix}Acceptance criteria{colon}", evidence?.Triage?.AcceptanceCriteria, MaxCriteria);
+        AppendSection(text, $"{prefix}Acceptance criteria (from triage){colon}", evidence?.Triage?.AcceptanceCriteria, MaxCriteria);
         AppendSection(text, $"{prefix}Doubts of the implementer{colon}", evidence?.SelfReview?.Doubts, MaxDoubts);
         AppendSection(text, $"{prefix}Reviewer notes{colon}", evidence?.Review?.Notes, MaxNotes);
     }

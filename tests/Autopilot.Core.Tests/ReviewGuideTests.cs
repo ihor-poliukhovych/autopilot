@@ -83,7 +83,7 @@ public sealed class ReviewGuideTests
 
         var text = ReviewGuide.Render(Diff(), Decision(), evidence);
 
-        foreach (var title in new[] { "Triage reason:", "Acceptance criteria:", "Doubts of the implementer:", "Reviewer notes:", "Tests that prove it:" })
+        foreach (var title in new[] { "Triage reason:", "Acceptance criteria (from triage):", "Doubts of the implementer:", "Reviewer notes:", "Tests that prove it:" })
         {
             var from = text.IndexOf(title, StringComparison.Ordinal);
             Assert.True(from >= 0, title);
