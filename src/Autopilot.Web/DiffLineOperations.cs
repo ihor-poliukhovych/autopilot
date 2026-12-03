@@ -1,9 +1,15 @@
+using Autopilot.Core;
 using Autopilot.Core.Diff;
 using Autopilot.Core.Git;
+using Autopilot.Core.Jobs;
+using Autopilot.Core.Local;
 
 namespace Autopilot.Web;
 
 public sealed record LineCommentBody(string? File, string? Side, int? Line, string? Text);
+
+/// <summary>The person's confirm for a rework run: the comments the dialog listed.</summary>
+public sealed record ReworkBody(bool? Confirm, IReadOnlyList<string>? CommentIds);
 
 /// <summary>The line-level diff of a run and the comments people leave on its lines (task 213).</summary>
 public static class DiffLineOperations
@@ -87,6 +93,67 @@ public static class DiffLineOperations
             return store.SetMirror(commentId, "failed", ex.Message, pullRequestId);
         }
     }
+
+    private static readonly object ReworkGate = new();
+
+    /// <summary>
+    /// Starts one rework run of the task with the confirmed comments as its instruction. Needs the person's confirm and the ids the
+    /// dialog listed. Refused (409) while a run of the task is active or when a listed comment is already in a rework run.
+    /// </summary>
+    public static JobRecord StartRework(ProjectScope scope, WebUiOptions options, string taskId, ReworkBody body)
+    {
+        if (!ProjectPaths.IsValidId(taskId))
+        {
+            throw new ArgumentException(ProjectPaths.InvalidIdMessage(taskId));
+        }
+
+        if (body.Confirm != true || body.CommentIds is not { Count: > 0 })
+        {
+            throw new ArgumentException("A rework run starts only after you confirm the listed comments.");
+        }
+
+        lock (ReworkGate)
+        {
+            var store = new LineCommentStore(scope.DataFolder);
+            var chosen = new List<LineComment>();
+            foreach (var id in body.CommentIds.Distinct(StringComparer.Ordinal))
+            {
+                var comment = store.Get(id);
+                if (comment is null || comment.TaskId != taskId)
+                {
+                    throw new NotFoundException($"There is no comment {id} on task {taskId}.");
+                }
+
+                if (comment.ReworkJobId is { } sent)
+                {
+                    throw new ConflictException($"The comment on {comment.File}:{comment.Line} is already in rework run {sent}.");
+                }
+
+                chosen.Add(comment);
+            }
+
+            if (scope.Jobs.List().FirstOrDefault(j => j.IsActive && string.Equals(j.WorkItemId, taskId, StringComparison.Ordinal)) is { } busy)
+            {
+                throw new ConflictException($"A {busy.Kind} job is already running on task {taskId}. Wait for it to end.");
+            }
+
+            TaskOperations.RequireIdle(scope);
+            var folder = ProjectPaths.RunFolder(scope.Project.RepositoryFolder, taskId, scope.DataFolder);
+            Directory.CreateDirectory(folder);
+            var file = Path.Combine(folder, ReworkFileName);
+            File.WriteAllText(file, LineCommentStore.Instruction(chosen.OrderBy(c => c.CreatedAt)));
+            var job = scope.Jobs.Start(
+                taskId,
+                options.Launcher,
+                options.Program.File,
+                jobId => [.. options.Program.Arguments, "implement", taskId, "--job", jobId, "--rework-file", file, "--project", scope.Project.Key, "--workspace", scope.Workspace.Root],
+                scope.Project.RepositoryFolder);
+            store.MarkSent(chosen.Select(c => c.Id), job.Id);
+            return job;
+        }
+    }
+
+    public const string ReworkFileName = "rework-instruction.md";
 
     private static readonly System.Text.RegularExpressions.Regex PullRequestUrl =
         new(@"/pullrequest/(\d+)", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));

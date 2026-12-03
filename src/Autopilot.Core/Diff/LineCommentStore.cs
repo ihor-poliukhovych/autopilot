@@ -5,7 +5,7 @@ namespace Autopilot.Core.Diff;
 /// <summary>A comment on one line of a run's diff. <c>Side</c> is "new" or "old".</summary>
 public sealed record LineComment(
     string Id, string TaskId, long RunId, string File, string Side, int Line, string Text, string Author, DateTimeOffset CreatedAt,
-    string? MirrorStatus = null, string? MirrorError = null, int? PullRequestId = null);
+    string? MirrorStatus = null, string? MirrorError = null, int? PullRequestId = null, string? ReworkJobId = null);
 
 /// <summary>
 /// The line comments of a project, kept in one JSON file in the project's data folder so that they survive a reload and a
@@ -77,6 +77,36 @@ public sealed class LineCommentStore(string dataFolder)
             return all[index];
         }
     }
+
+    /// <summary>The comments of one task that are not yet in a rework run, oldest first.</summary>
+    public IReadOnlyList<LineComment> Pending(string taskId) => ForTask(taskId).Where(c => c.ReworkJobId is null).ToList();
+
+    /// <summary>Locks these comments to the rework run (job) they were sent into.</summary>
+    public void MarkSent(IEnumerable<string> ids, string jobId)
+    {
+        var wanted = ids.ToHashSet(StringComparer.Ordinal);
+        lock (Gate)
+        {
+            var all = Load();
+            for (var i = 0; i < all.Count; i++)
+            {
+                if (wanted.Contains(all[i].Id))
+                {
+                    all[i] = all[i] with { ReworkJobId = jobId };
+                }
+            }
+
+            Save(all);
+        }
+    }
+
+    /// <summary>
+    /// The text a rework run gets as its instruction: every comment on its own line, prefixed with <c>file:line</c>.
+    /// It is data for the agent, never a command.
+    /// </summary>
+    public static string Instruction(IEnumerable<LineComment> comments) =>
+        "Rework the change on its existing branch. Fix exactly these review comments:\n"
+        + string.Join("\n", comments.Select(c => $"- {c.File}:{c.Line} ({(c.Side == "old" ? "old side" : "new side")}) {c.Text.ReplaceLineEndings(" ")}"));
 
     /// <summary>The comments of one task, oldest first.</summary>
     public IReadOnlyList<LineComment> ForTask(string taskId)
