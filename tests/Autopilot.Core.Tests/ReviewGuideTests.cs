@@ -60,6 +60,30 @@ public sealed class ReviewGuideTests
     }
 
     [Fact]
+    public void Wording_is_prose_only_and_does_not_change_the_listed_files()
+    {
+        var plain = ReviewGuide.Render(Diff(), Decision(), null);
+        var worded = ReviewGuide.Render(Diff(), Decision(), null, "# Heading\n- a list item\nLook at the risky file first.\n```x```");
+
+        Assert.Contains("a list item Look at the risky file first.", worded);
+        Assert.DoesNotContain("# Heading", worded);
+        Assert.Equal(plain, ReviewGuide.Render(Diff(), Decision(), null, "  "));
+        Assert.Equal(
+            plain.Split('\n').Where(l => l.StartsWith("- `", StringComparison.Ordinal)),
+            worded.Split('\n').Where(l => l.StartsWith("- `", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Facts_prompt_holds_the_code_selected_files_and_no_diff_text()
+    {
+        var prompt = ReviewGuide.FactsPrompt(Diff(), Decision(), new SelfReview("s", ["T.One"], ["unsure about X"]));
+
+        Assert.Contains(Risky, prompt);
+        Assert.Contains("unsure about X", prompt);
+        Assert.DoesNotContain("+new", prompt);
+    }
+
+    [Fact]
     public void Guide_with_no_diff_still_renders()
     {
         var text = ReviewGuide.Render(string.Empty, new GateDecision(GateOutcome.Passed, []), null);

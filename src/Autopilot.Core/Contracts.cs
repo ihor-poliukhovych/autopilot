@@ -165,7 +165,9 @@ public sealed record PublishRequest(
     /// <summary>The decision with the facts behind it. Null when only the decision is known.</summary>
     Local.GateReport? Report = null,
     /// <summary>The pull request title (the commit subject). Null keeps the publisher's own wording.</summary>
-    string? Title = null);
+    string? Title = null,
+    /// <summary>Short prose a model wrote for the review guide, from the facts code selected. Null or empty: the code wording is used. It never changes the files the guide lists.</summary>
+    string? ReviewGuideWording = null);
 
 /// <summary>The result of publishing. <paramref name="BranchName"/> is the branch published, when the publisher had to use another name than the request (null: the requested one).</summary>
 public sealed record PublishResult(bool Succeeded, string Location, string? Error, string? BranchName = null);

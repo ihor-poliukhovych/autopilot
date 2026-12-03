@@ -79,8 +79,20 @@ public sealed class KnownModels
             map[role] = (model, effort!);
         }
 
-        return new KnownModels(ids, map);
+        // The review-guide step is not a ModelRole (no label or pool setting picks its model); its default is read here.
+        (string, string)? guide = null;
+        if (defaults.TryGetProperty("reviewGuide", out var g)
+            && g.TryGetProperty("model", out var gm) && gm.GetString() is { } guideModel && ids.Contains(guideModel, StringComparer.OrdinalIgnoreCase)
+            && g.TryGetProperty("effort", out var ge) && EffortLevels.IsValid(ge.GetString()))
+        {
+            guide = (guideModel, ge.GetString()!);
+        }
+
+        return new KnownModels(ids, map) { ReviewGuideDefault = guide };
     }
+
+    /// <summary>The built-in model and effort of the review-guide wording step; null when models.json has none.</summary>
+    public (string Model, string Effort)? ReviewGuideDefault { get; private init; }
 
     private static KnownModels LoadEmbedded()
     {

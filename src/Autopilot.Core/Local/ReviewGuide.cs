@@ -63,11 +63,65 @@ public static class ReviewGuide
             .ToList();
     }
 
-    public static string Render(string diff, GateDecision decision, SelfReview? selfReview)
+    public const int MaxWordingChars = 600;
+
+    /// <summary>The prompt of the wording step: only the facts code selected (files, doubts, tests). The model cannot see the diff.</summary>
+    public static string FactsPrompt(string diff, GateDecision decision, SelfReview? selfReview)
+    {
+        var text = new StringBuilder();
+        text.AppendLine("Write the opening of the review guide from these facts. Do not add other files or facts.");
+        text.AppendLine();
+        text.AppendLine("## Files to look at, in order");
+        text.AppendLine();
+        var files = SelectFiles(diff, decision, selfReview?.Doubts);
+        if (files.Count == 0)
+        {
+            text.AppendLine("- (no changed files found)");
+        }
+
+        foreach (var file in files)
+        {
+            text.AppendLine($"- {file.Path} (+{file.Added.ToString(CultureInfo.InvariantCulture)}/-{file.Removed.ToString(CultureInfo.InvariantCulture)}): {file.Reason}");
+        }
+
+        text.AppendLine();
+        AppendSection(text, "## Doubts of the implementer", selfReview?.Doubts, MaxDoubts);
+        AppendSection(text, "## Tests that prove it", selfReview?.TestsThatProveIt, MaxTests);
+        return text.ToString();
+    }
+
+    /// <summary>The prose of a wording answer: one paragraph, no headings or list marks, cut to <see cref="MaxWordingChars"/>. Null when there is none.</summary>
+    public static string? CleanWording(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var lines = raw.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Trim())
+            .Where(l => l.Length > 0 && !l.StartsWith('#') && !l.StartsWith("```", StringComparison.Ordinal));
+        var line = string.Join(' ', lines).Trim();
+        if (line.Length == 0)
+        {
+            return null;
+        }
+
+        return line.Length > MaxWordingChars ? line[..MaxWordingChars].TrimEnd() + "..." : line;
+    }
+
+    /// <param name="wording">Prose a model wrote from <see cref="FactsPrompt"/>. Null or empty: the wording made by code (the line below).</param>
+    public static string Render(string diff, GateDecision decision, SelfReview? selfReview, string? wording = null)
     {
         var text = new StringBuilder();
         text.AppendLine($"## {Heading}");
         text.AppendLine();
+        if (CleanWording(wording) is { } prose)
+        {
+            text.AppendLine(prose);
+            text.AppendLine();
+        }
+
         text.AppendLine("Where to look first (picked by code from the diff and the gate findings):");
         text.AppendLine();
         var files = SelectFiles(diff, decision, selfReview?.Doubts);
