@@ -28,6 +28,16 @@ export function chosenRelease(store, key, info) {
   return info.current ?? ALL;
 }
 
+/**
+ * The selection a project's counts in the header switcher use: the remembered one, else "current" (the server resolves it).
+ * The switcher shows other projects, whose releases this page has not read, so the server checks the name.
+ */
+export function countsRelease(store, key) {
+  let saved = null;
+  try { saved = store.getItem(KEY(key)); } catch { /* storage is optional */ }
+  return saved || 'current';
+}
+
 export function rememberRelease(store, key, value) {
   try { store.setItem(KEY(key), value); } catch { /* the choice then lasts only until the page is reloaded */ }
 }

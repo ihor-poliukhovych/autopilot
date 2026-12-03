@@ -11,6 +11,7 @@ import { settingsNamingBlock } from './naming.js';
 import { repoAssetsBlock } from './repoassets.js';
 import { STEPS, trustField, runChecks, gateLimitProblems, MODEL_FIELDS, modelsSection, modelIdProblem } from './setupform.js';
 import { updateBlock } from './update.js';
+import { releasesBody } from './releasessettings.js';
 import { createPoolModel, poolField, poolDefaultText, poolRiskWarnings } from './settingspool.js';
 import { buildIndex, search } from './settingssearch.js';
 import { SECTIONS, STATUS_TEXT, createSettingsModel, getPath, setPath, sectionById } from './settingsmodel.js';
@@ -353,6 +354,9 @@ export async function render({ view, key, refreshState }) {
     if (id === 'pool') {
       try { await poolBody(body); } catch (e) { body.append(h('div', { class: 'banner bad' }, `The pool settings could not be read: ${e.message}`)); }
       paintBar();
+    }
+    if (id === 'releases') {
+      try { await releasesBody(body, key); } catch (e) { body.append(h('div', { class: 'banner bad' }, `The releases could not be read: ${e.message}`)); }
     }
     if (id === 'context') await contextBody(body);
     if (id === 'advanced') advancedBody(body);

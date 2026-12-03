@@ -55,6 +55,11 @@ public sealed record TaskQuery(string? State = null, string? Search = null, int 
     }
 }
 
+/// <summary>The body of PUT /releases: the whole list of releases and the default for new tasks.</summary>
+public sealed record ReleasesBody(IReadOnlyList<ReleaseBody>? Items, string? DefaultForNewTasks);
+
+public sealed record ReleaseBody(string? Name, string? Branch, string? Iteration, string? Start, string? End, string? State);
+
 /// <summary>One release in the selector. <see cref="OpenTasks"/> counts the open tasks of the release.</summary>
 public sealed record ReleaseView(string Name, string Branch, string? Iteration, string? Start, string? End, string State, int OpenTasks);
 
@@ -277,6 +282,40 @@ public sealed class TaskOperations(WebUiOptions options)
         {
             return new Autopilot.Core.Config.SpecConfig();
         }
+    }
+
+    /// <summary>The selection a count uses (see <see cref="ReleaseCatalog.Resolve"/>); null means every task.</summary>
+    public string? ResolveRelease(ProjectScope scope, string? selection) => ReleasesOf(scope).Resolve(selection);
+
+    /// <summary>How many of the tasks the pool runs now belong to the selected release (null: all of them).</summary>
+    public async Task<int> PoolRunningInReleaseAsync(ProjectScope scope, string? release, CancellationToken ct)
+    {
+        var running = PoolRunning(scope);
+        if (release is null || running.Count == 0)
+        {
+            return running.Count;
+        }
+
+        var entries = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
+        return running.Keys.Count(id => entries.TryGetValue(id, out var e) && ReleaseCatalog.Matches(release, e.Release));
+    }
+
+    /// <summary>Replaces the releases of the project. The same checks as the settings file run; nothing is written when one fails.</summary>
+    public async Task<ReleasesView> SaveReleasesAsync(ProjectScope scope, ReleasesBody body, CancellationToken ct)
+    {
+        var items = new System.Text.Json.Nodes.JsonArray();
+        foreach (var r in body.Items ?? [])
+        {
+            var item = new System.Text.Json.Nodes.JsonObject { ["name"] = r.Name?.Trim() ?? string.Empty, ["branch"] = r.Branch?.Trim() ?? string.Empty, ["state"] = string.IsNullOrWhiteSpace(r.State) ? ReleaseStates.Upcoming : r.State };
+            if (!string.IsNullOrWhiteSpace(r.Iteration)) item["iteration"] = r.Iteration.Trim();
+            if (!string.IsNullOrWhiteSpace(r.Start)) item["start"] = r.Start.Trim();
+            if (!string.IsNullOrWhiteSpace(r.End)) item["end"] = r.End.Trim();
+            items.Add(item);
+        }
+
+        var releases = new System.Text.Json.Nodes.JsonObject { ["items"] = items, ["defaultForNewTasks"] = string.IsNullOrWhiteSpace(body.DefaultForNewTasks) ? null : body.DefaultForNewTasks.Trim() };
+        scope.Settings.Save(new System.Text.Json.Nodes.JsonObject { ["releases"] = releases });
+        return await ReleasesAsync(scope, ct).ConfigureAwait(false);
     }
 
     public LocalTask Add(ProjectScope scope, string title, string? body, IEnumerable<string>? labels) =>
@@ -1450,7 +1489,7 @@ public sealed class PoolOperations(WebUiOptions options)
     /// Done, Running and Queue as one list (see <see cref="PoolTaskList.Build"/>). Done covers the latest run, or every
     /// run when <paramref name="scopeName"/> is "all". A queue task that waits for a slot says so and why.
     /// </summary>
-    public async Task<PoolTasksView> TasksAsync(ProjectScope scope, string? scopeName, CancellationToken ct)
+    public async Task<PoolTasksView> TasksAsync(ProjectScope scope, string? scopeName, CancellationToken ct, string? release = null)
     {
         var which = PoolTaskList.ParseScope(scopeName);
         var state = new PoolStateStore(scope.Workspace, scope.Project.Key);
@@ -1479,6 +1518,15 @@ public sealed class PoolOperations(WebUiOptions options)
 
         // This run: its merged tasks of everything it plans (merged, running and still queued), each task once.
         var thisRun = which == PoolTaskList.ScopeRun ? tasks : PoolTaskList.Build(runMerges, slots, queue, titles, results);
+        // The release selection narrows what is listed and counted. A task that is not open any more has no readable release,
+        // so it shows under "All releases" only.
+        if (!string.IsNullOrWhiteSpace(release) && !string.Equals(release, ReleaseCatalog.All, StringComparison.OrdinalIgnoreCase))
+        {
+            bool Shown(PoolTaskEntryView t) => entries.TryGetValue(t.Id, out var e) && ReleaseCatalog.Matches(release, e.Release);
+            tasks = [.. tasks.Where(Shown)];
+            thisRun = [.. thisRun.Where(Shown)];
+        }
+
         var counts = new PoolTaskCountsView(
             tasks.Count(t => t.Part == "done"),
             tasks.Count(t => t.Part == "running"),
@@ -1750,7 +1798,7 @@ public sealed record RunStatsView(int TotalRuns, int GatePassed, int GateRejecte
 
 public sealed record JobView(JobRecord Job, string? LogTail);
 
-public sealed record RunDetail(RunRecord Run, JsonElement? Gate, string? Report, string? Diff, bool DiffTruncated, string? GateLog, string? Base = null);
+public sealed record RunDetail(RunRecord Run, JsonElement? Gate, string? Report, string? Diff, bool DiffTruncated, string? GateLog, string? Base = null, string? TargetWarning = null);
 
 /// <summary>Run history, one run's gate report and diff, jobs and the Stop button.</summary>
 public sealed class RunOperations(WebUiOptions options)
@@ -1815,7 +1863,16 @@ public sealed class RunOperations(WebUiOptions options)
         var truncated = diff is not null && diff.Length > MaxDiffChars;
         var gateLog = await ReadAsync(Path.Combine(folder, "gate-log.txt"), ct).ConfigureAwait(false);
         var baseText = (await ReadAsync(Path.Combine(folder, Autopilot.Core.Pipeline.AutopilotPipeline.BaseFileName), ct).ConfigureAwait(false))?.Trim();
-        return new RunDetail(run, gate, report, truncated ? diff![..MaxDiffChars] : diff, truncated, gateLog is { Length: > 20_000 } ? gateLog[^20_000..] : gateLog, baseText is { Length: > 0 } ? baseText : null);
+        // A run whose base is not the branch of the task's own release is flagged; the tool changes nothing (task 198).
+        var catalog = new ReleaseCatalog(ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder).Releases);
+        string? warning = null;
+        if (catalog.Any && baseText is { Length: > 0 })
+        {
+            var task = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).FirstOrDefault(e => e.Id == run.WorkItemId);
+            warning = catalog.TargetWarning(task?.Release, baseText);
+        }
+
+        return new RunDetail(run, gate, report, truncated ? diff![..MaxDiffChars] : diff, truncated, gateLog is { Length: > 20_000 } ? gateLog[^20_000..] : gateLog, baseText is { Length: > 0 } ? baseText : null, warning);
     }
 
     /// <summary>

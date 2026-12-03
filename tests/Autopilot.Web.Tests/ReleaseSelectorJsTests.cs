@@ -55,6 +55,42 @@ public sealed class ReleaseSelectorJsTests
     }
 
     [Fact]
+    public void The_switcher_counts_use_the_remembered_choice_or_the_current_release()
+    {
+        if (Run("counts") is not { } r) return;
+        Assert.Equal("current", r.GetProperty("unset").GetString());
+        Assert.Equal("none", r.GetProperty("saved").GetString());
+        Assert.Equal("current", r.GetProperty("other").GetString());
+        Assert.Equal("current", r.GetProperty("blocked").GetString());
+        Assert.Equal("/api/projects/a/counts?release=none", r.GetProperty("url").GetString());
+    }
+
+    [Fact]
+    public void The_settings_form_checks_what_the_server_checks_and_sends_trimmed_values()
+    {
+        if (Run("settings") is not { } r) return;
+        Assert.Empty(r.GetProperty("clean").EnumerateArray());
+        Assert.True(r.GetProperty("untouched").GetBoolean());
+        var blank = string.Join('\n', r.GetProperty("blank").EnumerateArray().Select(p => p.GetString()));
+        Assert.Contains("short name", blank, StringComparison.Ordinal);
+        Assert.Contains("branch", blank, StringComparison.Ordinal);
+        var bad = string.Join('\n', r.GetProperty("bad").EnumerateArray().Select(p => p.GetString()));
+        Assert.Contains("used twice", bad, StringComparison.Ordinal);
+        Assert.Contains("Only one release can be current", bad, StringComparison.Ordinal);
+        Assert.Contains("end date is before", bad, StringComparison.Ordinal);
+        Assert.Contains("not a defined release", bad, StringComparison.Ordinal);
+        Assert.Empty(r.GetProperty("ok").EnumerateArray());
+        var payload = r.GetProperty("payload");
+        var second = payload.GetProperty("items")[1];
+        Assert.Equal("release/7.15", second.GetProperty("branch").GetString());
+        Assert.Equal("P\\7.15", second.GetProperty("iteration").GetString());
+        Assert.Equal(JsonValueKind.Null, second.GetProperty("start").ValueKind);
+        Assert.Equal("7.15", payload.GetProperty("defaultForNewTasks").GetString());
+        Assert.True(r.GetProperty("changed").GetBoolean());
+        Assert.Equal(0, r.GetProperty("emptyView").GetProperty("items").GetArrayLength());
+    }
+
+    [Fact]
     public void All_releases_adds_nothing_to_an_address_so_a_project_without_releases_sends_the_same_requests()
     {
         if (Run("url") is not { } r) return;

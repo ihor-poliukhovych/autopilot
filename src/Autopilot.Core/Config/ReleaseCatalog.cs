@@ -63,6 +63,36 @@ public sealed class ReleaseCatalog(ReleasesConfig? config)
     /// </summary>
     public string? BranchOf(IEnumerable<string>? labels, string? iteration) => Find(ReleaseOf(labels, iteration))?.Branch;
 
+    /// <summary>The selection a count uses: null shows everything. "current" is the current release; a name that is not defined shows everything.</summary>
+    public string? Resolve(string? selection)
+    {
+        if (string.IsNullOrWhiteSpace(selection) || string.Equals(selection, All, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (string.Equals(selection, "current", StringComparison.OrdinalIgnoreCase))
+        {
+            return Current?.Name;
+        }
+
+        return string.Equals(selection, None, StringComparison.OrdinalIgnoreCase) ? None : Find(selection)?.Name;
+    }
+
+    /// <summary>
+    /// The warning for a run whose recorded base ("branch commit", as the run folder keeps it) is not the branch of the
+    /// task's own release; null when it matches, when the task has no release, or when no base was recorded.
+    /// The tool only warns: nothing is changed.
+    /// </summary>
+    public string? TargetWarning(string? release, string? recordedBase)
+    {
+        var wanted = Find(release);
+        var branch = recordedBase?.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+        return wanted is null || string.IsNullOrEmpty(branch) || string.Equals(branch, wanted.Branch, StringComparison.Ordinal)
+            ? null
+            : $"The pull request targets {branch}, but the task belongs to release {wanted.Name} ({wanted.Branch}).";
+    }
+
     /// <summary>True when a task of <paramref name="release"/> is shown under <paramref name="selection"/> (null, "all", "none" or a release name).</summary>
     public static bool Matches(string? selection, string? release)
     {
