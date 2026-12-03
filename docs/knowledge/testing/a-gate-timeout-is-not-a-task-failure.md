@@ -20,4 +20,4 @@ The gate builds and tests the base and the branch on clean checkouts. Each setup
 - A timed out run is never stored in the base cache.
 - When many slots run at once and the suite is slow, raise `gate.commandTimeoutMinutes`; do not lower the number of tests.
 
-Decision: ADR 0033 (D-078). Reference: `docs/GATE.md`.
+Decision: ADR 0034 (D-079). Reference: `docs/GATE.md`.
