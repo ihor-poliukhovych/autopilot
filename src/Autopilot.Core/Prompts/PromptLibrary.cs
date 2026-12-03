@@ -460,6 +460,15 @@ public static class PromptLibrary
         }
 
         text.AppendLine();
+        text.AppendLine("## Fix step rules");
+        text.AppendLine();
+        text.AppendLine("- Read the decision records for the area before coding.");
+        text.AppendLine("- Build only what the task asks: no flags, fallbacks, migrations or retries added for safety.");
+        text.AppendLine("- Do not edit, skip or delete any existing test (not only the red ones) and do not change an assert. The harness compares every existing test file with its version at the base commit and rejects the change, even when build and tests are green.");
+        text.AppendLine("- Do not replace the task's check with an easier one.");
+        text.AppendLine("- Do not contradict a decision record.");
+        text.AppendLine("- Stored data, existing public contracts, secrets or configuration, paid resources and old integrations are reserved: build nothing for them and ask a question that names the record.");
+        text.AppendLine();
     }
 
     public static string ReviewerPrompt(WorkItem item, TriageResult triage, string diff, ProjectContext? context = null, string depth = "standard")

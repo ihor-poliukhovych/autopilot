@@ -1,0 +1,240 @@
+using Autopilot.Core;
+using Autopilot.Core.Config;
+using Autopilot.Core.Gate;
+using Autopilot.Core.Local;
+using Autopilot.Core.Pipeline;
+using Autopilot.Core.Prompts;
+using Autopilot.Core.Tests.Pipeline;
+
+namespace Autopilot.Core.Tests.Pipeline;
+
+/// <summary>The green step also guards every test file that existed at the base commit, not only the red ones.</summary>
+public sealed class ExistingTestGuardTests
+{
+    private const string OldPath = "tests/OldTests.cs";
+
+    private const string OldText = "public class OldTests\n{\n    [Fact]\n    public void One()\n    {\n        Assert.Equal(1, Old.One());\n    }\n\n    [Fact]\n    public void Two()\n    {\n        Assert.Equal(2, Old.Two());\n    }\n}\n";
+
+    private static string Worktree(string? content)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        Directory.CreateDirectory(Path.Combine(folder, "tests"));
+        if (content is not null)
+        {
+            File.WriteAllText(Path.Combine(folder, OldPath), content);
+        }
+
+        return folder;
+    }
+
+    private static RedTestCheck Check(string? now)
+    {
+        var folder = Worktree(now);
+        try
+        {
+            return RedTestGuard.CheckExisting(new RedTestSnapshot([new(OldPath, OldText)]), folder);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void An_unchanged_file_passes()
+    {
+        Assert.True(Check(OldText).Passed);
+    }
+
+    [Fact]
+    public void A_deleted_existing_test_file_fails_and_names_the_file()
+    {
+        var check = Check(null);
+
+        var finding = Assert.Single(check.Findings);
+        Assert.Equal(RedTestGuard.ExistingDeletedRule, finding.RuleId);
+        Assert.Contains(OldPath, finding.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_removed_test_method_fails()
+    {
+        var text = OldText.Replace("\n    [Fact]\n    public void Two()\n    {\n        Assert.Equal(2, Old.Two());\n    }\n", string.Empty, StringComparison.Ordinal);
+
+        Assert.Contains(Check(text).Findings, f => f.RuleId == RedTestGuard.ExistingRemovedRule && f.Message.Contains("test method", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_removed_assertion_fails()
+    {
+        var text = OldText.Replace("        Assert.Equal(2, Old.Two());\n", string.Empty, StringComparison.Ordinal);
+
+        Assert.Contains(Check(text).Findings, f => f.RuleId == RedTestGuard.ExistingRemovedRule && f.Message.Contains("assertion", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void An_added_skip_marker_fails()
+    {
+        var text = OldText.Replace("[Fact]\n    public void Two", "[Fact(Skip = \"later\")]\n    public void Two", StringComparison.Ordinal);
+
+        Assert.Contains(Check(text).Findings, f => f.RuleId == RedTestGuard.ExistingSkippedRule);
+    }
+
+    [Fact]
+    public void A_changed_assertion_fails_as_loosened()
+    {
+        var text = OldText.Replace("Assert.Equal(2, Old.Two())", "Assert.NotNull(Old.Two())", StringComparison.Ordinal);
+
+        Assert.Contains(Check(text).Findings, f => f.RuleId == RedTestGuard.ExistingLoosenedRule);
+    }
+
+    [Fact]
+    public void New_tests_added_to_an_existing_file_pass()
+    {
+        var text = OldText.TrimEnd().TrimEnd('}') + "\n    [Fact]\n    public void Three()\n    {\n        Assert.Equal(3, Old.Three());\n    }\n}\n";
+
+        Assert.True(Check(text).Passed);
+    }
+
+    private const string RedPath = "tests/CalcTests.cs";
+
+    private const string RedText = "public class CalcTests\n{\n    [Fact]\n    public void Add()\n    {\n        Assert.Equal(5, Calc.Add(2, 3));\n    }\n}\n";
+
+    /// <summary>Runs the fix and green-test steps on a repo whose base holds a red test and an older test; the fix changes the worktree with <paramref name="fix"/>.</summary>
+    private static async Task<ImplementResult> RunFixAsync(Action<string> fix)
+    {
+        using var repo = new GreenTestStepTests.Repo();
+        await repo.InitAsync(new Dictionary<string, string>
+        {
+            [".gitignore"] = ".autopilot/out/\n",
+            ["src/Calc.cs"] = "public static class Calc { }\n",
+            [RedPath] = RedText,
+            [OldPath] = OldText,
+        });
+        repo.Write(".autopilot/tasks/001-add.md", "# Add numbers\nCalc.Add(a, b) should return a + b.\n");
+        await RedTestSnapshot.Take(repo.Root, [RedPath]).SaveAsync(ProjectPaths.RunFolder(repo.Root, "001"), CancellationToken.None);
+
+        var config = new AutopilotConfig
+        {
+            Commands = new CommandsConfig { Build = "fake build", Test = "fake test" },
+            WritablePaths = ["src/**", "tests/**"],
+        };
+        var runner = new GreenTestStepTests.ScriptedAgent(request => request.Role switch
+        {
+            AgentRole.Triage => GreenTestStepTests.ScriptedAgent.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "Add(2, 3) returns 5" }, risk = "low" }),
+            AgentRole.Implementer => Fix(request.WorkingDirectory),
+            _ => GreenTestStepTests.ScriptedAgent.Answer(new { verdict = "approve", findings = Array.Empty<string>() }),
+        });
+        AgentRunResult Fix(string worktree)
+        {
+            fix(worktree);
+            return GreenTestStepTests.ScriptedAgent.Answer(new { summary = "Done.", testsThatProveIt = new[] { "CalcTests.Add" }, doubts = Array.Empty<string>() });
+        }
+
+        var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
+        {
+            ProjectRoot = repo.Root,
+            Config = config,
+            WorkItems = new LocalWorkItemSource(repo.Root),
+            Runner = runner,
+            Publisher = new LocalPublisher(repo.Root),
+            Git = repo.Git,
+            Facts = new GreenTestStepTests.PassingFacts(),
+            WorktreeRoot = repo.WorktreeRoot,
+            EvaluateGate = (input, _) => new GateDecision(GateOutcome.Passed, []),
+            ResolvePipeline = c =>
+            {
+                var simple = PipelineRegistry.Resolve(c);
+                return simple with
+                {
+                    Stages =
+                    [
+                        .. simple.Stages.Take(2),
+                        new PipelineStage("test-first", "Test first", [new PipelineStep("fix", "Fix"), new PipelineStep("green-test", "Green test")]),
+                        .. simple.Stages.Skip(3),
+                    ],
+                };
+            },
+            RunSliceCommand = (command, worktree, ct) => Task.FromResult(new SliceCommandResult(true, "ok")),
+        });
+        await pipeline.TriageAsync("001", CancellationToken.None);
+        return await pipeline.ImplementAsync("001", CancellationToken.None);
+    }
+
+    private static void AddCalc(string worktree) =>
+        File.WriteAllText(Path.Combine(worktree, "src", "Calc.cs"), "public static class Calc { public static int Add(int a, int b) => a + b; }\n");
+
+    [Fact]
+    public async Task The_green_step_rejects_a_deleted_existing_test_that_is_not_red_even_when_green()
+    {
+        var result = await RunFixAsync(worktree =>
+        {
+            AddCalc(worktree);
+            File.Delete(Path.Combine(worktree, OldPath));
+        });
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains(result.Decision!.Findings, f => f.RuleId == RedTestGuard.ExistingDeletedRule && f.Message.Contains(OldPath, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_green_step_rejects_a_loosened_existing_test_even_when_green()
+    {
+        var result = await RunFixAsync(worktree =>
+        {
+            AddCalc(worktree);
+            var path = Path.Combine(worktree, OldPath);
+            File.WriteAllText(path, File.ReadAllText(path).Replace("Assert.Equal(2, Old.Two())", "Assert.NotNull(Old.Two())", StringComparison.Ordinal));
+        });
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains(result.Decision!.Findings, f => f.RuleId == RedTestGuard.ExistingLoosenedRule);
+    }
+
+    [Fact]
+    public async Task The_green_step_accepts_a_new_test_file_next_to_untouched_existing_tests()
+    {
+        var result = await RunFixAsync(worktree =>
+        {
+            AddCalc(worktree);
+            File.WriteAllText(Path.Combine(worktree, "tests", "ExtraTests.cs"), OldText.Replace("OldTests", "ExtraTests", StringComparison.Ordinal));
+        });
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+    }
+
+    [Fact]
+    public void The_fix_prompt_carries_the_fix_step_rules()
+    {
+        var item = new WorkItem("1", "Add", "Body", []);
+        var triage = new TriageResult(TriageLabel.AgentReady, "Clear.", ["Add returns 5"], RiskLevel.Low);
+
+        var prompt = PromptLibrary.ImplementerPrompt(item, triage, ["src/**"], new CommandsConfig(), redTests: [RedPath]);
+
+        foreach (var phrase in new[]
+        {
+            "Read the decision records for the area before coding",
+            "Build only what the task asks: no flags, fallbacks, migrations or retries added for safety",
+            "Do not edit, skip or delete any existing test",
+            "do not change an assert",
+            "Do not replace the task's check with an easier one",
+            "Do not contradict a decision record",
+            "ask a question that names the record",
+            "Stored data, existing public contracts, secrets or configuration, paid resources and old integrations",
+        })
+        {
+            Assert.Contains(phrase, prompt, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void A_prompt_without_red_tests_has_no_fix_step_rules()
+    {
+        var item = new WorkItem("1", "Add", "Body", []);
+        var triage = new TriageResult(TriageLabel.AgentReady, "Clear.", ["Add returns 5"], RiskLevel.Low);
+
+        var prompt = PromptLibrary.ImplementerPrompt(item, triage, ["src/**"], new CommandsConfig());
+
+        Assert.DoesNotContain("Fix step rules", prompt, StringComparison.Ordinal);
+    }
+}
