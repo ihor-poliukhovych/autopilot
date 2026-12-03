@@ -1168,3 +1168,15 @@ Rejected: counting a slice done on the claim alone; running a second agent to as
 state on the Pool page (the marker commit and the log are the record).
 
 Consequences: one more optional field in the implementer's answer, which older runs and recorded answers do not have.
+
+## D-080 A gate command that times out is an infrastructure stop, not a task failure (accepted, 2026-12-03)
+
+Context: task 694. Tasks 679 and 685 were parked for "tests failed" and "test count dropped" after the head test run hit the fixed 30 minute timeout under four busy slots. Same record as ADR 0034.
+
+Decision:
+
+- **No verdict from a timeout.** A setup, build or test command that runs out of its time throws `GateTimedOutException`: no `tests.pass`, `tests.build` or `tests.count` finding, partial result files are not read, the run is not cached as a base result.
+- **Pool treatment.** `InfrastructureErrors` recognises the text "The gate timed out after N minutes ...": the task stays queued, no retry is used, the pool pauses like for a network error.
+- **Configurable.** `gate.commandTimeoutMinutes`, default 30, 1 to 1440, refused outside that range like `roles.<role>.timeoutMinutes`.
+
+Consequences: a real hang is retried after the pause instead of rejected after two tries. Doctor keeps its own fixed build time.

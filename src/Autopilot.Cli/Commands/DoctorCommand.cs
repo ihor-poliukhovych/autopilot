@@ -595,7 +595,7 @@ public static partial class DoctorCommand
             var worktreeRoot = options.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(projectRoot);
             var collector = new GateFactsCollector(git, config, worktreeRoot)
             {
-                CommandTimeout = BuildTimeout,
+                CommandTimeoutOverride = BuildTimeout,
                 SetupCacheFolder = ProjectPaths.SetupCacheFolder(projectRoot, options.DataFolder),
             };
             await output.WriteLineAsync("running build and tests on a clean checkout (can take minutes; use --skip-build to skip) ...").ConfigureAwait(false);
