@@ -121,6 +121,22 @@ internal static class PoolUnattendedCommands
         AutopilotModeMigration.MoveToWorkspace(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), settings.Path);
         var current = config;
         var webhook = config.Notifications.Webhook;
+        var lastSync = config;
+        AutopilotConfig ReadSync()
+        {
+            // Read again each time, so a changed sync.onChange applies to the next event. A bad file keeps the last good one.
+            try
+            {
+                lastSync = ConfigLoader.Load(target.RepoRoot, target.DataFolder);
+            }
+            catch (ConfigException)
+            {
+                // Keep the last good settings.
+            }
+
+            return lastSync;
+        }
+
         PoolConfig ReadPool()
         {
             // Read again each time: a person may move the concurrency slider while the pool runs.
@@ -209,6 +225,13 @@ internal static class PoolUnattendedCommands
                 },
                 AgentRuns = agentRuns,
                 ResolveModels = id => ModelFlags.ResolveImplementer(target, context, id),
+                Sync = new Autopilot.Core.Sync.OutboundSyncService(project.Key, target.RepoRoot,
+                    () => ReadSync().Sync.OnChange,
+                    () => ReadSync().PassEnvironment,
+                    number => target.LocalTasks?.Get(number),
+                    clock,
+                    outbox: new Autopilot.Core.Sync.SyncOutbox(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder)),
+                    warnings: new Autopilot.Core.Sync.SyncWarningStore(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder))),
                 Notifier = new Autopilot.Core.Notifications.WebhookNotifier(
                     new HttpClient(Autopilot.Core.Net.OutboundHostGuard.NoRedirectHandler(), disposeHandler: true) { Timeout = Autopilot.Core.Notifications.WebhookNotifier.Timeout },
                     () =>

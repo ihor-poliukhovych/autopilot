@@ -301,6 +301,8 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
 - `autopilot pipelines`: The pipeline strategies a project can pick with the "pipeline" setting
   - `autopilot pipelines list`: List the pipelines: id, name, description and steps
   - `autopilot pipelines show`: Print the stages and steps of one pipeline, with parameters
+- `autopilot sync`: Outbound sync of task events to another system (see docs/SYNC.md)
+  - `autopilot sync log`: List the last deliveries of the sync.onChange command: event, task, exit code, time and result
 - `autopilot update`: Update Autopilot to the latest commit of main (git pull, dotnet pack, dotnet tool update in your clone)
 - `autopilot list`: List the open work items with stored triage (stale when the text changed), last run and pool membership
 - `autopilot pool`: The queue of work items for the agent

@@ -1131,6 +1131,44 @@ Decision:
 
 Consequences: a new secret needs a code check, a test and a row in the table. A secret found going to a host that is not in the table is reported, not allowed. The GitHub connector takes its `HttpClient` from the caller, who must build it with `NoRedirectHandler()`; nothing builds the connector yet.
 
+## D-078 Task events go to another system through a command hook and an outbox (accepted, 2026-12-03)
+
+Context: task 588, the outbound half of the sync with a team's own task system (task 587 is the inbound half). Record: docs/adr/0033.
+
+Decision:
+
+- `sync.onChange` (`command`, `events`) per project, off by default. Only a task with an external id and a listed event runs the command, with the event as JSON on stdin and a 10 second timeout.
+- The command's environment is `ChildEnvironment` plus the project's `passEnvironment`, nothing else.
+- Every event is written to a persistent outbox first; an idempotency key (also in the payload) stops a second delivery, also after a restart.
+- A failed delivery is retried after 5 s, 30 s, 2 min and 10 min beside the pool; the pool never waits for it. One warning and one Inbox entry for the project while it fails.
+- `autopilot sync log` and the Settings page show the last deliveries. docs/SYNC.md has the payload, an example script and the security notes (the command is trusted config, set only by the owner).
+
+Consequences: delivery is at least once, so the receiving script must use the key.
+
+## D-079 A slice with nothing left to do is done, not failed (accepted, 2026-12-03)
+
+Context: on 3 Dec 2026 three pool tasks were parked with "the implementer made no changes" twice, with no failing test
+and no review finding. The goal of the slice was already met by earlier slices, but a slice without a change counted as a
+failed attempt, the retries were used up and the task waited for a person (task 693).
+
+Decision:
+- The implementer's schema has an optional `alreadyDone` object: a `reason` and `evidence`, a list of `file` and `line`
+  (with a short `text`). It is advice: `OutputParser.TryParseAlreadyDone` reads it, and an answer without a reason or
+  without one complete evidence entry is no claim.
+- Code decides. A slice that produces no commit goes on only when there is a claim, every evidence file exists inside the
+  worktree (never in `.git`) with the named line, and the slice's build and tests, which run before the commit, passed.
+  The slice is then marked done by an empty commit with the usual slice marker and the evidence in its body. The run
+  log and the task history say "done without changes". The last slice goes on to the reviewer and the gate as any other.
+- Everything else keeps today's behaviour: the slice fails, the pool retries, then parks. The park reason now ends with
+  the implementer's own reason (its claim, else its summary and doubts, 400 characters at most). A claim followed by a
+  failing build or test keeps the one extra round and shows the claim in the stop reason.
+- A retry on a kept branch whose earlier attempt already holds the slice (D-069) is unchanged.
+
+Rejected: counting a slice done on the claim alone; running a second agent to ask whether the goal is met; a new slice
+state on the Pool page (the marker commit and the log are the record).
+
+Consequences: one more optional field in the implementer's answer, which older runs and recorded answers do not have.
+
 ## D-080 A gate command that times out is an infrastructure stop, not a task failure (accepted, 2026-12-03)
 
 Context: task 694. Tasks 679 and 685 were parked for "tests failed" and "test count dropped" after the head test run hit the fixed 30 minute timeout under four busy slots. Same record as ADR 0034.
