@@ -140,4 +140,47 @@ public sealed class OnboardingWizardTests
         Assert.Equal("[\"POST /projects\"]", r.GetProperty("order").GetRawText());
         Assert.Equal("[\"p/demo/tasks\"]", r.GetProperty("goes").GetRawText());
     }
+
+    [Fact]
+    public void After_the_check_steps_come_conventions_repository_assets_and_style_facts_then_the_summary()
+    {
+        if (Page("fact-steps") is not { } r) return;
+        var steps = r.GetProperty("steps").EnumerateArray().ToList();
+        Assert.Equal("Step 6: Conventions", steps[0].GetProperty("heading").GetString());
+        Assert.Equal("Step 6 of 9", steps[0].GetProperty("count").GetString());
+        Assert.Equal("Step 7: Repository assets", steps[1].GetProperty("heading").GetString());
+        Assert.Equal(1, steps[1].GetProperty("assetsCall").GetInt32());
+        Assert.Equal("Step 8: Style facts", steps[2].GetProperty("heading").GetString());
+        Assert.Equal("Step 8 of 9", steps[2].GetProperty("count").GetString());
+        Assert.True(steps.All(s => s.GetProperty("back").GetBoolean()));
+        // They need no check of their own and start no analysis.
+        var summary = r.GetProperty("summary");
+        Assert.True(summary.GetProperty("add").GetBoolean());
+        Assert.Equal(0, summary.GetProperty("starts").GetInt32());
+        Assert.Equal(0, summary.GetProperty("onboardingCalls").GetInt32());
+        Assert.Equal("Step 7: Repository assets", r.GetProperty("backTo").GetString());
+    }
+
+    [Fact]
+    public void The_style_facts_step_lists_what_was_found_with_examples_and_counts_the_unknown()
+    {
+        if (Page("fact-steps") is not { } r) return;
+        var facts = r.GetProperty("facts");
+        var row = Assert.Single(facts.GetProperty("rows").EnumerateArray()).GetString()!;
+        Assert.Contains("editorconfig.indent_style", row, StringComparison.Ordinal);
+        Assert.Contains("space", row, StringComparison.Ordinal);
+        Assert.Contains("90% of files", row, StringComparison.Ordinal);
+        Assert.Contains("a.cs", row, StringComparison.Ordinal);
+        Assert.Contains("2 more facts could not be determined", facts.GetProperty("unknown").GetString(), StringComparison.Ordinal);
+        Assert.True(facts.GetProperty("last").GetBoolean());
+    }
+
+    [Fact]
+    public void The_style_facts_step_says_so_when_nothing_was_found()
+    {
+        if (Page("fact-steps-empty") is not { } r) return;
+        var facts = r.GetProperty("facts");
+        Assert.True(facts.GetProperty("empty").GetBoolean());
+        Assert.Equal(0, facts.GetProperty("rows").GetArrayLength());
+    }
 }

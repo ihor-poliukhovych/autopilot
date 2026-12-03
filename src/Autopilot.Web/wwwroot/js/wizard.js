@@ -9,6 +9,7 @@ import { leaveGuard } from './taskedit-guard.js';
 import { wizardDrafts } from './wizard-draft.js';
 import { isGitUrl, urlFields, cloneRepository, progressText } from './wizard-source.js';
 import { noBuildChoice, covers } from './wizard-nobuild.js';
+import { FACT_STEPS } from './wizard-facts.js';
 
 // The wizard has three views of one draft:
 //   folder   - the only thing a person has to do: choose the repository folder and press Analyze.
@@ -414,7 +415,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
 
   // ----- the advanced view: the old step by step wizard, with the detected evidence on top -----
   function drawAdvanced() {
-    const titles = [...STEPS.map(s => s.title), 'Summary'];
+    const titles = [...STEPS.map(s => s.title), ...FACT_STEPS.map(s => s.title), 'Summary'];
     holder.append(
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Add a project: step by step'),
         h('p', {}, 'Each step explains what it is for, checks the value live, and says how to fix a problem.'),
@@ -424,13 +425,15 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
         h('li', { class: i + 1 === step ? 'current' : passed.has(i + 1) ? 'done' : '', 'aria-current': i + 1 === step ? 'step' : null },
           // Every tab can be opened at any time: a step needs a passing check only for the summary, not to be looked at.
           h('button', { type: 'button', class: 'link step-tab', 'data-step': String(i + 1), onclick: () => { step = i + 1; draw(); } }, `${i + 1}. ${title}`)))));
-    if (step <= STEPS.length) drawStep(STEPS[step - 1]); else drawSummary();
+    if (step <= STEPS.length) drawStep(STEPS[step - 1]);
+    else if (step <= STEPS.length + FACT_STEPS.length) drawFactStep(FACT_STEPS[step - STEPS.length - 1]);
+    else drawSummary();
   }
 
   function drawStep(def) {
     const results = h('div', { 'aria-live': 'polite' });
     if (last.has(def.id)) put(results, earlier.has(def.id) ? earlierNote() : null, verdictLine(last.get(def.id).passed ? badge('Last check passed', 'ok') : badge('Last check failed', 'bad')), renderChecks(last.get(def.id)));
-    const next = h('button', { class: 'primary', type: 'button' }, step === STEPS.length ? 'Check and go to the summary' : 'Check and continue');
+    const next = h('button', { class: 'primary', type: 'button' }, 'Check and continue');
     // A value edited after the check: the shown result is greyed and says "Out of date"; the step needs its check again.
     let running = false;
     let edits = 0;
@@ -464,6 +467,18 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       h('div', { class: 'row' },
         step > 1 ? h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back') : h('span', { class: 'row' }, chooseAnotherButton(), analyzeAgainButton()),
         next)));
+  }
+
+  // An evidence step: what the folder says, an edit field where it is a setting, no check of its own.
+  function drawFactStep(def) {
+    const finalStep = step === STEPS.length + FACT_STEPS.length;
+    const next = h('button', { class: 'primary', type: 'button', 'data-part': 'fact-continue' }, finalStep ? 'Continue to the summary' : 'Continue');
+    next.addEventListener('click', () => { passed.add(def.id); step += 1; draw(); });
+    holder.append(h('section', { class: 'card stack', 'data-part': 'fact-step' },
+      h('h2', {}, `Step ${step}: ${def.title}`),
+      h('div', { class: 'purpose' }, def.purpose),
+      def.build(draft, { naming, onValidity: ok => { next.disabled = !ok; } }),
+      h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back'), next)));
   }
 
   async function drawSummary() {
