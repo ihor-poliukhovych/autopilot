@@ -174,8 +174,8 @@ export function clearLive() {
   if (mounted && typeof mounted.stop === 'function') mounted.stop();
   mounted = null;
   if (!slot) return;
+  // The slot stays in the header with the width of the refresh icon, so the buttons after it do not move while a page loads.
   slot.replaceChildren();
-  slot.hidden = true;
 }
 
 export function statsStrip({ counts = [], onRefresh, every = 10000 } = {}) {
