@@ -54,6 +54,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0026](0026-pool-tasks-do-not-wait-for-each-other-s-files-conflicts-are.md) | Pool tasks do not wait for each other's files; conflicts are resolved before the gate | accepted | 2026-11-29 |
 | [0027](0027-a-task-is-not-triaged-while-its-dependency-is-still-open.md) | A task is not triaged while its dependency is still open | accepted | 2026-11-29 |
 | [0028](0028-a-big-task-runs-as-vertical-slices-on-one-branch-not-as-new.md) | A big task runs as vertical slices on one branch, not as new items | accepted | 2026-11-29 |
+| [0029](0029-review-findings-need-evidence-and-code-drops-the-rest.md) | Review findings need evidence, and code drops the rest | accepted | 2026-12-03 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

@@ -424,7 +424,7 @@ public sealed class RestartContinuationTests : IDisposable
 
     private const string Limit = "You've hit your limit · resets 7pm";
 
-    private static AgentRunResult ChangesRequested() => Answer(new { verdict = "request-changes", findings = new[] { Finding } });
+    private static AgentRunResult ChangesRequested() => Answer(new { verdict = "request-changes", findings = new[] { new { severity = "major", file = "src/A.cs", line = 1, text = Finding, scenario = "A null first number throws.", fix = "Guard against null." } } });
 
     private static bool IsConflictRun(AgentRunRequest request) => request.Prompt.Contains("## Files with conflicts", StringComparison.Ordinal);
 
