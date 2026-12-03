@@ -893,7 +893,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 if (!onBranch)
                 {
                     // Nothing left to do is not a failure when the implementer says so with evidence that code re-checks, and the
-                    // build and tests above passed. Anything else is today's failure, now with the implementer's reason (D-077).
+                    // build and tests above passed. Anything else is today's failure, now with the implementer's reason (D-079).
                     var problem = claim is null ? "no claim" : VerifyEvidence(worktree, claim.Evidence);
                     if (claim is null || problem is not null)
                     {

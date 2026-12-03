@@ -1118,7 +1118,34 @@ Slice 2 (same task), also decided here:
   open has no readable release and shows under "All releases" only. The project switcher counts (Inbox and running)
   use each project's remembered choice, or the current release when none was made.
 
-## D-077 A slice with nothing left to do is done, not failed (accepted, 2026-12-03)
+## D-077 A secret goes only to its own host, checked in code (accepted, 2026-12-03)
+
+Context: task 28. A person listed each secret and the one host it may reach and confirmed the agent may build the checks. Same record as ADR 0032; the table is `docs/SECRETS.md`.
+
+Decision:
+
+- **One check in code.** `OutboundHostGuard` compares the host of the target address with the allowed host before the request is built (https only, loopback http for local fakes). A mismatch is refused and nothing is sent.
+- **Redirects are never followed.** Clients that send a secret have automatic redirects off, a 3xx answer is an error, git runs with `http.followRedirects=false`.
+- **Hosts.** Azure DevOps token and git header: the `organizationUrl` host. Service principal client secret: `login.microsoftonline.com` only (no sovereign clouds, not configurable). GitHub token: `api.github.com` or the host of the `HttpClient` base address. Webhook address: its own configured host.
+- **One refusal test per secret** (another host refused, nothing sent; redirect not followed).
+
+Consequences: a new secret needs a code check, a test and a row in the table. A secret found going to a host that is not in the table is reported, not allowed. The GitHub connector takes its `HttpClient` from the caller, who must build it with `NoRedirectHandler()`; nothing builds the connector yet.
+
+## D-078 Task events go to another system through a command hook and an outbox (accepted, 2026-12-03)
+
+Context: task 588, the outbound half of the sync with a team's own task system (task 587 is the inbound half). Record: docs/adr/0033.
+
+Decision:
+
+- `sync.onChange` (`command`, `events`) per project, off by default. Only a task with an external id and a listed event runs the command, with the event as JSON on stdin and a 10 second timeout.
+- The command's environment is `ChildEnvironment` plus the project's `passEnvironment`, nothing else.
+- Every event is written to a persistent outbox first; an idempotency key (also in the payload) stops a second delivery, also after a restart.
+- A failed delivery is retried after 5 s, 30 s, 2 min and 10 min beside the pool; the pool never waits for it. One warning and one Inbox entry for the project while it fails.
+- `autopilot sync log` and the Settings page show the last deliveries. docs/SYNC.md has the payload, an example script and the security notes (the command is trusted config, set only by the owner).
+
+Consequences: delivery is at least once, so the receiving script must use the key.
+
+## D-079 A slice with nothing left to do is done, not failed (accepted, 2026-12-03)
 
 Context: on 3 Dec 2026 three pool tasks were parked with "the implementer made no changes" twice, with no failing test
 and no review finding. The goal of the slice was already met by earlier slices, but a slice without a change counted as a
