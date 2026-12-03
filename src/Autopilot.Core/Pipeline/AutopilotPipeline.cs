@@ -35,6 +35,12 @@ public sealed record AutopilotPipelineOptions
     /// <summary>The gate. Defaults to <see cref="MergeGate.Evaluate"/>.</summary>
     public Func<GateInput, AutopilotConfig, GateDecision> EvaluateGate { get; init; } = MergeGate.Evaluate;
 
+    /// <summary>
+    /// Runs <c>commands.setup</c> in the worktree: (command, working directory, timeout, token). Null runs the real shell.
+    /// Tests replace it so that no process is started.
+    /// </summary>
+    public Func<string, string, TimeSpan, CancellationToken, Task<Process.ProcessResult>>? RunSetup { get; init; }
+
     /// <summary>Finds the chosen pipeline definition of a project. Tests replace it to run a custom definition.</summary>
     public Func<AutopilotConfig, PipelineDefinition> ResolvePipeline { get; init; } = PipelineRegistry.Resolve;
 
@@ -618,6 +624,9 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// <summary>File in the run folder with the output of <c>commands.setup</c> run in the worktree.</summary>
     public const string SetupOutputFileName = "setup.txt";
 
+    /// <summary>Longest time <c>commands.setup</c> may take in the worktree, as in the gate.</summary>
+    public static readonly TimeSpan SetupTimeout = TimeSpan.FromMinutes(30);
+
     // commands.setup in the new worktree, before any agent turn, with the lockfile-keyed cache of the gate.
     // Null when it passed, was skipped or is not configured; else the failure message (an infrastructure error).
     private async Task<string?> RunWorktreeSetupAsync(string id, string worktree, string runFolder, CancellationToken ct)
@@ -629,8 +638,18 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         Write($"{id}: setup: {command.Trim()}");
-        var outcome = await SetupStep.RunAsync(command, worktree, ProjectPaths.SetupCacheFolder(_projectRoot, options.DataFolder),
-            TimeSpan.FromMinutes(30), GateFactsCollector.CommandEnvironment, _config.PassEnvironment, ct).ConfigureAwait(false);
+        SetupOutcome outcome;
+        try
+        {
+            outcome = await SetupStep.RunAsync(command, worktree, ProjectPaths.SetupCacheFolder(_projectRoot, options.DataFolder),
+                SetupTimeout, GateFactsCollector.CommandEnvironment, _config.PassEnvironment, ct, options.RunSetup).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Write($"{id}: setup failed: {ex.Message}");
+            return $"{Evals.InfrastructureErrors.SetupFailedMarker}: the command \"{command.Trim()}\" could not be run ({ex.Message}), so no agent was run.";
+        }
+
         if (outcome.Skipped)
         {
             Write($"{id}: setup skipped (cache hit, key {outcome.Key})");
@@ -655,7 +674,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         Write($"{id}: setup failed (output in {SetupOutputFileName})");
         var tail = output.Length > 2000 ? output[^2000..] : output;
-        return $"{Evals.InfrastructureErrors.SetupFailedMarker}: the command \"{command.Trim()}\" did not succeed, so no agent was run.\n{tail}".Trim();
+        return $"{Evals.InfrastructureErrors.SetupFailedMarker}: the command \"{command.Trim()}\" {(outcome.Result?.TimedOut == true ? "timed out" : "did not succeed")}, so no agent was run.\n{tail}".Trim();
     }
 
     /// <summary>One implementer run that resolves, in place, the conflicts of a merge of the base branch.</summary>

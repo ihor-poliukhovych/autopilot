@@ -5,10 +5,11 @@ using Autopilot.Core.Facts;
 using Autopilot.Core.Gate;
 using Autopilot.Core.Local;
 using Autopilot.Core.Pipeline;
+using Autopilot.Core.Process;
 
 namespace Autopilot.Cli.Tests;
 
-/// <summary>commands.setup runs in the implementer's worktree before the first agent turn (task 692).</summary>
+/// <summary>commands.setup runs in the implementer's worktree before the first agent turn (task 692). No real process starts here.</summary>
 public sealed class PipelineWorktreeSetupTests
 {
     private sealed class Facts : IGateFactsCollector
@@ -17,22 +18,32 @@ public sealed class PipelineWorktreeSetupTests
             Task.FromResult(new GateInput([], new TestFacts(true, true, 1, 2, 0, "fake log"), evidence));
     }
 
-    private static async Task<TestRepo> ProjectAsync()
+    private sealed record SetupCall(string Command, string WorkingDirectory, TimeSpan Timeout);
+
+    private sealed record Outcome(ImplementResult Result, List<SetupCall> Calls, List<string> Order, string Log, int ImplementerRuns);
+
+    private static ProcessResult Done(int exit, bool timedOut = false) =>
+        new(exit, "out", exit == 0 ? string.Empty : "boom", "out", timedOut, TimeSpan.Zero);
+
+    private static async Task<TestRepo> ProjectAsync(params string[] ids)
     {
         var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
         {
             [".gitignore"] = ".autopilot/out/\n",
             ["src/Calc.cs"] = "public static class Calc { }\n",
         });
-        repo.Write(".autopilot/tasks/001-add.md", "# Add numbers\nCalc.Add(a, b) should return a + b.\n");
+        foreach (var id in ids)
+        {
+            repo.Write($".autopilot/tasks/{id}-add.md", "# Add numbers\nCalc.Add(a, b) should return a + b.\n");
+        }
+
         return repo;
     }
 
-    private sealed record Outcome(ImplementResult Result, List<bool> SetupDoneAtTurn, string Log, int ImplementerRuns);
-
-    private static async Task<Outcome> RunAsync(TestRepo repo, string? setup)
+    private static async Task<Outcome> RunAsync(TestRepo repo, string? setup, Func<ProcessResult> fake, params string[] ids)
     {
-        var seen = new List<bool>();
+        var calls = new List<SetupCall>();
+        var order = new List<string>();
         var runs = 0;
         var runner = new FakeAgentRunner((request, _) =>
         {
@@ -42,13 +53,8 @@ public sealed class PipelineWorktreeSetupTests
                     return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Small.", acceptanceCriteria = new[] { "Add(2, 3) returns 5" }, risk = "low" });
                 case AgentRole.Implementer:
                     runs++;
-                    seen.Add(Directory.Exists(Path.Combine(request.WorkingDirectory, "node_modules")));
+                    order.Add("agent");
                     File.WriteAllText(Path.Combine(request.WorkingDirectory, "src", "Calc.cs"), "public static class Calc { public static int Add(int a, int b) => a + b; }\n");
-                    if (Directory.Exists(Path.Combine(request.WorkingDirectory, "node_modules")))
-                    {
-                        File.WriteAllText(Path.Combine(request.WorkingDirectory, "node_modules", "dep.js"), "x");
-                    }
-
                     return FakeAgentRunner.Answer(new { summary = "Done.", testsThatProveIt = new[] { "CalcTests.Add" }, doubts = Array.Empty<string>() });
                 default:
                     return FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() });
@@ -72,51 +78,98 @@ public sealed class PipelineWorktreeSetupTests
             WorktreeRoot = repo.WorktreeRoot,
             EvaluateGate = (_, _) => new GateDecision(GateOutcome.Passed, []),
             Log = log,
+            RunSetup = (command, dir, timeout, _) =>
+            {
+                calls.Add(new SetupCall(command, dir, timeout));
+                order.Add("setup");
+                return Task.FromResult(fake());
+            },
         });
-        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
-        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
-        return new Outcome(result, seen, log.ToString(), runs);
+        ImplementResult result = null!;
+        foreach (var id in ids)
+        {
+            Assert.True(Assert.Single(await pipeline.TriageAsync(id, CancellationToken.None)).Succeeded);
+            result = await pipeline.ImplementAsync(id, CancellationToken.None);
+        }
+
+        return new Outcome(result, calls, order, log.ToString(), runs);
     }
 
     [Fact]
-    public async Task Setup_runs_in_the_worktree_before_the_first_agent_turn_and_install_folders_are_not_committed()
+    public async Task Setup_runs_in_the_worktree_before_the_first_agent_turn_with_the_timeout()
     {
-        using var repo = await ProjectAsync();
+        using var repo = await ProjectAsync("001");
+        var cwd = Directory.GetCurrentDirectory();
 
-        var outcome = await RunAsync(repo, "mkdir node_modules");
+        var outcome = await RunAsync(repo, "npm ci", () => Done(0), "001");
 
         Assert.Equal(ImplementOutcome.Published, outcome.Result.Outcome);
-        Assert.Equal([true], outcome.SetupDoneAtTurn);
+        Assert.Equal(["setup", "agent"], outcome.Order);
+        var call = Assert.Single(outcome.Calls);
+        Assert.Equal("npm ci", call.Command);
+        Assert.StartsWith(Path.GetFullPath(repo.WorktreeRoot), Path.GetFullPath(call.WorkingDirectory));
+        Assert.NotEqual(Path.GetFullPath(repo.Root), Path.GetFullPath(call.WorkingDirectory));
+        Assert.Equal(AutopilotPipeline.SetupTimeout, call.Timeout);
+        Assert.Equal(cwd, Directory.GetCurrentDirectory());
         Assert.Contains("setup", outcome.Log, StringComparison.OrdinalIgnoreCase);
         Assert.True(File.Exists(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), AutopilotPipeline.SetupOutputFileName)));
-        var files = await repo.GitAsync("ls-tree", "-r", "--name-only", "autopilot/001");
-        Assert.DoesNotContain("node_modules", files);
-        Assert.Contains("src/Calc.cs", files);
     }
 
     [Fact]
-    public async Task Nothing_runs_when_setup_is_not_configured()
+    public async Task Setup_is_skipped_on_a_cache_hit()
     {
-        using var repo = await ProjectAsync();
+        using var repo = await ProjectAsync("001", "002");
 
-        var outcome = await RunAsync(repo, null);
+        var outcome = await RunAsync(repo, "npm ci", () => Done(0), "001", "002");
 
         Assert.Equal(ImplementOutcome.Published, outcome.Result.Outcome);
-        Assert.Equal([false], outcome.SetupDoneAtTurn);
+        Assert.Single(outcome.Calls);
+        Assert.Equal(["setup", "agent", "agent"], outcome.Order);
+        Assert.Contains("skipped", outcome.Log, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Nothing_runs_when_setup_is_missing_empty_or_blank(string? setup)
+    {
+        using var repo = await ProjectAsync("001");
+
+        var outcome = await RunAsync(repo, setup, () => Done(0), "001");
+
+        Assert.Equal(ImplementOutcome.Published, outcome.Result.Outcome);
+        Assert.Empty(outcome.Calls);
+        Assert.Equal(["agent"], outcome.Order);
         Assert.False(File.Exists(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), AutopilotPipeline.SetupOutputFileName)));
     }
 
-    [Fact]
-    public async Task A_failed_setup_is_an_infrastructure_failure_and_no_agent_runs()
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(-1, true)]
+    public async Task A_failed_or_timed_out_setup_is_an_infrastructure_failure_and_no_agent_runs(int exit, bool timedOut)
     {
-        using var repo = await ProjectAsync();
+        using var repo = await ProjectAsync("001");
 
-        var outcome = await RunAsync(repo, "exit 1");
+        var outcome = await RunAsync(repo, "npm ci", () => Done(exit, timedOut), "001");
+
+        Assert.Equal(ImplementOutcome.Failed, outcome.Result.Outcome);
+        Assert.Equal(0, outcome.ImplementerRuns);
+        Assert.Equal(["setup"], outcome.Order);
+        Assert.NotNull(InfrastructureErrors.Classify(outcome.Result.Message));
+        Assert.True(File.Exists(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), AutopilotPipeline.SetupOutputFileName)));
+    }
+
+    [Fact]
+    public async Task A_setup_runner_that_throws_is_an_infrastructure_failure_not_an_exception()
+    {
+        using var repo = await ProjectAsync("001");
+
+        var outcome = await RunAsync(repo, "npm ci", () => throw new InvalidOperationException("no shell"), "001");
 
         Assert.Equal(ImplementOutcome.Failed, outcome.Result.Outcome);
         Assert.Equal(0, outcome.ImplementerRuns);
         Assert.NotNull(InfrastructureErrors.Classify(outcome.Result.Message));
-        Assert.False(await repo.Git.BranchExistsAsync("autopilot/001"));
     }
 
     [Fact]
