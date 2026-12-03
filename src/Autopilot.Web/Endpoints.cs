@@ -276,6 +276,15 @@ internal static class Endpoints
         project.MapPut("/kb/entry", (string key, KnowledgeBody b, ProjectScopes p) => KnowledgeWriter.Update(p.Get(key), b));
         project.MapDelete("/kb/entry", (string key, string? path, string? version, ProjectScopes p) => KnowledgeWriter.Delete(p.Get(key), path, version));
 
+        // ----- decisions: ADR files in adr.path; changes stay uncommitted in the working tree -----
+        var decisions = project.MapGroup("/decisions");
+        decisions.MapGet("/", (string key, ProjectScopes p, CancellationToken ct) => DecisionRecords.ListAsync(p.Get(key), ct));
+        decisions.MapGet("/record", (string key, string? file, ProjectScopes p) => DecisionRecords.Read(p.Get(key), file));
+        decisions.MapPost("/record", (string key, AdrBody b, ProjectScopes p) => Results.Created($"/api/projects/{key}/decisions/record", DecisionRecords.Create(p.Get(key), b)));
+        decisions.MapPut("/record", (string key, AdrBody b, ProjectScopes p) => DecisionRecords.Update(p.Get(key), b));
+        decisions.MapPost("/supersede", (string key, AdrBody b, ProjectScopes p) => DecisionRecords.Supersede(p.Get(key), b));
+        decisions.MapDelete("/record", (string key, string? file, string? version, ProjectScopes p) => DecisionRecords.Delete(p.Get(key), file, version));
+
         // ----- pool and the night run -----
         var pool = project.MapGroup("/pool");
         pool.MapGet("/", (string key, bool? fresh, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ListAsync(p.Get(key), ct, fresh ?? false));
