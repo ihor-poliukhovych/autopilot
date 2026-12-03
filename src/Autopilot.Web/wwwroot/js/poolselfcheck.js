@@ -23,3 +23,23 @@ export function selfCheckBanner(status) {
   if (!last || last.verdict !== 'problem') return null;
   return { reason: sentence(last.reason) ?? 'The self-check found a problem.', action: sentence(last.action), at: last.at };
 }
+
+// "Hide" on the self-check strip: the browser remembers the time of the hidden check per project, so the strip stays
+// away for that check and comes back with the next one. The storage is passed in (localStorage on the page).
+const hiddenKey = key => `autopilot:selfcheck-hidden:${key}`;
+
+/** The time of the check a person hid in this browser, or null. */
+export function hiddenCheckAt(storage, key) {
+  try { return storage?.getItem(hiddenKey(key)) ?? null; } catch { return null; }
+}
+
+/** Remembers that the check of this time is hidden. */
+export function hideCheck(storage, key, at) {
+  try { storage?.setItem(hiddenKey(key), at); } catch { /* not remembered: storage is off in this browser */ }
+}
+
+/** True when the latest check is the one a person hid; a newer check shows again. */
+export function selfCheckHidden(status, hiddenAt) {
+  const at = status?.selfCheck?.last?.at;
+  return !!at && at === hiddenAt;
+}
