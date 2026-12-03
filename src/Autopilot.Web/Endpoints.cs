@@ -132,6 +132,12 @@ internal static class Endpoints
             p.Get(key);
             return SetupWarningOf(o, SetupWarning.TurnOff(new ProjectRegistry(o.Workspace), key));
         });
+        // The project checklist: done is derived from existing state, skipped is stored per project in the registry settings.
+        project.MapGet("/checklist", (string key, ProjectScopes p) => ProjectChecklist.Build(p.Get(key)));
+        project.MapPost("/checklist/{id}/skip", (string key, string id, ProjectScopes p, WebUiOptions o) =>
+            ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: true));
+        project.MapPost("/checklist/{id}/restore", (string key, string id, ProjectScopes p, WebUiOptions o) =>
+            ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: false));
         project.MapGet("/setup", (string key, ProjectScopes p, SetupService s) => s.Load(p.Get(key)));
         project.MapPut("/setup", (string key, ProjectDraft draft, ProjectScopes p, SetupService s) => s.Save(p.Get(key), draft with { Key = key }));
         project.MapPost("/setup/models", (string key, ProjectDraft draft, ProjectScopes p, SetupService s) =>
@@ -269,6 +275,15 @@ internal static class Endpoints
             Results.Created($"/api/projects/{key}/kb/entry?path={Uri.EscapeDataString(b.Path ?? string.Empty)}", KnowledgeWriter.Create(p.Get(key), b)));
         project.MapPut("/kb/entry", (string key, KnowledgeBody b, ProjectScopes p) => KnowledgeWriter.Update(p.Get(key), b));
         project.MapDelete("/kb/entry", (string key, string? path, string? version, ProjectScopes p) => KnowledgeWriter.Delete(p.Get(key), path, version));
+
+        // ----- decisions: ADR files in adr.path; changes stay uncommitted in the working tree -----
+        var decisions = project.MapGroup("/decisions");
+        decisions.MapGet("/", (string key, ProjectScopes p, CancellationToken ct) => DecisionRecords.ListAsync(p.Get(key), ct));
+        decisions.MapGet("/record", (string key, string? file, ProjectScopes p) => DecisionRecords.Read(p.Get(key), file));
+        decisions.MapPost("/record", (string key, AdrBody b, ProjectScopes p) => Results.Created($"/api/projects/{key}/decisions/record", DecisionRecords.Create(p.Get(key), b)));
+        decisions.MapPut("/record", (string key, AdrBody b, ProjectScopes p) => DecisionRecords.Update(p.Get(key), b));
+        decisions.MapPost("/supersede", (string key, AdrBody b, ProjectScopes p) => DecisionRecords.Supersede(p.Get(key), b));
+        decisions.MapDelete("/record", (string key, string? file, string? version, ProjectScopes p) => DecisionRecords.Delete(p.Get(key), file, version));
 
         // ----- pool and the night run -----
         var pool = project.MapGroup("/pool");

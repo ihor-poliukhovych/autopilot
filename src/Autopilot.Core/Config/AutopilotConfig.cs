@@ -133,6 +133,18 @@ public sealed record AutopilotConfig
 
     /// <summary>The optional second-opinion reviewer: off by default.</summary>
     public SecondOpinionConfig SecondOpinion { get; init; } = new();
+
+    /// <summary>Where the project keeps its architecture decision records (markdown files). Read by the Decisions page.</summary>
+    public AdrConfig Adr { get; init; } = new();
+}
+
+/// <summary>The architecture decision records of the project: one markdown file per decision in <see cref="Path"/>.</summary>
+public sealed record AdrConfig
+{
+    public const string DefaultPath = "docs/adr";
+
+    /// <summary>Folder of the ADR files, relative to the project root. Never outside the project.</summary>
+    public string Path { get; init; } = DefaultPath;
 }
 
 /// <summary>
