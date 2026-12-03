@@ -384,8 +384,11 @@ public sealed partial class AutopilotPipeline
 
     /// <summary>
     /// The green test sub-step: after the fix, the harness builds and tests the worktree and compares each red test
-    /// file with its red version. A failed build or test, or a weakened red test, rejects the change. The step is stored
-    /// as "green-test" with its result and time.
+    /// file with its red version. It builds and tests only the projects the branch changed (<see cref="AffectedProjects"/>),
+    /// or the configured full commands when none is found. A failed build or test gives the implementer one more fix round
+    /// with the failure output, then the step runs again (at most <see cref="MaxAttempts"/> attempts); after the second
+    /// failure it rejects the change with a greentest.failed finding. A weakened or deleted red test rejects it at once.
+    /// The step is stored as "green-test" with its result, time and the number of attempts in the message.
     /// </summary>
     private sealed class GreenTestStep(AutopilotPipeline p) : IPipelineStep
     {
@@ -406,42 +409,162 @@ public sealed partial class AutopilotPipeline
             }
 
             var findings = new List<GateFinding>();
+            var attempt = 1;
             try
             {
-                foreach (var (name, command) in new[] { ("build", p._config.Commands?.Build), ("test", p._config.Commands?.Test) })
+                while (true)
                 {
-                    if (string.IsNullOrWhiteSpace(command))
+                    findings.Clear();
+                    var failed = await RunChecksAsync(run, attempt, ct).ConfigureAwait(false);
+                    if (failed is not null)
                     {
-                        continue;
+                        findings.Add(new GateFinding("greentest.failed", $"The {failed.Name} command failed after the fix (output in {failed.File})."));
                     }
 
-                    var result = await p.RunCheckAsync(id, "green test", name, command.Trim(), run.Worktree, Path.Combine(run.RunFolder, $"green-test-{name}"), ct).ConfigureAwait(false);
-                    if (!result.Succeeded)
+                    // A weakened or deleted red test ends the step at once: a second attempt would only be another chance to weaken it.
+                    var guard = RedTestGuard.Check(run.RedTests, run.Worktree, run.SelfReview?.Doubts ?? []).Findings;
+                    findings.AddRange(guard);
+                    if (failed is null || guard.Count > 0 || attempt >= MaxAttempts)
                     {
-                        var file = $"green-test-{name}.txt";
-                        await File.WriteAllTextAsync(Path.Combine(run.RunFolder, file), result.Output, ct).ConfigureAwait(false);
-                        findings.Add(new GateFinding("greentest.failed", $"The {name} command failed after the fix (output in {file})."));
                         break;
                     }
-                }
 
-                findings.AddRange(RedTestGuard.Check(run.RedTests, run.Worktree, run.SelfReview?.Doubts ?? []).Findings);
+                    var fixResult = await FixRoundAsync(run, failed, attempt, ct).ConfigureAwait(false);
+                    if (fixResult.Failure is not null)
+                    {
+                        step?.End(false, $"Attempt {attempt} of {MaxAttempts}: the fix round failed: {fixResult.Failure.Message}");
+                        return fixResult.Failure;
+                    }
+
+                    if (!fixResult.Changed)
+                    {
+                        // Nothing was fixed, so another run would fail the same way.
+                        break;
+                    }
+
+                    attempt++;
+                }
             }
             catch (Exception ex)
             {
-                step?.End(false, ex.Message);
+                step?.End(false, $"Attempt {attempt} of {MaxAttempts}: {ex.Message}");
                 throw;
             }
 
-            step?.End(findings.Count == 0, findings.Count == 0 ? null : string.Join("; ", findings.Select(f => f.Message)));
+            var attempts = attempt == 1 ? "1 attempt" : $"{attempt} attempts";
+            step?.End(findings.Count == 0, findings.Count == 0
+                ? $"Passed after {attempts}."
+                : $"Failed after {attempts}: {string.Join("; ", findings.Select(f => f.Message))}");
             if (findings.Count == 0)
             {
                 return null;
             }
 
             var decision = new GateDecision(GateOutcome.Rejected, findings);
-            await WriteRejectedAsync(run.RunFolder, run.Item, run.Branch, "The green test step rejected the change.", findings, decision).ConfigureAwait(false);
+            await WriteRejectedAsync(run.RunFolder, run.Item, run.Branch, $"The green test step rejected the change after {attempts}.", findings, decision).ConfigureAwait(false);
             return new ImplementResult(id, ImplementOutcome.Rejected, RejectedMessage(decision, null), run.Branch, run.RunFolder, decision);
+        }
+
+        /// <summary>The most times the build and tests run: the first run and one more after a fix round.</summary>
+        public const int MaxAttempts = 2;
+
+        private sealed record Failed(string Name, string File, string Output);
+
+        // Builds and tests the projects the branch changed; with no project found, the configured full commands run as before.
+        // The output of a failed command is kept in the run folder (green-test-<name>.txt, the last failure wins).
+        private async Task<Failed?> RunChecksAsync(StepRun run, int attempt, CancellationToken ct)
+        {
+            var id = run.Id;
+            var head = await p._git.GetCommitAsync(run.Branch, ct).ConfigureAwait(false);
+            var changes = await p._git.GetChangesAsync(run.BaseCommit, head, ct).ConfigureAwait(false);
+            var projects = AffectedProjects.Find(run.Worktree, changes.Select(c => c.Path));
+            var hasCommands = !string.IsNullOrWhiteSpace(p._config.Commands?.Build) || !string.IsNullOrWhiteSpace(p._config.Commands?.Test);
+            if (projects.Count > 0 && hasCommands)
+            {
+                p.Write($"{id}: green test, attempt {attempt}: only the affected projects: {string.Join(", ", projects)}");
+                foreach (var name in new[] { "build", "test" })
+                {
+                    foreach (var project in projects)
+                    {
+                        var command = $"dotnet {name} \"{project}\"";
+                        // The test command keeps the flaky rerun (D-061): few failed tests run once more alone, per project.
+                        var result = await p.RunCheckAsync(id, "green test", name, command, run.Worktree,
+                            Path.Combine(run.RunFolder, $"green-test-{name}"), ct, testCommand: command).ConfigureAwait(false);
+                        if (!result.Succeeded)
+                        {
+                            return await KeepAsync(run, name, $"== {command}{Environment.NewLine}{result.Output}", ct).ConfigureAwait(false);
+                        }
+                    }
+                }
+
+                return null;
+            }
+
+            if (hasCommands)
+            {
+                p.Write($"{id}: green test, attempt {attempt}: no affected project found, running the configured commands");
+            }
+
+            foreach (var (name, command) in new[] { ("build", p._config.Commands?.Build), ("test", p._config.Commands?.Test) })
+            {
+                if (string.IsNullOrWhiteSpace(command))
+                {
+                    continue;
+                }
+
+                var result = await p.RunCheckAsync(id, "green test", name, command.Trim(), run.Worktree, Path.Combine(run.RunFolder, $"green-test-{name}"), ct).ConfigureAwait(false);
+                if (!result.Succeeded)
+                {
+                    return await KeepAsync(run, name, result.Output, ct).ConfigureAwait(false);
+                }
+            }
+
+            return null;
+        }
+
+        private static async Task<Failed> KeepAsync(StepRun run, string name, string output, CancellationToken ct)
+        {
+            var file = $"green-test-{name}.txt";
+            await File.WriteAllTextAsync(Path.Combine(run.RunFolder, file), output, ct).ConfigureAwait(false);
+            return new Failed(name, file, output);
+        }
+
+        private sealed record FixRound(bool Changed, ImplementResult? Failure = null);
+
+        // The one more fix round: the implementer gets the failing output and the red tests stay fixed; the change is committed.
+        private async Task<FixRound> FixRoundAsync(StepRun run, Failed failed, int attempt, CancellationToken ct)
+        {
+            var id = run.Id;
+            p.Write($"{id}: green test failed on the {failed.Name} command (attempt {attempt} of {MaxAttempts}); the implementer gets one more fix round");
+            var writable = p._config.WritablePaths;
+            IReadOnlyList<string>? redTests = run.RedTests is { Count: > 0 } red ? [.. red.Paths.Order(StringComparer.Ordinal)] : null;
+            var round = run.ReviewRound + 1;
+            var fixRun = await p.RunAgentAsync(id, AgentRole.Implementer, run.Worktree,
+                PromptLibrary.ImplementerPrompt(run.Item, run.Triage, writable, p._config.Commands, context: run.Context, redTests: redTests,
+                    blockedPaths: p.BlockedPaths(), checkFailure: new PromptLibrary.CheckFailure(failed.Name, TailOf(failed.Output))),
+                writable, ct, round: round, images: run.Item.Images).ConfigureAwait(false);
+            if (!fixRun.Succeeded)
+            {
+                // A usage limit or a lost sign-in says nothing about the change: the work is kept and the run ends as failed.
+                await p.TrySaveUnfinishedAsync(id, run.Worktree).ConfigureAwait(false);
+                return new FixRound(false, await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The implementer run failed: {fixRun.Error}").ConfigureAwait(false));
+            }
+
+            if (OutputParser.TryParseSelfReview(fixRun, out var selfReview, out _))
+            {
+                run.SelfReview = selfReview;
+            }
+
+            var commit = await p._git.CommitAllAsync(run.Worktree, CommitMessages.Build(p._config.CommitStyle, run.Item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
+            if (commit is null)
+            {
+                p.Write($"{id}: the fix round changed nothing");
+                return new FixRound(false);
+            }
+
+            run.ReviewRound = round;
+            await p.MarkImplementedAsync(run.Branch, run.RunFolder, run.SelfReview, run.ReviewRound, ct).ConfigureAwait(false);
+            return new FixRound(true);
         }
     }
 
