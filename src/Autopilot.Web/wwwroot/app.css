@@ -821,6 +821,8 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 /* Task 654: the one live indicator sits in the header between the pool state and the Autopilot switch. At phone width only the dot, the time and the refresh icon stay. */
 .header-live { display: inline-flex; align-items: center; }
 .header-live[hidden] { display: none; }
+/* The slot keeps the width of the refresh icon also while it is empty (a page is loading), so the header buttons after it do not jump. */
+.header-live { min-width: 22px; min-height: 22px; }
 @media (max-width: 480px) { .header-live .live-label { display: none; } .header-live .live { gap: 8px; padding-left: 10px; } }
 .badge-dashed { border: 1px dashed var(--muted); color: var(--muted); border-radius: 999px; padding: 0 .5rem; font-size: var(--fs-sm, .8rem); }
 @media (min-width: 761px) { .pipeline-page .app-layout { --left-col: 340px; grid-template-columns: 340px minmax(0, 1fr); } }
