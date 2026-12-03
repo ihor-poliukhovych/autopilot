@@ -563,13 +563,6 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 }
 
                 await _git.AddWorktreeAsync(worktree, branch, start, ct).ConfigureAwait(false);
-                if (await RunWorktreeSetupAsync(id, worktree, runFolder, ct).ConfigureAwait(false) is { } setupFailure)
-                {
-                    await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
-                    await _git.DeleteBranchAsync(branch, ct).ConfigureAwait(false);
-                    return new CreatedWorktree(null, saved, Failure: setupFailure);
-                }
-
                 var message = $"Merge {_config.BaseBranch} into {branch}";
                 var (head, conflicts) = await _git.StartMergeAsync(worktree, baseCommit, message, ct).ConfigureAwait(false);
                 var resolved = false;
@@ -595,6 +588,14 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 if (head is not null || resolved)
                 {
                     Write($"{id}: continued from attempt {attempt} ({kept}), merged with {_config.BaseBranch}");
+                    // Setup runs on the merged tree, so the cache key and the installed packages match what the agent works on.
+                    if (await RunWorktreeSetupAsync(id, worktree, runFolder, ct).ConfigureAwait(false) is { } setupFailure)
+                    {
+                        await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
+                        await _git.DeleteBranchAsync(branch, ct).ConfigureAwait(false);
+                        return new CreatedWorktree(null, saved, Failure: setupFailure);
+                    }
+
                     var failed = resolved ? await CheckAfterMergeAsync(id, worktree, runFolder, ct).ConfigureAwait(false) : null;
                     IReadOnlyList<string> open = failed is null ? findings : [.. findings, failed];
                     return new CreatedWorktree(new PromptLibrary.RetryContinuation(attempt, open, Interrupted: saved is not null), saved, resolved, failed is not null, FromGreen: fromGreen);
@@ -638,21 +639,29 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         Write($"{id}: setup: {command.Trim()}");
+        var step = AgentRunRecorder?.Begin(id, Runs.AgentRunRoles.Setup);
         SetupOutcome outcome;
         try
         {
             outcome = await SetupStep.RunAsync(command, worktree, ProjectPaths.SetupCacheFolder(_projectRoot, options.DataFolder),
                 SetupTimeout, GateFactsCollector.CommandEnvironment, _config.PassEnvironment, ct, options.RunSetup).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException)
+        {
+            step?.End(false, "Cancelled.");
+            throw;
+        }
+        catch (Exception ex)
         {
             Write($"{id}: setup failed: {ex.Message}");
+            step?.End(false, $"setup could not be run: {ex.Message}");
             return $"{Evals.InfrastructureErrors.SetupFailedMarker}: the command \"{command.Trim()}\" could not be run ({ex.Message}), so no agent was run.";
         }
 
         if (outcome.Skipped)
         {
             Write($"{id}: setup skipped (cache hit, key {outcome.Key})");
+            step?.Skip($"cache hit (key {outcome.Key})");
             return null;
         }
 
@@ -669,10 +678,12 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         if (outcome.Ok)
         {
             Write($"{id}: setup ran (output in {SetupOutputFileName})");
+            step?.End(true, null);
             return null;
         }
 
         Write($"{id}: setup failed (output in {SetupOutputFileName})");
+        step?.End(false, $"setup {(outcome.Result?.TimedOut == true ? "timed out" : "did not succeed")}; output in {Path.Combine(runFolder, SetupOutputFileName)}");
         var tail = output.Length > 2000 ? output[^2000..] : output;
         return $"{Evals.InfrastructureErrors.SetupFailedMarker}: the command \"{command.Trim()}\" {(outcome.Result?.TimedOut == true ? "timed out" : "did not succeed")}, so no agent was run.\n{tail}".Trim();
     }

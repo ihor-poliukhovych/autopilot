@@ -6,6 +6,7 @@ using Autopilot.Core.Gate;
 using Autopilot.Core.Local;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Process;
+using Autopilot.Core.Runs;
 
 namespace Autopilot.Cli.Tests;
 
@@ -20,7 +21,7 @@ public sealed class PipelineWorktreeSetupTests
 
     private sealed record SetupCall(string Command, string WorkingDirectory, TimeSpan Timeout);
 
-    private sealed record Outcome(ImplementResult Result, List<SetupCall> Calls, List<string> Order, string Log, int ImplementerRuns);
+    private sealed record Outcome(ImplementResult Result, List<SetupCall> Calls, List<string> Order, string Log, int ImplementerRuns, IReadOnlyList<AgentRunRecord> Steps);
 
     private static ProcessResult Done(int exit, bool timedOut = false) =>
         new(exit, "out", exit == 0 ? string.Empty : "boom", "out", timedOut, TimeSpan.Zero);
@@ -85,14 +86,27 @@ public sealed class PipelineWorktreeSetupTests
                 return Task.FromResult(fake());
             },
         });
-        ImplementResult result = null!;
-        foreach (var id in ids)
+        var workspaceFolder = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        try
         {
-            Assert.True(Assert.Single(await pipeline.TriageAsync(id, CancellationToken.None)).Succeeded);
-            result = await pipeline.ImplementAsync(id, CancellationToken.None);
-        }
+            var store = new AgentRunStore(new Autopilot.Core.Workspace.Workspace(workspaceFolder), "demo");
+            pipeline.AgentRunRecorder = new AgentRunRecorder(store);
+            ImplementResult result = null!;
+            var steps = new List<AgentRunRecord>();
+            foreach (var id in ids)
+            {
+                Assert.True(Assert.Single(await pipeline.TriageAsync(id, CancellationToken.None)).Succeeded);
+                result = await pipeline.ImplementAsync(id, CancellationToken.None);
+                steps.AddRange(store.ForTask(id).Where(r => r.Role == AgentRunRoles.Setup));
+            }
 
-        return new Outcome(result, calls, order, log.ToString(), runs);
+            return new Outcome(result, calls, order, log.ToString(), runs, steps);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(workspaceFolder, recursive: true); } catch (IOException) { }
+        }
     }
 
     [Fact]
@@ -113,6 +127,10 @@ public sealed class PipelineWorktreeSetupTests
         Assert.Equal(cwd, Directory.GetCurrentDirectory());
         Assert.Contains("setup", outcome.Log, StringComparison.OrdinalIgnoreCase);
         Assert.True(File.Exists(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), AutopilotPipeline.SetupOutputFileName)));
+        var step = Assert.Single(outcome.Steps);
+        Assert.True(step.Succeeded);
+        Assert.False(step.Skipped);
+        Assert.NotNull(step.EndedAt);
     }
 
     [Fact]
@@ -126,6 +144,10 @@ public sealed class PipelineWorktreeSetupTests
         Assert.Single(outcome.Calls);
         Assert.Equal(["setup", "agent", "agent"], outcome.Order);
         Assert.Contains("skipped", outcome.Log, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(2, outcome.Steps.Count);
+        Assert.False(outcome.Steps[0].Skipped);
+        Assert.True(outcome.Steps[1].Skipped);
+        Assert.Contains("cache hit", outcome.Steps[1].Error);
     }
 
     [Theory]
@@ -140,6 +162,7 @@ public sealed class PipelineWorktreeSetupTests
 
         Assert.Equal(ImplementOutcome.Published, outcome.Result.Outcome);
         Assert.Empty(outcome.Calls);
+        Assert.Empty(outcome.Steps);
         Assert.Equal(["agent"], outcome.Order);
         Assert.False(File.Exists(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), AutopilotPipeline.SetupOutputFileName)));
     }
@@ -158,6 +181,9 @@ public sealed class PipelineWorktreeSetupTests
         Assert.Equal(["setup"], outcome.Order);
         Assert.NotNull(InfrastructureErrors.Classify(outcome.Result.Message));
         Assert.True(File.Exists(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), AutopilotPipeline.SetupOutputFileName)));
+        var step = Assert.Single(outcome.Steps);
+        Assert.False(step.Succeeded);
+        Assert.Contains(AutopilotPipeline.SetupOutputFileName, step.Error);
     }
 
     [Fact]
