@@ -9,7 +9,7 @@ roles: [implementer, reviewer]
 ---
 # Line comments on a diff and the rework run
 
-Task 213 (D-077, ADR 0032). The System diff tab of the shared detail panel keeps the raw diff and the explainer frame,
+Task 213 (D-081, ADR 0035). The System diff tab of the shared detail panel keeps the raw diff and the explainer frame,
 and adds a "Changed lines" section under them. The app draws it itself (`js/linecomments.js`), because the explainer
 frame is sandboxed and cannot host an editor. Styles: the `#213` block (`lc-` classes) in `app.css`.
 

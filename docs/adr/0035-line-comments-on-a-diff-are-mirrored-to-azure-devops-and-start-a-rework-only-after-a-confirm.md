@@ -1,4 +1,4 @@
-# 0032. Line comments on a diff are mirrored to Azure DevOps and start a rework only after a confirm
+# 0035. Line comments on a diff are mirrored to Azure DevOps and start a rework only after a confirm
 
 ## Status
 
@@ -10,7 +10,7 @@ accepted
 
 ## Context
 
-Task 213 (D-077). A person points at lines of a run's diff and the agent reworks exactly that. Two choices were
+Task 213 (D-081). A person points at lines of a run's diff and the agent reworks exactly that. Two choices were
 open: which pull request host gets the comment as a thread, and whether a comment starts a run at once. The owner
 answered both on the task: Azure DevOps only, and a run starts only after a click on a confirm.
 

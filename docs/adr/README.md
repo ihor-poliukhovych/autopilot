@@ -57,7 +57,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0029](0029-review-findings-need-evidence-and-code-drops-the-rest.md) | Review findings need evidence, and code drops the rest | accepted | 2026-12-03 |
 | [0031](0031-the-approval-tier-of-a-change-is-advice-computed-from-its-paths.md) | The approval tier of a change is advice, computed from its paths | accepted | 2026-12-03 |
 | [0030](0030-knowledge-base-changes-go-to-a-kb-updates-branch-and-a-draft-pull-request.md) | Knowledge base changes go to a kb/updates branch and a draft pull request | accepted | 2026-11-28 |
-| [0032](0032-line-comments-on-a-diff-are-mirrored-to-azure-devops-and-start-a-rework-only-after-a-confirm.md) | Line comments on a diff are mirrored to Azure DevOps and start a rework only after a confirm | accepted | 2026-12-03 |
+| [0035](0035-line-comments-on-a-diff-are-mirrored-to-azure-devops-and-start-a-rework-only-after-a-confirm.md) | Line comments on a diff are mirrored to Azure DevOps and start a rework only after a confirm | accepted | 2026-12-03 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

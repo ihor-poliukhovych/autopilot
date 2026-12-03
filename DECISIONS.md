@@ -1118,10 +1118,10 @@ Slice 2 (same task), also decided here:
   open has no readable release and shows under "All releases" only. The project switcher counts (Inbox and running)
   use each project's remembered choice, or the current release when none was made.
 
-## D-077 Line comments on a diff are mirrored to Azure DevOps and start a rework only after a confirm (accepted, 2026-12-03)
+## D-081 Line comments on a diff are mirrored to Azure DevOps and start a rework only after a confirm (accepted, 2026-12-03)
 
 Context: task 213. A person points at lines of a run's diff and the agent reworks exactly that. The owner chose Azure
-DevOps only, and a run only after a confirm click. Full record: ADR 0032.
+DevOps only, and a run only after a confirm click. Full record: ADR 0035.
 
 Decision:
 
