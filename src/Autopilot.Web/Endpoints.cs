@@ -380,6 +380,11 @@ internal static class Endpoints
             http.Response.Headers.XContentTypeOptions = "nosniff";
             return Results.Content(File.ReadAllText(file), "text/html; charset=utf-8");
         });
+        project.MapGet("/runs/{id:long}/diff-lines", async (string key, long id, ProjectScopes p, CancellationToken ct) =>
+            await DiffLineOperations.DiffLinesAsync(p.Get(key), id, ct).ConfigureAwait(false));
+        project.MapPost("/runs/{id:long}/line-comments", (string key, long id, LineCommentBody b, ProjectScopes p) =>
+            Results.Created($"/api/projects/{key}/runs/{id}/line-comments", DiffLineOperations.Add(p.Get(key), id, b)));
+        project.MapGet("/tasks/{taskId}/line-comments", (string key, string taskId, ProjectScopes p) => DiffLineOperations.List(p.Get(key), taskId));
         project.MapPost("/runs/{id:long}/decision", (string key, long id, DecisionBody b, ProjectScopes p, RunOperations r) =>
             new { recorded = r.Decide(p.Get(key), id, b.Decision ?? string.Empty) });
         project.MapGet("/jobs/{id}", (string key, string id, ProjectScopes p, RunOperations r, CancellationToken ct) => r.JobAsync(p.Get(key), id, ct));

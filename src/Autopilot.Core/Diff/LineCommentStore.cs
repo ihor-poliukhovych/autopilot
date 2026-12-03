@@ -1,0 +1,73 @@
+using System.Text.Json;
+
+namespace Autopilot.Core.Diff;
+
+/// <summary>A comment on one line of a run's diff. <c>Side</c> is "new" or "old".</summary>
+public sealed record LineComment(
+    string Id, string TaskId, long RunId, string File, string Side, int Line, string Text, string Author, DateTimeOffset CreatedAt);
+
+/// <summary>
+/// The line comments of a project, kept in one JSON file in the project's data folder so that they survive a reload and a
+/// server restart. Text is stored as typed; it is escaped where it is shown and is never run as a command.
+/// </summary>
+public sealed class LineCommentStore(string dataFolder)
+{
+    public const string FileName = "line-comments.json";
+
+    private static readonly object Gate = new();
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+
+    private string PathOfFile => Path.Combine(dataFolder, FileName);
+
+    public LineComment Add(string taskId, long runId, string file, string side, int line, string text, string author, DateTimeOffset now)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            throw new ArgumentException("The comment is empty. Write what should change on this line.");
+        }
+
+        if (string.IsNullOrWhiteSpace(file))
+        {
+            throw new ArgumentException("The comment needs a file.");
+        }
+
+        if (side is not ("new" or "old"))
+        {
+            throw new ArgumentException("The side of the line must be \"new\" or \"old\".");
+        }
+
+        if (line < 1)
+        {
+            throw new ArgumentException("The line number must be 1 or more.");
+        }
+
+        lock (Gate)
+        {
+            var all = Load();
+            var comment = new LineComment(Guid.NewGuid().ToString("N"), taskId, runId, file, side, line, text.Trim(), author, now);
+            all.Add(comment);
+            Save(all);
+            return comment;
+        }
+    }
+
+    /// <summary>The comments of one task, oldest first.</summary>
+    public IReadOnlyList<LineComment> ForTask(string taskId)
+    {
+        lock (Gate)
+        {
+            return Load().Where(c => c.TaskId == taskId).OrderBy(c => c.CreatedAt).ToList();
+        }
+    }
+
+    private List<LineComment> Load() =>
+        File.Exists(PathOfFile) ? JsonSerializer.Deserialize<List<LineComment>>(File.ReadAllText(PathOfFile)) ?? [] : [];
+
+    private void Save(List<LineComment> all)
+    {
+        Directory.CreateDirectory(dataFolder);
+        var temp = PathOfFile + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(all, Json));
+        File.Move(temp, PathOfFile, overwrite: true);
+    }
+}
