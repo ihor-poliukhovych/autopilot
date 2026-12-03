@@ -55,6 +55,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0027](0027-a-task-is-not-triaged-while-its-dependency-is-still-open.md) | A task is not triaged while its dependency is still open | accepted | 2026-11-29 |
 | [0028](0028-a-big-task-runs-as-vertical-slices-on-one-branch-not-as-new.md) | A big task runs as vertical slices on one branch, not as new items | accepted | 2026-11-29 |
 | [0029](0029-review-findings-need-evidence-and-code-drops-the-rest.md) | Review findings need evidence, and code drops the rest | accepted | 2026-12-03 |
+| [0031](0031-the-approval-tier-of-a-change-is-advice-computed-from-its-paths.md) | The approval tier of a change is advice, computed from its paths | accepted | 2026-12-03 |
 | [0030](0030-knowledge-base-changes-go-to-a-kb-updates-branch-and-a-draft-pull-request.md) | Knowledge base changes go to a kb/updates branch and a draft pull request | accepted | 2026-11-28 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025

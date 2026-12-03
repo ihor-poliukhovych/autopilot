@@ -166,7 +166,7 @@ public sealed class InboxPageTests
     private const string ParkedApi = """
         export const calls = [];
         let items = ['10', '11', '12', '13'].map(id => ({ kind: 'parked', id, title: 'Task ' + id, createdAt: '2026-11-29T09:00:00Z',
-          parkReason: 'The merge gate rejected the change (1 finding(s)):\n- [evidence.review] x\nThe reviewer asked for:\n- Add a test for X', leftover: 'Add a test for X', question: null }));
+          parkReason: 'The merge gate rejected the change (1 finding(s)):\n- [evidence.review] x\nThe reviewer asked for:\n- Add a test for X', leftover: 'Add a test for X', question: null, approval: id === '10' ? 'code: 1 person needed. A person still merges.' : null }));
         export const get = async url => {
           calls.push({ method: 'GET', url });
           if (url.includes('/inbox/answered')) return [];
@@ -246,6 +246,8 @@ public sealed class InboxPageTests
             const act = (id, name) => find(row(id), e => e.attrs['data-action'] === name)[0];
             const buttons = find(row('10'), e => e.tag === 'button').map(text);
             const leftover = text(find(row('10'), e => e.attrs['data-part'] === 'leftover')[0]);
+            const approval = find(row('10'), e => e.attrs['data-part'] === 'approval').map(text);
+            const noApproval = find(row('11'), e => e.attrs['data-part'] === 'approval').length;
             const pipelineLink = find(row('10'), e => e.tag === 'a' && text(e) === 'Open in Pipeline').length;
             await act('10', 'retry-with-note').listeners.click();
             await flush();
@@ -262,11 +264,13 @@ public sealed class InboxPageTests
             const posts = api.calls.filter(c => c.method === 'POST');
             const left = rows().length;
             stop();
-            console.log(JSON.stringify({ buttons, leftover, pipelineLink, withoutNote, posts, left }));
+            console.log(JSON.stringify({ buttons, leftover, approval, noApproval, pipelineLink, withoutNote, posts, left }));
             """, ParkedApi);
         if (r is not { } v) return;
         Assert.Equal(["Retry with a note", "Close as done", "Close (not needed)", "Take it myself"], v.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("Add a test for X", v.GetProperty("leftover").GetString());
+        Assert.Equal(["Approval: code: 1 person needed. A person still merges."], v.GetProperty("approval").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, v.GetProperty("noApproval").GetInt32());
         Assert.Equal(1, v.GetProperty("pipelineLink").GetInt32());
         Assert.Equal(0, v.GetProperty("withoutNote").GetInt32());
         var posts = v.GetProperty("posts").EnumerateArray().ToList();
