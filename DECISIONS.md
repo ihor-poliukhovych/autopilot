@@ -1073,3 +1073,37 @@ cannot resume does not get a fake session); a new interface next to `IAgentRunne
 Consequences: a new runner starts with no capabilities and gains each by implementing and testing it. Other callers
 (token budgets, the read-only roles) can check their flag the same way when a second runner exists. Real streaming is
 open: it needs a runner that reads `--output-format stream-json`.
+
+## D-076 A project can define releases; a selector filters the lists and a run of one task builds on its release's branch (accepted, 2026-12-03)
+
+Context: task 198. Work in one project often belongs to more than one release (a current one and the next), each with its
+own branch. Until now a project had one `baseBranch`, and every list showed every task.
+
+The old tool's selector was read at the previous site, read-only: one drop-down in the page header with each release found
+on the work items, the current one marked, "All releases" last; it filters the Pipeline page only, and the choice lasts
+until the page is reloaded. What is built here follows the task text and widens that (four pages, remembered per
+project); it is not a copy and is not claimed to match.
+
+Decision:
+
+- **Releases are defined by hand** in the project settings: `releases.items` (name, branch, optional tracker iteration,
+  optional start and end date, state `current`, `upcoming` or `shipped`; at most one is current) and
+  `releases.defaultForNewTasks`. Branch patterns and reading releases from the tracker are not built yet.
+- **A task has a release** by a `release:<name>` label (set by hand, or the default for a new local task), or else by its
+  tracker iteration matching the release's `iteration` (whole path or last segment). The label wins. A task that matches
+  none has no release.
+- **The selector** sits at the end of the tab row and only exists when the project has releases. It offers each release
+  with its open tasks, "No release" when some tasks have none, and "All releases". The default is the current release.
+  The choice is kept per project in the browser, so it survives a restart. Tasks, Pipeline, Inbox (list and badge) and the
+  Pool queue ask the server with `?release=`, so the counters follow the choice. Choosing only re-reads the page: it never
+  starts or changes a run.
+- **A run of one task** (`implement`) builds on the branch of the task's release, and its draft pull request targets it.
+  A task without a release keeps today's base branch.
+
+Left for the next slices: pool runs per release with `integration/<release>` and the final pull request to the release
+branch (option A of the answer on the task: one release per run, fixed at start), the warning on a draft pull request
+whose target is not the task's release branch, and the Releases section in Settings. The tool still never opens or merges
+a pull request into a release's main branch.
+
+Consequences: a project without `releases` behaves exactly as before and sends the same requests. The Pool page's counts
+and the header counts of the project switcher are not filtered yet.

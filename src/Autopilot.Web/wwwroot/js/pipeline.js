@@ -1,4 +1,5 @@
 import { get, post } from './api.js';
+import { releaseUrl } from './release.js';
 import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, mountLive, svgIcon } from './dom.js';
 import { filterChip, sortHeader } from './ui.js';
 
@@ -814,8 +815,8 @@ export async function render({ view, key, rest, go }) {
 
   const live = liveIndicator({ every: 10, onRefresh: () => load().then(() => live.beat(true), e => { live.beat(false); throw e; }) });
   async function load() {
-    const [tasks, runs, inbox, poolStatus] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`),
-      get(`${base(key)}/inbox`).catch(() => null), get(`${base(key)}/pool/status`).catch(() => null), selected ? loadSteps(selected) : null]);
+    const [tasks, runs, inbox, poolStatus] = await Promise.all([get(releaseUrl(key, `${base(key)}/tasks`)), get(`${base(key)}/runs`),
+      get(releaseUrl(key, `${base(key)}/inbox`)).catch(() => null), get(`${base(key)}/pool/status`).catch(() => null), selected ? loadSteps(selected) : null]);
     const poolState = poolStateOf(poolStatus);
     jobs = runs.jobs;
     const running = runningOf(tasks, runs.jobs);

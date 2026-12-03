@@ -1,4 +1,5 @@
 import { get, post } from './api.js';
+import { releaseUrl } from './release.js';
 import { h, clear, put, toast, ask, emptyState, liveIndicator, mountLive, clock } from './dom.js';
 import { answerText, readDraft, writeDraft, triageAndWait } from './needs.js';
 import { signInButton } from './claudeaccount.js';
@@ -92,7 +93,7 @@ export async function render({ view, key }) {
   const questions = () => items.filter(i => i.kind === 'question');
 
   async function load() {
-    const [nextItems, nextAnswered] = await Promise.all([get(`${base(key)}/inbox`), get(`${base(key)}/inbox/answered?all=true`).catch(() => answered)]);
+    const [nextItems, nextAnswered] = await Promise.all([get(releaseUrl(key, `${base(key)}/inbox`)), get(`${base(key)}/inbox/answered?all=true`).catch(() => answered)]);
     if (stopped) return;
     items = nextItems || [];
     answered = nextAnswered || [];

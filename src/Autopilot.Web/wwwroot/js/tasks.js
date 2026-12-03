@@ -1,4 +1,5 @@
 import { get, post, put } from './api.js';
+import { releaseUrl } from './release.js';
 import { h, clear, append, toast, badge, ago, field, emptyState, busy, ask, liveIndicator, mountLive, svgIcon } from './dom.js';
 import { filterChip } from './ui.js';
 import { btn, icon as btnIcon } from './buttons.js';
@@ -425,7 +426,7 @@ async function renderList(ctx, sel, select) {
   }
 
   async function load() {
-    const [list, t] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/tasks/tree`)]);
+    const [list, t] = await Promise.all([get(releaseUrl(key, `${base(key)}/tasks`)), get(releaseUrl(key, `${base(key)}/tasks/tree`))]);
     data = list; tree = t;
     sel.data = data; // the detail panel takes the task's card from here, so selecting a task loads no list
     sel.tree = tree;
