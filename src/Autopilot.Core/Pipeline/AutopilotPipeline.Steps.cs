@@ -487,7 +487,9 @@ public sealed partial class AutopilotPipeline
                     foreach (var project in projects)
                     {
                         var command = $"dotnet {name} \"{project}\"";
-                        var result = await p.RunCommandAsync(command, run.Worktree, ct).ConfigureAwait(false);
+                        // The test command keeps the flaky rerun (D-061): few failed tests run once more alone, per project.
+                        var result = await p.RunCheckAsync(id, "green test", name, command, run.Worktree,
+                            Path.Combine(run.RunFolder, $"green-test-{name}"), ct, testCommand: command).ConfigureAwait(false);
                         if (!result.Succeeded)
                         {
                             return await KeepAsync(run, name, $"== {command}{Environment.NewLine}{result.Output}", ct).ConfigureAwait(false);

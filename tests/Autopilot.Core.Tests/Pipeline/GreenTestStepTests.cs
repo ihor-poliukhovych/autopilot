@@ -409,6 +409,41 @@ public sealed class GreenTestStepTests
 
     private static bool IsTest(string command) => command.StartsWith("fake test", StringComparison.Ordinal) || command.StartsWith("dotnet test", StringComparison.Ordinal);
 
+    // The test command runs with the harness' trx logger added; the assertions compare the command without it.
+    private static List<string> Plain(IEnumerable<string> commands) =>
+        [.. commands.Select(c => c.Contains(" --logger trx", StringComparison.Ordinal) ? c[..c.IndexOf(" --logger trx", StringComparison.Ordinal)] : c)];
+
+    [Fact]
+    public async Task A_flaky_test_in_an_affected_project_is_run_again_alone_and_does_not_fail_the_step()
+    {
+        var failedOnce = false;
+        var setup = await CreateAsync(AddCalc, tests: new FakeTestRunner(command =>
+        {
+            if (!command.StartsWith("dotnet test", StringComparison.Ordinal) || failedOnce && !command.Contains("--filter", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            var rerun = command.Contains("--filter", StringComparison.Ordinal);
+            failedOnce = true;
+            var folder = System.Text.RegularExpressions.Regex.Match(command, "--results-directory \"([^\"]+)\"").Groups[1].Value;
+            Directory.CreateDirectory(folder);
+            var failed = rerun ? 0 : 1;
+            File.WriteAllText(Path.Combine(folder, "run.trx"),
+                $"<TestRun><Results><UnitTestResult testName=\"Calc.Tests.Slow1\" outcome=\"{(rerun ? "Passed" : "Failed")}\" /></Results><ResultSummary><Counters total=\"20\" failed=\"{failed}\" notExecuted=\"0\" /></ResultSummary></TestRun>");
+            return rerun;
+        }), projects: true);
+        using var repo = setup.Repo;
+
+        var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.True(ImplementOutcome.Published == result.Outcome, result.Message);
+        Assert.Single(setup.Prompts);
+        var rerun = Assert.Single(setup.Tests.Commands, c => c.Contains("--filter", StringComparison.Ordinal));
+        Assert.StartsWith("dotnet test \"src/App.csproj\" --filter \"FullyQualifiedName~Calc.Tests.Slow1\"", rerun, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), "green-test-test-flaky.txt")));
+    }
+
     [Fact]
     public async Task One_affected_project_is_built_and_tested_alone()
     {
@@ -418,7 +453,7 @@ public sealed class GreenTestStepTests
         var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
 
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
-        Assert.Equal(["dotnet build \"src/App.csproj\"", "dotnet test \"src/App.csproj\""], setup.Tests.Commands);
+        Assert.Equal(["dotnet build \"src/App.csproj\"", "dotnet test \"src/App.csproj\""], Plain(setup.Tests.Commands));
         Assert.DoesNotContain(".slnx", string.Join(' ', setup.Tests.Commands), StringComparison.Ordinal);
     }
 
@@ -437,7 +472,7 @@ public sealed class GreenTestStepTests
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
         Assert.Equal(
             ["dotnet build \"src/App.csproj\"", "dotnet build \"tests/Calc.Tests.csproj\"", "dotnet test \"src/App.csproj\"", "dotnet test \"tests/Calc.Tests.csproj\""],
-            setup.Tests.Commands);
+            Plain(setup.Tests.Commands));
         Assert.Equal("<Project Sdk=\"Microsoft.NET.Sdk\" />\n", File.ReadAllText(Path.Combine(repo.Root, "src", "App.csproj")));
     }
 
