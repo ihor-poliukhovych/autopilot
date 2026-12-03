@@ -2275,8 +2275,7 @@ button.more { font-size: 12px; }
 .lc-card .lc-error { font-weight: 600; }
 .lc-confirm-list { margin: var(--sp-8) 0; padding-left: 1.1rem; overflow-wrap: anywhere; }
 .lc-confirm-list li { margin-bottom: var(--sp-4); }
-/* Long lines scroll sideways inside the file block, never the page. */
-.lc-file { border: 1px solid var(--line); border-radius: 6px; margin-bottom: var(--sp-12); overflow-x: auto; background: var(--surface); }
+.lc-file { border: 1px solid var(--line); border-radius: 6px; margin-bottom: var(--sp-12); overflow-x: auto; background: var(--surface); } /* long lines scroll sideways inside the file block, never the page */
 .lc-file-head { padding: 6px 12px; background: var(--raised); border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 12px; font-weight: 600; }
 .lc-hunk-head { padding: 0 12px; background: var(--sel); color: var(--muted); font: 12px/20px var(--mono); }
 .lc-line { display: flex; min-width: max-content; font: 12px/20px var(--mono); }
