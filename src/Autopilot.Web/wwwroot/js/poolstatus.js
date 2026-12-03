@@ -479,6 +479,7 @@ const EVENT_TEXT = {
   TaskParked: t => [`${t} needs you`, 'need'],
   RunFinished: () => ['The run finished', 'ok'],
   AppContainerWarning: () => ['Started inside an app container: builds may fail', 'bad'],
+  FetchWarning: (_t, detail) => [detail ? `Warning: ${detail}` : 'Warning: the base branch could not be fetched', 'need'],
 };
 
 /** Text and dot tone of one timeline entry. `taskId` names the task when the event is about one. */

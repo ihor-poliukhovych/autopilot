@@ -17,6 +17,12 @@ public sealed record AutopilotConfig
     /// <summary>Git remote that the base branch is compared with and published to. Default "origin".</summary>
     public string Remote { get; init; } = "origin";
 
+    /// <summary>
+    /// Fetch <c>&lt;remote&gt;/&lt;baseBranch&gt;</c> (<c>git fetch &lt;remote&gt; &lt;base&gt;</c>) before triage, implement and a pool
+    /// run, so the base is not stale. A failed fetch is a warning in the run log. Default true; false never fetches.
+    /// </summary>
+    public bool FetchBeforeRun { get; init; } = true;
+
     /// <summary>Prefix for agent branches, followed by the work item id.</summary>
     public string BranchPrefix { get; init; } = "autopilot/";
 

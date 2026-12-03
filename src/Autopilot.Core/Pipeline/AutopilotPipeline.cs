@@ -98,6 +98,12 @@ public sealed record AutopilotPipelineOptions
 
     /// <summary>The clock of the goal check's minutes cap. Null is the system clock; tests give a fake one.</summary>
     public TimeProvider? Clock { get; init; }
+
+    /// <summary>
+    /// Fetches the base branch (the arguments are the remote, the branch). Null runs <c>git fetch &lt;remote&gt; &lt;branch&gt;</c>
+    /// in the project; a test gives its own so that nothing touches a network.
+    /// </summary>
+    public Func<string, string, CancellationToken, Task<FetchResult>>? FetchBase { get; init; }
 }
 
 /// <summary>
@@ -1612,6 +1618,19 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     private bool _baseNoteWritten;
 
+    /// <summary>
+    /// Fetches the base branch from the project's remote before triage and implement (<c>fetchBeforeRun</c>). A failure
+    /// is a warning in the run log and never stops the run.
+    /// </summary>
+    private async Task FetchBaseAsync(CancellationToken ct)
+    {
+        var warning = await BaseFetch.RunAsync(_config, _git, options.FetchBase, ct).ConfigureAwait(false);
+        if (warning is not null)
+        {
+            Write("Warning: " + warning);
+        }
+    }
+
     private ProjectContext? _context;
 
     /// <summary>
@@ -1620,6 +1639,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// </summary>
     private async Task<string?> ResolveBaseAsync(CancellationToken ct)
     {
+        await FetchBaseAsync(ct).ConfigureAwait(false);
         var resolution = await _git.ResolveBaseAsync(_config.BaseBranch, _config.Remote, ct).ConfigureAwait(false);
         var resolved = resolution?.Branch;
         if (resolved?.RemoteNote is { } note && !resolution!.UsesOrigin && !_baseNoteWritten)

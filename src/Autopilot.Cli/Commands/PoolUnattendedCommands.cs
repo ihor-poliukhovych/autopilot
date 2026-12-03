@@ -191,6 +191,7 @@ internal static class PoolUnattendedCommands
                 IntegrationBranch = () => branch,
                 FinalPrUrl = () => integration.Info().FinalPrUrl,
                 AppContainerDetector = () => inAppContainer,
+                FetchBase = token => Autopilot.Core.Git.BaseFetch.RunAsync(branch is null ? config : config with { BaseBranch = branch }, git, null, token),
                 ReleaseCheck = target.LocalTasks is { } releaseTasks
                     ? token => new Autopilot.Core.Tasks.MergedTaskCloser(releaseTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
                         new PoolService(workspace, project.Key), git, config.BaseBranch).CloseReleasedAsync(token)

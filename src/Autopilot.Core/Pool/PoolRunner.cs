@@ -149,6 +149,12 @@ public sealed class PoolRunOptions
     public Func<CancellationToken, Task>? ReleaseCheck { get; init; }
 
     /// <summary>
+    /// Fetches the base branch when a run starts. Returns a warning text when it failed (the run goes on, the warning is a
+    /// pool event) and null when it worked or is switched off. Null fetches nothing.
+    /// </summary>
+    public Func<CancellationToken, Task<string?>>? FetchBase { get; init; }
+
+    /// <summary>
     /// The GitHub issue intake: called now and then while the pool runs (it decides itself whether a check is due) and never
     /// while it does not. It runs beside the tasks and a failure is ignored. Null checks nothing.
     /// </summary>
@@ -317,6 +323,24 @@ public sealed class PoolRunner(
         if (_options.AppContainerDetector?.Invoke() == true)
         {
             Record(PoolRunEvent.AppContainerWarning, null, Process.AppContainer.RunLogWarning);
+        }
+
+        if (_options.FetchBase is { } fetchBase)
+        {
+            string? fetchWarning = null;
+            try
+            {
+                fetchWarning = await fetchBase(ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                fetchWarning = "could not fetch the base branch: " + ex.Message;
+            }
+
+            if (fetchWarning is not null)
+            {
+                Record(PoolRunEvent.FetchWarning, null, fetchWarning);
+            }
         }
 
         // Deliveries run beside the pool: a slow or failing webhook never holds a slot or fails a task.

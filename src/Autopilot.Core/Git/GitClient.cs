@@ -175,6 +175,30 @@ public sealed class GitClient
             : new BaseResolution(resolved, behind, ahead, null, remote);
     }
 
+    /// <summary>
+    /// Runs <c>git fetch &lt;remote&gt; &lt;branch&gt;</c>, which also moves <c>&lt;remote&gt;/&lt;branch&gt;</c>. Never throws
+    /// (except on cancellation): a failure comes back as an unsuccessful result with the first line of git's message.
+    /// </summary>
+    public async Task<FetchResult> FetchBranchAsync(string remote, string branch, CancellationToken ct = default)
+    {
+        try
+        {
+            var result = await RunGitAsync(RepositoryPath, ["fetch", remote, branch], ct).ConfigureAwait(false);
+            if (result.Succeeded)
+            {
+                return new FetchResult(true, string.Empty);
+            }
+
+            var text = result.StandardError.Trim();
+            var line = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? $"exit code {result.ExitCode}";
+            return new FetchResult(false, line);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new FetchResult(false, ex.Message);
+        }
+    }
+
     private async Task<int> CountAsync(string range, CancellationToken ct)
     {
         var result = await RunGitAsync(RepositoryPath, ["rev-list", "--count", range], ct).ConfigureAwait(false);
@@ -782,6 +806,9 @@ public sealed record ResolvedBranch(string Name, string Ref, string Commit)
         ? $"branch \"{Name}\" exists only as {ShortRef}; using {ShortRef} ({Commit[..Math.Min(12, Commit.Length)]}). To track it locally: git branch {Name} {ShortRef}"
         : null;
 }
+
+/// <summary>The result of <see cref="GitClient.FetchBranchAsync"/>: whether it worked and, when not, why.</summary>
+public sealed record FetchResult(bool Succeeded, string Message);
 
 /// <summary>
 /// The base commit work starts from (<see cref="GitClient.ResolveBaseAsync"/>). <see cref="Behind"/> is how many commits
