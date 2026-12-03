@@ -196,7 +196,9 @@ public sealed class PoolRunner(
     /// <summary>The id of the pool run in progress (or the last one). Steps of task runs are stored under it.</summary>
     public string? CurrentRunId { get; private set; }
 
-    private sealed record Processed(string Bucket, ImplementResult? Result, string? StopBecause, bool Keep, string? Message = null);
+    // Paused: the task just put the pool into an infrastructure or budget pause. The loop learns it from the outcome, not from
+    // the stored pause, which a person may already have removed by the time the loop reads the outcome.
+    private sealed record Processed(string Bucket, ImplementResult? Result, string? StopBecause, bool Keep, string? Message = null, bool Paused = false);
 
     private const string BucketDone = "done";
     private const string BucketReport = "report-ready";
@@ -738,7 +740,7 @@ public sealed class PoolRunner(
                 case BucketStopped:
                     var firstStop = stopped is null;
                     stopped ??= outcome.StopBecause;
-                    if (firstStop && unattended && state?.CurrentPause() is { } stopPause && !PoolStateStore.IsPersonPause(stopPause))
+                    if (firstStop && unattended && (outcome.Paused || (state?.CurrentPause() is { } stopPause && !PoolStateStore.IsPersonPause(stopPause))))
                     {
                         pauseResumable = true;
                     }
@@ -1715,7 +1717,7 @@ public sealed class PoolRunner(
             }
 
             var message = unattended ? $"Stopped at {taskId}: {reason} The pool is paused {length}." : $"Stopped at {taskId}: {reason}";
-            return new Processed(BucketStopped, null, message, true, reason);
+            return new Processed(BucketStopped, null, message, true, reason, Paused: unattended);
         }
     }
 

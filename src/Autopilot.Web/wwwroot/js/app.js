@@ -21,6 +21,7 @@ import { installScopeGuard } from './projectscope.js';
 import { watchBuild } from './build.js';
 import { updateBanner } from './update.js';
 import { projectSwitch } from './projectswitch.js';
+import { loadReleases, releaseSelect, releaseUrl } from './release.js';
 import { pageTitle } from './projectswitchmodel.js';
 import { rememberProject, startRedirect, touchRecent } from './projectswitchkeys.js';
 import './feedback.js';
@@ -134,6 +135,7 @@ async function route() {
       } else {
         const page = projectPage(r.tab);
         lastTab = page;
+        await loadReleases(r.key); // before the page draws: every list asks for the selected release
         const isLegacy = Object.hasOwn(LEGACY, page);
         const screen = isLegacy ? LEGACY[page] : (TABS.find(t => t[0] === page) || TABS[0])[2];
         const current = isLegacy ? 'inbox' : page;
@@ -191,12 +193,15 @@ function renderTabs(bar, r, current) {
     if (id === current) link.setAttribute('aria-current', 'page');
     bar.append(link);
     if (id === 'inbox') {
-      get(`/projects/${encodeURIComponent(r.key)}/inbox`).then(items => {
+      get(releaseUrl(r.key, `/projects/${encodeURIComponent(r.key)}/inbox`)).then(items => {
         link.querySelector('.count')?.remove();
         if (items.length) link.append(h('span', { class: 'count' }, String(items.length)));
       }).catch(() => { /* the badge is optional */ });
     }
   }
+  // Task 198: choosing a release only draws the page again; nothing is started or changed.
+  const picker = releaseSelect(r.key, () => { route(); });
+  if (picker) bar.append(picker);
 }
 
 addEventListener('hashchange', route);
