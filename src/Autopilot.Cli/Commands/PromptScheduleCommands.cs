@@ -1,0 +1,329 @@
+using System.CommandLine;
+using System.Globalization;
+using Autopilot.ClaudeCode;
+using Autopilot.Core.Config;
+using Autopilot.Core.Scheduling;
+
+namespace Autopilot.Cli.Commands;
+
+/// <summary>
+/// <c>schedule add / list / show &lt;id&gt; / run &lt;id&gt; / remove &lt;id&gt;</c>: prompts that Autopilot runs as headless agents in the
+/// project's repository folder (task 585). <c>schedule show</c> and <c>remove</c> without an id are the pool's night schedule.
+/// </summary>
+internal static class PromptScheduleCommands
+{
+    public static Argument<string?> OptionalId(string description) =>
+        new("id") { Description = description, Arity = ArgumentArity.ZeroOrOne };
+
+    public static void AddTo(Command schedule, ProjectOptions options, CliContext context)
+    {
+        schedule.Subcommands.Add(Add(options, context));
+        schedule.Subcommands.Add(List(options, context));
+        schedule.Subcommands.Add(Run(options, context));
+        schedule.Subcommands.Add(Switch("on", true, options, context));
+        schedule.Subcommands.Add(Switch("off", false, options, context));
+        schedule.Subcommands.Add(Import(options, context));
+        schedule.Subcommands.Add(Tick(options, context));
+    }
+
+    private static Command Import(ProjectOptions options, CliContext context)
+    {
+        var dryRun = new Option<bool>("--dry-run") { Description = "Only list what would be created." };
+        var command = new Command("import", "Copy the project's Claude app scheduled tasks into schedules, once. They start off.") { dryRun };
+        command.SetAction(async (parse, _) =>
+        {
+            var target = options.Resolve(parse);
+            var (project, workspace) = target.RequireRegistered();
+            var store = new PromptScheduleStore(workspace, project.Key);
+            var importer = new ClaudeAppImporter(context.ClaudeTasksFolder ?? ClaudeAppImporter.DefaultTasksFolder(), target.RepoRoot);
+            var dry = parse.GetValue(dryRun);
+            var candidates = importer.Candidates(store);
+            if (dry)
+            {
+                await context.Out.WriteLineAsync($"Claude app tasks that can be imported into {project.Key} (dry run, nothing is created):").ConfigureAwait(false);
+                foreach (var c in candidates.Where(c => c.Importable && !c.Imported))
+                {
+                    var folders = c.ExtraWriteFolders.Count == 0 ? string.Empty : $"; may write to {string.Join(", ", c.ExtraWriteFolders)}";
+                    await context.Out.WriteLineAsync($"  {(c.Ticked ? "[x]" : "[ ]")} {c.TaskId} ({c.When}){(c.Ticked ? string.Empty : " offered, not ticked")}{folders}").ConfigureAwait(false);
+                }
+
+                foreach (var c in candidates.Where(c => c.Imported))
+                {
+                    await context.Out.WriteLineAsync($"  imported already: {c.TaskId}").ConfigureAwait(false);
+                }
+
+                foreach (var c in candidates.Where(c => !c.Importable))
+                {
+                    await context.Out.WriteLineAsync($"  cannot import: {c.TaskId}: {c.CannotImport}").ConfigureAwait(false);
+                }
+
+                return ExitCodes.Ok;
+            }
+
+            var created = importer.Import(store, null, false);
+            foreach (var s in created)
+            {
+                await context.Out.WriteLineAsync($"Imported {s.Id} ({s.When}), off.").ConfigureAwait(false);
+            }
+
+            if (created.Count == 0)
+            {
+                await context.Out.WriteLineAsync("Nothing new to import.").ConfigureAwait(false);
+            }
+            else
+            {
+                await context.Out.WriteLineAsync("Turn each one off in the Claude app, then on here with 'schedule on <id>'.").ConfigureAwait(false);
+            }
+
+            return ExitCodes.Ok;
+        });
+        return command;
+    }
+
+    private static PromptScheduleJobs Jobs(ProjectOptions options, ParseResult parse, CliContext context)
+    {
+        var (project, workspace) = options.Resolve(parse).RequireRegistered();
+        return new PromptScheduleJobs(new PromptScheduleStore(workspace, project.Key), BackendCommands.SchedulerFor(context), project.Key, BackendCommands.ProgramCommandLine(context, project.Key, workspace));
+    }
+
+    private static Command Switch(string name, bool enabled, ProjectOptions options, CliContext context)
+    {
+        var id = new Argument<string>("id") { Description = "The schedule's id." };
+        var command = new Command(name, enabled ? "Turn a prompt schedule on: install its job in the operating system's scheduler." : "Turn a prompt schedule off: remove its job.") { id };
+        command.SetAction(async (parse, ct) =>
+        {
+            var jobs = Jobs(options, parse, context);
+            var scheduleId = parse.GetRequiredValue(id);
+            var done = await jobs.SetEnabledAsync(scheduleId, enabled, ct).ConfigureAwait(false);
+            await context.Out.WriteLineAsync(enabled ? $"Schedule {done.Id} is on: {done.When}." : $"Schedule {done.Id} is off.").ConfigureAwait(false);
+            if (enabled && done.ImportedFrom is { } from
+                && new ClaudeAppImporter(context.ClaudeTasksFolder ?? ClaudeAppImporter.DefaultTasksFolder(), options.Resolve(parse).RepoRoot).StillOn(from))
+            {
+                await context.Error.WriteLineAsync(ClaudeAppImporter.WarningFor(from)).ConfigureAwait(false);
+            }
+
+            return ExitCodes.Ok;
+        });
+        return command;
+    }
+
+    private static Command Add(ProjectOptions options, CliContext context)
+    {
+        var id = new Option<string>("--id") { Description = "The schedule's id, a slug such as nightly-docs.", Required = true };
+        var name = new Option<string>("--name") { Description = "The name shown in lists.", Required = true };
+        var at = new Option<string>("--at") { Description = "Time of day, HH:mm (local time). Not needed with --on-event." };
+        var repeat = new Option<string?>("--repeat") { Description = "daily (default), weekdays, days such as mon,wed, or none with --date." };
+        var date = new Option<string?>("--date") { Description = "The date of a schedule that does not repeat, yyyy-MM-dd." };
+        var promptFile = new Option<string?>("--prompt-file") { Description = "A file with the prompt, run unchanged." };
+        var prompt = new Option<string?>("--prompt") { Description = "The prompt as text (use --prompt-file for a long one)." };
+        var model = new Option<string?>("--model") { Description = "Claude model for this schedule. Default: the project's agent model." };
+        var limit = new Option<int?>("--time-limit") { Description = $"Minutes after which a run is stopped (default {PromptSchedule.DefaultTimeLimitMinutes})." };
+        var why = new Option<string?>("--why") { Description = "Once-only: why this exists. Put at the top of the prompt." };
+        var nextStep = new Option<string?>("--next-step") { Description = "Once-only: what the agent should do. Put at the top of the prompt." };
+        var onEvent = new Option<string?>("--on-event") { Description = $"Run on an event instead of a time: {ScheduleEventKinds.TaskLabelled}, {ScheduleEventKinds.PoolRunFinished} or {ScheduleEventKinds.TaskRunFailed}." };
+        var eventLabel = new Option<string?>("--label") { Description = $"The label of a {ScheduleEventKinds.TaskLabelled} trigger." };
+        var command = new Command("add", "Add a prompt schedule. It starts off.") { id, name, at, repeat, date, promptFile, prompt, model, limit, why, nextStep, onEvent, eventLabel };
+        command.SetAction(async (parse, ct) =>
+        {
+            var jobs = Jobs(options, parse, context);
+            string text;
+            if (parse.GetValue(promptFile) is { } file)
+            {
+                if (!File.Exists(file))
+                {
+                    throw new UsageException($"The prompt file does not exist: {Path.GetFullPath(file)}");
+                }
+
+                text = await File.ReadAllTextAsync(file).ConfigureAwait(false);
+            }
+            else
+            {
+                text = parse.GetValue(prompt) ?? throw new UsageException("Give the prompt with --prompt-file <path> or --prompt <text>.");
+            }
+
+            var repeatValue = parse.GetValue(repeat) ?? (parse.GetValue(date) is null ? ScheduleRepeats.Daily : ScheduleRepeats.None);
+            // A new schedule starts off, so no job is installed yet; AddAsync installs one for a schedule that is on.
+            var time = parse.GetValue(at) ?? (parse.GetValue(onEvent) is null ? throw new UsageException("Give the time of day with --at HH:mm.") : "00:00");
+            var added = await jobs.AddAsync(new PromptSchedule(parse.GetRequiredValue(id), parse.GetRequiredValue(name), text, repeatValue, time)
+            {
+                Date = parse.GetValue(date),
+                Model = parse.GetValue(model),
+                TimeLimitMinutes = parse.GetValue(limit) ?? PromptSchedule.DefaultTimeLimitMinutes,
+                Why = parse.GetValue(why),
+                NextStep = parse.GetValue(nextStep),
+                EventKind = parse.GetValue(onEvent),
+                EventLabel = parse.GetValue(eventLabel),
+            }, ct).ConfigureAwait(false);
+            await context.Out.WriteLineAsync($"Added schedule {added.Id}: {added.When}, off.").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+        return command;
+    }
+
+    private static Command List(ProjectOptions options, CliContext context)
+    {
+        var command = new Command("list", "List the prompt schedules of the project.");
+        command.SetAction(async (parse, _) =>
+        {
+            var (project, workspace) = options.Resolve(parse).RequireRegistered();
+            var store = new PromptScheduleStore(workspace, project.Key);
+            var schedules = store.List();
+            if (schedules.Count == 0)
+            {
+                await context.Out.WriteLineAsync("No prompt schedules. Add one with 'schedule add'.").ConfigureAwait(false);
+            }
+
+            foreach (var s in schedules)
+            {
+                var last = store.Runs(s.Id, 1).FirstOrDefault();
+                var lastText = last is null ? "never run" : $"last {last.State}{(last.NeedsLook ? " (needs a look)" : string.Empty)} {Local(last.StartedAt)}";
+                await context.Out.WriteLineAsync($"{s.Id,-28} {(s.Enabled ? "on " : "off")}  {s.When,-20} {lastText}  {s.Name}").ConfigureAwait(false);
+            }
+
+            return ExitCodes.Ok;
+        });
+        return command;
+    }
+
+    public static async Task<int> ShowAsync(string id, ProjectOptions options, System.CommandLine.ParseResult parse, CliContext context)
+    {
+        var (project, workspace) = options.Resolve(parse).RequireRegistered();
+        var store = new PromptScheduleStore(workspace, project.Key);
+        if (store.Get(id) is not { } s)
+        {
+            await context.Error.WriteLineAsync($"There is no schedule \"{id}\" in project {project.Key}.").ConfigureAwait(false);
+            return ExitCodes.Failure;
+        }
+
+        await context.Out.WriteLineAsync($"{s.Id}  {s.Name}  ({(s.Enabled ? "on" : "off")})").ConfigureAwait(false);
+        await context.Out.WriteLineAsync($"  when: {s.When}; time limit {s.TimeLimitMinutes} min; model {s.Model ?? "the project's default"}").ConfigureAwait(false);
+        if (s.ImportedFrom is not null)
+        {
+            await context.Out.WriteLineAsync($"  imported from the Claude app task {s.ImportedFrom}").ConfigureAwait(false);
+        }
+
+        await context.Out.WriteLineAsync($"  prompt: {PromptRunRules.FirstLine(s.Prompt)}").ConfigureAwait(false);
+        var runs = store.Runs(s.Id);
+        await context.Out.WriteLineAsync(runs.Count == 0 ? "  runs: none yet" : $"  runs ({runs.Count}, newest first):").ConfigureAwait(false);
+        foreach (var run in runs)
+        {
+            var cost = run.CostUsd is { } c ? "$" + c.ToString("0.00", CultureInfo.InvariantCulture) : "-";
+            await context.Out.WriteLineAsync(
+                $"    #{run.Id} {run.State,-8} {Local(run.StartedAt)}  {cost,6}  {(run.NeedsLook ? "needs a look  " : string.Empty)}{PromptRunRules.FirstLine(run.Summary)}").ConfigureAwait(false);
+        }
+
+        return ExitCodes.Ok;
+    }
+
+    public static async Task<int> RemoveAsync(string id, ProjectOptions options, System.CommandLine.ParseResult parse, CliContext context)
+    {
+        var (project, workspace) = options.Resolve(parse).RequireRegistered();
+        var jobs = new PromptScheduleJobs(new PromptScheduleStore(workspace, project.Key), BackendCommands.SchedulerFor(context), project.Key, BackendCommands.ProgramCommandLine(context, project.Key, workspace));
+        var removed = await jobs.RemoveScheduleAsync(id, default).ConfigureAwait(false);
+        await (removed ? context.Out : context.Error).WriteLineAsync(removed ? $"Removed schedule {id} and its runs." : $"There is no schedule \"{id}\" in project {project.Key}.").ConfigureAwait(false);
+        return removed ? ExitCodes.Ok : ExitCodes.Failure;
+    }
+
+    private static Command Run(ProjectOptions options, CliContext context)
+    {
+        var id = new Argument<string>("id") { Description = "The schedule's id." };
+        var scheduled = new Option<bool>("--scheduled") { Description = "Marks a run started by the operating system's scheduler.", Hidden = true };
+        var command = new Command("run", "Run a prompt schedule now: one headless agent run in the repository folder.") { id, scheduled };
+        command.SetAction(async (parse, ct) =>
+        {
+            var target = options.Resolve(parse);
+            var (project, workspace) = target.RequireRegistered();
+            var store = new PromptScheduleStore(workspace, project.Key);
+            var scheduleId = parse.GetRequiredValue(id);
+            if (store.Get(scheduleId) is not { } schedule)
+            {
+                await context.Error.WriteLineAsync($"There is no schedule \"{scheduleId}\" in project {project.Key}.").ConfigureAwait(false);
+                return ExitCodes.Failure;
+            }
+
+            ScheduledPromptRunner runner;
+            try
+            {
+                runner = CreateRunner(context, target, project.Key, workspace, store, TimeSpan.FromMinutes(schedule.TimeLimitMinutes));
+            }
+            catch (ConfigException ex)
+            {
+                await context.Error.WriteLineAsync(ex.Message).ConfigureAwait(false);
+                return ExitCodes.Failure;
+            }
+
+            var isScheduled = parse.GetValue(scheduled);
+            var outcome = await runner.RunAsync(schedule, isScheduled, ct).ConfigureAwait(false);
+            await context.Out.WriteLineAsync(outcome.Line).ConfigureAwait(false);
+            return ExitCodeOf(outcome, isScheduled);
+        });
+        return command;
+    }
+
+    /// <summary>The runner of scheduled prompts. The time limit is enforced by the runner; the Claude Code runner's own timeout only has to be later.</summary>
+    private static ScheduledPromptRunner CreateRunner(CliContext context, ProjectTarget target, string projectKey, Autopilot.Core.Workspace.Workspace workspace, PromptScheduleStore store, TimeSpan limit)
+    {
+        var config = ConfigLoader.Load(target.RepoRoot, target.DataFolder);
+        var agent = context.RunnerFactory?.Invoke()
+            ?? new ClaudeCodeRunner(ProjectServices.RunnerOptions(context, config) with { Timeout = limit + TimeSpan.FromMinutes(2) });
+        return new ScheduledPromptRunner(store, agent, target.RepoRoot, Path.Combine(workspace.ProjectFolder(projectKey), "schedule-runs"), config.Roles.Implementer.AllowedCommands);
+    }
+
+    /// <summary>
+    /// <c>schedule tick</c>: starts the automations whose event happened (a task got a label, a pool run finished, a task's run
+    /// failed). Each event fires an automation once. The UI process starts it when an event is due; the OS scheduler can call it
+    /// every 15 minutes too.
+    /// </summary>
+    private static Command Tick(ProjectOptions options, CliContext context)
+    {
+        var command = new Command("tick", "Run the event automations whose event happened and has not fired yet.");
+        command.SetAction(async (parse, ct) =>
+        {
+            var target = options.Resolve(parse);
+            var (project, workspace) = target.RequireRegistered();
+            var store = new PromptScheduleStore(workspace, project.Key);
+            var source = context.ScheduleEvents ?? new WorkspaceScheduleEventSource(workspace, project.Key);
+            if (new ScheduleTicker(store, null, source).Due().Count == 0)
+            {
+                await context.Out.WriteLineAsync("No event is waiting for an automation.").ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+
+            var limit = TimeSpan.FromMinutes(store.List().Where(s => s.IsEvent).Select(s => s.TimeLimitMinutes).DefaultIfEmpty(PromptSchedule.DefaultTimeLimitMinutes).Max());
+            ScheduledPromptRunner runner;
+            try
+            {
+                runner = CreateRunner(context, target, project.Key, workspace, store, limit);
+            }
+            catch (ConfigException ex)
+            {
+                await context.Error.WriteLineAsync(ex.Message).ConfigureAwait(false);
+                return ExitCodes.Failure;
+            }
+
+            var outcomes = await new ScheduleTicker(store, runner, source).TickAsync(ct).ConfigureAwait(false);
+            foreach (var outcome in outcomes)
+            {
+                await context.Out.WriteLineAsync(outcome.Line).ConfigureAwait(false);
+            }
+
+            return outcomes.All(o => o.Succeeded) ? ExitCodes.Ok : ExitCodes.Failure;
+        });
+        return command;
+    }
+
+    /// <summary>
+    /// Not due, or already running (by the OS scheduler or by hand): 0, as the item asks. A failed run is 1.
+    /// </summary>
+    internal static int ExitCodeOf(PromptRunOutcome outcome, bool scheduled)
+    {
+        if (outcome.NotDue || outcome.AlreadyRunning || outcome.AlreadyRan)
+        {
+            return ExitCodes.Ok;
+        }
+
+        return outcome.Succeeded ? ExitCodes.Ok : ExitCodes.Failure;
+    }
+
+    private static string Local(DateTimeOffset at) => at.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+}

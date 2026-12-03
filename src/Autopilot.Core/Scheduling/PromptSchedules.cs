@@ -1,0 +1,499 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Autopilot.Core.Workspace;
+using Microsoft.Data.Sqlite;
+
+namespace Autopilot.Core.Scheduling;
+
+/// <summary>
+/// A prompt that Autopilot runs by itself as a headless agent in the project's repository folder (task 585).
+/// Not to be confused with <see cref="SchedulePlan"/>, the night run of the pool.
+/// </summary>
+public sealed record PromptSchedule(string Id, string Name, string Prompt, string Repeat, string At)
+{
+    public const int DefaultTimeLimitMinutes = 45;
+
+    /// <summary>The date of a once-only schedule (repeat <c>none</c>), <c>yyyy-MM-dd</c>.</summary>
+    public string? Date { get; init; }
+
+    /// <summary>Null means the project's default agent model.</summary>
+    public string? Model { get; init; }
+
+    public int TimeLimitMinutes { get; init; } = DefaultTimeLimitMinutes;
+
+    public IReadOnlyList<string> McpServers { get; init; } = [];
+
+    public IReadOnlyList<string> ExtraWriteFolders { get; init; } = [];
+
+    public bool Enabled { get; init; }
+
+    /// <summary>The Claude app task this was copied from once, or null.</summary>
+    public string? ImportedFrom { get; init; }
+
+    public DateTimeOffset CreatedAt { get; init; }
+
+    public DateTimeOffset UpdatedAt { get; init; }
+
+    /// <summary>Once-only: why the automation exists, shown on the row and put at the top of the prompt.</summary>
+    public string? Why { get; init; }
+
+    /// <summary>Once-only: what the agent should do, put at the top of the prompt.</summary>
+    public string? NextStep { get; init; }
+
+    /// <summary>One of <see cref="ScheduleEventKinds"/> for an automation that fires on an event, else null.</summary>
+    public string? EventKind { get; init; }
+
+    /// <summary>The label of a <see cref="ScheduleEventKinds.TaskLabelled"/> trigger.</summary>
+    public string? EventLabel { get; init; }
+
+    /// <summary>When a once-only automation ran and turned itself off; null until then.</summary>
+    public DateTimeOffset? RanAt { get; init; }
+
+    public bool IsEvent => EventKind is not null;
+
+    public bool IsOnce => EventKind is null && Repeat == ScheduleRepeats.None;
+
+    /// <summary>The schedule in words: "every day 03:00", "weekdays 08:30", "Mon 08:00", "on 2026-12-01 09:00", "when a task gets label bug".</summary>
+    public string When
+    {
+        get
+        {
+            if (EventKind is not null)
+            {
+                return EventKind switch
+                {
+                    ScheduleEventKinds.TaskLabelled => $"when a task gets label {EventLabel}",
+                    ScheduleEventKinds.PoolRunFinished => "when a pool run finishes",
+                    ScheduleEventKinds.TaskRunFailed => "when a task's run fails",
+                    _ => $"on event {EventKind}",
+                };
+            }
+
+            switch (Repeat)
+            {
+                case ScheduleRepeats.Daily:
+                    return $"every day {At}";
+                case ScheduleRepeats.Weekdays:
+                    return $"weekdays {At}";
+                case ScheduleRepeats.None:
+                    return Date is null ? $"once {At}" : $"on {Date} {At}";
+            }
+
+            var days = (ScheduleRepeats.DaysOf(Repeat) ?? [])
+                .OrderBy(d => d == DayOfWeek.Sunday ? 7 : (int)d)
+                .Select(d => d.ToString()[..3]);
+            return $"{string.Join(", ", days)} {At}";
+        }
+    }
+}
+
+/// <summary>The states of a run of a prompt schedule.</summary>
+public static class PromptRunStates
+{
+    public const string Running = "running";
+    public const string Done = "done";
+    public const string Failed = "failed";
+
+    /// <summary>Stopped at the time limit. It counts as failed.</summary>
+    public const string Stopped = "stopped";
+}
+
+public sealed record PromptRun(string ScheduleId, long Id, DateTimeOffset StartedAt, string State, bool Scheduled)
+{
+    public DateTimeOffset? FinishedAt { get; init; }
+
+    /// <summary>The agent's final text, the first 2000 characters.</summary>
+    public string? Summary { get; init; }
+
+    public decimal? CostUsd { get; init; }
+
+    public string? LogPath { get; init; }
+
+    public bool NeedsLook => PromptRunRules.NeedsLook(State, Summary);
+}
+
+/// <summary>When a run needs a person to look at it. Ported from AutomationLogic in the Go-OPS tools.</summary>
+public static partial class PromptRunRules
+{
+    public const int SummaryLength = 2000;
+
+    [GeneratedRegex(@"\b(stopped|halted|blocked)\b|остановлен|остановил", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex StoppedPattern();
+
+    /// <summary>True when the final text says the agent stopped, halted or was blocked.</summary>
+    public static bool IsStopped(string? text) => !string.IsNullOrWhiteSpace(text) && StoppedPattern().IsMatch(text);
+
+    /// <summary>The first line of the text that says it stopped; the first line when none does; empty for no text.</summary>
+    public static string StoppedSummary(string? text)
+    {
+        var lines = (text ?? string.Empty).ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return lines.FirstOrDefault(IsStopped) ?? lines.FirstOrDefault() ?? string.Empty;
+    }
+
+    /// <summary>A run needs a look when it failed (or was stopped at the time limit), or its final text says it stopped.</summary>
+    public static bool NeedsLook(string state, string? summary) =>
+        state is PromptRunStates.Failed or PromptRunStates.Stopped || (state == PromptRunStates.Done && IsStopped(summary));
+
+    public static string FirstLine(string? text) =>
+        (text ?? string.Empty).ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? string.Empty;
+}
+
+/// <summary>
+/// Stores prompt schedules and their runs (tables <c>prompt_schedules</c> and <c>prompt_runs</c>, per project). The store
+/// creates its tables itself, like <c>AgentRunStore</c>, so the schema version does not change (D-030).
+/// </summary>
+public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, string projectKey, TimeProvider? clock = null)
+{
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
+    private const string ScheduleColumns =
+        "id, name, prompt, repeat, at_time, run_date, model, time_limit_minutes, mcp_servers, extra_write_folders, enabled, imported_from, created_at, updated_at, why, next_step, event_kind, event_label, ran_at";
+
+    private const string RunColumns = "id, schedule_id, started_at, finished_at, state, summary, cost_usd, log_path, scheduled";
+
+    /// <summary>How long a once-only automation that ran stays in the list, greyed.</summary>
+    public static readonly TimeSpan OnceExpiry = TimeSpan.FromDays(14);
+
+    /// <summary>Columns added after the first version of the tables; an older table gets them on first use.</summary>
+    private static readonly (string Table, string Column, string Type)[] AddedColumns =
+    [
+        ("prompt_schedules", "why", "TEXT NULL"),
+        ("prompt_schedules", "next_step", "TEXT NULL"),
+        ("prompt_schedules", "event_kind", "TEXT NULL"),
+        ("prompt_schedules", "event_label", "TEXT NULL"),
+        ("prompt_schedules", "ran_at", "TEXT NULL"),
+        ("prompt_runs", "once_key", "TEXT NULL"),
+    ];
+
+    private const string CreateTables = """
+        CREATE TABLE IF NOT EXISTS prompt_schedules (
+            project_key         TEXT NOT NULL,
+            id                  TEXT NOT NULL,
+            name                TEXT NOT NULL,
+            prompt              TEXT NOT NULL,
+            repeat              TEXT NOT NULL,
+            at_time             TEXT NOT NULL,
+            run_date            TEXT NULL,
+            model               TEXT NULL,
+            time_limit_minutes  INTEGER NOT NULL,
+            mcp_servers         TEXT NOT NULL,
+            extra_write_folders TEXT NOT NULL,
+            enabled             INTEGER NOT NULL,
+            imported_from       TEXT NULL,
+            created_at          TEXT NOT NULL,
+            updated_at          TEXT NOT NULL,
+            PRIMARY KEY (project_key, id)
+        );
+        CREATE TABLE IF NOT EXISTS prompt_runs (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            project_key TEXT NOT NULL,
+            schedule_id TEXT NOT NULL,
+            started_at  TEXT NOT NULL,
+            finished_at TEXT NULL,
+            state       TEXT NOT NULL,
+            summary     TEXT NULL,
+            cost_usd    REAL NULL,
+            log_path    TEXT NULL,
+            scheduled   INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ix_prompt_runs_schedule ON prompt_runs (project_key, schedule_id, started_at);
+        """;
+
+    /// <summary>True for a slug: lower-case letters, digits and '-', 1 to 64 characters, starting with a letter or digit.</summary>
+    public static bool IsValidId(string? id) => id is not null && IdPattern().IsMatch(id);
+
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,63}$")]
+    private static partial Regex IdPattern();
+
+    /// <summary>Checks and normalizes a schedule, as <see cref="Add"/> and <see cref="Update"/> store it.</summary>
+    public static PromptSchedule Validate(PromptSchedule schedule)
+    {
+        ArgumentNullException.ThrowIfNull(schedule);
+        if (!IsValidId(schedule.Id))
+        {
+            throw new WorkspaceException($"\"{schedule.Id}\" is not a schedule id. Use lower-case letters, digits and '-', for example nightly-docs.");
+        }
+
+        if (string.IsNullOrWhiteSpace(schedule.Name))
+        {
+            throw new WorkspaceException("A schedule needs a name.");
+        }
+
+        if (string.IsNullOrWhiteSpace(schedule.Prompt))
+        {
+            throw new WorkspaceException("A schedule needs a prompt.");
+        }
+
+        var isEvent = schedule.EventKind is not null;
+        if (isEvent && schedule.EventKind is not (ScheduleEventKinds.TaskLabelled or ScheduleEventKinds.PoolRunFinished or ScheduleEventKinds.TaskRunFailed))
+        {
+            throw new WorkspaceException($"\"{schedule.EventKind}\" is not an event. Use {ScheduleEventKinds.TaskLabelled}, {ScheduleEventKinds.PoolRunFinished} or {ScheduleEventKinds.TaskRunFailed}.");
+        }
+
+        if (schedule.EventKind == ScheduleEventKinds.TaskLabelled && string.IsNullOrWhiteSpace(schedule.EventLabel))
+        {
+            throw new WorkspaceException("A trigger on a task label needs the label.");
+        }
+
+        // An event automation has no time: it keeps the repeat word "event" and 00:00.
+        var at = isEvent ? "00:00" : ScheduleService.NormalizeTime(schedule.At) ?? throw new WorkspaceException($"\"{schedule.At}\" is not a time of day. Use HH:mm, for example 08:30.");
+        var repeat = isEvent ? ScheduleEventKinds.RepeatWord : ScheduleRepeats.Normalize(schedule.Repeat);
+        string? date = null;
+        if (repeat == ScheduleRepeats.None)
+        {
+            if (schedule.Date is null || !DateOnly.TryParseExact(schedule.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+            {
+                throw new WorkspaceException("A schedule that does not repeat needs a date: --date yyyy-MM-dd.");
+            }
+
+            date = parsed.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+
+        if (schedule.TimeLimitMinutes <= 0)
+        {
+            throw new WorkspaceException("The time limit must be greater than 0 minutes.");
+        }
+
+        foreach (var folder in schedule.ExtraWriteFolders)
+        {
+            if (!Path.IsPathFullyQualified(folder))
+            {
+                throw new WorkspaceException($"The extra write folder \"{folder}\" must be an absolute path.");
+            }
+        }
+
+        return schedule with
+        {
+            At = at,
+            Repeat = repeat,
+            Date = date,
+            Name = schedule.Name.Trim(),
+            Why = Blank(schedule.Why),
+            NextStep = Blank(schedule.NextStep),
+            EventLabel = isEvent && schedule.EventKind == ScheduleEventKinds.TaskLabelled ? schedule.EventLabel!.Trim() : null,
+        };
+    }
+
+    private static string? Blank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+
+    /// <summary>Stores a new schedule. The id must be free in this project.</summary>
+    public PromptSchedule Add(PromptSchedule schedule)
+    {
+        var valid = Validate(schedule);
+        var now = _clock.GetUtcNow();
+        valid = valid with { CreatedAt = now, UpdatedAt = now };
+        using var connection = Open();
+        try
+        {
+            Db.Execute(connection,
+                $"INSERT INTO prompt_schedules (project_key, {ScheduleColumns}) VALUES ($k, $id, $name, $prompt, $repeat, $at, $date, $model, $limit, $mcp, $folders, $on, $from, $created, $updated, $why, $next, $ekind, $elabel, $ran)",
+                Parameters(valid));
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+        {
+            throw new WorkspaceException($"There is already a schedule with the id \"{valid.Id}\" in project {projectKey}.");
+        }
+
+        return valid;
+    }
+
+    /// <summary>Replaces everything but the id, the creation time and where it was imported from.</summary>
+    public PromptSchedule Update(PromptSchedule schedule)
+    {
+        var valid = Validate(schedule);
+        var current = Get(valid.Id) ?? throw new WorkspaceException($"There is no schedule \"{valid.Id}\" in project {projectKey}.");
+        valid = valid with { CreatedAt = current.CreatedAt, ImportedFrom = current.ImportedFrom, RanAt = current.RanAt, UpdatedAt = _clock.GetUtcNow() };
+        using var connection = Open();
+        Db.Execute(connection,
+            "UPDATE prompt_schedules SET name = $name, prompt = $prompt, repeat = $repeat, at_time = $at, run_date = $date, model = $model, time_limit_minutes = $limit, "
+            + "mcp_servers = $mcp, extra_write_folders = $folders, enabled = $on, updated_at = $updated, why = $why, next_step = $next, event_kind = $ekind, event_label = $elabel "
+            + "WHERE project_key = $k AND id = $id",
+            Parameters(valid));
+        return valid;
+    }
+
+    /// <summary>The schedules of the project. A once-only automation that ran more than 14 days ago has left the list.</summary>
+    public IReadOnlyList<PromptSchedule> List()
+    {
+        var now = _clock.GetUtcNow();
+        return [.. ListAll().Where(s => !IsExpired(s, now))];
+    }
+
+    /// <summary>Every stored schedule, expired ones too.</summary>
+    public IReadOnlyList<PromptSchedule> ListAll()
+    {
+        using var connection = Open();
+        return Db.Query(connection, ReadSchedule, $"SELECT {ScheduleColumns} FROM prompt_schedules WHERE project_key = $k ORDER BY id", ("$k", projectKey));
+    }
+
+    /// <summary>True for a once-only automation that ran and has been off for 14 days.</summary>
+    public static bool IsExpired(PromptSchedule schedule, DateTimeOffset now) =>
+        schedule.IsOnce && !schedule.Enabled && schedule.RanAt is { } ran && now - ran >= OnceExpiry;
+
+    /// <summary>Removes the once-only automations that have expired, with their runs. Returns their ids.</summary>
+    public IReadOnlyList<string> PurgeExpired()
+    {
+        var now = _clock.GetUtcNow();
+        var gone = ListAll().Where(s => IsExpired(s, now)).Select(s => s.Id).ToList();
+        gone.ForEach(id => Remove(id));
+        return gone;
+    }
+
+    /// <summary>A once-only automation has run: it turns itself off and stays in the list, greyed, for 14 days.</summary>
+    public void MarkOnceDone(string id)
+    {
+        using var connection = Open();
+        Db.Execute(connection, "UPDATE prompt_schedules SET enabled = 0, ran_at = $now, updated_at = $now WHERE project_key = $k AND id = $id",
+            ("$now", Db.Stamp(_clock.GetUtcNow())), ("$k", projectKey), ("$id", id));
+    }
+
+    /// <summary>True when a run with this once-only key was ever started for the schedule.</summary>
+    public bool OnceKeyUsed(string scheduleId, string onceKey)
+    {
+        using var connection = Open();
+        return Db.Query(connection, r => r.GetInt64(0), "SELECT id FROM prompt_runs WHERE project_key = $k AND schedule_id = $s AND once_key = $o LIMIT 1",
+            ("$k", projectKey), ("$s", scheduleId), ("$o", onceKey)).Count > 0;
+    }
+
+    public PromptSchedule? Get(string id)
+    {
+        using var connection = Open();
+        return Db.Query(connection, ReadSchedule, $"SELECT {ScheduleColumns} FROM prompt_schedules WHERE project_key = $k AND id = $id", ("$k", projectKey), ("$id", id)).FirstOrDefault();
+    }
+
+    /// <summary>Removes the schedule and its runs. Returns false when there was none.</summary>
+    public bool Remove(string id)
+    {
+        using var connection = Open();
+        var removed = Db.Execute(connection, "DELETE FROM prompt_schedules WHERE project_key = $k AND id = $id", ("$k", projectKey), ("$id", id)) > 0;
+        Db.Execute(connection, "DELETE FROM prompt_runs WHERE project_key = $k AND schedule_id = $id", ("$k", projectKey), ("$id", id));
+        return removed;
+    }
+
+    // ---------- runs ----------
+
+    /// <summary>
+    /// Starts a run unless one is running for this schedule, in one statement so two processes cannot both start. A run
+    /// that was still "running" long after its time limit (its process died) is closed as failed first. Returns the new
+    /// run, or null when a run is already going.
+    /// </summary>
+    public PromptRun? TryStartRun(string scheduleId, bool scheduled, TimeSpan staleAfter, string? onceKey = null)
+    {
+        var now = _clock.GetUtcNow();
+        using var connection = Open();
+        Db.Execute(connection,
+            "UPDATE prompt_runs SET state = $failed, finished_at = $now, summary = $why WHERE project_key = $k AND schedule_id = $s AND state = $running AND started_at < $before",
+            ("$failed", PromptRunStates.Failed), ("$now", Db.Stamp(now)), ("$why", "The run never finished: its process ended without a result."),
+            ("$k", projectKey), ("$s", scheduleId), ("$running", PromptRunStates.Running), ("$before", Db.Stamp(now - staleAfter)));
+        // The once-only key is part of the row that starts the run, so it is stored before the agent acts; a second start
+        // with the same key inserts nothing (and the unique index stops a race between two processes).
+        int started;
+        try
+        {
+            started = Db.Execute(connection,
+                "INSERT INTO prompt_runs (project_key, schedule_id, started_at, state, scheduled, once_key) SELECT $k, $s, $now, $running, $sch, $once "
+                + "WHERE NOT EXISTS (SELECT 1 FROM prompt_runs WHERE project_key = $k AND schedule_id = $s AND state = $running) "
+                + "AND ($once IS NULL OR NOT EXISTS (SELECT 1 FROM prompt_runs WHERE project_key = $k AND schedule_id = $s AND once_key = $once))",
+                ("$k", projectKey), ("$s", scheduleId), ("$now", Db.Stamp(now)), ("$running", PromptRunStates.Running), ("$sch", scheduled ? 1 : 0), ("$once", onceKey));
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+        {
+            started = 0;
+        }
+
+        if (started == 0)
+        {
+            return null;
+        }
+
+        using var id = Db.Command(connection, "SELECT last_insert_rowid()");
+        return new PromptRun(scheduleId, Convert.ToInt64(id.ExecuteScalar(), CultureInfo.InvariantCulture), now, PromptRunStates.Running, scheduled);
+    }
+
+    public void SetLogPath(long runId, string logPath)
+    {
+        using var connection = Open();
+        Db.Execute(connection, "UPDATE prompt_runs SET log_path = $p WHERE id = $id AND project_key = $k", ("$p", logPath), ("$id", runId), ("$k", projectKey));
+    }
+
+    /// <summary>Ends a run. The summary is cut to its first 2000 characters.</summary>
+    public PromptRun FinishRun(long runId, string state, string? summary, decimal? costUsd)
+    {
+        var cut = summary is { Length: > PromptRunRules.SummaryLength } ? summary[..PromptRunRules.SummaryLength] : summary;
+        using var connection = Open();
+        Db.Execute(connection,
+            "UPDATE prompt_runs SET state = $state, finished_at = $now, summary = $summary, cost_usd = $cost WHERE id = $id AND project_key = $k",
+            ("$state", state), ("$now", Db.Stamp(_clock.GetUtcNow())), ("$summary", cut), ("$cost", costUsd is { } c ? (double)c : null), ("$id", runId), ("$k", projectKey));
+        return Db.Query(connection, ReadRun, $"SELECT {RunColumns} FROM prompt_runs WHERE id = $id AND project_key = $k", ("$id", runId), ("$k", projectKey)).First();
+    }
+
+    /// <summary>The runs of a schedule, newest first.</summary>
+    public IReadOnlyList<PromptRun> Runs(string scheduleId, int limit = 20)
+    {
+        using var connection = Open();
+        return Db.Query(connection, ReadRun,
+            $"SELECT {RunColumns} FROM prompt_runs WHERE project_key = $k AND schedule_id = $s ORDER BY started_at DESC, id DESC LIMIT $n",
+            ("$k", projectKey), ("$s", scheduleId), ("$n", limit));
+    }
+
+    private (string, object?)[] Parameters(PromptSchedule s) =>
+    [
+        ("$k", projectKey), ("$id", s.Id), ("$name", s.Name), ("$prompt", s.Prompt), ("$repeat", s.Repeat), ("$at", s.At), ("$date", s.Date),
+        ("$model", s.Model), ("$limit", s.TimeLimitMinutes), ("$mcp", JsonSerializer.Serialize(s.McpServers)),
+        ("$folders", JsonSerializer.Serialize(s.ExtraWriteFolders)), ("$on", s.Enabled ? 1 : 0), ("$from", s.ImportedFrom),
+        ("$created", Db.Stamp(s.CreatedAt)), ("$updated", Db.Stamp(s.UpdatedAt)),
+        ("$why", s.Why), ("$next", s.NextStep), ("$ekind", s.EventKind), ("$elabel", s.EventLabel), ("$ran", s.RanAt is { } ran ? Db.Stamp(ran) : null),
+    ];
+
+    private SqliteConnection Open()
+    {
+        var connection = workspace.Open();
+        try
+        {
+            Db.Execute(connection, CreateTables);
+            foreach (var (table, column, type) in AddedColumns)
+            {
+                var have = Db.Query(connection, r => r.GetString(1), $"PRAGMA table_info({table})");
+                if (!have.Contains(column, StringComparer.OrdinalIgnoreCase))
+                {
+                    Db.Execute(connection, $"ALTER TABLE {table} ADD COLUMN {column} {type}");
+                }
+            }
+
+            Db.Execute(connection, "CREATE UNIQUE INDEX IF NOT EXISTS ux_prompt_runs_once ON prompt_runs (project_key, schedule_id, once_key) WHERE once_key IS NOT NULL");
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
+    }
+
+    private static PromptSchedule ReadSchedule(SqliteDataReader r) => new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4))
+    {
+        Date = Db.StringOrNull(r, 5),
+        Model = Db.StringOrNull(r, 6),
+        TimeLimitMinutes = r.GetInt32(7),
+        McpServers = JsonSerializer.Deserialize<string[]>(r.GetString(8)) ?? [],
+        ExtraWriteFolders = JsonSerializer.Deserialize<string[]>(r.GetString(9)) ?? [],
+        Enabled = r.GetInt32(10) != 0,
+        ImportedFrom = Db.StringOrNull(r, 11),
+        CreatedAt = Db.ParseStamp(r.GetString(12)),
+        UpdatedAt = Db.ParseStamp(r.GetString(13)),
+        Why = Db.StringOrNull(r, 14),
+        NextStep = Db.StringOrNull(r, 15),
+        EventKind = Db.StringOrNull(r, 16),
+        EventLabel = Db.StringOrNull(r, 17),
+        RanAt = Db.ParseStampOrNull(r, 18),
+    };
+
+    private static PromptRun ReadRun(SqliteDataReader r) => new(r.GetString(1), r.GetInt64(0), Db.ParseStamp(r.GetString(2)), r.GetString(4), r.GetInt32(8) != 0)
+    {
+        FinishedAt = Db.ParseStampOrNull(r, 3),
+        Summary = Db.StringOrNull(r, 5),
+        CostUsd = r.IsDBNull(6) ? null : (decimal)r.GetDouble(6),
+        LogPath = Db.StringOrNull(r, 7),
+    };
+}

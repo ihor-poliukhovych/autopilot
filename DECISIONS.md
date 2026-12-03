@@ -988,3 +988,62 @@ Decision:
 Out of scope, left for follow-up tasks: a "restart from step" action in the web UI and the CLI, and a new run state machine.
 
 Rejected: a separate retry path next to the old one, and a counter per kind (more state for the same behaviour).
+
+## D-073 Scheduled prompts run as headless agents in the repository folder, one OS job each; the Claude app tasks are imported once and start off (accepted, 2026-12-01)
+
+Context: the Go-OPS project runs seven prompts on a timer as Claude app scheduled tasks (exception watches, daily
+status, weekly chat signal, nightly docs and test cleanup, weekly review). The old GoOps Autopilot showed them on
+its Automations tab from a daily export; Dev Autopilot had no place for them. The owner wants Dev Autopilot to run
+them, and expects to need timed prompts in every project (task 585).
+
+Decision:
+- An automation is a prompt with a trigger: a schedule, a single date or an event of the project. Automations and
+  their runs are per project in the workspace database, in tables their store creates (D-030).
+- Dev Autopilot runs them itself. A timed one that is on has its own OS scheduler job (Windows Task Scheduler or
+  crontab, through `IScheduler`) named `Autopilot <project> schedule <id>`. An event one has no job: the UI process
+  and `schedule tick` check the events, and each event fires an automation once.
+- A run is one headless Claude Code run in the project's repository folder: no worktree, no gate, no merge and no PR
+  of its own. The stored prompt is not changed; an event's facts, or why and next step, are put above it. The path
+  guard allows the repository folder and the extra folders of the automation, `--permission-mode dontAsk` stays, and
+  a run stops at its time limit.
+- The Claude app tasks are copied once, not synced: the prompt is edited in Dev Autopilot afterwards. An imported
+  automation starts off, so nothing runs twice. A person turns the Claude app task off and then turns this one on;
+  Autopilot never edits or turns off a Claude app task.
+
+Rejected:
+- Showing the Claude app's tasks on the tab: the Claude app keeps its schedule to itself, so the old site needed a
+  daily export. The list would be only as fresh as that export, and Dev Autopilot could not run or change a task.
+- Running them in a worktree with the gate: these prompts do not change code, and they must see the repository as it
+  is.
+
+Consequences: a run works in the folder the person works in, and nothing checks or merges what it writes. A run needs
+this computer and its Claude Code sign-in. The import needs the repository's
+`.claude/autopilot-runs/automations.json`, which only Go-OPS has.
+
+## D-074 The pull request watcher only reports and asks, and it has hard stop rules (accepted, 2026-12-03)
+
+Context: task 212. After a pull request opens, Autopilot should follow replies, votes and checks, but never loop for ever and
+never let text from a pull request drive an agent that pushes. The owner chose option A on the task: report only.
+
+Decision:
+
+- **Report only.** `PrWatcher` (`Autopilot.Core/PullRequests`) reads a pull request through `IPrTracker` and tells a person
+  through the same interface. The interface has two methods, `GetSnapshotAsync` and `NotifyAsync`; it offers no push, no
+  ready-marking and no merge, so the watcher cannot do them. A test pins the method list. The notice never goes in as a
+  comment under the pull request, or the watcher would read its own notice.
+- **What it sees.** New comments (asks a person), changed votes (asks only for a negative vote), failed check runs (asks).
+  Comments and votes that exist at the first read are the baseline and are not reported; a failed check is.
+- **Stop rules, all finite.** `PrWatchLimits`, in the style of D-071 with a default and a ceiling: 200 polls (ceiling 1000),
+  2880 minutes (ceiling 10080), 5 USD spent under the pull request (ceiling 20), a poll every 60 seconds (at least 10).
+  The failed check runs the watch reports are the first failure plus `pool.onFailure.steps.testFailure.retries` (D-072), at
+  most 4; there is no second retry table. When a limit is hit the watcher asks a person once, stops and reads no more.
+  A merged or abandoned pull request ends the watch.
+- **Cost** is read from `IPrWatchSpend`; the watcher spends nothing itself, the number is what agents spent under the pull
+  request.
+
+Not built, left for follow-up tasks: the Azure DevOps implementation of `IPrTracker` (threads exist in the client; votes and
+policy evaluations do not), a caller in the pool, and settings for the limits in the config file. Task 64 (re-read the pull
+request before `Resolved` and merge mode) stays open until merge mode is decided.
+
+Rejected: fix rounds that push to the agent branch (untrusted text would drive a pushing agent), and a retry counter of the
+watcher's own.

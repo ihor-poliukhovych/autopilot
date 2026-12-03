@@ -377,9 +377,15 @@ public static class BackendCommands
         });
         command.Subcommands.Add(catchUp);
 
-        var show = new Command("show", "Show the night schedule.");
+        var showId = PromptScheduleCommands.OptionalId("A prompt schedule's id. Without it, the pool's night schedule is shown.");
+        var show = new Command("show", "Show the night schedule, or with an id a prompt schedule and its runs.") { showId };
         show.SetAction(async (parse, ct) =>
         {
+            if (parse.GetValue(showId) is { } promptId)
+            {
+                return await PromptScheduleCommands.ShowAsync(promptId, options, parse, context).ConfigureAwait(false);
+            }
+
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
             var state = await new ScheduleService(workspace, project.Key, SchedulerFor(context)).ShowAsync(ct).ConfigureAwait(false);
             if (state is null)
@@ -396,19 +402,26 @@ public static class BackendCommands
         });
         command.Subcommands.Add(show);
 
-        var remove = new Command("remove", "Remove the night schedule.");
+        var removeId = PromptScheduleCommands.OptionalId("A prompt schedule's id. Without it, the pool's night schedule is removed.");
+        var remove = new Command("remove", "Remove the night schedule, or with an id a prompt schedule and its runs.") { removeId };
         remove.SetAction(async (parse, ct) =>
         {
+            if (parse.GetValue(removeId) is { } promptId)
+            {
+                return await PromptScheduleCommands.RemoveAsync(promptId, options, parse, context).ConfigureAwait(false);
+            }
+
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
             var removed = await new ScheduleService(workspace, project.Key, SchedulerFor(context)).RemoveAsync(ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync(removed ? "Removed the night schedule." : "There was no night schedule.").ConfigureAwait(false);
             return ExitCodes.Ok;
         });
         command.Subcommands.Add(remove);
+        PromptScheduleCommands.AddTo(command, options, context);
         return command;
     }
 
-    private static IScheduler SchedulerFor(CliContext context) =>
+    internal static IScheduler SchedulerFor(CliContext context) =>
         context.Scheduler ?? (OperatingSystem.IsWindows() ? new WindowsTaskScheduler() : new CronScheduler());
 
     /// <summary>The program with the global options a scheduled or detached run needs, quoted for a command line.</summary>

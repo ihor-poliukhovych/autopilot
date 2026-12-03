@@ -52,6 +52,52 @@ public class ToolPolicyEvaluatorTests
         Assert.True(Eval(call, policy, callNumber: 10_000).Allowed);
     }
 
+    [Fact]
+    public void Skill_is_a_known_tool_that_a_role_gets_only_when_its_list_names_it()
+    {
+        Assert.Contains("Skill", ToolPolicyEvaluator.KnownTools);
+        var call = Call("Skill", new { skill = "docs" });
+
+        Assert.True(Eval(call, Policy(tools: ["Read", "Skill"])).Allowed);
+        Assert.Contains("not allowed", Eval(call, Policy(tools: ["Read"])).Reason, StringComparison.Ordinal);
+    }
+
+    private static readonly string Extra = Path.Combine(Path.GetTempPath(), "autopilot-policy-tests", "extra");
+
+    private static ToolPolicy ScheduledPolicy() => Policy(tools: ["Read", "Write", "Edit", "Glob", "mcp__diag"], writable: ["**"]) with { ExtraFolders = [Extra] };
+
+    [Fact]
+    public void An_extra_folder_allows_a_write_inside_it()
+    {
+        Allowed(Eval(Call("Write", new { file_path = Path.Combine(Extra, "reports", "a.md"), content = "x" }), ScheduledPolicy()));
+    }
+
+    [Theory]
+    [InlineData("other-folder/a.md")]
+    [InlineData("../extra-sibling/a.md")]
+    public void A_path_outside_the_worktree_and_the_extra_folders_is_denied(string relativeToExtra)
+    {
+        var path = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Extra)!, relativeToExtra));
+        Assert.False(Eval(Call("Write", new { file_path = path, content = "x" }), ScheduledPolicy()).Allowed);
+    }
+
+    [Fact]
+    public void A_dot_dot_escape_out_of_an_extra_folder_is_denied()
+    {
+        var escape = Extra + Path.DirectorySeparatorChar + ".." + Path.DirectorySeparatorChar + "secret.txt";
+        Assert.False(Eval(Call("Write", new { file_path = escape, content = "x" }), ScheduledPolicy()).Allowed);
+        Assert.False(Eval(Call("Read", new { file_path = escape }), ScheduledPolicy()).Allowed);
+    }
+
+    [Fact]
+    public void A_server_entry_allows_that_servers_tools_and_not_another_servers()
+    {
+        var policy = ScheduledPolicy();
+        Allowed(Eval(Call("mcp__diag__search", new { query = "x" }), policy));
+        Assert.False(Eval(Call("mcp__other__search", new { query = "x" }), policy).Allowed);
+        Assert.False(Eval(Call("mcp__diagnostics__search", new { query = "x" }), policy).Allowed);
+    }
+
     private static void Allowed(PolicyDecision decision)
     {
         Assert.True(decision.Allowed, decision.Reason);
