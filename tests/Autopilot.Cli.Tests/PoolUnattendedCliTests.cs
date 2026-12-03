@@ -502,6 +502,12 @@ public sealed class PoolUnattendedCliTests : IDisposable
             EvaluateGate = (input, _) => new GateDecision(GateOutcome.Passed, []),
         }, args);
 
+    // Task 695: on CI a pool run sometimes exits 0 without the expected "Done N" line, and xUnit cuts the output in its
+    // message. This prints the whole output and errors of the run, so the next failure shows why.
+    private static void AssertDone(int count, (int Exit, string Out, string Err) run) =>
+        Assert.True(run.Out.Contains($"Done {count},", StringComparison.Ordinal),
+            $"Expected \"Done {count},\" in the pool run output.\n--- Out ---\n{run.Out}\n--- Err ---\n{run.Err}");
+
     private static AgentRunResult Implementing(AgentRunRequest request)
     {
         File.WriteAllText(Path.Combine(request.WorkingDirectory, "src", "a.cs"), "class A { int Add(int a, int b) => a + b; }\n");
@@ -530,7 +536,7 @@ public sealed class PoolUnattendedCliTests : IDisposable
 
         Assert.Equal(0, run.Exit);
         Assert.Contains("Integration branch: integration/", run.Out, StringComparison.Ordinal);
-        Assert.Contains("Done 1", run.Out, StringComparison.Ordinal);
+        AssertDone(1, run);
         var integration = (await Cli("pool", "integration", "--json", "--project", "demo")).Out;
         using var json = JsonDocument.Parse(integration);
         var branch = json.RootElement.GetProperty("branch").GetString()!;
@@ -619,7 +625,7 @@ public sealed class PoolUnattendedCliTests : IDisposable
         var run = await PoolRunAsync(runner, "pool", "run", "--unattended", "--project", "demo");
 
         Assert.Equal(0, run.Exit);
-        Assert.Contains("Done 1", run.Out, StringComparison.Ordinal);
+        AssertDone(1, run);
         var decisions = JsonDocument.Parse((await Cli("pool", "decisions", "--json", "--project", "demo")).Out).RootElement;
         var decision = Assert.Single(decisions.EnumerateArray());
         Assert.Equal("Sort by name.", decision.GetProperty("answer").GetString());
@@ -688,7 +694,7 @@ public sealed class PoolUnattendedCliTests : IDisposable
         var run = await PoolRunAsync(runner, "pool", "run", "--unattended", "--project", "demo");
 
         Assert.Equal(0, run.Exit);
-        Assert.Contains("Done 1", run.Out, StringComparison.Ordinal);
+        AssertDone(1, run);
         Assert.Contains("parked 0", run.Out, StringComparison.Ordinal);
         Assert.Contains("Answer: option 1 (pool master)", (await Cli("task", "show", "1", "--project", "demo")).Out, StringComparison.Ordinal);
         Assert.Equal(2, triaged);
@@ -714,7 +720,7 @@ public sealed class PoolUnattendedCliTests : IDisposable
         var run = await PoolRunAsync(runner, "pool", "run", "--unattended", "--project", "demo");
 
         Assert.Equal(0, run.Exit);
-        Assert.Contains("Done 1", run.Out, StringComparison.Ordinal);
+        AssertDone(1, run);
         Assert.Single(runner.Requests, r => r.Role == AgentRole.Triage && !IsMasterRun(r) && !IsKeeperRun(r));
         Assert.Contains("Agent runs used: 2.", Report(), StringComparison.Ordinal); // triage, implement
     }
@@ -746,7 +752,7 @@ public sealed class PoolUnattendedCliTests : IDisposable
         var run = await PoolRunAsync(runner, "pool", "run", "--unattended", "--project", "demo");
 
         Assert.True(run.Exit == 0, run.Out + run.Err);
-        Assert.Contains("Done 1", run.Out, StringComparison.Ordinal);
+        AssertDone(1, run);
         Assert.Single(runner.Requests, IsKeeperRun);
         Assert.Contains("2 knowledge proposal(s) wait for a person", run.Out, StringComparison.Ordinal);
         Assert.Contains("2 knowledge proposal(s) wait for a person", Report(), StringComparison.Ordinal);
@@ -767,7 +773,7 @@ public sealed class PoolUnattendedCliTests : IDisposable
         var run = await PoolRunAsync(runner, "pool", "run", "--unattended", "--project", "demo");
 
         Assert.True(run.Exit == 0, run.Out + run.Err);
-        Assert.Contains("Done 0", run.Out, StringComparison.Ordinal);
+        AssertDone(0, run);
         Assert.DoesNotContain(runner.Requests, IsKeeperRun);
         Assert.DoesNotContain("knowledge proposal", run.Out, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Knowledge keeper", run.Err, StringComparison.Ordinal);
@@ -808,7 +814,7 @@ public sealed class PoolUnattendedCliTests : IDisposable
         var run = await PoolRunAsync(runner, "pool", "run", "--project", "demo");
 
         Assert.True(run.Exit == 0, run.Out + run.Err);
-        Assert.Contains("Done 2", run.Out, StringComparison.Ordinal);
+        AssertDone(2, run);
         Assert.Contains("parked 0", run.Out, StringComparison.Ordinal);
         Assert.Equal(3, runner.Requests.Count(r => r.Role == AgentRole.Triage && !IsMasterRun(r) && !IsKeeperRun(r)));
         Assert.Contains("Answer: option 1 (pool master)", (await Cli("task", "show", "1", "--project", "demo")).Out, StringComparison.Ordinal);

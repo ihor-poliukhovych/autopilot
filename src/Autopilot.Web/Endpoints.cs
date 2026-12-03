@@ -262,6 +262,14 @@ internal static class Endpoints
         });
         project.MapGet("/inbox/answered", (string key, bool? all, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAnsweredAsync(p.Get(key), ct, all == true));
 
+        // The last deliveries of the sync.onChange command, newest first (the project Settings page).
+        project.MapGet("/sync/log", (string key, ProjectScopes p) =>
+        {
+            var scope = p.Get(key);
+            var outbox = new Autopilot.Core.Sync.SyncOutbox(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(scope.Project.RepositoryFolder, scope.DataFolder));
+            return Autopilot.Core.Sync.SyncLog.Last(outbox, 20);
+        });
+
         // ----- knowledge base proposals -----
         var kb = project.MapGroup("/kb/proposals");
         kb.MapGet("/", (string key, ProjectScopes p, KbOperations k) => k.Pending(p.Get(key)));

@@ -24,7 +24,11 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 {
     private const int MaxLogCharsPerStep = 20_000;
 
-    public TimeSpan CommandTimeout { get; init; } = TimeSpan.FromMinutes(30);
+    /// <summary>Overrides <c>gate.commandTimeoutMinutes</c> (doctor does). Null reads the project's setting.</summary>
+    public TimeSpan? CommandTimeoutOverride { get; init; }
+
+    /// <summary>How long one gate command may take: <c>gate.commandTimeoutMinutes</c>, default 30.</summary>
+    public TimeSpan CommandTimeout => CommandTimeoutOverride ?? config.Gate.CommandTimeout();
 
     /// <summary>
     /// Set on top of the clean <see cref="ChildEnvironment"/> for build and test runs: English output,
@@ -52,13 +56,17 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             // test counts of both sides cover the same projects.
             after = await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct,
                 planner: root => PlanFor(root, changes)).ConfigureAwait(false);
+            ThrowIfTimedOut(after, "the branch", log);
             before = await BaseAsync(workItemId, baseCommit, log, ct, after.Plan).ConfigureAwait(false);
+            ThrowIfTimedOut(before, "the base", log);
         }
         else
         {
             log.AppendLine(TestPlan.Full.Description);
             before = await BaseAsync(workItemId, baseCommit, log, ct).ConfigureAwait(false);
+            ThrowIfTimedOut(before, "the base", log);
             after = await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct).ConfigureAwait(false);
+            ThrowIfTimedOut(after, "the branch", log);
         }
 
         await StoreHeadAsync(headCommit, after, log, ct).ConfigureAwait(false);
@@ -72,6 +80,20 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             Log: log.ToString(),
             TestCountsKnown: before.Counts.Found && after.Counts.Found);
         return new GateInput(changes, tests, evidence);
+    }
+
+    /// <summary>
+    /// A build, setup or test command that ran out of its time says nothing about the change: the machine was too slow. The gate
+    /// stops here, so there is no test result to judge and no count to compare, and the pool treats it as an infrastructure stop.
+    /// </summary>
+    private void ThrowIfTimedOut(CheckoutRun run, string what, StringBuilder log)
+    {
+        if (run.Build is { TimedOut: true } || run.Test is { TimedOut: true })
+        {
+            var message = GateTimeout.Message(CommandTimeout, what);
+            log.AppendLine(message);
+            throw new GateTimedOutException(message, log.ToString());
+        }
     }
 
     /// <summary>
@@ -139,6 +161,12 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             try
             {
                 var shared = await running.WaitAsync(ct).ConfigureAwait(false);
+                if (shared.Build is { TimedOut: true } || shared.Test is { TimedOut: true })
+                {
+                    // The same base timed out for the other task: running it again here would use up another timeout for nothing.
+                    return shared;
+                }
+
                 if (shared.BuildSucceeded && shared.Counts.Found)
                 {
                     log.AppendLine($"-> shared: build ok, tests {(shared.TestsSucceeded ? "passed" : "failed")}, {shared.Counts.Total} tests, {shared.Counts.Skipped} skipped, {shared.Counts.Failed} failed");
@@ -216,7 +244,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     private void Store(string tree, string testKey, CheckoutRun run, string what, StringBuilder log)
     {
         // Only a complete result is kept: a failed build or uncounted tests may be a passing problem.
-        if (!run.BuildSucceeded || !run.Counts.Found)
+        if (!run.BuildSucceeded || !run.Counts.Found || run.Test is { TimedOut: true })
         {
             return;
         }
@@ -359,6 +387,12 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
                 var before = TestReportCounts.Snapshot(path, config.Gate.TestReport ?? new TestReportConfig());
                 var test = await ShellRunner.RunAsync(testCommand, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
                 AppendLog(log, test);
+                if (test.TimedOut)
+                {
+                    // Partial result files of a stopped run are not counted, and no failed test is run again.
+                    return new CheckoutRun(true, false, TrxCounts.None, build, test, testCommand, Plan: plan);
+                }
+
                 var counts = ReadRunCounts(results, path, started, before, log);
                 if (!test.Succeeded && UsesHarnessTrx())
                 {
@@ -528,6 +562,12 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             var test = await ShellRunner.RunAsync(command, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
             AppendLog(log, test);
             last = test;
+            if (test.TimedOut)
+            {
+                // The caller stops the gate on a timed out run: the other projects and the counts do not matter.
+                return new CheckoutRun(true, false, TrxCounts.None, build, test, config.Commands.Test, Plan: plan);
+            }
+
             succeeded &= test.Succeeded;
             var counts = ReadCounts(folder, started, log);
             files += counts.Files;

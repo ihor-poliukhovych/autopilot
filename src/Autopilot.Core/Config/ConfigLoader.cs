@@ -217,6 +217,7 @@ public static class ConfigLoader
         ValidateAdrPath(config.Adr?.Path, problems);
         ValidateWebhook(config.Notifications?.Webhook, problems);
         ValidateIntake(config.Intake?.Github, problems);
+        ValidateSync(config.Sync?.OnChange, problems);
         ValidatePool(config, problems);
         ValidateModelSettings("", config.Model, config.Effort, problems);
         ValidateModelSettings("pool.", config.Pool?.Model, config.Pool?.Effort, problems);
@@ -230,6 +231,11 @@ public static class ConfigLoader
             AddIfNotPositive(problems, "gate.maxFilesChanged", config.Gate.MaxFilesChanged);
             AddIfNotPositive(problems, "gate.maxSourceLinesChanged", config.Gate.MaxSourceLinesChanged);
             AddIfNotPositive(problems, "gate.maxSliceMultiplier", config.Gate.MaxSliceMultiplier);
+            if (config.Gate.CommandTimeoutMinutes is { } gateMinutes && gateMinutes is <= 0 or > 24 * 60)
+            {
+                problems.Add($"gate.commandTimeoutMinutes is {gateMinutes}. It must be between 1 and {24 * 60} (minutes). Remove it to use the default of {GateConfig.DefaultCommandTimeoutMinutes}.");
+            }
+
             if (!GateScopes.All.Contains(config.Gate.Scope ?? string.Empty, StringComparer.Ordinal))
             {
                 problems.Add($"gate.scope is \"{config.Gate.Scope}\". Use one of: {string.Join(", ", GateScopes.All)}.");
@@ -371,6 +377,33 @@ public static class ConfigLoader
         if (effort is not null && !Autopilot.Core.Models.EffortLevels.IsValid(effort))
         {
             problems.Add($"{prefix}effort is \"{effort}\". Use one of: {string.Join(", ", Autopilot.Core.Models.EffortLevels.All)}, or remove it.");
+        }
+    }
+
+    private static void ValidateSync(SyncOnChangeConfig? onChange, List<string> problems)
+    {
+        if (onChange is null)
+        {
+            return;
+        }
+
+        var hasCommand = !string.IsNullOrWhiteSpace(onChange.Command);
+        var events = onChange.Events ?? [];
+        foreach (var name in events)
+        {
+            if (!SyncEvents.All.Contains(name ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+            {
+                problems.Add($"sync.onChange.events has \"{name}\". Use only: {string.Join(", ", SyncEvents.All)}.");
+            }
+        }
+
+        if (hasCommand && events.Count == 0)
+        {
+            problems.Add("sync.onChange.command is set but sync.onChange.events is empty. List the events that run it, or remove the command.");
+        }
+        else if (!hasCommand && events.Count > 0)
+        {
+            problems.Add("sync.onChange.events is set but sync.onChange.command is empty. Set the command, or remove the events.");
         }
     }
 

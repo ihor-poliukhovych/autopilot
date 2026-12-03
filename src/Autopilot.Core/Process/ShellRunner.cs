@@ -15,11 +15,12 @@ public static class ShellRunner
         TimeSpan? timeout = null,
         IReadOnlyDictionary<string, string?>? environment = null,
         CancellationToken ct = default,
-        IReadOnlyList<string>? passEnvironment = null)
+        IReadOnlyList<string>? passEnvironment = null,
+        string? standardInput = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(commandLine);
         return ProcessRunner.RunAsync(
-            CreateStartInfo(commandLine, workingDirectory), timeout, environment, ct, cleanEnvironment: true, passEnvironment);
+            CreateStartInfo(commandLine, workingDirectory), timeout, environment, ct, cleanEnvironment: true, passEnvironment, standardInput);
     }
 
     public static ProcessStartInfo CreateStartInfo(string commandLine, string workingDirectory)

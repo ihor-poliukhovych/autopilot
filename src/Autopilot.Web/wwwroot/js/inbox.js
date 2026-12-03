@@ -147,7 +147,7 @@ export async function render({ view, key }) {
   function makeRow(item, open) {
     const age = h('span', { class: 'age ' + (item.kind === 'question' ? 'amber' : 'red'), title: item.createdAt ? new Date(item.createdAt).toLocaleString() : null });
     const ring = h('span', { class: 'ring' + (item.kind === 'question' ? ' q' : ''), 'aria-hidden': 'true' });
-    const idLink = item.kind === 'paused' || item.kind === 'schedule' ? null : h('a', { class: 'w-id', href: pipelineTaskHref(key, item.id) }, `#${item.id}`);
+    const idLink = item.kind === 'paused' || item.kind === 'schedule' || item.kind === 'sync' ? null : h('a', { class: 'w-id', href: pipelineTaskHref(key, item.id) }, `#${item.id}`);
     const title = h('span', { class: 'w-title', title: item.title }, item.title);
     const li = h('li', { class: 'w-row' + (open ? ' open' : ''), 'data-kind': item.kind, 'data-id': item.id });
 
@@ -174,6 +174,15 @@ export async function render({ view, key }) {
           h('span', { class: 'w-end' }, age,
             h('a', { class: 'lnk', href: `#/p/${encodeURIComponent(key)}/automations` }, 'Open Automations'))),
         h('div', { class: 'w-why', title: item.parkReason || '' }, firstLine(item.parkReason) || ''));
+      return { el: li, age };
+    }
+
+    if (item.kind === 'sync') {
+      // One entry for the project while the sync command fails (#588); it goes away by itself after a delivery succeeds.
+      put(li,
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Sync'), title, h('span', { class: 'w-end' }, age)),
+        h('div', { class: 'w-why' }, item.parkReason || ''),
+        h('div', { class: 'w-why' }, 'Failed deliveries stay in the outbox and are tried again. The pool keeps running.'));
       return { el: li, age };
     }
 

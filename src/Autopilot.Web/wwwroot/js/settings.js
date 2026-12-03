@@ -6,6 +6,7 @@ import { importPanel } from './importpanel.js';
 import { connectAzureDevOps } from './connect.js';
 import { modelPanel } from './modelpanel.js';
 import { notifyPanel } from './notifypanel.js';
+import { syncLogBlock } from './synclog.js';
 import { intakePanel } from './intakepanel.js';
 import { settingsNamingBlock } from './naming.js';
 import { repoAssetsBlock } from './repoassets.js';
@@ -297,6 +298,7 @@ export async function render({ view, key, refreshState }) {
       h('div', { class: 'purpose' }, 'How the agent names branches, commits and pull request titles. Saved in autopilot.json.'),
       settingsNamingBlock(draft, { projectKey: key })));
     rare.append(notifyPanel({ url: `${base(key)}/notifications` }));
+    rare.append(syncLogBlock(key));
     rare.append(claudeAccountBlock(key));
     rare.append(updateBlock());
     const area = h('textarea', { class: 'mono', rows: 14, spellcheck: 'false', 'aria-label': 'Advanced settings as JSON' });

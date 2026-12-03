@@ -1,0 +1,97 @@
+# Sync: push task events to another system
+
+When a task changes here, Autopilot can run a command of your own and give it the event as JSON on standard input.
+No API client is built in: the other team writes a small script.
+
+## Config
+
+Per project, in `autopilot.json`. Off when `sync.onChange` is absent.
+
+```json
+{
+  "sync": {
+    "onChange": {
+      "command": "node scripts/sync-comment.js",
+      "events": ["queued", "started", "pull-request", "needs-human", "merged", "done", "failed"]
+    }
+  },
+  "passEnvironment": ["TRACKER_URL", "TRACKER_TOKEN"]
+}
+```
+
+Only a task that has an external id (set when the task came in from another system) and an event listed in `events` runs
+the command. Other tasks and events start nothing.
+
+## Payload
+
+One JSON object on standard input, once per event:
+
+```json
+{
+  "taskNumber": 42,
+  "externalId": "PROJ-123",
+  "event": "needs-human",
+  "state": "needs-human",
+  "title": "Add CSV export",
+  "branch": "autopilot/42",
+  "pullRequest": "https://example.com/pr/9",
+  "reason": "Which delimiter should the export use?",
+  "idempotencyKey": "9f2c...64 hex characters",
+  "time": "2026-12-03T10:15:00+00:00"
+}
+```
+
+- `pullRequest` is null until there is one. `reason` is the short reason or question for `needs-human`, otherwise it may be null.
+- `idempotencyKey` is the same for the same project, task, event and details. Use it in your script to ignore a
+  repeat. Autopilot itself sends a key at most once after a success, also across a restart.
+- Exit code 0 means delivered. Any other exit code, or no exit within the timeout (10 seconds, then the command is
+  killed), is a failed delivery.
+
+## Delivery
+
+- Every event is written to a persistent outbox (`sync-outbox` in the project's Autopilot folder) before the command
+  runs, so nothing is lost when the pool restarts. Pending items are delivered after the restart.
+- A failed delivery is retried with backoff: after 5 s, 30 s, 2 min and 10 min (5 tries). The waits run beside the pool;
+  the pool never waits for the command.
+- A failing command sets one warning on the project and **one** Inbox entry ("The sync command is failing"), not one per
+  event. A later successful delivery clears it.
+
+## See the deliveries
+
+- `autopilot sync log [--limit N]` lists the last deliveries: time, event, task, exit code and result
+  (`delivered`, `pending` or `failing`).
+- The project Settings page, under advanced settings, shows the same list ("Sync deliveries").
+
+## Example script: a comment in another tracker
+
+`scripts/sync-comment.js`, run as `node scripts/sync-comment.js`. It reads the payload and posts a comment on the issue
+named by `externalId`. The tracker address and token come from `passEnvironment`.
+
+```js
+const chunks = [];
+process.stdin.on('data', c => chunks.push(c));
+process.stdin.on('end', async () => {
+  const e = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  const lines = [`Autopilot: task #${e.taskNumber} is ${e.event} (${e.title})`];
+  if (e.pullRequest) lines.push(`Pull request: ${e.pullRequest}`);
+  if (e.reason) lines.push(`Needs you: ${e.reason}`);
+  lines.push(`ref: ${e.idempotencyKey}`);
+  const res = await fetch(`${process.env.TRACKER_URL}/issues/${encodeURIComponent(e.externalId)}/comments`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.TRACKER_TOKEN}`, 'idempotency-key': e.idempotencyKey },
+    body: JSON.stringify({ body: lines.join('\n') })
+  });
+  process.exit(res.ok ? 0 : 1);
+});
+```
+
+## Security notes
+
+- The command is **trusted configuration**. It runs with the permissions of the user that runs Autopilot. Only the
+  owner of the project sets `sync.onChange`; never copy it from a task, a comment or an untrusted repository.
+- The command's environment is the small `ChildEnvironment` allow-list plus the variables named in the project's
+  `passEnvironment`, and nothing else. `ANTHROPIC_*` variables, tokens and other secrets that are not listed are not
+  passed.
+- The payload holds the task title, branch, pull request link and the reason or question. Do not send it to a place
+  that should not see these.
+- The command's output is not stored in full: only the exit code and a short error line appear in the log.

@@ -104,7 +104,7 @@ public sealed class AzureDevOpsModule : IDisposable
 
         var settings = AzureDevOpsSettings.FromModule(module, requireRepository);
         var http = options.Handler is null
-            ? new HttpClient()
+            ? new HttpClient(Autopilot.Core.Net.OutboundHostGuard.NoRedirectHandler(), disposeHandler: true)
             : new HttpClient(options.Handler, disposeHandler: false);
         IAzureDevOpsTokenProvider tokens = options.Tokens ?? settings.Auth switch
         {

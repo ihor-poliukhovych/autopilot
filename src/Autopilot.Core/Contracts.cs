@@ -70,6 +70,16 @@ public sealed record TriageSlice(string Title, string Description);
 /// </summary>
 public sealed record SliceReplan(string Reason, IReadOnlyList<TriageSlice> Slices);
 
+/// <summary>One place in the code that shows the goal of a slice is met: a file of the worktree, a 1-based line, and what it shows.</summary>
+public sealed record AlreadyDoneEvidence(string File, int Line, string Text);
+
+/// <summary>
+/// The implementer's optional <c>alreadyDone</c>: it made no change because the goal of the slice is already met by earlier
+/// work. The harness never takes it as it is: <see cref="Evidence"/> is re-checked against the files, and the build and tests
+/// must pass.
+/// </summary>
+public sealed record SliceAlreadyDone(string Reason, IReadOnlyList<AlreadyDoneEvidence> Evidence);
+
 public interface IWorkItemSource
 {
     Task<IReadOnlyList<WorkItem>> ListOpenAsync(CancellationToken ct);
