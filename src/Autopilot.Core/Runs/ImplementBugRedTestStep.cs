@@ -22,6 +22,9 @@ public enum BugRedTestOutcome
 
     /// <summary>The test does not build on the target commit.</summary>
     DoesNotBuild,
+
+    /// <summary>Two attempts did not show the bug: the run is blocked and no further attempt starts.</summary>
+    Blocked,
 }
 
 public sealed record BugRedTestResult(BugRedTestOutcome Outcome, string Output, string? Question = null, RunState? MovedTo = null)
@@ -45,6 +48,12 @@ public sealed class ImplementBugRedTestStep(IRedTestRunner runner, PipelineRunSt
         ArgumentException.ThrowIfNullOrWhiteSpace(targetCommit);
         ArgumentException.ThrowIfNullOrWhiteSpace(testCommand);
         var run = store.Get(runId) ?? throw new KeyNotFoundException($"No pipeline run {runId}.");
+        if (run.State == RunState.Failed && IsBlocked(runId))
+        {
+            // Already blocked: a rerun of the step starts no further attempt.
+            return new BugRedTestResult(BugRedTestOutcome.Blocked, SavedOutput(runId) ?? string.Empty, MovedTo: run.State);
+        }
+
         if (run.State != RunState.Implementing)
         {
             throw new InvalidOperationException($"Run {runId} is {run.State}; the red test runs while it is Implementing.");
@@ -56,6 +65,12 @@ public sealed class ImplementBugRedTestStep(IRedTestRunner runner, PipelineRunSt
             : BugRedTestOutcome.FailsOnTarget;
         var output = result.Output ?? string.Empty;
         store.Annotate(runId, at, Prefix + outcome + "\n" + output);
+        if (outcome != BugRedTestOutcome.FailsOnTarget && Attempts(runId, failedOnly: true) >= MaxAttempts)
+        {
+            var blocked = store.Transition(runId, RunState.Failed, at, BlockedNote);
+            return new BugRedTestResult(BugRedTestOutcome.Blocked, output, MovedTo: blocked.State);
+        }
+
         if (outcome != BugRedTestOutcome.DoesNotBuild)
         {
             return new BugRedTestResult(outcome, output);
@@ -66,6 +81,20 @@ public sealed class ImplementBugRedTestStep(IRedTestRunner runner, PipelineRunSt
         var moved = store.Transition(runId, RunState.NeedsHuman, at, QuestionPrefix + question);
         return new BugRedTestResult(outcome, output, question, moved.State);
     }
+
+    /// <summary>How many reproduction attempts a run gets before it is blocked.</summary>
+    public const int MaxAttempts = 2;
+
+    /// <summary>The note on the move that blocks a run.</summary>
+    public const string BlockedNote = "could not reproduce: the failing test did not show the bug in two attempts";
+
+    /// <summary>Counts the attempts in the run's event log; with <paramref name="failedOnly"/> only those that did not fail on the target.</summary>
+    public int Attempts(string runId, bool failedOnly = false) =>
+        store.Events(runId).Count(e => e.Note is not null && e.Note.StartsWith(Prefix, StringComparison.Ordinal)
+            && (!failedOnly || !e.Note.StartsWith(Prefix + BugRedTestOutcome.FailsOnTarget, StringComparison.Ordinal)));
+
+    private bool IsBlocked(string runId) =>
+        store.Events(runId).Any(e => e.ToState == RunState.Failed && e.Note == BlockedNote);
 
     /// <summary>The question for a test that does not build: it names the entry point the test needs and the target does not have.</summary>
     public static string Question(string buildOutput)

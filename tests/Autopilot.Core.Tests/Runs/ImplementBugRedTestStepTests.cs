@@ -143,6 +143,79 @@ public sealed class ImplementBugRedTestStepTests : IDisposable
     }
 
     [Fact]
+    public async Task First_failed_reproduction_allows_a_retry()
+    {
+        var run = ImplementingRun();
+        var fake = new FakeRunner(new RedTestRunResult(true, true, "Passed: 1"));
+        var step = new ImplementBugRedTestStep(fake, _store);
+
+        var first = await step.RunAsync(run.Id, "abc123", "dotnet test", T0.AddMinutes(4), CancellationToken.None);
+
+        Assert.Equal(BugRedTestOutcome.PassesOnTarget, first.Outcome);
+        Assert.Null(first.MovedTo);
+        Assert.Equal(RunState.Implementing, _store.Get(run.Id)!.State);
+        Assert.Equal(1, step.Attempts(run.Id));
+    }
+
+    [Fact]
+    public async Task Second_failed_reproduction_blocks_the_run_with_a_could_not_reproduce_note()
+    {
+        var run = ImplementingRun();
+        var step = new ImplementBugRedTestStep(new FakeRunner(new RedTestRunResult(true, true, "Passed: 1")), _store);
+        await step.RunAsync(run.Id, "abc123", "dotnet test", T0.AddMinutes(4), CancellationToken.None);
+
+        var second = await step.RunAsync(run.Id, "abc123", "dotnet test", T0.AddMinutes(5), CancellationToken.None);
+
+        Assert.Equal(BugRedTestOutcome.Blocked, second.Outcome);
+        Assert.False(second.Passed);
+        Assert.Equal(RunState.Failed, _store.Get(run.Id)!.State);
+        Assert.Equal(NextStep.None, RunStateMachine.NextStepFor(RunState.Failed));
+        Assert.Contains(_store.Events(run.Id), e => e.ToState == RunState.Failed && e.Note!.Contains("could not reproduce"));
+        Assert.Equal(2, step.Attempts(run.Id));
+    }
+
+    [Fact]
+    public async Task Rerun_after_the_block_starts_no_third_attempt()
+    {
+        var run = ImplementingRun();
+        var fake = new CountingRunner();
+        var step = new ImplementBugRedTestStep(fake, _store);
+        await step.RunAsync(run.Id, "abc123", "dotnet test", T0.AddMinutes(4), CancellationToken.None);
+        await step.RunAsync(run.Id, "abc123", "dotnet test", T0.AddMinutes(5), CancellationToken.None);
+
+        var third = await step.RunAsync(run.Id, "abc123", "dotnet test", T0.AddMinutes(6), CancellationToken.None);
+
+        Assert.Equal(BugRedTestOutcome.Blocked, third.Outcome);
+        Assert.Equal(2, fake.Calls);
+        Assert.Equal(2, step.Attempts(run.Id));
+    }
+
+    [Fact]
+    public async Task Attempt_that_fails_on_the_target_is_not_a_failed_reproduction()
+    {
+        var run = ImplementingRun();
+        var step = new ImplementBugRedTestStep(new FakeRunner(new RedTestRunResult(true, false, "Failed")), _store);
+        for (var i = 0; i < 3; i++)
+        {
+            var r = await step.RunAsync(run.Id, "abc123", "dotnet test", T0.AddMinutes(4 + i), CancellationToken.None);
+            Assert.True(r.Passed);
+        }
+
+        Assert.Equal(RunState.Implementing, _store.Get(run.Id)!.State);
+    }
+
+    private sealed class CountingRunner : IRedTestRunner
+    {
+        public int Calls { get; private set; }
+
+        public Task<RedTestRunResult> RunAsync(string commit, string testCommand, CancellationToken ct)
+        {
+            Calls++;
+            return Task.FromResult(new RedTestRunResult(true, true, "Passed"));
+        }
+    }
+
+    [Fact]
     public async Task Step_needs_an_implementing_run()
     {
         var run = _store.Create("472", T0);
