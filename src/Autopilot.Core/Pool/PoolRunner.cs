@@ -1830,9 +1830,10 @@ public sealed class PoolRunner(
             text.AppendLine($"**{result.StoppedBecause}**");
         }
 
-        var unreviewed = MergesWithoutVerdict(result);
+        var unreviewed = result.Done.Where(NoApprovingVerdict).Select(r => r.WorkItemId).ToList();
         text.AppendLine();
-        text.AppendLine($"Merges without a reviewer verdict or gate verdict: {unreviewed.ToString(CultureInfo.InvariantCulture)} (target: 0).");
+        text.AppendLine($"Merges without a reviewer verdict or gate verdict: {MergesWithoutVerdict(result).ToString(CultureInfo.InvariantCulture)} (target: 0)."
+            + (unreviewed.Count > 0 ? $" Work items: {string.Join(", ", unreviewed)}." : string.Empty));
         Section(text, "Done (drafts waiting for a person)", result.Done.Select(r => $"{r.WorkItemId}: {r.Message}{Where(r)}"));
         Section(text, "Rejected", result.Rejected.Select(r => $"{r.WorkItemId}: {r.Message}{Where(r)}"));
         Section(text, "Needs a person", result.NeedsHuman.Select(r => $"{r.WorkItemId}: {r.Message}"));
@@ -1855,8 +1856,10 @@ public sealed class PoolRunner(
     public static int MergesWithoutVerdict(PoolRunResult result)
     {
         ArgumentNullException.ThrowIfNull(result);
-        return result.Done.Count(r => r.Decision is null || r.Decision.Outcome != Gate.GateOutcome.Passed);
+        return result.Done.Count(NoApprovingVerdict);
     }
+
+    private static bool NoApprovingVerdict(ImplementResult r) => r.Decision is null || r.Decision.Outcome != Gate.GateOutcome.Passed;
 
     private static string Where(ImplementResult r) =>
         r.Location is not null ? $" (files: {r.Location})" : r.BranchName is not null ? $" (branch: {r.BranchName})" : string.Empty;

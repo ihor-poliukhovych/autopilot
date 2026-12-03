@@ -337,6 +337,15 @@ public class MergeGateTests
     }
 
     [Fact]
+    public void A_merge_without_review_is_rejected()
+    {
+        var withoutReview = Run(Clean(evidence: GoodEvidence() with { Review = null }));
+
+        Assert.Equal(GateOutcome.Rejected, withoutReview.Outcome);
+        Assert.Contains(withoutReview.Findings, f => f.RuleId == "evidence.review");
+    }
+
+    [Fact]
     public void Review_requesting_changes_is_rejected()
     {
         var review = new ReviewResult(ReviewVerdict.RequestChanges, ["bug"]);
