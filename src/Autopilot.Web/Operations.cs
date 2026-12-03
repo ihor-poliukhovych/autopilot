@@ -143,6 +143,12 @@ public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOff
 
     /// <summary>Why the task is still here although the pool master answered it; null when the master never answered it.</summary>
     public MasterAnswerDiagnosis? Master { get; init; }
+
+    /// <summary>
+    /// Who must approve the task's change, from the approval tier its gate recorded (task 201). Advice only: it
+    /// names the missing approvers and changes nothing about merging. Null when the task has no gate report.
+    /// </summary>
+    public string? Approval { get; init; }
 }
 
 /// <summary>One answer of the pool master today, for the Inbox's "Answered by the master" group (#573).</summary>
@@ -464,6 +470,7 @@ public sealed class TaskOperations(WebUiOptions options)
             {
                 Leftover = ParkedEndings.Leftover(p.Reason),
                 Master = MasterAnswerDiagnoses.For(p.WorkItemId, decisions, p.Reason, null),
+                Approval = ApprovalAdvice(scope, p.WorkItemId),
             });
         // A research task with a report waits for a person to read it. It leaves the list when the task is closed.
         var researchFolder = Path.Combine(scope.Workspace.ProjectFolder(scope.Project.Key), "research");
@@ -481,6 +488,11 @@ public sealed class TaskOperations(WebUiOptions options)
             .Select(e => new InboxItem(InboxKinds.Schedule, e.ScheduleId, e.Title, e.At, e.Detail, null));
         return [.. pause.Concat(questions.Concat(parked).Concat(reports).Concat(schedules).OrderBy(i => i.CreatedAt))];
     }
+
+    private static string? ApprovalAdvice(ProjectScope scope, string workItemId) =>
+        ProjectPaths.IsValidId(workItemId)
+            ? GateReportApproval.ReadLine(ProjectPaths.RunFolder(scope.Project.RepositoryFolder, workItemId, scope.DataFolder))
+            : null;
 
     // A question about a task that was checked as already done becomes an item that offers to close it.
     private static InboxItem Checked(PoolStateStore store, InboxItem item) =>

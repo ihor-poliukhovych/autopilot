@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
 using Autopilot.Core.Config;
+using Autopilot.Core.Gate;
 using Autopilot.Core.Git;
+using Autopilot.Core.Local;
 using Autopilot.Core.Process;
 using Autopilot.Core.Workspace;
 
@@ -303,7 +305,7 @@ public sealed class IntegrationService(
     }
 
     /// <summary>The title and text of the final PR: what the pool merged, task by task.</summary>
-    public (string Title, string Body) FinalPrText()
+    public (string Title, string Body) FinalPrText(IReadOnlyList<string>? changedPaths = null)
     {
         var info = Info();
         var title = info.Merges.Count == 1
@@ -321,7 +323,30 @@ public sealed class IntegrationService(
 
         body.AppendLine().AppendLine("## How it was checked").AppendLine()
             .AppendLine("Build and tests ran on the integration branch after every merge. Review the whole diff before merging.");
+        if (changedPaths is not null)
+        {
+            // Advice only (task 201): the tier comes from the changed paths; it blocks and approves nothing.
+            var tier = ApprovalTierClassifier.Classify(changedPaths, config);
+            body.AppendLine().AppendLine("## Approval tier (advice only)").AppendLine()
+                .AppendLine(GateReportApproval.From(tier, openFindings: false).Line);
+        }
+
         return (title, body.ToString());
+    }
+
+    /// <summary>The files the final PR changes against the base branch, or null when git cannot say (the tier is then left out).</summary>
+    private async Task<IReadOnlyList<string>?> ChangedPathsAsync(IntegrationInfo info, CancellationToken ct)
+    {
+        var baseRef = await git.ResolveBranchAsync(info.BaseBranch, ct).ConfigureAwait(false);
+        if (baseRef is null)
+        {
+            return null;
+        }
+
+        var diff = await GitClient.RunAsync(git.RepositoryPath, ["diff", "--name-only", "--no-renames", $"{baseRef.Commit}...refs/heads/{info.Branch}"], ct).ConfigureAwait(false);
+        return diff.Succeeded
+            ? [.. diff.StandardOutput.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)]
+            : null;
     }
 
     /// <summary>
@@ -344,7 +369,7 @@ public sealed class IntegrationService(
             throw new GitException($"git push failed: {push.StandardError.Trim()}");
         }
 
-        var (title, body) = FinalPrText();
+        var (title, body) = FinalPrText(await ChangedPathsAsync(info, ct).ConfigureAwait(false));
         var create = await run("gh", ["pr", "create", "--draft", "--base", info.BaseBranch, "--head", info.Branch, "--title", title, "--body", body], ct).ConfigureAwait(false);
         if (!create.Succeeded)
         {

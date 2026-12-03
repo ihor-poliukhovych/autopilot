@@ -124,6 +124,9 @@ public sealed record AutopilotConfig
 
     public GateConfig Gate { get; init; } = new();
 
+    /// <summary>Approval policy by risk tier. Missing: the default tiers.</summary>
+    public ApprovalConfig Approval { get; init; } = new();
+
     public RolesConfig Roles { get; init; } = new();
 
     /// <summary>The Spec step: how a UI task is recognised, and whether the step runs at all.</summary>

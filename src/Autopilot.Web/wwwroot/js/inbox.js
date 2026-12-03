@@ -188,6 +188,7 @@ export async function render({ view, key }) {
           h('span', { class: 'w-end' }, age, h('a', { class: 'lnk', href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
         h('div', { class: 'w-why', 'data-part': 'leftover', title: item.parkReason || '' }, item.leftover || item.parkReason || ''),
         masterLine(item.master),
+        item.approval ? h('div', { class: 'w-why muted small', 'data-part': 'approval', title: 'Advice only: it blocks nothing and a person still merges.' }, 'Approval: ' + item.approval) : null,
         h('div', { class: 'w-acts' }, note,
           h('button', { type: 'button', class: 'outline sm', 'data-action': 'retry-with-note', onclick: () => {
             const text = (note.value || '').trim();
