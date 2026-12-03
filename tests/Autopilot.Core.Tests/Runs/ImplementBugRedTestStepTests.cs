@@ -93,6 +93,49 @@ public sealed class ImplementBugRedTestStepTests : IDisposable
     }
 
     [Fact]
+    public async Task Test_that_does_not_build_moves_the_run_to_needs_human_with_a_question_naming_the_entry_point()
+    {
+        var run = ImplementingRun();
+        var output = "Foo.cs(9,20): error CS1061: 'OrderService' does not contain a definition for 'FixTotal' and no accessible extension method";
+        var step = new ImplementBugRedTestStep(new FakeRunner(new RedTestRunResult(false, false, output)), _store);
+
+        var result = await step.RunAsync(run.Id, "abc123", "dotnet test", T0.AddMinutes(4), CancellationToken.None);
+
+        Assert.Equal(RunState.NeedsHuman, result.MovedTo);
+        Assert.Contains("OrderService.FixTotal", result.Question);
+        var stored = _store.Get(run.Id)!;
+        Assert.Equal(RunState.NeedsHuman, stored.State);
+        Assert.Equal(NextStep.WaitForPerson, RunStateMachine.NextStepFor(stored.State));
+        Assert.Contains(_store.Events(run.Id), e => e.ToState == RunState.NeedsHuman && e.Note!.Contains("OrderService.FixTotal"));
+        Assert.Equal(output, step.SavedOutput(run.Id));
+    }
+
+    [Fact]
+    public async Task Failing_test_and_passing_test_do_not_move_the_run()
+    {
+        var run = ImplementingRun();
+        var failing = await new ImplementBugRedTestStep(new FakeRunner(new RedTestRunResult(true, false, "x")), _store)
+            .RunAsync(run.Id, "abc123", "dotnet test", T0.AddMinutes(4), CancellationToken.None);
+        var passing = await new ImplementBugRedTestStep(new FakeRunner(new RedTestRunResult(true, true, "x")), _store)
+            .RunAsync(run.Id, "abc123", "dotnet test", T0.AddMinutes(5), CancellationToken.None);
+
+        Assert.Null(failing.MovedTo);
+        Assert.Null(passing.MovedTo);
+        Assert.Equal(RunState.Implementing, _store.Get(run.Id)!.State);
+    }
+
+    [Theory]
+    [InlineData("error CS0103: The name 'Fix' does not exist in the current context", "Fix")]
+    [InlineData("error CS0246: The type or namespace name 'Fixer' could not be found", "Fixer")]
+    [InlineData("error CS0117: something else", null)]
+    public void Missing_entry_point_is_read_from_the_compiler_output(string output, string? expected) =>
+        Assert.Equal(expected, ImplementBugRedTestStep.MissingEntryPoint(output));
+
+    [Fact]
+    public void Question_without_a_named_entry_point_still_says_what_is_wrong() =>
+        Assert.Contains("an entry point that the target commit does not have", ImplementBugRedTestStep.Question("error CS0117: x"));
+
+    [Fact]
     public void Nothing_is_saved_before_the_step_ran()
     {
         var run = ImplementingRun();

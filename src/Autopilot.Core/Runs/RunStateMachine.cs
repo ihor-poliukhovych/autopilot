@@ -46,7 +46,7 @@ public static class RunStateMachine
         [RunState.Qualifying] = [RunState.Qualified, RunState.NeedsHuman, RunState.Failed],
         [RunState.Qualified] = [RunState.Implementing, RunState.Failed],
         [RunState.NeedsHuman] = [RunState.Qualifying, RunState.Failed],
-        [RunState.Implementing] = [RunState.Implemented, RunState.Failed],
+        [RunState.Implementing] = [RunState.Implemented, RunState.NeedsHuman, RunState.Failed],
         [RunState.Implemented] = [],
         [RunState.Failed] = [],
     };

@@ -64,6 +64,16 @@ public sealed class PipelineRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Implementing_can_wait_for_a_person_and_the_other_moves_stay()
+    {
+        Assert.True(RunStateMachine.CanMove(RunState.Implementing, RunState.NeedsHuman));
+        Assert.Equal(
+            [RunState.Implemented, RunState.NeedsHuman, RunState.Failed],
+            RunStateMachine.LegalFrom(RunState.Implementing));
+        Assert.Equal([RunState.Qualifying, RunState.Failed], RunStateMachine.LegalFrom(RunState.NeedsHuman));
+    }
+
+    [Fact]
     public void Terminal_states_have_no_moves()
     {
         Assert.True(RunStateMachine.IsTerminal(RunState.Implemented));
