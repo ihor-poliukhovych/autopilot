@@ -4,7 +4,8 @@ namespace Autopilot.Core.Diff;
 
 /// <summary>A comment on one line of a run's diff. <c>Side</c> is "new" or "old".</summary>
 public sealed record LineComment(
-    string Id, string TaskId, long RunId, string File, string Side, int Line, string Text, string Author, DateTimeOffset CreatedAt);
+    string Id, string TaskId, long RunId, string File, string Side, int Line, string Text, string Author, DateTimeOffset CreatedAt,
+    string? MirrorStatus = null, string? MirrorError = null, int? PullRequestId = null);
 
 /// <summary>
 /// The line comments of a project, kept in one JSON file in the project's data folder so that they survive a reload and a
@@ -48,6 +49,32 @@ public sealed class LineCommentStore(string dataFolder)
             all.Add(comment);
             Save(all);
             return comment;
+        }
+    }
+
+    public LineComment? Get(string id)
+    {
+        lock (Gate)
+        {
+            return Load().FirstOrDefault(c => c.Id == id);
+        }
+    }
+
+    /// <summary>Records whether the comment reached the pull request: "sent" or "failed" (with the reason).</summary>
+    public LineComment SetMirror(string id, string status, string? error, int? pullRequestId)
+    {
+        lock (Gate)
+        {
+            var all = Load();
+            var index = all.FindIndex(c => c.Id == id);
+            if (index < 0)
+            {
+                throw new KeyNotFoundException($"There is no comment {id}.");
+            }
+
+            all[index] = all[index] with { MirrorStatus = status, MirrorError = error, PullRequestId = pullRequestId };
+            Save(all);
+            return all[index];
         }
     }
 

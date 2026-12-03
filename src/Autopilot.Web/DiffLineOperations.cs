@@ -45,11 +45,49 @@ public static class DiffLineOperations
     public static IReadOnlyList<LineComment> List(ProjectScope scope, string taskId) =>
         new LineCommentStore(scope.DataFolder).ForTask(taskId);
 
-    public static LineComment Add(ProjectScope scope, long runId, LineCommentBody body)
+    /// <summary>Saves the comment, then mirrors it to the pull request when the tracker is Azure DevOps and the run has one.</summary>
+    public static async Task<LineComment> AddAsync(ProjectScope scope, long runId, LineCommentBody body, CancellationToken ct)
     {
         var run = scope.Runs.Get(runId) ?? throw new NotFoundException($"There is no run {runId}.");
-        return new LineCommentStore(scope.DataFolder).Add(
+        var saved = new LineCommentStore(scope.DataFolder).Add(
             run.WorkItemId, runId, body.File ?? string.Empty, body.Side ?? "new", body.Line ?? 0, body.Text ?? string.Empty,
             Environment.UserName, DateTimeOffset.UtcNow);
+        return await MirrorAsync(scope, saved.Id, ct).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Posts the comment as a PR thread. Skipped (comment unchanged) for any other tracker or a run without a pull request.
+    /// A failure keeps the comment and records the reason; it never throws. Safe to repeat: the comment id is the thread's key.
+    /// </summary>
+    public static async Task<LineComment> MirrorAsync(ProjectScope scope, string commentId, CancellationToken ct)
+    {
+        var store = new LineCommentStore(scope.DataFolder);
+        var comment = store.Get(commentId) ?? throw new NotFoundException($"There is no comment {commentId}.");
+        var mirror = scope.Options.LineMirror;
+        var config = scope.Settings.Read().Config;
+        if (mirror is null || !mirror.Handles(config))
+        {
+            return comment;
+        }
+
+        var run = scope.Runs.Get(comment.RunId);
+        var match = run?.Message is { Length: > 0 } message ? PullRequestUrl.Match(message) : null;
+        if (match is not { Success: true } || !int.TryParse(match.Groups[1].Value, out var pullRequestId))
+        {
+            return comment;
+        }
+
+        try
+        {
+            await mirror.PostAsync(config, scope.Project.RepositoryFolder, pullRequestId, comment, ct).ConfigureAwait(false);
+            return store.SetMirror(commentId, "sent", null, pullRequestId);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return store.SetMirror(commentId, "failed", ex.Message, pullRequestId);
+        }
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex PullRequestUrl =
+        new(@"/pullrequest/(\d+)", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 }

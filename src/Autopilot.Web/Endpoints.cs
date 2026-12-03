@@ -382,8 +382,10 @@ internal static class Endpoints
         });
         project.MapGet("/runs/{id:long}/diff-lines", async (string key, long id, ProjectScopes p, CancellationToken ct) =>
             await DiffLineOperations.DiffLinesAsync(p.Get(key), id, ct).ConfigureAwait(false));
-        project.MapPost("/runs/{id:long}/line-comments", (string key, long id, LineCommentBody b, ProjectScopes p) =>
-            Results.Created($"/api/projects/{key}/runs/{id}/line-comments", DiffLineOperations.Add(p.Get(key), id, b)));
+        project.MapPost("/runs/{id:long}/line-comments", async (string key, long id, LineCommentBody b, ProjectScopes p, CancellationToken ct) =>
+            Results.Created($"/api/projects/{key}/runs/{id}/line-comments", await DiffLineOperations.AddAsync(p.Get(key), id, b, ct).ConfigureAwait(false)));
+        project.MapPost("/line-comments/{commentId}/mirror", async (string key, string commentId, ProjectScopes p, CancellationToken ct) =>
+            await DiffLineOperations.MirrorAsync(p.Get(key), commentId, ct).ConfigureAwait(false));
         project.MapGet("/tasks/{taskId}/line-comments", (string key, string taskId, ProjectScopes p) => DiffLineOperations.List(p.Get(key), taskId));
         project.MapPost("/runs/{id:long}/decision", (string key, long id, DecisionBody b, ProjectScopes p, RunOperations r) =>
             new { recorded = r.Decide(p.Get(key), id, b.Decision ?? string.Empty) });

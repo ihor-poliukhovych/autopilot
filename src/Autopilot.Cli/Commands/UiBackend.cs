@@ -8,7 +8,7 @@ using Autopilot.Web;
 namespace Autopilot.Cli.Commands;
 
 /// <summary>Gives the web UI the command line project's code: the doctor checks, project defaults, tracker modules.</summary>
-public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsProbe, IWorkItemSourceFactory, IClaudeAccount
+public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsProbe, IWorkItemSourceFactory, IClaudeAccount, ILineThreadMirror
 {
     /// <summary>The same program name the agent runs start (see <c>ClaudeCodeRunnerOptions</c>).</summary>
     private const string ClaudeExecutable = "claude";
@@ -131,6 +131,27 @@ public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsP
 
     /// <summary>Added to a preview or import error. It points to the Azure DevOps fields on the page the person is on (the wizard has no project yet).</summary>
     private const string AdoFix = " To fix it: correct the Azure DevOps values in the task source section on this page and try again (or run: autopilot ado check).";
+
+    private static ModuleConfig? AdoModule(AutopilotConfig config) =>
+        AzureDevOpsModule.IsSelected(config.Modules.Publisher) ? config.Modules.Publisher
+            : AzureDevOpsModule.IsSelected(config.Modules.WorkItems) ? config.Modules.WorkItems
+            : null;
+
+    public bool Handles(AutopilotConfig config) => AdoModule(config) is not null;
+
+    public async Task PostAsync(AutopilotConfig config, string repositoryFolder, int pullRequestId, Autopilot.Core.Diff.LineComment comment, CancellationToken ct)
+    {
+        var module = AdoModule(config) ?? throw new InvalidOperationException("This project does not use Azure DevOps.");
+        try
+        {
+            using var ado = AzureDevOpsModule.Create(module, repositoryFolder, config.BaseBranch, config.BranchPrefix, requireRepository: true, context.AzureDevOps);
+            await ado.PullRequests.PostLineThreadAsync(pullRequestId, comment.File, comment.Line, comment.Side, comment.Text, comment.Id, ct).ConfigureAwait(false);
+        }
+        catch (AzureDevOpsSettingsException ex)
+        {
+            throw new InvalidOperationException(string.Join(" ", ex.Problems), ex);
+        }
+    }
 
     public IWorkItemSource Create(string repositoryFolder, AutopilotConfig config, string dataFolder, LocalTaskService? tasks)
     {
