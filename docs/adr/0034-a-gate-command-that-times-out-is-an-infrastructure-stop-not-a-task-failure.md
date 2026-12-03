@@ -13,7 +13,7 @@ accepted
 Task 694. On 3 Dec 2026 tasks 679 and 685 were parked after two gate rejections each: "Tests failed on a clean checkout"
 and "Test count dropped from 5059 to 1778". No test had failed. With four pool slots running at once, the test run of the
 branch hit the fixed 30 minute `GateFactsCollector.CommandTimeout`, so two test projects never reported. The gate counted a
-slow machine as a broken task and used up the retries. The same record is D-079 in `DECISIONS.md`.
+slow machine as a broken task and used up the retries. The same record is D-080 in `DECISIONS.md`.
 
 ## Decision
 

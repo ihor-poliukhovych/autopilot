@@ -1131,7 +1131,7 @@ Decision:
 
 Consequences: a new secret needs a code check, a test and a row in the table. A secret found going to a host that is not in the table is reported, not allowed. The GitHub connector takes its `HttpClient` from the caller, who must build it with `NoRedirectHandler()`; nothing builds the connector yet.
 
-## D-079 A gate command that times out is an infrastructure stop, not a task failure (accepted, 2026-12-03)
+## D-080 A gate command that times out is an infrastructure stop, not a task failure (accepted, 2026-12-03)
 
 Context: task 694. Tasks 679 and 685 were parked for "tests failed" and "test count dropped" after the head test run hit the fixed 30 minute timeout under four busy slots. Same record as ADR 0034.
 
