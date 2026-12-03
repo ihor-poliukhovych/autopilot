@@ -72,7 +72,7 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
         text.AppendLine($"- Patch: `change.patch` in this folder");
         text.AppendLine();
 
-        text.Append(ReviewGuide.Render(request.Diff, request.Decision, evidence.SelfReview, request.ReviewGuideWording));
+        text.Append(ReviewGuide.Render(request.Diff, request.Decision, evidence, request.ReviewGuideWording, request.RiskPaths, request.TestPaths));
 
         text.AppendLine("## Work item");
         text.AppendLine();

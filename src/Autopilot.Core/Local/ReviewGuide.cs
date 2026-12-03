@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Autopilot.Core.Gate;
+using Autopilot.Core.Paths;
 
 namespace Autopilot.Core.Local;
 
@@ -18,22 +19,41 @@ public static class ReviewGuide
     public const int MaxFiles = 5;
     public const int MaxDoubts = 5;
     public const int MaxTests = 5;
+    public const int MaxCriteria = 6;
+    public const int MaxNotes = 4;
     private const int MaxLine = 160;
 
-    /// <summary>Picks up to <see cref="MaxFiles"/> files: high-risk findings, other findings, doubts, then the biggest source changes; tests last.</summary>
-    public static IReadOnlyList<ReviewFile> SelectFiles(string diff, GateDecision decision, IReadOnlyList<string>? doubts)
+    public const int MaxTestFiles = 2;
+
+    /// <summary>
+    /// Picks the files the guide names, all by code: up to <see cref="MaxFiles"/> source files (high-risk findings and configured
+    /// risk paths first, then other findings, doubts, the biggest changes), then up to <see cref="MaxTestFiles"/> test files that prove the change.
+    /// </summary>
+    public static IReadOnlyList<ReviewFile> SelectFiles(string diff, GateDecision decision, IReadOnlyList<string>? doubts, IReadOnlyList<string>? riskPaths = null, IReadOnlyList<string>? testPaths = null)
     {
         var files = ParseDiff(diff);
         var scored = new List<(ReviewFile File, int Score)>();
+        var tests = new List<ReviewFile>();
         foreach (var (path, added, removed) in files)
         {
-            var score = 0;
-            var reason = "changed";
+            if (IsTestFile(path, testPaths))
+            {
+                tests.Add(new ReviewFile(path, added, removed, "test that proves the change"));
+                continue;
+            }
+
+            var score = 100;
+            var reason = "largest source change";
             var high = decision.Findings.FirstOrDefault(f => f.HighRisk && Mentions(f.Message, path));
             if (high is not null)
             {
-                score = 400;
+                score = 500;
                 reason = $"high-risk finding [{high.RuleId}]";
+            }
+            else if (riskPaths is { Count: > 0 } && GlobMatcher.IsMatch(path, riskPaths))
+            {
+                score = 400;
+                reason = "matches a risk path";
             }
             else if (decision.Findings.Concat(decision.Warnings).FirstOrDefault(f => Mentions(f.Message, path)) is { } finding)
             {
@@ -45,11 +65,6 @@ public static class ReviewGuide
                 score = 200;
                 reason = "named in a doubt";
             }
-            else if (!IsTest(path))
-            {
-                score = 100;
-                reason = "largest source change";
-            }
 
             scored.Add((new ReviewFile(path, added, removed, reason), score));
         }
@@ -60,20 +75,24 @@ public static class ReviewGuide
             .ThenBy(s => s.File.Path, StringComparer.Ordinal)
             .Take(MaxFiles)
             .Select(s => s.File)
+            .Concat(tests
+                .OrderByDescending(t => t.Added + t.Removed)
+                .ThenBy(t => t.Path, StringComparer.Ordinal)
+                .Take(MaxTestFiles))
             .ToList();
     }
 
     public const int MaxWordingChars = 600;
 
     /// <summary>The prompt of the wording step: only the facts code selected (files, doubts, tests). The model cannot see the diff.</summary>
-    public static string FactsPrompt(string diff, GateDecision decision, SelfReview? selfReview)
+    public static string FactsPrompt(string diff, GateDecision decision, Evidence? evidence, IReadOnlyList<string>? riskPaths = null, IReadOnlyList<string>? testPaths = null)
     {
         var text = new StringBuilder();
         text.AppendLine("Write the opening of the review guide from these facts. Do not add other files or facts.");
         text.AppendLine();
         text.AppendLine("## Files to look at, in order");
         text.AppendLine();
-        var files = SelectFiles(diff, decision, selfReview?.Doubts);
+        var files = SelectFiles(diff, decision, evidence?.SelfReview?.Doubts, riskPaths, testPaths);
         if (files.Count == 0)
         {
             text.AppendLine("- (no changed files found)");
@@ -85,8 +104,8 @@ public static class ReviewGuide
         }
 
         text.AppendLine();
-        AppendSection(text, "## Doubts of the implementer", selfReview?.Doubts, MaxDoubts);
-        AppendSection(text, "## Tests that prove it", selfReview?.TestsThatProveIt, MaxTests);
+        AppendDecisions(text, "## ", evidence);
+        AppendSection(text, "## Tests that prove it", evidence?.SelfReview?.TestsThatProveIt, MaxTests);
         return text.ToString();
     }
 
@@ -111,7 +130,7 @@ public static class ReviewGuide
     }
 
     /// <param name="wording">Prose a model wrote from <see cref="FactsPrompt"/>. Null or empty: the wording made by code (the line below).</param>
-    public static string Render(string diff, GateDecision decision, SelfReview? selfReview, string? wording = null)
+    public static string Render(string diff, GateDecision decision, Evidence? evidence, string? wording = null, IReadOnlyList<string>? riskPaths = null, IReadOnlyList<string>? testPaths = null)
     {
         var text = new StringBuilder();
         text.AppendLine($"## {Heading}");
@@ -124,7 +143,7 @@ public static class ReviewGuide
 
         text.AppendLine("Where to look first (picked by code from the diff and the gate findings):");
         text.AppendLine();
-        var files = SelectFiles(diff, decision, selfReview?.Doubts);
+        var files = SelectFiles(diff, decision, evidence?.SelfReview?.Doubts, riskPaths, testPaths);
         if (files.Count == 0)
         {
             text.AppendLine("- (no changed files found)");
@@ -136,9 +155,20 @@ public static class ReviewGuide
         }
 
         text.AppendLine();
-        AppendSection(text, "Decisions and doubts:", selfReview?.Doubts, MaxDoubts);
-        AppendSection(text, "Tests that prove it:", selfReview?.TestsThatProveIt, MaxTests);
+        AppendDecisions(text, string.Empty, evidence);
+        AppendSection(text, "Tests that prove it:", evidence?.SelfReview?.TestsThatProveIt, MaxTests);
         return text.ToString();
+    }
+
+    /// <summary>The decisions behind the change, taken by code from the evidence. A part with no data shows "(none)".</summary>
+    private static void AppendDecisions(StringBuilder text, string prefix, Evidence? evidence)
+    {
+        var colon = prefix.Length == 0 ? ":" : string.Empty;
+        var reason = evidence?.Triage?.Reason;
+        AppendSection(text, $"{prefix}Triage reason{colon}", string.IsNullOrWhiteSpace(reason) ? null : [reason], 1);
+        AppendSection(text, $"{prefix}Acceptance criteria{colon}", evidence?.Triage?.AcceptanceCriteria, MaxCriteria);
+        AppendSection(text, $"{prefix}Doubts of the implementer{colon}", evidence?.SelfReview?.Doubts, MaxDoubts);
+        AppendSection(text, $"{prefix}Reviewer notes{colon}", evidence?.Review?.Notes, MaxNotes);
     }
 
     private static void AppendSection(StringBuilder text, string title, IReadOnlyList<string>? items, int max)
@@ -169,6 +199,9 @@ public static class ReviewGuide
     private static bool Mentions(string text, string path) =>
         text.Contains(path, StringComparison.OrdinalIgnoreCase) ||
         text.Contains(path.Replace('/', '\\'), StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsTestFile(string path, IReadOnlyList<string>? testPaths) =>
+        (testPaths is { Count: > 0 } && GlobMatcher.IsMatch(path, testPaths)) || IsTest(path);
 
     private static bool IsTest(string path) =>
         path.Split('/').Any(p => p.Equals("tests", StringComparison.OrdinalIgnoreCase) || p.Equals("test", StringComparison.OrdinalIgnoreCase) || p.EndsWith("Tests", StringComparison.Ordinal))

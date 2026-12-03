@@ -167,7 +167,11 @@ public sealed record PublishRequest(
     /// <summary>The pull request title (the commit subject). Null keeps the publisher's own wording.</summary>
     string? Title = null,
     /// <summary>Short prose a model wrote for the review guide, from the facts code selected. Null or empty: the code wording is used. It never changes the files the guide lists.</summary>
-    string? ReviewGuideWording = null);
+    string? ReviewGuideWording = null,
+    /// <summary>The configured risk paths; the review guide lists files that match them first. Null: none.</summary>
+    IReadOnlyList<string>? RiskPaths = null,
+    /// <summary>The configured test paths; the review guide lists matching files last. Null: the built-in test name rules only.</summary>
+    IReadOnlyList<string>? TestPaths = null);
 
 /// <summary>The result of publishing. <paramref name="BranchName"/> is the branch published, when the publisher had to use another name than the request (null: the requested one).</summary>
 public sealed record PublishResult(bool Succeeded, string Location, string? Error, string? BranchName = null);

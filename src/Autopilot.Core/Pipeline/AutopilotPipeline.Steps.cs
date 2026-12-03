@@ -707,7 +707,7 @@ public sealed partial class AutopilotPipeline
             PublishResult published;
             try
             {
-                published = await p.Options.Publisher.PublishAsync(new PublishRequest(run.Item, run.Branch, run.Diff, decision, run.Evidence!, run.Report!, CommitMessages.PullRequestTitle(p._config.CommitStyle, run.Item), wording), ct).ConfigureAwait(false);
+                published = await p.Options.Publisher.PublishAsync(new PublishRequest(run.Item, run.Branch, run.Diff, decision, run.Evidence!, run.Report!, CommitMessages.PullRequestTitle(p._config.CommitStyle, run.Item), wording, p._config.RiskPaths, p._config.Gate.TestPaths), ct).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -738,7 +738,7 @@ public sealed partial class AutopilotPipeline
 
             try
             {
-                var prompt = Local.ReviewGuide.FactsPrompt(run.Diff, decision, run.Evidence?.SelfReview);
+                var prompt = Local.ReviewGuide.FactsPrompt(run.Diff, decision, run.Evidence, p._config.RiskPaths, p._config.Gate.TestPaths);
                 var result = await p.RunAgentAsync(id, AgentRole.ReviewGuide, run.Worktree, prompt, [], ct, Runs.AgentRunRoles.ReviewGuide).ConfigureAwait(false);
                 if (!result.Succeeded)
                 {

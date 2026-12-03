@@ -28,9 +28,78 @@ public sealed class ReviewGuideTests
     {
         var files = ReviewGuide.SelectFiles(Diff(), Decision(), [$"not sure about {Doubted}"]);
 
-        Assert.Equal([Risky, Other, Doubted, Big, Small], files.Select(f => f.Path));
+        Assert.Equal([Risky, Other, Doubted, Big, Small, Test], files.Select(f => f.Path));
         Assert.Equal((20, 5), (files[3].Added, files[3].Removed));
         Assert.Contains("high-risk", files[0].Reason);
+    }
+
+    [Fact]
+    public void Configured_risk_paths_come_first_and_tests_come_last_even_with_many_source_files()
+    {
+        var diff = string.Concat(Enumerable.Range(0, 9).Select(i => FileDiff($"src/F{i}.cs", 10 + i, 0)))
+            + FileDiff("config/secret.json", 1, 0) + FileDiff("tests/ATests.cs", 3, 0) + FileDiff("tests/BTests.cs", 9, 0) + FileDiff("tests/CTests.cs", 1, 0);
+
+        var files = ReviewGuide.SelectFiles(diff, new GateDecision(GateOutcome.Passed, []), null, ["config/**"]);
+
+        Assert.Equal("config/secret.json", files[0].Path);
+        Assert.Contains("risk path", files[0].Reason);
+        Assert.Equal(ReviewGuide.MaxFiles + ReviewGuide.MaxTestFiles, files.Count);
+        Assert.Equal(["tests/BTests.cs", "tests/ATests.cs"], files.Skip(ReviewGuide.MaxFiles).Select(f => f.Path));
+        Assert.All(files.Take(ReviewGuide.MaxFiles), f => Assert.DoesNotContain("tests/", f.Path));
+    }
+
+    [Fact]
+    public void Configured_test_paths_mark_a_file_as_a_test()
+    {
+        var diff = FileDiff("src/A.cs", 1, 0) + FileDiff("spec/ThingSpec.cs", 5, 0);
+
+        var files = ReviewGuide.SelectFiles(diff, new GateDecision(GateOutcome.Passed, []), null, null, ["spec/**"]);
+
+        Assert.Equal(["src/A.cs", "spec/ThingSpec.cs"], files.Select(f => f.Path));
+    }
+
+    private static Evidence FullEvidence() => new("1",
+        new TriageResult(TriageLabel.AgentReady, "small and clear", ["criterion one", "criterion two"], RiskLevel.Low),
+        new SelfReview("Done.", ["T.One"], ["unsure about X"]),
+        new ReviewResult(ReviewVerdict.Approve, [], null, ["note from reviewer"]));
+
+    [Fact]
+    public void Guide_lists_triage_reason_criteria_doubts_and_reviewer_notes()
+    {
+        var text = ReviewGuide.Render(Diff(), Decision(), FullEvidence());
+
+        Assert.Contains("small and clear", text);
+        Assert.Contains("criterion one", text);
+        Assert.Contains("criterion two", text);
+        Assert.Contains("unsure about X", text);
+        Assert.Contains("note from reviewer", text);
+        Assert.DoesNotContain("(none)", text.Split("Tests that prove it:")[0]);
+    }
+
+    [Fact]
+    public void Parts_with_no_data_show_none()
+    {
+        var evidence = new Evidence("1", null, new SelfReview("Done.", [], []), new ReviewResult(ReviewVerdict.Approve, []));
+
+        var text = ReviewGuide.Render(Diff(), Decision(), evidence);
+
+        foreach (var title in new[] { "Triage reason:", "Acceptance criteria:", "Doubts of the implementer:", "Reviewer notes:", "Tests that prove it:" })
+        {
+            var from = text.IndexOf(title, StringComparison.Ordinal);
+            Assert.True(from >= 0, title);
+            Assert.StartsWith("- (none)", text[(from + title.Length)..].TrimStart());
+        }
+    }
+
+    [Fact]
+    public void Facts_prompt_holds_triage_and_review_facts_and_risk_path_files()
+    {
+        var prompt = ReviewGuide.FactsPrompt(Diff(), Decision(), FullEvidence(), ["src/Other.cs"]);
+
+        Assert.Contains("small and clear", prompt);
+        Assert.Contains("criterion one", prompt);
+        Assert.Contains("note from reviewer", prompt);
+        Assert.Contains("matches a risk path", prompt);
     }
 
     [Fact]
@@ -76,7 +145,7 @@ public sealed class ReviewGuideTests
     [Fact]
     public void Facts_prompt_holds_the_code_selected_files_and_no_diff_text()
     {
-        var prompt = ReviewGuide.FactsPrompt(Diff(), Decision(), new SelfReview("s", ["T.One"], ["unsure about X"]));
+        var prompt = ReviewGuide.FactsPrompt(Diff(), Decision(), new Evidence("1", null, new SelfReview("s", ["T.One"], ["unsure about X"]), null));
 
         Assert.Contains(Risky, prompt);
         Assert.Contains("unsure about X", prompt);
