@@ -96,7 +96,7 @@ public sealed class WizardPageTests
         if (Page("views") is not { } r) return;
         var d = r.GetProperty("defaultSteps");
         Assert.True(d.GetProperty("stepCount").GetBoolean());
-        Assert.Equal("[\"1. Folder\",\"2. Build and test\",\"3. Paths\",\"4. Task source\",\"5. Agent\",\"6. Summary\"]", d.GetProperty("strip").GetRawText());
+        Assert.Equal("[\"1. Folder\",\"2. Build and test\",\"3. Paths\",\"4. Task source\",\"5. Agent\",\"6. Conventions\",\"7. Repository assets\",\"8. Style facts\",\"9. Summary\"]", d.GetProperty("strip").GetRawText());
         Assert.True(d.GetProperty("link").GetBoolean());
         Assert.False(d.GetProperty("addButton").GetBoolean());
         Assert.Equal(System.Text.Json.JsonValueKind.Null, d.GetProperty("stored").ValueKind); // nothing is stored until a person chooses
@@ -121,7 +121,7 @@ public sealed class WizardPageTests
     public void Every_step_tab_opens_its_step_and_analyze_again_reads_the_same_folder()
     {
         if (Page("tabs-and-analyze-again") is not { } r) return;
-        Assert.Equal("[\"1. Folder\",\"2. Build and test\",\"3. Paths\",\"4. Task source\",\"5. Agent\",\"6. Summary\"]", r.GetProperty("tabs").GetRawText());
+        Assert.Equal("[\"1. Folder\",\"2. Build and test\",\"3. Paths\",\"4. Task source\",\"5. Agent\",\"6. Conventions\",\"7. Repository assets\",\"8. Style facts\",\"9. Summary\"]", r.GetProperty("tabs").GetRawText());
         Assert.True(r.GetProperty("onStep3").GetBoolean());
         Assert.Equal(2, r.GetProperty("analyzed").GetInt32());
         Assert.Equal("Demo", r.GetProperty("displayName").GetString()); // the edit is dropped
