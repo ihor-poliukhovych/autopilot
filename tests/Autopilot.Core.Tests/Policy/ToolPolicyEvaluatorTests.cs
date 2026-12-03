@@ -82,7 +82,7 @@ public class ToolPolicyEvaluatorTests
         var decision = Eval(Call("Read", new { file_path = "src/a.cs" }), callNumber: 11);
 
         Denied(decision);
-        Assert.Equal("tool call limit 10 reached", decision.Reason);
+        Assert.Contains("hard ceiling of 10 tool calls", decision.Reason, StringComparison.Ordinal);
     }
 
     // ---------- allowed tools ----------
@@ -373,7 +373,6 @@ public class ToolPolicyEvaluatorTests
     [InlineData("PowerShell")]
     [InlineData("Task")]
     [InlineData("Agent")]
-    [InlineData("WebFetch")]
     [InlineData("TodoWrite")]
     [InlineData("mcp__")]
     public void Tools_without_an_evaluator_are_denied_even_when_listed(string tool)

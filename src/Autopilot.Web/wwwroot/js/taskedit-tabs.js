@@ -1,7 +1,7 @@
 import { h, ago } from './dom.js';
 import { post } from './api.js';
 
-const TABS = ['History', 'Comments'];
+const BASE_TABS = ['History', 'Comments'];
 
 /** One history row: time in a monospace element, the summary beside it, the detail below when there is one. */
 export function historyRow(entry) {
@@ -68,12 +68,19 @@ export function commentsPanel({ comments = [], postComment, now = () => new Date
   return el;
 }
 
+/** The function that posts a comment: `postComment` when given, else the API. */
+export function commentPoster({ project, number, postComment } = {}) {
+  return postComment || (text => post(`/projects/${encodeURIComponent(project)}/tasks/${number}/comments`, { text }));
+}
+
 /** The History / Comments tabs strip. Only the active panel is visible. */
-export function tabsStrip({ history = [], comments = [], project, number, postComment, initial = 'History' } = {}) {
-  const poster = postComment || (text => post(`/projects/${encodeURIComponent(project)}/tasks/${number}/comments`, { text }));
+export function tabsStrip({ history = [], comments = [], project, number, postComment, initial = 'History', spec = null } = {}) {
+  const TABS = spec ? [...BASE_TABS, 'Spec'] : BASE_TABS;
+  const poster = commentPoster({ project, number, postComment });
   const panels = { History: historyPanel(history), Comments: commentsPanel({ comments, postComment: poster }) };
+  if (spec) panels.Spec = spec;
   const buttons = {};
-  const bar = h('div', { class: 'te-tabs', role: 'tablist', 'aria-label': 'History and comments' });
+  const bar = h('div', { class: 'te-tabs', role: 'tablist', 'aria-label': spec ? 'History, comments and spec' : 'History and comments' });
   const el = h('div', { class: 'te-tabs-strip', 'data-part': 'te-tabs' }, bar);
   let active = TABS.includes(initial) ? initial : TABS[0];
 
@@ -105,7 +112,7 @@ export function tabsStrip({ history = [], comments = [], project, number, postCo
     panels[t].setAttribute('aria-labelledby', id);
     bar.append(buttons[t]);
   }
-  el.append(panels.History, panels.Comments);
+  el.append(...TABS.map(t => panels[t]));
   el.select = name => select(name, false);
   el.panels = panels;
   el.buttons = buttons;

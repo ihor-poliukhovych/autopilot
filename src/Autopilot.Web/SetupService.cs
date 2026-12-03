@@ -6,6 +6,7 @@ using Autopilot.Core.Gate;
 using Autopilot.Core.Git;
 using Autopilot.Core.Models;
 using Autopilot.Core.Onboarding;
+using Autopilot.Core.Process;
 using Autopilot.Core.Runs;
 using Autopilot.Core.Tasks;
 using Autopilot.Core.Workspace;
@@ -54,7 +55,7 @@ public sealed record RepoAssetsView(string Warning, IReadOnlyList<string> Values
 public sealed record EffectiveModel(string Role, string Model, string Source, IReadOnlyList<string> Problems);
 
 /// <summary>The result of the checks of one wizard step.</summary>
-public sealed record StepCheckResult(int Step, bool Passed, IReadOnlyList<CheckLine> Checks);
+public sealed record StepCheckResult(int Step, bool Passed, IReadOnlyList<CheckLine> Checks, bool Reused = false);
 
 /// <summary>
 /// The logic behind the add-project wizard and the settings page: defaults for a folder, the draft, the
@@ -98,9 +99,44 @@ public sealed partial class SetupService(WebUiOptions options)
         var analysis = detection.Analysis;
         // The naming templates the history proposes are part of the draft; the review page shows them with their evidence.
         var config = ProjectProposal.WithConventions(AnalysisApplier.ToConfig(analysis), detection.Conventions);
+        // No stack recognised: build and test stay empty (the page shows an example), not the .NET default.
+        if (analysis.Build is null || analysis.Test is null)
+        {
+            config = config with { Commands = config.Commands with { Build = analysis.Build is null ? string.Empty : config.Commands.Build, Test = analysis.Test is null ? string.Empty : config.Commands.Test } };
+        }
+
         var draft = ProjectDraft.FromConfig(config, analysis.Key.Value, analysis.DisplayName.Value, analysis.Folder, analysis.TaskSource.Value);
+        analysis = await PythonMachineAsync(analysis, ct).ConfigureAwait(false);
         var naming = NamingViews.Build(detection.Conventions, draft.BranchTemplate, draft.CommitTemplate, draft.PrTitleTemplate);
         return new AnalyzeResult(draft, analysis, Naming: naming);
+    }
+
+    /// <summary>
+    /// For a Python project, asks the machine which interpreter (and whether uv) the commands would find, and adds the mismatch
+    /// warning before any check runs. Other projects are returned as they are.
+    /// </summary>
+    private static async Task<ProjectAnalysis> PythonMachineAsync(ProjectAnalysis analysis, CancellationToken ct)
+    {
+        if (!analysis.Stacks.Any(s => s.Kind == "python"))
+        {
+            return analysis;
+        }
+
+        async Task<string?> Version(string command)
+        {
+            try
+            {
+                var result = await ShellRunner.RunAsync(command, analysis.Folder, TimeSpan.FromSeconds(10), null, ct).ConfigureAwait(false);
+                var line = result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+                return result.Succeeded && line is not null && char.IsAsciiLetter(line[0]) ? line : null;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return null;
+            }
+        }
+
+        return PythonHints.Enrich(analysis, await Version("python --version").ConfigureAwait(false), await Version("uv --version").ConfigureAwait(false) is not null);
     }
 
     /// <summary>The live examples and problems of three templates, built from the sample task. Needs no folder.</summary>
@@ -187,10 +223,41 @@ public sealed partial class SetupService(WebUiOptions options)
             .Select(r => new EffectiveModel(r.Role.ToString().ToLowerInvariant(), r.Model, ModelResolver.SourceName(r.ModelSource), r.Problems))];
     }
 
-    /// <summary>Runs the checks of one step (1 to 5) or all of them (6).</summary>
-    public Task<StepCheckResult> CheckAsync(int step, ProjectDraft draft, CancellationToken ct) => CheckAsync(step, draft, withHistory: true, ct);
+    /// <summary>
+    /// Runs the checks of one step (1 to 5) or all of them (6). Steps 2 and 6 reuse the last passed build and test result
+    /// when nothing it depends on changed; <paramref name="force"/> (the person's "Run the checks again") always runs them.
+    /// </summary>
+    public Task<StepCheckResult> CheckAsync(int step, ProjectDraft draft, CancellationToken ct, bool force = false) =>
+        CheckCoreAsync(step, draft, withHistory: true, force, ct);
 
-    private async Task<StepCheckResult> CheckAsync(int step, ProjectDraft draft, bool withHistory, CancellationToken ct)
+    private readonly object _passedLock = new();
+    private readonly Dictionary<PassedKey, PassedBuild> _passed = [];
+
+    /// <summary>What a passed build and test result depends on. Only the server builds this; the browser sends none of it as a result.</summary>
+    private sealed record PassedKey(string Build, string Test, string Folder, string BaseBranch, string BaseCommit);
+
+    private sealed record PassedBuild(CheckLine Build, CheckLine Test, DateTimeOffset At);
+
+    private async Task<PassedKey?> PassedKeyAsync(ProjectDraft draft, string folder, CancellationToken ct)
+    {
+        var branch = draft.BaseBranch.Trim();
+        string? commit;
+        try
+        {
+            commit = options.BaseCommit is { } resolve
+                ? await resolve(folder, branch, ct).ConfigureAwait(false)
+                : (await new GitClient(folder).ResolveBranchAsync(branch, ct).ConfigureAwait(false))?.Commit;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            commit = null;
+        }
+
+        // Without a commit there is nothing to tell a new state from the old one, so nothing is reused.
+        return string.IsNullOrWhiteSpace(commit) ? null : new PassedKey(draft.BuildCommand.Trim(), draft.TestCommand.Trim(), folder, branch, commit);
+    }
+
+    private async Task<StepCheckResult> CheckCoreAsync(int step, ProjectDraft draft, bool withHistory, bool force, CancellationToken ct)
     {
         if (step is < 1 or > LastStep)
         {
@@ -198,6 +265,7 @@ public sealed partial class SetupService(WebUiOptions options)
         }
 
         var lines = new List<CheckLine>();
+        var reused = false;
         var early = Early(step, draft);
         lines.AddRange(early);
         var folder = SafeFolder(draft.RepositoryFolder);
@@ -205,7 +273,88 @@ public sealed partial class SetupService(WebUiOptions options)
         {
             var useSource = step is 4 or LastStep;
             var checkDraft = useSource ? draft : draft with { TaskSource = ProjectRegistry.LocalSource };
-            var all = await RunDoctorAsync(checkDraft, folder, skipBuild: step is not (2 or LastStep), ct).ConfigureAwait(false);
+            var withBuild = step is 2 or LastStep;
+            var key = withBuild ? await PassedKeyAsync(draft, folder, ct).ConfigureAwait(false) : null;
+            PassedBuild? hit = null;
+            if (key is not null && !force)
+            {
+                lock (_passedLock)
+                {
+                    _passed.TryGetValue(key, out hit);
+                }
+            }
+
+            // Steps 1 and 2 check only their own fields: empty writable paths (step 3) must not make the settings invalid for them.
+            if (step is 1 or 2 && checkDraft.WritablePaths.All(string.IsNullOrWhiteSpace))
+            {
+                checkDraft = checkDraft with { WritablePaths = [.. new AutopilotConfig().WritablePaths] };
+            }
+
+            // Empty build and test commands (an unknown stack) are step 2's business, and the build does not run in the other steps.
+            if (step is not 2 and not LastStep)
+            {
+                checkDraft = checkDraft with
+                {
+                    BuildCommand = string.IsNullOrWhiteSpace(checkDraft.BuildCommand) ? new AutopilotConfig().Commands.Build : checkDraft.BuildCommand,
+                    TestCommand = string.IsNullOrWhiteSpace(checkDraft.TestCommand) ? new AutopilotConfig().Commands.Test : checkDraft.TestCommand,
+                };
+            }
+
+            if (withBuild && await PythonVersionLineAsync(folder, ct).ConfigureAwait(false) is { } pythonLine)
+            {
+                lines.Add(pythonLine);
+            }
+
+            if (withBuild && await UvLineAsync(draft, folder, ct).ConfigureAwait(false) is { } uvLine)
+            {
+                lines.Add(uvLine);
+            }
+
+            var all = await RunDoctorAsync(checkDraft, folder, skipBuild: !withBuild || hit is not null, ct).ConfigureAwait(false);
+            if (hit is not null && !all.Any(l => l.Name == "config" && l.Status == CheckLine.Fail))
+            {
+                var note = $" (reused: it passed at {hit.At.ToLocalTime():HH:mm:ss} for the same commands, folder, base branch and base commit; press \"Run the checks again\" to run it for real)";
+                all = [.. all.Select(l => l.Name switch
+                {
+                    "build command" => hit.Build with { Detail = hit.Build.Detail + note },
+                    "test command" => hit.Test with { Detail = hit.Test.Detail + note },
+                    _ => l,
+                })];
+                reused = true;
+            }
+            else if (key is not null && withBuild)
+            {
+                // Only a real run that passed is kept; a failed, skipped or missing result is never reused.
+                var build = all.FirstOrDefault(l => l.Name == "build command");
+                var test = all.FirstOrDefault(l => l.Name == "test command");
+                if (build?.Status is CheckLine.Ok or CheckLine.Warn && test?.Status is CheckLine.Ok or CheckLine.Warn)
+                {
+                    lock (_passedLock)
+                    {
+                        _passed[key] = new PassedBuild(build, test, DateTimeOffset.UtcNow);
+                    }
+                }
+                else
+                {
+                    lock (_passedLock)
+                    {
+                        _passed.Remove(key);
+                    }
+                }
+            }
+
+            // No naming warning below the history threshold the gate limits use: with so few merges there is nothing to match.
+            if (step == LastStep && all.Any(l => l.Name == "naming" && l.Status == CheckLine.Warn))
+            {
+                var merged = await HistoryChangesAsync(draft, folder, ct).ConfigureAwait(false);
+                if (merged.Count < GateHistory.MinimumChanges)
+                {
+                    all = [.. all.Select(l => l.Name == "naming" && l.Status == CheckLine.Warn
+                        ? l with { Status = CheckLine.Ok, Fix = null, Detail = l.Detail.Split("; defaults, not checked", 2)[0] + $"; defaults used, only {merged.Count} merged change{(merged.Count == 1 ? "" : "s")}, no history to match yet" }
+                        : l)];
+                }
+            }
+
             // In the steps that run the build, a broken config is shown too: the build and test checks are skipped while it is broken.
             lines.AddRange(step == LastStep ? all : all.Where(l => Belongs(step, l.Name) || (step == 2 && l.Name == "config" && l.Status == CheckLine.Fail)));
             if (withHistory && step is 5 or LastStep)
@@ -217,7 +366,70 @@ public sealed partial class SetupService(WebUiOptions options)
         // A check that was skipped did not prove anything, so it does not count as passed.
         var passed = lines.All(l => l.Status != CheckLine.Fail)
             && Required(step).All(name => lines.Any(l => l.Name == name && l.Status is CheckLine.Ok or CheckLine.Warn));
-        return new StepCheckResult(step, passed, lines);
+        return new StepCheckResult(step, passed, lines, reused);
+    }
+
+    /// <summary>
+    /// A warning when requires-python, .python-version or uv.lock does not fit the interpreter found. It comes before the
+    /// build and test check, which takes long and would only fail with an unrelated error. Null when nothing conflicts.
+    /// </summary>
+    private async Task<CheckLine?> PythonVersionLineAsync(string folder, CancellationToken ct)
+    {
+        var requirements = PythonVersionCheck.Requirements(folder);
+        if (requirements.Count == 0)
+        {
+            return null;
+        }
+
+        string? found;
+        try
+        {
+            found = options.PythonVersion is { } probe
+                ? await probe(folder, ct).ConfigureAwait(false)
+                : (await Autopilot.Core.Process.ShellRunner.RunAsync("python --version", folder, TimeSpan.FromSeconds(10), ct: ct).ConfigureAwait(false)) is { Succeeded: true } r ? r.Output : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            found = null;
+        }
+
+        return PythonVersionCheck.Warning(requirements, found) is { } warning
+            ? new CheckLine(CheckLine.Warn, "python version", warning,
+                "Install the Python version the project asks for and make the build and test commands use it (for example through a virtual environment made with it), or check the files above if the requirement is wrong.")
+            : null;
+    }
+
+    /// <summary>
+    /// When a command uses uv, or uv.lock exists, says whether uv is installed. A warning when it is missing: the
+    /// proposed "uv run pytest" cannot run without it. Null when uv is not needed or is installed.
+    /// </summary>
+    private async Task<CheckLine?> UvLineAsync(ProjectDraft draft, string folder, CancellationToken ct)
+    {
+        static bool UsesUv(string command) => command.TrimStart().StartsWith("uv ", StringComparison.OrdinalIgnoreCase) || command.Contains("&& uv ", StringComparison.OrdinalIgnoreCase);
+        var uses = UsesUv(draft.BuildCommand ?? string.Empty) || UsesUv(draft.TestCommand ?? string.Empty);
+        if (!uses && !File.Exists(Path.Combine(folder, "uv.lock")))
+        {
+            return null;
+        }
+
+        string? found;
+        try
+        {
+            found = options.UvVersion is { } probe
+                ? await probe(folder, ct).ConfigureAwait(false)
+                : (await Autopilot.Core.Process.ShellRunner.RunAsync("uv --version", folder, TimeSpan.FromSeconds(10), ct: ct).ConfigureAwait(false)) is { Succeeded: true } r ? r.Output : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            found = null;
+        }
+
+        return string.IsNullOrWhiteSpace(found)
+            ? new CheckLine(CheckLine.Warn, "uv", uses
+                ? "uv is not installed on this computer, but a command uses it, so the build and test check will fail."
+                : "uv.lock exists, so \"uv run pytest\" is the proposed test command, but uv is not installed on this computer.",
+                "Install uv (https://docs.astral.sh/uv/getting-started/installation/) and run the checks again, or use a test command that does not need it (for example a virtual environment and python -m pytest).")
+            : null;
     }
 
     /// <summary>Shows items from Azure DevOps for the draft's settings, so a person sees the query finds the right work.</summary>
@@ -264,6 +476,18 @@ public sealed partial class SetupService(WebUiOptions options)
     public async Task<ProjectDraft> CreateAsync(ProjectDraft draft, CancellationToken ct)
     {
         var folder = FullFolder(draft.RepositoryFolder);
+        var withoutBuild = draft.AddWithoutBuild;
+        if (withoutBuild)
+        {
+            // Task 644: the commands and paths that are still empty get placeholders that fail loudly, so the gate never passes by accident.
+            draft = draft with
+            {
+                BuildCommand = string.IsNullOrWhiteSpace(draft.BuildCommand) ? NotSetUpCommand : draft.BuildCommand,
+                TestCommand = string.IsNullOrWhiteSpace(draft.TestCommand) ? NotSetUpCommand : draft.TestCommand,
+                WritablePaths = draft.WritablePaths.All(string.IsNullOrWhiteSpace) ? [.. new AutopilotConfig().WritablePaths] : draft.WritablePaths,
+            };
+        }
+
         var registry = new ProjectRegistry(options.Workspace);
         var problems = new List<string>(SecretProblems(draft));
         var config = draft.ApplyTo(new AutopilotConfig());
@@ -276,17 +500,62 @@ public sealed partial class SetupService(WebUiOptions options)
             throw new SetupRefusedException(problems);
         }
 
-        // Cheap checks again on the server: a client cannot skip them. The build and tests were checked in step 2.
-        var result = await CheckAsync(5, draft with { RepositoryFolder = folder }, withHistory: false, ct).ConfigureAwait(false);
-        if (!result.Passed)
+        // Cheap checks again on the server: a client cannot skip them. The build and tests run only when no passed result
+        // exists for these values and this base commit; the server decides, a result from the browser is not looked at.
+        foreach (var step in withoutBuild ? new[] { 5 } : [5, 2])
         {
-            throw new SetupRefusedException([.. result.Checks.Where(c => c.Status == CheckLine.Fail).Select(c => $"{c.Name}: {c.Detail}")]);
+            var result = await CheckCoreAsync(step, draft with { RepositoryFolder = folder }, withHistory: false, force: false, ct).ConfigureAwait(false);
+            if (!result.Passed)
+            {
+                throw new SetupRefusedException([.. result.Checks.Where(c => c.Status == CheckLine.Fail).Select(c => $"{c.Name}: {c.Detail}")]);
+            }
         }
 
         var record = registry.Add(new NewProject(draft.Key, folder, NameOf(draft), draft.BaseBranch.Trim(), draft.TaskSource));
         ConfigLoader.Save(config, record.RepositoryFolder, options.Workspace.ProjectFolder(record.Key));
+        if (withoutBuild)
+        {
+            record = await AddSetupWarningAsync(registry, record, ct).ConfigureAwait(false);
+        }
+
         return Load(new ProjectScope(options, record));
     }
+
+    /// <summary>The command a project added without a passing build and test starts with until its setup task has set up the real one.</summary>
+    public const string NotSetUpCommand = "echo Build and test are not set up yet: merge the task Set up build and test, or turn the setup warning off. 1>&2 && exit 1";
+
+    /// <summary>Creates the first local task once and records the warning that names it (task 644).</summary>
+    private async Task<ProjectRecord> AddSetupWarningAsync(ProjectRegistry registry, ProjectRecord record, CancellationToken ct)
+    {
+        var tasks = new LocalTaskService(options.Workspace, record.Key);
+        var number = tasks.List(includeClosed: true).FirstOrDefault(t => t.Title == SetupWarning.TaskTitle)?.Number;
+        if (number is null)
+        {
+            var stack = await StackTextAsync(record.RepositoryFolder, ct).ConfigureAwait(false);
+            number = tasks.Add(SetupWarning.TaskTitle, SetupTaskBody(record.BaseBranch, stack), ["onboarding"], "autopilot").Number;
+        }
+
+        return registry.Update(record.Key, new ProjectUpdate(SettingsJson: SetupWarning.SettingsJson(number.Value)));
+    }
+
+    private static async Task<string> StackTextAsync(string folder, CancellationToken ct)
+    {
+        try
+        {
+            var analysis = (await ProjectProposal.DetectAsync(folder, ct).ConfigureAwait(false)).Analysis;
+            return analysis.Stacks.Count == 0
+                ? "No stack was detected (the repository may be empty)."
+                : "Detected stack: " + string.Join(", ", analysis.Stacks.Select(s => s.Kind + (!string.IsNullOrEmpty(s.Path) && s.Path != "." ? $" ({s.Path})" : string.Empty))) + ".";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return "The stack could not be detected.";
+        }
+    }
+
+    public static string SetupTaskBody(string baseBranch, string stack) =>
+        $"The project was added without a passing build and test. {stack}{Environment.NewLine}{Environment.NewLine}"
+        + $"Do: set up the build and the tests of this repository on the base branch ({baseBranch}) so that both pass, and put the commands in the project settings (Build and test). Add the smallest working project and one test if the repository has none. Until this task is merged, or the setup warning is turned off on the Pool page, the pool starts no other task of this project.";
 
     /// <summary>Saves a project's settings and its registry entry from the draft. Nothing is written when it is not valid.</summary>
     public ProjectDraft Save(ProjectScope scope, ProjectDraft draft)
@@ -539,6 +808,14 @@ public sealed partial class SetupService(WebUiOptions options)
     {
         var gate = draft.ApplyTo(TryLoadExisting(draft.Key) ?? new AutopilotConfig()).Gate;
         var branch = draft.BaseBranch.Trim();
+        return GateHistoryLines(await HistoryChangesAsync(draft, folder, ct).ConfigureAwait(false), gate, branch);
+    }
+
+    /// <summary>The last merged changes on the draft's base branch; empty when the branch cannot be read.</summary>
+    private async Task<IReadOnlyList<ChangeSize>> HistoryChangesAsync(ProjectDraft draft, string folder, CancellationToken ct)
+    {
+        var gate = draft.ApplyTo(TryLoadExisting(draft.Key) ?? new AutopilotConfig()).Gate;
+        var branch = draft.BaseBranch.Trim();
         ResolvedBranch? resolved;
         try
         {
@@ -549,8 +826,7 @@ public sealed partial class SetupService(WebUiOptions options)
             resolved = null;
         }
 
-        var changes = resolved is null ? [] : await GateHistory.ReadAsync(folder, resolved.Commit, gate.TestPaths, GateHistory.DefaultCount, ct).ConfigureAwait(false);
-        return GateHistoryLines(changes, gate, branch);
+        return resolved is null ? [] : await GateHistory.ReadAsync(folder, resolved.Commit, gate.TestPaths, GateHistory.DefaultCount, ct).ConfigureAwait(false);
     }
 
     /// <summary>The "gate limits" lines for the given history: one warning per limit the history does not fit.</summary>
@@ -630,6 +906,7 @@ public sealed partial class SetupService(WebUiOptions options)
             "writable paths" => "Change the writable paths above so that each one points at a folder or file that exists in the repository.",
             "context" => "Commit the listed context files to the base branch, or remove them from the context list.",
             "build command" => "Make the build pass on the base branch, or change the build command above.",
+            "test command" or "build command" or "setup command" when FailureExplainer.Cause(line.Detail) is { } cause => cause.Fix,
             "test command" => "Make the tests pass on the base branch, or change the test command above.",
             "config" => "Fix the value the line above names. It may be in an earlier step; the build and tests cannot be checked until the settings are valid.",
             _ when MentionsFiles(line.Fix) && line.Name.StartsWith("azure devops", StringComparison.Ordinal) =>

@@ -39,6 +39,8 @@ public static class PoolWaitCodes
     public const string Paused = "paused";
     public const string TriageElsewhere = "triage-elsewhere";
     public const string AgentFailed = "agent-failed";
+    public const string BlockedFiles = "blocked-files";
+    public const string AlreadyDone = "already-done";
 }
 
 /// <summary>Why one task waits: its group, a reason code, the task it waits for (if any) and a short text.</summary>
@@ -68,7 +70,7 @@ public static partial class PoolWaiting
     /// <param name="pause">The pool's current pause, if any.</param>
     /// <param name="masterAnswers">True when the pool master answers triage questions (unattended with the master on).</param>
     /// <param name="agentFailure">The reason the agent of this task ended in an error in the last run, if it did.</param>
-    public static PoolWaitReason Classify(string id, string? readiness, ParkedTask? parked, PoolSlot? slot, PoolPause? pause, bool masterAnswers, string? agentFailure = null)
+    public static PoolWaitReason Classify(string id, string? readiness, ParkedTask? parked, PoolSlot? slot, PoolPause? pause, bool masterAnswers, string? agentFailure = null, TimeZoneInfo? zone = null)
     {
         if (parked is not null)
         {
@@ -102,7 +104,7 @@ public static partial class PoolWaiting
 
         if (pause is not null)
         {
-            return new(id, PoolWaitGroup.Pool, PoolWaitCodes.Paused, null, pause.RetryAt is null ? "the pool is paused" : "the pool is paused and resumes by itself");
+            return new(id, PoolWaitGroup.Pool, PoolWaitCodes.Paused, null, PauseText(pause, zone));
         }
 
         if (slot is { State: "waiting", Detail: { } held } && SharesFiles().Match(held) is { Success: true } files)
@@ -143,6 +145,24 @@ public static partial class PoolWaiting
     private static PoolWaitReason OfParked(string id, ParkedTask parked)
     {
         var reason = parked.Reason ?? string.Empty;
+        // What the re-check says about a park comes first: the older words behind it must not decide the text.
+        if (reason.StartsWith(ParkTexts.BlockedPrefix, StringComparison.Ordinal))
+        {
+            var end = reason.IndexOf(". Allow it", StringComparison.Ordinal);
+            var what = end < 0 ? reason : "agents cannot " + reason[ParkTexts.BlockedPrefix.Length..end];
+            return new(id, PoolWaitGroup.You, PoolWaitCodes.BlockedFiles, null, Short(what) + ": allow it or edit it yourself");
+        }
+
+        if (reason.StartsWith(ParkTexts.StaysPrefix, StringComparison.Ordinal))
+        {
+            return new(id, PoolWaitGroup.You, PoolWaitCodes.Parked, null, "stays for you: " + Short(reason[ParkTexts.StaysPrefix.Length..]));
+        }
+
+        if (reason.StartsWith(ParkTexts.AlreadyDonePrefix, StringComparison.Ordinal))
+        {
+            return new(id, PoolWaitGroup.You, PoolWaitCodes.AlreadyDone, null, "already done? check the evidence, then close it");
+        }
+
         if (DependencyFailedPark().Match(reason) is { Success: true } failed)
         {
             var other = failed.Groups[1].Value;
@@ -191,6 +211,16 @@ public static partial class PoolWaiting
         }
 
         return new(id, PoolWaitGroup.You, PoolWaitCodes.Parked, null, "parked: " + Short(reason));
+    }
+
+    /// <summary>"Paused: &lt;short reason&gt; · resumes at &lt;time&gt;", or "until you resume" when only a person ends it.</summary>
+    public static string PauseText(PoolPause pause, TimeZoneInfo? zone = null)
+    {
+        var reason = Short(pause.Reason).TrimEnd('.');
+        var ends = pause.RetryAt is { } at
+            ? $"resumes at {PoolPause.ResetTime(at, zone ?? TimeZoneInfo.Local)}"
+            : "until you resume";
+        return $"Paused: {reason} · {ends}";
     }
 
     private static string AfterColon(string reason)

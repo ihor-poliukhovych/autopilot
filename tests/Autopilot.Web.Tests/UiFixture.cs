@@ -144,7 +144,7 @@ public sealed class UiFixture : IAsyncDisposable
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-ui-" + Guid.NewGuid().ToString("N"));
     private readonly WebApplication _app;
 
-    public UiFixture(bool signedIn = true, bool withAdo = true, bool? requireKey = false, TimeSpan? cacheTtl = null, Workspace? workspace = null, System.Net.IPAddress? bind = null, IWorkItemSourceFactory? sources = null, Action<string>? requestLog = null, bool withClaudeAccount = true, Autopilot.Core.Updates.UpdateOptions? updates = null)
+    public UiFixture(bool signedIn = true, bool withAdo = true, bool? requireKey = false, TimeSpan? cacheTtl = null, Workspace? workspace = null, System.Net.IPAddress? bind = null, IWorkItemSourceFactory? sources = null, Action<string>? requestLog = null, bool withClaudeAccount = true, Autopilot.Core.Updates.UpdateOptions? updates = null, Autopilot.Core.Intake.IGitHubIssueReader? issues = null)
     {
         Directory.CreateDirectory(_temp);
         RepoFolder = Path.Combine(_temp, "repo");
@@ -157,6 +157,9 @@ public sealed class UiFixture : IAsyncDisposable
             Sources = sources ?? new FakeSources(),
             AzureDevOps = withAdo ? Ado : null,
             ClaudeAccount = withClaudeAccount ? ClaudeAccount : null,
+            BaseCommit = (_, _, _) => Task.FromResult(BaseCommit),
+            PythonVersion = (_, _) => Task.FromResult(PythonVersion),
+            UvVersion = (_, _) => Task.FromResult(UvVersion),
             Program = new ProgramInfo("autopilot", []),
             Launcher = Launcher,
             Killer = Killer,
@@ -169,6 +172,7 @@ public sealed class UiFixture : IAsyncDisposable
             TrackerCacheTtl = cacheTtl ?? TimeSpan.FromSeconds(30),
             RequestLog = requestLog,
             Updates = updates,
+            IssueReader = issues,
         };
         _app = WebUi.Build(Options, builder => builder.WebHost.UseTestServer());
         _app.StartAsync().GetAwaiter().GetResult();
@@ -181,6 +185,15 @@ public sealed class UiFixture : IAsyncDisposable
     }
 
     public string RepoFolder { get; }
+
+    /// <summary>The head commit of the base branch the setup service sees. Null (the default) means unknown, so nothing is reused.</summary>
+    public string? BaseCommit { get; set; }
+
+    /// <summary>The Python version text the setup service sees ("Python 3.12.10"). Null means no interpreter was found.</summary>
+    public string? PythonVersion { get; set; }
+
+    /// <summary>The uv version text the setup service sees ("uv 0.5.1"). Null means uv is not installed.</summary>
+    public string? UvVersion { get; set; }
 
     public Workspace Workspace { get; }
 
@@ -263,6 +276,8 @@ public sealed class UiFixture : IAsyncDisposable
     {
         Client.Dispose();
         await _app.DisposeAsync();
+        // A pooled connection keeps autopilot.db open, and Windows does not delete an open file.
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         try
         {
             Directory.Delete(_temp, recursive: true);

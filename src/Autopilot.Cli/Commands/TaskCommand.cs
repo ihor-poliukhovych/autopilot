@@ -19,11 +19,161 @@ public static class TaskCommand
         CreateList(options, context),
         CreateShow(options, context),
         CreateComment(options, context),
+        CreateUpdate(options, context),
         CreateState(options, context, "close", "Close a task.", close: true),
         CreateState(options, context, "reopen", "Reopen a closed task.", close: false),
         CreateLabel(options, context),
+        CreateCloseMerged(options, context),
         CreateImportFiles(options, context),
+        CreateUpsert(options, context),
+        CreateFind(options, context),
     };
+
+    private static Command CreateFind(ProjectOptions options, CliContext context)
+    {
+        var external = new Option<string>("--external") { Description = "The task's id in the other system, <system>:<id>.", Required = true };
+        var json = JsonOption();
+        var command = new Command("find", "Find the task with an external id. Prints its number and state; exits non-zero when none matches.") { external, json };
+        command.SetAction(async (parse, _) =>
+        {
+            string id;
+            try
+            {
+                id = LocalTaskService.RequireExternalId(parse.GetRequiredValue(external));
+            }
+            catch (Autopilot.Core.Workspace.WorkspaceException ex)
+            {
+                throw new UsageException(ex.Message);
+            }
+
+            var (project, workspace) = options.Resolve(parse).RequireRegistered();
+            var task = new LocalTaskService(workspace, project.Key).FindByExternalId(id)
+                ?? throw new UsageException($"No task has the external id {id}.");
+            await Print(context, parse.GetValue(json)
+                ? JsonSerializer.Serialize(TaskView.Build(workspace, project.Key, [task])[0], Json)
+                : $"{task.Number} {task.State}").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+        return command;
+    }
+
+    private static Command CreateUpsert(ProjectOptions options, CliContext context)
+    {
+        var external = new Option<string?>("--external") { Description = "The task's id in the other system, <system>:<id>, such as jira:ABC-12. Required unless --from-json carries it." };
+        var title = new Option<string?>("--title") { Description = "The title. Required unless --from-json carries it." };
+        var fromJson = new Option<string?>("--from-json") { Description = "Read the whole task from a JSON file ('-' reads standard input): {\"external\", \"title\", \"body\", \"labels\", \"state\"}. Options given on the command line win." };
+        var bodyFile = new Option<string?>("--body-file") { Description = "Read the description from a file ('-' reads standard input). Left out: the body stays." };
+        var label = new Option<string[]>("--label") { Description = "A label. Repeat or separate with commas. Left out: the labels stay.", AllowMultipleArgumentsPerToken = true };
+        var state = new Option<string?>("--state") { Description = "open or closed. Left out: the state stays (open for a new task)." };
+        var command = new Command("upsert", "Create the task with this external id, or update it. Safe to repeat: the same call changes nothing.") { external, title, bodyFile, label, state, fromJson };
+        command.SetAction(async (parse, ct) =>
+        {
+            var jsonFile = parse.GetValue(fromJson);
+            var spec = jsonFile is null ? null : await ReadTaskJson(context, jsonFile, ct).ConfigureAwait(false);
+            var externalValue = parse.GetValue(external) ?? spec?.External
+                ?? throw new UsageException("--external is required (or an \"external\" field in --from-json).");
+            var titleValue = parse.GetValue(title) ?? spec?.Title
+                ?? throw new UsageException("--title is required (or a \"title\" field in --from-json).");
+            if (string.IsNullOrWhiteSpace(titleValue))
+            {
+                throw new UsageException("The title must not be empty.");
+            }
+
+            string id;
+            try
+            {
+                id = LocalTaskService.RequireExternalId(externalValue);
+            }
+            catch (Autopilot.Core.Workspace.WorkspaceException ex)
+            {
+                throw new UsageException(ex.Message);
+            }
+
+            var wanted = parse.GetValue(state) ?? spec?.State;
+            bool? closed = wanted switch
+            {
+                null => null,
+                "open" => false,
+                "closed" => true,
+                _ => throw new UsageException($"--state must be open or closed, not \"{wanted}\"."),
+            };
+            var file = parse.GetValue(bodyFile);
+            string? text = spec?.Body?.Trim();
+            if (file is not null)
+            {
+                if (file == "-" && jsonFile == "-")
+                {
+                    throw new UsageException("Standard input can carry only one of --from-json and --body-file.");
+                }
+
+                if (file != "-" && !File.Exists(file))
+                {
+                    throw new UsageException($"The body file {file} does not exist.");
+                }
+
+                text = (file == "-" ? await context.In.ReadToEndAsync(ct).ConfigureAwait(false) : await File.ReadAllTextAsync(file, ct).ConfigureAwait(false)).Trim();
+            }
+
+            var labels = parse.GetValue(label);
+            string[]? chosen = labels is { Length: > 0 } ? labels : spec?.Labels;
+            var (task, outcome) = Service(options, parse).Upsert(id, titleValue, text, chosen is { Length: > 0 } ? chosen : null, closed);
+            var verb = outcome switch { ImportOutcome.Created => "Created", ImportOutcome.Updated => "Updated", _ => "Unchanged" };
+            await Print(context, $"{verb} task {task.Number}: {task.Title} ({id})").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+        return command;
+    }
+
+    private sealed record TaskJson(string? External, string? Title, string? Body, string[]? Labels, string? State);
+
+    /// <summary>Reads and checks the task in a --from-json file or standard input. Nothing is written here.</summary>
+    private static async Task<TaskJson> ReadTaskJson(CliContext context, string file, CancellationToken ct)
+    {
+        if (file != "-" && !File.Exists(file))
+        {
+            throw new UsageException($"The JSON file {file} does not exist.");
+        }
+
+        var text = file == "-" ? await context.In.ReadToEndAsync(ct).ConfigureAwait(false) : await File.ReadAllTextAsync(file, ct).ConfigureAwait(false);
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(text);
+        }
+        catch (JsonException ex)
+        {
+            throw new UsageException($"--from-json is not valid JSON: {ex.Message}");
+        }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                throw new UsageException("--from-json must be a JSON object with external, title and optional body, labels, state.");
+            }
+
+            string? Text(string name, bool required)
+            {
+                if (!root.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
+                {
+                    return required ? throw new UsageException($"--from-json is missing the required field \"{name}\".") : null;
+                }
+
+                return value.ValueKind == JsonValueKind.String ? value.GetString() : throw new UsageException($"--from-json field \"{name}\" must be a string.");
+            }
+
+            string[]? labels = null;
+            if (root.TryGetProperty("labels", out var l) && l.ValueKind != JsonValueKind.Null)
+            {
+                labels = l.ValueKind == JsonValueKind.Array && l.EnumerateArray().All(x => x.ValueKind == JsonValueKind.String)
+                    ? l.EnumerateArray().Select(x => x.GetString()!).ToArray()
+                    : throw new UsageException("--from-json field \"labels\" must be an array of strings.");
+            }
+
+            return new TaskJson(Text("external", true), Text("title", true), Text("body", false), labels, Text("state", false));
+        }
+    }
 
     private static Argument<string> IdArgument() => new("id") { Description = "Task number, such as 12 or #12." };
 
@@ -40,14 +190,44 @@ public static class TaskCommand
 
     private static Task Print(CliContext context, string text) => context.Out.WriteLineAsync(text);
 
+    private static Option<string[]> AtOption() => new("--at") { Description = "An acceptance test. Repeat for more. Replaces the whole list." };
+
+    private static Option<string?> AtFileOption() => new("--at-file") { Description = "Read the acceptance tests from a file, one per line. Replaces the whole list." };
+
+    /// <summary>The AT given by --at and --at-file, or null when neither is given.</summary>
+    private static async Task<List<string>?> ReadAt(string[]? at, string? file)
+    {
+        if ((at is null || at.Length == 0) && file is null)
+        {
+            return null;
+        }
+
+        var list = new List<string>(at ?? []);
+        if (file is not null)
+        {
+            if (!File.Exists(file))
+            {
+                throw new UsageException($"The acceptance tests file {file} does not exist.");
+            }
+
+            var lines = await File.ReadAllLinesAsync(file).ConfigureAwait(false);
+            list.AddRange(lines.Select(l => l.Trim()).Where(l => l.Length > 0));
+        }
+
+        return list;
+    }
+
     private static Command CreateAdd(ProjectOptions options, CliContext context)
     {
         var title = new Argument<string>("title") { Description = "Short title." };
         var body = new Option<string?>("--body") { Description = "Description in markdown." };
         var bodyFile = new Option<string?>("--body-file") { Description = "Read the description from a file ('-' reads standard input)." };
         var label = new Option<string[]>("--label") { Description = "A label. Repeat or separate with commas.", AllowMultipleArgumentsPerToken = true };
+        var image = new Option<string[]>("--image") { Description = $"An image file ({TaskAttachments.AllowedTypesText}) to keep with the task and add to the end of the description. Repeat for more." };
+        var at = AtOption();
+        var atFile = AtFileOption();
         var json = JsonOption();
-        var command = new Command("add", "Create a task.") { title, body, bodyFile, label, json };
+        var command = new Command("add", "Create a task.") { title, body, bodyFile, label, image, at, atFile, json };
         command.SetAction(async (parse, ct) =>
         {
             var service = Service(options, parse);
@@ -63,7 +243,22 @@ public static class TaskCommand
                 text = file == "-" ? await context.In.ReadToEndAsync(ct).ConfigureAwait(false) : await File.ReadAllTextAsync(file, ct).ConfigureAwait(false);
             }
 
-            var task = service.Add(parse.GetRequiredValue(title), text?.Trim(), parse.GetValue(label));
+            text = text?.Trim();
+            var images = parse.GetValue(image) ?? [];
+            if (images.Length > 0)
+            {
+                // Every file is stored before the task is created, so a refused image leaves no half-made task.
+                var lines = images.Select(path => TaskAttachments.Markdown(Path.GetFileNameWithoutExtension(path), service.Attachments.SaveFile(path))).ToList();
+                text = string.Join("\n\n", new[] { text }.Where(t => !string.IsNullOrEmpty(t)).Concat(lines));
+            }
+
+            var ats = await ReadAt(parse.GetValue(at), parse.GetValue(atFile)).ConfigureAwait(false);
+            if (ats is not null)
+            {
+                text = AcceptanceTestsSection.Compose(AcceptanceTestsSection.Parse(text).Story, ats.Select(a => a.Trim()).Where(a => a.Length > 0).ToList());
+            }
+
+            var task = service.Add(parse.GetRequiredValue(title), text, parse.GetValue(label));
             await Print(context, parse.GetValue(json) ? JsonSerializer.Serialize(task, Json) : $"Created task {task.Number}: {task.Title}").ConfigureAwait(false);
             return ExitCodes.Ok;
         });
@@ -81,7 +276,8 @@ public static class TaskCommand
             var tasks = Service(options, parse).List(parse.GetValue(all), parse.GetValue(label));
             if (parse.GetValue(json))
             {
-                await Print(context, JsonSerializer.Serialize(tasks, Json)).ConfigureAwait(false);
+                var (project, workspace) = options.Resolve(parse).RequireRegistered();
+                await Print(context, JsonSerializer.Serialize(TaskView.Build(workspace, project.Key, tasks), Json)).ConfigureAwait(false);
                 return ExitCodes.Ok;
             }
 
@@ -110,10 +306,16 @@ public static class TaskCommand
         command.SetAction(async (parse, _) =>
         {
             var number = Number(parse.GetRequiredValue(id));
-            var detail = Service(options, parse).Show(number) ?? throw new UsageException($"There is no task {number}.");
+            var service = Service(options, parse);
+            var detail = service.Show(number) ?? throw new UsageException($"There is no task {number}.");
+            var references = TaskAttachments.ReferencedNames(detail.Task.Body)
+                .Select(name => (Name: name, Path: service.Attachments.Find(name))).ToList();
             if (parse.GetValue(json))
             {
-                await Print(context, JsonSerializer.Serialize(detail, Json)).ConfigureAwait(false);
+                var (project, workspace) = options.Resolve(parse).RequireRegistered();
+                var view = TaskView.Build(workspace, project.Key, [detail.Task])[0];
+                var shown = new { Task = view, detail.Comments, detail.History, Images = references.Select(r => new { r.Name, r.Path }) };
+                await Print(context, JsonSerializer.Serialize(shown, Json)).ConfigureAwait(false);
                 return ExitCodes.Ok;
             }
 
@@ -125,10 +327,46 @@ public static class TaskCommand
                 await Print(context, $"External: {t.ExternalId} {t.ExternalUrl}").ConfigureAwait(false);
             }
 
-            if (t.Body.Length > 0)
+            var story = t.UserStory;
+            if (story.Length > 0)
             {
                 await Print(context, string.Empty).ConfigureAwait(false);
-                await Print(context, t.Body).ConfigureAwait(false);
+                await Print(context, story).ConfigureAwait(false);
+            }
+
+            if (t.AcceptanceTests.Count > 0)
+            {
+                await Print(context, string.Empty).ConfigureAwait(false);
+                await Print(context, "Acceptance tests:").ConfigureAwait(false);
+                foreach (var at in t.AcceptanceTests)
+                {
+                    await Print(context, $"  - {at}").ConfigureAwait(false);
+                }
+            }
+
+            if (t.AcceptanceTests.Count > 0)
+            {
+                var target = options.Resolve(parse);
+                var results = AtResultReader.Read(target.RepoRoot, t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture), target.DataFolder);
+                if (results.Count > 0)
+                {
+                    await Print(context, string.Empty).ConfigureAwait(false);
+                    await Print(context, "Acceptance test results:").ConfigureAwait(false);
+                    foreach (var line in AtResultReader.Lines(results))
+                    {
+                        await Print(context, line).ConfigureAwait(false);
+                    }
+                }
+            }
+
+            if (references.Count > 0)
+            {
+                await Print(context, string.Empty).ConfigureAwait(false);
+                await Print(context, "Images:").ConfigureAwait(false);
+                foreach (var (name, path) in references)
+                {
+                    await Print(context, $"  {TaskAttachments.Scheme}{name} -> {path ?? "(the file is missing)"}").ConfigureAwait(false);
+                }
             }
 
             if (detail.Comments.Count > 0)
@@ -172,6 +410,78 @@ public static class TaskCommand
         return command;
     }
 
+    private static Command CreateUpdate(ProjectOptions options, CliContext context)
+    {
+        var id = IdArgument();
+        var title = new Option<string?>("--title") { Description = "The new title." };
+        var description = new Option<string?>("--description") { Description = "The new description (the user story, without the acceptance tests section). The acceptance tests stay." };
+        var descriptionFile = new Option<string?>("--description-file") { Description = "Read the new description from this file." };
+        var by = new Option<string?>("--by") { Description = "Who makes the change, for the history line. Default: the CLI user." };
+        var at = AtOption();
+        var atFile = AtFileOption();
+        var addAt = new Option<string[]>("--add-at") { Description = "Append one acceptance test. Repeat for more." };
+        var removeAt = new Option<int[]>("--remove-at") { Description = "Remove the acceptance test with this number. Repeat for more." };
+        var clearAt = new Option<bool>("--clear-at") { Description = "Remove every acceptance test." };
+        var json = JsonOption();
+        var command = new Command("update", "Change the title, description or acceptance tests of an existing task that is waiting or parked. Refused for a missing, merged or running task.") { id, title, description, descriptionFile, at, atFile, addAt, removeAt, clearAt, by, json };
+        command.SetAction(async (parse, _) =>
+        {
+            var number = Number(parse.GetRequiredValue(id));
+            var newTitle = parse.GetValue(title);
+            var newDescription = parse.GetValue(description);
+            var file = parse.GetValue(descriptionFile);
+            if (newDescription is not null && file is not null)
+            {
+                throw new UsageException("Give --description or --description-file, not both.");
+            }
+
+            if (file is not null)
+            {
+                if (!File.Exists(file))
+                {
+                    throw new UsageException($"The description file {file} does not exist.");
+                }
+
+                newDescription = await File.ReadAllTextAsync(file).ConfigureAwait(false);
+            }
+
+            var replace = await ReadAt(parse.GetValue(at), parse.GetValue(atFile)).ConfigureAwait(false);
+            var adds = parse.GetValue(addAt) ?? [];
+            var removes = parse.GetValue(removeAt) ?? [];
+            var clear = parse.GetValue(clearAt);
+            if (replace is not null && (adds.Length > 0 || removes.Length > 0 || clear))
+            {
+                throw new UsageException("--at and --at-file replace the whole list; do not combine them with --add-at, --remove-at or --clear-at.");
+            }
+
+            var change = new AcceptanceTestsChange { Replace = replace, Add = adds, Remove = removes, Clear = clear };
+            if (newTitle is null && newDescription is null && change.IsEmpty)
+            {
+                throw new UsageException("Give something to change, such as --title, --description or --at.");
+            }
+
+            var task = Service(options, parse).UpdateTask(number, newTitle, parse.GetValue(by), newDescription, change);
+            if (parse.GetValue(json))
+            {
+                var shown = new
+                {
+                    id = task.Number,
+                    title = task.Title,
+                    description = task.UserStory,
+                    acceptanceTests = task.AcceptanceTests.Select((text, i) => new { number = i + 1, text, status = "open" }),
+                };
+                await Print(context, JsonSerializer.Serialize(shown, Json)).ConfigureAwait(false);
+            }
+            else
+            {
+                await Print(context, $"Updated task {task.Number}: {task.Title}").ConfigureAwait(false);
+            }
+
+            return ExitCodes.Ok;
+        });
+        return command;
+    }
+
     private static Command CreateState(ProjectOptions options, CliContext context, string name, string description, bool close)
     {
         var id = IdArgument();
@@ -182,6 +492,46 @@ public static class TaskCommand
             var service = Service(options, parse);
             var changed = close ? service.Close(number) : service.Reopen(number);
             await Print(context, changed ? $"Task {number} {(close ? "closed" : "reopened")}." : $"Task {number} was already {(close ? "closed" : "open")}.").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+        return command;
+    }
+
+    private static Command CreateCloseMerged(ProjectOptions options, CliContext context)
+    {
+        var dryRun = new Option<bool>("--dry-run") { Description = "List the tasks that would be closed and change nothing." };
+        var yes = new Option<bool>("--yes") { Description = "Close them." };
+        var command = new Command("close-merged", "Close the open tasks whose work is already in the base branch (gate passed; never a parked, queued or running task).") { dryRun, yes };
+        command.SetAction(async (parse, ct) =>
+        {
+            if (parse.GetValue(dryRun) == parse.GetValue(yes))
+            {
+                throw new UsageException("Give exactly one of --dry-run and --yes.");
+            }
+
+            var target = options.Resolve(parse);
+            var (project, workspace) = target.RequireRegistered();
+            var tasks = new LocalTaskService(workspace, project.Key);
+            var config = Autopilot.Core.Config.ConfigLoader.Load(target.RepoRoot, target.DataFolder);
+            var repoRoot = await Autopilot.Core.Git.GitClient.FindRepositoryRootAsync(target.RepoRoot, ct).ConfigureAwait(false)
+                ?? throw new UsageException($"{target.RepoRoot} is not in a git repository.");
+            var closer = new MergedTaskCloser(tasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), new Autopilot.Core.Pool.PoolStateStore(workspace, project.Key),
+                new Autopilot.Core.Pool.PoolService(workspace, project.Key), new Autopilot.Core.Git.GitClient(repoRoot), config.BaseBranch);
+            var found = await closer.FindAsync(ct).ConfigureAwait(false);
+            foreach (var task in found)
+            {
+                await Print(context, $"#{task.Number} {task.Title} ({task.Branch})").ConfigureAwait(false);
+            }
+
+            if (parse.GetValue(dryRun))
+            {
+                await Print(context, $"{found.Count} task(s) are already in {config.BaseBranch}. Run with --yes to close them.").ConfigureAwait(false);
+            }
+            else
+            {
+                await Print(context, $"Closed {closer.Close(found)} task(s).").ConfigureAwait(false);
+            }
+
             return ExitCodes.Ok;
         });
         return command;

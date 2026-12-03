@@ -951,3 +951,262 @@ Dropped: the run history table (the panel's log and cost cover each task), the r
 tab and the branch hold it), the Running card with Stop (the panel's job section has Stop), the "gate too lenient /
 too strict" counts and the first-pass rate and time-to-merge tiles (unused code). The `/runs` API stays: the Pipeline
 page reads its jobs and stats, and the panel reads one run.
+
+## D-057 Projects is the home page again; Update warns about running work and lets the person continue (accepted, 2026-11-30)
+
+The owner did not want the "Needs you" list as the first page, and could not update while the pool ran although they
+wanted to decide that themselves.
+
+Decision: `#/` opens the Projects page. The "Needs you" list keeps its behaviour at `#/needs`, linked from the
+Projects page. In the UI, **Update** while work runs shows a warning with **Pause the pool** and **Continue anyway**;
+the second sends `force: true` to `POST /api/update/start`, and the update log records that the person continued
+although work ran. Without that flag the server still refuses, and the command line `autopilot update` keeps refusing.
+
+## D-058 A stored update finding belongs to the build that made it (accepted, 2026-11-30)
+
+The header offered "Update · 4" with a commit older than the running build: the stored finding was dropped only when
+the build equalled its head, so any other newer build still showed it for up to a day.
+
+Decision: the finding stores the commit it was compared with. A build with another commit does not show it; the next
+page load drops it and checks again (if the daily check is on). Offline, that is one attempt, then the daily rhythm.
+Findings stored before this change have no such commit and are checked again once.
+
+## D-059 A restart continues the work: saved edits, finished steps and the implementer's session (accepted, 2026-11-30)
+
+Context: after a restart most tasks started again. Commits survived as `<branch>-attempt-N` and slices went on, but
+uncommitted edits were deleted (on Ctrl+C, on a failed implementer run, and by the cleanup after a killed pool),
+the implementer and the reviewer ran again even when both had finished, and no run could be resumed because every
+`claude -p` had `--no-session-persistence`. Two defects added to it: a pool stopped during the check after a merge
+left the unchecked merge on the integration branch, and `autopilot ui restart` killed the whole process tree of the
+UI, with a pool started by "Run pool" and its agents.
+
+Decision:
+- Uncommitted edits are committed on the task branch ("chore: save unfinished work") before the worktree of an
+  unfinished run goes. The commit skips the repository's hooks, a merge in progress is aborted first, and when the
+  commit fails after a stop or a dead run the folder stays.
+- The run folder keeps a checkpoint (`checkpoint.json`) while a run is unfinished: the finished implementer change
+  (by branch head), the finished review, the head that passed the gate, and the implementer session in progress.
+  A run on the same head skips the finished steps; the gate always runs again. A rejection, the end of the merge
+  step and a changed task text drop it. A run whose reviewer gave no verdict keeps it.
+- Implementer runs (one per task, or one per slice) keep their Claude Code session and are resumed with `--resume`.
+  The owner chose this knowing the cost: the conversations, with the code the agent read, are stored by Claude Code on
+  this machine (`~/.claude/projects`). `pool.retry.resumeSession: false` switches it off. Triage, reviewer, red
+  test, fix rounds, conflict runs and the pool master keep nothing, as before.
+- The integration merge is made and checked on a detached checkout; the branch moves (`git update-ref` with the old
+  value) only after the check passed. A task whose gated head is already on the branch is done without an agent.
+- `autopilot ui restart` kills the UI process only. The helper script of an update still kills the UI's process
+  tree, because a surviving pool could hold the program files and fail the install; a pool stopped that way now
+  continues like any killed pool.
+
+Consequences: the running pool and UI get this only after they are restarted with this build, so that one restart is
+done the old way (pause first). A resumed agent may find fewer edits than it remembers; its prompt says to read the
+files again. If only the pool process is killed, its `claude` processes may live on for a while; nothing stops them
+yet.
+
+## D-060 Images in task descriptions are files in the project's workspace folder (accepted, 2026-11-30)
+
+A task description often needs a screenshot or a sketch: text alone does not say what a screen should look like.
+
+Decision: a person adds an image to a description of a local task by paste, drag and drop or a file picker in the UI
+(or `autopilot task add --image <file>`). The bytes are stored as `projects/<key>/attachments/<name>` in the
+workspace, and the description refers to them as `![text](attachment:<name>)`. The server makes the name from a hash
+of the content and the extension of the detected type, so a name never holds a path and the same image is stored once.
+Only PNG, JPEG, GIF and WebP are taken, told apart by their first bytes (no SVG: it can hold scripts), up to 5 MB.
+
+- The upload (`POST /api/projects/<key>/attachments`, the bytes as the body) is a change like any other, so
+  `SessionGuard` wants the page's header and Origin, and the session when a key is required. A tracker project
+  refuses it. The image is served with `nosniff`, same-origin and its own `default-src 'none'; sandbox` policy.
+- Only `attachment:` references are shown as images. A remote image is never loaded: the preview shows it as a link,
+  the plain description as the written text. The page's content policy stays `default-src 'self'`.
+- The agents get the list of image files in their prompts. The PreToolUse hook denies reads outside the worktree, so
+  the run's policy lists the images of the work item (and of the unmerged dependencies triage reads), and the hook
+  lets the `Read` tool open exactly those files. No folder, no other tool and no write is allowed by this.
+
+Why not in the database: the agent needs a file to open. Why not copied into the worktree: the copy would show up in
+`git status` and could be committed.
+
+Limits: an image that no description refers to any more is not deleted; comments do not take images; the pool master
+sees the text only; a draft or pull request description that quotes a task shows the `attachment:` reference, not the
+picture.
+
+## D-061 The tests after a slice and after a fix get the gate's rerun of failed tests (accepted, 2026-11-30)
+
+Context: D-029 reruns failed tests only in the gate. The checks after a slice ran the test command once. On 30 Nov,
+with four full suites running side by side, tasks 591, 592, 599, 602, 604 and 605 were parked after slice test runs
+in which one to four of several thousand tests had failed; where the log names them they were different tests.
+
+Decision: the test command of the slice checks and of the green-test step runs through the same code as the gate's
+(`GateFactsCollector.RunTestsAsync`): a TRX logger into a folder outside the worktree and, when at most 10 failed
+tests are named, one run of only those tests. When all pass, the check passes, the run log names them and their
+output is kept next to the run (`*-test-flaky.txt`). Builds, other test commands and configured test reports are
+unchanged.
+
+Consequences: the same as D-029, a change that breaks a test only now and then can pass a slice; the gate still
+builds and tests the whole change afterwards. The flaky tests themselves are not fixed by this.
+
+## D-062 "Pause now" stops the agents, and a usage limit schedules the next start (accepted, 2026-11-30)
+
+Context: a pause only stopped new tasks, so the pool kept working for as long as the longest task. After a usage
+limit the run ended and nothing started the pool again, although the Inbox said it would start by itself; task 569
+had been closed as done without that part.
+
+Decision (owner):
+- "Pause now" exists next to the pause that lets tasks finish. The running pool sees it within its poll interval and
+  cancels the running tasks, the same way as Ctrl+C: agents are killed, edits committed, sessions kept (D-059). No
+  retry is used. It is stored as its own pause reason, without a database migration.
+- After a usage limit the pool does not wait in its process. It installs a one-off job of its own in the operating
+  system's scheduler for the reset time and ends. The job is daily until it has served, guarded by the command
+  itself (`--resume-limit`): it does nothing before the reset and removes itself when no limit pause is left. The
+  person's own schedule is not touched.
+- The UI promises a start only when that job exists.
+
+Consequences: a start needs a signed-in user and a computer that is on; a missed one comes a day later. An older
+binary does not know the "Pause now" reason and would treat it as a pause that has passed.
+
+## D-063 A usage limit is shown as a pause, with a banner in the site header (accepted, 2026-11-30)
+
+Context: after D-041 and D-062 a usage limit paused the pool, but the log, the Pipeline and the pool run still showed
+it as failed, and nothing on every page said so (task 569).
+
+Decision:
+- A step or run the limit ended reads "Paused: usage limit, resumes at HH:mm" in amber. It is derived from the stored
+  message, with no database change. A harness step and a run that reached the gate are never read this way.
+- An unattended pool writes no AgentFailed, Fail or WorkFinished event for a limit; the run stays paused. The pause
+  event and the report name the reason and the length ("until HH:mm, N minutes").
+- The header shows a banner for account pauses (GET /api/pauses), and the Pool page's own box is left for other
+  pauses. It reads the account once per pause, because that read makes a real Claude Code call. It promises a restart
+  only when one is scheduled (also in the Inbox title). "Resume now" only lifts the pause. A sign-in pause has no
+  countdown and waits for a person.
+
+Consequences: a message with no reset time shows the pause's retry time while that pause is stored, else no time.
+
+## D-064 Tests wait for states and signals, and each test host runs at most eight tests at once (accepted, 2026-12-01)
+
+Context: under the load of several agents, full test runs failed on good branches (task 568; task 524 fixed single
+tests and did not finish). The reruns of D-029 and D-061 hide this. The causes are in
+`docs/knowledge/testing/why-tests-were-unstable.md`.
+
+Decision:
+- A test asserts no elapsed time and needs no sleep to pass. `tests/Shared/TestWait.cs` is the one place that waits,
+  and `FakeTimeProvider` is the clock of tests; the hand-made `FakeClock` is gone. The rules are in
+  `docs/TESTING.md`.
+- Where "nothing happens" has to be shown, the product offers a signal. `PoolRunOptions.TriageAheadIdle` reports a
+  turn of the background triage in which it started nothing. Production code does not set it.
+- Tests that change PATH or environment variables run alone in their test host (`ProcessState`), and so does the
+  long-input test of the secret redactor (`RunsAlone`).
+- `tests/xunit.runner.json` limits each test host to eight threads. The owner approved the edits of the test
+  project files and the `Microsoft.Extensions.TimeProvider.Testing` package for this task.
+
+Consequences: the CLI test project is slower (rough figures are in that note). A wait for something that
+never happens now ends after three minutes with its description. Whether the suite is stable next to other copies is
+checked by a person after the merge.
+
+## D-065 A continued task keeps its work over a conflict, and an open slice review (accepted, 2026-12-01)
+
+Context: a retry whose merge with the base conflicted started clean, even with every slice committed. A slice counts
+as done before its review, so a run stopped during that review or its fix went on to the next slice without the
+findings; a usage limit during the fix undid it.
+
+Decision:
+- On a conflict an implementer run resolves it, then build and tests run. Only an unresolved conflict starts clean;
+  the kept branch stays. A failed command after a resolved conflict is a finding for the next round, not a reason to
+  start clean: the kept work may have been unfinished. A limit or a lost sign-in ends the attempt and drops nothing.
+- The checkpoint holds the open slice review. Without an answer the slice is reviewed again; findings go to the next
+  slice, and into `REJECTED.md` when that slice is rejected. A limit during the fix keeps the edits and ends the run.
+
+Consequences: a retry after a conflict can cost one agent run and one build and test before it fails over to a clean
+start. A fix that ran and did not pass the checks is still undone; the final review reads the whole change.
+
+## D-066 The sign-in, the account check and the agent runs read the same Claude Code sign-in (accepted, 2026-12-01)
+
+Context: on 1 Dec 2026 a colleague on a Mac signed in from Settings and still got "Not logged in" from triage; the
+account block said "not signed in". "Sign in again" opens a Terminal, which has everything the shell profile sets.
+The check and the agent runs start `claude` with an allow-list environment that dropped `CLAUDE_CONFIG_DIR`,
+`CLAUDE_SECURESTORAGE_CONFIG_DIR`, `USER` and `LOGNAME`. In Claude Code the config folder variables move the stored
+sign-in (on macOS they change the name of the keychain entry). The report does not show which of this happened there.
+
+Decision:
+- Every `claude` process also gets those four variables (`ClaudeEnvironment.AccountVariables`). None holds a
+  secret. Build and test commands do not get them.
+- On macOS the Terminal command sets or clears the two config folder variables as Autopilot has them, so a shell
+  profile cannot send the sign-in elsewhere. A folder set only in a shell profile is not used: Autopilot must be
+  started with the variable. On Windows and Linux the sign-in already inherits the environment of the site.
+- The real call of the account check has `--setting-sources ""`, like an agent run.
+- The account block names the program the agents start, their config folder and, while not signed in, the sign-in
+  command for exactly these. A sign-in error of an agent run ends with the same facts. `GET /api/claude/account`
+  has the new fields `executable`, `configFolder`, `configFolderVariable` and `signInCommand`.
+
+Passing the whole environment to `claude` was rejected: it would give agent shells the person's tokens and switch
+runs to API billing.
+
+Consequences: a person who set `CLAUDE_CONFIG_DIR` where Autopilot runs now has the agents on that folder instead
+of `~/.claude`. A sign-in that exists only through a user settings file now shows as not signed in, as the agent
+runs already saw it. The running pool and the site get this only after a restart with this build. The Mac behaviour
+is covered by tests of the commands and the environment; it was not run on a Mac.
+
+## D-067 Autopilot mode works off more parked tasks, and every attempt it adds can be undone (accepted, 2026-12-01)
+
+Context: on 1 Dec 2026 the Inbox held parks nobody had to decide. The re-check of parked tasks (task 583) put a
+task back only when a task it waited for had merged, or once after an infrastructure error. One task failed on a
+test that a later commit of the base had fixed. Others needed files outside the writable paths (`AGENTS.md`,
+`DECISIONS.md`, `CONTRIBUTING.md`), where no number of attempts could pass. One was already done and could only
+wait. Undo of a put-back also added the task to the pool again, instead of parking it. The owner approved the
+four parts below.
+
+Decision, all of it only in Autopilot mode:
+
+- **One extra attempt.** A task with used-up retries gets at most one attempt the pool adds, until a person puts it
+  back (`pool unpark`, **Retry**, or an answer on the Inbox). The failure count stays at `onFailure.retries`, so
+  one more failure parks it. The pool looks at a new park at once, and at a given park only once.
+- **Facts come from code.** `ParkEvidenceCollector` reads the run folder and git: the tests that failed also when
+  run alone, whether the task changed their files, newer commits of the base on those files, other runs in which
+  they were flaky, the reviewer's findings, and whether the gate said high risk. A high-risk change stays with a
+  person.
+- **The master suggests, code decides.** The master answers `base-fixed`, `unstable`, `real` or `person`.
+  `ParkReviewGuard` gives the attempt only when the facts agree. `base-fixed`: no failed test is the task's own,
+  each has a newer commit, and the master names one of them. `unstable`: no failed test is the task's own, and
+  each was flaky in another run. `real`: there are notes that cite a failed test or a finding. Anything else
+  stays, with one line that says why.
+- **Blocked files need no model.** A file is blocked when the agents cannot write it now, the last implementer
+  answer names it, and the hook refused it or the review points to it; a refused delete counts when no delete
+  command is allowed. The park reason says so first. Autopilot never widens its own rights. When a person allows
+  the write, the task gets its one attempt.
+- **Already done is verified, not closed.** Triage has a new field `alreadyDone`. Such a task is not put to the
+  master as a question. The master names a file, a line and a test for each acceptance criterion; code checks
+  that they exist and runs the named tests in a detached checkout of the base. The Inbox shows the result with
+  **Close task** and **Not done, build it**. Only a person closes.
+- **Undo restores the park.** Undo of a put-back takes the task out of the pool, restores its reason, category and
+  failure count, removes the master's note, and holds the task until a person puts it back. A running task is not
+  touched: pause the pool first. The CLI and the site use the same code.
+
+Parks with a `stayHuman` or always-ask category, a secret value in the text, a master that did not decide, or a
+suspected defect in Autopilot are not reviewed. The merge gate is unchanged. Each master run counts against the
+budget and the decision limit.
+
+Rejected: retrying every used-up task once without reading the failure (it repeats real failures at full cost), and
+letting the master close a done task (a wrong close is hard to notice).
+
+Consequences: the tables `pool_park_reviews` and `pool_put_back_undo` are created by the pool state store (D-030).
+A new used-up park costs up to one master run, and an already-done check also one test run. "Already done" parks of
+older builds are recognised by their text and triaged once more to get criteria. Verification needs a
+`dotnet test` command; with another one the criteria stay unproven. The close button exists only for local tasks.
+
+## D-068 The lists beside the panel are 340px wide, titles take 2 lines, a group shows progress (accepted, 2026-12-02)
+
+Context: with a task open, the Pipeline list was 340px and the Tasks list 459px (`minmax(380px, 1fr) minmax(0, 2fr)`,
+D-053). Both cut a title to one line, the Pipeline list had no `Last` column and an empty gap before `#id`, and a group
+row on the Tasks page showed the count of open tasks, which says little. The owner asked for one width and the mockup
+`docs/design/list-width-mockup.html` was approved.
+
+Decision:
+
+- **One width.** `.tasks-layout.has-detail` is `340px minmax(0, 1fr)`, as the Pipeline list.
+- **2-line titles.** `.tt-ttl` of the shared tree row is clamped to 2 lines; the row grows (`height: auto`, at least
+  `--h-control`).
+- **Pipeline list.** Each item shows the `Last` age before the ring, the head says `Work item` and `Last`, and the
+  chevron gap of the shared row is dropped for tasks (`noGap`).
+- **Group progress.** A group row shows a bar, closed tasks out of all its tasks (`progressEl`), in place of the count
+  of open tasks.
+
+Consequences: `treeTaskRow` takes `last` and `noGap`; `openCountEl` is replaced by `progressEl`. A list row is taller
+than one line when the title wraps, so the row height is no longer fixed beside the panel.

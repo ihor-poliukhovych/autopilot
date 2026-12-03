@@ -37,6 +37,18 @@ public sealed class PoolService(Workspace.Workspace workspace, string projectKey
         return removed;
     }
 
+    /// <summary>Removes an item on a connection the caller owns (so it can share a transaction). True when it was in the pool.</summary>
+    internal bool RemoveIn(SqliteConnection connection, string workItemId)
+    {
+        var removed = Db.Execute(connection, "DELETE FROM pool_items WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId)) > 0;
+        if (removed)
+        {
+            Renumber(connection, Ids(connection));
+        }
+
+        return removed;
+    }
+
     public IReadOnlyList<PoolEntry> List()
     {
         using var connection = workspace.Open();

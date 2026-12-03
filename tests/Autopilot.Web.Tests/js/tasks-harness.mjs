@@ -52,12 +52,13 @@ class FakeElement extends FakeNode {
 class FakeFragment extends FakeElement { constructor() { super('#fragment'); } }
 
 globalThis.Node = FakeNode;
+const liveSlot = new FakeElement('div'); // the header slot of the live indicator (task 654)
 globalThis.document = {
   createElement: t => new FakeElement(t),
   createElementNS: (_ns, t) => new FakeElement(t),
   createDocumentFragment: () => new FakeFragment(),
   createTextNode: t => new FakeText(t),
-  getElementById: () => new FakeElement('div'),
+  getElementById: id => (id === 'header-live' ? liveSlot : new FakeElement('div')),
   activeElement: null,
 };
 globalThis.localStorage = { getItem: () => null, setItem() {} };
@@ -73,6 +74,7 @@ const [, , scenario, dir] = process.argv;
 const tasks = await import(new URL('tasks.js', 'file:///' + dir.replace(/\\/g, '/') + '/').href);
 
 const calls = [];
+const sent = [];
 const state = { busy: false, triage: {} };
 const item = id => ({ id, title: `Task ${id}`, triage: null, lastRun: null, inPool: false });
 // The 'look-*' scenarios (#572) use a richer project: a group with two tasks, two loose tasks and a closed one.
@@ -94,15 +96,21 @@ const richTree = [
 globalThis.__api = {
   get: async path => {
     calls.push('GET ' + path.replace('/projects/k', ''));
+    if (path.endsWith('/pool/group/10/summary')) {
+      return { groupId: 10, title: 'Feedback loop', taskCount: 2, openCount: 2, doneCount: 0, toAddCount: 2, estimatedAgentRuns: 4,
+        integrationBranch: 'integration/20261201-group-10', message: null,
+        settings: { concurrency: 3, retries: 1, overlap: 'off', unattended: false, model: null, effort: null, maxAgentRuns: null, stopAtUsagePercent: 80, integrationEnabled: true, baseBranch: 'main' } };
+    }
+    if (state.jobs && path.includes('/jobs/')) return state.jobs(path);
     if (state.rich && path.endsWith('/tasks/tree')) return richTree;
     if (state.rich && (path.includes('/tasks?') || path.endsWith('/tasks'))) {
       return { page: 1, pageSize: 200, total: 4, items: richItems, counts: { all: 4, needsHuman: 1, agentReady: 2, notTriaged: 1, stale: 1 },
         status: { busy: false, owner: 'x' }, triageJobs: {}, activeJobs: {}, localTasks: true, legacyTaskFiles: false, cards: {} };
     }
     if (state.rich && path.endsWith('/tasks/2')) {
-      return { task: { id: '2', number: 2, title: 'Tracker adapter', body: 'Split of 178, part 3.', labels: ['P1', 'ui', 'depends-on:1'], state: 'open', closed: false,
+      return { task: { id: '2', number: 2, title: 'Tracker adapter', body: state.body ?? 'Split of 178, part 3.', labels: ['P1', 'ui', 'depends-on:1'], state: 'open', closed: false,
         author: 'ipoli', createdAt: '2026-11-28T12:18:00Z', updatedAt: at, parentNumber: 10 },
-        triage: { label: 'needs-human', risk: 'high', reason: 'Which tool first?', stale: false, triagedAt: at }, triageJob: null,
+        triage: { label: 'needs-human', risk: 'high', reason: 'Which tool first?', stale: false, triagedAt: at, acceptanceCriteria: state.criteria }, triageJob: null,
         comments: [{ author: 'ipoli', body: 'Split first.', createdAt: at }], history: [{ summary: 'Task created.', createdAt: at }] };
     }
     if (path.endsWith('/tasks/tree')) return [{ id: 1, title: 'Task 1', status: 'not started', children: [] }, { id: 2, title: 'Task 2', status: 'not started', children: [] }];
@@ -112,13 +120,14 @@ globalThis.__api = {
         // Task 1 went through the pipeline, task 2 did not.
         cards: { 1: { dots: [], stages: [], detail: { meta: [], result: '-', note: '-' }, outsideAutopilot: false }, 2: { dots: [], stages: [], detail: { meta: [], result: '-', note: '-' }, outsideAutopilot: true } } };
     }
+    if (path.endsWith('/setup')) return { writablePaths: ['src/**', 'tests/**'] };
     if (path.endsWith('/tasks/9/card')) return { item: { id: 9, title: 'Task nine', lastRun: null }, card: { dots: [], stages: [], detail: { meta: [], result: '-', note: '-' }, outsideAutopilot: false } };
     const m = /\/tasks\/(\d+)$/.exec(path);
     if (m) return { task: { id: Number(m[1]), number: Number(m[1]), title: `Task ${m[1]}`, body: '', labels: [], state: 'open', closed: false, author: 'me', createdAt: null }, triage: null, triageJob: null, comments: [], history: [] };
     throw new Error('unexpected ' + path);
   },
-  post: async path => { calls.push('POST ' + path.replace('/projects/k', '')); return {}; },
-  put: async path => { calls.push('PUT ' + path.replace('/projects/k', '')); return {}; },
+  post: async (path, b) => { calls.push('POST ' + path.replace('/projects/k', '')); sent.push({ path, body: b }); if (state.failPost) throw new Error('The server said no.'); return state.post ? state.post(path, b) : {}; },
+  put: async (path, b) => { calls.push('PUT ' + path.replace('/projects/k', '')); sent.push({ path, body: b }); return {}; },
 };
 
 const lists = () => calls.filter(c => c.startsWith('GET /tasks?') || c === 'GET /tasks').length;
@@ -131,6 +140,7 @@ const mount = async rest => {
   return { view, stop };
 };
 const buttonText = (view, text) => view.querySelectorAll('.tb-btn').find(b => b.textContent === text);
+const tags = (el, tag) => walk(el).filter(e => e.tagName === tag);
 const walk = (el, out = []) => { for (const c of el.children || []) if (c instanceof FakeElement) { out.push(c); walk(c, out); } return out; };
 const ids = view => view.querySelectorAll('.tt-item').map(r => r.dataset.id);
 const tick = (chip, value) => { const box = walk(chip).find(e => e.tagName === 'input' && e.value === value); box.checked = true; box.fire('change'); };
@@ -143,7 +153,7 @@ switch (scenario) {
     const rows = view.querySelectorAll('.tt-item');
     rows[1].fire('click'); await settle();             // select another task: the detail loads, the list does not
     const afterSelect = { lists: lists(), trees: trees() };
-    view.querySelectorAll('.refresh')[0].fire('click'); await settle();
+    liveSlot.querySelectorAll('.refresh')[0].fire('click'); await settle();
     const afterRefresh = { lists: lists(), trees: trees() };
     stop();
     result = { afterOpen, afterSelect, afterRefresh, timers: intervals.length };
@@ -244,12 +254,12 @@ switch (scenario) {
     search.value = 'gate'; search.fire('input'); await settle();
     const searched = ids(view);
     search.value = ''; search.fire('input'); await settle();
-    view.querySelectorAll('.tb-stat').find(b => b.textContent.startsWith('Agent-ready')).fire('click'); await settle();
+    view.querySelectorAll('.tb-stat').find(b => b.textContent.startsWith('Ready')).fire('click'); await settle();
     const statPick = ids(view);
     view.querySelectorAll('.tb-clear')[0].fire('click'); await settle();
     tick(chip('state'), 'closed'); await settle();
     const withClosed = ids(view);
-    const live = view.querySelectorAll('.live').length;
+    const live = liveSlot.querySelectorAll('.live').length;
     const refreshButtons = view.querySelectorAll('.tb-btn').filter(b => b.textContent === 'Refresh').length;
     stop();
     result = { chips, all, withClosed, needsPerson, set, shown, cleared, p2, flat, searched, statPick, live, refreshButtons, listsBefore, listsAfter: lists() };
@@ -272,6 +282,184 @@ switch (scenario) {
     const formText = form ? form.textContent : '';
     stop();
     result = { dts, dds, buttons, body, comments, formBefore, formText };
+    break;
+  }
+  case 'untriaged-next': {
+    // Task 597: a not-triaged task shows a "Run triage" button that starts triage and a hint line; a triaged one shows neither.
+    const part = (view, p) => walk(view).filter(e => e.getAttribute('data-part') === p);
+    const triageButton = view => walk(view).find(e => e.tagName === 'button' && ['run-triage', 'triage-task'].includes(e.getAttribute('data-action')));
+    const first = await mount(['2']);
+    const btn = triageButton(first.view);
+    const untriaged = { action: btn?.getAttribute('data-action'), text: btn?.textContent, hint: part(first.view, 'next-hint').map(e => e.textContent) };
+    btn.fire('click'); await settle();
+    const posts = sent.map(s => s.path);
+    first.stop();
+    state.rich = true;
+    const second = await mount(['2']);
+    const tbtn = triageButton(second.view);
+    const triaged = { action: tbtn?.getAttribute('data-action'), text: tbtn?.textContent, hint: part(second.view, 'next-hint').length };
+    second.stop();
+    result = { untriaged, triaged, posts };
+    break;
+  }
+  case 'at-page': {
+    // #601: the AT show as their own list under the story, the triage criteria in another list marked "from triage".
+    state.rich = true;
+    state.body = 'As a user I want X.\n\n## Acceptance tests\n\n- given a, when b, then c\n- given d, when e, then f\n';
+    state.criteria = ['It builds', 'It has tests'];
+    const { view, stop } = await mount(['2']);
+    const part = p => walk(view).filter(e => e.getAttribute('data-part') === p);
+    const rows = p => part(p).flatMap(l => walk(l).filter(e => e.hasClass('at-row')).map(r => r.textContent));
+    result = { story: part('task-body')[0]?.textContent, at: rows('at-list').filter(t => !t.includes('from triage')), triage: rows('triage-criteria'),
+      empty: part('at-empty').length, tags: walk(view).filter(e => e.hasClass('at-tag')).map(e => e.textContent),
+      block: part('at-block').map(e => e.textContent).join(' '),
+      badges: part('at-block').flatMap(b => walk(b).filter(e => e.hasClass('badge') || e.hasClass('chip') || e.hasClass('at-status'))).length };
+    stop();
+    break;
+  }
+  case 'at-empty': {
+    state.rich = true;
+    const { view, stop } = await mount(['2']);
+    const part = p => walk(view).filter(e => e.getAttribute('data-part') === p);
+    result = { empty: part('at-empty').map(e => e.textContent), lists: part('at-list').length, triage: part('triage-criteria').length, story: part('task-body')[0]?.textContent };
+    stop();
+    break;
+  }
+  case 'at-edit': {
+    state.rich = true;
+    state.body = 'Story text.\n\n## Acceptance tests\n\n- given a, when b, then c\n';
+    const { view, stop } = await mount(['2']);
+    walk(view).find(e => e.getAttribute('data-action') === 'edit-task').fire('click'); await settle();
+    const form = view.querySelectorAll('.task-edit')[0];
+    const part = p => walk(form).find(e => e.getAttribute('data-part') === p);
+    const textareas = walk(form).filter(e => e.tagName === 'textarea');
+    const loaded = { story: textareas[0].value, at: part('at-input').value, label: part('at-field').textContent, hint: part('at-input').getAttribute('placeholder') };
+    part('at-input').value = '  given 1, when 2, then 3 \n\n\ngiven 4, when 5, then 6\n';
+    form.fire('submit'); await settle();
+    const withAt = sent.at(-1).body.body;
+    part('at-input').value = '\n  \n';
+    form.fire('submit'); await settle();
+    const without = sent.at(-1).body.body;
+    stop();
+    result = { loaded, withAt, without };
+    break;
+  }
+  case 'at-new': {
+    const { view, stop } = await mount([]);
+    view.querySelectorAll('.tb-new')[0].fire('click'); await settle();
+    const form = walk(view).find(e => e.tagName === 'form' && e.hasClass('card'));
+    const part = p => walk(form).find(e => e.getAttribute('data-part') === p);
+    const fields = { label: part('at-field').textContent, hint: part('at-input').getAttribute('placeholder') };
+    const inputs = walk(form);
+    inputs.find(e => e.tagName === 'input' && e.getAttribute('maxlength')).value = 'T';
+    walk(form).filter(e => e.tagName === 'textarea')[0].value = 'The story';
+    part('at-input').value = 'given a, when b, then c\n\ngiven d, when e, then f';
+    form.fire('submit'); await settle();
+    const withAt = sent.at(-1).body.body;
+    const view2 = (await mount([])).view;
+    view2.querySelectorAll('.tb-new')[0].fire('click'); await settle();
+    const form2 = walk(view2).find(e => e.tagName === 'form' && e.hasClass('card'));
+    walk(form2).filter(e => e.tagName === 'textarea')[0].value = 'The story';
+    form2.fire('submit'); await settle();
+    const without = sent.at(-1).body.body;
+    stop();
+    result = { fields, withAt, without };
+    break;
+  }
+  case 'add-form-ok':
+  case 'add-form-fail': {
+    // #597: after a successful Add task the form is gone (a second press cannot add a duplicate); after a failed one it stays with its text.
+    state.failPost = scenario === 'add-form-fail';
+    const { view, stop } = await mount([]);
+    view.querySelectorAll('.tb-new')[0].fire('click'); await settle();
+    const form = walk(view).find(e => e.tagName === 'form' && e.hasClass('card'));
+    const open = () => walk(view).includes(form);
+    const opened = open();
+    walk(form).find(e => e.tagName === 'input' && e.getAttribute('maxlength')).value = 'My task';
+    walk(form).filter(e => e.tagName === 'textarea')[0].value = 'The story';
+    form.fire('submit'); form.fire('submit'); await settle(); // a second press while the request runs
+    const posts = sent.filter(s => s.path.endsWith('/tasks')).length;
+    result = { opened, stillOpen: open(), posts, title: walk(form).find(e => e.tagName === 'input' && e.getAttribute('maxlength')).value,
+      body: walk(form).filter(e => e.tagName === 'textarea')[0].value };
+    stop();
+    break;
+  }
+  case 'group-run-summary': {
+    // Task 269: the group panel has "Run pool for this group"; it opens a read-only summary with Cancel only and writes nothing.
+    state.rich = true;
+    const { view, stop } = await mount(['10']);
+    const button = walk(view).find(e => e.getAttribute('data-action') === 'run-pool-group');
+    const before = view.querySelectorAll('.card').filter(c => c.getAttribute('data-part') === 'group-run-summary').length;
+    button?.fire('click'); await settle();
+    const box = walk(view).find(e => e.getAttribute('data-part') === 'group-run-summary');
+    const buttons = box ? walk(box).filter(e => e.tagName === 'button').map(b => b.textContent) : [];
+    const writes = calls.filter(c => c.startsWith('POST') || c.startsWith('PUT'));
+    const text = box ? box.textContent : '';
+    const cancel = box ? walk(box).find(e => e.getAttribute('data-action') === 'cancel-group-run') : null;
+    cancel?.fire('click'); await settle();
+    const afterCancel = walk(view).filter(e => e.getAttribute('data-part') === 'group-run-summary').length;
+    stop();
+    result = { label: button?.textContent ?? null, before, buttons, text, writes, afterCancel, summaryCalls: calls.filter(c => c.includes('/pool/group/10/summary')) };
+    break;
+  }
+  case 'group-run-confirm': {
+    // Task 269, slice 2: opening the summary sends nothing; only the Confirm click posts the run.
+    state.rich = true;
+    const { view, stop } = await mount(['10']);
+    const button = walk(view).find(e => e.getAttribute('data-action') === 'run-pool-group');
+    button?.fire('click'); await settle();
+    const writesBefore = calls.filter(c => c.startsWith('POST') || c.startsWith('PUT'));
+    const confirm = walk(view).find(e => e.getAttribute('data-action') === 'confirm-group-run');
+    confirm?.fire('click'); await settle();
+    const writesAfter = calls.filter(c => c.startsWith('POST') || c.startsWith('PUT'));
+    const afterConfirm = walk(view).filter(e => e.getAttribute('data-part') === 'group-run-summary').length;
+    stop();
+    result = { writesBefore, writesAfter, afterConfirm };
+    break;
+  }
+  case 'bulk-triage': case 'triage-queue': {
+    // Task 526: Triage again queues the ticked tasks one at a time and shows "n of m"; a 409 from a running triage is waited out.
+    state.rich = true;
+    const queued = []; const seen = []; const active = new Set(); let maxActive = 0; let refused = 0;
+    let view, bar = () => view.querySelectorAll('.bulk-bar')[0];
+    state.post = async path => {
+      const m = /\/tasks\/(\d+)\/triage$/.exec(path);
+      if (!m) return {};
+      if (scenario === 'triage-queue' && queued.length === 1 && refused === 0) { refused++; throw Object.assign(new Error('Task 3 is being triaged.'), { status: 409 }); }
+      queued.push(m[1]);
+      active.add(m[1]); maxActive = Math.max(maxActive, active.size);
+      seen.push(bar().textContent);
+      return { id: 'j' + m[1], isActive: true, status: 'running' };
+    };
+    state.jobs = path => { const id = /j(\d+)$/.exec(path)[1]; active.delete(id); return { job: { id: 'j' + id, isActive: false, status: id === '4' ? 'failed' : 'succeeded', message: 'x' } }; };
+    ({ view } = await mount([]));
+    view.querySelectorAll('.tb-select')[0].fire('click'); await settle(); // Select turns the checkboxes on (task 646)
+    const checks = view.querySelectorAll('.tree-check');
+    const pick = id => { const c = checks.find(x => x.getAttribute('aria-label') === `Select #${id}`); c.checked = true; c.fire('click'); };
+    pick(3); pick(4); pick(1);
+    const buttons = tags(bar(), 'button').map(b => b.textContent);
+    const before = lists();
+    const run = tags(bar(), 'button').find(b => b.textContent === 'Triage again');
+    const clicked = run.fire('click');
+    await settle(); await settle(); await settle();
+    result = { buttons, queued, seen, maxActive, refused, listsAfter: lists() - before, barHidden: bar().hidden === true || bar().attrs.hidden !== undefined,
+      pageText: view.textContent.includes('409'), triageCalls: calls.filter(c => c.endsWith('/triage')) };
+    break;
+  }
+  case 'add-task': {
+    // Task 597: after Add task the form is cleared and closed, a second press adds nothing, and a not triaged row offers Run triage.
+    state.rich = true;
+    state.post = async path => { if (/\/tasks$/.test(path)) { await settle(); } return {}; };
+    const { view } = await mount([]);
+    view.querySelectorAll('.tb-new')[0].fire('click');
+    const formOf = () => tags(view, 'form').find(f => f.dataset.part === 'new-task-form');
+    const form = formOf();
+    const [title] = tags(form, 'input');
+    title.value = 'First task';
+    const submit = () => form.fire('submit');
+    submit(); submit(); await settle(); await settle();
+    const rowsWithRun = view.querySelectorAll('.tt-tri').map(b => b.textContent).filter(t => t === 'Not triaged'); // a not triaged row says so in one chip (task 646)
+    result = { posts: sent.filter(x => /\/tasks$/.test(x.path)).length, formOpen: !!formOf(), titleAfter: title.value, rowsWithRun, listsAfter: lists() };
     break;
   }
   default: throw new Error('unknown scenario ' + scenario);

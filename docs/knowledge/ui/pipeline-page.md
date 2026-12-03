@@ -3,7 +3,7 @@ title: The Pipeline page and the task detail panel
 kind: feature
 tags: [ui, pipeline, table, detail-panel, steps, cost, log]
 status: current
-updated: 2026-11-29
+updated: 2026-12-02
 sources: [571, 570, 406, 366, 451, 452]
 roles: [implementer, reviewer]
 ---
@@ -15,14 +15,19 @@ table row, the compact list item, the mini stepper and its label, the stats, the
 
 ## The page
 
-- **Bar**: the counts (Work items, Running, Needs you from the Inbox, Drafts to review, Not started, Stale triage)
+- **Bar**: the counts (Work items, Running, Needs you, Drafts to review, Not started, Stale triage)
   and the live indicator (reads every 10 s).
 - **Filters**: the shared chips State, Step, Next, Label and Owner, Running only, Clear, the search (#id or title
   words) and "N of M". All filters work on the loaded list; nothing is sent to the server.
 - **Table** (no task open): Work item, Next, Autopilot steps, Cost, Last. The header sorts by column and the choice is
   kept per project (`autopilot.pipeline.columns.<key>`); with no choice the activity order applies. A refresh keeps the
   row order; only a page load or a header click sorts again.
-- **Compact list** (a task open): 340 px beside the panel; the clicked task keeps its place on the screen.
+- **Compact list** (a task open): 340 px beside the panel; the clicked task keeps its place on the screen. Each item is
+  the one-line tree row of the Tasks list (`treeTaskRow` in `js/task-row.js`, task 586, `listItem` calls it): `#id`, the
+  title on up to 2 lines (D-068), the `Last` age (`ageText`, the head of the list says `Work item` and `Last`) and the status
+  ring at the right end (fills by steps done, colour of the current step, tooltip "Step 3 of 8: Gate · failed"). The row
+  has no chevron gap (`noGap`), so `#id` starts at the left edge. No step dots or label line in it. The Tasks list is
+  340 px too. The wide table keeps the mini stepper.
 
 The dot states: done green, the current one pulses green while an agent runs it (also over a failed stage being
 retried), red while it waits for a person, otherwise empty. The label under the dots: "Implement · Gate" while it
@@ -56,3 +61,13 @@ stats bar adds "Person agrees with gate" once a person has recorded a decision.
 
 `PipelineCard.Cost` is the sum of `agent_runs.cost_usd` for the task (`AgentRunStore.CostByTask`), shown as `$7.85`
 or `$12` from $10. `PoolRunningView.Slot` names the pool slot shown in the Next column.
+
+## Lists and task page redesign (task 646)
+
+- **Wide list**: Task, Autopilot steps (the shared step dots), Updated; the same 52px row as the Tasks list, no Triage
+  column. The compact list beside the panel is the same card as on the Tasks page.
+- **Task page pipeline**: step names above, big circles on one line, under each step an always-open list of sub-step pills
+  (done bold with a green dot, not run grey and hollow, running a green pill, failed a red pill, repeats "×2", times only in
+  tooltips). There is no dropdown and no Implement summary line.
+- **Cost**: "Cost $X at API prices" in the title, one row per run (name, when, price on the right).
+  **Log**: one block per step with its time span, a bar on the left and a dark monospace block with one line per event.

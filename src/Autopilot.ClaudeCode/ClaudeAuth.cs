@@ -8,6 +8,22 @@ namespace Autopilot.ClaudeCode;
 public sealed record ClaudeAuthStatus(bool LoggedIn, string? Email, string? Subscription, string? Plan, string? Problem);
 
 /// <summary>
+/// Which program the agent runs start and where it looks for its sign-in: what a person needs when a sign-in is not
+/// seen. <paramref name="ConfigFolderVariable"/> names the variable that set the folder, null for the default one.
+/// </summary>
+public sealed record ClaudeAccountSetup(string? Executable, string ConfigFolder, string? ConfigFolderVariable, string SignInCommand)
+{
+    /// <summary>The same facts as sentences, for an agent error.</summary>
+    public string Explain() =>
+        $"The agent started \"{Executable ?? "claude"}\" with the config folder \"{ConfigFolder}\" "
+        + (ConfigFolderVariable is null
+            ? "(the default: CLAUDE_CONFIG_DIR is not set where Autopilot runs). "
+            : $"(from {ConfigFolderVariable} where Autopilot runs). ")
+        + "A sign-in made with another program or config folder is not seen. Open Settings, Claude Code account, and press "
+        + $"Check again. To sign in for the agents by hand, run: {SignInCommand}";
+}
+
+/// <summary>
 /// Reads and renews the Claude Code sign-in that every agent run uses. The sign-in belongs to the computer,
 /// not to a project: it lives in the Claude Code config folder of the user.
 /// </summary>
@@ -15,6 +31,44 @@ public static class ClaudeAuth
 {
     /// <summary>The command a person runs to sign in again.</summary>
     public const string LoginCommand = "claude auth login";
+
+    /// <summary>
+    /// The sign-in command a person can run by hand for the sign-in the agents read: the same program, and the config
+    /// folder variables set or cleared as they are where Autopilot runs, whatever the person's shell sets.
+    /// PowerShell on Windows, a POSIX shell elsewhere.
+    /// </summary>
+    public static string SignInCommand(string executable, LoginPlatform platform, Func<string, string?>? variable = null)
+    {
+        variable ??= Environment.GetEnvironmentVariable;
+        var values = ClaudeEnvironment.ConfigFolderVariables.Select(name => (Name: name, Value: variable(name))).ToList();
+        if (platform == LoginPlatform.Windows)
+        {
+            var sets = values.Select(v => $"$env:{v.Name}={(v.Value is null ? "$null" : "'" + v.Value.Replace("'", "''") + "'")}; ");
+            return $"{string.Concat(sets)}& '{executable.Replace("'", "''")}' auth login";
+        }
+
+        // env takes every -u before the first assignment.
+        var unset = values.Where(v => v.Value is null).Select(v => $"-u {v.Name}");
+        var set = values.Where(v => v.Value is not null).Select(v => $"{v.Name}={ShellQuote(v.Value!)}");
+        return string.Join(' ', ["env", .. unset, .. set, ShellQuote(executable), "auth", "login"]);
+    }
+
+    /// <summary>What the agent runs start and where it looks for the sign-in, read from this process.</summary>
+    public static ClaudeAccountSetup Setup(
+        string configuredExecutable, LoginPlatform? platform = null, Func<string, string?>? variable = null, string? home = null)
+    {
+        variable ??= Environment.GetEnvironmentVariable;
+        var executable = ClaudeExecutableResolver.Resolve(configuredExecutable);
+        var configured = variable("CLAUDE_CONFIG_DIR");
+        var moved = !string.IsNullOrEmpty(configured);
+        return new ClaudeAccountSetup(
+            executable,
+            moved ? configured! : Path.Combine(home ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"),
+            moved ? "CLAUDE_CONFIG_DIR" : null,
+            SignInCommand(executable ?? configuredExecutable, platform ?? CurrentPlatform, variable));
+    }
+
+    private static string ShellQuote(string value) => "'" + value.Replace("'", "'\\''") + "'";
 
     /// <summary>The prompt of the minimal real call that proves the agent can run.</summary>
     public const string ProbePrompt = "Reply with the single word OK.";
@@ -81,9 +135,9 @@ public static class ClaudeAuth
     }
 
     /// <summary>
-    /// Starts <c>claude</c> the way an agent run does: the same program, the allow-listed environment of
-    /// <see cref="ClaudeEnvironment"/> (no ANTHROPIC_* variables, so the subscription login is used) and the folder of
-    /// this process as working folder.
+    /// Starts <c>claude</c> the way an agent run does: the same program, the environment of
+    /// <see cref="ClaudeEnvironment"/> (the allow-list and the account variables, no ANTHROPIC_* variables, so the
+    /// subscription login is used) and the folder of this process as working folder.
     /// </summary>
     public static Task<ProcessResult> RunClaudeAsync(string executable, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken ct)
     {
@@ -93,7 +147,8 @@ public static class ClaudeAuth
             startInfo.ArgumentList.Add(argument);
         }
 
-        return ProcessRunner.RunAsync(startInfo, timeout, ct: ct, cleanEnvironment: true);
+        return ProcessRunner.RunAsync(
+            startInfo, timeout, ct: ct, cleanEnvironment: true, passEnvironment: ClaudeEnvironment.AccountVariables);
     }
 
     /// <summary>
@@ -117,7 +172,9 @@ public static class ClaudeAuth
             return status;
         }
 
-        var probe = await command(executable, ["-p", ProbePrompt, "--output-format", "json"], ProbeTimeout, ct).ConfigureAwait(false);
+        // No settings files, as in an agent run: a sign-in that only a settings file provides must not count.
+        var probe = await command(executable, ["-p", ProbePrompt, "--output-format", "json", "--setting-sources", ""], ProbeTimeout, ct)
+            .ConfigureAwait(false);
         return ProbeProblem(probe) is { } problem
             ? status with { LoggedIn = false, Problem = $"The profile says signed in, but a real call failed: {problem}" }
             : status;
@@ -256,7 +313,8 @@ public static class ClaudeAuth
         {
             try
             {
-                var shell = "'" + executable.Replace("'", "'\\''") + "' auth login";
+                // The new Terminal loads the shell profile, which may set another config folder than the agents get.
+                var shell = SignInCommand(executable, LoginPlatform.MacOs);
                 var script = "tell application \"Terminal\" to do script \"" + shell.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
                 var start = new ProcessStartInfo("osascript") { UseShellExecute = false, RedirectStandardError = true };
                 start.ArgumentList.Add("-e");

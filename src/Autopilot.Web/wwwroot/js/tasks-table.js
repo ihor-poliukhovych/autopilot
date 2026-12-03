@@ -1,6 +1,8 @@
-import { h, clear } from './dom.js';
+import { h, clear, append } from './dom.js';
 import { canMoveTo } from './tree.js';
-import { sortHeader, statusDot } from './ui.js';
+import { sortHeader } from './ui.js';
+import { chevronEl, needChipEl, taskCard, groupNode, kidsEl, ageText, shortWhen, lastOf } from './task-row.js';
+import { stepDots } from './stepdots.js';
 
 /**
  * The Tasks page list as one table (task 436): columns Task, Triage, Autopilot steps, Labels and Last.
@@ -8,18 +10,14 @@ import { sortHeader, statusDot } from './ui.js';
  * With a task open the same rows show as a narrow list beside the shared panel (CSS hides the wide columns).
  */
 
+/** The columns of the wide list (task 646): Labels only when the Columns menu turned them on. */
 export const COLUMNS = ['Task', 'Triage', 'Autopilot steps', 'Labels', 'Updated'];
 const SORT_KEYS = ['task', 'triage', 'steps', null, 'updated'];
+const columnsOf = showLabels => COLUMNS.map((text, i) => ({ text, i, sortKey: SORT_KEYS[i] })).filter(c => showLabels || c.i !== 3);
 
+export { shortWhen, lastOf };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const pad2 = n => String(n).padStart(2, '0');
-/** "13:02" for today, "27 Nov" for an earlier day (the Updated column). */
-export function shortWhen(iso, now = new Date()) {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toDateString() === now.toDateString() ? `${pad2(d.getHours())}:${pad2(d.getMinutes())}` : `${d.getDate()} ${MONTHS[d.getMonth()]}`;
-}
 /** "28 Nov 12:18" (the Task tab's dates). */
 export function dayTime(iso) {
   if (!iso) return '';
@@ -41,10 +39,11 @@ export function triagePill(item) {
  */
 export function stepsOf(card, job) {
   const dots = (card && card.dots) || [];
-  const cur = dots.find(d => d.state === 'problem') || dots.find(d => d.state === 'current');
+  const cur = dots.find(d => d.state === 'problem') || dots.find(d => d.state === 'paused') || dots.find(d => d.state === 'current');
   const tone = !cur ? 'idle'
     : cur.state === 'problem' ? 'bad'
       : job ? 'now'
+      : cur.state === 'paused' ? 'hold'
         : card.actionDue ? 'wait'
           : cur.step === 'Start' ? 'idle' : 'cur';
   const cls = d => d.state === 'done' ? 'ok' : (d === cur ? tone : '');
@@ -55,17 +54,8 @@ export function stepsOf(card, job) {
   return { dots: dots.map(d => ({ step: d.step, state: d.state, cls: cls(d) })), stage, tone: stage === 'Done' ? 'ok' : tone };
 }
 
-/** When the task last moved: its last run, else its triage. */
-export function lastOf(item) {
-  const r = item && item.lastRun;
-  return (r && (r.finishedAt || r.startedAt)) || (item && item.triage && item.triage.triagedAt) || null;
-}
-
 export const labelClass = l => /^P1$/i.test(l) ? 'p1' : /^P2$/i.test(l) ? 'p2' : '';
 const DEPENDS = /^depends-on[:-]/i;
-
-// The shared status dot (D-050) for each step: a failed step is "wait" (red), a step waiting its turn keeps an empty dot with a blue ring.
-const DOT_OF = { ok: 'ok', now: 'now', wait: 'wait', bad: 'wait' };
 
 /** Second line of a task row: the pool place, its parked mark and what it waits for. */
 function metaOf(item, node) {
@@ -77,35 +67,70 @@ function metaOf(item, node) {
   return parts.join(' · ');
 }
 
-/** A triage job of the row: running now, or the last one failed. */
-function triageNote(job) {
-  if (!job) return null;
-  if (job.isActive) return h('span', { class: 'tt-note now' }, 'triage running');
-  if (job.status === 'failed') return h('span', { class: 'tt-note bad', title: job.message || 'See the job log.' }, 'triage failed');
-  return null;
+/**
+ * The Triage cell of a row as three things (#639): one status chip, one grey reason sentence and one action.
+ * `action` is 'run' (never triaged), 'again' (triage failed or the verdict is out of date) or null. No new data:
+ * it reads the triage of the item and the last triage job.
+ */
+export function triageCellView(item, job) {
+  const pill = triagePill(item);
+  const t = item && item.triage;
+  const stale = !!(t && t.stale);
+  const failed = !!(job && !job.isActive && job.status === 'failed');
+  const running = !!(job && job.isActive);
+  const closed = !!(item && item.closed);
+  // One chip in plain words: Ready, Needs you, Not triaged. A verdict from older rules keeps its chip and gets the refresh mark.
+  const chip = pill.cls === 'ready' ? 'Ready' : pill.cls === 'human' ? 'Needs you' : 'Not triaged';
+  let reason = '';
+  let action = null;
+  let mark = null;
+  if (running) reason = 'Triage is running.';
+  else if (stale) {
+    mark = t.rulesChanged ? 'Triaged under older rules. Triage again to refresh.' : 'The task changed since triage. Triage again to refresh.';
+    reason = failed ? `Triage failed. ${mark}` : mark;
+    action = 'again';
+  } else if (failed) { reason = t ? 'Triage failed; the earlier verdict still stands.' : 'Triage failed; the task is not triaged yet.'; action = t ? 'again' : 'run'; }
+  else if (!t) action = 'run';
+  if (closed || running) action = null;
+  return { chip, cls: pill.cls, reason, action, mark, title: failed && job.message ? job.message : (reason || null) };
 }
 
-function stepsCell(s) {
-  return h('div', { class: 'tt-steps' },
-    h('ol', { class: 'tt-dots', 'aria-label': 'Autopilot steps' }, s.dots.map(d => {
-      const dot = statusDot(DOT_OF[d.cls] || '', `${d.step}: ${d.state}`);
-      if (d.cls === 'cur') dot.classList.add('cur');
-      return h('li', { class: `tt-step ${d.cls}`, title: `${d.step}: ${d.state}` }, dot);
-    })),
-    h('div', { class: `tt-stage ${s.tone}`, 'data-part': 'stage' }, s.stage));
+/** The tooltip of the amber dot: why a task waits (task 646 moves "parked · depends on" out of the row). */
+export function waitReason(node) {
+  const deps = (node && node.dependsOn) || [];
+  const list = deps.map(d => `#${d}`).join(', ');
+  if (node && node.parked) return deps.length ? `Parked: waits for ${list}` : 'Parked';
+  return deps.length ? `Waits for ${list}` : null;
+}
+
+/** The "26 of 29" bar of a group row. */
+function groupSum(c) {
+  const total = c.done + c.inProgress + c.needsYou + c.notStarted;
+  return h('div', { class: 'tt-gsum', 'data-part': 'group-sum' },
+    h('span', { class: 'tt-prog', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(c.done) },
+      h('s', {}, h('span', { style: `width:${total ? Math.round(100 * c.done / total) : 0}%` }))), `${c.done} of ${total}`);
 }
 
 /**
- * Draws the table into `box`. Rows are { node, item, depth } where node is a tree node (or null in a filtered list)
- * and item the list item. `opts`: cards, jobs, selectedId, expanded, onSelect(id), onMove(id, parentId), check(node), nodes.
+ * Draws the table into `box` (task 646). Rows are { node, item, depth } where node is a tree node (or null in a filtered list)
+ * and item the list item. The wide list has the columns Task, Triage, Autopilot steps and Updated (Labels when `showLabels`);
+ * a checkbox column exists only while `selectMode` is on. `opts`: onTriage, cards, jobs, expanded, onSelect(id), onMove(id, parentId),
+ * check(node), nodes, narrow (the compact tree of cards beside the panel), selectMode, showLabels.
  */
 export function renderTable(box, rows, opts) {
   clear(box);
-  const { cards = {}, jobs = {}, triageJobs = {}, expanded, onSelect, onMove, check, nodes = [], sort, onSort } = opts;
-  // The shared sortable header (D-050); its first cell is the lead column of the rows.
-  const head = sortHeader({
-    columns: [{ key: 'lead', text: '', sortable: false, cls: 'tt-lead' },
-      ...COLUMNS.map((text, i) => ({ key: SORT_KEYS[i] || `c${i}`, text, sortable: !!(SORT_KEYS[i] && onSort), align: i === 4 ? 'end' : null, cls: `tt-col tt-c${i}` }))],
+  const { narrow = false, cards = {}, jobs = {}, triageJobs = {}, expanded, onSelect, onMove, onTriage, check, nodes = [], sort, onSort, selectMode = false, showLabels = false } = opts;
+  box.classList.toggle('tt-compact', !!narrow);
+  box.classList.toggle('tt-select', !!selectMode && !narrow);
+  box.classList.toggle('tt-labels-on', !!showLabels && !narrow);
+  const cols = columnsOf(showLabels);
+  // The shared sortable header (D-050); its first cell is the checkbox column while Select is on.
+  const head = narrow ? sortHeader({
+    columns: [{ key: 'task', text: 'Task', sortable: !!onSort, cls: 'tt-col tt-c0' }, { key: 'updated', text: 'Updated', sortable: !!onSort, align: 'end', cls: 'tt-col tt-c4' }],
+    sort: sort || { key: null, dir: 'asc' }, onSort,
+  }) : sortHeader({
+    columns: [...(selectMode ? [{ key: 'lead', text: '', sortable: false, cls: 'tt-lead' }] : []),
+      ...cols.map(c => ({ key: c.sortKey || `c${c.i}`, text: c.text, sortable: !!(c.sortKey && onSort), align: c.i === 4 ? 'end' : null, cls: `tt-col tt-c${c.i}` }))],
     sort: sort || { key: null, dir: 'asc' }, onSort,
   });
   head.classList.add('tt-row');
@@ -123,69 +148,83 @@ export function renderTable(box, rows, opts) {
   }
   box.append(head);
 
+  // A row is dragged onto a group row to move into it.
+  const wireDrag = (row, id, node) => {
+    row.addEventListener('dragstart', ev => { ev.dataTransfer?.setData('text/plain', id); row.classList.add('dragging'); });
+    row.addEventListener('dragend', () => row.classList.remove('dragging'));
+    if (node) {
+      row.addEventListener('dragover', ev => { ev.preventDefault(); row.classList.add('drop'); });
+      row.addEventListener('dragleave', () => row.classList.remove('drop'));
+      row.addEventListener('drop', ev => {
+        ev.preventDefault(); row.classList.remove('drop');
+        const moved = ev.dataTransfer?.getData('text/plain');
+        if (moved && moved !== id && canMoveTo(nodes, moved, node.id)) onMove(moved, node.id);
+      });
+    }
+  };
+
+  const kids = [box]; // the container of each depth in the compact tree
   for (const { node, item, depth } of rows) {
     const id = String(node ? node.id : item.id);
     const isGroup = !!(node && node.counts);
     const open = isGroup && expanded ? expanded.get(node.id) : true;
     const title = node ? node.title : item.title;
-    const row = h('div', {
+    const onclick = () => onSelect(id);
+    const onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onSelect(id); } };
+    let row;
+    // The group pieces (chevron, open count, needs-you chip) are the same in both layouts.
+    const gc = isGroup ? node.counts : null;
+    const group = isGroup ? { open, done: gc.done, total: gc.done + gc.inProgress + gc.needsYou + gc.notStarted, needsYou: gc.needsYou, onToggle: () => { expanded.set(node.id, !open); opts.onRepaint?.(); } } : null;
+    if (narrow) {
+      // The compact list (task 646): groups are nodes, their children hang off a guide line in a container one level deeper.
+      const parent = kids[depth] || box;
+      const common = { id, title, onclick, onkeydown, attrs: { draggable: onMove ? 'true' : null } };
+      if (isGroup) {
+        row = groupNode({ ...common, group, depth });
+        parent.append(row);
+        if (open) { const k = kidsEl(); parent.append(k); kids[depth + 1] = k; } else kids[depth + 1] = null;
+      } else {
+        const waitsFor = waitReason(node);
+        row = taskCard({ ...common, closed: !!(node && node.closed), card: cards[id], running: jobs[id], item, waitsFor, age: item ? ageText(item) : '' });
+        parent.append(row);
+      }
+      if (onMove) wireDrag(row, id, isGroup ? node : null);
+      continue;
+    }
+    row = h('div', {
       class: `tt-row tt-item${isGroup ? ' tt-group' : ''}${depth ? ' tt-kid' : ''}${node && node.closed ? ' tt-closed' : ''}`,
       role: 'row', tabindex: '0', 'data-id': id, draggable: onMove ? 'true' : null,
-      style: depth ? `--depth:${depth}` : null,
-      onclick: () => onSelect(id),
-      onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onSelect(id); } },
+      style: depth ? `--depth:${depth}` : null, onclick, onkeydown,
     });
 
-    const lead = h('span', { class: 'tt-lead' }, check ? h('label', { class: 'tt-hit', onclick: ev => ev.stopPropagation() }, check(node || item)) : null,
-      isGroup ? h('button', {
-        type: 'button', class: 'tt-twist', 'aria-expanded': String(open), 'aria-label': `${open ? 'Collapse' : 'Expand'} #${id}`,
-        onclick: ev => { ev.stopPropagation(); expanded.set(node.id, !open); opts.onRepaint?.(); },
-      }, h('span', { 'aria-hidden': 'true' }, open ? '▾' : '▸')) : null);
-
-    let metaLine;
-    if (isGroup) {
-      const c = node.counts;
-      const total = c.done + c.inProgress + c.needsYou + c.notStarted;
-      metaLine = h('div', { class: 'tt-meta' }, h('span', {}, `${node.kind || 'group'} · ${total} ${total === 1 ? 'task' : 'tasks'}`),
-        h('span', { class: 'tt-prog', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(c.done) },
-          h('s', {}, h('span', { style: `width:${total ? Math.round(100 * c.done / total) : 0}%` })), `${c.done} of ${total} done`));
-    } else {
-      const meta = metaOf(item, node);
-      metaLine = meta ? h('div', { class: 'tt-meta' }, meta) : null;
-    }
-
-    const pill = item && !isGroup ? triagePill(item) : null;
-    const stale = item && item.triage && item.triage.stale;
-    // A group, or a closed task (the tree has it, the list of open items does not), shows its tree status instead of dots.
-    const status = n => h('div', { class: 'tt-steps' }, h('div', { class: `tt-stage ${n.status === 'needs you' ? 'wait' : n.status === 'done' ? 'ok' : 'idle'}`, 'data-part': 'stage' }, n.closed && !n.counts ? 'Done · closed' : n.status));
-    const steps = isGroup || (!item && node) ? status(node) : stepsCell(stepsOf(cards[id], jobs[id]));
+    const view = item && !isGroup ? triageCellView(item, triageJobs[id]) : null;
+    const meta = !isGroup ? metaOf(item, node) : '';
+    const card = cards[id];
+    const hasDots = !!(card && card.dots && card.dots.length);
+    // A task shows the shared step dots; a closed task (the tree has it, the list of open items does not) shows its tree status.
+    const steps = isGroup ? groupSum(node.counts)
+      : hasDots ? stepDots(card, jobs[id], { waitsFor: waitReason(node) })
+        : h('div', { class: `tt-stage ${node && node.status === 'done' ? 'ok' : 'idle'}`, 'data-part': 'stage' }, node ? (node.closed ? 'Done · closed' : node.status) : '');
     const labels = ((item && item.labels) || []).filter(l => !DEPENDS.test(l));
     const when = isGroup ? null : lastOf(item);
+    const c = isGroup ? gc : null;
+    const total = c ? c.done + c.inProgress + c.needsYou + c.notStarted : 0;
 
-    row.append(lead,
+    append(row, [
+      selectMode ? h('span', { class: 'tt-lead' }, check ? h('label', { class: 'tt-hit', onclick: ev => ev.stopPropagation() }, check(node || item)) : null) : null,
       h('div', { class: 'tt-col tt-c0 tt-task' },
-        h('div', { class: 'tt-title' }, h('span', { class: 'tt-id' }, `#${id}`), h('span', { class: 'tt-ttl', title }, title)),
-        metaLine),
-      h('div', { class: 'tt-col tt-c1' }, pill ? h('span', { class: `tt-tri ${pill.cls}` }, h('i', { 'aria-hidden': 'true' }), pill.text) : null,
-        stale ? h('span', { class: 'tt-stale', title: 'The text changed since triage' }, 'stale') : null,
-        triageNote(triageJobs[id])),
+        h('div', { class: 'tt-title' }, chevronEl(id, group), h('span', { class: 'tt-id' }, `#${id}`),
+          h('span', { class: 'tt-ttl', title: meta ? `${title}\n${meta}` : title }, title),
+          isGroup ? h('span', { class: 'tt-count' }, `· ${total} ${total === 1 ? 'task' : 'tasks'}`) : null, needChipEl(group))),
+      h('div', { class: 'tt-col tt-c1' }, view ? h('span', { class: 'tt-tri-wrap', title: view.title }, h('span', { class: `tt-tri ${view.cls}`, 'data-part': 'tri-chip' }, h('i', { 'aria-hidden': 'true' }), view.chip),
+        // The refresh mark is the existing "Triage again" call (task 597, 639), as a small icon button with the tooltip.
+        view.mark ? h('button', { type: 'button', class: 'tt-refresh', 'data-part': 'tri-refresh', 'data-action': 'triage-again', 'aria-label': view.mark, title: view.mark,
+          onclick: ev => { ev.stopPropagation(); if (onTriage) onTriage(ev.currentTarget, id); } }, '↻') : null) : null),
       h('div', { class: 'tt-col tt-c2' }, steps),
-      h('div', { class: 'tt-col tt-c3 tt-labels' }, labels.map(l => h('span', { class: `tt-label ${labelClass(l)}` }, l))),
-      h('div', { class: 'tt-col tt-c4 tt-last', title: when || null }, shortWhen(when)));
+      showLabels ? h('div', { class: 'tt-col tt-c3 tt-labels' }, labels.map(l => h('span', { class: `tt-label ${labelClass(l)}` }, l))) : null,
+      h('div', { class: 'tt-col tt-c4 tt-last', title: when || null }, isGroup ? '' : jobs[id] ? 'running' : shortWhen(when))]);
 
-    if (onMove) {
-      row.addEventListener('dragstart', ev => { ev.dataTransfer?.setData('text/plain', id); row.classList.add('dragging'); });
-      row.addEventListener('dragend', () => row.classList.remove('dragging'));
-      if (isGroup) {
-        row.addEventListener('dragover', ev => { ev.preventDefault(); row.classList.add('drop'); });
-        row.addEventListener('dragleave', () => row.classList.remove('drop'));
-        row.addEventListener('drop', ev => {
-          ev.preventDefault(); row.classList.remove('drop');
-          const moved = ev.dataTransfer?.getData('text/plain');
-          if (moved && moved !== id && canMoveTo(nodes, moved, node.id)) onMove(moved, node.id);
-        });
-      }
-    }
+    if (onMove) wireDrag(row, id, isGroup ? node : null);
     box.append(row);
   }
 }

@@ -28,12 +28,29 @@ public sealed record PoolDecision(
 /// <summary>A task the pool left for a person.</summary>
 public sealed record ParkedTask(string WorkItemId, string? Category, string Reason, DateTimeOffset ParkedAt);
 
+/// <summary>
+/// What the re-check remembers about a parked task until a person puts it back. <paramref name="ExtraAttemptUsed"/>:
+/// it had its one automatic attempt after used-up retries. <paramref name="Held"/>: a person undid a put-back, so the
+/// pool leaves it. <paramref name="ReviewedParkedAt"/>: the park the master has looked at. <paramref name="Blocked"/>:
+/// the files the agents could not write. <paramref name="DoneProven"/>: for "already done", whether all of it was
+/// proven; null when it was not checked.
+/// </summary>
+public sealed record ParkReviewState(bool ExtraAttemptUsed, bool Held, DateTimeOffset? ReviewedParkedAt, IReadOnlyList<string> Blocked, bool? DoneProven)
+{
+    public static ParkReviewState None { get; } = new(false, false, null, [], null);
+}
+
+/// <summary>How a task stood before a put-back: its park, its counted failures and the note the put-back added.</summary>
+public sealed record PutBackUndo(string? Category, string Reason, int Failures, string? Note);
+
 /// <summary>The stage words a running slot carries. A reviewer stage reads "reviewer round N".</summary>
 public static class PoolStages
 {
     public const string Triage = "triage";
     public const string Implementer = "implementer";
     public const string Gate = "gate";
+    public const string Research = "research";
+    public const string Spec = "spec";
     public const string MergeWait = "waiting to merge";
     public const string Merging = "merging";
 
@@ -48,8 +65,28 @@ public sealed record PoolSlot(string WorkItemId, string State, string? Detail, D
 
 public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeOffset CreatedAt)
 {
+    /// <summary>"Pause now": the running tasks are stopped too.</summary>
+    public bool StopsRunning => PoolStateStore.StopsRunningTasks(this);
+
+    /// <summary>A start is installed in the operating system's scheduler for the end of this pause. Filled in for the UI.</summary>
+    public bool RestartScheduled { get; init; }
+
     /// <summary>The pause is about the Claude Code account (usage limit, sign-in): the UI offers to sign in with another account.</summary>
     public bool AccountProblem => Evals.InfrastructureErrors.IsAccountProblem(Reason);
+
+    /// <summary>The pause is a usage limit of the account: it ends at <see cref="RetryAt"/>. A sign-in error needs a person.</summary>
+    public bool IsUsageLimit => string.Equals(Reason, Evals.UsageLimit.Reason, StringComparison.Ordinal);
+
+    /// <summary>How long a pause lasts, as the pool events and the report name it: "until 19:00, 97 minutes".</summary>
+    public static string Length(DateTimeOffset retryAt, DateTimeOffset from, TimeZoneInfo zone)
+    {
+        var minutes = Math.Max(0, (int)Math.Ceiling((retryAt - from).TotalMinutes));
+        return $"until {ResetTime(retryAt, zone)}, {minutes} minute{(minutes == 1 ? string.Empty : "s")}";
+    }
+
+    /// <summary>The reset time as HH:mm in <paramref name="zone"/>.</summary>
+    public static string ResetTime(DateTimeOffset retryAt, TimeZoneInfo zone) =>
+        TimeZoneInfo.ConvertTime(retryAt, zone).ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
 }
 
 /// <summary>
@@ -286,12 +323,154 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             ("$k", projectKey), ("$i", workItemId), ("$c", category), ("$r", reason), ("$t", Db.Stamp(at)));
     }
 
-    /// <summary>A person puts the task back: it gets its retries again.</summary>
+    /// <summary>
+    /// A person puts the task back: it gets its retries again, and what the re-check remembers about it (the one
+    /// extra attempt, the hold of an undone put-back) is forgotten.
+    /// </summary>
     public bool Unpark(string workItemId)
     {
         ClearFailures(workItemId);
+        ClearParkReview(workItemId);
+        ClearMasterAnswers(workItemId);
+        return RemoveParked(workItemId);
+    }
+
+    // ---------- answers of the master that left the task needs-human ----------
+
+    // The store creates the table itself, like pool_park_reviews (D-030).
+    private const string CreateMasterAnswers = """
+        CREATE TABLE IF NOT EXISTS pool_master_answers (
+            project_key  TEXT NOT NULL,
+            work_item_id TEXT NOT NULL,
+            answers      INTEGER NOT NULL,
+            PRIMARY KEY (project_key, work_item_id)
+        );
+        """;
+
+    /// <summary>How many answers of the master left this task needs-human since a person last put it back.</summary>
+    public int MasterAnswersLeftOpen(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateMasterAnswers);
+        return Db.Query(connection, r => r.GetInt32(0),
+            "SELECT answers FROM pool_master_answers WHERE project_key = $k AND work_item_id = $i",
+            ("$k", projectKey), ("$i", workItemId)).FirstOrDefault();
+    }
+
+    /// <summary>Counts one more answer of the master after which triage still said needs-human; returns the new count.</summary>
+    public int CountMasterAnswerLeftOpen(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateMasterAnswers);
+        Db.Execute(connection,
+            "INSERT INTO pool_master_answers (project_key, work_item_id, answers) VALUES ($k, $i, 1) "
+            + "ON CONFLICT (project_key, work_item_id) DO UPDATE SET answers = answers + 1",
+            ("$k", projectKey), ("$i", workItemId));
+        return Db.Query(connection, r => r.GetInt32(0),
+            "SELECT answers FROM pool_master_answers WHERE project_key = $k AND work_item_id = $i",
+            ("$k", projectKey), ("$i", workItemId)).First();
+    }
+
+    /// <summary>Forgets the count: a person put the task back, or an answer made it agent-ready.</summary>
+    public void ClearMasterAnswers(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateMasterAnswers);
+        Db.Execute(connection, "DELETE FROM pool_master_answers WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
+    }
+
+    /// <summary>Takes the park entry away and nothing else. The re-check uses it: what it remembers about the task stays.</summary>
+    public bool RemoveParked(string workItemId)
+    {
         using var connection = workspace.Open();
         return Db.Execute(connection, "DELETE FROM pool_parked WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId)) > 0;
+    }
+
+    // ---------- what the re-check of parked tasks remembers ----------
+
+    // The store creates both tables itself, like pool_task_failures (D-030).
+    private const string CreateParkReviews = """
+        CREATE TABLE IF NOT EXISTS pool_park_reviews (
+            project_key  TEXT NOT NULL,
+            work_item_id TEXT NOT NULL,
+            extra_used   INTEGER NOT NULL,
+            held         INTEGER NOT NULL,
+            reviewed_at  TEXT NULL,
+            blocked      TEXT NOT NULL,
+            done_proven  INTEGER NULL,
+            PRIMARY KEY (project_key, work_item_id)
+        );
+        CREATE TABLE IF NOT EXISTS pool_put_back_undo (
+            project_key TEXT NOT NULL,
+            decision_id INTEGER NOT NULL,
+            category    TEXT NULL,
+            reason      TEXT NOT NULL,
+            failures    INTEGER NOT NULL,
+            note        TEXT NULL,
+            PRIMARY KEY (project_key, decision_id)
+        );
+        """;
+
+    /// <summary>What the re-check remembers about a task; <see cref="ParkReviewState.None"/> when it remembers nothing.</summary>
+    public ParkReviewState ParkReview(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateParkReviews);
+        return Db.Query(connection,
+            r => new ParkReviewState(
+                r.GetInt64(0) != 0, r.GetInt64(1) != 0, Db.ParseStampOrNull(r, 2),
+                r.GetString(3).Split('\n', StringSplitOptions.RemoveEmptyEntries),
+                r.IsDBNull(4) ? null : r.GetInt64(4) != 0),
+            "SELECT extra_used, held, reviewed_at, blocked, done_proven FROM pool_park_reviews WHERE project_key = $k AND work_item_id = $i",
+            ("$k", projectKey), ("$i", workItemId)).FirstOrDefault() ?? ParkReviewState.None;
+    }
+
+    public void SetParkReview(string workItemId, ParkReviewState review)
+    {
+        ArgumentNullException.ThrowIfNull(review);
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateParkReviews);
+        Db.Execute(connection,
+            "INSERT INTO pool_park_reviews (project_key, work_item_id, extra_used, held, reviewed_at, blocked, done_proven) VALUES ($k, $i, $e, $h, $r, $b, $d) "
+            + "ON CONFLICT (project_key, work_item_id) DO UPDATE SET extra_used = $e, held = $h, reviewed_at = $r, blocked = $b, done_proven = $d",
+            ("$k", projectKey), ("$i", workItemId), ("$e", review.ExtraAttemptUsed ? 1 : 0), ("$h", review.Held ? 1 : 0),
+            ("$r", review.ReviewedParkedAt is { } at ? Db.Stamp(at) : null), ("$b", string.Join('\n', review.Blocked)),
+            ("$d", review.DoneProven is { } proven ? (proven ? 1 : 0) : null));
+    }
+
+    private void ClearParkReview(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateParkReviews);
+        Db.Execute(connection, "DELETE FROM pool_park_reviews WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
+    }
+
+    /// <summary>Keeps how the task stood before a put-back, so Undo can restore it.</summary>
+    public void SetPutBackUndo(long decisionId, PutBackUndo undo)
+    {
+        ArgumentNullException.ThrowIfNull(undo);
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateParkReviews);
+        Db.Execute(connection,
+            "INSERT OR REPLACE INTO pool_put_back_undo (project_key, decision_id, category, reason, failures, note) VALUES ($k, $d, $c, $r, $f, $n)",
+            ("$k", projectKey), ("$d", decisionId), ("$c", undo.Category), ("$r", undo.Reason), ("$f", undo.Failures), ("$n", undo.Note));
+    }
+
+    public PutBackUndo? PutBackUndoOf(long decisionId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateParkReviews);
+        return Db.Query(connection, r => new PutBackUndo(Db.StringOrNull(r, 0), r.GetString(1), r.GetInt32(2), Db.StringOrNull(r, 3)),
+            "SELECT category, reason, failures, note FROM pool_put_back_undo WHERE project_key = $k AND decision_id = $d",
+            ("$k", projectKey), ("$d", decisionId)).FirstOrDefault();
+    }
+
+    /// <summary>Takes one note of a task away again, when the put-back that wrote it is undone.</summary>
+    public void RemoveNote(string workItemId, string note)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, "DELETE FROM pool_task_notes WHERE project_key = $k AND work_item_id = $i AND note = $n",
+            ("$k", projectKey), ("$i", workItemId), ("$n", note));
     }
 
     public IReadOnlyList<ParkedTask> Parked()
@@ -419,7 +598,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         {
             var seen = lastBeat ?? slot.Since;
             Db.Execute(connection, "UPDATE pool_status SET state = 'interrupted', detail = $d WHERE project_key = $k AND work_item_id = $i",
-                ("$d", $"The run was interrupted: no sign of life since {seen.ToLocalTime():HH:mm}. The task is still in the pool and starts again with the next run."),
+                ("$d", $"The run was interrupted: no sign of life since {seen.ToLocalTime():HH:mm}. The task is still in the pool; the next run continues from the work saved so far."),
                 ("$k", projectKey), ("$i", slot.Id));
             interrupted.Add(slot.Id);
         }
@@ -471,18 +650,27 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     /// <summary>The reason of a pause a person asked for. Such a pause has no retry time and never expires.</summary>
     public const string PersonPauseReason = "Paused by a person";
 
+    /// <summary>The reason of a person pause that also stops the tasks already running ("Pause now").</summary>
+    public const string PersonPauseNowReason = "Paused by a person, running tasks stopped";
+
     /// <summary>The sub-status shown while a person pause waits for the tasks that already started.</summary>
     public const string FinishingCurrentTasks = "finishing current tasks";
 
     /// <summary>
-    /// Records a pause a person asked for. Does nothing when the pool is already paused: a budget or infrastructure
-    /// pause keeps its retry time, a person pause stays as it is. Returns true when the pause was newly set.
+    /// Records a pause a person asked for. With <paramref name="now"/> the tasks already running are stopped too,
+    /// and it takes the place of any other pause. Without it, it takes the place of a usage limit pause only (so the
+    /// start scheduled for the reset does nothing); a budget or other infrastructure pause keeps its retry time, and
+    /// a person pause stays as it is. Returns true when the pause was newly set or changed.
     /// </summary>
-    public bool PauseByPerson(DateTimeOffset at)
+    public bool PauseByPerson(DateTimeOffset at, bool now = false)
     {
         using var connection = workspace.Open();
-        return Db.Execute(connection, "INSERT OR IGNORE INTO pool_pause (project_key, reason, retry_at, created_at) VALUES ($k, $r, NULL, $t)",
-            ("$k", projectKey), ("$r", PersonPauseReason), ("$t", Db.Stamp(at))) > 0;
+        return Db.Execute(connection,
+            "INSERT INTO pool_pause (project_key, reason, retry_at, created_at) VALUES ($k, $r, NULL, $t) "
+            + "ON CONFLICT(project_key) DO UPDATE SET reason = $r, retry_at = NULL, created_at = $t "
+            + "WHERE pool_pause.reason = $limit OR ($now = 1 AND pool_pause.reason <> $r)",
+            ("$k", projectKey), ("$r", now ? PersonPauseNowReason : PersonPauseReason), ("$t", Db.Stamp(at)),
+            ("$limit", Evals.UsageLimit.Reason), ("$now", now ? 1 : 0)) > 0;
     }
 
     public void Pause(string reason, DateTimeOffset? retryAt, DateTimeOffset at)
@@ -499,7 +687,11 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     }
 
     public static bool IsPersonPause(PoolPause pause) =>
-        pause.RetryAt is null && string.Equals(pause.Reason, PersonPauseReason, StringComparison.Ordinal);
+        pause.RetryAt is null && (string.Equals(pause.Reason, PersonPauseReason, StringComparison.Ordinal) || StopsRunningTasks(pause));
+
+    /// <summary>True for "Pause now": a running pool stops its agents instead of letting the started tasks finish.</summary>
+    public static bool StopsRunningTasks(PoolPause pause) =>
+        pause.RetryAt is null && string.Equals(pause.Reason, PersonPauseNowReason, StringComparison.Ordinal);
 
     public PoolPause? CurrentPause()
     {

@@ -410,6 +410,32 @@ export function rowPill(row, slot, wait = null) {
   return { text: word || 'Unknown', tone: 'idle' };
 }
 
+const sentence = text => { const t = String(text ?? '').trim(); return t ? t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.') : ''; };
+// Bare words of a triage state must never stand alone in a row (#634): they become a sentence.
+const LOOSE_WORDS = { stale: 'The earlier verdict is out of date.', 'triage failed': 'Triage failed; the earlier verdict is out of date.', 'stale triage': 'The earlier verdict is out of date.' };
+
+/**
+ * One queue row as three things (#634): one status chip, one grey reason sentence and one action.
+ * `action` is 'triage' (the existing triage call), 'putback' or null. No data beyond what rowPill and waitOf have.
+ */
+export function queueRowView(row, slot, wait = null) {
+  const pill = rowPill(row, slot, wait);
+  const word = String(row?.readiness ?? '').toLowerCase();
+  const loose = LOOSE_WORDS[pill.text.trim().toLowerCase()] ?? LOOSE_WORDS[word];
+  let chip = pill.text;
+  let reason = '';
+  let action = null;
+  if (slot?.state === 'interrupted') { action = 'putback'; }
+  else if (slot?.state === 'running') { /* the chip says it all */ }
+  else if (wait && wait.code !== 'queued') {
+    chip = wait.group === 'you' ? 'Needs a person' : wait.group === 'pool' ? 'Held' : wait.waitsFor ? `Waits for #${wait.waitsFor}` : 'Waiting';
+    reason = sentence(wait.text);
+    if (wait.code === 'not-triaged') { chip = 'Not triaged'; action = 'triage'; }
+  } else if (loose) { chip = 'Needs a person'; reason = loose; action = 'triage'; }
+  else if (word === 'not triaged') { reason = 'The pool triages it when its turn comes.'; action = 'triage'; }
+  return { chip, tone: pill.tone, reason, action, waitsFor: pill.waitsFor ?? null, again: !!loose };
+}
+
 /** The queue rows: all of them, or the first `cap` with the count that stays hidden. */
 export function queueWindow(rows, expanded, cap = QUEUE_CAP) {
   const all = rows ?? [];
@@ -422,7 +448,11 @@ const EVENT_TEXT = {
   Start: () => ['The run started', 'run'],
   SlotUnavailable: () => ['Waiting for a free slot', 'idle'],
   SlotGranted: t => [`${t} started`, 'run'],
-  PauseInfrastructure: () => ['Paused: a tool or the network failed', 'idle'],
+  PauseInfrastructure: (t, detail) => {
+    if (!/usage limit/i.test(detail ?? '')) return ['Paused: a tool or the network failed', 'idle'];
+    const length = /Paused (until [^.]+)\.$/.exec(detail);
+    return [length ? `Paused: usage limit, ${length[1]}` : 'Paused: usage limit', 'need'];
+  },
   PauseBudget: () => ['Paused: the usage limit was reached', 'idle'],
   Resume: () => ['Resumed', 'run'],
   ParkTasks: () => ['Tasks are waiting for you', 'need'],
@@ -454,7 +484,7 @@ const EVENT_TEXT = {
 /** Text and dot tone of one timeline entry. `taskId` names the task when the event is about one. */
 export function eventView(entry) {
   const task = entry?.taskId ? '#' + entry.taskId : 'A task';
-  const [text, tone] = (EVENT_TEXT[entry?.event] ?? (() => [entry?.event ?? '', 'idle']))(task);
+  const [text, tone] = (EVENT_TEXT[entry?.event] ?? (() => [entry?.event ?? '', 'idle']))(task, entry?.detail);
   const detail = entry?.detail && entry.detail !== 'merged' ? entry.detail : '';
   return { text: detail && (entry.event === 'TaskParked' || entry.event === 'TaskMerged' || entry.event === 'SlotGranted' || entry.event === 'AgentFailed' || entry.event === 'Fail') ? `${text}: ${detail}` : text, tone };
 }
@@ -485,4 +515,15 @@ export function agentFailureText(status) {
   if (!f) return null;
   const reason = String(f.reason || 'the agent ended with an error').trim().replace(/[.\s]+$/, '');
   return `The agent could not start: ${reason}. Fix it and Run pool again`;
+}
+
+/**
+ * True when nothing has ever run in this project's pool (#624): no queue, no events, nothing merged or running, no
+ * agent runs. The page then says so in one sentence instead of showing a row of zeros.
+ */
+export function poolIsEmpty(status, items = []) {
+  if (!status) return false;
+  const merged = (status.integration?.merges ?? []).length;
+  return (status.queue ?? items ?? []).length === 0 && (status.timeline ?? []).length === 0 && !status.busy
+    && workingSlots(status).length === 0 && doneCounts(status).total === 0 && (status.agentRunsToday ?? 0) === 0 && merged === 0;
 }

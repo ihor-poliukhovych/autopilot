@@ -16,7 +16,7 @@ public sealed class CompactPipelineCssTests
 
     // The GoOps look of the Pipeline table and the detail panel (#571, D-055).
     [Theory]
-    [InlineData(".plist .sort-head, .plist .prow.g { grid-template-columns: minmax(0, 1fr) 120px 236px 72px 80px; }")]
+    [InlineData(".plist .sort-head, .plist .prow.g { grid-template-columns: minmax(0, 1fr) 240px 70px; }")]
     [InlineData(".plist .prow.cur, .plist .it.cur { background: var(--sel); box-shadow: inset 4px 0 var(--blue); }")]
     [InlineData(".ap b { width: 20px; height: 2px;")]
     [InlineData(".pipeline-page > .app-layout.pipe-wide > .app-right { display: none; }")]
@@ -25,12 +25,26 @@ public sealed class CompactPipelineCssTests
     [InlineData(".stepper { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));")]
     [InlineData(".qa li { display: grid; grid-template-columns: 16px minmax(0, 1.1fr) minmax(0, 1fr) 92px;")]
     [InlineData(".qopen { margin-top: 10px; padding: 14px 16px 16px; border: 1px solid var(--amber);")]
-    [InlineData(".costs td.d { width: 150px; text-align: right;")]
-    [InlineData(".slog .log-line { display: grid; grid-template-columns: 64px 52px 64px 96px minmax(0, 1fr);")]
+    [InlineData(".costs .crow { display: grid; grid-template-columns: minmax(0, 1fr) 160px 80px;")]
+    [InlineData(".slog .log-line { display: grid; grid-template-columns: 64px 100px 130px 90px minmax(0, 1fr);")]
     public void Compact_pipeline_rules_are_present(string rule) =>
         Assert.Contains(Normalize(rule), Normalize(Css()));
 
     private static string Normalize(string s) => System.Text.RegularExpressions.Regex.Replace(s, @"\s+", " ");
+
+    // Task 616: the log's actor and step are not cut with an ellipsis, the cost date stays at phone width.
+    [Fact]
+    public void Log_actor_and_step_are_not_truncated_and_the_cost_date_stays_on_a_phone()
+    {
+        var css = Css();
+        var actor = System.Text.RegularExpressions.Regex.Match(css, @"\.slog \.log-line \.la \{[^}]*\}").Value;
+        var step = System.Text.RegularExpressions.Regex.Match(css, @"\.slog \.log-line \.ls \{[^}]*\}").Value;
+        Assert.NotEmpty(actor);
+        Assert.NotEmpty(step);
+        Assert.DoesNotContain("ellipsis", actor);
+        Assert.DoesNotContain("ellipsis", step);
+        Assert.DoesNotContain(".costs td.d { display: none; }", Normalize(css));
+    }
 
     [Fact]
     public void Wide_column_is_only_set_on_wide_screens_so_phones_stay_stacked()

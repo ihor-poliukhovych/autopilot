@@ -1,5 +1,5 @@
 import { get, ApiError } from './api.js';
-import { h, clear, toast, loading } from './dom.js';
+import { h, clear, toast, loading, clearLive, liveIndicator, mountLive, hasLive } from './dom.js';
 import * as projects from './projects.js';
 import * as inbox from './inbox.js';
 import * as home from './home.js';
@@ -10,14 +10,25 @@ import * as needs from './needs.js';
 import * as knowledge from './knowledge.js';
 import * as settings from './settings.js';
 import * as wizard from './wizard.js';
-import { pipelineHref, isOldRuns, runRedirect } from './pipelinelink.js';
+import { isOldRuns, runRedirect } from './pipelinelink.js';
+import { headerStatus } from './headerstatus.js';
+import { themeButton } from './theme.js';
 import { headerSwitch, refreshMode } from './settingsautopilot.js';
 import { parseRoute, projectPage } from './routes.js';
+import { installScopeGuard } from './projectscope.js';
 import { watchBuild } from './build.js';
 import { updateBanner } from './update.js';
+import { projectSwitch } from './projectswitch.js';
+import { pageTitle } from './projectswitchmodel.js';
+import { rememberProject, startRedirect, touchRecent } from './projectswitchkeys.js';
 import './feedback.js';
+import { pauseBanner } from './pausebanner.js';
+import { setupWarning } from './setupwarning.js';
 headerSwitch();
-updateBanner(document.getElementById('update-banner'));
+// The account pause banner under the header (D-063).
+const headerPause = pauseBanner({ host: document.getElementById('pause-host') });
+headerPause.start();
+updateBanner(document.getElementById('update-host'));
 
 const TABS = [
   ['inbox', 'Inbox', inbox], ['tasks', 'Tasks', tasks], ['pipeline', 'Pipeline', pipeline], ['pool', 'Pool', pool],
@@ -28,32 +39,20 @@ const LEGACY = { needs: needs };
 // Pages drawn in the shared two-column layout.
 const view = document.getElementById('view');
 const tabs = document.getElementById('tabs');
-const switcher = document.getElementById('project-switch');
-const statusChip = document.getElementById('status-chip');
+let currentKey = null;
+const switcher = projectSwitch(document.getElementById('project-switch'), {
+  onPick: (key) => go(`p/${encodeURIComponent(key)}/${lastTab}`),
+  onAdd: () => go('new'),
+  loadCounts: (key) => get(`/projects/${encodeURIComponent(key)}/counts`),
+});
+const status = headerStatus({ chip: document.getElementById('status-chip'), readRuns: key => get(`/projects/${encodeURIComponent(key)}/runs`), readPauses: () => get('/pauses'), readState: () => get('/state'), readCounts: key => get(`/projects/${encodeURIComponent(key)}/counts`), liveIndicator, mountLive, hasLive });
 let state = { projects: [] };
 let cleanup = null;
 let lastTab = 'inbox';
 
 // ---- theme ----
-function storedTheme() { try { return localStorage.getItem('autopilot-theme'); } catch { return null; } }
-function applyTheme(theme) {
-  if (theme) document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme;
-}
-// The three theme icons in the header: auto (the system's), light, dark; the chosen one is marked with aria-pressed.
-const themeButtons = [...document.querySelectorAll('[data-theme-choice]')];
-function markTheme(theme) {
-  for (const b of themeButtons) b.setAttribute('aria-pressed', String(b.dataset.themeChoice === (theme || 'auto')));
-}
-applyTheme(storedTheme());
-markTheme(storedTheme());
-for (const b of themeButtons) {
-  b.addEventListener('click', () => {
-    const choice = b.dataset.themeChoice === 'auto' ? null : b.dataset.themeChoice;
-    applyTheme(choice);
-    markTheme(choice);
-    try { if (choice) localStorage.setItem('autopilot-theme', choice); else localStorage.removeItem('autopilot-theme'); } catch { /* the choice just is not remembered */ }
-  });
-}
+// One icon button (task 662): the current theme's icon; a click switches to the other one and the choice is remembered.
+themeButton(document.getElementById('theme-toggle'));
 
 // ---- routing ----
 function parse() {
@@ -71,21 +70,22 @@ export function go(path) { location.hash = '#/' + path; }
 
 export async function refreshState() {
   state = await get('/state');
-  clear(switcher);
-  switcher.append(h('option', { value: '' }, state.projects.length ? 'Choose a project' : 'No projects yet'));
-  for (const p of state.projects) switcher.append(h('option', { value: p.key }, p.displayName));
-  switcher.append(h('option', { value: '+new' }, '+ Add a project'));
+  switcher.update(state.projects, currentKey);
   return state;
 }
 
-switcher.addEventListener('change', () => {
-  if (switcher.value === '+new') go('new');
-  else if (switcher.value) go(`p/${encodeURIComponent(switcher.value)}/${lastTab}`);
-  else go('projects');
-});
-
 let generation = 0;
 let shownPage = '';
+// Task 624: answers for an old project never reach a page of the new one (see projectscope.js).
+const scope = installScopeGuard(globalThis, () => generation);
+
+// A dialog the old page opened (the run confirmation, a question) belongs to its project: close it as "cancel".
+function closeDialog() {
+  const dialog = document.getElementById('dialog');
+  if (!dialog || !dialog.open) return;
+  try { dialog.dispatchEvent(new Event('cancel')); } catch { /* the caller then never hears back */ }
+  try { dialog.close(); } catch { /* already closed */ }
+}
 
 // A deploy while the page is open: say so, and load the new page files at the next page change (nothing typed is lost).
 let build = null;
@@ -99,7 +99,10 @@ async function route() {
   if (build && build.changed()) { location.reload(); return; }
   const mine = ++generation;
   if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
+  clearLive();
+  closeDialog();
   const r = parse();
+  scope.enter(r.name === 'project' ? r.key : null);
   // The Runs pages are gone (D-056): a run address opens the run's task in the Pipeline panel.
   if (r.name === 'project' && isOldRuns(r.tab)) {
     const to = await runRedirect(r.key, r.rest, id => get(`/projects/${encodeURIComponent(r.key)}/runs/${encodeURIComponent(id)}`));
@@ -123,7 +126,7 @@ async function route() {
       } else if (projectPage(r.tab) === 'not-found') {
         renderTabs(tabBar, r, null);
         clear(tabs).append(tabBar);
-        document.title = `Not found · ${project.displayName} · Autopilot`;
+        document.title = pageTitle('Not found', project.displayName);
         stage.append(notFound(location.hash, `#/p/${encodeURIComponent(r.key)}/inbox`, `Go to the ${project.displayName} Inbox`));
       } else {
         const page = projectPage(r.tab);
@@ -133,20 +136,24 @@ async function route() {
         const current = isLegacy ? 'inbox' : page;
         renderTabs(tabBar, r, current);
         clear(tabs).append(tabBar);
-        document.title = `${project.displayName} · Autopilot`;
+        document.title = pageTitle(TABS.find(t => t[0] === current)[1], project.displayName);
         // Each page draws its own columns and its own live indicator (the Pool page in its state bar, #574); the shell reserves none.
         stop = await screen.render({ view: stage, project, key: r.key, rest: r.rest, state, go, refreshState }) || null;
+        // Task 644: a project added without a passing build and test shows its setup warning above the Pool page.
+        if (current === 'pool') { const warning = await setupWarning(r.key); if (warning && mine === generation) stage.prepend(warning); }
       }
     } else if (r.name === 'new') {
+      document.title = pageTitle('Add a project');
       stop = await wizard.render({ view: stage, mode: 'new', state, go, refreshState }) || null;
     } else if (r.name === 'not-found') {
-      document.title = 'Not found · Autopilot';
+      document.title = pageTitle('Not found');
       stage.append(notFound(r.path, '#/projects', 'Go to Projects'));
-    } else if (r.name === 'home') {
-      document.title = 'Needs you · Autopilot';
+    } else if (r.name === 'needs') {
+      document.title = pageTitle('Needs you');
       await refreshState();
       stop = await home.render({ view: stage, state, go }) || null;
     } else {
+      document.title = pageTitle('Projects');
       await refreshState();
       stop = await projects.render({ view: stage, state, go }) || null;
     }
@@ -158,10 +165,14 @@ async function route() {
   }
   if (mine !== generation) { if (stop) stop(); return; }
   cleanup = stop;
-  switcher.value = r.name === 'project' ? r.key : '';
-  if (r.name !== 'project') statusChip.hidden = true;
+  headerPause.setPage(r.name === 'project' ? r.key : null);
+  currentKey = r.name === 'project' ? r.key : null;
+  if (currentKey && state.projects.some(p => p.key === currentKey)) { rememberProject(localStorage, currentKey); touchRecent(localStorage, currentKey); }
+  switcher.update(state.projects, currentKey);
+  status.show(r.name === 'project' && state.projects.some(p => p.key === r.key) ? r.key : null);
   clear(tabs).append(tabBar);
   view.replaceChildren(stage);
+  status.ensureLive();
   view.focus({ preventScroll: true });
   // A different tab or project starts at the top; picking an item inside a page keeps the scroll.
   const pageId = r.name === 'project' ? `${r.key}/${lastTab}` : r.name;
@@ -174,14 +185,6 @@ function renderTabs(bar, r, current) {
     const link = h('a', { href: `#/p/${encodeURIComponent(r.key)}/${id}` }, label);
     if (id === current) link.setAttribute('aria-current', 'page');
     bar.append(link);
-    if (id === 'pipeline') {
-      get(`/projects/${encodeURIComponent(r.key)}/runs`).then(d => {
-        statusChip.hidden = false;
-        statusChip.className = 'chip ' + (d.status.busy ? 'run' : '');
-        statusChip.replaceChildren(h('span', { class: 'dot' }), d.status.busy ? 'Run active' : 'Idle');
-        statusChip.href = pipelineHref(r.key, d.status.busy);
-      }).catch(() => { statusChip.hidden = true; });
-    }
     if (id === 'inbox') {
       get(`/projects/${encodeURIComponent(r.key)}/inbox`).then(items => {
         link.querySelector('.count')?.remove();
@@ -199,4 +202,9 @@ try {
 }
 build = watchBuild(state.build, async () => (await get('/state')).build, newBuild);
 addEventListener('visibilitychange', () => { if (!document.hidden && build) build.check(); });
+// A bare start (no address) opens the project chosen last time; '#/projects' still shows the home.
+{
+  const target = startRedirect(location.hash, localStorage, state.projects);
+  if (target) location.replace(target);
+}
 route();

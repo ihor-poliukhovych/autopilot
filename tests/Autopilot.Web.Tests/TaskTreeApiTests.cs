@@ -85,17 +85,17 @@ public sealed class TaskTreeApiTests
     [Fact]
     public void Tasks_tab_renders_the_tree_with_chevrons_progress_and_tokens_only()
     {
-        var dir = AppContext.BaseDirectory;
-        var root = dir[..dir.IndexOf("tests", StringComparison.Ordinal)];
+        // The folder that holds src: found by walking up, because the clone's own path may contain "tests".
+        var root = Path.GetDirectoryName(KnowledgePageTests.Find("src"))!;
         var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"))
-            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks-table.js"));
+            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks-table.js"))
+            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "task-row.js"));
         var css = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "app.css"));
         Assert.Contains("/tasks/tree", js);
-        Assert.Contains("class: 'tt-twist', 'aria-expanded': String(open)", js); // the table's group chevron (task 436)
-        Assert.Contains("`${c.done} of ${total} done`", js);
+        Assert.Contains("class: 'tt-twist', 'aria-expanded': String(group.open)", js); // the group chevron, shared by both layouts (task 586)
+        Assert.Contains("`${c.done} of ${total}`", js);
         Assert.Contains("expanded.set(node.id", js);
-        Assert.Contains("n.status === 'needs you'", js); // a group row shows its tree status
-        Assert.Matches(@"\.tasks-layout\s*\{\s*--left-col:\s*420px", css);
+                Assert.Matches(@"\.tasks-layout\s*\{\s*--left-col:\s*420px", css);
         Assert.Matches(@"\.tree-progress-fill\s*\{[^}]*var\(--green\)", css);
         var treeCss = string.Join("\n", css.Split('\n').Where(l => l.Contains(".tree-") || l.Contains(".task-tree")));
         Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,6}\b", treeCss);
@@ -104,18 +104,18 @@ public sealed class TaskTreeApiTests
     [Fact]
     public void Tasks_tab_has_row_checkboxes_a_selection_bar_bulk_move_pool_add_and_drag_to_group()
     {
-        var dir = AppContext.BaseDirectory;
-        var root = dir[..dir.IndexOf("tests", StringComparison.Ordinal)];
+        // The folder that holds src: found by walking up, because the clone's own path may contain "tests".
+        var root = Path.GetDirectoryName(KnowledgePageTests.Find("src"))!;
         var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"))
             + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks-table.js"));
         var css = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "app.css"));
-        Assert.Contains("type: 'checkbox', class: 'tree-check'", js);
+        Assert.Contains("type: 'checkbox', class: 'tree-check'", js); // only while Select is on (task 646)
         Assert.Contains("ev.stopPropagation(); if (ev.currentTarget.checked) selected.add(String(node.id))", js);
         Assert.Contains("`${selected.size} selected`", js);
-        Assert.Contains("'Move to group...'", js);
+        Assert.Contains("'Move'", js);
         Assert.Contains("'Add to the pool'", js);
-        Assert.Contains("'Close'", js);
-        Assert.Contains("bar.hidden = selected.size === 0", js);
+        Assert.Contains("'Clear selection'", js);
+        Assert.Contains("bar.hidden = !queue && !(selectMode && selected.size > 0)", js);
         Assert.Contains("/parent`, { parentId }", js);
         Assert.Contains("/pool`, { id: String(id) }", js);
         Assert.DoesNotContain("{ id: Number(id) }", js);
@@ -129,8 +129,8 @@ public sealed class TaskTreeApiTests
     [Fact]
     public void Tasks_tab_shows_a_group_panel_with_children_and_three_buttons()
     {
-        var dir = AppContext.BaseDirectory;
-        var root = dir[..dir.IndexOf("tests", StringComparison.Ordinal)];
+        // The folder that holds src: found by walking up, because the clone's own path may contain "tests".
+        var root = Path.GetDirectoryName(KnowledgePageTests.Find("src"))!;
         var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"));
         var css = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "app.css"));
         Assert.Contains("group && group.counts", js);
@@ -224,5 +224,32 @@ public sealed class TaskTreeApiTests
 
         Assert.Equal(HttpStatusCode.Conflict, write);
         Assert.Equal(HttpStatusCode.Conflict, status);
+    }
+
+    [Fact]
+    public async Task A_tracker_project_has_an_empty_tree_so_the_page_lists_its_items_flat()
+    {
+        await using var ui = new UiFixture();
+        var (created, body) = await ui.PostAsync("/api/projects", ui.Draft("azure", "azure-devops"));
+        Assert.True(created == HttpStatusCode.Created, body.ToString());
+
+        var (status, tree) = await ui.GetAsync("/api/projects/azure/tasks/tree");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(0, tree.GetArrayLength());
+    }
+
+    [Fact]
+    public void The_tracker_page_shows_one_quiet_note_and_the_switcher_keeps_its_items_centred()
+    {
+        var root = Path.GetDirectoryName(KnowledgePageTests.Find("src"))!;
+        var web = Path.Combine(root, "src", "Autopilot.Web", "wwwroot");
+        var js = File.ReadAllText(Path.Combine(web, "js", "tasks.js"));
+        var css = File.ReadAllText(Path.Combine(web, "app.css"));
+        Assert.Contains("data-part': 'tracker-note'", js);
+        Assert.Matches(@"\.ps-btn\s*\{[^}]*align-items:\s*center", css);
+        Assert.Matches(@"\.ps-row\s*\{[^}]*align-items:\s*center", css);
+        Assert.Matches(@"\.ps-btn > svg[^{]*\{[^}]*display:\s*block", css);
+        Assert.Matches(@"\.ps-name\s*\{[^}]*text-overflow:\s*ellipsis", css);
     }
 }

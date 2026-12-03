@@ -135,6 +135,25 @@ public sealed class ProjectAnalyzerTests
     }
 
     [Fact]
+    public async Task Root_entries_come_from_the_base_commit_with_folders_ending_in_a_slash()
+    {
+        using var folder = new AnalyzerFolder("shop");
+        folder.File("Shop.sln", "").File("README.md", "# Shop").File("CONTRIBUTING.md", "Rules").File("src/Shop.Api/Shop.Api.csproj", "<Project/>")
+            .File("docs/guide.md", "Guide").Repository().Git("add", "-A").Git("commit", "-q", "-m", "files");
+        folder.File("UNCOMMITTED.md", "not in the base commit");
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Contains("README.md", a.RootEntries);
+        Assert.Contains("CONTRIBUTING.md", a.RootEntries);
+        Assert.Contains("src/", a.RootEntries);
+        Assert.Contains("docs/", a.RootEntries);
+        Assert.DoesNotContain("src", a.RootEntries);
+        Assert.DoesNotContain("src/Shop.Api/Shop.Api.csproj", a.RootEntries);
+        Assert.DoesNotContain("UNCOMMITTED.md", a.RootEntries);
+    }
+
+    [Fact]
     public async Task A_node_project_installs_then_runs_its_scripts()
     {
         using var folder = new AnalyzerFolder("web");
@@ -223,9 +242,10 @@ public sealed class ProjectAnalyzerTests
 
         var a = await folder.AnalyzeAsync();
 
-        Assert.Equal("python -m pytest", a.Test?.Value);
+        var venv = OperatingSystem.IsWindows() ? @".venv\Scripts\python" : ".venv/bin/python";
+        Assert.Equal($"{venv} -m pytest", a.Test?.Value);
         Assert.Equal(Confidence.High, a.Test?.Confidence);
-        Assert.Equal("python -m compileall -q src", a.Build?.Value);
+        Assert.Equal($"{venv} -m compileall -q src", a.Build?.Value);
         Assert.Equal(Confidence.Low, a.Build?.Confidence);
         Assert.Contains(a.NeedsInput, n => n.Field == "buildCommand");
         Assert.Equal(["src/**", "tests/**"], a.WritablePaths.Select(p => p.Value).Order(StringComparer.Ordinal).ToArray());
@@ -241,7 +261,8 @@ public sealed class ProjectAnalyzerTests
 
         var a = await folder.AnalyzeAsync();
 
-        Assert.Equal("python -m unittest discover", a.Test?.Value);
+        var venv = OperatingSystem.IsWindows() ? @".venv\Scripts\python" : ".venv/bin/python";
+        Assert.Equal($"{venv} -m unittest discover", a.Test?.Value);
         Assert.Equal(Confidence.Low, a.Test?.Confidence);
     }
 
@@ -261,20 +282,33 @@ public sealed class ProjectAnalyzerTests
     }
 
     [Fact]
-    public async Task A_mixed_monorepo_picks_the_root_stack_and_lists_the_others_as_alternatives()
+    public async Task A_root_package_json_does_not_hide_a_web_app_in_a_subfolder()
     {
-        using var folder = new AnalyzerFolder("platform");
-        folder.File("Platform.slnx").File("src/Api/Api.csproj").File("web/package.json", """{ "scripts": { "build": "vite build", "test": "vitest" } }""")
-            .File("tools/report/pyproject.toml", "[project]\nname='report'\n").File("tools/report/tests/test_r.py").Repository();
+        using var folder = new AnalyzerFolder("motionly");
+        folder.File("Motionly.slnx").File("src/Api/Api.csproj").File("web/src/main.tsx")
+            .File("package.json", """{ "scripts": { "build": "dotnet build && npm --prefix web run build", "test": "dotnet test && npm --prefix web test" } }""")
+            .File("web/package.json", """{ "scripts": { "build": "vite build", "test": "vitest run" } }""").Repository();
 
         var a = await folder.AnalyzeAsync();
 
-        Assert.Equal(["dotnet:.", "node:web", "python:tools/report"], a.Stacks.Select(s => $"{s.Kind}:{s.Path}").ToArray());
-        Assert.Equal("dotnet build \"Platform.slnx\"", a.Build?.Value);
-        Assert.Equal(Confidence.Medium, a.Build?.Confidence);
-        Assert.Contains("npm install --prefix web && npm run build --prefix web", a.Build?.Alternatives ?? []);
-        Assert.Contains(a.WritablePaths, p => p.Value == "src/**");
-        Assert.Contains(a.WritablePaths, p => p.Value == "web/src/**" || p.Value == "tools/report/tests/**");
+        Assert.Equal(["dotnet:.", "node:.", "node:web"], a.Stacks.Select(s => $"{s.Kind}:{s.Path}").ToArray());
+        Assert.Contains(a.WritablePaths, p => p.Value == "web/src/**");
+        // The root scripts run both stacks, so they lead; the .NET commands stay as the other choice.
+        Assert.Equal("npm install && npm run build", a.Build?.Value);
+        Assert.Equal("npm test", a.Test?.Value);
+        Assert.Contains(a.Build?.Alternatives ?? [], x => x.StartsWith("dotnet build", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_subfolder_that_is_a_workspace_of_the_root_is_not_a_second_stack()
+    {
+        using var folder = new AnalyzerFolder("mono");
+        folder.File("package.json", """{ "workspaces": ["apps/*"], "scripts": { "build": "tsc", "test": "vitest" } }""")
+            .File("apps/web/package.json", """{ "scripts": { "build": "vite build" } }""").File("apps/web/src/a.ts").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal(["node:."], a.Stacks.Select(s => $"{s.Kind}:{s.Path}").ToArray());
     }
 
     [Fact]

@@ -403,6 +403,29 @@ public sealed class PoolUnattendedCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_parked_says_how_often_the_master_answered_and_why_the_task_is_still_there()
+    {
+        using var repo = await AddProjectAsync();
+        var state = new PoolStateStore(new Ws(WorkspacePath), "demo");
+        var at = new DateTimeOffset(2026, 12, 2, 18, 47, 0, TimeSpan.Zero);
+        state.AddDecision("22", DecisionKinds.Answer, "Should it stay parked?", "Keep it parked.", "A person decided.", "other", at.AddHours(-1));
+        state.AddDecision("22", DecisionKinds.Answer, "Should it stay parked?", "Yes, keep it parked.", "Same.", "other", at);
+        state.Park("22", "other", ParkTexts.MasterStopped(2, "needs-human", "A person decided. Should it stay parked?"), at);
+        state.Park("590", null, "It failed 2 time(s) and the retries are used up.", at);
+
+        var text = (await Cli("pool", "parked", "--project", "demo")).Out;
+        var json = JsonDocument.Parse((await Cli("pool", "parked", "--json", "--project", "demo")).Out).RootElement;
+
+        Assert.Contains("The master answered 2 times and stopped. Last answer (", text, StringComparison.Ordinal);
+        Assert.Contains("Yes, keep it parked. Why it is still here: After the answer triage still says needs-human: A person decided. You: Decide: Should it stay parked?", text, StringComparison.Ordinal);
+        Assert.Single(text.ReplaceLineEndings("\n").Split("\n"), l => l.Contains("The master answered", StringComparison.Ordinal));
+        var rows = json.EnumerateArray().ToDictionary(e => e.GetProperty("workItemId").GetString()!);
+        Assert.Equal(2, rows["22"].GetProperty("master").GetProperty("answers").GetInt32());
+        Assert.Equal(JsonValueKind.Null, rows["590"].GetProperty("master").ValueKind);
+        Assert.Contains("retries are used up", rows["590"].GetProperty("reason").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Pool_pause_sets_a_person_pause_says_so_when_already_paused_and_resume_lifts_it()
     {
         using var repo = await AddProjectAsync();
@@ -615,6 +638,11 @@ public sealed class PoolUnattendedCliTests : IDisposable
 
     private static bool IsMasterRun(AgentRunRequest request) => request.OutputJsonSchema?.Contains("reversible", StringComparison.Ordinal) == true;
 
+    /// <summary>The knowledge keeper runs after a pool run that merged tasks. It is not a pool step, so these tests answer it with no proposals and do not count it.</summary>
+    private static bool IsKeeperRun(AgentRunRequest request) => request.OutputJsonSchema?.Contains("\"proposals\"", StringComparison.Ordinal) == true;
+
+    private static AgentRunResult KeeperAnswer() => FakeAgentRunner.Answer(new { proposals = Array.Empty<object>() });
+
     private static AgentRunResult MasterAnswer() =>
         FakeAgentRunner.Answer(new { decide = true, option = 1, answer = "Sort by name.", reason = "It is the recommended option.", category = "other", reversible = true });
 
@@ -640,6 +668,11 @@ public sealed class PoolUnattendedCliTests : IDisposable
             if (IsMasterRun(request))
             {
                 return MasterAnswer();
+            }
+
+            if (IsKeeperRun(request))
+            {
+                return KeeperAnswer();
             }
 
             return request.Role switch
@@ -670,6 +703,7 @@ public sealed class PoolUnattendedCliTests : IDisposable
         await Cli("pool", "add", "1", "--project", "demo");
         var runner = new FakeAgentRunner((request, _) => IsMasterRun(request)
             ? throw new InvalidOperationException("The master must not be asked.")
+            : IsKeeperRun(request) ? KeeperAnswer()
             : request.Role switch
             {
                 AgentRole.Triage => FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "Add works" }, risk = "low" }),
@@ -681,8 +715,62 @@ public sealed class PoolUnattendedCliTests : IDisposable
 
         Assert.Equal(0, run.Exit);
         Assert.Contains("Done 1", run.Out, StringComparison.Ordinal);
-        Assert.Single(runner.Requests, r => r.Role == AgentRole.Triage && !IsMasterRun(r));
+        Assert.Single(runner.Requests, r => r.Role == AgentRole.Triage && !IsMasterRun(r) && !IsKeeperRun(r));
         Assert.Contains("Agent runs used: 2.", Report(), StringComparison.Ordinal); // triage, implement
+    }
+
+    private const string AdrContent = "# 0001. Default changed\n\n## Status\nProposed\n\n## Date\n2026-12-01\n\n## Context\nA default moved.\n\n## Decision\nKeep the new default.\n\n## Consequences\nOld setups change.\n\n## Alternatives considered\nKeep the old default.\n";
+
+    [Fact]
+    public async Task A_pool_run_that_merged_a_task_starts_the_keeper_and_prints_and_reports_how_many_proposals_wait()
+    {
+        using var repo = await AddProjectAsync();
+        await Cli("task", "add", "Add numbers", "--body", "Add(a, b) returns a + b.", "--project", "demo");
+        await Cli("pool", "add", "1", "--project", "demo");
+        var runner = new FakeAgentRunner((request, _) => IsKeeperRun(request)
+            ? FakeAgentRunner.Answer(new
+            {
+                proposals = new object[]
+                {
+                    new { kind = "new-entry", path = "docs/knowledge/add.md", content = "# Add\n\nAdd works.", reason = "new behaviour", sources = new[] { "1" } },
+                    new { kind = "new-entry", path = "docs/adr/0001-default-changed.md", content = AdrContent, reason = "a default changed", sources = new[] { "1" } },
+                },
+            })
+            : request.Role switch
+            {
+                AgentRole.Triage => FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "Add works" }, risk = "low" }),
+                AgentRole.Implementer => Implementing(request),
+                _ => FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() }),
+            });
+
+        var run = await PoolRunAsync(runner, "pool", "run", "--unattended", "--project", "demo");
+
+        Assert.True(run.Exit == 0, run.Out + run.Err);
+        Assert.Contains("Done 1", run.Out, StringComparison.Ordinal);
+        Assert.Single(runner.Requests, IsKeeperRun);
+        Assert.Contains("2 knowledge proposal(s) wait for a person", run.Out, StringComparison.Ordinal);
+        Assert.Contains("2 knowledge proposal(s) wait for a person", Report(), StringComparison.Ordinal);
+        var waiting = new Autopilot.Core.Knowledge.KbProposalStore(new Ws(WorkspacePath), "demo").List(Autopilot.Core.Knowledge.KbProposalStatus.Pending);
+        Assert.Contains(waiting, p => p.TargetPath == "docs/adr/0001-default-changed.md" && p.SourceTaskIds.SequenceEqual(["1"]));
+        Assert.False(File.Exists(Path.Combine(repo.Root, "docs", "adr", "0001-default-changed.md")));
+        Assert.False(File.Exists(Path.Combine(repo.Root, "docs", "knowledge", "add.md")));
+    }
+
+    [Fact]
+    public async Task A_pool_run_that_merged_nothing_does_not_start_the_keeper()
+    {
+        using var repo = await AddProjectAsync();
+        var runner = new FakeAgentRunner((request, _) => IsKeeperRun(request)
+            ? throw new InvalidOperationException("The keeper must not run when nothing was merged.")
+            : FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() }));
+
+        var run = await PoolRunAsync(runner, "pool", "run", "--unattended", "--project", "demo");
+
+        Assert.True(run.Exit == 0, run.Out + run.Err);
+        Assert.Contains("Done 0", run.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain(runner.Requests, IsKeeperRun);
+        Assert.DoesNotContain("knowledge proposal", run.Out, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Knowledge keeper", run.Err, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -702,6 +790,11 @@ public sealed class PoolUnattendedCliTests : IDisposable
                 return MasterAnswer();
             }
 
+            if (IsKeeperRun(request))
+            {
+                return KeeperAnswer();
+            }
+
             var marker = request.Prompt.Contains("ONE", StringComparison.Ordinal) ? "ONE" : "TWO";
             return request.Role switch
             {
@@ -717,7 +810,7 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.True(run.Exit == 0, run.Out + run.Err);
         Assert.Contains("Done 2", run.Out, StringComparison.Ordinal);
         Assert.Contains("parked 0", run.Out, StringComparison.Ordinal);
-        Assert.Equal(3, runner.Requests.Count(r => r.Role == AgentRole.Triage && !IsMasterRun(r)));
+        Assert.Equal(3, runner.Requests.Count(r => r.Role == AgentRole.Triage && !IsMasterRun(r) && !IsKeeperRun(r)));
         Assert.Contains("Answer: option 1 (pool master)", (await Cli("task", "show", "1", "--project", "demo")).Out, StringComparison.Ordinal);
         Assert.Contains("Agent runs used: 6.", Report(), StringComparison.Ordinal); // task 1: 4, task 2: 2
     }

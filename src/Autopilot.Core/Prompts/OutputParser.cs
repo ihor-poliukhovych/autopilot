@@ -10,7 +10,7 @@ namespace Autopilot.Core.Prompts;
 /// </summary>
 public static class OutputParser
 {
-    public static bool TryParseTriage(AgentRunResult run, [NotNullWhen(true)] out TriageResult? result, out string error)
+    public static bool TryParseTriage(AgentRunResult run, [NotNullWhen(true)] out TriageResult? result, out string error, IReadOnlyList<string>? acceptanceTests = null)
     {
         result = null;
         if (!TryGetObject(run, out var json, out error))
@@ -42,7 +42,8 @@ public static class OutputParser
         var reason = ReadString(json, "reason") ?? string.Empty;
 
         // An agent-ready item without acceptance criteria cannot be checked; send it to a person.
-        if (parsedLabel == TriageLabel.AgentReady && criteria.Count == 0)
+        var hasTests = acceptanceTests is { Count: > 0 };
+        if (parsedLabel == TriageLabel.AgentReady && criteria.Count == 0 && !hasTests)
         {
             parsedLabel = TriageLabel.NeedsHuman;
             reason = "Triage gave no acceptance criteria, so a person must write them. " + reason;
@@ -71,7 +72,10 @@ public static class OutputParser
         }
 
         var reviewEach = slices is not null && TryGetProperty(json, "reviewEachSlice", out var each) && each.ValueKind == JsonValueKind.True;
-        result = new TriageResult(parsedLabel.Value, reason.Trim(), criteria, risk, options, recommended, topic, writePaths, slices, reviewEach);
+        // "Already done" is only a claim about a needs-human item: an agent-ready one has work left.
+        var alreadyDone = parsedLabel == TriageLabel.NeedsHuman && TryGetProperty(json, "alreadyDone", out var done) && done.ValueKind == JsonValueKind.True;
+        result = new TriageResult(parsedLabel.Value, reason.Trim(), criteria, risk, options, recommended, topic, writePaths, slices, reviewEach, hasTests ? acceptanceTests : null, alreadyDone,
+            ReadList(json, "optionActions").Select(Autopilot.Core.Tasks.OptionAction.Normalize).Take(options.Count).ToList());
         return true;
     }
 
@@ -188,6 +192,29 @@ public static class OutputParser
         return slices;
     }
 
+    /// <summary>
+    /// The implementer's optional <c>replan</c>: the current slice was too big, and these slices replace it and the rest of the
+    /// plan. False when the answer has none, or it has fewer than two slices (a split needs at least two).
+    /// </summary>
+    public static bool TryParseReplan(AgentRunResult run, [NotNullWhen(true)] out SliceReplan? result)
+    {
+        result = null;
+        if (!TryGetObject(run, out var json, out _)
+            || !TryGetProperty(json, "replan", out var replan) || replan.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        var slices = ReadSlices(replan);
+        if (slices.Count < MinSlices)
+        {
+            return false;
+        }
+
+        result = new SliceReplan((ReadString(replan, "reason") ?? string.Empty).Trim(), slices);
+        return true;
+    }
+
     public static bool TryParseSelfReview(AgentRunResult run, [NotNullWhen(true)] out SelfReview? result, out string error)
     {
         result = null;
@@ -203,8 +230,39 @@ public static class OutputParser
             return false;
         }
 
-        result = new SelfReview(summary.Trim(), ReadList(json, "testsThatProveIt"), ReadList(json, "doubts"));
+        result = new SelfReview(summary.Trim(), ReadList(json, "testsThatProveIt"), ReadList(json, "doubts"), ReadAtResults(json));
         return true;
+    }
+
+    /// <summary>Reads <c>acceptanceTestResults</c>: a list of {acceptanceTest, status, detail}. Null when absent; an entry with an unknown status counts as not-covered.</summary>
+    private static IReadOnlyList<AtResult>? ReadAtResults(JsonElement json)
+    {
+        if (!TryGetProperty(json, "acceptanceTestResults", out var value) || value.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var results = new List<AtResult>();
+        foreach (var entry in value.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object))
+        {
+            var name = ReadString(entry, "acceptanceTest")?.Trim();
+            if (string.IsNullOrEmpty(name))
+            {
+                continue;
+            }
+
+            var status = ReadString(entry, "status")?.Trim().ToLowerInvariant().Replace('_', '-') switch
+            {
+                "passed" => AtStatus.Passed,
+                "failed" => AtStatus.Failed,
+                "manual" => AtStatus.Manual,
+                _ => AtStatus.NotCovered,
+            };
+            var detail = ReadString(entry, "detail")?.Trim();
+            results.Add(new AtResult(name, status, string.IsNullOrEmpty(detail) ? null : detail));
+        }
+
+        return results;
     }
 
     public static bool TryParseReview(AgentRunResult run, [NotNullWhen(true)] out ReviewResult? result, out string error)
@@ -228,7 +286,16 @@ public static class OutputParser
             return false;
         }
 
-        result = new ReviewResult(parsed.Value, ReadList(json, "findings"));
+        // Only blocking findings make request-changes. What an approving reviewer lists as findings is a note.
+        var findings = ReadList(json, "findings");
+        var notes = ReadList(json, "notes");
+        if (parsed.Value == ReviewVerdict.Approve && findings.Count > 0)
+        {
+            notes = [.. findings, .. notes];
+            findings = [];
+        }
+
+        result = new ReviewResult(parsed.Value, findings, ReadAtResults(json), notes.Count > 0 ? notes : null);
         return true;
     }
 

@@ -110,9 +110,21 @@ public sealed record AutopilotConfig
     /// <summary>Unattended mode, the pool master, budget, concurrency and the integration branch.</summary>
     public PoolConfig Pool { get; init; } = new();
 
+    /// <summary>Outgoing notifications. Off until <c>notifications.webhook.url</c> is set.</summary>
+    public NotificationsConfig Notifications { get; init; } = new();
+
+    /// <summary>Tasks that come from outside: GitHub issues (off by default).</summary>
+    public IntakeConfig Intake { get; init; } = new();
+
     public GateConfig Gate { get; init; } = new();
 
     public RolesConfig Roles { get; init; } = new();
+
+    /// <summary>The Spec step: how a UI task is recognised, and whether the step runs at all.</summary>
+    public SpecConfig Spec { get; init; } = new();
+
+    /// <summary>The optional model step that words the review guide of a draft pull request.</summary>
+    public ReviewGuideConfig ReviewGuide { get; init; } = new();
 
     public ModulesConfig Modules { get; init; } = new();
 }
@@ -158,6 +170,9 @@ public static class TrustLevels
 
 public sealed record CommandsConfig
 {
+    /// <summary>Optional. Prepares a clean checkout (install dependencies); runs before build and test.</summary>
+    public string? Setup { get; init; }
+
     public string Build { get; init; } = "dotnet build";
     public string Test { get; init; } = "dotnet test";
 }
@@ -233,12 +248,24 @@ public sealed record RolesConfig
     /// <summary>The test-first step's agent: writes failing tests only, in the test paths.</summary>
     public RoleConfig RedTest { get; init; } = RoleConfig.RedTestDefault;
 
+    /// <summary>The research agent: reads the web and the repository, returns a report as its answer, writes nothing.</summary>
+    public RoleConfig Research { get; init; } = RoleConfig.ResearchDefault;
+
+    /// <summary>The Spec step's agent: writes the mockup file of a task and nothing else.</summary>
+    public RoleConfig Spec { get; init; } = RoleConfig.SpecDefault;
+
+    /// <summary>The review-guide wording agent: gets facts in the prompt, needs no tool, returns prose only.</summary>
+    public RoleConfig ReviewGuide { get; init; } = RoleConfig.ReviewGuideDefault;
+
     public RoleConfig For(AgentRole role) => role switch
     {
         AgentRole.Triage => Triage,
         AgentRole.Implementer => Implementer,
         AgentRole.Reviewer => Reviewer,
         AgentRole.RedTest => RedTest,
+        AgentRole.Research => Research,
+        AgentRole.Spec => Spec,
+        AgentRole.ReviewGuide => ReviewGuide,
         _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
     };
 }
@@ -248,8 +275,38 @@ public sealed record RoleConfig
     /// <summary>Claude Code model name or alias. Null means Claude Code's default.</summary>
     public string? Model { get; init; }
 
-    /// <summary>Maximum tool calls; the hook denies every call after this.</summary>
-    public int MaxToolCalls { get; init; } = 40;
+    /// <summary>
+    /// The hard ceiling of tool calls in one run; the hook denies every call after it and says so. It is high on purpose:
+    /// it only stops a run that never ends, while <see cref="StallCalls"/> stops one that makes no progress. An older
+    /// config's <c>maxToolCalls</c> is read as this ceiling.
+    /// </summary>
+    public int MaxToolCalls { get; init; } = DefaultMaxToolCalls;
+
+    /// <summary>
+    /// The stall check: a run that can change files stops when it makes this many tool calls in a row with no new file
+    /// change and no new build or test run. A role that only reads (triage, reviewer, research) has no stall check, because
+    /// reading is its work; for it only <see cref="MaxToolCalls"/> applies.
+    /// </summary>
+    public int StallCalls { get; init; } = DefaultStallCalls;
+
+    /// <summary>
+    /// Minutes one run of the role may take before it is stopped. Null: the default of the role
+    /// (<see cref="DefaultTimeoutMinutes"/>: 60 for the implementer, 30 for the others).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? TimeoutMinutes { get; init; }
+
+    public const int DefaultMaxToolCalls = 300;
+    public const int DefaultStallCalls = 40;
+
+    /// <summary>The run timeout of a role when the project sets none: 60 minutes for the implementer, 30 for the others.</summary>
+    public static int DefaultTimeoutMinutes(AgentRole role) => role == AgentRole.Implementer ? 60 : 30;
+
+    /// <summary>The timeout of a run of the given role: the project's <see cref="TimeoutMinutes"/> or the role's default.</summary>
+    public TimeSpan TimeoutFor(AgentRole role) => TimeSpan.FromMinutes(TimeoutMinutes ?? DefaultTimeoutMinutes(role));
+
+    /// <summary>True when the role may change files, so the stall check applies to it.</summary>
+    public bool CanChangeFiles => (AllowedTools ?? []).Any(t => t is "Edit" or "Write" or "MultiEdit" or "NotebookEdit");
 
     /// <summary>Claude Code tool names the role may use, for example Read, Grep, Glob, Edit, Write, Bash.</summary>
     public IReadOnlyList<string> AllowedTools { get; init; } = [];
@@ -262,29 +319,54 @@ public sealed record RoleConfig
 
     public static RoleConfig TriageDefault { get; } = new()
     {
-        MaxToolCalls = 20,
+        MaxToolCalls = 40,
         AllowedTools = ["Read", "Grep", "Glob"],
     };
 
     public static RoleConfig ImplementerDefault { get; } = new()
     {
-        MaxToolCalls = 60,
         AllowedTools = ["Read", "Grep", "Glob", "Edit", "Write", "Bash"],
         AllowedCommands = ["dotnet build", "dotnet test", "git diff", "git status"],
     };
 
     public static RoleConfig RedTestDefault { get; } = new()
     {
-        MaxToolCalls = 40,
         AllowedTools = ["Read", "Grep", "Glob", "Edit", "Write", "Bash"],
         AllowedCommands = ["dotnet build", "dotnet test", "git diff", "git status"],
     };
 
+    /// <summary>
+    /// Web access and read-only repository tools. No Bash, Edit or Write: the report is the agent's answer and
+    /// Autopilot stores it, so the role cannot change the repository or anything else on disk.
+    /// </summary>
+    public static RoleConfig ResearchDefault { get; } = new()
+    {
+        MaxToolCalls = 40,
+        AllowedTools = ["Read", "Grep", "Glob", "WebFetch", "WebSearch"],
+    };
+
+    /// <summary>
+    /// Read-only repository tools plus Write, which the harness limits to the one mockup file of the task. No Bash and no Edit:
+    /// the requirements are the agent's answer and Autopilot stores them in the task.
+    /// </summary>
+    public static RoleConfig SpecDefault { get; } = new()
+    {
+        MaxToolCalls = 40,
+        AllowedTools = ["Read", "Grep", "Glob", "Write"],
+    };
+
+    /// <summary>Read only, and a few calls: the facts are in the prompt, so the agent has nothing to look up.</summary>
+    public static RoleConfig ReviewGuideDefault { get; } = new()
+    {
+        MaxToolCalls = 5,
+        AllowedTools = ["Read"],
+    };
+
     public static RoleConfig ReviewerDefault { get; } = new()
     {
-        MaxToolCalls = 30,
+        MaxToolCalls = 40,
         AllowedTools = ["Read", "Grep", "Glob", "Bash"],
-        AllowedCommands = ["git diff", "git log", "git status"],
+        AllowedCommands = ["dotnet build", "dotnet test", "git diff", "git log", "git show", "git status"],
     };
 }
 
@@ -294,6 +376,28 @@ public enum AgentRole
     Implementer,
     Reviewer,
     RedTest,
+    Research,
+    Spec,
+    ReviewGuide,
+}
+
+/// <summary>The review-guide wording step. Off by default; the guide's files and facts are always chosen by code.</summary>
+public sealed record ReviewGuideConfig
+{
+    public bool Enabled { get; init; }
+}
+
+/// <summary>
+/// The Spec step. A task is a UI task when its paths touch <see cref="UiPaths"/> or its title or labels hold one of
+/// <see cref="UiWords"/> (whole words). Only this setting decides it, never the text of a task. A project with no UI turns the step off.
+/// </summary>
+public sealed record SpecConfig
+{
+    public bool Enabled { get; init; } = true;
+
+    public IReadOnlyList<string> UiPaths { get; init; } = ["src/Autopilot.Web/wwwroot/**", "**/app.css"];
+
+    public IReadOnlyList<string> UiWords { get; init; } = ["ui", "design", "page", "banner", "dialog", "wizard", "form", "screen"];
 }
 
 public sealed record ModulesConfig

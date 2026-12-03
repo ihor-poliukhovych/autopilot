@@ -25,8 +25,8 @@ public sealed class WizardPageTests
     {
         var js = Wizard();
         Assert.DoesNotContain("Create the project", js);
-        // one on the review page, one on the advanced summary
-        Assert.Equal(2, Regex.Matches(js, Regex.Escape("'primary', type: 'button', disabled: true }, 'Add this project'")).Count);
+        // one on the review page, two on the advanced summary (all checks passed, and the choice for a repository without a passing build)
+        Assert.Equal(3, Regex.Matches(js, Regex.Escape("'primary', type: 'button', disabled: true }, 'Add this project'")).Count);
     }
 
     [Fact]
@@ -34,13 +34,15 @@ public sealed class WizardPageTests
     {
         var js = Wizard();
         Assert.Contains("h('div', { class: 'wizard' })", js);
-        Assert.Contains("'aria-label': 'Repository folder'", js);
+        Assert.Contains("'aria-label': 'Repository folder or git URL'", js);
         Assert.Contains("'Analyze the folder'", js);
         foreach (var section in new[] { "section('Project',", "section('Build and test',", "section('Paths',", "section('Task source',", "h('h2', {}, 'Checks')" })
             Assert.Contains(section, js);
-        Assert.Contains("evidenceBox(analysis, group)", js);
+        Assert.DoesNotContain("evidenceBox", js); // the evidence is a tooltip on a small badge now
+        Assert.Contains("detectedBadge(", Asset("js", "setupform.js"));
         Assert.Contains("'Run the checks again'", js);
-        Assert.Contains("'Advanced: go through the settings step by step'", js);
+        Assert.Contains("'Show everything on one page'", js);
+        Assert.Contains("'Go through the settings step by step'", js);
         Assert.Contains("function drawAdvanced()", js);
         Assert.Contains("function drawSummary()", js);
         Assert.Contains("connectAzureDevOps(draft, { analysis, wizard: true, onSourceChange })", js);
@@ -80,12 +82,94 @@ public sealed class WizardPageTests
     {
         var js = Wizard();
         Assert.Contains("await runChecks(4, draft, sourceResults)", js);
-        Assert.Contains("badge('Out of date', 'warn')", js);
+        Assert.Contains("badge('Out of date', 'warn')", Asset("js", "setupform.js"));
+        Assert.Contains("markOutdated(results", js);
         Assert.Contains("onSourceChange: () => run()", js);
     }
 
     // The page runs in Node (tests/Autopilot.Web.Tests/js/wizard-harness.mjs); without Node each test returns.
     private static System.Text.Json.JsonElement? Page(string scenario) => TasksHarness.Run(scenario, "wizard-harness.mjs");
+
+    [Fact]
+    public void The_wizard_opens_step_by_step_with_a_progress_strip_and_the_result_below_the_fields()
+    {
+        if (Page("views") is not { } r) return;
+        var d = r.GetProperty("defaultSteps");
+        Assert.True(d.GetProperty("stepCount").GetBoolean());
+        Assert.Equal("[\"1. Folder\",\"2. Build and test\",\"3. Paths\",\"4. Task source\",\"5. Agent\",\"6. Summary\"]", d.GetProperty("strip").GetRawText());
+        Assert.True(d.GetProperty("link").GetBoolean());
+        Assert.False(d.GetProperty("addButton").GetBoolean());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, d.GetProperty("stored").ValueKind); // nothing is stored until a person chooses
+        Assert.Equal(0, d.GetProperty("checks").GetInt32());
+        var below = r.GetProperty("resultBelowFields");
+        Assert.True(below.GetProperty("hasResult").GetBoolean());
+        Assert.True(below.GetProperty("nextIsButtons").GetBoolean());
+        var failing = r.GetProperty("failing");
+        Assert.True(failing.GetProperty("stillStep2").GetBoolean());
+        Assert.True(failing.GetProperty("shown").GetBoolean());
+    }
+
+    [Fact]
+    public void A_value_set_by_a_change_event_alone_is_kept_when_switching_views()
+    {
+        if (Page("name-kept-on-change-event") is not { } r) return;
+        Assert.Equal("Motionly", r.GetProperty("review").GetString());
+        Assert.Equal("Motionly", r.GetProperty("back").GetString());
+    }
+
+    [Fact]
+    public void Every_step_tab_opens_its_step_and_analyze_again_reads_the_same_folder()
+    {
+        if (Page("tabs-and-analyze-again") is not { } r) return;
+        Assert.Equal("[\"1. Folder\",\"2. Build and test\",\"3. Paths\",\"4. Task source\",\"5. Agent\",\"6. Summary\"]", r.GetProperty("tabs").GetRawText());
+        Assert.True(r.GetProperty("onStep3").GetBoolean());
+        Assert.Equal(2, r.GetProperty("analyzed").GetInt32());
+        Assert.Equal("Demo", r.GetProperty("displayName").GetString()); // the edit is dropped
+        Assert.False(r.GetProperty("folderStep").GetBoolean());          // and the folder is not asked for again
+        Assert.Equal("[true,true]", r.GetProperty("buttons").GetRawText());
+        Assert.True(r.GetProperty("noCheckThis").GetBoolean());
+    }
+
+    [Fact]
+    public void Switching_views_keeps_the_draft_the_results_and_remembers_the_view()
+    {
+        if (Page("views") is not { } r) return;
+        var review = r.GetProperty("review");
+        Assert.Equal("Kept name", review.GetProperty("displayName").GetString());
+        Assert.True(review.GetProperty("backLink").GetBoolean());
+        Assert.Equal("review", review.GetProperty("stored").GetString());
+        var back = r.GetProperty("back");
+        Assert.Equal("Kept name", back.GetProperty("displayName").GetString());
+        Assert.True(back.GetProperty("passedStrip").GetBoolean());
+        Assert.True(back.GetProperty("lastResult").GetBoolean());
+        Assert.Equal("steps", back.GetProperty("stored").GetString());
+    }
+
+    [Fact]
+    public void The_summary_links_to_a_failing_step_instead_of_a_disabled_button()
+    {
+        if (Page("views-summary") is not { } r) return;
+        var ok = r.GetProperty("allPass");
+        Assert.True(ok.GetProperty("addEnabled").GetBoolean());
+        Assert.False(ok.GetProperty("todo").GetBoolean());
+        var links = r.GetProperty("links");
+        Assert.Equal(1, links.GetArrayLength());
+        Assert.StartsWith("3. ", links[0].GetString());
+        Assert.False(r.GetProperty("addButton").GetBoolean());
+        Assert.True(r.GetProperty("reason").GetBoolean());
+        Assert.True(r.GetProperty("jumped").GetProperty("onStep3").GetBoolean());
+        Assert.True(r.GetProperty("jumped").GetProperty("failureShown").GetBoolean());
+    }
+
+    [Fact]
+    public void A_new_draft_opens_in_the_stored_view_and_in_step_by_step_without_one_or_without_storage()
+    {
+        if (Page("views-new-draft") is not { } r) return;
+        Assert.True(r.GetProperty("first").GetBoolean());
+        Assert.True(r.GetProperty("inReview").GetBoolean());
+        Assert.True(r.GetProperty("noneStored").GetBoolean());
+        Assert.True(r.GetProperty("switched").GetBoolean());
+    }
 
     [Fact]
     public void Editing_a_field_after_the_checks_marks_the_results_out_of_date_and_disables_create()
@@ -101,6 +185,8 @@ public sealed class WizardPageTests
         Assert.True(afterEdit.GetProperty("shownRound").GetBoolean()); // the old results stay, marked
         Assert.False(afterEdit.GetProperty("createEnabled").GetBoolean());
         Assert.Equal(1, r.GetProperty("markers").GetInt32()); // a second edit adds no second marker
+        Assert.True(r.GetProperty("greyed").GetBoolean());
+        Assert.True(afterEdit.GetProperty("noPassedVerdict").GetBoolean()); // no "All checks passed" next to "Out of date"
 
         // "Run the checks again" clears the marker and, once the run passed, enables Create again.
         var done = r.GetProperty("done");
@@ -181,6 +267,15 @@ public sealed class WizardPageTests
         Assert.Contains(rule, Css());
 
     [Fact]
+    public void Wizard_view_styles_use_tokens_only()
+    {
+        var css = Css();
+        Assert.Contains(".wizard .summary-todo li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); min-height: var(--h-control); }", css);
+        Assert.Contains(".wizard .step-count { margin: 0 0 var(--sp-4); font-size: var(--fs-sm); }", css);
+        Assert.Contains(".wizard .view-link", css);
+    }
+
+    [Fact]
     public void Touch_query_raises_the_wizard_control_token_to_44px() =>
         Assert.Matches(@"@media \(pointer: coarse\), \(max-width: 640px\) \{ :root \{[^}]*--h-control: 44px;", Css());
 
@@ -193,5 +288,21 @@ public sealed class WizardPageTests
         var end = css.IndexOf("/* stat */", start, StringComparison.Ordinal);
         var block = css[start..end];
         Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", block);
+    }
+
+    [Fact]
+    public void The_review_has_a_sticky_result_bar_that_jumps_to_the_failed_check_and_reuses_a_fresh_pass()
+    {
+        var js = Wizard();
+        Assert.Contains("'data-part': 'review-result'", js);
+        Assert.Contains("'data-part': 'goto-failed'", js);
+        Assert.Contains("el.classList.add('focus')", js);
+        Assert.Contains("scrollIntoView", js);
+        // the first Add click trusts a pass that ran on this visit on the same values
+        Assert.Contains("(freshAt === edits || (coveredAt === edits && choice.checked())) && ready() ? last.get(6) : await check()", js);
+        Assert.Contains("Prefer one setting at a time?", js);
+        var css = Css();
+        Assert.Contains(".wizard .review-result { position: sticky; top: 0;", css);
+        Assert.Contains(".wizard fieldset { min-width: 0;", css);
     }
 }

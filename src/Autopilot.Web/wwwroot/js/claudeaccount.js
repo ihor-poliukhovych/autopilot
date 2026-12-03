@@ -12,6 +12,56 @@ export function isNotSignedInText(text) {
   return /not logged in|\/login|not signed in|could not authenticate/i.test(text || '');
 }
 
+const DONE_STATE = /^(done|passed|merged|answered|created|succeeded|ok)$/i;
+
+/**
+ * The not-signed-in message of a task's LATEST failure, or null. Only the newest problem line counts, and only when no
+ * line after it succeeded, so a task that failed before the person signed in again does not keep the banner.
+ * With no log lines at all the stored note is used.
+ */
+export function signInMessageFor(groups, note) {
+  const lines = [];
+  for (const g of groups || []) for (const l of g.lines || []) lines.push(l);
+  if (!lines.length) return isNotSignedInText(note) ? note : null;
+  let last = -1;
+  lines.forEach((l, i) => { if (l.problem) last = i; });
+  if (last < 0 || !isNotSignedInText(lines[last].message)) return null;
+  if (lines.slice(last + 1).some(l => DONE_STATE.test(l.state || ''))) return null;
+  return lines[last].message;
+}
+
+/** The not-signed-in message of the pool's last agent failure (pool status), or null. */
+export function poolSignInProblem(status) {
+  const f = status && status.agentFailure;
+  return f && (f.signIn || isNotSignedInText(f.reason)) ? (f.reason || 'Not logged in') : null;
+}
+
+/** How long a "signed in" answer is reused: the check is a real Claude call and takes several seconds. */
+export const ACCOUNT_CACHE_MS = 10 * 60 * 1000;
+const accountCache = { at: 0, account: null, inflight: null };
+
+/**
+ * The answer of GET /claude/account, read in the background and kept for ACCOUNT_CACHE_MS when it says signed in.
+ * Calls that arrive while a read runs share it. `force` (the "Check again" button) always reads again.
+ * Only a signed-in answer is kept: a person who signs in must not wait ten minutes to be believed.
+ */
+export function cachedAccount({ force = false, fetcher = () => get('/claude/account'), now = Date.now } = {}) {
+  if (!force && accountCache.account && now() - accountCache.at < ACCOUNT_CACHE_MS) return Promise.resolve(accountCache.account);
+  if (!force && accountCache.inflight) return accountCache.inflight;
+  const read = (async () => {
+    try {
+      const account = await fetcher();
+      if (account && account.loggedIn === true) { accountCache.account = account; accountCache.at = now(); } else accountCache.account = null;
+      return account;
+    } finally { if (accountCache.inflight === read) accountCache.inflight = null; }
+  })();
+  accountCache.inflight = read;
+  return read;
+}
+
+/** Forgets the kept answer (tests, and after a sign-in from this page). */
+export function forgetAccount() { accountCache.account = null; accountCache.at = 0; accountCache.inflight = null; }
+
 /** The command to run by hand, in a box with a Copy button. */
 export function commandBox(command) {
   return h('div', { class: 'row' }, h('code', { class: 'copy-box' }, command), ' ',
@@ -56,10 +106,31 @@ export function notSignedInBanner(message) {
 }
 
 /**
+ * What the agents use, for a person whose sign-in is not seen: the program, the config folder and, while not signed
+ * in, the command that signs in for that folder.
+ */
+export function agentSetup(account) {
+  const setup = h('div', { class: 'stack', 'data-part': 'claude-setup' });
+  if (!account.configFolder) return setup;
+  const from = account.configFolderVariable ? `set by ${account.configFolderVariable} where Autopilot runs` : 'the default';
+  setup.append(h('p', { class: 'muted' }, `The agents start ${account.executable || 'claude (not found on PATH)'} and read the config folder ${account.configFolder} (${from}).`));
+  if (!account.loggedIn && account.signInCommand) {
+    setup.append(h('p', {}, 'Signed in and still see this? The sign-in may have gone to another program or config folder. Run this in a terminal on this computer, sign in, then press Check again:'),
+      commandBox(account.signInCommand));
+  }
+  return setup;
+}
+
+/**
  * The Settings block: the account, "Sign in again" and "Check again". Check again makes a real call the way the
  * agents do, so "signed in" is shown only when that works. After "Sign in again" it checks every few seconds.
  */
-export function claudeAccountBlock() {
+export function claudeAccountBlock(projectKey) {
+  const failure = h('div', { 'aria-live': 'polite' });
+  if (projectKey) get(`/projects/${encodeURIComponent(projectKey)}/pool/status`).then(s => {
+    const problem = poolSignInProblem(s);
+    if (problem) failure.append(notSignedInBanner(`An agent run failed: ${problem}`));
+  }).catch(() => { /* no pool status: the account line below still checks */ });
   const status = h('div', { 'aria-live': 'polite' }, h('p', { class: 'muted' }, 'Checking that an agent can run...'));
   const guide = h('div', { 'aria-live': 'polite' });
   const show = account => {
@@ -67,7 +138,9 @@ export function claudeAccountBlock() {
     status.append(account.loggedIn
       ? h('p', {}, badge('signed in', 'ok'), ' ', h('b', {}, account.email || 'unknown email'), account.plan || account.subscription ? ` (${account.plan || account.subscription})` : '')
       : h('p', {}, badge('not signed in', 'bad'), ' ', account.problem || 'Claude Code is not signed in on this computer.'));
-    if (!account.loggedIn && !guide.firstChild) guide.append(signInGuide({ started: false, command: 'claude auth login', problem: 'Sign in again with the button above, or run the command by hand.' }));
+    status.append(agentSetup(account));
+    // The setup above already has the exact command; without it the general one is shown.
+    if (!account.loggedIn && !account.signInCommand && !guide.firstChild) guide.append(signInGuide({ started: false, command: 'claude auth login', problem: 'Sign in again with the button above, or run the command by hand.' }));
     if (account.loggedIn) clear(guide);
   };
   const load = async () => {
@@ -96,5 +169,5 @@ export function claudeAccountBlock() {
   load();
   return h('section', { class: 'card stack' },
     h('div', { class: 'purpose' }, 'The Claude Code account of this computer. Every agent run of every project uses it, so when it hits a usage limit the pool stops. "Signed in" means a real Claude Code call worked here, the way the agents run it. Sign in with another account here; the password is entered only in the browser.'),
-    status, h('div', { class: 'row' }, login, check), guide);
+    failure, status, h('div', { class: 'row' }, login, check), guide);
 }

@@ -13,7 +13,7 @@ public sealed class GitClientTests
         var root = await GitClient.FindRepositoryRootAsync(repo.Root);
         var commit = await repo.Git.GetCommitAsync("main");
 
-        Assert.Equal(Path.GetFullPath(repo.Root), root, ignoreCase: OperatingSystem.IsWindows());
+        Assert.True(Autopilot.Core.Paths.SamePathComparer.Same(repo.Root, root!));
         Assert.Matches("^[0-9a-f]{40}$", commit);
         Assert.True(await repo.Git.BranchExistsAsync("main"));
         Assert.False(await repo.Git.BranchExistsAsync("nope"));

@@ -12,7 +12,7 @@ public sealed class PoolSelfCheckWebTests
     private const string Status = "/api/projects/demo/pool/status";
 
     private static void WriteCheck(UiFixture ui, DateTimeOffset at, string line) =>
-        new PoolRunEventStore(ui.Workspace).Append("run1", PoolRunEvent.SelfCheck, at, null, line);
+        new PoolRunEventStore(ui.Workspace, "demo").Append("run1", PoolRunEvent.SelfCheck, at, null, line);
 
     [Fact]
     public async Task With_autopilot_mode_off_the_status_has_no_self_check()
@@ -60,6 +60,33 @@ public sealed class PoolSelfCheckWebTests
         var (_, body) = await ui.GetAsync(Status);
 
         Assert.True(body.GetProperty("selfCheck").GetProperty("stale").GetBoolean());
+    }
+
+    [Fact]
+    public void A_running_pool_is_not_stale_until_two_intervals_after_it_started()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var interval = TimeSpan.FromMinutes(20);
+        var yesterday = now.AddHours(-24);
+
+        // The pool started 10 minutes ago: its first check is not due yet, so the check from yesterday is not "no check since then".
+        Assert.False(PoolOperations.IsStale(yesterday, interval, now, true, now.AddMinutes(-10)));
+        Assert.False(PoolOperations.IsStale(null, interval, now, true, now.AddMinutes(-10)));
+        // The timer missed two intervals since the start.
+        Assert.True(PoolOperations.IsStale(yesterday, interval, now, true, now.AddMinutes(-43)));
+        // A check made while it runs counts from that check.
+        Assert.False(PoolOperations.IsStale(now.AddMinutes(-25), interval, now, true, now.AddHours(-3)));
+        Assert.True(PoolOperations.IsStale(now.AddMinutes(-43), interval, now, true, now.AddHours(-3)));
+        // A pool that is not running keeps the old rule.
+        Assert.True(PoolOperations.IsStale(now.AddMinutes(-41), interval, now, false, null));
+        Assert.False(PoolOperations.IsStale(now.AddMinutes(-5), interval, now, false, null));
+    }
+
+    [Fact]
+    public void A_problem_shows_once_the_line_is_left_out_while_the_banner_shows()
+    {
+        var pool = WwwrootFiles.Read("js/pool.js");
+        Assert.Contains("problem ? null : selfCheckLine(status", pool);
     }
 
     [Fact]

@@ -28,6 +28,8 @@ A build made without git (a source archive) has no commit; it cannot compare its
   version**. Nothing is sent after that, except when you press *Check for updates* or run
   `autopilot update`. It is a workspace setting (`update.check`) and applies to every project.
 - The finding is kept in the workspace (`update.latest`, `update.checkedAt`); nothing is written to a repository.
+- A finding holds the commit it was compared with. Another build (after an update or a rebuild) never shows it:
+  the page drops it and checks again at once.
 
 ## The banner
 
@@ -37,9 +39,25 @@ commits, newest first, and shows an **Update** button. The `×` hides it until t
 
 ## What Update does
 
-1. **Refuses while work runs.** If any project has a run, a job or a pool that still beats,
-   nothing is changed. The message names the project; **Pause the pool** stops it from starting new
-   tasks (work already running is not stopped; wait for it, then update).
+1. **Offers a choice while work runs.** If any project has a run, a job or a pool that still beats, the
+   popover shows what runs (project, running agents, tasks) and two buttons instead of a refusal:
+   - **Pause, update when the agents finish** (recommended): pauses the pool the way Pause does on the Pool page
+     (no new task starts), waits until the running agents end (live count, **Cancel** link), updates, then
+     lifts the pause and starts the pool run again. **Cancel** resumes the pool and updates nothing.
+   - **Update now, stop the agents**: asks first and names what is lost (the running agents stop; their tasks start
+     again from the last step they finished). Then it waits for a merge into the integration branch or its
+     post-merge check, if one is in progress, uses "pause now" (the agents stop and their work is saved), updates and
+     starts the pool run again.
+
+   The pool run starts again the way it was started: `pool run` records its program, project and options
+   (`pool.runCommand.<project>` in the workspace). If that record is not the run that is going (it was started by
+   something else), the popover says so before the update, and after it shows the exact command to start the pool
+   yourself; the pause is lifted so that command does not stop at once. A pool a person had paused before stays paused.
+   On Windows the helper script that installs the update starts the pool runs after it. Nothing is stopped by a
+   guessed process id: the pool ends by itself; only when it does not end within 90 seconds is the recorded process of
+   its run (the holder of the project's run lock) stopped, never during a merge. Every step is in the log of the popover
+   (`updates/pool-update.log`). A job (not a pool) is waited for in both choices.
+   `autopilot update` on the command line refuses while work runs and names both flags (below).
 2. **Finds the clone** the build came from. The path of the clone is embedded when the tool is built
    (`AutopilotSourceRoot` in the assembly). You can choose another clone in Settings (or
    `autopilot update --clone <folder>`); that choice is remembered in the workspace and wins.
@@ -90,6 +108,8 @@ and Linux the install runs inside Autopilot and the UI then restarts itself (`au
 autopilot update --check             # says how far behind main this build is; installs nothing
 autopilot update                     # the same as the Update button
 autopilot update --clone <folder>    # use (and remember) this clone
+autopilot update --wait             # pool running: pause it, wait for the agents, update, start the pool again
+autopilot update --force            # pool running: stop the agents (waits for a merge), update, start the pool again
 ```
 
 `autopilot update` prints each step. Exit code `0` means updated (or, on Windows, handed to the

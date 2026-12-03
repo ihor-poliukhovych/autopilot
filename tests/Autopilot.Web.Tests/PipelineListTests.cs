@@ -39,8 +39,24 @@ public sealed class PipelineListTests
             console.log(JSON.stringify(items.map(i => pl.stepLabel(cards[i.id], running.get(String(i.id))))));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["Implement · Gate|now", "Qualify · Answer the question|wait", "Merge · Review the draft|wait", "Done|done", "Not started|idle"],
+        Assert.Equal(["Implement · Gate|now", "Qualify · Answer the question|wait", "Merge · Review the draft|hold", "Done|done", "Not started|idle"],
             v.EnumerateArray().Select(x => $"{x.GetProperty("text").GetString()}|{x.GetProperty("cls").GetString()}"));
+    }
+
+    [Fact]
+    public void Each_step_circle_has_a_tooltip_with_the_step_name_and_the_legend_names_all_seven_steps()
+    {
+        var r = Run("""
+            const titles = find(pl.miniSteps(cards[338].dots, null, cards[338]), e => has(e, 'dot')).map(e => e.attrs.title);
+            const flat = e => (e.text !== undefined ? e.text : (e.kids || []).map(flat).join(''));
+            console.log(JSON.stringify({ titles, legend: flat(pl.stepLegend()) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(["Start", "Qualify", "Implement", "Merge", "Verify dev", "Verify prod", "Done"],
+            v.GetProperty("titles").EnumerateArray().Select(x => x.GetString()));
+        var legend = v.GetProperty("legend").GetString()!;
+        foreach (var n in new[] { "Start", "Qualify", "Implement", "Merge", "Verify dev", "Verify prod", "Done" })
+            Assert.Contains(n, legend);
     }
 
     [Fact]
@@ -63,12 +79,12 @@ public sealed class PipelineListTests
         Assert.Equal(["ok", "now", "", "", "", "", ""], v.GetProperty("rerun").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["ok", "ok", "", "", "", "", ""], v.GetProperty("queued").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["ok", "wait", "", "", "", "", ""], v.GetProperty("waits").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal(["ok", "ok", "ok", "wait", "", "", ""], v.GetProperty("draft").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["ok", "ok", "ok", "human", "", "", ""], v.GetProperty("draft").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["ok", "ok", "", "", "", ""], v.GetProperty("lines").EnumerateArray().Select(x => x.GetString()));
     }
 
     [Fact]
-    public void A_table_row_has_the_five_columns_and_the_compact_item_the_list_parts()
+    public void A_wide_row_has_the_task_the_step_dots_and_the_time_and_the_compact_item_is_the_shared_card()
     {
         var r = Run("""
             const row = pl.tableRow('k', items[2], cards[330], { now });
@@ -77,38 +93,55 @@ public sealed class PipelineListTests
             const cells = e => e.kids.filter(k => k && k.tag).map(k => cls(k));
             console.log(JSON.stringify({
               row: cells(row), rowText: text(row), rowCls: cls(row),
-              diff: find(row, e => e.attrs['data-action'] === 'card-diff').map(e => e.attrs.href),
-              next: find(row, e => e.tag === 'a' && has(e, 'outline')).map(text),
-              runNext: text(find(run, e => has(e, 'next'))[0]), runCls: cls(run),
-              it: cells(it), itCls: cls(it), itCurrent: it.attrs['aria-current'],
+              dots: find(row, e => has(e, 'sd-d')).length, lines: find(row, e => has(e, 'sd-l')).length,
+              runText: text(find(run, e => has(e, 'num'))[0]), runCls: cls(run),
+              it: cells(it), itCls: cls(it), itCurrent: it.attrs['aria-current'], itText: text(it),
             }));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["wi", "next", "steps", "num has", "num"], v.GetProperty("row").EnumerateArray().Select(x => x.GetString()));
+        // Task 646 (frame 8): Task, Autopilot steps, Updated; no Next and no Cost column.
+        Assert.Equal(["wi", "steps", "num"], v.GetProperty("row").EnumerateArray().Select(x => x.GetString()));
         var text = v.GetProperty("rowText").GetString()!;
         Assert.Contains("#330", text);
         Assert.Contains("The add-project flow ignores the rules", text);
-        Assert.Contains("Ana", text);
-        Assert.Contains("autopilot/330", text);
-        Assert.Contains("$4.47", text);
-        Assert.Contains("1h 26m", text);
-        Assert.Equal(["#/p/k/pipeline/330/diff"], v.GetProperty("diff").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal(["Review draft"], v.GetProperty("next").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal("Slot 2", v.GetProperty("runNext").GetString());
+        Assert.DoesNotContain("$4.47", text);
+        Assert.Equal(7, v.GetProperty("dots").GetInt32());
+        Assert.Equal(6, v.GetProperty("lines").GetInt32());
+        Assert.Equal("running", v.GetProperty("runText").GetString());
         Assert.Contains("is-running", v.GetProperty("runCls").GetString());
-        Assert.Equal(["top", "tt", "ap", "stg wait"], v.GetProperty("it").EnumerateArray().Select(x => x.GetString()));
-        Assert.Contains("cur", v.GetProperty("itCls").GetString());
+        // The compact item is the shared task card (task-row.js): #id and age, title, dots, next action.
+        Assert.Equal(["cc-meta", "cc-when", "cc-title", "cc-steps", "cc-act rd"], v.GetProperty("it").EnumerateArray().Select(x => x.GetString()));
+        Assert.Contains("cc", v.GetProperty("itCls").GetString()!.Split(' '));
+        Assert.Contains("cur", v.GetProperty("itCls").GetString()!.Split(' '));
         Assert.Equal("true", v.GetProperty("itCurrent").GetString());
+        Assert.Contains("Answer the question", v.GetProperty("itText").GetString());
     }
 
     [Fact]
-    public void The_stats_count_the_list_and_take_Needs_you_from_the_Inbox()
+    public void The_Pipeline_compact_list_item_has_the_same_shape_as_the_card_of_the_Tasks_list()
     {
         var r = Run("""
-            console.log(JSON.stringify(pl.statsOf(items, cards, running, 7).map(s => `${s.label}=${s.n}${s.hot ? '!' : ''}`)));
+            const tr = await import('./task-row.js');
+            const shared = tr.taskCard({ id: 527, title: items[1].title, card: cards[527], running: undefined, item: items[1], age: pl.ageText(items[1], now) });
+            const it = pl.listItem('k', items[1], cards[527], { now });
+            const shape = e => [e.tag, ...e.kids.filter(k => k && k.tag).map(k => cls(k))].join('|');
+            console.log(JSON.stringify({ same: shape(it) === shape(shared), itCls: cls(it), oldParts: find(it, e => has(e, 'ap') || has(e, 'stg') || has(e, 'ring') || has(e, 'circ')).length }));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["Work items=5", "Running=1", "Needs you=7!", "Drafts to review=1", "Not started=1", "Stale triage=1"],
+        Assert.True(v.GetProperty("same").GetBoolean());
+        Assert.Contains("cc", v.GetProperty("itCls").GetString()!.Split(' '));
+        Assert.Equal(0, v.GetProperty("oldParts").GetInt32());
+    }
+
+    [Fact]
+    public void The_stats_count_the_list_and_Needs_you_counts_the_rows_with_an_action_due()
+    {
+        var r = Run("""
+            console.log(JSON.stringify(pl.statsOf(items, cards, running).map(s => `${s.label}=${s.n}${s.hot ? '!' : ''}`)));
+            """);
+        if (r is not { } v) return;
+        // #626: Needs you is the rows with actionDue (527 and 330), not the Inbox count.
+        Assert.Equal(["Work items=5", "Running=1", "Needs you=2!", "Drafts to review=1", "Not started=1", "Stale triage=1"],
             v.EnumerateArray().Select(x => x.GetString()));
     }
 

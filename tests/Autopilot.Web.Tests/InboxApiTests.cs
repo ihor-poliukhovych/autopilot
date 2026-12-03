@@ -187,6 +187,39 @@ public sealed class InboxApiTests
     }
 
     [Fact]
+    public async Task An_item_the_master_answered_says_how_often_its_last_answer_why_it_stays_and_what_a_person_does()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        for (var i = 1; i <= 2; i++)
+        {
+            await ui.PostAsync("/api/projects/demo/tasks", new { title = "Task " + i, body = "Do it." });
+        }
+
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        var triage = new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"));
+        await triage.SaveAsync(LocalTaskWorkItemSource.ToItem(tasks.Get(1)!),
+            new TriageResult(TriageLabel.NeedsHuman, "A person already decided. Should it stay parked?", [], RiskLevel.Low, ["yes", "no"], 0), CancellationToken.None);
+        var state = new PoolStateStore(ui.Workspace, "demo");
+        var at = DateTimeOffset.UtcNow.AddHours(-2);
+        state.AddDecision("1", DecisionKinds.Answer, "Should it stay parked?", "Keep it parked.", "A person decided.", "other", at);
+        state.AddDecision("1", DecisionKinds.Answer, "Should it stay parked?", "Yes, keep it parked.", "Same.", "other", at.AddHours(1));
+        state.Park("1", "other", ParkTexts.MasterStopped(2, "needs-human", "A person already decided. Should it stay parked?"), DateTimeOffset.UtcNow);
+        state.Park("2", "other", "Gave up after two tries.", DateTimeOffset.UtcNow);
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        var byId = items.EnumerateArray().ToDictionary(e => e.GetProperty("id").GetString()!);
+        var master = byId["1"].GetProperty("master");
+        Assert.Equal(2, master.GetProperty("answers").GetInt32());
+        Assert.True(master.GetProperty("stopped").GetBoolean());
+        Assert.Equal("Yes, keep it parked.", master.GetProperty("lastAnswer").GetString());
+        Assert.Contains("still says needs-human: A person already decided.", master.GetProperty("why").GetString(), StringComparison.Ordinal);
+        Assert.StartsWith("Decide: Should it stay parked?", master.GetProperty("personMust").GetString(), StringComparison.Ordinal);
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, byId["2"].GetProperty("master").ValueKind);
+    }
+
+    [Fact]
     public async Task Questions_and_parked_tasks_come_in_one_list_oldest_first()
     {
         await using var ui = new UiFixture();

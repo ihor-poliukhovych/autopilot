@@ -281,11 +281,80 @@ public sealed class GitClient
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         await EnsureLongPathsAsync(ct).ConfigureAwait(false);
         await RunCheckedAsync(RepositoryPath, ["-c", "core.longpaths=true", "worktree", "add", "-b", newBranch, path, baseRevision], ct).ConfigureAwait(false);
+        await ExcludeRunOutputAsync(path, ct).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Run output that never belongs on a branch (D-069): test results, coverage and logs. A commit of a run drops
+    /// them from the index too, for the folders an agent made for them under another name.
+    /// </summary>
+    public static readonly IReadOnlyList<string> RunOutputPatterns = ["TestResults/", "*.trx", "coverage*", "*.log"];
+
+    private static readonly string[] RunOutputPathspecs =
+        [":(glob)**/TestResults/**", ":(glob)**/*.trx", ":(glob)**/coverage*", ":(glob)**/coverage*/**", ":(glob)**/*.log"];
+
+    /// <summary>Adds <see cref="RunOutputPatterns"/> to <c>info/exclude</c> of the repository the worktree belongs to, once.</summary>
+    public async Task ExcludeRunOutputAsync(string worktreePath, CancellationToken ct = default)
+    {
+        var located = await RunGitAsync(worktreePath, ["rev-parse", "--git-path", "info/exclude"], ct).ConfigureAwait(false);
+        if (!located.Succeeded || located.StandardOutput.Trim() is not { Length: > 0 } relative)
+        {
+            return;
+        }
+
+        var file = Path.GetFullPath(relative, Path.GetFullPath(worktreePath));
+        // Every worktree of a repository shares this one file, and parallel slots set up their worktrees at the same
+        // time: one writer at a time in this process, a few retries for another process (git, an indexer) holding it,
+        // and never a failed run over it. The commit step leaves run output out by pathspec anyway.
+        await ExcludeFileLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                    var have = File.Exists(file) ? File.ReadAllLines(file).Select(l => l.Trim()).ToHashSet(StringComparer.Ordinal) : [];
+                    var missing = RunOutputPatterns.Where(p => !have.Contains(p)).ToList();
+                    if (missing.Count > 0)
+                    {
+                        var prefix = File.Exists(file) && new FileInfo(file).Length > 0 ? Environment.NewLine : string.Empty;
+                        File.AppendAllText(file, prefix + "# run output, never committed" + Environment.NewLine + string.Join(Environment.NewLine, missing) + Environment.NewLine);
+                    }
+
+                    return;
+                }
+                catch (IOException) when (attempt < ExcludeFileAttempts)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt), ct).ConfigureAwait(false);
+                }
+                catch (IOException)
+                {
+                    return;
+                }
+            }
+        }
+        finally
+        {
+            ExcludeFileLock.Release();
+        }
+    }
+
+    private static readonly SemaphoreSlim ExcludeFileLock = new(1, 1);
+
+    private const int ExcludeFileAttempts = 5;
+
+    /// <summary>How many commits <paramref name="headRevision"/> has that <paramref name="baseRevision"/> lacks.</summary>
+    public Task<int> CountCommitsAsync(string baseRevision, string headRevision, CancellationToken ct = default) =>
+        CountAsync($"{baseRevision}..{headRevision}", ct);
 
     /// <summary>Creates a local branch at a revision without checking it out.</summary>
     public Task CreateBranchAsync(string branch, string startPoint, CancellationToken ct = default) =>
         RunCheckedAsync(RepositoryPath, ["branch", branch, startPoint], ct);
+
+    /// <summary>Moves a local branch to a commit, only while it still points at <paramref name="expected"/>. The branch must not be checked out.</summary>
+    public Task MoveBranchAsync(string branch, string to, string expected, CancellationToken ct = default) =>
+        RunCheckedAsync(RepositoryPath, ["update-ref", $"refs/heads/{branch}", to, expected], ct);
 
     /// <summary>Renames a local branch (used to keep a failed attempt before the next one).</summary>
     public Task RenameBranchAsync(string from, string to, CancellationToken ct = default) =>
@@ -340,6 +409,7 @@ public sealed class GitClient
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         await EnsureLongPathsAsync(ct).ConfigureAwait(false);
         await RunCheckedAsync(RepositoryPath, ["-c", "core.longpaths=true", "worktree", "add", path, branch], ct).ConfigureAwait(false);
+        await ExcludeRunOutputAsync(path, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -423,11 +493,67 @@ public sealed class GitClient
     /// Stages everything in the worktree and commits it under <see cref="Identity"/>.
     /// Returns the new commit hash, or null when there was nothing to commit.
     /// </summary>
-    public async Task<string?> CommitAllAsync(string worktreePath, string message, CancellationToken ct = default)
+    public Task<string?> CommitAllAsync(string worktreePath, string message, CancellationToken ct = default, bool dropRunOutput = false) =>
+        CommitAsync(worktreePath, message, [], allowEmpty: false, ct, dropRunOutput);
+
+    /// <summary>Commits like <see cref="CommitAllAsync"/>, and also when nothing changed, so the message is recorded.</summary>
+    public Task<string?> CommitAllOrEmptyAsync(string worktreePath, string message, CancellationToken ct = default, bool dropRunOutput = false) =>
+        CommitAsync(worktreePath, message, ["--allow-empty"], allowEmpty: true, ct, dropRunOutput);
+
+    /// <summary>
+    /// Keeps what an agent had not committed when its run stopped: everything in the worktree becomes one commit on
+    /// its branch. The repository's hooks are skipped, because unfinished work need not pass them and must not be
+    /// lost over them. A merge in progress is aborted first, so no conflict markers are committed. Returns the new
+    /// commit, or null when there was nothing to keep (also for a missing folder or a detached checkout).
+    /// </summary>
+    public async Task<string?> SaveUnfinishedWorkAsync(string worktreePath, string message, CancellationToken ct = default)
+    {
+        if (!Directory.Exists(worktreePath)
+            || !(await RunGitAsync(worktreePath, ["symbolic-ref", "--quiet", "HEAD"], ct).ConfigureAwait(false)).Succeeded)
+        {
+            return null;
+        }
+
+        if ((await RunGitAsync(worktreePath, ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"], ct).ConfigureAwait(false)).Succeeded)
+        {
+            await RunCheckedAsync(worktreePath, ["merge", "--abort"], ct).ConfigureAwait(false);
+        }
+
+        return await CommitAsync(worktreePath, message, ["--no-verify"], allowEmpty: false, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Deletes the index lock a killed git process left in a worktree. Only for a worktree whose run is known to be
+    /// dead: a live git process needs its lock.
+    /// </summary>
+    public async Task RemoveStaleIndexLockAsync(string worktreePath, CancellationToken ct = default)
+    {
+        if (!Directory.Exists(worktreePath))
+        {
+            return;
+        }
+
+        var path = await RunGitAsync(worktreePath, ["rev-parse", "--git-path", "index.lock"], ct).ConfigureAwait(false);
+        if (path.Succeeded && path.StandardOutput.Trim() is { Length: > 0 } relative)
+        {
+            var full = Path.GetFullPath(relative, Path.GetFullPath(worktreePath));
+            if (File.Exists(full))
+            {
+                File.Delete(full);
+            }
+        }
+    }
+
+    private async Task<string?> CommitAsync(string worktreePath, string message, IReadOnlyList<string> extra, bool allowEmpty, CancellationToken ct, bool dropRunOutput = false)
     {
         await RunCheckedAsync(worktreePath, ["add", "--all"], ct).ConfigureAwait(false);
+        if (dropRunOutput)
+        {
+            await RunGitAsync(worktreePath, ["reset", "--quiet", "--", .. RunOutputPathspecs], ct).ConfigureAwait(false);
+        }
+
         var status = await RunCheckedAsync(worktreePath, ["status", "--porcelain"], ct).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(status))
+        if (!allowEmpty && string.IsNullOrWhiteSpace(status))
         {
             return null;
         }
@@ -438,7 +564,7 @@ public sealed class GitClient
                 "-c", "user.name=" + Identity.Name,
                 "-c", "user.email=" + Identity.Email,
                 "-c", "commit.gpgsign=false",
-                "commit", "--quiet", "--no-edit", "-m", message,
+                "commit", "--quiet", "--no-edit", .. extra, "-m", message,
             ],
             ct,
             new Dictionary<string, string?>

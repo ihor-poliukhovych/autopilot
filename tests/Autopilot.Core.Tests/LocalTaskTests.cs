@@ -23,6 +23,38 @@ public sealed class LocalTaskTests : IDisposable
     private LocalTaskService Service(string project = "demo") => new(new Ws(Path.Combine(_temp, "ws")), project);
 
     [Fact]
+    public void Closing_a_task_removes_it_from_the_pool_and_says_so_in_the_history()
+    {
+        var workspace = new Ws(Path.Combine(_temp, "ws"));
+        var tasks = new LocalTaskService(workspace, "demo");
+        var pool = new Autopilot.Core.Pool.PoolService(workspace, "demo");
+        var first = tasks.Add("first");
+        var second = tasks.Add("second");
+        pool.Add(first.Id);
+        pool.Add(second.Id);
+
+        Assert.True(tasks.Close(first.Number));
+
+        Assert.Equal([second.Id], pool.List().Select(e => e.WorkItemId));
+        Assert.Contains(tasks.Show(first.Number)!.History, e => e.Kind == LocalTaskService.HistoryKind.Pool && e.Summary == "Removed from the pool: closed.");
+        Assert.DoesNotContain(tasks.Show(second.Number)!.History, e => e.Kind == LocalTaskService.HistoryKind.Pool);
+    }
+
+    [Fact]
+    public void A_tracker_item_that_went_to_a_closed_state_leaves_the_pool()
+    {
+        var workspace = new Ws(Path.Combine(_temp, "ws"));
+        var tasks = new LocalTaskService(workspace, "demo");
+        var pool = new Autopilot.Core.Pool.PoolService(workspace, "demo");
+        var (task, _) = tasks.Import(new TaskImport("ext-1", "Imported", "body", [], false));
+        pool.Add(task.Id);
+
+        tasks.Import(new TaskImport("ext-1", "Imported", "body", [], true));
+
+        Assert.Empty(pool.List());
+    }
+
+    [Fact]
     public void Numbers_are_per_project_and_start_at_one()
     {
         var a = Service("a");
@@ -97,6 +129,27 @@ public sealed class LocalTaskTests : IDisposable
         Assert.True(task.Closed);
         Assert.Equal("https://example.test/7", task.ExternalUrl);
         Assert.Single(tasks.List(includeClosed: true));
+    }
+
+    [Fact]
+    public async Task Pool_work_item_source_reads_the_updated_title_description_and_at_on_the_next_read()
+    {
+        var tasks = Service();
+        var number = tasks.Add("Old title", "Old story\n\n## Acceptance tests\n1. old one", ["a"]).Number;
+        var source = new LocalTaskWorkItemSource(tasks, new TriageStore(Path.Combine(_temp, "repo"), Path.Combine(_temp, "data")));
+        var before = (await source.GetAsync(number.ToString(), default))!;
+        Assert.Equal("Old title", before.Title);
+        Assert.Contains("old one", before.Body);
+
+        tasks.UpdateTask(number, "New title", "cli", "New story", new AcceptanceTestsChange { Replace = ["fresh one"] });
+
+        var after = (await source.GetAsync(number.ToString(), default))!;
+        Assert.Equal("New title", after.Title);
+        Assert.Contains("New story", after.Body);
+        Assert.Contains("fresh one", after.Body);
+        Assert.DoesNotContain("Old story", after.Body);
+        Assert.DoesNotContain("old one", after.Body);
+        Assert.Equal(["a"], after.Labels);
     }
 
     [Fact]

@@ -60,9 +60,13 @@ public static class WebUi
         builder.Services.AddSingleton(guard);
         builder.Services.AddSingleton<ProjectScopes>();
         builder.Services.AddSingleton<SetupService>();
+        builder.Services.AddSingleton<CloneJobs>();
         builder.Services.AddSingleton<TaskOperations>();
+        builder.Services.AddSingleton<MergedTaskOperations>();
         builder.Services.AddSingleton<PoolOperations>();
         builder.Services.AddSingleton<ModelOperations>();
+        builder.Services.AddSingleton<NotificationOperations>();
+        builder.Services.AddSingleton(_ => new IntakeOperations(options.IssueReader));
         builder.Services.AddSingleton<AutopilotModeOperations>();
         builder.Services.AddSingleton<RunOperations>();
         builder.Services.AddSingleton<KbOperations>();
@@ -86,6 +90,12 @@ public static class WebUi
     public static async Task RunAsync(WebUiOptions options, Action<UiStart> started, CancellationToken ct)
     {
         var app = Build(options);
+        try { new ProjectRegistry(options.Workspace).RenameLegacyDisplayNames(); }
+        catch (Exception ex) when (ex is Autopilot.Core.Workspace.WorkspaceException or Microsoft.Data.Sqlite.SqliteException or IOException)
+        {
+            // The old name just stays; a person can rename the project in its settings.
+        }
+
         await app.StartAsync(ct).ConfigureAwait(false);
         var port = new Uri(app.Urls.First()).Port;
         var guard = app.Services.GetRequiredService<SessionGuard>();

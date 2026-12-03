@@ -1,3 +1,5 @@
+using Autopilot.TestSupport;
+using Microsoft.Extensions.Time.Testing;
 using System.Text.Json;
 using Autopilot.Core.Config;
 using Autopilot.Core.Evals;
@@ -10,18 +12,6 @@ using Microsoft.Data.Sqlite;
 using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
-
-/// <summary>A clock a test moves by hand. Local time is UTC so dates are easy to read.</summary>
-internal sealed class FakeClock(DateTimeOffset start) : TimeProvider
-{
-    private DateTimeOffset _now = start;
-
-    public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
-
-    public override DateTimeOffset GetUtcNow() => _now;
-
-    public void Advance(TimeSpan by) => _now += by;
-}
 
 /// <summary>The pool master as a script: the tests say what it answers.</summary>
 internal sealed class FakeMaster : IPoolMaster
@@ -39,6 +29,27 @@ internal sealed class FakeMaster : IPoolMaster
     }
 
     public Task<FailureVerdict> ClassifyFailureAsync(FailureInfo failure, CancellationToken ct) => Task.FromResult(Classify(failure));
+
+    public Func<ParkReviewQuestion, ParkReview> Review { get; set; } =
+        _ => new ParkReview(ParkVerdicts.Person, null, null, string.Empty, "A person should look.");
+
+    public List<ParkReviewQuestion> Reviewed { get; } = [];
+
+    public Task<ParkReview> ReviewParkAsync(ParkReviewQuestion question, CancellationToken ct)
+    {
+        lock (Reviewed) { Reviewed.Add(question); }
+        return Task.FromResult(Review(question));
+    }
+
+    public Func<DoneQuestion, DoneCheck> Verify { get; set; } = _ => new DoneCheck([]);
+
+    public List<string> Verified { get; } = [];
+
+    public Task<DoneCheck> VerifyDoneAsync(DoneQuestion question, CancellationToken ct)
+    {
+        lock (Verified) { Verified.Add(question.WorkItemId); }
+        return Task.FromResult(Verify(question));
+    }
 }
 
 /// <summary>The tasks and the repository as a script.</summary>
@@ -47,6 +58,9 @@ internal sealed class FakeTasks : IPoolTasks
     public Dictionary<string, PoolTaskInfo> Infos { get; } = [];
 
     public Dictionary<string, string> Questions { get; } = [];
+
+    /// <summary>A whole stored triage, when the question text alone is not enough.</summary>
+    public Dictionary<string, PoolTriage> State { get; } = [];
 
     /// <summary>Tasks without a stored triage.</summary>
     public HashSet<string> Untriaged { get; } = [];
@@ -84,6 +98,11 @@ internal sealed class FakeTasks : IPoolTasks
         return Task.FromResult(Leftovers.TryGetValue(id, out var said) ? said : null);
     }
 
+    /// <summary>Tasks that are closed or missing: the pool drops them from the queue.</summary>
+    public HashSet<string> Gone { get; } = [];
+
+    public Task<bool> IsGoneAsync(string id, CancellationToken ct) => Task.FromResult(Gone.Contains(id));
+
     public Task<PoolTaskInfo?> DescribeAsync(string id, CancellationToken ct) =>
         Task.FromResult<PoolTaskInfo?>(Infos.TryGetValue(id, out var info) ? info : new PoolTaskInfo("Task " + id, "Body of " + id, ["src/" + id + "/**"], []));
 
@@ -92,7 +111,8 @@ internal sealed class FakeTasks : IPoolTasks
         lock (Triaged)
         {
             return Task.FromResult(
-                Untriaged.Contains(id) ? new PoolTriage(PoolTriageState.Missing, "The task has not been triaged yet.")
+                State.TryGetValue(id, out var stored) ? stored
+                : Untriaged.Contains(id) ? new PoolTriage(PoolTriageState.Missing, "The task has not been triaged yet.")
                 : Questions.TryGetValue(id, out var q) ? new PoolTriage(PoolTriageState.NeedsHuman, q)
                 : new PoolTriage(PoolTriageState.AgentReady, "Clear."));
         }
@@ -142,6 +162,19 @@ internal sealed class FakeTasks : IPoolTasks
         return Task.CompletedTask;
     }
 
+    /// <summary>What code read about a failed task, by id; none by default.</summary>
+    public Dictionary<string, ParkEvidence> Evidence { get; } = [];
+
+    public Task<ParkEvidence?> ParkEvidenceAsync(string id, CancellationToken ct) => Task.FromResult(Evidence.GetValueOrDefault(id));
+
+    public Dictionary<string, DoneQuestion> DoneQuestions { get; } = [];
+
+    public Func<string, DoneCheck, DoneProof?> Prove { get; set; } = (_, _) => null;
+
+    public Task<DoneQuestion?> DoneQuestionAsync(string id, CancellationToken ct) => Task.FromResult(DoneQuestions.GetValueOrDefault(id));
+
+    public Task<DoneProof?> ProveDoneAsync(string id, IReadOnlyList<string> criteria, DoneCheck check, CancellationToken ct) => Task.FromResult(Prove(id, check));
+
     public Task<string> CreateBugAsync(string title, string body, CancellationToken ct)
     {
         lock (Bugs) { Bugs.Add(title); }
@@ -161,7 +194,7 @@ public sealed class PoolUnattendedTests : IDisposable
     private readonly Ws _workspace;
     private readonly PoolService _pool;
     private readonly PoolStateStore _state;
-    private readonly FakeClock _clock = new(new DateTimeOffset(2026, 11, 28, 1, 0, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 11, 28, 1, 0, 0, TimeSpan.Zero));
     private readonly FakeMaster _master = new();
     private readonly FakeTasks _tasks = new();
     private PoolConfig _config = new() { Unattended = true };
@@ -352,6 +385,75 @@ public sealed class PoolUnattendedTests : IDisposable
         Assert.Contains("needs-human", parked.Reason, StringComparison.Ordinal);
         Assert.Contains("who owns the sorting", parked.Reason, StringComparison.Ordinal);
         Assert.Single(result.Parked);
+    }
+
+    [Fact]
+    public async Task After_two_answers_that_leave_the_task_needs_human_the_master_does_not_answer_a_third_time()
+    {
+        Add("1");
+        _tasks.Questions["1"] = "A person already decided. Should it stay parked?";
+        _tasks.Retriage = _ => new PoolTriage(PoolTriageState.NeedsHuman, "A person already decided. Should it stay parked?");
+        _master.Answer = _ => new MasterAnswer(true, 1, "Keep it parked.", "A person decided.", PoolCategories.Other, true);
+
+        // The re-check puts a not-ready park back (it keeps what it remembers), so the same task comes round again.
+        async Task<ParkedTask> Round()
+        {
+            await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+            var parked = Assert.Single(_state.Parked());
+            _state.RemoveParked("1");
+            _pool.Add("1");
+            _clock.Advance(TimeSpan.FromHours(1));
+            return parked;
+        }
+
+        var first = await Round();
+        var second = await Round();
+        var third = await Round();
+
+        Assert.Equal(["1", "1"], _master.Asked);
+        Assert.StartsWith(ParkTexts.StillNotReadyPrefix, first.Reason, StringComparison.Ordinal);
+        Assert.StartsWith(ParkTexts.MasterStoppedPrefix + "2 times", second.Reason, StringComparison.Ordinal);
+        Assert.Contains("Should it stay parked?", second.Reason, StringComparison.Ordinal);
+        Assert.StartsWith(ParkTexts.MasterStoppedPrefix + "2 times", third.Reason, StringComparison.Ordinal);
+        Assert.Equal(2, _state.Decisions().Count(d => d.Kind == DecisionKinds.Answer));
+        // The re-check leaves this park for a person.
+        Assert.Null(PoolParkedRecheck.Classify(third, [], []));
+    }
+
+    [Fact]
+    public async Task A_person_putting_the_task_back_lets_the_master_answer_it_again()
+    {
+        Add("1");
+        _tasks.Questions["1"] = "Which order?";
+        _tasks.Retriage = _ => new PoolTriage(PoolTriageState.NeedsHuman, "Which owner?");
+        _master.Answer = _ => new MasterAnswer(true, 1, "By name.", "Fine.", PoolCategories.Other, true);
+        _state.CountMasterAnswerLeftOpen("1");
+        _state.CountMasterAnswerLeftOpen("1");
+
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+        Assert.Empty(_master.Asked);
+        Assert.StartsWith(ParkTexts.MasterStoppedPrefix, Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+
+        _state.Unpark("1");
+        _pool.Add("1");
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal(["1"], _master.Asked);
+        Assert.Equal(1, _state.MasterAnswersLeftOpen("1"));
+    }
+
+    [Fact]
+    public async Task An_answer_that_makes_the_task_agent_ready_forgets_the_count()
+    {
+        Add("1");
+        _tasks.Questions["1"] = "Which order?";
+        _master.Answer = _ => new MasterAnswer(true, 1, "By name.", "Fine.", PoolCategories.Other, true);
+        _state.CountMasterAnswerLeftOpen("1");
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Single(result.Done);
+        Assert.Equal(0, _state.MasterAnswersLeftOpen("1"));
     }
 
     [Fact]
@@ -573,6 +675,47 @@ public sealed class PoolUnattendedTests : IDisposable
         Assert.Equal("3", Assert.Single(_state.Parked()).WorkItemId);
     }
 
+    // Task 637: a run that ran out of its time is not a failure the first time; the next attempt continues the not finished work.
+    [Fact]
+    public async Task The_first_timeout_of_a_task_continues_on_the_next_attempt_without_using_a_retry_and_a_second_one_counts()
+    {
+        Add("1", "2");
+        _master.Classify = _ => new FailureVerdict(FailureKind.Task, "Try again.", "It timed out.", null);
+        var timeout = "The implementer run failed: " + AgentTimeout.Message(TimeSpan.FromMinutes(60));
+        var attempts = new Dictionary<string, int>();
+        Task<ImplementResult> Implement(string id)
+        {
+            attempts[id] = attempts.GetValueOrDefault(id) + 1;
+            return Task.FromResult(id == "1" && attempts[id] == 1 ? Result(id, ImplementOutcome.Failed, timeout) : Result(id, ImplementOutcome.Published));
+        }
+
+        var result = await RunAsync(Implement);
+
+        Assert.Equal(2, attempts["1"]);
+        Assert.Equal(["1", "2"], result.Done.Select(d => d.WorkItemId).Order());
+        Assert.Equal(["1"], _tasks.Retried);
+        Assert.Contains(_tasks.Answers, a => a.Text.Contains("ran out of its time", StringComparison.Ordinal));
+        // No retry was used up and the master was not asked.
+        Assert.Equal(0, _state.Failures("1"));
+        Assert.Empty(_state.Decisions());
+    }
+
+    [Fact]
+    public async Task A_second_timeout_of_the_same_task_is_a_failure_like_any_other()
+    {
+        Add("1");
+        _master.Classify = _ => new FailureVerdict(FailureKind.Task, "Try again.", "It timed out.", null);
+        var timeout = "The implementer run failed: " + AgentTimeout.Message(TimeSpan.FromMinutes(60));
+        var calls = 0;
+
+        var result = await RunAsync(id => { calls++; return Task.FromResult(Result(id, ImplementOutcome.Failed, timeout)); });
+
+        // One free continuation, then the master's retry, then parked.
+        Assert.Equal(3, calls);
+        Assert.Empty(result.Done);
+        Assert.Equal("1", Assert.Single(_state.Parked()).WorkItemId);
+    }
+
     [Fact]
     public async Task A_failure_counted_by_an_earlier_pool_run_uses_up_the_retry_so_a_restart_gives_no_fresh_ones()
     {
@@ -682,7 +825,7 @@ public sealed class PoolUnattendedTests : IDisposable
         _config = _config with { Concurrency = 2, Budget = new PoolBudgetConfig { MaxAgentRuns = 1 } };
         var calls = 0;
 
-        var result = await RunAsync(async id => { Interlocked.Increment(ref calls); await Task.Delay(50); return Result(id, ImplementOutcome.Published); });
+        var result = await RunAsync(async id => { Interlocked.Increment(ref calls); await Task.Yield(); return Result(id, ImplementOutcome.Published); });
 
         Assert.Equal(1, calls);
         Assert.Single(result.Done);
@@ -716,10 +859,13 @@ public sealed class PoolUnattendedTests : IDisposable
 
         private readonly TaskCompletionSource _together = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        /// <summary>When set, a task waits until this many tasks run at once (or ten seconds pass, so a serial pool fails instead of hanging).</summary>
+        /// <summary>When set, a task waits until this many tasks run at once; a pool that runs them one by one fails with the wait's message.</summary>
         public int WaitForTogether { get; init; }
 
-        public async Task<ImplementResult> RunAsync(string id, int millis = 50)
+        /// <summary>Without <see cref="WaitForTogether"/>: what a task waits for before it ends.</summary>
+        public Func<string, Task> Hold { get; init; } = _ => Task.CompletedTask;
+
+        public async Task<ImplementResult> RunAsync(string id)
         {
             lock (Log)
             {
@@ -733,11 +879,11 @@ public sealed class PoolUnattendedTests : IDisposable
 
             if (WaitForTogether > 0)
             {
-                await Task.WhenAny(_together.Task, Task.Delay(TimeSpan.FromSeconds(10)));
+                await Wait.ForAsync(_together.Task, "the tasks to run at the same time");
             }
             else
             {
-                await Task.Delay(millis);
+                await Hold(id);
             }
 
             lock (Log) { Log.Add("end " + id); _now--; }
@@ -769,7 +915,17 @@ public sealed class PoolUnattendedTests : IDisposable
         _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, ["src/shared/**"], []);
         _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/shared/Part/*.cs"], []);
         _tasks.Infos["3"] = new PoolTaskInfo("Three", string.Empty, ["docs/**"], ["2"]);
-        var peak = new Peak();
+        // A task ends only once the pool has given every other task still in the queue a waiting slot, so a task that
+        // was wrongly started next to it would be seen.
+        var ended = 0;
+        var peak = new Peak
+        {
+            Hold = async _ =>
+            {
+                await WaitAsync(() => _state.Slots().Count(s => s.State == "waiting") == 2 - Volatile.Read(ref ended));
+                Interlocked.Increment(ref ended);
+            },
+        };
 
         var result = await RunAsync(id => peak.RunAsync(id));
 
@@ -843,15 +999,7 @@ public sealed class PoolUnattendedTests : IDisposable
         await run;
     }
 
-    private static async Task WaitAsync(Func<bool> condition)
-    {
-        for (var i = 0; i < 300 && !condition(); i++)
-        {
-            await Task.Delay(20);
-        }
-
-        Assert.True(condition(), "The condition did not become true in time.");
-    }
+    private static Task WaitAsync(Func<bool> condition) => Wait.UntilAsync(condition, "the pool to reach the state the test needs");
 
     // ---------- locks, hints, decisions ----------
 

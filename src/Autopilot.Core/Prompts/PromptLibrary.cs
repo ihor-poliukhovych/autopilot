@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text;
 using Autopilot.Core.Config;
+using Autopilot.Core.Tasks;
 
 namespace Autopilot.Core.Prompts;
 
@@ -19,20 +20,54 @@ public static class PromptLibrary
         IReadOnlyList<string>? riskPaths = null,
         IReadOnlyList<string>? protectedPaths = null,
         ProjectContext? context = null,
-        IReadOnlyList<TriageDependency>? dependencies = null)
+        IReadOnlyList<TriageDependency>? dependencies = null,
+        IReadOnlyList<TaskQuestion>? earlierAnswers = null)
     {
         var text = new StringBuilder();
         text.AppendLine("Triage this work item.");
         text.AppendLine();
         AppendWorkItem(text, item, criteria: null);
+        AppendEarlierAnswers(text, earlierAnswers ?? []);
         AppendDependencies(text, dependencies ?? []);
         AppendPathRules(text, riskPaths ?? [], protectedPaths ?? []);
         text.Append(context?.Render(AgentRole.Triage));
         return text.ToString();
     }
 
+    /// <summary>The rule triage applies to a question a person already answered on this task.</summary>
+    public const string EarlierAnswerRule =
+        "If your question is one of these, or one of your options is the option that was chosen, do not ask it again: apply the answer and judge the item with it.";
+
+    private static void AppendEarlierAnswers(StringBuilder text, IReadOnlyList<TaskQuestion> earlier)
+    {
+        var answered = EarlierAnswers.Answered(earlier);
+        if (answered.Count == 0)
+        {
+            return;
+        }
+
+        text.AppendLine("## Questions already answered on this task");
+        text.AppendLine();
+        foreach (var q in answered)
+        {
+            text.AppendLine($"- Question: {q.Question.ReplaceLineEndings(" ")}");
+            text.AppendLine($"  Answer: {q.Answer!.ReplaceLineEndings(" ")}");
+        }
+
+        text.AppendLine();
+        text.AppendLine(EarlierAnswerRule);
+        text.AppendLine();
+    }
+
+    /// <summary>Added to the triage prompt when the first answer asked a question a person already answered.</summary>
+    public static string AskedAgainNote(TaskQuestion earlier) =>
+        "## This question was already answered\n\n" +
+        $"Your previous answer asked a person: {earlier.Question.ReplaceLineEndings(" ")}\n" +
+        $"A person already answered it: {earlier.Answer!.ReplaceLineEndings(" ")}\n" +
+        "Do not ask it again. Apply that answer and give your verdict for the item.";
+
     /// <summary>A task this work item declares with a <c>depends-on:N</c> label, and whether it is already in the base branch.</summary>
-    public sealed record TriageDependency(string Id, bool Merged, string? Title = null, string? Body = null);
+    public sealed record TriageDependency(string Id, bool Merged, string? Title = null, string? Body = null, IReadOnlyList<WorkItemImage>? Images = null);
 
     /// <summary>The rule triage applies to a declared dependency that has not merged yet.</summary>
     public const string DependencyRule =
@@ -65,6 +100,7 @@ public static class PromptLibrary
             text.AppendLine();
             text.AppendLine(dependency.Body);
             text.AppendLine();
+            AppendImages(text, dependency.Images, $"### Images of task {dependency.Id}");
         }
     }
 
@@ -109,8 +145,27 @@ public static class PromptLibrary
         text.AppendLine();
     }
 
-    /// <summary>A retry that continues from the previous attempt: which attempt, and what its reviewer and gate found.</summary>
-    public sealed record RetryContinuation(int Attempt, IReadOnlyList<string> Findings);
+    /// <summary>
+    /// A retry that continues from the previous attempt: which attempt, and what its reviewer and gate found.
+    /// <paramref name="Interrupted"/> says the attempt did not finish, so nothing judged its change.
+    /// </summary>
+    /// <summary>
+    /// A command the harness ran on the agent's work that failed: <paramref name="Name"/> is "build" or "test",
+    /// <paramref name="Output"/> the end of what it printed. The next implementer round gets it to fix.
+    /// </summary>
+    public sealed record CheckFailure(string Name, string Output);
+
+    public sealed record RetryContinuation(int Attempt, IReadOnlyList<string> Findings, bool Interrupted = false);
+
+    /// <summary>
+    /// The prompt of a resumed session: that it was interrupted and may find other files than it remembers, then the
+    /// step as it stands now (its findings may have changed since the conversation began).
+    /// </summary>
+    public static string ResumedPrompt(string prompt) =>
+        "Your earlier run at this step was interrupted, and this continues the same conversation. The files may differ from what you remember: " +
+        "edits you had not finished were committed as they were, the base branch may have been merged in, and some edits may be missing. " +
+        "Read the files you rely on again, do not redo what is already done, finish the step and give the final answer in the required form.\n\n" +
+        "## The step as it stands now\n\n" + prompt;
 
     /// <summary>A merge of the moved base branch into the task branch that stopped on conflicts in these files.</summary>
     public sealed record MergeConflicts(string BaseBranch, IReadOnlyList<string> Files);
@@ -118,6 +173,9 @@ public static class PromptLibrary
     /// <summary>The slice of a slice plan this implementer round works on (1-based), with the whole plan.</summary>
     public sealed record SliceStep(int Number, IReadOnlyList<TriageSlice> Plan)
     {
+        /// <summary>Set when the round before found this slice too big and split it: what it did so far is in the worktree, not committed.</summary>
+        public string? ReplanReason { get; init; }
+
         /// <summary>"slice K of N: title", as the run log and the Pool page show it.</summary>
         public string Label => SliceLabel(Number, Plan.Count, Plan[Number - 1].Title);
     }
@@ -141,7 +199,9 @@ public static class PromptLibrary
         RetryContinuation? retry = null,
         MergeConflicts? conflicts = null,
         SliceStep? slice = null,
-        IReadOnlyList<string>? redTests = null)
+        IReadOnlyList<string>? redTests = null,
+        IReadOnlyList<string>? blockedPaths = null,
+        CheckFailure? checkFailure = null)
     {
         var text = new StringBuilder();
         if (conflicts is null && slice is not null)
@@ -152,6 +212,12 @@ public static class PromptLibrary
                 ? $"Slices 1 to {slice.Number - 1} are done and committed in this worktree: build on them and do not redo them."
                 : "This is the first slice: the tracer bullet through every layer the item touches.");
             text.AppendLine("Do only this slice; later slices come in their own rounds. When you finish, the build and the tests must pass: the harness runs them before the next slice starts. Answer with a self-review of this slice.");
+            text.AppendLine("If this slice is too big to finish in one round, do not fail it and do not leave it half done: split it. Finish what already builds and passes, and give `replan` in your answer with the slices that replace this one and every later one (at least two, each a thin end-to-end change). The harness runs the plan you gave.");
+            if (slice.ReplanReason is { Length: > 0 } replanned)
+            {
+                text.AppendLine($"The round before found this slice too big and split it ({replanned}). What it did so far is in this worktree, not committed yet: keep it if it is right, and finish only this smaller slice.");
+            }
+
             if (current.Description.Length > 0)
             {
                 text.AppendLine();
@@ -168,7 +234,12 @@ public static class PromptLibrary
             }
 
             text.AppendLine();
-            if (retry is not null)
+            if (retry is { Interrupted: true, Findings.Count: 0 })
+            {
+                text.AppendLine($"An earlier run (attempt {retry.Attempt}) was interrupted at this slice; what it did so far is committed here. Check it against the slice and finish it; do not rewrite what works.");
+                text.AppendLine();
+            }
+            else if (retry is not null)
             {
                 text.AppendLine($"An earlier attempt (attempt {retry.Attempt}) stopped at this slice; what it did is committed here. Fix exactly the points below and do not rewrite what works.");
                 text.AppendLine();
@@ -215,6 +286,11 @@ public static class PromptLibrary
 
             text.AppendLine();
         }
+        else if (retry is { Interrupted: true, Findings.Count: 0 })
+        {
+            text.AppendLine($"An earlier run (attempt {retry.Attempt}) at this item was interrupted before it finished. What it did so far is committed in this worktree (merged with the current base). Check it against the acceptance criteria and finish it; do not rewrite what works. Then answer with a self-review of the whole change.");
+            text.AppendLine();
+        }
         else if (retry is not null)
         {
             text.AppendLine($"An earlier attempt (attempt {retry.Attempt}) at this item was not accepted. Its change is already committed in this worktree (merged with the current base). Continue the existing change: fix exactly the points below and do not rewrite what works. Then answer with a new self-review of the whole change.");
@@ -246,13 +322,43 @@ public static class PromptLibrary
 
             text.AppendLine();
         }
+        else if (checkFailure is not null)
+        {
+            text.AppendLine("Your earlier work on this item is committed in this worktree, but the harness ran the project's commands on it and one failed. Fix that, then answer with a new self-review of the whole change.");
+            text.AppendLine();
+        }
         else
         {
             text.AppendLine("Implement this work item.");
             text.AppendLine();
         }
 
-        AppendWorkItem(text, item, triage.AcceptanceCriteria);
+        if (checkFailure is not null)
+        {
+            text.AppendLine($"## The {checkFailure.Name} command failed");
+            text.AppendLine();
+            text.AppendLine($"The harness ran the project's {checkFailure.Name} command on your work and it failed. This is its output (the end of it). Fix the cause in the code, not by weakening, skipping or deleting a test. The harness runs the command again when you finish.");
+            text.AppendLine();
+            text.AppendLine("```");
+            text.AppendLine(checkFailure.Output.TrimEnd());
+            text.AppendLine("```");
+            text.AppendLine();
+        }
+
+        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
+        if (HasAcceptanceTests(item, triage))
+        {
+            text.AppendLine("## Report a status per acceptance test");
+            text.AppendLine();
+            text.AppendLine("Write an automatic test for each acceptance test you can. In `acceptanceTestResults` give one entry per acceptance test above, with `acceptanceTest` (its text), `status` and `detail`:");
+            text.AppendLine("- `passed`: a test covers it and passed in your run. `detail` is the exact name of that test. The reviewer rejects a `passed` whose test does not exist.");
+            text.AppendLine("- `failed`: a test covers it and it fails. `detail` is the test name.");
+            text.AppendLine("- `manual`: it cannot be automated (special data, an outside system, a manual check). `detail` is the reason; a person verifies it.");
+            text.AppendLine("- `not-covered`: you did not address it.");
+            text.AppendLine("Never claim `passed` for something you did not test.");
+            text.AppendLine();
+        }
+
         text.AppendLine("## Writable paths");
         text.AppendLine();
         text.AppendLine("You may create or change files only where one of these glob patterns matches (relative to the worktree root). Never under `.autopilot/`.");
@@ -262,6 +368,19 @@ public static class PromptLibrary
             text.AppendLine($"- `{path}`");
         }
 
+        text.AppendLine();
+        var blocked = (blockedPaths ?? Autopilot.Core.Gate.MergeGate.ProtectedPaths).Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+        text.AppendLine("The tool policy blocks only these paths for this run (glob patterns):");
+        text.AppendLine();
+        foreach (var path in blocked)
+        {
+            text.AppendLine($"- `{path}`");
+        }
+
+        text.AppendLine();
+        text.AppendLine("Every other path in the list above may be written, whatever it is: a workflow file, a build file or a config file in the list is yours to change. Do not treat a file as \"only a person may change it\" unless it is blocked here.");
+        text.AppendLine();
+        text.AppendLine("Write run output (test results, `.trx` files, coverage, logs) to the system temp folder, never into the worktree. Files of those kinds are not committed.");
         text.AppendLine();
         text.AppendLine("## Commands");
         text.AppendLine();
@@ -285,7 +404,7 @@ public static class PromptLibrary
         var text = new StringBuilder();
         text.AppendLine("Write the failing tests for this work item. Do not implement it.");
         text.AppendLine();
-        AppendWorkItem(text, item, triage.AcceptanceCriteria);
+        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
         text.AppendLine("## Test paths");
         text.AppendLine();
         text.AppendLine("You may create or change files only where one of these glob patterns matches (relative to the worktree root). Every other write is denied and fails the step. Never under `.autopilot/`.");
@@ -304,6 +423,25 @@ public static class PromptLibrary
         text.AppendLine("The build must pass. The new tests must fail because the behaviour is missing, not because of a typing or compile error.");
         text.AppendLine();
         text.Append(context?.Render(AgentRole.RedTest));
+        return text.ToString();
+    }
+
+    /// <summary>Added to the red-test prompt for the one retry: every new test passed, so none proves the behaviour is missing.</summary>
+    public static string RedTestRetryPrompt(string basePrompt, IReadOnlyList<string> testFiles)
+    {
+        ArgumentNullException.ThrowIfNull(basePrompt);
+        ArgumentNullException.ThrowIfNull(testFiles);
+        var text = new StringBuilder(basePrompt);
+        text.AppendLine();
+        text.AppendLine("## Your tests all passed");
+        text.AppendLine();
+        text.AppendLine("The harness built the project and ran the tests: every new test passed, so none of them proves that the behaviour is missing. Change or add a test so that at least one fails on the current code, with an assertion that the missing behaviour makes fail. Do not write production code. A compile error, a crash or a run with no tests is not a failing test.");
+        text.AppendLine();
+        foreach (var file in testFiles)
+        {
+            text.AppendLine($"- `{file}`");
+        }
+
         return text.ToString();
     }
 
@@ -335,7 +473,15 @@ public static class PromptLibrary
             text.AppendLine();
         }
 
-        AppendWorkItem(text, item, triage.AcceptanceCriteria);
+        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
+        if (HasAcceptanceTests(item, triage))
+        {
+            text.AppendLine("Check the diff against each acceptance test above, one by one. For every acceptance test that the diff does not clearly satisfy or prove with a test, add a finding that names it.");
+            text.AppendLine();
+            text.AppendLine("Also confirm or correct the status of each acceptance test from the diff and the test run. In `acceptanceTestResults` give one entry per acceptance test, with `acceptanceTest` (its text), `status` (`passed`, `failed`, `manual` or `not-covered`) and `detail` (the test name for passed and failed, the reason for manual). The implementer's statuses may be wrong: a `passed` needs a test that exists in the diff or the repo and that passed; if the named test does not exist, correct it to `not-covered`. A `manual` needs a real reason why it cannot be automated.");
+            text.AppendLine();
+        }
+
         text.AppendLine("## Diff");
         text.AppendLine();
         var shown = diff.Length > MaxDiffChars
@@ -354,15 +500,36 @@ public static class PromptLibrary
         return text.ToString();
     }
 
-    private static void AppendWorkItem(StringBuilder text, WorkItem item, IReadOnlyList<string>? criteria)
+    private static bool HasAcceptanceTests(WorkItem item, TriageResult triage) =>
+        triage.AcceptanceTests is { Count: > 0 } || Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body).Items.Count > 0;
+
+    private static void AppendWorkItem(StringBuilder text, WorkItem item, IReadOnlyList<string>? criteria, IReadOnlyList<string>? givenTests = null)
     {
+        var parsed = Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body);
+        var tests = givenTests is { Count: > 0 } ? givenTests : parsed.Items;
+        var story = parsed.Items.Count > 0 ? parsed.Story : item.Body;
         text.AppendLine($"## Work item {item.Id}: {item.Title}");
         text.AppendLine();
-        text.AppendLine(string.IsNullOrWhiteSpace(item.Body) ? "(no description)" : item.Body.Trim());
+        text.AppendLine(string.IsNullOrWhiteSpace(story) ? "(no description)" : story.Trim());
         text.AppendLine();
+        AppendImages(text, item.Images, "## Images of this work item");
         if (item.Labels.Count > 0)
         {
             text.AppendLine($"Labels: {string.Join(", ", item.Labels)}");
+            text.AppendLine();
+        }
+
+        if (tests.Count > 0)
+        {
+            text.AppendLine("## Acceptance tests");
+            text.AppendLine();
+            text.AppendLine("Written by a person. They are the first source of \"done\": the change is done when each one holds. Do not reinterpret them; the criteria from triage below come second.");
+            text.AppendLine();
+            foreach (var test in tests)
+            {
+                text.AppendLine($"- {test}");
+            }
+
             text.AppendLine();
         }
 
@@ -384,12 +551,38 @@ public static class PromptLibrary
         }
     }
 
+    /// <summary>The rule for the images of a description, above the list of their files.</summary>
+    public const string ImageRule =
+        "These images are part of the description. Open each file with the Read tool (it shows you the picture) before you decide anything. The files are outside the worktree: only read them, and do not copy them into the repository.";
+
+    private static void AppendImages(StringBuilder text, IReadOnlyList<WorkItemImage>? images, string heading)
+    {
+        if (images is not { Count: > 0 })
+        {
+            return;
+        }
+
+        text.AppendLine(heading);
+        text.AppendLine();
+        text.AppendLine(ImageRule);
+        text.AppendLine();
+        foreach (var image in images)
+        {
+            text.AppendLine($"- `attachment:{image.Name}` is the file `{image.Path}`");
+        }
+
+        text.AppendLine();
+    }
+
     private static string ResourceBase(AgentRole role) => role switch
     {
         AgentRole.Triage => "triage",
         AgentRole.Implementer => "implementer",
         AgentRole.Reviewer => "reviewer",
         AgentRole.RedTest => "red-test",
+        AgentRole.Research => "research",
+        AgentRole.Spec => "spec",
+        AgentRole.ReviewGuide => "review-guide",
         _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
     };
 

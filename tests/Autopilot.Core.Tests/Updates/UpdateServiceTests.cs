@@ -352,6 +352,32 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Null(Service(workspace, commit: "9f8e7d6").Snapshot().Latest);
     }
 
+    [Fact]
+    public async Task A_finding_made_for_another_build_is_not_offered_to_a_newer_one()
+    {
+        var workspace = NewWorkspace();
+        MainIsAhead();
+        await Service(workspace).StatusAsync(force: true, default);
+
+        Assert.Null(Service(workspace, commit: "fff9999").Snapshot().Latest);
+    }
+
+    [Fact]
+    public async Task A_new_build_checks_again_at_once_and_offline_asks_only_once()
+    {
+        var workspace = NewWorkspace();
+        MainIsAhead();
+        await Service(workspace).StatusAsync(force: false, default);
+        _feed.Requests.Clear();
+        _feed.Failure = new HttpRequestException("no network");
+
+        var first = await Service(workspace, commit: "fff9999").StatusAsync(force: false, default);
+        await Service(workspace, commit: "fff9999").StatusAsync(force: false, default);
+
+        Assert.Null(first.Latest);
+        Assert.Single(_feed.Requests);
+    }
+
     // ---------- the update ----------
 
     [Fact]
@@ -690,5 +716,21 @@ public sealed class UpdateServiceTests : IDisposable
 
         Assert.Equal("built", built.Source);
         Assert.True(File.Exists(Path.Combine(built.Path!, "Autopilot.slnx")), built.Path);
+    }
+
+    [Fact]
+    public void The_progress_is_read_while_the_update_is_writing_its_log()
+    {
+        var service = Service();
+        Directory.CreateDirectory(service.UpdatesFolder);
+        File.WriteAllText(service.LogPath, "> git status" + Environment.NewLine);
+
+        // Open the way File.AppendAllText opens it while the update adds a line.
+        using var writer = new FileStream(service.LogPath, FileMode.Append, FileAccess.Write, FileShare.Read);
+        var progress = service.ReadProgress();
+
+        // A reader that opens the log while it is written must also let the next line be written: if it did not,
+        // the update would fail with "the file is being used by another process".
+        Assert.Equal(["> git status"], progress.Lines);
     }
 }

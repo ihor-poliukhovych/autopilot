@@ -100,12 +100,12 @@ export function sortHeader({ columns = [], sort = { key: null, dir: 'asc' }, onS
   return el;
 }
 
-/** Dot states: ok = done, now = the agent works (pulses), wait = waits for you or failed, human = asks a person, skip, '' = not reached. */
-export const DOT_STATES = ['ok', 'now', 'wait', 'human', 'skip'];
+/** Dot states: ok = done, now = the agent works (pulses), wait = waits for you or failed, human = asks a person, paused = a usage limit, skip, '' = not reached. */
+export const DOT_STATES = ['ok', 'now', 'wait', 'human', 'paused', 'skip'];
 
 /** A 12px status dot with an accessible label. */
-export function statusDot(state = '', label = '') {
-  const el = h('span', { class: state ? `dot ${state}` : 'dot', 'data-state': state, role: label ? 'img' : null, 'aria-label': label || null, 'aria-hidden': label ? null : 'true' });
+export function statusDot(state = '', label = '', title = null) {
+  const el = h('span', { class: state ? `dot ${state}` : 'dot', 'data-state': state, title, role: label ? 'img' : null, 'aria-label': label || null, 'aria-hidden': label ? null : 'true' });
   if (el.dataset) el.dataset.state = state;
   return el;
 }

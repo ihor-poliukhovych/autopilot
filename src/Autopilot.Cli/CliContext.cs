@@ -79,6 +79,12 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
     /// <summary>Test seams for <c>update</c> (fake release feed, runner, tool folder). Null means the real ones.</summary>
     public Core.Updates.UpdateOptions? Updates { get; init; }
 
+    /// <summary>The HTTP handler of <c>notify test</c> (tests pass a fake). Null means the real network.</summary>
+    public HttpMessageHandler? WebhookHandler { get; init; }
+
+    /// <summary>Reads the open GitHub issues for the intake. Null: gh, then the public REST API. A test gives a fake.</summary>
+    public Core.Intake.IGitHubIssueReader? IssueReader { get; init; }
+
     public static CliContext FromConsole() => new(Console.In, Console.Out, Console.Error);
 }
 

@@ -1,0 +1,177 @@
+using System.ComponentModel;
+using System.Net.Http.Headers;
+using System.Text.Json;
+using Autopilot.Core.Config;
+using Autopilot.Core.Process;
+
+namespace Autopilot.Core.Intake;
+
+/// <summary>An open issue as GitHub reports it. Everything in it is untrusted text, except the number.</summary>
+public sealed record GitHubIssue(int Number, string Title, string Body, IReadOnlyList<string> Labels, string Url, string? Author);
+
+/// <summary>Reads the open issues of a repository. Read only: nothing here writes to GitHub.</summary>
+public interface IGitHubIssueReader
+{
+    /// <summary>The open issues (never pull requests) that carry at least one of <paramref name="labels"/>.</summary>
+    Task<IReadOnlyList<GitHubIssue>> ListOpenAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct);
+}
+
+/// <summary>The reading failed for a reason a person can act on (gh missing or not signed in, the repository is private or gone).</summary>
+public class IntakeReadException(string message) : Exception(message);
+
+/// <summary>Reads with the <c>gh</c> CLI the person is already signed in with, arguments passed as a list through the process runner.</summary>
+public sealed class GhCliIssueReader(string? ghPath = null, TimeSpan? timeout = null) : IGitHubIssueReader
+{
+    private const int Limit = 100;
+
+    public async Task<IReadOnlyList<GitHubIssue>> ListOpenAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct)
+    {
+        Guard(repository, labels);
+        var found = new SortedDictionary<int, GitHubIssue>();
+        foreach (var label in labels)
+        {
+            var args = new[] { "issue", "list", "--repo", repository, "--state", "open", "--label", label, "--limit", Limit.ToString(System.Globalization.CultureInfo.InvariantCulture), "--json", "number,title,body,labels,url,author" };
+            ProcessResult result;
+            try
+            {
+                result = await ProcessRunner.RunAsync(ghPath ?? "gh", args, Path.GetTempPath(), timeout ?? TimeSpan.FromSeconds(60),
+                    new Dictionary<string, string?> { ["GH_PROMPT_DISABLED"] = "1", ["NO_COLOR"] = "1" }, ct).ConfigureAwait(false);
+            }
+            catch (Win32Exception ex)
+            {
+                throw new GhUnavailableException($"The gh CLI could not be started ({ex.Message}).");
+            }
+
+            if (result is { ExitCode: -1, TimedOut: false } && result.StandardError.StartsWith("Could not start", StringComparison.Ordinal))
+            {
+                throw new GhUnavailableException("The gh CLI could not be started.");
+            }
+
+            if (!result.Succeeded)
+            {
+                throw new IntakeReadException(result.TimedOut
+                    ? "gh did not answer in time."
+                    : $"gh could not read the issues of {repository}: {FirstLine(result.StandardError, result.StandardOutput)}");
+            }
+
+            foreach (var issue in Parse(result.StandardOutput))
+            {
+                found[issue.Number] = issue;
+            }
+        }
+
+        return [.. found.Values];
+    }
+
+    internal static void Guard(string repository, IReadOnlyList<string> labels)
+    {
+        if (!GithubIntakeConfig.IsRepository(repository))
+        {
+            throw new IntakeReadException($"\"{repository}\" is not a repository name (owner/name).");
+        }
+
+        foreach (var label in labels)
+        {
+            if (!GithubIntakeConfig.IsLabel(label))
+            {
+                throw new IntakeReadException($"\"{label}\" is not a plain label name.");
+            }
+        }
+    }
+
+    public static IReadOnlyList<GitHubIssue> Parse(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return [];
+        }
+
+        using var document = JsonDocument.Parse(json);
+        var issues = new List<GitHubIssue>();
+        foreach (var item in document.RootElement.EnumerateArray())
+        {
+            if (!item.TryGetProperty("number", out var number) || !number.TryGetInt32(out var n) || n <= 0)
+            {
+                continue;
+            }
+
+            var labels = item.TryGetProperty("labels", out var l) && l.ValueKind == JsonValueKind.Array
+                ? l.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? x.GetString() : x.TryGetProperty("name", out var name) ? name.GetString() : null).OfType<string>().ToList()
+                : [];
+            var author = item.TryGetProperty("author", out var a) && a.ValueKind == JsonValueKind.Object && a.TryGetProperty("login", out var login) ? login.GetString() : null;
+            issues.Add(new GitHubIssue(n, Str(item, "title"), Str(item, "body"), labels, Str(item, "url"), author));
+        }
+
+        return issues;
+    }
+
+    internal static string Str(JsonElement item, string name) => item.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? string.Empty : string.Empty;
+
+    private static string FirstLine(string error, string output)
+    {
+        var text = (string.IsNullOrWhiteSpace(error) ? output : error).Trim();
+        var line = text.Split('\n', 2)[0].Trim();
+        return line.Length == 0 ? "no message" : line.Length > 200 ? line[..200] : line;
+    }
+}
+
+/// <summary>gh is not installed; the public REST API may still do for a public repository.</summary>
+public sealed class GhUnavailableException(string message) : IntakeReadException(message);
+
+/// <summary>
+/// Reads a public repository through the public REST API, without a token. Used only when gh cannot be started.
+/// </summary>
+public sealed class PublicRestIssueReader(HttpMessageHandler? handler = null) : IGitHubIssueReader
+{
+    public async Task<IReadOnlyList<GitHubIssue>> ListOpenAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct)
+    {
+        GhCliIssueReader.Guard(repository, labels);
+        using var client = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
+        client.Timeout = TimeSpan.FromSeconds(60);
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("autopilot-intake", "1"));
+        client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+        var found = new SortedDictionary<int, GitHubIssue>();
+        foreach (var label in labels)
+        {
+            var url = $"https://api.github.com/repos/{repository}/issues?state=open&per_page=100&labels={Uri.EscapeDataString(label)}";
+            using var response = await client.GetAsync(url, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new IntakeReadException($"GitHub answered {(int)response.StatusCode} for {repository}. The repository must be public to be read without gh.");
+            }
+
+            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+            foreach (var item in document.RootElement.EnumerateArray())
+            {
+                if (item.TryGetProperty("pull_request", out _))
+                {
+                    continue;
+                }
+
+                var one = GhCliIssueReader.Parse("[" + item.GetRawText().Replace("\"html_url\"", "\"url\"").Replace("\"user\"", "\"author\"") + "]");
+                foreach (var issue in one)
+                {
+                    found[issue.Number] = issue;
+                }
+            }
+        }
+
+        return [.. found.Values];
+    }
+}
+
+/// <summary>gh first; when it cannot be started, the public REST API.</summary>
+public sealed class DefaultIssueReader(IGitHubIssueReader? primary = null, IGitHubIssueReader? fallback = null) : IGitHubIssueReader
+{
+    public async Task<IReadOnlyList<GitHubIssue>> ListOpenAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct)
+    {
+        try
+        {
+            return await (primary ?? new GhCliIssueReader()).ListOpenAsync(repository, labels, ct).ConfigureAwait(false);
+        }
+        catch (GhUnavailableException)
+        {
+            return await (fallback ?? new PublicRestIssueReader()).ListOpenAsync(repository, labels, ct).ConfigureAwait(false);
+        }
+    }
+}

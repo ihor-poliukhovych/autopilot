@@ -99,9 +99,9 @@ public sealed class LiveIndicatorTests
             const timer = intervals.find(t => t.live && t.ms === 10000);
             await timer.fn(); await new Promise(r => setTimeout(r, 10));
             const result = {
-              live: find(view, e => e.attrs['data-part'] === 'live').length,
+              live: find(liveSlot, e => e.attrs['data-part'] === 'live').length,
               links: find(view, e => e.tag === 'a' && /\/(inbox|runs)$/.test(e.attrs.href || '')).map(e => e.attrs.href),
-              textButtons: find(view, e => e.tag === 'button' && text(e) === 'Refresh' && !has(e, 'refresh')).length,
+              textButtons: find(view, e => e.tag === 'button' && text(e) === 'Refresh').length,
               timer: !!timer, reads: api.reads - readsBefore,
               clicked, selected: rows().filter(e => has(e, 'cur')).map(e => e.attrs['data-id']),
             };

@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Updates;
+using Autopilot.TestSupport;
 
 namespace Autopilot.Web.Tests;
 
@@ -68,6 +69,19 @@ public sealed class UpdateApiTests : IDisposable
         BuiltFrom = _clone,
         RunsInPlace = true,
     };
+
+    private static async Task<JsonElement> FinishedUpdateAsync(UiFixture ui)
+    {
+        JsonElement progress = default;
+        await Wait.UntilAsync(
+            async () =>
+            {
+                (_, progress) = await ui.GetAsync("/api/update/progress");
+                return !progress.GetProperty("running").GetBoolean() && progress.GetProperty("result").ValueKind == JsonValueKind.String;
+            },
+            "the update to end");
+        return progress;
+    }
 
     [Fact]
     public async Task The_page_reads_the_version_and_how_far_it_is_behind_main()
@@ -167,6 +181,150 @@ public sealed class UpdateApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Update_starts_while_the_pool_runs_when_the_person_chose_to_continue()
+    {
+        var runner = new Runner();
+        var alive = new HashSet<int> { 4321 };
+        await using var ui = new UiFixture(updates: Options(new Feed(), runner, alive));
+        await ui.CreateProjectAsync("shop");
+        await ui.GetAsync("/api/update");
+        new PoolStateStore(ui.Workspace, "shop").Beat(4321, DateTimeOffset.UtcNow);
+
+        var (status, _) = await ui.PostAsync("/api/update/start", new { force = true });
+
+        Assert.Equal(HttpStatusCode.Accepted, status);
+        var progress = await FinishedUpdateAsync(ui);
+
+        Assert.Equal("updated", progress.GetProperty("result").GetString());
+        Assert.Contains(progress.GetProperty("lines").EnumerateArray(), l => l.GetString()!.StartsWith("Continuing although work runs", StringComparison.Ordinal));
+    }
+
+    /// <summary>A pool run of project shop with two agents; the test ends it by taking its pid out of <paramref name="alive"/>.</summary>
+    private static PoolStateStore StartFakePool(UiFixture ui, HashSet<int> alive)
+    {
+        var state = new PoolStateStore(ui.Workspace, "shop");
+        state.Beat(4321, DateTimeOffset.UtcNow);
+        state.SetSlot("7", "running", null, DateTimeOffset.UtcNow, PoolStages.Implementer);
+        state.SetSlot("8", "running", null, DateTimeOffset.UtcNow, PoolStages.Implementer);
+        PoolRunCommandStore.Save(ui.Workspace, "shop", new PoolRunCommand(4321, "autopilot", ["pool", "run", "--project", "shop"], ui.RepoFolder));
+        alive.Add(4321);
+        return state;
+    }
+
+    private static void EndFakePool(PoolStateStore state, HashSet<int> alive)
+    {
+        state.ClearSlots();
+        state.EndBeat(4321);
+        alive.Remove(4321);
+    }
+
+    [Fact]
+    public async Task The_popover_data_says_what_runs_and_whether_the_pool_can_start_again()
+    {
+        var alive = new HashSet<int>();
+        await using var ui = new UiFixture(updates: Options(new Feed(), new Runner(), alive));
+        await ui.CreateProjectAsync("shop");
+        await ui.GetAsync("/api/update");
+        StartFakePool(ui, alive);
+
+        var (_, view) = await ui.GetAsync("/api/update");
+
+        var pool = view.GetProperty("pools")[0];
+        Assert.Equal("shop", pool.GetProperty("key").GetString());
+        Assert.Equal(2, pool.GetProperty("agents").GetInt32());
+        Assert.Equal(2, pool.GetProperty("tasks").GetInt32());
+        Assert.True(pool.GetProperty("restartable").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Pause_and_wait_pauses_the_pool_waits_for_the_agents_updates_and_starts_the_pool_again()
+    {
+        var runner = new Runner();
+        var alive = new HashSet<int>();
+        await using var ui = new UiFixture(updates: Options(new Feed(), runner, alive));
+        await ui.CreateProjectAsync("shop");
+        await ui.GetAsync("/api/update");
+        var state = StartFakePool(ui, alive);
+
+        var (status, _) = await ui.PostAsync("/api/update/start", new { mode = "wait" });
+        Assert.Equal(HttpStatusCode.Accepted, status);
+        JsonElement waiting = default;
+        await Wait.UntilAsync(async () =>
+        {
+            (_, waiting) = await ui.GetAsync("/api/update/progress");
+            return waiting.GetProperty("waiting").GetProperty("agents").GetInt32() == 2;
+        }, "the page to see two agents");
+
+        // While it waits: the pool is paused, nothing is installed yet.
+        Assert.NotNull(state.CurrentPause());
+        Assert.Equal("wait", waiting.GetProperty("mode").GetString());
+        Assert.Empty(runner.Calls);
+
+        EndFakePool(state, alive);
+        var progress = await FinishedUpdateAsync(ui);
+
+        Assert.Equal("updated", progress.GetProperty("result").GetString());
+        Assert.Contains(runner.Calls, c => c is ["dotnet", "tool", "update", ..]);
+        Assert.Null(state.CurrentPause());
+        Assert.Contains(ui.Launcher.Launched, l => l.Arguments.Contains("pool") && l.Arguments.Contains("run"));
+        Assert.Contains(progress.GetProperty("lines").EnumerateArray(), l => l.GetString()!.StartsWith("Paused the pool of project shop", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Cancel_resumes_the_pool_and_updates_nothing()
+    {
+        var runner = new Runner();
+        var alive = new HashSet<int>();
+        await using var ui = new UiFixture(updates: Options(new Feed(), runner, alive));
+        await ui.CreateProjectAsync("shop");
+        await ui.GetAsync("/api/update");
+        var state = StartFakePool(ui, alive);
+        await ui.PostAsync("/api/update/start", new { mode = "wait" });
+        await Wait.UntilAsync(() => Task.FromResult(state.CurrentPause() is not null), "the pool to be paused");
+
+        var (_, cancelled) = await ui.PostAsync("/api/update/cancel");
+        var progress = await FinishedUpdateAsync(ui);
+
+        Assert.True(cancelled.GetProperty("cancelled").GetBoolean());
+        Assert.True(progress.GetProperty("cancelled").GetBoolean());
+        Assert.Equal("refused", progress.GetProperty("result").GetString());
+        Assert.Null(state.CurrentPause());
+        Assert.Empty(runner.Calls);
+    }
+
+    [Fact]
+    public async Task Update_now_asks_the_pool_to_stop_its_agents_updates_and_starts_the_pool_again()
+    {
+        var runner = new Runner();
+        var alive = new HashSet<int>();
+        await using var ui = new UiFixture(updates: Options(new Feed(), runner, alive));
+        await ui.CreateProjectAsync("shop");
+        await ui.GetAsync("/api/update");
+        var state = StartFakePool(ui, alive);
+        await ui.PostAsync("/api/update/start", new { mode = "stop" });
+        await Wait.UntilAsync(() => Task.FromResult(state.CurrentPause() is { } p && PoolStateStore.StopsRunningTasks(p)), "the agents to be asked to stop");
+
+        EndFakePool(state, alive);
+        var progress = await FinishedUpdateAsync(ui);
+
+        Assert.Equal("updated", progress.GetProperty("result").GetString());
+        Assert.Empty(ui.Killer.Killed);
+        Assert.Contains(ui.Launcher.Launched, l => l.Arguments.Contains("pool") && l.Arguments.Contains("run"));
+        Assert.Null(state.CurrentPause());
+    }
+
+    [Fact]
+    public async Task A_wrong_mode_is_refused()
+    {
+        await using var ui = new UiFixture(updates: Options(new Feed(), new Runner()));
+        await ui.GetAsync("/api/update");
+
+        var (status, _) = await ui.PostAsync("/api/update/start", new { mode = "later" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+    }
+
+    [Fact]
     public async Task Update_pulls_packs_installs_and_restarts_the_ui()
     {
         var runner = new Runner();
@@ -177,16 +335,7 @@ public sealed class UpdateApiTests : IDisposable
         Assert.Equal(HttpStatusCode.Accepted, status);
         Assert.Equal("9f8e7d6", started.GetProperty("head").GetString());
 
-        JsonElement progress = default;
-        for (var i = 0; i < 100; i++)
-        {
-            await Task.Delay(50);
-            (_, progress) = await ui.GetAsync("/api/update/progress");
-            if (!progress.GetProperty("running").GetBoolean() && progress.GetProperty("result").ValueKind == JsonValueKind.String)
-            {
-                break;
-            }
-        }
+        var progress = await FinishedUpdateAsync(ui);
 
         Assert.Equal("updated", progress.GetProperty("result").GetString());
         Assert.Contains(runner.Calls, c => c is ["git", "pull", "--ff-only", "origin", "main"]);
@@ -197,7 +346,7 @@ public sealed class UpdateApiTests : IDisposable
     }
 
     [Fact]
-    public async Task The_page_shows_the_version_and_the_banner_slot()
+    public async Task The_page_shows_the_version_and_the_pill_slot()
     {
         await using var ui = new UiFixture(updates: Options(new Feed(), new Runner()));
 
@@ -205,9 +354,48 @@ public sealed class UpdateApiTests : IDisposable
         var js = await ui.Client.GetStringAsync("/js/update.js");
 
         Assert.Contains("id=\"app-version\"", html, StringComparison.Ordinal);
-        Assert.Contains("id=\"update-banner\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"update-host\"", html, StringComparison.Ordinal);
         Assert.Contains("'/update/start'", js, StringComparison.Ordinal);
+        Assert.Contains("Pause, update when the agents finish", js, StringComparison.Ordinal);
+        Assert.Contains("Update now, stop the agents", js, StringComparison.Ordinal);
+        Assert.Contains("Stop the agents and update?", js, StringComparison.Ordinal);
+        Assert.DoesNotContain("Continue anyway", js, StringComparison.Ordinal);
         Assert.Contains("Check for updates", js, StringComparison.Ordinal);
         Assert.Contains("behind main", js, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_pill_sits_in_the_header_and_there_is_no_banner_row()
+    {
+        await using var ui = new UiFixture(updates: Options(new Feed(), new Runner()));
+
+        var html = await ui.Client.GetStringAsync("/");
+        var css = await ui.Client.GetStringAsync("/app.css");
+
+        var headerEnd = html.IndexOf("</header>", StringComparison.Ordinal);
+        var host = html.IndexOf("id=\"update-host\"", StringComparison.Ordinal);
+        Assert.InRange(host, html.IndexOf("<header", StringComparison.Ordinal), headerEnd);
+        // In the right group of the header, after the Feedback slot, hidden until the page finds a newer main.
+        Assert.InRange(host, html.IndexOf("id=\"feedback-slot\"", StringComparison.Ordinal), headerEnd);
+        Assert.Contains("id=\"update-host\" class=\"update-host\" hidden>", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("update-banner", html, StringComparison.Ordinal);
+        Assert.DoesNotContain(".update-banner", css, StringComparison.Ordinal);
+        Assert.Contains(".update-pill", css, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_popover_has_the_count_the_list_the_link_Update_and_Hide_for_now()
+    {
+        await using var ui = new UiFixture(updates: Options(new Feed(), new Runner()));
+
+        var js = await ui.Client.GetStringAsync("/js/update.js");
+
+        Assert.Contains("'aria-expanded'", js, StringComparison.Ordinal);
+        Assert.Contains("e.key === 'Escape'", js, StringComparison.Ordinal);
+        Assert.Contains("pill.focus()", js, StringComparison.Ordinal);
+        Assert.Contains("What\\'s new", js[js.IndexOf("class: 'update-pop'", StringComparison.Ordinal)..], StringComparison.Ordinal);
+        Assert.Contains("'Hide for now'", js, StringComparison.Ordinal);
+        Assert.Contains("The new commits", js, StringComparison.Ordinal);
+        Assert.Contains("host.hidden = true; host.replaceChildren()", js, StringComparison.Ordinal); // no newer main: nothing shown
     }
 }

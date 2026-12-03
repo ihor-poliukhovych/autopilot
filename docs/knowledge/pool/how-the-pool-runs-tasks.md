@@ -33,16 +33,38 @@ the integration branch. This entry is the short picture; the settings are in `do
   clash without a text conflict, such as numbered migrations.
 - **Slots:** a free slot gets the lowest slot number.
 
+## Run for a task group
+
+"Run pool for this group" shows a read-only summary; Confirm adds the group's open descendant tasks and starts the
+pool (`PoolOperations.RunGroup`). The run is started with `--integration-branch`, the name from
+`IntegrationService.GroupBranchName` (`integration/<date>-group-<id>`); `EnsureBranchAsync` uses it only when it
+creates the branch, a stored branch always wins, and the summary shows that same name.
+
 ## Big tasks
 
 A task that is too big runs as a plan of vertical slices on one branch, not as new items (D-025, task 565).
 A slice goes through every layer it needs and builds and passes on its own; layers are not slices.
+
+## Three causes of parking that are prevented (task 622)
+
+- **Work already on the branch.** A slice where the implementer changes nothing passes when the branch already holds a
+  "not finished" commit of that slice (or the run continues a kept branch) and the slice's build and tests pass. No changes
+  and no earlier commits is still a failure ("the implementer made no changes").
+- **Run output in the commit.** `TestResults/`, `*.trx`, `coverage*` and `*.log` are added to `info/exclude` when a
+  worktree is made (`GitClient.ExcludeRunOutputAsync`), and every commit of a run unstages files of those kinds. The
+  implementer prompt says to write run output to the system temp folder.
+- **A file wrongly taken as person-only.** The implementer prompt lists the paths the tool policy blocks and says every
+  other path of the task's Paths may be written. A task whose Paths include a blocked path is asked about at the start of
+  triage ("needs a person for <path>") without an agent run, instead of failing twice.
 
 ## Failed tests get one more run
 
 When the merge gate's full test run fails on 10 tests or fewer, it runs just those tests once more, alone.
 If they pass, the branch is green and the gate log names them as flaky. Under the load of four agents,
 tests that depend on timing failed on good branches and parked them (D-029).
+
+The tests after each slice and in the green-test step follow the same rule (D-061). The run log names the
+flaky tests, and `slice-N-test-flaky.txt` (or `green-test-test-flaky.txt`) in the run folder keeps the output.
 
 ## Tests do not count toward the size limits
 
@@ -71,8 +93,7 @@ starts. With a usage-limit pause, Run is disabled until the reset time, with "Pa
 - **`.git/config`.** All worktrees share it. On Windows each new worktree needs `core.longpaths`; Autopilot
   writes it only when it is not on yet, because four runs writing it every time raced for `.git/config.lock`
   and a task failed before it started (bug #578).
-- **The integration branch.** Only the pool moves it. After a merge the pool builds and tests the result for
-  up to 20 minutes and undoes the merge if that fails. Merging main into the local branch, or setting it
-  with `git update-ref`, during that window can bring an undone merge back: the task then shows as parked
-  with "the merge was undone" while its commit is in the branch (tasks 519 and 308 on 29 Nov). Pause the
-  pool, or wait for the "merged" line in the pool log, before you move the branch by hand.
+- **The integration branch.** Only the pool moves it. It merges and checks on a detached checkout and moves
+  the branch only after the check passed (D-059). A branch moved by hand during the check is not
+  overwritten: that task ends as interrupted. While a folder has the branch checked out, the pool refuses to
+  merge.

@@ -26,6 +26,9 @@ public sealed class WebUiOptions
     /// <summary>Test seams of the Update button (fake release feed, runner, tool folder). Null means the real ones.</summary>
     public Autopilot.Core.Updates.UpdateOptions? Updates { get; init; }
 
+    /// <summary>Reads the open GitHub issues for the intake (task 625). Null means gh, then the public REST API; a test gives a fake.</summary>
+    public Autopilot.Core.Intake.IGitHubIssueReader? IssueReader { get; init; }
+
     public IJobLauncher Launcher { get; init; } = new DetachedProcessLauncher();
 
     public IProcessKiller Killer { get; init; } = new ProcessTreeKiller();
@@ -51,6 +54,15 @@ public sealed class WebUiOptions
 
     /// <summary>Gets one line per request (method, path, status, milliseconds). Null logs nothing.</summary>
     public Action<string>? RequestLog { get; init; }
+
+    /// <summary>Test seam: the head commit of a base branch (folder, branch). Null reads it with git.</summary>
+    public Func<string, string, CancellationToken, Task<string?>>? BaseCommit { get; init; }
+
+    /// <summary>Test seam: the version text of the Python interpreter (folder). Null runs <c>python --version</c>.</summary>
+    public Func<string, CancellationToken, Task<string?>>? PythonVersion { get; init; }
+
+    /// <summary>Test seam: the version text of uv (folder). Null means uv is not installed. Null here runs <c>uv --version</c>.</summary>
+    public Func<string, CancellationToken, Task<string?>>? UvVersion { get; init; }
 
     internal WorkItemCache ListCache => _cache.Value;
 

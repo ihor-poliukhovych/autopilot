@@ -126,7 +126,7 @@ public sealed class PipelineAdoptionTests
     }
 
     [Fact]
-    public async Task Implementer_gets_the_configured_commands_and_other_roles_do_not()
+    public async Task Implementer_and_reviewer_get_the_configured_commands_and_other_roles_do_not()
     {
         using var repo = await ProjectAsync();
         var runner = Runner();
@@ -139,8 +139,11 @@ public sealed class PipelineAdoptionTests
         Assert.Contains(config.Commands.Build, implementer.RoleConfig.AllowedCommands);
         Assert.Contains(config.Commands.Test, implementer.RoleConfig.AllowedCommands);
         Assert.Contains("dotnet build", implementer.RoleConfig.AllowedCommands);
-        Assert.All(runner.Requests.Where(r => r.Role != AgentRole.Implementer), r => Assert.Null(r.ConfiguredCommands));
-        Assert.DoesNotContain(config.Commands.Build, runner.Requests.Single(r => r.Role == AgentRole.Reviewer).RoleConfig.AllowedCommands);
+        Assert.All(runner.Requests.Where(r => r.Role is not (AgentRole.Implementer or AgentRole.Reviewer)), r => Assert.Null(r.ConfiguredCommands));
+        // Task 637: the reviewer may run the project's own build and test commands too.
+        var reviewer = runner.Requests.Single(r => r.Role == AgentRole.Reviewer);
+        Assert.Equal([config.Commands.Build, config.Commands.Test], reviewer.ConfiguredCommands!);
+        Assert.Contains("git show", reviewer.RoleConfig.AllowedCommands);
     }
 
     [Fact]
@@ -191,6 +194,24 @@ public sealed class PipelineAdoptionTests
         Assert.Contains("From the work item itself.", text[workItem..fromTriage], StringComparison.Ordinal);
         Assert.Contains("- A fee of 0.125 rounds to 0.13", text[fromTriage..], StringComparison.Ordinal);
         Assert.DoesNotContain("\nAcceptance criteria:\n", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Pull_request_text_publishes_the_persons_acceptance_tests_apart_from_triage_criteria()
+    {
+        var item = new WorkItem("8", "Fees", "Story only.", []);
+        var triage = new TriageResult(TriageLabel.AgentReady, "Clear.", ["own criterion"], RiskLevel.Low, AcceptanceTests: ["given a, when b, then c", "second"]);
+        var request = new PublishRequest(item, "autopilot/8", "diff", new GateDecision(GateOutcome.Passed, []),
+            new Evidence("8", triage, new SelfReview("Done.", ["T.One"], []), new ReviewResult(ReviewVerdict.Approve, [])));
+
+        var text = LocalPublisher.PullRequestText(request).Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        var tests = text.IndexOf("## Acceptance tests\n", StringComparison.Ordinal);
+        var criteria = text.IndexOf("## Acceptance criteria from triage\n", StringComparison.Ordinal);
+        Assert.True(tests >= 0 && criteria > tests);
+        Assert.Contains("- given a, when b, then c\n- second", text[tests..criteria], StringComparison.Ordinal);
+        Assert.DoesNotContain("own criterion", text[tests..criteria], StringComparison.Ordinal);
+        Assert.Contains("- own criterion", text[criteria..], StringComparison.Ordinal);
     }
 }
 

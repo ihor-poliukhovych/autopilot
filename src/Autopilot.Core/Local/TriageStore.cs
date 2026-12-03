@@ -20,7 +20,7 @@ public sealed class TriageStore(string projectRoot, string? dataFolder = null)
     public async Task SaveAsync(WorkItem item, TriageResult result, CancellationToken ct)
     {
         Directory.CreateDirectory(Folder);
-        var record = new TriageRecord(item.Id, item.Title, DateTimeOffset.UtcNow, result, TextHash(item));
+        var record = new TriageRecord(item.Id, item.Title, DateTimeOffset.UtcNow, result, TextHash(item), Prompts.TriagePromptVersion.Current);
         await File.WriteAllTextAsync(JsonPath(item.Id), JsonSerializer.Serialize(record, ConfigLoader.JsonOptions), ct).ConfigureAwait(false);
         await File.WriteAllTextAsync(MarkdownPath(item.Id), ToMarkdown(item.Id, item.Title, result), ct).ConfigureAwait(false);
     }
@@ -70,7 +70,9 @@ public sealed class TriageStore(string projectRoot, string? dataFolder = null)
         // Notes the pool added below the marker are not part of the text a person wrote.
         var body = item.Body ?? string.Empty;
         var notes = body.IndexOf(Pool.PoolNotesWorkItemSource.Marker, StringComparison.Ordinal);
-        var text = (item.Title ?? string.Empty) + "\n" + (notes >= 0 ? body[..notes] : body);
+        // The Spec step writes its own section into the text; it is not what a person wrote, so it does not make triage stale.
+        var written = Spec.SpecSection.Strip(notes >= 0 ? body[..notes] : body);
+        var text = (item.Title ?? string.Empty) + "\n" + written;
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     }
 
@@ -96,7 +98,19 @@ public sealed class TriageStore(string projectRoot, string? dataFolder = null)
         text.AppendLine();
         text.AppendLine(result.Reason);
         text.AppendLine();
-        text.AppendLine("## Acceptance criteria");
+        if (result.AcceptanceTests is { Count: > 0 })
+        {
+            text.AppendLine("## Acceptance tests (from the person, unchanged)");
+            text.AppendLine();
+            foreach (var test in result.AcceptanceTests)
+            {
+                text.AppendLine($"- {test}");
+            }
+
+            text.AppendLine();
+        }
+
+        text.AppendLine("## Acceptance criteria (from triage)");
         text.AppendLine();
         if (result.AcceptanceCriteria.Count == 0)
         {
@@ -119,6 +133,6 @@ public sealed class TriageStore(string projectRoot, string? dataFolder = null)
 
     public static string Label(TriageLabel label) => label == TriageLabel.AgentReady ? "agent-ready" : "needs-human";
 
-    /// <summary>What <c>&lt;id&gt;.json</c> holds. TextHash is null in records written before it existed.</summary>
-    public sealed record TriageRecord(string Id, string Title, DateTimeOffset TriagedAt, TriageResult Result, string? TextHash = null);
+    /// <summary>What <c>&lt;id&gt;.json</c> holds. TextHash and PromptVersion are null in records written before they existed.</summary>
+    public sealed record TriageRecord(string Id, string Title, DateTimeOffset TriagedAt, TriageResult Result, string? TextHash = null, string? PromptVersion = null);
 }

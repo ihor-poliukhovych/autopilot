@@ -11,8 +11,17 @@ namespace Autopilot.Core.Local;
 /// </summary>
 public sealed class LocalPublisher(string projectRoot, string? dataFolder = null) : IPublisher
 {
+    /// <summary>The draft's description in the run folder. A published run without it has no draft left to review.</summary>
+    public const string PullRequestFileName = "PULL_REQUEST.md";
+
     public async Task<PublishResult> PublishAsync(PublishRequest request, CancellationToken ct)
     {
+        if (BlockingResults(request.Evidence) is { Count: > 0 } blocking)
+        {
+            return new PublishResult(false, string.Empty,
+                "Not published as done: " + string.Join("; ", blocking.Select(r => $"{AtResult.StatusText(r.Status)}: {r.AcceptanceTest}")));
+        }
+
         try
         {
             var folder = ProjectPaths.RunFolder(projectRoot, request.WorkItem.Id, dataFolder);
@@ -21,7 +30,7 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             var gateJson = request.Report?.ToJson() ?? JsonSerializer.Serialize(request.Decision, ConfigLoader.JsonOptions);
             await File.WriteAllTextAsync(Path.Combine(folder, GateReport.FileName), gateJson, ct).ConfigureAwait(false);
             await File.WriteAllTextAsync(Path.Combine(folder, "evidence.json"), JsonSerializer.Serialize(request.Evidence, ConfigLoader.JsonOptions), ct).ConfigureAwait(false);
-            await File.WriteAllTextAsync(Path.Combine(folder, "PULL_REQUEST.md"), PullRequestText(request), ct).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(folder, PullRequestFileName), PullRequestText(request), ct).ConfigureAwait(false);
             return new PublishResult(true, folder, null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -31,26 +40,82 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
     }
 
     /// <summary>Heading of the triage agent's acceptance criteria, kept apart from the work item's own text.</summary>
+    public const string AcceptanceTestsHeading = "Acceptance tests";
+
     public const string AcceptanceCriteriaHeading = "Acceptance criteria from triage";
+
+    /// <summary>Heading of the per-AT result list.</summary>
+    public const string AcceptanceTestResultsHeading = "Acceptance test results";
+
+    /// <summary>The status line of a task with a manual AT left.</summary>
+    public const string DoneNeedsCheck = "done, needs your check";
+
+    /// <summary>The results that stop a task from being published as done: failed and not-covered.</summary>
+    public static IReadOnlyList<AtResult> BlockingResults(Evidence evidence) =>
+        (evidence.AcceptanceTestResults ?? []).Where(r => r.Status is AtStatus.Failed or AtStatus.NotCovered).ToList();
 
     public static string PullRequestText(PublishRequest request)
     {
         var item = request.WorkItem;
         var evidence = request.Evidence;
+        var results = evidence.AcceptanceTestResults ?? [];
+        var hasManual = results.Any(r => r.Status == AtStatus.Manual);
         var text = new StringBuilder();
         text.AppendLine($"# {request.Title ?? item.Title}");
         text.AppendLine();
-        text.AppendLine("**Status: waiting for a person.** This is a draft. Autopilot never merges; review the change and merge it yourself if it is right.");
+        text.AppendLine(hasManual
+            ? $"**Status: {DoneNeedsCheck}.** Some acceptance tests could not be automated; a person must check them (listed below). This is a draft. Autopilot never merges; review the change and merge it yourself if it is right."
+            : "**Status: waiting for a person.** This is a draft. Autopilot never merges; review the change and merge it yourself if it is right.");
         text.AppendLine();
         text.AppendLine($"- Work item: {item.Id}");
         text.AppendLine($"- Branch: `{request.BranchName}`");
         text.AppendLine($"- Patch: `change.patch` in this folder");
         text.AppendLine();
 
+        text.Append(ReviewGuide.Render(request.Diff, request.Decision, evidence, request.ReviewGuideWording, request.RiskPaths, request.TestPaths));
+
         text.AppendLine("## Work item");
         text.AppendLine();
         text.AppendLine(string.IsNullOrWhiteSpace(item.Body) ? "(no description)" : item.Body);
         text.AppendLine();
+        if (evidence.Triage is { AcceptanceTests.Count: > 0 } given)
+        {
+            text.AppendLine($"## {AcceptanceTestsHeading}");
+            text.AppendLine();
+            text.AppendLine("Written by a person; kept as given.");
+            text.AppendLine();
+            foreach (var test in given.AcceptanceTests)
+            {
+                text.AppendLine($"- {test}");
+            }
+
+            text.AppendLine();
+        }
+
+        if (results.Count > 0)
+        {
+            text.AppendLine($"## {AcceptanceTestResultsHeading}");
+            text.AppendLine();
+            foreach (var result in results)
+            {
+                var label = result.Status == AtStatus.Manual ? "reason" : "test";
+                var detail = string.IsNullOrWhiteSpace(result.Detail) ? string.Empty : $" ({label}: {result.Detail})";
+                text.AppendLine($"- [{AtResult.StatusText(result.Status)}] {result.AcceptanceTest}{detail}");
+            }
+
+            if (hasManual)
+            {
+                text.AppendLine();
+                text.AppendLine("Needs your check:");
+                foreach (var result in results.Where(r => r.Status == AtStatus.Manual))
+                {
+                    text.AppendLine($"- {result.AcceptanceTest}");
+                }
+            }
+
+            text.AppendLine();
+        }
+
         if (evidence.Triage is { AcceptanceCriteria.Count: > 0 } triage)
         {
             text.AppendLine($"## {AcceptanceCriteriaHeading}");
@@ -89,6 +154,13 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
         if (evidence.Review is { Findings.Count: > 0 } review)
         {
             AppendList(text, review.Findings);
+        }
+
+        if (evidence.Review is { Notes.Count: > 0 } noted)
+        {
+            text.AppendLine("### Reviewer notes (not blocking)");
+            text.AppendLine();
+            AppendList(text, noted.Notes!);
         }
 
         text.AppendLine("## Gate result");

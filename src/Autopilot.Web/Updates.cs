@@ -3,6 +3,15 @@ using Microsoft.Extensions.Hosting;
 
 namespace Autopilot.Web;
 
+/// <summary>
+/// <c>Force</c> starts the update although work runs: the person saw the warning and chose to continue.
+/// <c>Mode</c> "wait" pauses the pool and updates when the agents end; "stop" stops the agents, updates and starts the pool again.
+/// </summary>
+public sealed record UpdateStartBody(bool? Force = null, string? Mode = null);
+
+/// <summary><c>Now</c> also stops the tasks already running ("Pause now").</summary>
+public sealed record PoolPauseBody(bool? Now = null);
+
 public sealed record UpdateSettingsBody(bool? CheckEnabled, string? ClonePath = null, bool? SetClone = null);
 
 /// <summary>
@@ -15,6 +24,21 @@ public sealed class UpdateOperations(WebUiOptions options, IHostApplicationLifet
     private readonly Lock _gate = new();
     private bool _running;
     private UpdateResult? _last;
+    private CancellationTokenSource? _cancel;
+    private IReadOnlyList<RunningPool> _waiting = [];
+    private IReadOnlyList<PoolRestartResult> _pools = [];
+    private bool _cancelled;
+    private string? _mode;
+    private PoolUpdateCoordinator? _coordinator;
+
+    private PoolUpdateCoordinator Coordinator => _coordinator ??= new PoolUpdateCoordinator(options.Workspace, new PoolUpdateOptions
+    {
+        IsProcessAlive = options.Updates?.IsProcessAlive ?? options.IsProcessAlive ?? Autopilot.Core.Pool.ProjectRunLock.IsAlive,
+        Now = options.Updates?.Now ?? (() => DateTimeOffset.UtcNow),
+        Launcher = options.Launcher,
+        Killer = options.Killer,
+        Poll = options.Updates is null ? TimeSpan.FromSeconds(2) : TimeSpan.FromMilliseconds(20),
+    });
 
     public async Task<object> StatusAsync(bool force, CancellationToken ct) => View(await _service.StatusAsync(force, ct).ConfigureAwait(false));
 
@@ -38,16 +62,23 @@ public sealed class UpdateOperations(WebUiOptions options, IHostApplicationLifet
         return View(_service.Snapshot());
     }
 
-    /// <summary>Starts the update in the background. Refuses at once while work runs or when there is nothing newer.</summary>
-    public object Start()
+    /// <summary>Starts the update in the background. Refuses at once when there is nothing newer, and while work runs unless <paramref name="force"/>.</summary>
+    public object Start(bool force = false, string? mode = null)
     {
+        var poolMode = mode switch
+        {
+            null or "" => PoolUpdateMode.Refuse,
+            "wait" => PoolUpdateMode.Wait,
+            "stop" => PoolUpdateMode.Stop,
+            _ => throw new ArgumentException("mode is \"wait\" (pause, update when the agents finish) or \"stop\" (stop the agents, update, start the pool again)."),
+        };
         var status = _service.Snapshot();
         if (status.Latest is not { } release)
         {
             throw new ConflictException("There is nothing newer on main to install. Press \"Check for updates\" first.");
         }
 
-        if (UpdateGuard.Sentence(Busy()) is { } busy)
+        if (!force && poolMode == PoolUpdateMode.Refuse && UpdateGuard.Sentence(Busy()) is { } busy)
         {
             throw new ConflictException(busy);
         }
@@ -61,7 +92,14 @@ public sealed class UpdateOperations(WebUiOptions options, IHostApplicationLifet
 
             _running = true;
             _last = null;
+            _cancel = new CancellationTokenSource();
+            _waiting = [];
+            _pools = [];
+            _cancelled = false;
+            _mode = mode;
         }
+
+        var cancel = _cancel.Token;
 
         _ = Task.Run(async () =>
         {
@@ -69,7 +107,22 @@ public sealed class UpdateOperations(WebUiOptions options, IHostApplicationLifet
             {
                 var (file, arguments) = (options.Program.File, options.Program.Arguments);
                 var restart = new UpdateRestart(file, [.. arguments, "ui", "--no-open", "--workspace", options.Workspace.Root]);
-                var result = await _service.ApplyAsync(release, null, restart, CancellationToken.None).ConfigureAwait(false);
+                UpdateResult result;
+                if (poolMode == PoolUpdateMode.Refuse)
+                {
+                    result = await _service.ApplyAsync(release, null, restart, force, CancellationToken.None).ConfigureAwait(false);
+                }
+                else
+                {
+                    var outcome = await Coordinator.ApplyAsync(_service, release, restart, poolMode, null, running => { lock (_gate) { _waiting = running; } }, cancel).ConfigureAwait(false);
+                    result = outcome.Result;
+                    lock (_gate)
+                    {
+                        _pools = outcome.Pools;
+                        _cancelled = outcome.Cancelled;
+                    }
+                }
+
                 lock (_gate)
                 {
                     _last = result;
@@ -104,15 +157,38 @@ public sealed class UpdateOperations(WebUiOptions options, IHostApplicationLifet
         return new { started = true, head = release.HeadShort };
     }
 
+    /// <summary>Ends the wait for the agents: the pool is resumed and nothing is updated. False when no update waits.</summary>
+    public bool Cancel()
+    {
+        lock (_gate)
+        {
+            if (!_running || _cancel is null)
+            {
+                return false;
+            }
+
+            _cancel.Cancel();
+            return true;
+        }
+    }
+
     public object Progress()
     {
         var progress = _service.ReadProgress();
         UpdateResult? last;
         bool running;
+        IReadOnlyList<RunningPool> waiting;
+        IReadOnlyList<PoolRestartResult> pools;
+        bool cancelled;
+        string? mode;
         lock (_gate)
         {
             last = _last;
             running = _running;
+            waiting = _waiting;
+            pools = _pools;
+            cancelled = _cancelled;
+            mode = _mode;
         }
 
         // After the UI restarted the in-memory result is gone; the log's last line still says how it ended.
@@ -121,7 +197,17 @@ public sealed class UpdateOperations(WebUiOptions options, IHostApplicationLifet
         return new
         {
             running,
-            lines = progress.Lines,
+            lines = PoolUpdateCoordinator.ReadLog(_service).Concat(progress.Lines).ToList(),
+            mode,
+            cancelled,
+            waiting = new
+            {
+                agents = waiting.Sum(p => p.Agents),
+                tasks = waiting.Sum(p => p.Tasks),
+                merging = waiting.Any(p => p.Merging),
+                projects = waiting.Select(p => p.Key),
+            },
+            pools = pools.Select(p => new { key = p.Key, restarted = p.Restarted, command = p.Command }),
             result = tag,
             message = last?.Message ?? (result is null ? null : result.Split(' ', 2).ElementAtOrDefault(1)),
             command = last?.Command,
@@ -143,6 +229,7 @@ public sealed class UpdateOperations(WebUiOptions options, IHostApplicationLifet
         install = status.Install == InstallKind.GlobalTool ? "tool" : "other",
         outcome = status.Outcome?.ToString().ToLowerInvariant(),
         busy = Busy().Select(b => new { key = b.Key, reason = b.Reason }),
+        pools = Coordinator.Running().Select(p => new { key = p.Key, reason = p.Reason, pool = p.IsPool, agents = p.Agents, tasks = p.Tasks, merging = p.Merging, restartable = p.Restartable, command = p.Command }),
         manualCommands = UpdateService.ManualCommands(status.ClonePath),
     };
 }

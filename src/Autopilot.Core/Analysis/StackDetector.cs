@@ -31,6 +31,7 @@ internal static class StackDetector
         }
 
         AddTopmost(stacks, "node", [.. index.Files.Where(f => f.NameIs("package.json"))]);
+        AddWebSubfolders(index, stacks);
         AddTopmost(stacks, "python", [.. index.Files.Where(f => f.NameIs("pyproject.toml") || f.NameIs("setup.py") || f.NameIs("setup.cfg") || IsRequirements(f))]);
         AddTopmost(stacks, "go", [.. index.Files.Where(f => f.NameIs("go.mod"))]);
         AddTopmost(stacks, "rust", [.. index.Files.Where(f => f.NameIs("Cargo.toml"))]);
@@ -38,6 +39,53 @@ internal static class StackDetector
         AddTopmost(stacks, "gradle", [.. index.Files.Where(f => f.NameIs("build.gradle") || f.NameIs("build.gradle.kts"))]);
 
         return [.. stacks.OrderBy(s => s.Path == "." ? 0 : 1).ThenBy(s => Array.IndexOf(KindOrder, s.Kind)).ThenBy(s => s.Path, StringComparer.Ordinal)];
+    }
+
+    /// <summary>
+    /// A root package.json hides every package.json below it from <see cref="AddTopmost"/>. A subfolder that the root does not list as
+    /// a workspace (a React app in web/ next to a .NET API) is a stack of its own, so its folder reaches the writable paths.
+    /// </summary>
+    private static void AddWebSubfolders(FolderIndex index, List<DetectedStack> stacks)
+    {
+        if (!stacks.Any(s => s.Kind == "node" && s.Path == ".") || NodeProject.Read(index, ".") is not { } root)
+        {
+            return;
+        }
+
+        var workspaces = root.WorkspaceFolders().Select(w => w.Folder).ToList();
+        var below = index.Files
+            .Where(f => f.NameIs("package.json") && f.Parent != "." && !f.Path.Split('/').Any(part => NotCodeFolders.Contains(part, StringComparer.OrdinalIgnoreCase) || part.StartsWith('.')))
+            .Where(f => !workspaces.Any(w => f.Parent == w || f.Parent.StartsWith(w + "/", StringComparison.Ordinal)))
+            .ToList();
+        var folders = below.GroupBy(f => f.Parent).OrderBy(g => g.Key.Count(c => c == '/')).ThenBy(g => g.Key, StringComparer.Ordinal);
+        var kept = new List<string>();
+        foreach (var group in folders)
+        {
+            if (kept.Any(k => group.Key.StartsWith(k + "/", StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            kept.Add(group.Key);
+            stacks.Add(new DetectedStack("node", group.Key, "package.json below the root package.json, not one of its workspaces"));
+        }
+    }
+
+    /// <summary>True when the root package.json has build and test scripts that also run another detected stack (a dotnet call, or the other stack's folder).</summary>
+    private static bool RootScriptsCoverOtherStacks(FolderIndex index, IReadOnlyList<DetectedStack> stacks)
+    {
+        if (NodeProject.Read(index, ".") is not { } root || root.Script("build") is not { } build || root.Script("test") is not { } test)
+        {
+            return false;
+        }
+
+        var text = build + " " + test;
+        return stacks.Where(s => !(s.Kind == "node" && s.Path == ".")).Any(s =>
+            (s.Path != "." && text.Contains(s.Path, StringComparison.Ordinal))
+            || (s.Kind == "dotnet" && text.Contains("dotnet", StringComparison.OrdinalIgnoreCase))
+            || (s.Kind == "python" && text.Contains("pytest", StringComparison.OrdinalIgnoreCase))
+            || (s.Kind == "go" && text.Contains("go test", StringComparison.OrdinalIgnoreCase))
+            || (s.Kind == "rust" && text.Contains("cargo", StringComparison.OrdinalIgnoreCase)));
     }
 
     /// <summary>Build and test commands: those of the primary stack, with the other stacks' commands as alternatives.</summary>
@@ -49,6 +97,18 @@ internal static class StackDetector
         }
 
         var all = stacks.Select(s => (Stack: s, Commands: For(index, s, warnings))).ToList();
+        // A root package.json whose scripts run both stacks is the project's own entry point: it leads.
+        if (all.Count > 1 && all[0].Stack.Kind != "node" && RootScriptsCoverOtherStacks(index, stacks))
+        {
+            var root = all.First(a => a.Stack.Kind == "node" && a.Stack.Path == ".");
+            all.Remove(root);
+            all.Insert(0, (root.Stack, root.Commands with
+            {
+                Build = root.Commands.Build is { } b ? b with { Evidence = b.Evidence + "; the root scripts run the other stacks too" } : null,
+                Test = root.Commands.Test is { } t ? t with { Evidence = t.Evidence + "; the root scripts run the other stacks too" } : null,
+            }));
+        }
+
         var primary = all[0];
         var mixed = all.Count > 1;
         Detected? Finish(Detected? chosen, Func<StackCommands, Detected?> pick)
@@ -297,6 +357,50 @@ internal static class StackDetector
         return new StackCommands(build, test, checks);
     }
 
+    /// <summary>
+    /// The setup command that prepares a clean checkout: Python with requirements or pyproject gets a venv plus pip
+    /// install, Node with a lock file gets the frozen install, .NET (restore is part of build) and the rest get none.
+    /// </summary>
+    public static Detected? Setup(FolderIndex index, IReadOnlyList<DetectedStack> stacks)
+    {
+        foreach (var stack in stacks)
+        {
+            var d = stack.Path;
+            if (stack.Kind == "node" && NodeProject.Read(index, d) is { } node && node.HasLock(index))
+            {
+                return new Detected(node.Install(index), $"{node.Manager} lock file in {Display(d)}: a clean checkout has no installed packages", Confidence.High);
+            }
+
+            if (stack.Kind == "python")
+            {
+                var cd = d == "." ? string.Empty : $"cd {d} && ";
+                var inside = VenvPython(".");
+                var requirements = Rel(d, "requirements.txt");
+                if (index.FileExists(requirements))
+                {
+                    return new Detected($"{cd}python -m venv .venv && {inside} -m pip install -r requirements.txt", $"{requirements} lists the dependencies; a clean checkout has no virtual environment. The proposed build and test commands run with {VenvPython(d)}", Confidence.Medium);
+                }
+
+                var pyproject = Rel(d, "pyproject.toml");
+                if (index.FileExists(pyproject))
+                {
+                    return new Detected($"{cd}python -m venv .venv && {inside} -m pip install -e .[test]", $"{pyproject} defines the project; a clean checkout has no virtual environment. Adjust the extra ([test]) to the project. The proposed build and test commands run with {VenvPython(d)}", Confidence.Medium);
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The interpreter of the virtual environment the setup creates in folder <paramref name="d"/>: <c>.venv/bin</c>, or <c>.venv\Scripts</c> on Windows.</summary>
+    internal static string VenvPython(string d, bool? windows = null)
+    {
+        var win = windows ?? OperatingSystem.IsWindows();
+        var folder = d == "." ? string.Empty : d + "/";
+        var path = folder + (win ? ".venv/Scripts/python" : ".venv/bin/python");
+        return win ? path.Replace('/', '\\') : path;
+    }
+
     private static StackCommands Python(FolderIndex index, string d, List<string> warnings)
     {
         var scope = d == "." ? string.Empty : d + "/";
@@ -330,11 +434,13 @@ internal static class StackDetector
 
         var hasTests = TestFolders.Any(t => index.DirectoryExists(Rel(d, t)));
         var target = d == "." ? string.Empty : " " + d;
+        // When a setup command is proposed it creates .venv, so the commands must use that interpreter.
+        var py = index.FileExists(Rel(d, "requirements.txt")) || index.FileExists(Rel(d, "pyproject.toml")) ? VenvPython(d) : "python";
         Detected? test = pytest
-            ? new Detected($"python -m pytest{target}", evidence, Confidence.High)
-            : hasTests ? new Detected($"python -m unittest discover{(d == "." ? string.Empty : " -s " + d)}", $"A test folder exists in {Display(d)} but nothing says which runner; unittest is the standard one", Confidence.Low) : null;
+            ? new Detected($"{py} -m pytest{target}", evidence, Confidence.High, index.FileExists(Rel(d, "uv.lock")) ? [$"{PythonHints.UvTest} (uv.lock exists)"] : null)
+            : hasTests ? new Detected($"{py} -m unittest discover{(d == "." ? string.Empty : " -s " + d)}", $"A test folder exists in {Display(d)} but nothing says which runner; unittest is the standard one", Confidence.Low) : null;
         var source = index.DirectoryExists(Rel(d, "src")) ? Rel(d, "src") : d;
-        var build = new Detected($"python -m compileall -q {source}", "Python has no build step; this only checks that the code compiles. Replace it if the project has a real one", Confidence.Low);
+        var build = new Detected($"{py} -m compileall -q {source}","Python has no build step; this only checks that the code compiles. Replace it if the project has a real one", Confidence.Low);
         warnings.Add("Python: the build and test commands run on a clean checkout, so the dependencies must already be installed for the interpreter that runs them (a virtual environment on PATH, or an install step in the command).");
         return new StackCommands(build, test);
     }

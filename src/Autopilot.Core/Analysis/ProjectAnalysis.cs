@@ -39,6 +39,9 @@ public sealed record ProjectAnalysis
 
     public Detected? Test { get; init; }
 
+    /// <summary>The proposed commands.setup (Python venv plus pip install, Node frozen install); null for .NET and the rest.</summary>
+    public Detected? Setup { get; init; }
+
     /// <summary>
     /// Lint, type check and format check commands found next to the build. They are already part of
     /// <see cref="Build"/> (run after it, in the same command); listed here so a person sees each one and its evidence.
@@ -48,6 +51,9 @@ public sealed record ProjectAnalysis
     public IReadOnlyList<Detected> WritablePaths { get; init; } = [];
 
     public IReadOnlyList<Detected> RiskPaths { get; init; } = [];
+
+    /// <summary>Files and folders at the top of the repository (folders end with "/"), so the wizard can name those no writable pattern covers.</summary>
+    public IReadOnlyList<string> RootEntries { get; init; } = [];
 
     /// <summary>Shell command prefixes the implementer may run, derived from the stacks (package manager, scripts, tools).</summary>
     public IReadOnlyList<Detected> AgentCommands { get; init; } = [];

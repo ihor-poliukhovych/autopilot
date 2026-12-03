@@ -155,4 +155,21 @@ public sealed class KbMaintenanceRunTests : IDisposable
         Assert.Equal(T0, marker.Get());
         Assert.Empty(store.List());
     }
+
+    [Fact]
+    public async Task A_proposal_that_cannot_apply_is_stored_as_needs_a_rewrite()
+    {
+        var store = NewStore();
+        var bad = new KbProposal(KbProposalKind.ChangeEntry, "docs/knowledge/a.md", "@@ ## S\n-old\n+new\n", ["1"]);
+        var ok = new KbProposal(KbProposalKind.NewEntry, "docs/knowledge/b.md", "# B\n", ["1"]);
+        var run = new KbMaintenanceRun(new FakeSource(Task1("1", 1)), new FakeKnowledgeKeeper([bad, ok]), store, new InMemoryKbLastRunMarker(), new CountingAgentRunBudget(1),
+            cannotApply: p => p.Kind == KbProposalKind.ChangeEntry ? "hunk 1 does not match the file" : null);
+
+        await run.RunAsync();
+
+        var stored = store.List();
+        Assert.Equal(2, stored.Count);
+        Assert.Equal("hunk 1 does not match the file", stored.Single(p => p.Kind == KbProposalKind.ChangeEntry).RewriteReason);
+        Assert.False(stored.Single(p => p.Kind == KbProposalKind.NewEntry).NeedsRewrite);
+    }
 }

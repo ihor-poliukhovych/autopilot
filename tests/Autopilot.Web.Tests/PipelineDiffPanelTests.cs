@@ -24,7 +24,7 @@ public sealed class PipelineDiffPanelTests
           set className(v) { this.set = new Set(String(v).split(' ').filter(Boolean)); }
           get classList() { const s = this.set; return { toggle: (c, on) => (on ? s.add(c) : s.delete(c)), contains: c => s.has(c) }; }
           append(...k) { k.forEach(x => { if (x && typeof x === 'object') x.parent = this; }); this.kids.push(...k); }
-          replaceChildren() { this.kids = []; }
+          replaceChildren(...k) { this.kids = k; }
           replaceWith(n) { const p = this.parent; if (p) p.kids[p.kids.indexOf(this)] = n; n.parent = p; }
           remove() {}
         }
@@ -33,8 +33,9 @@ public sealed class PipelineDiffPanelTests
         globalThis.Node = FakeEl;
         globalThis.requestAnimationFrame = () => 0;
         const toasts = new FakeEl('div');
+        const liveSlot = new FakeEl('div');
         const root = new FakeEl('html'); root.dataset = {};
-        globalThis.document = { createElement: t => new FakeEl(t), createTextNode: t => ({ text: t }), getElementById: () => toasts, documentElement: root };
+        globalThis.document = { createElement: t => new FakeEl(t), createTextNode: t => ({ text: t }), getElementById: id => (id === 'header-live' ? liveSlot : toasts), documentElement: root };
         const windowListeners = [];
         globalThis.addEventListener = (t, f) => windowListeners.push([t, f]);
         let mutation = null;
@@ -107,15 +108,16 @@ public sealed class PipelineDiffPanelTests
           await m.render({ view, key: 'my key', rest, go: () => {} });
           return view;
         };
-        const refreshOf = view => find(view, e => e.tag === 'button' && text(e) === 'Refresh')[0];
+        const refreshOf = () => find(liveSlot, e => e.tag === 'button' && text(e) === 'Refresh')[0];
         const frameOf = view => find(view, e => e.tag === 'iframe')[0];
         const cardLink = view => find(view, e => e.attrs['data-action'] === 'card-diff').map(e => e.attrs.href);
 
         const pageView = await mount(true, ['7', 'diff']);
         const before = frameOf(pageView);
+        const pageRefresh = refreshOf();
         const cardsWith = cardLink(await mount(true, [])); // the wide table has the link; the compact list beside the panel has the tab
-        refreshOf(pageView).listeners.click(); await tick();
-        refreshOf(pageView).listeners.click(); await tick();
+        pageRefresh.listeners.click(); await tick();
+        pageRefresh.listeners.click(); await tick();
         const sameAfterRefresh = before !== undefined && frameOf(pageView) === before;
         find(pageView, e => e.attrs['data-tab'] === 'progress')[0].listeners.click();
         const noFrameOnProgress = frameOf(pageView) === undefined;
@@ -150,7 +152,7 @@ public sealed class PipelineDiffPanelTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "pipeline.js", "dom.js", "ui.js", "pipeline-list.js" })
+            foreach (var name in new[] { "pipeline.js", "dom.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "taskquestions.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
@@ -256,14 +258,15 @@ public sealed class PipelineDiffPanelTests
     }
 
     [Fact]
-    public void A_refresh_keeps_the_same_frame_and_the_list_card_link_shows_only_with_a_page()
+    public void A_refresh_keeps_the_same_frame_and_the_wide_row_has_no_diff_link_because_the_tab_has_it()
     {
         if (RunNode() is not { } r) return;
         var p = r.GetProperty("pageResult");
         Assert.True(p.GetProperty("sameAfterRefresh").GetBoolean());
         Assert.True(p.GetProperty("noFrameOnProgress").GetBoolean());
         Assert.True(p.GetProperty("newOnForce").GetBoolean());
-        Assert.Equal(["#/p/my%20key/pipeline/7/diff"], Strings(p.GetProperty("cardsWith")));
+        // Task 646: the wide row is the task, the dots and the time; the System diff is the panel's tab, not a link in the row.
+        Assert.Empty(p.GetProperty("cardsWith").EnumerateArray());
         Assert.Empty(p.GetProperty("cardsWithout").EnumerateArray());
         var js = File.ReadAllText(Wwwroot("js/pipeline.js"));
         Assert.DoesNotContain("allow-same-origin", js, StringComparison.Ordinal);

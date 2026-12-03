@@ -5,23 +5,32 @@ namespace Autopilot.Core.Pool;
 /// <summary>One thing that happened to a pool run.</summary>
 public sealed record PoolRunEventRecord(string RunId, DateTimeOffset At, PoolRunEvent Event, string? TaskId, string? Detail);
 
-/// <summary>Appends and reads the events of pool runs (table <c>pool_run_events</c>).</summary>
-public sealed class PoolRunEventStore(Workspace.Workspace workspace)
+/// <summary>
+/// Appends and reads the events of pool runs (table <c>pool_run_events</c>). With a <paramref name="projectKey"/> the store
+/// writes it on every event and reads only that project's events (rows without a project are hidden); without one it
+/// reads every event of the workspace.
+/// </summary>
+public sealed class PoolRunEventStore(Workspace.Workspace workspace, string? projectKey = null)
 {
+    // " AND project_key = $pk" when scoped, else nothing; each query below has a WHERE clause already.
+    private string Scope => projectKey is null ? string.Empty : " AND project_key = $pk";
+
+    private (string, object?)[] Args(params (string, object?)[] args) => projectKey is null ? args : [.. args, ("$pk", projectKey)];
+
     public void Append(string runId, PoolRunEvent runEvent, DateTimeOffset at, string? taskId = null, string? detail = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(runId);
         using var connection = workspace.Open();
         Db.Execute(connection,
-            "INSERT INTO pool_run_events (run_id, at, event, task_id, detail) VALUES ($r, $t, $e, $i, $d)",
-            ("$r", runId), ("$t", Db.Stamp(at)), ("$e", runEvent.ToString()), ("$i", taskId), ("$d", detail));
+            "INSERT INTO pool_run_events (run_id, at, event, task_id, detail, project_key) VALUES ($r, $t, $e, $i, $d, $pk)",
+            ("$r", runId), ("$t", Db.Stamp(at)), ("$e", runEvent.ToString()), ("$i", taskId), ("$d", detail), ("$pk", projectKey));
     }
 
     /// <summary>The id of the run whose newest event was appended last, or null when no run has events.</summary>
     public string? LatestRunId()
     {
         using var connection = workspace.Open();
-        return Db.Query(connection, r => r.GetString(0), "SELECT run_id FROM pool_run_events ORDER BY id DESC LIMIT 1").FirstOrDefault();
+        return Db.Query(connection, r => r.GetString(0), "SELECT run_id FROM pool_run_events WHERE 1 = 1" + Scope + " ORDER BY id DESC LIMIT 1", Args()).FirstOrDefault();
     }
 
     /// <summary>The events of one run in the order they were appended. Empty when there are none.</summary>
@@ -30,36 +39,36 @@ public sealed class PoolRunEventStore(Workspace.Workspace workspace)
         using var connection = workspace.Open();
         return Db.Query(connection,
             r => new PoolRunEventRecord(r.GetString(0), Db.ParseStamp(r.GetString(1)), Enum.Parse<PoolRunEvent>(r.GetString(2)), Db.StringOrNull(r, 3), Db.StringOrNull(r, 4)),
-            "SELECT run_id, at, event, task_id, detail FROM pool_run_events WHERE run_id = $r ORDER BY id",
-            ("$r", runId));
+            "SELECT run_id, at, event, task_id, detail FROM pool_run_events WHERE run_id = $r" + Scope + " ORDER BY id",
+            Args(("$r", runId)));
     }
 
     /// <summary>The events of one kind in any run, oldest first.</summary>
-    public IReadOnlyList<PoolRunEventRecord> OfKind(PoolRunEvent kind) => Query("WHERE event = $e ORDER BY id", kind);
+    public IReadOnlyList<PoolRunEventRecord> OfKind(PoolRunEvent kind) => Query("WHERE event = $e" + Scope + " ORDER BY id", kind);
 
     /// <summary>Every task any pool run worked on (an event names it), once each (D-051).</summary>
     public IReadOnlyList<string> TaskIds()
     {
         using var connection = workspace.Open();
-        return Db.Query(connection, r => r.GetString(0), "SELECT DISTINCT task_id FROM pool_run_events WHERE task_id IS NOT NULL");
+        return Db.Query(connection, r => r.GetString(0), "SELECT DISTINCT task_id FROM pool_run_events WHERE task_id IS NOT NULL" + Scope, Args());
     }
 
     /// <summary>The newest event of one kind in any run, or null.</summary>
-    public PoolRunEventRecord? LatestOfKind(PoolRunEvent kind) => Query("WHERE event = $e ORDER BY id DESC LIMIT 1", kind).FirstOrDefault();
+    public PoolRunEventRecord? LatestOfKind(PoolRunEvent kind) => Query("WHERE event = $e" + Scope + " ORDER BY id DESC LIMIT 1", kind).FirstOrDefault();
 
     /// <summary>The merges and the parked tasks of every run, oldest first (what the self-check counts).</summary>
     public IReadOnlyList<PoolRunEventRecord> MergesAndParks()
     {
         using var connection = workspace.Open();
         return Db.Query(connection, Row,
-            "SELECT run_id, at, event, task_id, detail FROM pool_run_events WHERE event IN ($m, $p) ORDER BY id",
-            ("$m", nameof(PoolRunEvent.TaskMerged)), ("$p", nameof(PoolRunEvent.TaskParked)));
+            "SELECT run_id, at, event, task_id, detail FROM pool_run_events WHERE event IN ($m, $p)" + Scope + " ORDER BY id",
+            Args(("$m", nameof(PoolRunEvent.TaskMerged)), ("$p", nameof(PoolRunEvent.TaskParked))));
     }
 
     private IReadOnlyList<PoolRunEventRecord> Query(string where, PoolRunEvent kind)
     {
         using var connection = workspace.Open();
-        return Db.Query(connection, Row, "SELECT run_id, at, event, task_id, detail FROM pool_run_events " + where, ("$e", kind.ToString()));
+        return Db.Query(connection, Row, "SELECT run_id, at, event, task_id, detail FROM pool_run_events " + where, Args(("$e", kind.ToString())));
     }
 
     private static PoolRunEventRecord Row(Microsoft.Data.Sqlite.SqliteDataReader r) =>
@@ -73,8 +82,8 @@ public sealed class PoolRunEventStore(Workspace.Workspace workspace)
     {
         using var connection = workspace.Open();
         return Db.Query(connection, r => r.GetString(0),
-            "SELECT task_id FROM pool_run_events WHERE event = $e AND task_id IS NOT NULL "
-            + "AND id > COALESCE((SELECT MAX(id) FROM pool_run_events WHERE event = $a), 0) GROUP BY task_id ORDER BY MIN(id)",
-            ("$e", nameof(PoolRunEvent.TaskMerged)), ("$a", nameof(PoolRunEvent.PersonApproved)));
+            "SELECT task_id FROM pool_run_events WHERE event = $e AND task_id IS NOT NULL" + Scope
+            + " AND id > COALESCE((SELECT MAX(id) FROM pool_run_events WHERE event = $a" + Scope + "), 0) GROUP BY task_id ORDER BY MIN(id)",
+            Args(("$e", nameof(PoolRunEvent.TaskMerged)), ("$a", nameof(PoolRunEvent.PersonApproved))));
     }
 }

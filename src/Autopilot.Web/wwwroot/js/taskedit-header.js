@@ -1,4 +1,5 @@
 import { h, ask } from './dom.js';
+import { lockIcon } from './taskedit-lock.js';
 
 const STATES = { open: 'Open', closed: 'Closed', draft: 'Draft' };
 
@@ -11,6 +12,11 @@ export function indicatorText(store) {
 /** True when a title has text other than spaces. */
 export function hasTitle(value) {
   return typeof value === 'string' && value.trim().length > 0;
+}
+
+/** A title on one line: every run of line breaks (\n, \r\n, \r) becomes one space. Other text is kept. */
+export function oneLineTitle(value) {
+  return typeof value === 'string' ? value.replace(/[\r\n]+/g, ' ') : value;
 }
 
 /** The question asked before a task is closed. There is no reason field. */
@@ -33,14 +39,21 @@ export const CLOSE_QUESTION = {
  * With a `saver` (taskedit-save.js) Save of an existing task runs `saver.run()`: while it runs the button shows a
  * spinner and 'Saving...' and the title is read only; after a failure the indicator says 'Not saved' and Save
  * reads 'Try again'. A save request while one is running is ignored.
- * Returns the element with `refresh()`, `setState(state)`, `requestSave()` and `mode` ({ isNew, number, state }).
+ * `multiline` (phone layout) makes the title a 2-line textarea instead of an input; it takes no line breaks
+ * (Enter is ignored and pasted line breaks become spaces), so the saved title stays on one line.
+ * Returns the element with `refresh()`, `setState(state)`, `requestSave()`, `mode` ({ isNew, number, state }) and
+ * `parts` (the number, pill, unsaved note, title, error and button elements, so the phone layout can place them).
  */
 export function editHeader({ store, number, state = 'open', readOnly = false, onSave, isNew = false, onCreate,
-  onCreated, onTriage, onAddToPool, onClose, onReopen, confirm = ask, saver = null } = {}) {
+  onCreated, onTriage, onAddToPool, onClose, onReopen, confirm = ask, saver = null, multiline = false,
+  trackerUrl = null, issue = null, openTracker = url => globalThis.open?.(url, '_blank', 'noopener,noreferrer') } = {}) {
   const mode = { isNew: !!isNew, number, state: isNew ? 'draft' : state };
   const pill = h('span', { class: 'te-pill', 'data-part': 'te-state' });
-  const title = h('input', { class: 'te-title', type: 'text', 'aria-label': 'Title', 'data-part': 'te-title', value: store.get('title') ?? '' });
-  if (readOnly) { title.readOnly = true; title.setAttribute('readonly', ''); }
+  const title = multiline
+    ? h('textarea', { class: 'te-title te-title-multi', rows: '2', 'aria-label': 'Title', 'data-part': 'te-title', value: store.get('title') ?? '' })
+    : h('input', { class: 'te-title', type: 'text', 'aria-label': 'Title', 'data-part': 'te-title', value: store.get('title') ?? '' });
+  if (readOnly) { title.readOnly = true; title.setAttribute('readonly', ''); title.className += ' is-locked'; }
+  const lock = readOnly ? lockIcon('te-title-lock') : null;
   const numberEl = h('span', { class: 'te-number', 'data-part': 'te-number' });
   const note = h('span', { class: 'te-unsaved', 'data-part': 'te-unsaved', role: 'status' });
   const error = h('span', { class: 'te-error', 'data-part': 'te-error', role: 'alert' });
@@ -57,6 +70,8 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
   pool.hidden = !onAddToPool;
   const close = h('button', { type: 'button', class: 'te-close', 'data-part': 'te-close', onclick: async () => {
     if (mode.isNew) return;
+    // Tracker projects close in the tracker: open its link, no confirm and no request of ours.
+    if (readOnly) { if (trackerUrl) openTracker(trackerUrl); return; }
     if (mode.state === 'closed') {
       if (!onReopen) return;
       if (await act(() => onReopen(mode.number))) el.setState('open');
@@ -88,13 +103,30 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
     if (creating) { el.setState('open'); onCreated?.(result); }
   };
   const save = h('button', { type: 'button', class: 'primary te-save', 'data-part': 'te-save', onclick: requestSave }, 'Save');
-  title.addEventListener('input', () => { if (!readOnly) store.set('title', title.value); });
+  // Tracker projects: the primary action is a link to the tracker, and there is nothing to save or discard.
+  const tracker = h('a', { class: 'primary te-tracker-link', 'data-part': 'te-open-tracker', href: trackerUrl || undefined,
+    target: '_blank', rel: 'noopener noreferrer' }, 'Open in tracker');
+  if (!trackerUrl) tracker.setAttribute('aria-disabled', 'true');
+  tracker.hidden = !readOnly;
+  if (readOnly) { save.hidden = true; discard.hidden = true; }
+  if (multiline) {
+    // The 2-line textarea only wraps: Enter adds no line break, and pasted line breaks become spaces.
+    title.addEventListener('keydown', ev => { if (ev?.key === 'Enter') ev.preventDefault?.(); });
+  }
+  title.addEventListener('input', () => {
+    if (readOnly) return;
+    if (multiline) { const flat = oneLineTitle(title.value); if (flat !== title.value) title.value = flat; }
+    store.set('title', title.value);
+  });
 
+  // A task taken in from a GitHub issue links to it (task 625).
+  const issueLink = issue ? h('a', { class: 'chip te-issue-link', 'data-part': 'te-github', href: issue.url, target: '_blank', rel: 'noopener noreferrer' }, issue.text + ' ↗') : null;
   const el = h('div', { class: 'te-head-row' },
-    numberEl, title, pill, note,
-    h('span', { class: 'te-actions' }, triage, pool, close, discard, save), error);
+    numberEl, title, lock, pill, note, issueLink,
+    h('span', { class: 'te-actions' }, triage, pool, close, discard, save, tracker), error);
 
   el.mode = mode;
+  el.parts = { number: numberEl, pill, note, title, error, triage, pool, close, discard, save, tracker };
   el.setState = s => {
     const key = String(s || 'open').toLowerCase();
     mode.state = STATES[key] ? key : 'open';
@@ -118,9 +150,9 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
     title.readOnly = readOnly || busy;
     triage.disabled = mode.isNew || !onTriage;
     pool.disabled = mode.isNew || !onAddToPool;
-    close.disabled = mode.isNew || !(closed ? onReopen : onClose);
-    close.textContent = closed ? 'Reopen' : 'Close';
-    close.className = closed ? 'primary te-close' : 'te-close';
+    close.disabled = mode.isNew || (readOnly ? !trackerUrl : !(closed ? onReopen : onClose));
+    close.textContent = readOnly ? 'Close in tracker' : closed ? 'Reopen' : 'Close';
+    close.className = closed && !readOnly ? 'primary te-close' : 'te-close';
     save.className = closed ? 'te-save' : 'primary te-save';
     numberEl.textContent = mode.isNew ? 'New' : (mode.number === undefined || mode.number === null ? '' : `#${mode.number}`);
     title.setAttribute('placeholder', mode.isNew ? 'Title of the new task' : 'Title');

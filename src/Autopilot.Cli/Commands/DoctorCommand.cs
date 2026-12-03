@@ -70,7 +70,7 @@ public static partial class DoctorCommand
     private static readonly TimeSpan BuildTimeout = TimeSpan.FromMinutes(30);
 
     /// <summary>Most lines of a failed build or test shown in the doctor output.</summary>
-    public const int MaxExcerptLines = 20;
+    public const int MaxExcerptLines = 300;
 
     /// <summary>Name of the clean checkout doctor builds in (internal names start with '@').</summary>
     public const string CheckoutName = "doctor";
@@ -203,10 +203,15 @@ public static partial class DoctorCommand
 
         // Config.
         AutopilotConfig? config = null;
+        var configProblem = "needs a valid config";
         try
         {
             var loaded = ConfigLoader.Load(projectRoot, options.DataFolder);
             var problems = ConfigLoader.Validate(loaded);
+            if (problems.Count > 0)
+            {
+                configProblem = $"needs a valid config; the setting to fix: {problems[0]}";
+            }
             if (problems.Count == 0)
             {
                 config = loaded;
@@ -228,7 +233,7 @@ public static partial class DoctorCommand
         GitClient? git = isRepoRoot ? new GitClient(projectRoot) : null;
         if (config is null || git is null)
         {
-            await Report(new CheckResult(CheckStatus.Skip, "base branch", "needs a valid config and a git repository")).ConfigureAwait(false);
+            await Report(new CheckResult(CheckStatus.Skip, "base branch", git is null && config is not null ? "needs a git repository" : configProblem)).ConfigureAwait(false);
         }
         else
         {
@@ -293,7 +298,7 @@ public static partial class DoctorCommand
         // Modules.
         if (config is null)
         {
-            await Report(new CheckResult(CheckStatus.Skip, "work items", "needs a valid config")).ConfigureAwait(false);
+            await Report(new CheckResult(CheckStatus.Skip, "work items", configProblem)).ConfigureAwait(false);
         }
         else
         {
@@ -344,7 +349,7 @@ public static partial class DoctorCommand
 
     /// <summary>
     /// The lines of a build or test log a person should see first: lines that look like errors or
-    /// failures (each once, in order), then the last lines of the log, at most <paramref name="max"/> in all.
+    /// failures (each once, in order), then the last lines of the log, at most <paramref name="max"/> in all. A log of at most <paramref name="max"/> lines is returned whole.
     /// </summary>
     public static IReadOnlyList<string> RelevantLines(string output, int max = MaxExcerptLines)
     {
@@ -352,13 +357,19 @@ public static partial class DoctorCommand
             .Select(l => l.TrimEnd())
             .Where(l => l.Trim().Length > 0)
             .ToList();
+        // A log that fits is shown whole, in order: nothing is dropped from the middle.
+        if (lines.Count <= max)
+        {
+            return lines;
+        }
+
         var errors = lines
             .Where(l => ErrorLine().IsMatch(l) && !NotAnError().IsMatch(l))
             .Distinct(StringComparer.Ordinal)
             .Take(max)
             .ToList();
         var tail = lines.Where(l => !errors.Contains(l, StringComparer.Ordinal)).TakeLast(max - errors.Count).ToList();
-        return errors.Count == 0 || tail.Count == 0 ? [.. errors, .. tail] : [.. errors, "...", .. tail];
+        return errors.Count == 0 || tail.Count == 0 ? [.. errors, .. tail] : [.. errors, "[the lines in between are not shown]", .. tail];
     }
 
     [GeneratedRegex(@"\berror\b|\[FAIL\]|\bfailed\b|\bexception\b|\bFAILED\b", RegexOptions.IgnoreCase)]
@@ -546,6 +557,17 @@ public static partial class DoctorCommand
         if (options.InPlace)
         {
             where = "in the project folder";
+            if (!string.IsNullOrWhiteSpace(config.Commands.Setup))
+            {
+                await output.WriteLineAsync("running setup in the project folder ...").ConfigureAwait(false);
+                var inPlaceSetup = await SetupStep.RunAsync(config.Commands.Setup, projectRoot, ProjectPaths.SetupCacheFolder(projectRoot, options.DataFolder),
+                    BuildTimeout, GateFactsCollector.CommandEnvironment, config.PassEnvironment, ct).ConfigureAwait(false);
+                if (!inPlaceSetup.Ok)
+                {
+                    return await SetupFailedAsync(config, inPlaceSetup.Result!, where, logFolder, ct).ConfigureAwait(false);
+                }
+            }
+
             await output.WriteLineAsync("running build in the project folder (can take minutes; use --skip-build to skip) ...").ConfigureAwait(false);
             build = await WithProgressAsync(output, interval, "running build",
                 () => ShellRunner.RunAsync(config.Commands.Build, projectRoot, BuildTimeout, GateFactsCollector.CommandEnvironment, ct, config.PassEnvironment), ct).ConfigureAwait(false);
@@ -571,10 +593,19 @@ public static partial class DoctorCommand
 
             where = $"on a clean checkout of {(resolution?.UsesOrigin == true ? "origin/" : string.Empty)}{config.BaseBranch} ({Short(baseBranch.Commit)}), like the gate";
             var worktreeRoot = options.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(projectRoot);
-            var collector = new GateFactsCollector(git, config, worktreeRoot) { CommandTimeout = BuildTimeout };
+            var collector = new GateFactsCollector(git, config, worktreeRoot)
+            {
+                CommandTimeout = BuildTimeout,
+                SetupCacheFolder = ProjectPaths.SetupCacheFolder(projectRoot, options.DataFolder),
+            };
             await output.WriteLineAsync("running build and tests on a clean checkout (can take minutes; use --skip-build to skip) ...").ConfigureAwait(false);
             var run = await WithProgressAsync(output, interval, "running build and tests",
                 () => collector.BuildAndTestCommitAsync(CheckoutName, "check", baseBranch.Commit, new StringBuilder(), ct), ct).ConfigureAwait(false);
+            if (run.SetupFailed)
+            {
+                return await SetupFailedAsync(config, run.Build!, where, logFolder, ct).ConfigureAwait(false);
+            }
+
             build = run.Build!;
             test = run.Test;
             counts = run.Counts;
@@ -603,7 +634,7 @@ public static partial class DoctorCommand
         int? total;
         if (counts.Found)
         {
-            countText = $", {counts.Total} tests, {counts.Skipped} skipped (from TRX)";
+            countText = $", {counts.Total} .NET test{(counts.Total == 1 ? string.Empty : "s")} counted (only .NET TRX results are counted), {counts.Skipped} skipped";
             total = counts.Total;
         }
         else
@@ -625,12 +656,32 @@ public static partial class DoctorCommand
         return checks;
     }
 
+    /// <summary>A failing setup stops the check: build and test are not run, and the message names the setup command and its output.</summary>
+    private static async Task<IReadOnlyList<CheckResult>> SetupFailedAsync(AutopilotConfig config, ProcessResult setup, string where, string logFolder, CancellationToken ct)
+    {
+        var setupLog = Path.Combine(logFolder, "setup.log");
+        await File.WriteAllTextAsync(setupLog, setup.Output, ct).ConfigureAwait(false);
+        const string Skipped = "the setup command failed";
+        return
+        [
+            new CheckResult(CheckStatus.Fail, "setup command", FailureDetail(config.Commands.Setup!, setup, where, setupLog),
+                "Fix commands.setup so it prepares a clean checkout (install the dependencies), or remove it."),
+            new CheckResult(CheckStatus.Skip, "build command", Skipped),
+            new CheckResult(CheckStatus.Skip, "test command", Skipped),
+        ];
+    }
+
     private static string FailureDetail(string command, ProcessResult result, string where, string logFile)
     {
         var text = new StringBuilder($"{command} {Failure(result)} {where}");
         foreach (var line in RelevantLines(result.Output))
         {
             text.Append(Environment.NewLine).Append("        | ").Append(line);
+        }
+
+        foreach (var line in Autopilot.Core.Analysis.FailureExplainer.Explain(command, result.ExitCode, result.Output))
+        {
+            text.Append(Environment.NewLine).Append("        > ").Append(line);
         }
 
         text.Append(Environment.NewLine).Append("        Full log: ").Append(logFile);
@@ -886,8 +937,5 @@ public static partial class DoctorCommand
         return Directory.Exists(path) || File.Exists(path);
     }
 
-    private static bool SamePath(string a, string b) => string.Equals(
-        Path.GetFullPath(a).TrimEnd('\\', '/'),
-        Path.GetFullPath(b).TrimEnd('\\', '/'),
-        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+    private static bool SamePath(string a, string b) => Autopilot.Core.Paths.SamePathComparer.Same(a, b);
 }

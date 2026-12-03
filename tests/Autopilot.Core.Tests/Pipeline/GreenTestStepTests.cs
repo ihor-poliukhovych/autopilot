@@ -24,13 +24,13 @@ public sealed class GreenTestStepTests
         WritablePaths = ["src/**", "tests/**"],
     };
 
-    private sealed class PassingFacts : IGateFactsCollector
+    internal sealed class PassingFacts : IGateFactsCollector
     {
         public Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct) =>
             Task.FromResult(new GateInput([], new TestFacts(true, true, 1, 2, 0, "fake log"), evidence));
     }
 
-    private sealed class ScriptedAgent(Func<AgentRunRequest, AgentRunResult> respond) : IAgentRunner
+    internal sealed class ScriptedAgent(Func<AgentRunRequest, AgentRunResult> respond) : IAgentRunner
     {
         public Task<AgentRunResult> RunAsync(AgentRunRequest request, CancellationToken ct) => Task.FromResult(respond(request));
 
@@ -52,7 +52,7 @@ public sealed class GreenTestStepTests
     }
 
     /// <summary>A temporary git repository with one commit, deleted on dispose.</summary>
-    private sealed class Repo : IDisposable
+    internal sealed class Repo : IDisposable
     {
         private readonly string _folder = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
 
@@ -129,9 +129,9 @@ public sealed class GreenTestStepTests
         {
             Stages =
             [
-                simple.Stages[0],
+                .. simple.Stages.Take(2),
                 new PipelineStage("test-first", "Test first", [new PipelineStep("fix", "Fix"), new PipelineStep("green-test", "Green test")]),
-                .. simple.Stages.Skip(2),
+                .. simple.Stages.Skip(3),
             ],
         };
     }
@@ -142,7 +142,7 @@ public sealed class GreenTestStepTests
         var definition = TestFirst(config);
         return definition with
         {
-            Stages = [definition.Stages[0], new PipelineStage("test-first", "Test first", [new PipelineStep("green-test", "Green test")]), .. definition.Stages.Skip(2)],
+            Stages = [.. definition.Stages.Take(2), new PipelineStage("test-first", "Test first", [new PipelineStep("green-test", "Green test")]), .. definition.Stages.Skip(3)],
         };
     }
 
@@ -152,7 +152,7 @@ public sealed class GreenTestStepTests
         var definition = TestFirst(config);
         return definition with
         {
-            Stages = [definition.Stages[0], new PipelineStage("test-first", "Test first", [new PipelineStep("red-test", "Red test"), new PipelineStep("fix", "Fix"), new PipelineStep("green-test", "Green test")]), .. definition.Stages.Skip(2)],
+            Stages = [.. definition.Stages.Take(2), new PipelineStage("test-first", "Test first", [new PipelineStep("red-test", "Red test"), new PipelineStep("fix", "Fix"), new PipelineStep("green-test", "Green test")]), .. definition.Stages.Skip(3)],
         };
     }
 

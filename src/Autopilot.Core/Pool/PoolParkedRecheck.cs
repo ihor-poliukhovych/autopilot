@@ -5,26 +5,39 @@ using Autopilot.Core.Evals;
 namespace Autopilot.Core.Pool;
 
 /// <summary>
-/// Autopilot mode: the pool master looks at the parked tasks again (after a merge into the integration branch and
-/// at each self-check) and puts back a task whose cause is gone. It is plain code over the park reason and the
-/// pool's facts; only the triage of a task it puts back is an agent run, counted against the same budget.
+/// Autopilot mode: the pool looks at the parked tasks again (after a park, after a merge into the integration branch
+/// and at each self-check) and puts back a task whose cause is gone. The first two rules are plain code over the park
+/// reason and the pool's facts. The last two use one master run each, and code checks what the master says. Every
+/// agent run counts against the same budget.
 /// <list type="bullet">
 /// <item>Not ready, or waiting for a task: a depends-on task or a task named in the reason merged since the park,
 /// so the task is triaged again and goes back to the pool.</item>
 /// <item>An infrastructure error (worktree setup, git lock, usage limit): put back once, after the pool pause has ended.</item>
+/// <item>Used-up retries: files the agents cannot write are named in the park reason, and the task waits; once they
+/// can be written it gets one attempt. Otherwise the master reviews the failure, and the task gets one attempt when
+/// <see cref="ParkReviewGuard"/> agrees. One such attempt per task, until a person puts it back.</item>
+/// <item>Already done: the master proves each acceptance criterion and code checks the proof. The task stays parked;
+/// a person closes it or says what is missing.</item>
 /// <item>Everything else (stayHuman and always-ask categories, secrets, paid work, a master that was unsure, a
-/// defect in Autopilot, used-up retries) stays for a person.</item>
+/// defect in Autopilot, a change on a risk path) stays for a person.</item>
 /// </list>
-/// Each put-back is a <see cref="DecisionKinds.PutBack"/> decision, and a task is put back at most
-/// <see cref="MaxPutBacksPerDay"/> times in one (local) day.
+/// Each put-back is a <see cref="DecisionKinds.PutBack"/> decision that a person can undo, and a task is put back at
+/// most <see cref="MaxPutBacksPerDay"/> times in one (local) day.
 /// </summary>
 public sealed partial class PoolParkedRecheck(
     PoolStateStore state,
     PoolService pool,
     IPoolTasks tasks,
     Func<PoolConfig> config,
-    TimeProvider clock)
+    TimeProvider clock,
+    IPoolMaster? master = null)
 {
+    /// <summary>The answer of the one extra attempt after used-up retries.</summary>
+    public const string ExtraAttemptAnswer = "Put back for one more attempt. If it fails again, it waits for you.";
+
+    /// <summary>How the note of the extra attempt starts in the task text.</summary>
+    public const string NotePrefix = "Notes for the next attempt (pool master): ";
+
     /// <summary>A task is put back at most this many times in one day.</summary>
     public const int MaxPutBacksPerDay = 2;
 
@@ -47,7 +60,10 @@ public sealed partial class PoolParkedRecheck(
         "defect in Autopilot",
         "retries are used up",
         "decisions in this run",
+        ParkTexts.MasterStoppedMarker,
     ];
+
+    private const string UsedUpMarker = "retries are used up";
 
     /// <summary>
     /// How long an infrastructure park waits before its one extra try when no pool pause came with it.
@@ -90,6 +106,8 @@ public sealed partial class PoolParkedRecheck(
     {
         NotReady,
         Infrastructure,
+        UsedUpRetries,
+        AlreadyDone,
     }
 
     /// <summary>
@@ -105,11 +123,30 @@ public sealed partial class PoolParkedRecheck(
             return null;
         }
 
-        var reason = parked.Reason;
-        if (StayMarkers.Any(m => reason.Contains(m, StringComparison.OrdinalIgnoreCase))
-            || MasterGuard.SafetyNet(reason, [], PoolCategories.All) is not null)
+        // What the re-check or the pool wrote ahead of a reason does not change what kind of park it is.
+        var reason = ParkTexts.Original(parked.Reason);
+        if (MasterGuard.SafetyNet(reason, [], PoolCategories.All) is not null)
         {
             return null;
+        }
+
+        // Checking "already done" changes no task, so words in triage's text do not rule it out. The last test is
+        // the reason an older build wrote.
+        if (reason.StartsWith(ParkTexts.AlreadyDonePrefix, StringComparison.Ordinal)
+            || reason.Contains("Triage says needs-human: Already done", StringComparison.OrdinalIgnoreCase))
+        {
+            return Cause.AlreadyDone;
+        }
+
+        var usedUp = reason.Contains(UsedUpMarker, StringComparison.OrdinalIgnoreCase);
+        if (StayMarkers.Any(m => !(usedUp && m == UsedUpMarker) && reason.Contains(m, StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        if (usedUp)
+        {
+            return Cause.UsedUpRetries;
         }
 
         if (InfrastructureErrors.Classify(reason) is not null || InfrastructureMarkers.Any(m => reason.Contains(m, StringComparison.OrdinalIgnoreCase)))
@@ -168,25 +205,60 @@ public sealed partial class PoolParkedRecheck(
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            // Counts a master run against the decision cap and the budget; false ends this re-check.
+            bool MayAskMaster(string id) => nextDecision() <= settings.Master.MaxDecisionsPerRun && reserve(id, "master") is null;
+
             foreach (var parked in state.Parked())
             {
                 ct.ThrowIfCancellationRequested();
-                if (Classify(parked, stayHuman, settings.AlwaysAsk) is not { } cause || PutBacksToday(parked.WorkItemId) >= MaxPutBacksPerDay)
+                var review = state.ParkReview(parked.WorkItemId);
+                if (review.Held || Classify(parked, stayHuman, settings.AlwaysAsk) is not { } cause)
                 {
                     continue;
                 }
 
-                string? why = cause switch
+                if (cause == Cause.AlreadyDone)
                 {
-                    Cause.Infrastructure => InfrastructureGone(parked),
-                    _ => await DependencyGoneAsync(parked, mergedSince, ct).ConfigureAwait(false),
-                };
+                    if (!await CheckDoneAsync(parked, review, MayAskMaster, reserve, ct).ConfigureAwait(false))
+                    {
+                        break;
+                    }
+
+                    continue;
+                }
+
+                if (PutBacksToday(parked.WorkItemId) >= MaxPutBacksPerDay)
+                {
+                    continue;
+                }
+
+                ExtraAttempt? extra = null;
+                string? why;
+                if (cause == Cause.UsedUpRetries)
+                {
+                    var (attempt, goOn) = await UsedUpAsync(parked, review, MayAskMaster, ct).ConfigureAwait(false);
+                    if (!goOn)
+                    {
+                        break;
+                    }
+
+                    extra = attempt;
+                    why = attempt?.Why;
+                }
+                else
+                {
+                    why = cause == Cause.Infrastructure
+                        ? InfrastructureGone(parked)
+                        : await DependencyGoneAsync(parked, mergedSince, ct).ConfigureAwait(false);
+                }
+
                 if (why is null)
                 {
                     continue;
                 }
 
-                if (nextDecision() > settings.Master.MaxDecisionsPerRun)
+                // A review by the master has counted its decision already.
+                if (extra is not { Reviewed: true } && nextDecision() > settings.Master.MaxDecisionsPerRun)
                 {
                     break;
                 }
@@ -208,9 +280,45 @@ public sealed partial class PoolParkedRecheck(
                     }
                 }
 
-                state.Unpark(parked.WorkItemId);
-                var answer = cause == Cause.Infrastructure ? InfrastructureAnswer : DependencyAnswer;
-                var decision = state.AddDecision(parked.WorkItemId, DecisionKinds.PutBack, "Parked: " + parked.Reason, answer, why, null, clock.GetUtcNow());
+                var failures = state.Failures(parked.WorkItemId);
+                if (extra is not null)
+                {
+                    try
+                    {
+                        // As before any retry: the failed attempt makes room, then the notes reach the task.
+                        await tasks.PrepareRetryAsync(parked.WorkItemId, ct).ConfigureAwait(false);
+                        if (extra.Note is { } note)
+                        {
+                            await tasks.AnswerAsync(parked.WorkItemId, note, ct).ConfigureAwait(false);
+                        }
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        state.Park(parked.WorkItemId, parked.Category, ParkTexts.Stays($"One more attempt could not be prepared: {ex.Message}", parked.Reason), parked.ParkedAt);
+                        continue;
+                    }
+                }
+
+                state.RemoveParked(parked.WorkItemId);
+                if (extra is null)
+                {
+                    state.ClearFailures(parked.WorkItemId);
+                }
+                else
+                {
+                    // One attempt, not a new set of retries: the next failure parks the task again.
+                    state.SetFailures(parked.WorkItemId, settings.OnFailure.Retries, clock.GetUtcNow());
+                    state.SetParkReview(parked.WorkItemId, state.ParkReview(parked.WorkItemId) with { ExtraAttemptUsed = true, Blocked = [] });
+                }
+
+                var answer = cause switch
+                {
+                    Cause.Infrastructure => InfrastructureAnswer,
+                    Cause.UsedUpRetries => ExtraAttemptAnswer,
+                    _ => DependencyAnswer,
+                };
+                var decision = state.AddDecision(parked.WorkItemId, DecisionKinds.PutBack, SelfAnsweredAudit.ParkedPrefix + parked.Reason, answer, why, null, clock.GetUtcNow());
+                state.SetPutBackUndo(decision.Id, new PutBackUndo(parked.Category, parked.Reason, failures, extra?.Note));
                 made.Add(decision);
 
                 // The caller hears of the put-back before the task is in the queue, so it never sees the task run first.
@@ -224,6 +332,164 @@ public sealed partial class PoolParkedRecheck(
         }
 
         return made;
+    }
+
+    private sealed record ExtraAttempt(string Why, string? Note, bool Reviewed);
+
+    // A used-up task: name the files the agents cannot write, or give the one attempt once they can, or let the master
+    // review the failure. GoOn is false when the budget, the decision cap or the master itself stops the re-check.
+    private async Task<(ExtraAttempt? Attempt, bool GoOn)> UsedUpAsync(ParkedTask parked, ParkReviewState review, Func<string, bool> mayAskMaster, CancellationToken ct)
+    {
+        var id = parked.WorkItemId;
+        var reviewed = review.ReviewedParkedAt == parked.ParkedAt;
+        if (reviewed && review.Blocked.Count == 0)
+        {
+            return (null, true);
+        }
+
+        ParkEvidence? evidence;
+        try
+        {
+            evidence = await tasks.ParkEvidenceAsync(id, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return (null, true);
+        }
+
+        if (evidence is null)
+        {
+            return (null, true);
+        }
+
+        if (evidence.Blocked.Count > 0)
+        {
+            var reason = ParkTexts.Blocked(evidence.Blocked, parked.Reason);
+            if (reason != parked.Reason)
+            {
+                state.Park(id, parked.Category, reason, parked.ParkedAt);
+            }
+
+            state.SetParkReview(id, review with { Blocked = [.. evidence.Blocked.Select(b => b.ToString())] });
+            return (null, true);
+        }
+
+        if (review.ExtraAttemptUsed)
+        {
+            return (null, true);
+        }
+
+        if (review.Blocked.Count > 0)
+        {
+            return (new ExtraAttempt($"What the agents could not change before is allowed now: {string.Join(", ", review.Blocked)}.", null, false), true);
+        }
+
+        if (master is null)
+        {
+            return (null, true);
+        }
+
+        void Stays(string line)
+        {
+            state.Park(id, parked.Category, ParkTexts.Stays(line, parked.Reason), parked.ParkedAt);
+            state.SetParkReview(id, review with { ReviewedParkedAt = parked.ParkedAt });
+        }
+
+        if (evidence.HighRisk)
+        {
+            Stays("The change touches a risk path.");
+            return (null, true);
+        }
+
+        if (!mayAskMaster(id))
+        {
+            return (null, false);
+        }
+
+        var info = await tasks.DescribeAsync(id, ct).ConfigureAwait(false);
+        var said = await master.ReviewParkAsync(new ParkReviewQuestion(id, info?.Title ?? id, info?.Body ?? string.Empty, ParkTexts.Original(parked.Reason), evidence), ct).ConfigureAwait(false);
+        if (said.Failure is { } failure && InfrastructureErrors.Classify(failure) is not null)
+        {
+            // The master could not run: nothing was reviewed, so a later re-check asks again.
+            return (null, false);
+        }
+
+        var outcome = ParkReviewGuard.Check(said, evidence);
+        if (!outcome.Retry)
+        {
+            Stays(outcome.Line);
+            return (null, true);
+        }
+
+        state.SetParkReview(id, review with { ReviewedParkedAt = parked.ParkedAt });
+        var note = said.Verdict == ParkVerdicts.Real ? NotePrefix + said.Notes.Trim() : null;
+        return (new ExtraAttempt(outcome.Line, note, true), true);
+    }
+
+    // "Already done" is checked once per park. Nothing is closed and nothing goes back to the pool: the park reason
+    // gets the evidence, and a person closes the task or says what is missing. False ends this re-check.
+    private async Task<bool> CheckDoneAsync(ParkedTask parked, ParkReviewState review, Func<string, bool> mayAskMaster, Func<string?, string, string?> reserve, CancellationToken ct)
+    {
+        var id = parked.WorkItemId;
+        if (master is null || review.ReviewedParkedAt == parked.ParkedAt)
+        {
+            return true;
+        }
+
+        var question = await tasks.DoneQuestionAsync(id, ct).ConfigureAwait(false);
+        if (question is { Criteria.Count: 0 })
+        {
+            // A triage of an older build gave no criteria for such a task: triage once more to get them.
+            if (reserve(id, "triage") is not null)
+            {
+                return false;
+            }
+
+            await tasks.RetriageAsync(id, ct).ConfigureAwait(false);
+            question = await tasks.DoneQuestionAsync(id, ct).ConfigureAwait(false);
+        }
+
+        if (question is null)
+        {
+            return true;
+        }
+
+        DoneCheck check = new([]);
+        if (question.Criteria.Count > 0)
+        {
+            if (!mayAskMaster(id))
+            {
+                return false;
+            }
+
+            check = await master.VerifyDoneAsync(question, ct).ConfigureAwait(false);
+            if (check.Failure is { } failure && InfrastructureErrors.Classify(failure) is not null)
+            {
+                return false;
+            }
+        }
+
+        DoneProof? proof;
+        try
+        {
+            proof = await tasks.ProveDoneAsync(id, question.Criteria, check, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            proof = new DoneProof(false, [$"The proof could not be checked: {ex.Message}"]);
+        }
+
+        if (proof is null)
+        {
+            return true;
+        }
+
+        var head = proof.AllProven
+            ? $"{ParkTexts.AlreadyDonePrefix}, and every criterion was proven. Close the task, or say what is missing."
+            : $"{ParkTexts.AlreadyDonePrefix}, but not all of it could be proven. Close the task if you know it is done, or say what is missing.";
+        state.Park(id, parked.Category, head + "\n" + string.Join('\n', proof.Lines), parked.ParkedAt);
+        state.SetParkReview(id, review with { ReviewedParkedAt = parked.ParkedAt, DoneProven = proof.AllProven });
+        return true;
     }
 
     private int PutBacksToday(string id)

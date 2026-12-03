@@ -75,14 +75,46 @@ public static class ProjectServices
             Runner = CreateRunner(context, config),
             ModelSelection = context.ModelSelection,
             Git = git,
-            Facts = context.FactsCollectorFactory?.Invoke(config) ?? new GateFactsCollector(git, config, worktreeRoot) { BaseCacheFolder = ProjectPaths.GateBaseCacheFolder(projectRoot, dataFolder) },
+            Facts = context.FactsCollectorFactory?.Invoke(config) ?? new GateFactsCollector(git, config, worktreeRoot) { BaseCacheFolder = ProjectPaths.GateBaseCacheFolder(projectRoot, dataFolder), SetupCacheFolder = ProjectPaths.SetupCacheFolder(projectRoot, dataFolder) },
             WorktreeRoot = worktreeRoot,
             EvaluateGate = context.EvaluateGate ?? MergeGate.Evaluate,
             Log = context.Out,
             DiagnosticsServer = diagnosticsServer,
             AcquireTriageLock = acquireTriageLock,
+            SaveSpec = tasks is null ? null : (id, spec, _) => SaveSpec(tasks, id, spec),
+            LogOnTask = tasks is null ? null : (id, summary, detail, _) => LogOnTask(tasks, id, summary, detail),
+            EarlierQuestions = tasks is not null && workItems is LocalTaskWorkItemSource ? id => EarlierQuestionsOf(tasks, id) : null,
         });
     }
+
+    /// <summary>Appends a line to the history of a local task (a re-plan of its slices). Anything but a task number is left alone.</summary>
+    private static Task LogOnTask(LocalTaskService tasks, string id, string summary, string? detail)
+    {
+        if (int.TryParse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) && tasks.Get(number) is not null)
+        {
+            tasks.AppendHistory(number, LocalTaskService.HistoryKind.Updated, summary, detail);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Writes the Spec section into the stored text of a local task (the existing task update). Anything but a task number is left alone.</summary>
+    private static Task SaveSpec(LocalTaskService tasks, string id, Autopilot.Core.Spec.SpecContent spec)
+    {
+        if (int.TryParse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number)
+            && tasks.Get(number) is { } stored)
+        {
+            tasks.Update(number, null, Autopilot.Core.Spec.SpecSection.Write(stored.Body, spec), "autopilot");
+        }
+
+        return Task.CompletedTask;
+    }
+
+    // The questions triage asked on a workspace task and the answers it got (D-069).
+    private static IReadOnlyList<TaskQuestion> EarlierQuestionsOf(LocalTaskService tasks, string id) =>
+        LocalTaskService.TryParseNumber(id, out var number) && tasks.Show(number) is { } detail
+            ? EarlierAnswers.Questions(detail.History, detail.Comments)
+            : [];
 
     /// <summary>The agent runner: the one the context gives (tests), otherwise Claude Code headless.</summary>
     public static IAgentRunner CreateRunner(CliContext context, AutopilotConfig config) =>

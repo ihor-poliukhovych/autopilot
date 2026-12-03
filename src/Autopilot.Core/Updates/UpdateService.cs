@@ -39,7 +39,8 @@ public sealed record UpdateResult(UpdateState State, string Message, string? Com
 public sealed record UpdateStatus(AppVersion Current, bool CheckEnabled, DateTimeOffset? CheckedAt, UpdateInfo? Latest, InstallKind Install, UpdateOutcome? Outcome, string? ClonePath, string? CloneSource);
 
 /// <summary>The program that starts Autopilot's UI again after an update, and a UI process that must be stopped first (Windows locks its files).</summary>
-public sealed record UpdateRestart(string File, IReadOnlyList<string> Arguments, int? StopPid = null);
+/// <param name="AlsoStart">Programs the helper starts after the update, such as pool runs that were stopped for it (Windows).</param>
+public sealed record UpdateRestart(string File, IReadOnlyList<string> Arguments, int? StopPid = null, IReadOnlyList<PoolRunCommand>? AlsoStart = null);
 
 /// <summary>A snapshot of the update log: the lines so far and how it ended (null while it still runs).</summary>
 public sealed record UpdateProgress(IReadOnlyList<string> Lines, string? Result);
@@ -101,6 +102,12 @@ public sealed class UpdateService
     {
         UpdateOutcome? outcome = null;
         var now = _options.Now();
+        if (_settings.Cached() is { } old && !IsForThisBuild(old))
+        {
+            // Another build made this finding (an update or a rebuild since): ask again instead of showing it.
+            _settings.Forget();
+        }
+
         if (force || _settings.Due(now))
         {
             var check = await _feed.CheckAsync(Current, ct).ConfigureAwait(false);
@@ -115,10 +122,13 @@ public sealed class UpdateService
     public UpdateStatus Snapshot(UpdateOutcome? outcome = null)
     {
         var cached = _settings.Cached();
-        var stillNewer = cached is not null && Current.Commit is { } commit && !cached.Head.StartsWith(commit, StringComparison.OrdinalIgnoreCase);
+        var stillNewer = cached is not null && IsForThisBuild(cached);
         var (clone, source) = ResolveClone();
         return new UpdateStatus(Current, _settings.Enabled, _settings.CheckedAt, stillNewer ? cached : null, Install(), outcome, clone, source);
     }
+
+    private bool IsForThisBuild(UpdateInfo info) =>
+        Current.Commit is { } commit && string.Equals(info.From, commit, StringComparison.OrdinalIgnoreCase);
 
     // ---------- the update ----------
 
@@ -150,7 +160,11 @@ public sealed class UpdateService
     /// <c>dotnet tool update</c>. Refuses while work runs or when the clone has local changes; shows the commands where it cannot run.
     /// </summary>
     /// <param name="restart">The program that starts the UI again after a deferred update; null when no UI runs.</param>
-    public async Task<UpdateResult> ApplyAsync(UpdateInfo info, Action<string>? progress, UpdateRestart? restart, CancellationToken ct)
+    public Task<UpdateResult> ApplyAsync(UpdateInfo info, Action<string>? progress, UpdateRestart? restart, CancellationToken ct) =>
+        ApplyAsync(info, progress, restart, ignoreRunningWork: false, ct);
+
+    /// <param name="ignoreRunningWork">True when a person saw that work runs and chose to continue anyway.</param>
+    public async Task<UpdateResult> ApplyAsync(UpdateInfo info, Action<string>? progress, UpdateRestart? restart, bool ignoreRunningWork, CancellationToken ct)
     {
         Directory.CreateDirectory(UpdatesFolder);
         File.WriteAllText(LogPath, string.Empty);
@@ -181,7 +195,12 @@ public sealed class UpdateService
                 return End(new UpdateResult(UpdateState.Refused, "This build does not know which commit it came from, so it cannot tell what to update."), "refused");
             }
 
-            if (UpdateGuard.Sentence(UpdateGuard.Busy(_workspace, _options.IsProcessAlive, _options.Now())) is { } busy)
+            var running = UpdateGuard.Busy(_workspace, _options.IsProcessAlive, _options.Now());
+            if (ignoreRunningWork && running.Count > 0)
+            {
+                Log("Continuing although work runs, as chosen: " + string.Join("; ", running.Select(b => $"in project {b.Key} {b.Reason}")));
+            }
+            else if (UpdateGuard.Sentence(running) is { } busy)
             {
                 return End(new UpdateResult(UpdateState.Refused, busy), "refused");
             }
@@ -270,7 +289,11 @@ public sealed class UpdateService
         string[] lines;
         try
         {
-            lines = File.ReadAllLines(LogPath);
+            // The update adds lines while the page reads them. File.ReadAllLines would not let it write meanwhile,
+            // and the update would then fail with "the file is being used by another process".
+            using var stream = new FileStream(LogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            lines = reader.ReadToEnd().ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
         }
         catch (IOException)
         {
@@ -419,7 +442,18 @@ public sealed class UpdateService
         text.AppendLine(":restart");
         if (restart is { } ui)
         {
-            text.AppendLine($"start \"\" {string.Join(' ', new[] { ui.File }.Concat(ui.Arguments).Select(Quote))}");
+            if (ui.File.Length > 0)
+            {
+                text.AppendLine($"start \"\" {string.Join(' ', new[] { ui.File }.Concat(ui.Arguments).Select(Quote))}");
+            }
+
+            foreach (var run in ui.AlsoStart ?? [])
+            {
+                text.AppendLine($">>\"%LOG%\" echo Starting the pool run again: {run.Line}");
+                text.AppendLine($"pushd \"{run.WorkingDirectory}\"");
+                text.AppendLine($"start \"\" {run.Line}");
+                text.AppendLine("popd");
+            }
         }
 
         return text.ToString().ReplaceLineEndings("\r\n");

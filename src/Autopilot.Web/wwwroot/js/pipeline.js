@@ -1,7 +1,20 @@
 import { get, post } from './api.js';
-import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, svgIcon } from './dom.js';
+import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, mountLive, svgIcon } from './dom.js';
 import { filterChip, sortHeader } from './ui.js';
-import { tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows } from './pipeline-list.js';
+
+// The sign-in helpers load on demand: only a task whose run failed with "Not logged in" needs them.
+// The one test for "not signed in" text lives in claudeaccount.js; the slot fills once it has loaded.
+export function signInBannerFor(groups, note) {
+  const slot = h('div', { 'data-part': 'not-signed-in' });
+  const ready = import('./claudeaccount.js').then(m => {
+    const message = m.signInMessageFor(groups, note);
+    if (message) slot.append(m.notSignedInBanner(message));
+  }).catch(() => {});
+  slot.ready = ready;
+  return slot;
+}
+import { questionsSection, gateRow, gateChecks, resultRows } from './taskquestions.js';
+import { stepLegend, tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows } from './pipeline-list.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 const link = (key, path) => `#/p/${encodeURIComponent(key)}/${path}`;
@@ -103,7 +116,7 @@ export function initialRunning(rest, key, storage = store()) {
 
 /** The 'Running now' toggle; its state shows in aria-pressed and the on class. */
 export function runningToggle(key, filters, repaint) {
-  const btn = h('button', { type: 'button', class: 'toggle-pill pf-running', 'data-filter': 'running' }, h('i', { 'aria-hidden': 'true' }), 'Running only');
+  const btn = h('button', { type: 'button', class: 'bt pf-running', 'data-filter': 'running' }, 'Running only');
   const sync = () => { btn.setAttribute('aria-pressed', String(!!filters.running)); btn.classList.toggle('on', !!filters.running); };
   btn.addEventListener('click', () => { filters.running = !filters.running; saveRunning(key, filters.running); sync(); repaint(); });
   sync();
@@ -136,7 +149,7 @@ export function activityRank(item, card, job) {
   if (job) return 0;
   const r = item.lastRun;
   if (card && card.actionDue) return 1;
-  if (r && r.humanDecision !== 'merged' && /fail|error|cancel/i.test(String(r.outcome || ''))) return 5;
+  if (r && r.humanDecision !== 'merged' && !r.stoppedByUsageLimit && /fail|error|cancel/i.test(String(r.outcome || ''))) return 5;
   if (/park/i.test(String(item.state || ''))) return 5;
   const stage = stageOf(item, null);
   if (stage === 'person') return 1;
@@ -200,7 +213,7 @@ export function liveStages(stages, steps) {
   });
 }
 
-const CHIP_LABEL = { off: 'not run', current: 'running', problem: 'problem', done: 'done', pending: 'pending' };
+const CHIP_LABEL = { off: 'not run', current: 'running', problem: 'problem', paused: 'paused', done: 'done', pending: 'pending' };
 
 /** A model id as people say it: "claude-opus-5-5" becomes "Opus 5.5"; other ids stay as they are, none is "default model". */
 export function shortModel(id) {
@@ -219,21 +232,123 @@ export function stageModelTitle(models, stage) {
   return (models || []).filter(m => m.stage === stage).map(m => `${m.role}: ${m.model || 'default'}`).join(' · ');
 }
 
-function stepper(stages, models) {
-  return h('ol', { class: 'stepper', 'aria-label': 'Pipeline stages' }, stages.map(s =>
-    h('li', { class: `stage ${s.state}`, 'data-stage': s.step },
+/** The card statuses that name a last run that did not publish (the shared outcome list, PipelineSteps.StatusOf on the server). */
+const LAST_RUN_PROBLEM = /^(Parked|Failed|Rejected by the (gate|harness))/;
+
+/**
+ * What the Pipeline tab says is next (#605). Slice 1 knows one state: the task was never triaged and nothing runs on it.
+ * Returns { state, text, reason } or null (later slices add the other states).
+ */
+export function nextState(item, jobs = [], ctx = {}) {
+  if (!item || item.closed || (item.state && String(item.state).toLowerCase() === 'closed')) return null;
+  const running = jobsForTask(jobs, item.id).map(e => e.job).find(j => j && j.isActive);
+  // An implement job or a pool slot working on the task: which step and since when; no start button.
+  const pooled = ctx.running && ctx.running.pool ? ctx.running : null;
+  if ((running && running.kind !== 'triage') || pooled) {
+    const step = (running && (running.step || running.status)) || (pooled && pooled.stage) || 'running';
+    const since = (running && (running.stepStartedAt || running.startedAt || running.createdAt)) || (pooled && pooled.since) || null;
+    return { state: 'running', text: `Running now: ${step}${since ? `, since ${shortWhen(since)}` : ''}.`, reason: null, step, since };
+  }
+  if (!item.triage) return running ? null : { state: 'not-triaged', text: 'This task has not been triaged yet. Triage decides whether an agent can do it.', reason: 'Waiting for triage' };
+  if (item.triage.label === 'needs-human') {
+    const why = item.triage.reason || item.triage.question;
+    return { state: 'needs-human', text: `This task needs a person before an agent can do it. ${why ? `Missing: ${why}` : 'Triage found something missing: open the task to see what.'}`, reason: null };
+  }
+  if (item.triage.label === 'agent-ready' && !item.inPool) {
+    // Another job (triage) only disables the button. A last attempt that failed is said first, so the banner agrees with the strip.
+    // The card's status comes from the same outcome list as the strip (RunOutcomes on the server), so the banner never reads "ready" for a task with a bad last run.
+    const bad = ctx.status && LAST_RUN_PROBLEM.test(ctx.status.text) ? ctx.status.text.replace(/\.$/, '') : null;
+    const named = ctx.failure ? `The last attempt failed at ${ctx.failure.at}${ctx.failure.attempts > 1 ? ` (${ctx.failure.attempts} attempts)` : ''}${bad && !/^Parked/.test(bad) ? `: ${bad.replace(/^[^:]+:\s*/, '')}` : ''}` : bad;
+    if (named) return { state: 'agent-ready', failed: true, text: `${named}. It is not in the pool.`, reason: ctx.failure ? `Failed at ${ctx.failure.at}` : bad,
+      disabled: running ? `A ${running.kind || 'background'} job is running on this task.` : null };
+    return { state: 'agent-ready', text: 'This task is triaged and ready for an agent. It is not in the pool.', reason: 'Not in the pool',
+      disabled: running ? `A ${running.kind || 'background'} job is running on this task.` : null };
+  }
+  if (item.inPool && (ctx.pool === 'stopped' || ctx.pool === 'paused')) {
+    return { state: 'pool-stopped', text: ctx.pool === 'paused' ? 'The pool is paused.' : 'The pool is stopped.', reason: ctx.pool === 'paused' ? 'The pool is paused' : 'The pool is stopped' };
+  }
+  return null;
+}
+
+/**
+ * Where the last attempt failed, from the live stages: the Implement chip whose latest state is a problem, and how many attempts
+ * that chip has had. Null when nothing failed, or the stage is running or the failed step was run again and passed.
+ */
+// The stage whose sub-steps can fail the run: the one place this page names it (renamed with the other steps, task 635).
+const IMPLEMENT_STEP = 'Implement';
+
+export function implementFailure(steps) {
+  const stage = ((steps && steps.stages) || []).find(s => s.step === IMPLEMENT_STEP);
+  if (!stage) return null;
+  const chips = latestSubSteps(stage.subSteps);
+  if (chips.some(x => x.state === 'current')) return null;
+  const bad = chips.find(x => x.state === 'problem');
+  return bad ? { at: bad.base, attempts: bad.attempt || 1 } : null;
+}
+
+/** 'running', 'paused' or 'stopped' from the pool status API; null when it is unknown (no banner is guessed from nothing). */
+export function poolStateOf(status) {
+  if (!status) return null;
+  if (status.pause) return 'paused';
+  return (status.status === 'Running' || status.busy === true) ? 'running' : 'stopped';
+}
+
+/**
+ * The banner above the steps, shared by the task panel and the task page (one panel, D-036): plain words for the state and
+ * one primary button for the next action. Null when no state applies.
+ */
+export function nextBanner(key, item, jobs, reload, ctx = {}) {
+  const next = nextState(item, jobs, ctx);
+  if (!next) return null;
+  let acts;
+  let lead = next.text;
+  if (next.state === 'running') {
+    acts = [];
+  } else if (next.state === 'needs-human') {
+    acts = [h('button', { type: 'button', class: 'primary', 'data-action': 'edit-task', onclick: () => ctx.edit && ctx.edit() }, 'Edit task')];
+  } else if (next.state === 'pool-stopped') {
+    // "Run pool" opens the confirm dialog of the Pool page (pool.js reads the /run address).
+    lead = [`${next.text} `, h('a', { class: 'btn primary', 'data-action': 'run-pool', href: link(key, 'pool/run') }, 'Run pool')];
+    acts = [];
+  } else if (next.state === 'agent-ready') {
+    acts = [
+      h('button', { type: 'button', class: 'primary', 'data-action': 'implement-now', disabled: !!next.disabled, title: next.disabled || '',
+        onclick: ev => import('./tasks.js').then(m => m.startImplement(ev.currentTarget, key, item.id, reload)) }, next.failed ? 'Retry' : 'Implement now'),
+      h('button', { type: 'button', class: 'link', 'data-action': 'add-to-pool',
+        onclick: ev => import('./tasks.js').then(m => m.addToPool(ev.currentTarget, key, item.id, reload)) }, 'Add to the pool')];
+    if (next.disabled) acts.push(h('span', { class: 'next-why muted small', 'data-part': 'disabled-reason' }, next.disabled));
+  } else {
+    acts = [h('button', { type: 'button', class: 'primary', 'data-action': 'triage-this',
+      onclick: ev => import('./tasks.js').then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }, 'Triage this task')];
+  }
+  return h('div', { class: `next-banner ${next.state}`, 'data-part': 'next-banner', 'data-state': next.state, role: 'status' },
+    h('p', { class: 'next-text' }, lead), acts.length ? h('div', { class: 'next-acts' }, acts) : null);
+}
+
+/**
+ * The pipeline of the task page (task 646, frame 7): step names above, big circles on one line, and under each step an
+ * always-open list of its sub-steps as small pills: done is bold with a green dot, not run grey and hollow, running a
+ * green pill, failed a red pill. A repeat shows "×2". The times are only in the tooltips. There is no dropdown.
+ */
+function stepper(stages, models, reason = null) {
+  const first = reason ? stages.findIndex(s => s.state !== 'done' && s.state !== 'current' && s.state !== 'problem') : -1;
+  return h('ol', { class: 'stepper', 'aria-label': 'Pipeline stages' }, stages.map((s, n) => {
+    const subs = latestSubSteps(s.subSteps);
+    const list = subs.length ? h('ul', { class: 'substeps', 'data-part': 'sub-steps' }, subs.map(x => {
+      const state = x.state || 'pending';
+      const time = x.time || (state === 'current' && x.since ? elapsed(x.since) : '');
+      return h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}`, title: `${x.name}${time ? ' ' + time : ''}` },
+        h('span', { class: 'sdot', 'aria-hidden': 'true' }),
+        h('span', { class: 'sname' }, x.base, x.attempt > 1 ? h('i', { class: 'sretry' }, ` ×${x.attempt}`) : null),
+        h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[state] || state})`));
+    })) : null;
+    return h('li', { class: `stage ${s.state}`, 'data-stage': s.step },
       h('span', { class: 'node', title: `${s.step}: ${s.state}` }, h('span', { class: 'sr-only' }, `${s.step}: ${s.state}`)),
       h('div', { class: 'stage-name' }, s.step),
+      n === first ? h('div', { class: 'stage-reason muted small', 'data-part': 'stage-reason' }, reason) : null,
       stageModelText(models, s.step) ? h('div', { class: 'stage-model muted small', 'data-part': 'stage-model', title: stageModelTitle(models, s.step) }, stageModelText(models, s.step)) : null,
-      (s.subSteps || []).length ? h('ul', { class: 'substeps' }, latestSubSteps(s.subSteps).map(x => {
-        const state = x.state || 'pending';
-        const time = x.time || (state === 'current' && x.since ? elapsed(x.since) : '');
-        return h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}`, title: `${x.name}${time ? ' ' + time : ''}` },
-          h('span', { class: 'sdot', 'aria-hidden': 'true' }),
-          h('span', { class: 'sname' }, x.base, x.attempt > 1 ? h('i', { class: 'sretry' }, ` ×${x.attempt}`) : null),
-          time ? h('span', { class: 'stime muted' }, ` ${time}`) : null,
-          h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[state] || state})`));
-      })) : null)));
+      list);
+  }));
 }
 
 /**
@@ -254,28 +369,51 @@ export function latestSubSteps(subSteps) {
 }
 
 /**
- * The log by stage: one collapsible block per stage (name and time range in the summary, then monospace lines).
- * The newest stage is last and open; a block with a failed line opens too. Null when there is no data.
+ * The "Open log" link of a step: only for a step with a log folder (`line.logDir`), null otherwise (task 604). It opens
+ * the viewer (logviewer.js, loaded on the first click) under the step's row; a second click closes it.
  */
-export function logBlock(log) {
+export function openLogLink(line, ctx, row) {
+  if (!line || !line.logDir || !ctx || !ctx.key) return null;
+  let viewer = null;
+  // A failed or stopped step gets a visible outline button next to its reason; the others a quiet link.
+  const button = h('button', { type: 'button', class: line.problem ? 'outline sm open-log prominent' : 'link sm open-log', 'data-action': 'open-log', 'aria-expanded': 'false',
+    onclick: async () => {
+      if (viewer) { viewer.remove(); viewer = null; button.setAttribute('aria-expanded', 'false'); return; }
+      const { logViewer } = await import('./logviewer.js');
+      viewer = logViewer({ key: ctx.key, taskId: ctx.taskId, dir: line.logDir, title: `${line.actor || 'Step'}${line.step ? ' (' + line.step + ')' : ''}`, time: line.time });
+      row().after(viewer);
+      button.setAttribute('aria-expanded', 'true');
+    } }, 'Open log');
+  return button;
+}
+
+/**
+ * The log by step (task 646, frame 9): one block per step, always open: the step name and its time span, a bar on the left
+ * and a dark monospace block with one line per event (time, who, step, event, detail). Null when there is no data.
+ */
+export function logBlock(log, ctx) {
   const groups = (log || []).filter(g => g.lines && g.lines.length);
   if (!groups.length) return null;
   return h('section', { class: 'pdetail-log', 'data-part': 'log', 'aria-label': 'Log' },
     groups.map((g, n) => {
       const range = [g.from, g.to].filter(Boolean).map(dayOf).filter((x, i, a) => a.indexOf(x) === i).join(' – ');
       const problem = g.lines.some(l => l.problem);
+      const paused = g.lines.some(l => l.state === 'paused');
       const last = n === groups.length - 1;
-      // The track of a stage is green when it passed, red when a line failed; the newest stage that still runs stays grey.
-      const track = problem ? 'wait' : !last || g.lines.every(l => l.state !== 'running') ? 'done' : 'now';
-      return h('details', { class: `slog log-group ${track}${problem ? ' has-problem' : ''}`, 'data-stage': g.stage, open: last || problem },
-        h('summary', { class: 'log-heading' }, g.stage, range ? h('span', {}, ` ${range}`) : null),
+      // The track of a stage is green when it passed, red when a line failed, amber when a usage limit paused it; the newest stage that still runs stays grey.
+      const track = problem ? 'wait' : paused ? 'hold' : !last || g.lines.every(l => l.state !== 'running') ? 'done' : 'now';
+      return h('section', { class: `slog log-group ${track}${problem ? ' has-problem' : ''}`, 'data-stage': g.stage },
+        h('h5', { class: 'log-heading' }, g.stage, range ? h('span', {}, ` ${range}`) : null),
         h('div', { class: 'log' }, g.lines.map(l => {
-          const state = l.problem ? 's-wait' : /^(done|passed|merged|answered|created|succeeded|ok)$/i.test(l.state || '') ? 's-ok' : '';
+          const state = l.state === 'paused' ? 's-hold' : l.problem ? 's-wait' : /^(done|passed|merged|answered|created|succeeded|ok)$/i.test(l.state || '') ? 's-ok' : '';
           const cell = (x, c) => h('span', { class: c, title: x || null }, x || '');
-          return h('div', { class: `log-line${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}` },
+          let row = null;
+          const openLog = openLogLink(l, ctx, () => row);
+          row = h('div', { class: `log-line${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}${l.state === 'paused' ? ' paused' : ''}` },
             l.problem ? h('span', { class: 'sr-only' }, 'Problem: ') : null,
             h('span', { class: 'lt', title: l.time || null }, clockOf(l.time)), ' ', cell(l.actor, 'la'), ' ', cell(l.step, 'ls'), ' ', cell(l.state, `lst ${state}`.trim()), ' ',
-            h('span', { class: 'lm' }, l.message || '', l.href ? [' ', h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link')] : null));
+            h('span', { class: 'lm' }, l.message || '', l.href ? [' ', h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link')] : null, openLog ? [' ', openLog] : null));
+          return row;
         })));
     }));
 }
@@ -295,33 +433,53 @@ export const dayOf = t => { const m = STAMP.exec(t || ''); return m ? `${Number(
 /** A section heading of the detail panel (D-055): small uppercase text over a thin line, with an optional count. */
 export const secHead = (title, extra = null) => h('h4', { class: 'sec' }, title, extra ? [' ', extra] : null);
 
-/** The Cost block: the total, the token sums and one row per step. Null when nothing ran yet. */
+/**
+ * The Cost block (task 646, frame 9): the total in the title ("Cost $1.47 at API prices") and one row per run: name, when, price
+ * on the right. The token sums are one muted line under the rows. Null when nothing ran yet.
+ */
 export function costBlock(cost) {
   if (!cost || !(cost.rows || []).length) return null;
   return h('section', { class: 'pdetail-cost', 'data-part': 'cost', 'aria-label': 'Cost' },
     secHead('Cost', h('span', { class: 'c' }, h('b', { class: 'mono', 'data-row': 'cost-total' }, cost.total), ' at API prices')),
-    h('table', { class: 'costs' }, h('tbody', {},
-      cost.rows.map(r => h('tr', { 'data-row': 'cost-run' },
-        h('td', {}, r.name, ' ', h('span', { class: 'tok' },
-          `${fmt(r.inputTokens)} in · ${fmt(r.outputTokens)} out · ${fmt((r.cacheReadTokens || 0) + (r.cacheCreationTokens || 0))} cache`)),
-        h('td', { class: 'd', title: r.startedAt || null }, dayOf(r.startedAt), ' '), h('td', { class: 'n' }, r.amount))),
-      h('tr', { class: 'tot' }, h('td', {}, 'Total'), h('td', { class: 'd' }), h('td', { class: 'n' }, cost.total)))),
+    h('div', { class: 'costs' }, cost.rows.map(r => h('div', { class: 'crow', 'data-row': 'cost-run',
+      title: `${fmt(r.inputTokens)} in · ${fmt(r.outputTokens)} out · ${fmt((r.cacheReadTokens || 0) + (r.cacheCreationTokens || 0))} cache` },
+      h('span', { class: 'nm' }, r.name),
+      h('span', { class: 'd mono', title: r.startedAt || null }, dayOf(r.startedAt)),
+      h('span', { class: 'n mono' }, r.amount)))),
     h('p', { class: 'muted small' }, `${fmt(cost.inputTokens)} in · ${fmt(cost.outputTokens)} out · ${fmt(cost.cacheTokens)} cache tokens`,
       cost.runsWithoutCost ? ` · ${cost.runsWithoutCost} run${cost.runsWithoutCost === 1 ? '' : 's'} without a cost (n/a)` : '',
       cost.note ? ` · ${cost.note}` : ''));
+}
+
+/**
+ * The empty state of the Pipeline tab: one line for a task with no step, no run, no job and no cost yet; null otherwise.
+ */
+export function pipelineEmpty(item, steps, jobs) {
+  const hasLog = ((steps && steps.log) || []).some(g => g.lines && g.lines.length);
+  const hasCost = !!(steps && steps.cost && (steps.cost.rows || []).length);
+  if (hasLog || hasCost || (item && item.lastRun) || jobsForTask(jobs, item && item.id).length) return null;
+  return h('p', { class: 'pdetail-empty', 'data-part': 'pipeline-empty' }, 'Run triage, or add the task to the pool');
 }
 
 /** One background job: id, step or status, start time and latest output. Only an active job gets a Stop button. */
 export function jobSection(key, entry, reload) {
   const job = entry && entry.job;
   if (!job) return null;
+  // Its log.txt (out/jobs/<id>) opens in the viewer once the job has written output; a failed or stopped job shows the link prominently.
+  const bad = /^(failed|stopped|cancel+ed|error)$/i.test(job.status || '');
+  let status = null;
+  const openLog = entry.logTail
+    ? openLogLink({ logDir: `jobs/${job.id}`, problem: bad, actor: 'Background job', step: String(job.id), time: job.startedAt || job.createdAt },
+      { key, taskId: job.workItemId }, () => status)
+    : null;
+  status = h('p', {}, job.isActive ? h('span', { class: 'spinner', 'aria-hidden': 'true' }) : null, job.isActive ? ' Current step: ' : ' Status: ',
+    h('b', { 'data-row': 'job-step' }, (job.isActive && job.step) || job.status), ' ',
+    h('span', { class: 'muted small', 'data-row': 'job-started' }, `started ${ago(job.startedAt || job.createdAt)}`), openLog ? [' ', openLog] : null);
   return h('section', { class: 'pdetail-job', 'data-part': 'job', 'aria-label': 'Background job' },
     h('div', { class: 'row between' },
       h('h3', {}, 'Background job ', h('span', { class: 'mono small', 'data-row': 'job-id' }, String(job.id))),
       job.isActive ? h('button', { type: 'button', class: 'danger', 'data-action': 'stop-job', onclick: ev => stop(ev.currentTarget, key, job, reload) }, 'Stop') : null),
-    h('p', {}, job.isActive ? h('span', { class: 'spinner', 'aria-hidden': 'true' }) : null, job.isActive ? ' Current step: ' : ' Status: ',
-      h('b', { 'data-row': 'job-step' }, (job.isActive && job.step) || job.status), ' ',
-      h('span', { class: 'muted small', 'data-row': 'job-started' }, `started ${ago(job.startedAt || job.createdAt)}`)),
+    status,
     entry.logTail ? h('pre', { class: 'logtail', 'data-row': 'job-log' }, entry.logTail) : h('p', { class: 'muted small' }, 'No output yet.'));
 }
 
@@ -379,7 +537,7 @@ function baseText(text) {
  * change, the findings, then folded: the draft text or why it was rejected, the files, the end of the build and test log.
  * `detail` is the GET /runs/<id> response.
  */
-export function gateReport(detail) {
+export function gateReport(detail, ctx = null) {
   const r = (detail && detail.run) || {};
   const g = detail && detail.gate;
   const fold = (title, body) => h('details', { class: 'gate-fold' }, h('summary', {}, title), body);
@@ -388,38 +546,18 @@ export function gateReport(detail) {
       h('p', { class: 'muted small' }, r.gateVerdict ? `The gate said ${r.gateVerdict}; the detailed report is not stored for this run.` : 'This run did not reach the gate.'),
       detail && detail.report ? fold('Draft description', h('pre', {}, detail.report)) : null);
   }
-  const yes = ok => h('b', { class: ok ? 's-ok' : 's-wait' }, ok ? 'passed' : 'failed');
-  const passed = String(g.outcome).toLowerCase().includes('pass');
   return h('div', { class: 'gate-report', 'data-part': 'gate' },
-    h('dl', { class: 'facts' },
-      h('dt', {}, 'Verdict'), h('dd', {}, h('b', { class: passed ? 's-ok' : 's-wait' }, g.outcome), g.highRisk ? ' · high risk: needs a person' : ''),
-      h('dt', {}, 'Build and tests'), h('dd', {}, 'build ', yes(g.buildSucceeded), ', tests ', yes(g.testsSucceeded),
-        g.testCountsKnown ? ` · tests ${g.testCountBefore} before, ${g.testCountAfter} after` : '', g.skipsAdded ? ` · ${g.skipsAdded} skips added` : ''),
-      h('dt', {}, 'Change'), h('dd', {}, `${g.filesChanged} files, ${g.sourceLinesChanged} source lines, ${g.testLinesChanged} test lines`),
-      detail.base ? [h('dt', {}, 'Base'), h('dd', { class: 'mono' }, baseText(detail.base))] : null),
-    (g.findings || []).length
-      ? h('ul', { class: 'gate-findings' }, g.findings.map(f => h('li', { class: 'finding' }, h('code', {}, f.ruleId || f.rule || 'rule'), ' ', f.message || '')))
-      : h('p', { class: 'muted small' }, 'No findings.'),
+    gateChecks(detail, baseText),
     detail.report ? fold(r.gateVerdict === 'rejected' ? 'Why it was rejected' : 'Draft description', h('pre', {}, detail.report)) : null,
     (g.files || []).length ? fold(`Files (${g.files.length})`, h('ul', { class: 'gate-files mono' },
       g.files.map(f => h('li', {}, `${f.path} (+${f.added} -${f.removed}${f.test ? ', test' : ''})`)))) : null,
-    detail.gateLog ? fold('Build and test log (end)', h('pre', {}, detail.gateLog)) : null);
+    detail.gateLog ? fold('Build and test log (end)', h('pre', {}, detail.gateLog)) : null,
+    ctx && ctx.key && r.id !== undefined ? h('div', { class: 'row' }, h('a', { class: 'lnk', href: diffUrl(ctx.key, r.id), target: '_blank', rel: 'noopener', 'data-action': 'open-gate-diff' }, 'Open the diff')) : null);
 }
 
-/** The gate report of the last run, folded; it is read from the server the first time the person opens it. */
+/** The gate report of the last run as one row (taskquestions.js); it is read from the server when the row is drawn. */
 export function gateSection(key, run) {
-  const body = h('div', {}, h('p', { class: 'muted small' }, 'Loading the gate report…'));
-  let loaded = false;
-  const box = h('details', { class: 'gate-box', 'data-action': 'gate-report' },
-    h('summary', {}, `Gate report of run #${run.id}`, run.gateVerdict ? ` · ${run.gateVerdict}` : ''), body);
-  box.addEventListener('toggle', () => {
-    if (!box.open || loaded) return;
-    loaded = true;
-    get(`${base(key)}/runs/${encodeURIComponent(run.id)}`)
-      .then(detail => body.replaceChildren(gateReport(detail)))
-      .catch(e => { loaded = false; body.replaceChildren(h('p', { class: 'banner bad' }, e.message)); });
-  });
-  return box;
+  return gateRow({ run, load: () => get(`${base(key)}/runs/${encodeURIComponent(run.id)}`), draw: detail => gateReport(detail, { key }) });
 }
 
 // ---- system diff tab ----
@@ -546,22 +684,8 @@ export function needsAnswer(item, c) {
  * The task's questions, one line each: the question, then the answer it got (D-046). Only the open question is expanded,
  * highlighted, with its answer card (`card`, from questionBlock). Null when there is neither a question nor a card.
  */
-export function questionsBlock(questions, card) {
-  const list = questions || [];
-  const open = list.length && !list[list.length - 1].answer ? list[list.length - 1] : null;
-  // With a known history the card shows only for an open question; without one (a tracker task) the card decides.
-  const showCard = list.length ? !!open : !!card;
-  if (!list.length && !card) return null;
-  const answered = list.filter(q => q.answer);
-  const line = q => h('li', { class: 'pq answered' },
-    h('span', { class: 'chk', 'aria-label': 'Answered', role: 'img' }, svgIcon('M2.5 6.5l2.5 2.5 4.5-5', 10, 12)),
-    h('span', { class: 'pq-q', title: q.question }, q.question), ' ', h('span', { class: 'pq-a', title: q.answer }, `→ ${q.answer}`),
-    h('span', { class: 'w' }, shortWhen(q.answeredAt || q.askedAt)));
-  const count = [answered.length + (showCard ? 1 : 0) ? String(answered.length + (showCard ? 1 : 0)) : null, showCard ? h('b', {}, '1 open') : null].filter(Boolean);
-  return h('section', { class: 'pdetail-questions', 'data-part': 'questions', 'aria-label': 'Questions' },
-    secHead('Questions', count.length ? h('span', { class: 'c' }, count.flatMap((x, i) => i ? [' · ', x] : [x])) : null),
-    answered.length ? h('ol', { class: 'pq-list qa' }, answered.map(line)) : null,
-    showCard ? h('div', { class: 'pq open qopen' }, card || h('p', { class: 'pq-q qt' }, open.question)) : null);
+export function questionsBlock(questions, card, ctx = null) {
+  return questionsSection(questions, card, secHead, ctx);
 }
 
 export async function questionBlock(key, item, onAnswered) {
@@ -571,6 +695,17 @@ export async function questionBlock(key, item, onAnswered) {
   const stop = await needs.render({ view: holder, key, only: String(item.id), quiet: true, openOnly: true,
     onChange: current => { if (!current.length) onAnswered(); } });
   return { element, stop: typeof stop === 'function' ? stop : () => {} };
+}
+
+/** The next action for the Result rows: the same button the banner offers for a task that is ready or not triaged; null otherwise. */
+function resultNext(key, item, jobs, reload, ctx) {
+  const next = nextState(item, jobs, ctx);
+  if (!next || (next.state !== 'agent-ready' && next.state !== 'not-triaged')) return null;
+  const tasks = () => import('./tasks.js');
+  return next.state === 'not-triaged'
+    ? { label: 'Triage this task', onclick: ev => tasks().then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }
+    : { label: next.failed ? 'Retry' : 'Implement now', text: next.failed ? next.reason : '', disabled: next.disabled,
+      onclick: ev => tasks().then(m => m.startImplement(ev.currentTarget, key, item.id, reload)) };
 }
 
 /**
@@ -586,6 +721,9 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   c = c || { dots: [], stages: [] };
   const d = c.detail || { meta: [], result: '–', note: '–' };
   const meta = d.meta.map(p => h('span', {}, p.href ? h('a', { href: p.href, target: '_blank', rel: 'noopener' }, p.text) : p.text));
+  // The task's own branch, on every tab of the panel (Tasks page and Pipeline page).
+  const taskBranch = item.lastRun && item.lastRun.branch;
+  if (taskBranch) meta.push(h('span', { 'data-row': 'task-branch', title: 'The branch of this task' }, 'Branch ', h('code', {}, taskBranch)));
   const { result, note } = d;
   const tabs = panelTabs(item, c, steps, jobs);
   const active = resolveTab(item, c, tabState.tab, from, steps, jobs);
@@ -593,8 +731,10 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   const tab = id => h('button', { type: 'button', role: 'tab', class: `ptab${active === id ? ' active on' : ''}`, 'aria-selected': String(active === id), 'data-tab': id,
     onclick: () => choose(id) }, TAB_LABELS[id]);
   const stages = liveStages(c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, state: d.state, subSteps: [] })), steps);
-  const triageAgain = h('button', { type: 'button', class: 'sm', 'data-action': 'triage-again',
-    onclick: ev => import('./tasks.js').then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }, 'Triage again');
+  // A task that was never triaged gets a visible next step: Run triage (the same endpoint as Triage again).
+  const untriaged = !item.triage;
+  const triageAgain = h('button', { type: 'button', class: untriaged ? 'sm primary' : 'sm', 'data-action': untriaged ? 'run-triage' : 'triage-again',
+    onclick: ev => import('./tasks.js').then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }, untriaged ? 'Run triage' : 'Triage again');
   let body;
   if (active === 'diff') body = diffTab(key, item.lastRun);
   else if (active === 'task') body = h('div', { class: 'pdetail-task', 'data-part': 'task-tab' }, opts.taskTab || h('p', { class: 'muted' }, 'Loading the task…'));
@@ -613,14 +753,17 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
         h('button', { type: 'button', class: 'link', 'data-action': 'edit-task', onclick: () => choose('task') }, 'Edit task'), triageAgain) : null),
     meta.length ? h('div', { class: 'meta pdetail-meta' }, meta) : null,
     body || h('div', { class: 'pdetail-pipeline' },
-      stepper(stages, steps && steps.models),
-      questionsBlock(steps && steps.questions, question),
+      signInBannerFor(panelLog(steps, d.log), note),
+      nextBanner(key, item, jobs, reload, { pool: opts.pool, running: opts.running, failure: implementFailure(steps), status: c.status, edit: () => choose('task') }),
+      stepper(stages, steps && steps.models, (nextState(item, jobs, { pool: opts.pool, running: opts.running, failure: implementFailure(steps), status: c.status }) || {}).reason),
+      pipelineEmpty(item, steps, jobs),
+      questionsBlock(steps && steps.questions, question, { key, taskId: item.id, onChanged: reload }),
       jobsSection(key, jobsForTask(jobs, item.id), reload),
       runSection(key, item, reload, !!(c && c.byPool)),
       secHead('Result and notes'),
-      h('dl', { class: 'facts pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
+      resultRows({ result, note, next: resultNext(key, item, jobs, reload, { pool: opts.pool, running: opts.running, failure: implementFailure(steps), status: c.status }) }),
       costBlock(steps && steps.cost),
-      (() => { const log = logBlock(panelLog(steps, d.log)); return log ? [secHead('Log'), log] : null; })()));
+      (() => { const log = logBlock(panelLog(steps, d.log), { key, taskId: item.id }); return log ? [secHead('Log'), log] : null; })()));
 }
 
 export async function render({ view, key, rest, go }) {
@@ -650,8 +793,9 @@ export async function render({ view, key, rest, go }) {
 
   const live = liveIndicator({ every: 10, onRefresh: () => load().then(() => live.beat(true), e => { live.beat(false); throw e; }) });
   async function load() {
-    const [tasks, runs, inbox] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`),
-      get(`${base(key)}/inbox`).catch(() => null), selected ? loadSteps(selected) : null]);
+    const [tasks, runs, poolStatus] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`),
+      get(`${base(key)}/pool/status`).catch(() => null), selected ? loadSteps(selected) : null]);
+    const poolState = poolStateOf(poolStatus);
     jobs = runs.jobs;
     const running = runningOf(tasks, runs.jobs);
     filters.active = new Set(running.keys());
@@ -669,7 +813,7 @@ export async function render({ view, key, rest, go }) {
     if (!tasks.items.length) {
       ui = null; shown = null;
       clear(holder);
-      holder.append(h('div', { class: 'bar' }, h('div', { class: 'stats' }), live), h('div', { class: 'card' }, emptyState(
+      holder.append(h('div', { class: 'bar' }, h('div', { class: 'stats' })), h('div', { class: 'card' }, emptyState(
         tasks.localTasks ? 'Add a task and it appears here. Triage it, put it in the pool, and the agent turns it into a draft pull request.' : 'No open work items were found in the tracker.',
         tasks.localTasks ? { label: 'Add your first task', href: link(key, 'tasks') } : { label: 'Check the task source', href: link(key, 'settings') },
         'Nothing in the pipeline yet')));
@@ -694,7 +838,7 @@ export async function render({ view, key, rest, go }) {
       for (const name of Object.keys(ui.chips)) ui.chips[name].update(options[name]);
     }
     const { list, detail } = ui;
-    ui.stats.replaceChildren(...statsOf(tasks.items, tasks.cards, running, Array.isArray(inbox) ? inbox.length : null, runs.stats)
+    ui.stats.replaceChildren(...statsOf(tasks.items, tasks.cards, running, runs.stats)
       .map(s => h('span', { class: s.hot && s.n ? 'hot' : null, title: s.title || null }, s.label, h('b', {}, String(s.n)))));
     const close = () => { selected = null; tabState.tab = null; replaceHash(link(key, 'pipeline')); paintList(); paintDetail(true); };
     // force: a person's action. A refresh (not forced) leaves an open diff frame alone, so it keeps its scroll.
@@ -729,7 +873,7 @@ export async function render({ view, key, rest, go }) {
       }
       if (sel) detail.append(detailPanel(key, sel, c, tabState, () => paintDetail(true), jobs, load, steps.get(String(sel.id)),
         question && question.id === String(sel.id) ? question.element : null,
-        { from: 'pipeline', taskTab: taskTab && taskTab.id === String(sel.id) ? taskTab.element : null, onClose: close }));
+        { from: 'pipeline', pool: poolState, running: running.get(String(sel.id)) || null, taskTab: taskTab && taskTab.id === String(sel.id) ? taskTab.element : null, onClose: close }));
       else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
     };
     const markSelected = () => {
@@ -755,7 +899,7 @@ export async function render({ view, key, rest, go }) {
       loadSteps(item.id).then(ok => { if (ok && String(selected) === id) paintDetail(true); });
     };
     const paintList = () => {
-      const compact = !!selected;
+      const compact = !!selected || phoneWidth();
       ui.compact = compact;
       const byId = new Map(tasks.items.map(i => [i.id, i]));
       const f = { ...picks, running: filters.running, q: query };
@@ -770,7 +914,7 @@ export async function render({ view, key, rest, go }) {
       const empty = rows.length ? null : emptyState(filters.running ? 'Nothing runs right now.' : 'No work item matches these filters.', null, 'Nothing to show');
       list.className = compact ? 'plist panel compact' : 'plist panel';
       clear(list);
-      list.append(compact ? h('div', { class: 'list-head' }, h('span', {}, 'Work item'), h('span', {}, 'Last')) : ui.head, ...built, ...(empty ? [empty] : []));
+      list.append(compact ? h('div', { class: 'list-head' }, h('span', {}, 'Task'), h('span', {}, 'Updated')) : ui.head, ...built, ...(empty ? [empty] : []));
     };
     const clearAll = () => {
       for (const name of Object.keys(picks)) { picks[name] = []; ui.chips[name].choose([]); }
@@ -782,7 +926,7 @@ export async function render({ view, key, rest, go }) {
     const filtersRow = () => h('div', { class: 'filters pipeline-filters', role: 'group', 'aria-label': 'Filters' },
       ui.chips.state, ui.chips.step, ui.chips.next, ui.chips.label, ui.chips.owner,
       runningToggle(key, filters, paintList),
-      h('button', { type: 'button', class: 'link', 'data-action': 'clear-filters', onclick: clearAll }, 'Clear'),
+      h('button', { type: 'button', class: 'bt g', 'data-action': 'clear-filters', onclick: clearAll }, 'Clear'),
       h('label', { class: 'search' }, svgIcon('M11 11l3 3M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10z', 13, 16), ui.search), ui.shown);
     paintList();
     paintDetail();
@@ -793,7 +937,8 @@ export async function render({ view, key, rest, go }) {
         h('div', { class: 'app-left' }, list), h('div', { class: 'app-right open' }, detail));
       ui.layout.className = `app-layout ${selected ? 'pipe-split' : 'pipe-wide'}`;
       clear(holder);
-      holder.append(h('div', { class: 'bar', 'data-part': 'pipeline-bar' }, ui.stats, live),
+      holder.append(h('div', { class: 'bar', 'data-part': 'pipeline-bar' }, ui.stats),
+        stepLegend(),
         h('div', { class: 'pipeline-page' }, filterBar, ui.layout));
     }
     keepStickyFit(detail);
@@ -802,14 +947,17 @@ export async function render({ view, key, rest, go }) {
 
   // One read now, then every 10 s while the tab is visible; the selection, the open tab and the scroll stay.
   await load().then(() => live.beat(true), e => { live.beat(false); throw e; });
+  mountLive(live);
   live.start();
   return () => { live.stop(); dropQuestion(); };
 }
 
 /** The table's columns (D-055): the design's widths are set in app.css on .plist rows and the header. */
+/** True on a phone width: the compact cards replace the wide rows there (task 646, frame 6). */
+export const phoneWidth = () => !!(globalThis.matchMedia && globalThis.matchMedia('(max-width: 640px)').matches);
+
 export const TABLE_COLUMNS = [
-  { key: 'item', text: 'Work item' }, { key: 'next', text: 'Next' }, { key: 'steps', text: 'Autopilot steps' },
-  { key: 'cost', text: 'Cost', align: 'end' }, { key: 'last', text: 'Last', align: 'end' },
+  { key: 'item', text: 'Task' }, { key: 'steps', text: 'Autopilot steps' }, { key: 'last', text: 'Updated', align: 'end' },
 ];
 
 const colSortKey = key => `autopilot.pipeline.columns.${key}`;
@@ -830,6 +978,9 @@ function rowTop(list, id) {
   return row && typeof row.getBoundingClientRect === 'function' ? row.getBoundingClientRect().top : null;
 }
 
+/** True when a job's message says the account hit its usage limit (the phrases of UsageLimit in the core). */
+export const isUsageLimitText = text => /usage limit|limit will reset|hit your\s+(?:[\w-]+\s+){0,2}limit/i.test(text || '');
+
 // ---- one job, live ----
 async function renderJob({ view, key }, id) {
   const holder = h('div', {}, loading());
@@ -845,7 +996,8 @@ async function renderJob({ view, key }, id) {
       ['Build, tests and gate', /gate|build|test/i.test(job.step || '') ? 'active' : (job.isActive ? 'pending' : 'done'), ''],
       ['Draft PR', job.status === 'succeeded' ? 'done' : 'pending', ''],
     ];
-    if (job.status === 'failed' || job.status === 'cancelled') steps.push([job.status === 'failed' ? 'Failed' : 'Cancelled', 'fail', job.message || '']);
+    if (job.status === 'failed' && isUsageLimitText(job.message)) steps.push(['Paused: usage limit', 'wait', job.message]);
+    else if (job.status === 'failed' || job.status === 'cancelled') steps.push([job.status === 'failed' ? 'Failed' : 'Cancelled', 'fail', job.message || '']);
     holder.append(
       h('p', { class: 'crumbs' }, h('a', { href: link(key, 'pipeline') }, 'Pipeline'), ' / task #', job.workItemId),
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, `Task #${job.workItemId}`),

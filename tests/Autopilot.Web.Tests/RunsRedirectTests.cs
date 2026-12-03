@@ -50,7 +50,7 @@ public sealed class RunsRedirectTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "pipelinelink.js", "pipeline.js", "dom.js", "ui.js", "pipeline-list.js" })
+            foreach (var name in new[] { "pipelinelink.js", "pipeline.js", "dom.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "taskquestions.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
@@ -96,7 +96,8 @@ public sealed class RunsRedirectTests
         if (RunNode() is not { } r) return;
         Assert.Equal("#/p/my%20key/pipeline/running", r.GetProperty("busy").GetString());
         Assert.Equal("#/p/my%20key/pipeline", r.GetProperty("idle").GetString());
-        Assert.Contains("statusChip.href = pipelineHref(r.key, d.status.busy)", File.ReadAllText(Wwwroot("js/app.js")));
+        // task 662: the word of the header status box opens the Pool page; Pipeline links keep these addresses
+        Assert.Contains("chip.href = poolHref(key)", File.ReadAllText(Wwwroot("js/headerstatus.js")));
     }
 
     [Fact]

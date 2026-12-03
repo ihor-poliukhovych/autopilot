@@ -8,6 +8,9 @@ public sealed record CommitLine(string Sha, string Subject);
 /// <summary>What main has that the installed build does not: the head commit, how far behind, and what the commits say (newest first).</summary>
 public sealed record UpdateInfo(string Head, int? Behind, IReadOnlyList<CommitLine> Commits, string CompareUrl)
 {
+    /// <summary>The installed commit this finding was compared with. It says nothing about any other build.</summary>
+    public string? From { get; init; }
+
     public string HeadShort => Head.Length > 7 ? Head[..7] : Head;
 }
 
@@ -77,7 +80,7 @@ public sealed class CommitFeed(HttpClient http, CommitFeedOptions? options = nul
 
             var web = _options.CompareWebUrl.Replace("{base}", installed, StringComparison.Ordinal).Replace("{head}", sha[..7], StringComparison.Ordinal);
             var subject = head.RootElement.TryGetProperty("commit", out var c) && c.TryGetProperty("message", out var m) ? FirstLine(m.GetString()) : string.Empty;
-            var headOnly = new UpdateInfo(sha, null, [new CommitLine(sha[..7], subject)], web);
+            var headOnly = new UpdateInfo(sha, null, [new CommitLine(sha[..7], subject)], web) { From = installed };
             using var compare = await GetAsync(_options.CompareUrl.Replace("{base}", installed, StringComparison.Ordinal).Replace("{head}", sha, StringComparison.Ordinal), ct).ConfigureAwait(false);
             if (compare is null)
             {
@@ -108,7 +111,7 @@ public sealed class CommitFeed(HttpClient http, CommitFeedOptions? options = nul
             }
 
             lines.Reverse();
-            return new UpdateCheck(UpdateOutcome.Available, new UpdateInfo(sha, behind, lines.Count == 0 ? headOnly.Commits : [.. lines.Take(_options.MaxCommits)], web));
+            return new UpdateCheck(UpdateOutcome.Available, new UpdateInfo(sha, behind, lines.Count == 0 ? headOnly.Commits : [.. lines.Take(_options.MaxCommits)], web) { From = installed });
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException or JsonException or InvalidOperationException or IOException)
         {

@@ -176,6 +176,25 @@ public sealed partial class ProjectRegistry(Workspace workspace)
         return updated;
     }
 
+    public const string LegacyDisplayName = "Dev Autopilot";
+    public const string CurrentDisplayName = "Autopilot";
+
+    /// <summary>
+    /// Projects still named after the old product name ("Dev Autopilot") get the display name "Autopilot".
+    /// Only the display name changes, never the key. Returns the keys that were renamed.
+    /// </summary>
+    public IReadOnlyList<string> RenameLegacyDisplayNames()
+    {
+        var renamed = new List<string>();
+        foreach (var project in List().Where(p => string.Equals(p.DisplayName, LegacyDisplayName, StringComparison.Ordinal)))
+        {
+            Update(project.Key, new ProjectUpdate(DisplayName: CurrentDisplayName));
+            renamed.Add(project.Key);
+        }
+
+        return renamed;
+    }
+
     /// <summary>
     /// Unlinks the project. Its workspace folder (settings, tasks, run output) is deleted only when
     /// <paramref name="deleteData"/> is true. The linked repository is never touched.

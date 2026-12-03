@@ -24,11 +24,60 @@ public sealed class NeedsAndPoolSettingsTests
         return ui;
     }
 
-    private static async Task SaveTriageAsync(UiFixture ui, int number, string reason, IReadOnlyList<string>? options = null, int? recommended = null)
+    private static async Task SaveTriageAsync(UiFixture ui, int number, string reason, IReadOnlyList<string>? options = null, int? recommended = null, IReadOnlyList<string>? actions = null)
     {
         var item = LocalTaskWorkItemSource.ToItem(new LocalTaskService(ui.Workspace, "demo").Get(number)!);
         var store = new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"));
-        await store.SaveAsync(item, new TriageResult(TriageLabel.NeedsHuman, reason, [], RiskLevel.Low, options, recommended), CancellationToken.None);
+        await store.SaveAsync(item, new TriageResult(TriageLabel.NeedsHuman, reason, [], RiskLevel.Low, options, recommended, OptionActions: actions), CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task An_answer_with_a_close_option_closes_the_task_leaves_the_pool_and_the_inbox_and_starts_no_triage()
+    {
+        await using var ui = await WithTasksAsync();
+        await ui.PostAsync(Pool, new { id = "1" });
+        await SaveTriageAsync(ui, 1, "Close 1 as implemented?", ["Close as implemented", "Keep working"], 1, ["close", "keep"]);
+
+        var (status, result) = await ui.PostAsync(Tasks + "/1/answer-and-continue", new { text = "Option A: Close as implemented", option = 1 });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.False(result.GetProperty("inPool").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("triageJob").ValueKind);
+        Assert.True(new LocalTaskService(ui.Workspace, "demo").Get(1)!.Closed);
+        Assert.Empty(ui.Launcher.Launched);
+        var (_, pool) = await ui.GetAsync(Pool);
+        Assert.Empty(pool.EnumerateArray());
+        var (_, inbox) = await ui.GetAsync("/api/projects/demo/inbox");
+        Assert.Empty(inbox.EnumerateArray());
+    }
+
+    [Fact]
+    public async Task An_answer_with_a_close_and_follow_up_option_creates_a_person_task_with_the_text_of_the_option()
+    {
+        await using var ui = await WithTasksAsync();
+        await SaveTriageAsync(ui, 1, "What now?", ["Close it", "Close it and let a person take the screenshots"], 2, ["close", "close-and-follow-up"]);
+
+        await ui.PostAsync(Tasks + "/1/answer-and-continue", new { text = "Option B: x", option = 2 });
+
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        Assert.True(tasks.Get(1)!.Closed);
+        var followUp = Assert.Single(tasks.List(), t => t.Number != 1);
+        Assert.Contains("person", followUp.Labels);
+        Assert.Contains("Close it and let a person take the screenshots", followUp.Title + followUp.Body, StringComparison.Ordinal);
+        Assert.Empty(ui.Launcher.Launched);
+    }
+
+    [Fact]
+    public async Task An_answer_with_a_keep_option_still_starts_triage()
+    {
+        await using var ui = await WithTasksAsync();
+        await SaveTriageAsync(ui, 1, "Which?", ["One", "Two"], 1, ["close", "keep"]);
+
+        var (_, result) = await ui.PostAsync(Tasks + "/1/answer-and-continue", new { text = "Option B: Two", option = 2 });
+
+        Assert.True(result.GetProperty("inPool").GetBoolean());
+        Assert.Equal("triage", result.GetProperty("triageJob").GetProperty("kind").GetString());
+        Assert.False(new LocalTaskService(ui.Workspace, "demo").Get(1)!.Closed);
     }
 
     private static string[] Strings(JsonElement list) => [.. list.EnumerateArray().Select(e => e.GetString()!)];

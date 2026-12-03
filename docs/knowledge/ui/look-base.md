@@ -50,11 +50,14 @@ border on hover. Add `primary` (blue fill, `--blue-hover`), `outline` (pill for 
 
 ## Shared components (`js/ui.js`, `js/dom.js`)
 
+- Parts that may be missing (`cond ? h(...) : null`) go into an element through `put(el, ...)` of dom.js (imported as
+  `fill` where `put` is the HTTP call), never through the browser's own `append`, `prepend`, `replaceChildren`,
+  `before` or `after`: those print a null as the text "null". `NoNullTextInPagesTests` fails on such a call.
 - `filterChip({ key, label, options: [{ value, text, count }], selected, allText, onChange })`: a 28px `.dd-btn`
   (uppercase `.dd-label` + value: All, one value, or "2 of 5"), `.set` when it narrows the list, and a 230px
   `.dd-menu` of checkboxes with mono counts; the first box is "all". Returns the element with `value()`,
   `choose(values)` and `update(options)`. One menu is open at a time; Escape or a click outside closes it.
-  Put chips in a `.filters` row; "Running only" is `button.toggle-pill` with `aria-pressed`.
+  Put chips in a `.filters` row; "Running only" is a `.bt` toggle with `aria-pressed`.
 - `sortHeader({ columns: [{ key, text, align: 'end', sortable }], sort: { key, dir }, onSort })`: the `.sort-head`
   row (raised, 11.5px 800 uppercase), `aria-sort` on each cell, ▲/▼ on the sorted one; a second click flips.
   The page sets `grid-template-columns` to match its rows. `setSort(sort)` redraws.
@@ -75,4 +78,20 @@ border on hover. Add `primary` (blue fill, `--blue-hover`), `outline` (pill for 
 ## Tests
 
 `LookBaseTests` (components, header, fonts, buttons, column), `PaletteTests` (token values and contrast),
-`LiveIndicatorTests`, `NavigationLayoutTests` (column, phone header).
+`LiveIndicatorTests`, `NavigationLayoutTests` (column, phone header), `NoNullTextInPagesTests` (no "null" text).
+
+## One button system (task 646)
+
+`js/buttons.js` and the `.bt` block at the end of `app.css`. 28px high (44px on touch), radius 6, 12px semibold, 14px icon
+on the left. `btn({ label, kind: 'secondary' | 'primary' | 'text' | 'danger', icon, iconOnly, pressed, title, disabled })`:
+primary (`.bt.p`, one per view), secondary (`.bt`), toggle (`aria-pressed`, the label never changes), text (`.bt.g`),
+danger (`.bt.dz`, always asks to confirm), icon only (`.bt.i`, needs a tooltip and `aria-label`), disabled (45% opacity, the
+reason in `title`). `segmented({ items, onPick })` / `.bt-seg` with `.bt-seg-item` and a muted count in `.bt-c` is the
+segmented filter. Used on the Tasks and Pipeline toolbars and the bulk bar; other pages may follow.
+
+## Step dots (task 646)
+
+`js/stepdots.js`, `stepDots(card, job, { waitsFor })`: the one component for every list. Dots joined by a line, no numbers:
+green done, blue ring running or waiting for its turn, amber waits (a person, a dependency, a usage limit), red failed,
+hollow not reached. Every dot's tooltip is "Step · state"; a parked or dependent task's reason is the tooltip of the strip.
+The step names come from the card's own dots (`PipelineSteps.Steps` on the server), never from a list in JS.

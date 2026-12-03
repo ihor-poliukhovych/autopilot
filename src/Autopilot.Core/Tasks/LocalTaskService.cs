@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Autopilot.Core.Pool;
 using Autopilot.Core.Workspace;
 using Microsoft.Data.Sqlite;
 
@@ -22,6 +23,12 @@ public sealed record LocalTask(
     public string Id => Number.ToString(CultureInfo.InvariantCulture);
 
     public string State => Closed ? LocalTaskService.ClosedState : LocalTaskService.OpenState;
+
+    /// <summary>The acceptance tests a person wrote in the "## Acceptance tests" section of the body, in order.</summary>
+    public IReadOnlyList<string> AcceptanceTests => AcceptanceTestsSection.Parse(Body).Items;
+
+    /// <summary>The body without the acceptance tests section.</summary>
+    public string UserStory => AcceptanceTestsSection.Parse(Body).Story;
 }
 
 /// <summary>The kinds of a task group, stored as a label "kind:&lt;name&gt;".</summary>
@@ -87,7 +94,12 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         public const string Gate = "gate";
         public const string Draft = "draft";
         public const string Split = "split";
+        public const string Webhook = "webhook";
+        public const string Pool = "pool";
     }
+
+    /// <summary>The images of this project's task descriptions.</summary>
+    public TaskAttachments Attachments => TaskAttachments.For(workspace, projectKey);
 
     public LocalTask Add(string title, string? body = null, IEnumerable<string>? labels = null, string? author = null) =>
         Create(RequireTitle(title), body ?? string.Empty, NormalizeLabels(labels), author ?? DefaultAuthor(), null, null, false, HistoryKind.Created, "Task created.");
@@ -114,6 +126,78 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         AddHistory(connection, number, HistoryKind.Updated, $"Text changed by {author ?? DefaultAuthor()}.", null, now);
         transaction.Commit();
         return true;
+    }
+
+    /// <summary>
+    /// Changes the title of an existing task for an outside tool. Refuses (and changes nothing) a task that does not
+    /// exist, is closed or merged, or is being worked on by a live pool run. Leaves a history line naming
+    /// <paramref name="by"/> (default: the CLI user) and what changed. Returns the task after the change.
+    /// </summary>
+    public LocalTask UpdateTask(int number, string? title, string? by = null, string? description = null, AcceptanceTestsChange? at = null)
+    {
+        var who = string.IsNullOrWhiteSpace(by) ? DefaultAuthor() : by.Trim();
+        using var connection = workspace.Open();
+        using var transaction = connection.BeginTransaction();
+        var task = RequireTask(connection, number);
+        if (task.Closed || new PoolRunEventStore(workspace, projectKey).MergedTaskIds().Contains(task.Id, StringComparer.Ordinal))
+        {
+            throw new WorkspaceException($"Task {number} is closed or merged; it cannot be changed.");
+        }
+
+        var state = new PoolStateStore(workspace, projectKey);
+        if (state.Slots().Any(s => s.State == "running" && s.WorkItemId == task.Id)
+            && state.IsRunAlive(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, ProjectRunLock.IsAlive, Environment.ProcessId))
+        {
+            throw new WorkspaceException($"Task {number} is being worked on right now; it cannot be changed until the run ends.");
+        }
+
+        var changes = new List<string>();
+        var now = DateTimeOffset.UtcNow;
+        if (title is not null)
+        {
+            var newTitle = RequireTitle(title);
+            if (newTitle != task.Title)
+            {
+                Db.Execute(connection, "UPDATE tasks SET title = $title, updated_at = $t WHERE project_key = $k AND number = $n",
+                    ("$title", newTitle), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", number));
+                changes.Add($"title changed from \"{task.Title}\" to \"{newTitle}\"");
+            }
+        }
+
+        if (description is not null)
+        {
+            // Only the story changes; the AT section stays as it is.
+            var (story, items) = AcceptanceTestsSection.Parse(task.Body);
+            var newStory = description.Trim();
+            if (newStory != story)
+            {
+                var newBody = AcceptanceTestsSection.Compose(newStory, items);
+                Db.Execute(connection, "UPDATE tasks SET body = $body, updated_at = $t WHERE project_key = $k AND number = $n",
+                    ("$body", newBody), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", number));
+                changes.Add("description changed");
+                task = RequireTask(connection, number);
+            }
+        }
+
+        if (at is not null && !at.IsEmpty)
+        {
+            var (atStory, current) = AcceptanceTestsSection.Parse(task.Body);
+            var (list, what) = at.Apply(current);
+            if (!list.SequenceEqual(current))
+            {
+                Db.Execute(connection, "UPDATE tasks SET body = $body, updated_at = $t WHERE project_key = $k AND number = $n",
+                    ("$body", AcceptanceTestsSection.Compose(atStory, list)), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", number));
+                changes.Add(what);
+            }
+        }
+
+        if (changes.Count > 0)
+        {
+            AddHistory(connection, number, HistoryKind.Updated, $"Updated by {who}: {string.Join("; ", changes)}.", null, now);
+        }
+
+        transaction.Commit();
+        return GetCore(connection, number)!;
     }
 
     /// <summary>The version of a task: the number of its history entries. Every change adds an entry, so it grows with each change.</summary>
@@ -312,6 +396,29 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         return Db.Query(connection, r => Db.ParseStampOrNull(r, 0), "SELECT last_synced_at FROM projects WHERE key = $k", ("$k", projectKey)).FirstOrDefault();
     }
 
+    /// <summary>Stores when the GitHub issues were last read and what that did (projects.last_intake_at, last_intake_note).</summary>
+    public void MarkIntake(DateTimeOffset at, string note)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, "UPDATE projects SET last_intake_at = $t, last_intake_note = $n WHERE key = $k", ("$t", Db.Stamp(at)), ("$n", note), ("$k", projectKey));
+    }
+
+    /// <summary>The last GitHub issue check: when and what it did; null before the first one.</summary>
+    public (DateTimeOffset At, string Note)? LastIntake()
+    {
+        using var connection = workspace.Open();
+        return Db.Query(connection, r => Db.ParseStampOrNull(r, 0) is { } at ? ((DateTimeOffset, string)?)(at, Db.StringOrNull(r, 1) ?? string.Empty) : null,
+            "SELECT last_intake_at, last_intake_note FROM projects WHERE key = $k", ("$k", projectKey)).FirstOrDefault();
+    }
+
+    /// <summary>How many tasks carry an external id that starts with <paramref name="prefix"/> (for example "github:owner/repo#").</summary>
+    public int CountByExternalPrefix(string prefix)
+    {
+        using var connection = workspace.Open();
+        return Db.Query(connection, r => r.GetInt32(0),
+            "SELECT COUNT(*) FROM tasks WHERE project_key = $k AND external_id IS NOT NULL AND substr(external_id, 1, length($p)) = $p", ("$k", projectKey), ("$p", prefix)).FirstOrDefault();
+    }
+
     public LocalTask? FindByExternalId(string externalId)
     {
         using var connection = workspace.Open();
@@ -428,8 +535,46 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
             ("$t", title), ("$b", item.Body), ("$l", JsonSerializer.Serialize(labels)), ("$s", item.Closed ? ClosedState : OpenState), ("$u", item.Url),
             ("$now", Db.Stamp(now)), ("$c", item.Closed ? Db.Stamp(existing.ClosedAt ?? now) : null), ("$k", projectKey), ("$n", existing.Number));
         AddHistory(connection, existing.Number, HistoryKind.Updated, $"Updated from {item.ExternalId}.", null, now, synced: true);
+        if (item.Closed)
+        {
+            LeavePool(connection, existing.Number, now);
+        }
+
         transaction.Commit();
         return (Get(existing.Number)!, ImportOutcome.Updated);
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex ExternalPattern =
+        new("^[a-z0-9][a-z0-9-]*:.+$", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Singleline, TimeSpan.FromSeconds(1));
+
+    /// <summary>Checks that an external id is "system:id" (lowercase slug, non-empty id) and throws otherwise.</summary>
+    public static string RequireExternalId(string? externalId)
+    {
+        var value = externalId?.Trim() ?? string.Empty;
+        if (!ExternalPattern.IsMatch(value) || value[(value.IndexOf(':', StringComparison.Ordinal) + 1)..].Trim().Length == 0)
+        {
+            throw new WorkspaceException($"\"{externalId}\" is not a valid external id. Use <system>:<id>, such as jira:ABC-12 (system: lowercase letters, digits and dashes).");
+        }
+
+        return value;
+    }
+
+    /// <summary>
+    /// Creates the task with this external id, or updates the one that has it. A null body, labels or state keeps
+    /// what the task has (an open task on create). The same call twice changes nothing and adds no history.
+    /// </summary>
+    public (LocalTask Task, ImportOutcome Outcome) Upsert(string externalId, string title, string? body = null, IEnumerable<string>? labels = null, bool? closed = null)
+    {
+        var external = RequireExternalId(externalId);
+        RequireTitle(title);
+        var existing = FindByExternalId(external);
+        return Import(new TaskImport(
+            external,
+            title,
+            body ?? existing?.Body ?? string.Empty,
+            labels is null ? existing?.Labels ?? [] : NormalizeLabels(labels),
+            closed ?? existing?.Closed ?? false,
+            existing?.ExternalUrl));
     }
 
     /// <summary>Comments and history entries not yet sent to the tracker.</summary>
@@ -509,6 +654,16 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         Db.Execute(connection, "UPDATE tasks SET state = $s, closed_at = $t, updated_at = $t WHERE project_key = $k AND number = $n",
             ("$s", ClosedState), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", parentNumber));
         AddHistory(connection, parentNumber, HistoryKind.Closed, "Closed automatically: all child tasks are closed.", null, now);
+        LeavePool(connection, parentNumber, now);
+    }
+
+    /// <summary>A closed task leaves the pool queue in the same step; the history says so.</summary>
+    private void LeavePool(SqliteConnection connection, int number, DateTimeOffset now)
+    {
+        if (new PoolService(workspace, projectKey).RemoveIn(connection, number.ToString(CultureInfo.InvariantCulture)))
+        {
+            AddHistory(connection, number, HistoryKind.Pool, "Removed from the pool: closed.", null, now);
+        }
     }
 
     private bool SetState(int number, bool close, string? author)
@@ -528,6 +683,11 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         if (close && task.ParentNumber is { } parentNumber)
         {
             CloseParentWhenDone(connection, parentNumber, number, now);
+        }
+
+        if (close)
+        {
+            LeavePool(connection, number, now);
         }
 
         transaction.Commit();

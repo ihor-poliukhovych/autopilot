@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task page: questions, gate report, result: mockup</title>
+<style>
+:root{--page:#1e1e1e;--surface:#252423;--raised:#2d2c2b;--log:#1b1a19;--line:#3b3a39;--line-soft:#323130;--text:#f3f2f1;--muted:#c8c6c4;--faint:#a19f9d;--blue:#4fa3e3;--green:#54b054;--amber:#f1a940;--amber-text:#f1a940;--red:#e05a52;--violet:#b4a0e5;--unlit:#605e5c;--q-bg:#3a3226;
+--blue-soft:color-mix(in srgb,var(--blue) 14%,transparent);--green-soft:color-mix(in srgb,var(--green) 14%,transparent);--amber-soft:color-mix(in srgb,var(--amber) 16%,transparent);--red-soft:color-mix(in srgb,var(--red) 12%,transparent);
+--sans:Overpass,"Segoe UI",system-ui,sans-serif;--mono:"Overpass Mono",Consolas,ui-monospace,monospace}
+:root[data-theme=light]{--page:#faf9f8;--surface:#fff;--raised:#f3f2f1;--log:#f3f2f1;--line:#d2d0ce;--line-soft:#e1dfdd;--text:#201f1e;--muted:#605e5c;--faint:#6f6d6b;--blue:#0078d4;--green:#107c10;--amber:#c87d0a;--amber-text:#8a5300;--red:#c4314b;--violet:#8764b8;--unlit:#c8c6c4;--q-bg:#fdf3e1}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--text);font:13px/1.45 var(--sans)}
+main{max-width:1000px;margin:0 auto;padding:16px;overflow-wrap:anywhere}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:0 0 8px}h3{font-size:13px;margin:0 0 6px}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.frames{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;align-items:flex-start}
+.frame{flex:1 1 460px;min-width:0}
+.frame.phone{flex:0 0 375px;max-width:375px}
+.cap{font-size:12px;color:var(--muted);margin:0 0 6px}.cap b{color:var(--text)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+button,.btn{font:inherit;font-weight:600;border-radius:6px;border:1px solid var(--line);background:var(--raised);color:var(--text);padding:5px 12px;cursor:pointer;text-decoration:none;display:inline-block}
+button.primary{background:var(--blue);border-color:var(--blue);color:var(--surface)}
+button.danger{border-color:var(--red);color:var(--red)}
+button.link{background:none;border:0;color:var(--blue);padding:0}
+button[disabled]{opacity:.55;cursor:not-allowed}
+.phone button,.phone .btn{min-height:44px}
+a{color:var(--blue)}
+.chip{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;background:var(--raised);white-space:nowrap}
+.chip.green{background:var(--green-soft);color:var(--green)}.chip.red{background:var(--red-soft);color:var(--red)}.chip.amber{background:var(--amber-soft);color:var(--amber-text)}.chip.blue{background:var(--blue-soft);color:var(--blue)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--unlit);vertical-align:middle}
+.dot.g{background:var(--green)}.dot.r{background:var(--red)}.dot.a{background:var(--amber)}.dot.b{background:var(--blue)}
+input[type=text],input[type=number],textarea,select{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:5px 8px;width:100%}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}.seg span{padding:4px 12px;border-right:1px solid var(--line)}.seg span:last-child{border:0}.seg .on{background:var(--blue);color:var(--surface);font-weight:600}
+.toggle{display:inline-block;width:34px;height:18px;border-radius:9px;background:var(--blue);position:relative;vertical-align:middle}.toggle:after{content:"";position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--surface)}
+.scrim{background:color-mix(in srgb,#000 55%,transparent);border-radius:8px;padding:18px;display:flex;justify-content:center}
+.dialog{background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.4);width:100%;max-width:520px;padding:14px 16px}
+.dialog .foot{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.note{margin-top:18px;padding:10px 14px;border-left:3px solid var(--violet);background:var(--raised);border-radius:0 8px 8px 0;font-size:12px}
+.note ol,.note ul{margin:4px 0 0;padding-left:18px}
+.tag{display:inline-block;min-width:18px;text-align:center;border-radius:9px;background:var(--violet);color:var(--surface);font-size:11px;font-weight:700;padding:0 5px;margin-right:4px}
+pre{margin:6px 0 0;padding:8px 10px;background:var(--log);border:1px solid var(--line-soft);border-radius:6px;font:12px/1.4 var(--mono);white-space:pre-wrap}
+code{font-family:var(--mono);font-size:12px}
+
+.sec{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);display:flex;gap:8px;align-items:center;margin:0 0 8px}
+.sec .cnt{color:var(--red)}
+.q{border:1px solid var(--line);border-radius:8px;background:var(--surface);margin-bottom:8px;overflow:hidden}
+.q summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:18px minmax(0,1fr) auto 14px;gap:10px;align-items:center;padding:10px 12px}
+.q summary::-webkit-details-marker{display:none}
+.q summary:hover{background:var(--raised)}
+.q .qt{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.q .qt b{font-weight:600}
+.q .when{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap}
+.q .car{color:var(--muted);transition:transform .15s}
+.q[open] .car{transform:rotate(90deg)}
+.q .body{padding:4px 14px 14px 40px;display:grid;gap:10px}
+.q .full{line-height:1.55}
+.ans{border-left:3px solid var(--green);background:var(--green-soft);border-radius:0 6px 6px 0;padding:8px 12px}
+.ans .who{font-size:12px;color:var(--muted);margin-bottom:2px}
+.ans .ch{font-weight:600}
+.ok{width:16px;height:16px;border-radius:50%;background:var(--green);display:inline-flex;align-items:center;justify-content:center;color:var(--surface);font-size:11px;font-weight:700}
+.op{width:16px;height:16px;border-radius:50%;border:2px solid var(--amber)}
+.q.open{border-color:var(--amber);background:var(--q-bg)}
+.opts{display:grid;gap:6px}
+.opt{display:grid;grid-template-columns:18px minmax(0,1fr);gap:8px;align-items:start;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.opt.rec{border-color:var(--blue)}
+.opt .tag2{font-size:11px;color:var(--blue);font-weight:600;margin-left:6px}
+.row2{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.b{font:600 12px/1 var(--sans);height:28px;padding:0 10px;border-radius:6px;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surface);color:var(--text)}
+.b.p{background:var(--blue);border-color:var(--blue);color:var(--surface)}.b.g{border-color:transparent;background:transparent;color:var(--blue)}
+.gate summary{grid-template-columns:18px minmax(0,1fr) auto 14px}
+.gate .fx{display:grid;gap:4px;font-size:12px}
+.gate .fx div{display:grid;grid-template-columns:70px minmax(0,1fr);gap:8px}
+.gate .fx .k{color:var(--muted)}
+.kv{display:grid;grid-template-columns:100px minmax(0,1fr);gap:8px 16px;font-size:13px}
+.kv .k{color:var(--muted)}
+.bad{color:var(--red)}
+.x{width:16px;height:16px;border-radius:50%;background:var(--red);display:inline-flex;align-items:center;justify-content:center;color:var(--surface);font-size:11px;font-weight:700}
+</style>
+</head>
+<body>
+<main>
+<div class="top"><div><h1>Task page: questions, gate report, result: mockup</h1><div class="muted">Owner feedback of 2 Dec: a question must open to its full text; the open question, the gate report and the result need a clearer design.</div></div>
+<button onclick="var r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'">Switch dark / light</button></div>
+<div class="frames">
+<div class="frame" style="flex-basis:100%"><p class="cap"><span class="tag">1</span><b>Questions, collapsed.</b> The whole row is a button (click or Enter) that opens the question. Answered rows: a green check, the question as a short title, the chosen answer in grey, the date. The open question is always shown open, in the attention colour, and the count "1 open" is amber, not red.</p>
+<div class="panel"><div class="sec">Questions 2 · <span style="color:var(--amber-text)">1 open</span></div><details class="q"><summary><span class="ok">✓</span><span class="qt"><b>Where is the cause: server or client?</b> <span class="muted">→ Option A: widen the paths to Core, Web and CLI</span></span><span class="when">1 Dec 17:45</span><span class="car">▸</span></summary></details><details class="q open" open><summary><span class="op"></span><span class="qt"><b>Front end only, or also the store migration?</b></span><span class="when">2 Dec 09:12</span><span class="car">▸</span></summary>
+<div class="body"><div class="full">Your answer (add a nullable project_key to a store, backfill from pool_run_history, widen paths to Core and CLI) does not fit this item. The Pool page already fetches by project key in the URL, so the cause looks client-side (stale state in pool.js, poolstatus.js and app.js), and the answer names no table.</div>
+<div class="opts">
+<label class="opt rec"><input type="radio" name="o" checked><span><b>Front end only</b><span class="tag2">recommended</span><br><span class="muted">pool.js, poolstatus.js, app.js and web tests; no stored-data risk.</span></span></label>
+<label class="opt"><input type="radio" name="o"><span><b>Also the store migration</b><br><span class="muted">Widen the paths to Core and CLI and add project_key to the store.</span></span></label>
+<label class="opt"><input type="radio" name="o"><span><b>Close the task</b><br><span class="muted">Ends the task; no new triage.</span></span></label>
+</div>
+<div class="row2"><button class="b p">Save answer</button><button class="b">Write my own answer</button></div></div></details></div></div>
+<div class="frame" style="flex-basis:100%"><p class="cap"><span class="tag">2</span><b>An answered question, opened.</b> Full question text, then the answer in a green quote with who answered (you, or Autopilot) and when. "Change the answer" reopens it.</p>
+<div class="panel"><details class="q" open><summary><span class="ok">✓</span><span class="qt"><b>Where is the cause: server or client?</b></span><span class="when">1 Dec 17:45</span><span class="car">▸</span></summary>
+<div class="body"><div class="full">The likely cause is on the server, outside this item's paths. PoolRunEvents are read without the project key, so a project with no runs gets another project's events. Should the agent widen the paths to Core, Web and CLI and add a nullable project_key to the store, or fix only the front end?</div>
+<div class="ans"><div class="who">Answered by you · 1 Dec 17:45</div><div class="ch">Option A: widen the paths to Core, Web and CLI; the store adds a nullable project_key itself (as in D-030), fills old rows from pool_run_history and hides unmatched rows.</div></div>
+<div class="row2"><button class="b g">Change the answer</button></div></div></details></div></div>
+<div class="frame" style="flex-basis:100%"><p class="cap"><span class="tag">3</span><b>Gate report as the same row.</b> Collapsed: the verdict and one line of facts (review, tests, size). Opened: one line per check, the failing one in red, links to the gate log and the diff.</p>
+<div class="panel"><details class="q gate"><summary><span class="x">✕</span><span class="qt"><b>Gate · run #588 · rejected</b> <span class="muted">· reviewer asked for changes · tests passed · 6 files, +214 −38</span></span><span class="when">1 Dec 18:30</span><span class="car">▸</span></summary></details>
+<details class="q gate" open><summary><span class="x">✕</span><span class="qt"><b>Gate · run #588 · rejected</b></span><span class="when">1 Dec 18:30</span><span class="car">▸</span></summary>
+<div class="body"><div class="fx">
+<div><span class="k">Review</span><span class="bad">Changes requested: the late response guard misses poolstatus.js (1 blocking, 2 notes)</span></div>
+<div><span class="k">Tests</span><span>Passed on a clean checkout · 1 296 tests</span></div>
+<div><span class="k">Size</span><span>6 files · +214 −38 · limit 40 files</span></div>
+<div><span class="k">Paths</span><span>All inside the writable paths</span></div>
+</div><div class="row2"><button class="b g">Open the gate log</button><button class="b g">Open the diff</button></div></div></details></div></div>
+<div class="frame" style="flex-basis:100%"><p class="cap"><span class="tag">4</span><b>Result and notes.</b> A result chip, the person's decision as plain text, and the next action as a button.</p><div class="panel"><div class="sec">Result and notes</div><div class="kv">
+<span class="k">Result</span><span><span class="chip red">Rejected by the gate</span> <span class="muted">reviewer asked for changes</span></span>
+<span class="k">Decision</span><span>Front end only: pool.js, poolstatus.js, app.js and the web tests; no store or Core/CLI change. The shared guard goes in the app.js router.</span>
+<span class="k">Next</span><span>Retry with the reviewer's request as a note <button class="b p" style="margin-left:8px">Retry</button></span>
+</div></div></div>
+<div class="frame" style="flex-basis:100%"><p class="cap"><span class="tag">6</span><b>Models on the task page: read only.</b> The model and effort are set per project, not per task: no selects and no Save here, one line with a link to the project settings.</p>
+<div class="panel"><div class="sec">Models</div><div class="row2" style="font-size:13px"><span><span class="muted">Triage</span> Opus 5.5</span><span class="faint">·</span><span><span class="muted">Spec</span> Opus 5.5</span><span class="faint">·</span><span><span class="muted">Implementer</span> Sonnet 5.5</span><span class="faint">·</span><span><span class="muted">Reviewer</span> Sonnet 5.5</span><span class="faint">·</span><span><span class="muted">Master</span> Opus 5.5</span><a href="#" style="margin-left:auto;font-size:12px">Change in project settings</a></div></div></div>
+<div class="frame phone"><p class="cap"><span class="tag">5</span><b>375px.</b></p><div class="panel"><div class="sec">Questions 2 · <span style="color:var(--amber-text)">1 open</span></div><details class="q"><summary><span class="ok">✓</span><span class="qt"><b>Where is the cause: server or client?</b> <span class="muted">→ Option A: widen the paths to Core, Web and CLI</span></span><span class="when">1 Dec 17:45</span><span class="car">▸</span></summary></details><details class="q open" open><summary><span class="op"></span><span class="qt"><b>Front end only, or also the store migration?</b></span><span class="when">2 Dec 09:12</span><span class="car">▸</span></summary>
+<div class="body"><div class="full">Your answer (add a nullable project_key to a store, backfill from pool_run_history, widen paths to Core and CLI) does not fit this item. The Pool page already fetches by project key in the URL, so the cause looks client-side (stale state in pool.js, poolstatus.js and app.js), and the answer names no table.</div>
+<div class="opts">
+<label class="opt rec"><input type="radio" name="o" checked><span><b>Front end only</b><span class="tag2">recommended</span><br><span class="muted">pool.js, poolstatus.js, app.js and web tests; no stored-data risk.</span></span></label>
+<label class="opt"><input type="radio" name="o"><span><b>Also the store migration</b><br><span class="muted">Widen the paths to Core and CLI and add project_key to the store.</span></span></label>
+<label class="opt"><input type="radio" name="o"><span><b>Close the task</b><br><span class="muted">Ends the task; no new triage.</span></span></label>
+</div>
+<div class="row2"><button class="b p">Save answer</button><button class="b">Write my own answer</button></div></div></details></div></div>
+</div>
+<div class="note"><b>Notes for the builder.</b> Static mockup, sketch only: build with the classes and tokens of app.css (docs/ui-tokens.md); the CSS here is not to be copied. Sample data is neutral. Nothing is shown that the task does not ask for.</div>
+</main>
+</body></html>
