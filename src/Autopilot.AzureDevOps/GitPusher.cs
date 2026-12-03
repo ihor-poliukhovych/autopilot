@@ -135,7 +135,7 @@ public sealed class GitPusher(Uri organizationUrl) : IGitPusher
         return heads;
     }
 
-    private static Dictionary<string, string?> AuthEnvironment(AzureDevOpsCredential credential) => new()
+    internal static Dictionary<string, string?> AuthEnvironment(AzureDevOpsCredential credential) => new()
     {
         ["GIT_CONFIG_COUNT"] = "3",
         ["GIT_CONFIG_KEY_0"] = "http.extraHeader",
