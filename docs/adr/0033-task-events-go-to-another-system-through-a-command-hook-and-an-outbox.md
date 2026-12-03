@@ -1,4 +1,4 @@
-# 0032. Task events go to another system through a command hook and an outbox
+# 0033. Task events go to another system through a command hook and an outbox
 
 ## Status
 
@@ -10,7 +10,7 @@ accepted
 
 ## Context
 
-Task 588 (D-077). A team that keeps its tasks in its own system wants to hear when something happens to a task here:
+Task 588 (D-078). A team that keeps its tasks in its own system wants to hear when something happens to a task here:
 queued, started, a pull request, a question for a person, merged, done or failed. Building an API client for every
 tracker is the thing D-025 says not to do before someone asks. The call also runs a command the owner configured and
 decides which environment that command sees, so the secrets rule of D-006 applies.

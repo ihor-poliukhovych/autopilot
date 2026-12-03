@@ -10,7 +10,7 @@ roles: [implementer, reviewer]
 # Task events pushed to another system
 
 When a task with an external id reaches an event in `sync.onChange.events`, the pool runs the owner's command with
-the event as JSON (D-077). What a person sets and the payload: `docs/SYNC.md`.
+the event as JSON (D-078). What a person sets and the payload: `docs/SYNC.md`.
 
 ## How it works
 
