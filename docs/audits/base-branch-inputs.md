@@ -6,6 +6,15 @@ This is a read-only audit. No code was changed. The gaps are listed at the end a
 Roles covered: gate (`MergeGate`, `GateFactsCollector`), triage, implementer (with the red-test step) and
 reviewer. Line numbers are those of this branch at the time of the audit.
 
+## Target design
+
+Every input that decides how a change is judged (project rules, knowledge base entries, rules documents,
+protected and risk paths, tool policy, gate config) comes from the **base branch's commit**, read through git
+(`git show origin/<base>:<path>`), never from the PR branch or the task worktree. This is the design of
+`REVIEW.md` and `approvals.yml` in Claude Ship: a pull request cannot change the rules it is judged by.
+When a file is missing on the base commit, the loader falls back to the built-in default (or an empty
+value), and does not read the PR branch's copy. A rule file that a PR adds is first used after it is merged.
+
 ## Where an input can come from
 
 | Source | Meaning |
