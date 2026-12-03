@@ -159,16 +159,23 @@ public sealed class GreenTestStepTests
     private const string NewRedPath = "tests/NewTests.cs";
 
     /// <summary>The implementer of the fix step runs <paramref name="fix"/> in the worktree and answers with <paramref name="doubts"/>. With <paramref name="writeRed"/> the pipeline runs the red-test step first and the snapshot comes from it.</summary>
-    private static async Task<Setup> CreateAsync(Action<string> fix, string[]? doubts = null, FakeTestRunner? tests = null, bool saveRed = true, bool noCommands = false, bool greenOnly = false, Action<string>? writeRed = null)
+    private static async Task<Setup> CreateAsync(Action<string> fix, string[]? doubts = null, FakeTestRunner? tests = null, bool saveRed = true, bool noCommands = false, bool greenOnly = false, Action<string>? writeRed = null, bool projects = false)
     {
         saveRed &= writeRed is null;
         var repo = new Repo();
-        await repo.InitAsync(new Dictionary<string, string>
+        var initial = new Dictionary<string, string>
         {
             [".gitignore"] = ".autopilot/out/\n",
             ["src/Calc.cs"] = "public static class Calc { }\n",
             [RedPath] = RedText,
-        });
+        };
+        if (projects)
+        {
+            initial["src/App.csproj"] = "<Project Sdk=\"Microsoft.NET.Sdk\" />\n";
+            initial["tests/Calc.Tests.csproj"] = "<Project Sdk=\"Microsoft.NET.Sdk\" />\n";
+        }
+
+        await repo.InitAsync(initial);
         repo.Write(".autopilot/tasks/001-add.md", "# Add numbers\nCalc.Add(a, b) should return a + b.\n");
         if (saveRed)
         {
@@ -398,6 +405,143 @@ public sealed class GreenTestStepTests
         Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
         Assert.Contains("greentest.failed", result.Message, StringComparison.Ordinal);
         Assert.False(Assert.Single(setup.Store.ForTask("001"), r => r.Role == "green-test").Succeeded);
+    }
+
+    private static bool IsTest(string command) => command.StartsWith("fake test", StringComparison.Ordinal) || command.StartsWith("dotnet test", StringComparison.Ordinal);
+
+    [Fact]
+    public async Task One_affected_project_is_built_and_tested_alone()
+    {
+        var setup = await CreateAsync(AddCalc, projects: true);
+        using var repo = setup.Repo;
+
+        var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(["dotnet build \"src/App.csproj\"", "dotnet test \"src/App.csproj\""], setup.Tests.Commands);
+        Assert.DoesNotContain(".slnx", string.Join(' ', setup.Tests.Commands), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Several_affected_projects_are_each_built_and_tested_and_no_project_file_is_written()
+    {
+        var setup = await CreateAsync(worktree =>
+        {
+            AddCalc(worktree);
+            File.WriteAllText(Path.Combine(worktree, "tests", "Helper.cs"), "public static class Helper { }\n");
+        }, projects: true);
+        using var repo = setup.Repo;
+
+        var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(
+            ["dotnet build \"src/App.csproj\"", "dotnet build \"tests/Calc.Tests.csproj\"", "dotnet test \"src/App.csproj\"", "dotnet test \"tests/Calc.Tests.csproj\""],
+            setup.Tests.Commands);
+        Assert.Equal("<Project Sdk=\"Microsoft.NET.Sdk\" />\n", File.ReadAllText(Path.Combine(repo.Root, "src", "App.csproj")));
+    }
+
+    [Fact]
+    public async Task Affected_projects_are_the_nearest_project_file_up_the_folders_and_are_only_read()
+    {
+        using var repo = new Repo();
+        await repo.InitAsync(new Dictionary<string, string>
+        {
+            ["a/App.csproj"] = "<Project />\n",
+            ["a/deep/er/File.cs"] = "x\n",
+            ["a/inner/Inner.csproj"] = "<Project />\n",
+            ["a/inner/File.cs"] = "x\n",
+            ["loose/File.cs"] = "x\n",
+        });
+        var before = Directory.EnumerateFiles(repo.Root, "*", SearchOption.AllDirectories).Where(f => !f.Contains(".git", StringComparison.Ordinal)).Order().ToList();
+
+        var found = AffectedProjects.Find(repo.Root, ["a/deep/er/File.cs", "a/inner/File.cs", "a/deleted/Gone.cs", "loose/File.cs", "a/inner/File.cs"]);
+
+        Assert.Equal(["a/App.csproj", "a/inner/Inner.csproj"], found);
+        Assert.Equal(before, Directory.EnumerateFiles(repo.Root, "*", SearchOption.AllDirectories).Where(f => !f.Contains(".git", StringComparison.Ordinal)).Order().ToList());
+    }
+
+    [Fact]
+    public async Task With_no_project_found_the_configured_full_commands_run()
+    {
+        var setup = await CreateAsync(AddCalc);
+        using var repo = setup.Repo;
+
+        var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(["fake build", "fake test"], setup.Tests.Commands);
+    }
+
+    [Fact]
+    public async Task A_green_test_that_passes_on_the_second_attempt_gives_one_more_fix_round_with_the_failure_output()
+    {
+        var calls = 0;
+        var tests = new FakeTestRunner(command => !(IsTest(command) && Interlocked.Increment(ref calls) == 1));
+        var round = 0;
+        var setup = await CreateAsync(worktree =>
+        {
+            AddCalc(worktree);
+            if (++round == 2)
+            {
+                File.AppendAllText(Path.Combine(worktree, "src", "Calc.cs"), "// second round\n");
+            }
+        }, tests: tests);
+        using var repo = setup.Repo;
+
+        var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(2, setup.Prompts.Count);
+        Assert.Contains("The test command failed", setup.Prompts[1], StringComparison.Ordinal);
+        Assert.Contains("failed", setup.Prompts[1], StringComparison.Ordinal);
+        Assert.Equal(["fake build", "fake test", "fake build", "fake test"], setup.Tests.Commands);
+        var green = Assert.Single(setup.Store.ForTask("001"), r => r.Role == "green-test");
+        Assert.True(green.Succeeded);
+        Assert.Contains("2 attempts", green.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Two_failed_attempts_block_the_step_keep_the_output_and_record_the_attempts()
+    {
+        var tests = new FakeTestRunner(command => !IsTest(command));
+        var round = 0;
+        var setup = await CreateAsync(worktree =>
+        {
+            AddCalc(worktree);
+            File.AppendAllText(Path.Combine(worktree, "src", "Calc.cs"), $"// round {++round}\n");
+        }, tests: tests);
+        using var repo = setup.Repo;
+
+        var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains(result.Decision!.Findings, f => f.RuleId == "greentest.failed");
+        Assert.Equal(2, setup.Prompts.Count);
+        Assert.Equal(["fake build", "fake test", "fake build", "fake test"], setup.Tests.Commands);
+        Assert.True(File.Exists(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), "green-test-test.txt")));
+        var green = Assert.Single(setup.Store.ForTask("001"), r => r.Role == "green-test");
+        Assert.False(green.Succeeded);
+        Assert.Contains("2 attempts", green.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_weakened_red_test_gets_no_extra_attempt_even_when_the_tests_fail()
+    {
+        var tests = new FakeTestRunner(command => !IsTest(command));
+        var setup = await CreateAsync(worktree =>
+        {
+            AddCalc(worktree);
+            Edit(worktree, RedPath, t => t.Replace("Assert.Equal(5, Calc.Add(2, 3))", "Assert.NotNull(Calc.Add(2, 3))", StringComparison.Ordinal));
+        }, tests: tests);
+        using var repo = setup.Repo;
+
+        var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains(result.Decision!.Findings, f => f.RuleId == RedTestGuard.LoosenedRule);
+        Assert.Single(setup.Prompts);
+        Assert.Equal(["fake build", "fake test"], setup.Tests.Commands);
     }
 
     [Theory]
