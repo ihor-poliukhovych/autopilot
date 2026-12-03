@@ -1100,10 +1100,20 @@ Decision:
 - **A run of one task** (`implement`) builds on the branch of the task's release, and its draft pull request targets it.
   A task without a release keeps today's base branch.
 
-Left for the next slices: pool runs per release with `integration/<release>` and the final pull request to the release
-branch (option A of the answer on the task: one release per run, fixed at start), the warning on a draft pull request
-whose target is not the task's release branch, and the Releases section in Settings. The tool still never opens or merges
+Left for the next slice: pool runs per release with `integration/<release>` and the final pull request to the release
+branch (option A of the answer on the task: one release per run, fixed at start). The tool still never opens or merges
 a pull request into a release's main branch.
 
-Consequences: a project without `releases` behaves exactly as before and sends the same requests. The Pool page's counts
-and the header counts of the project switcher are not filtered yet.
+Consequences: a project without `releases` behaves exactly as before and sends the same requests.
+
+Slice 2 (same task), also decided here:
+
+- **Settings has a Releases section** with its own Save button (`PUT /releases`, which runs the same checks as the
+  settings file; nothing is written when one fails). It lists the releases, their iteration, dates and state, and the
+  release new tasks get.
+- **A wrong target is only flagged.** The run's recorded base branch is compared with the branch of the task's own
+  release; a difference shows as a red "Target" line in the run's gate report. A task without a release is not judged.
+  Nothing is changed or blocked.
+- **Counts follow the release.** The Pool task list and its counts take `?release=`; a finished task that is no longer
+  open has no readable release and shows under "All releases" only. The project switcher counts (Inbox and running)
+  use each project's remembered choice, or the current release when none was made.

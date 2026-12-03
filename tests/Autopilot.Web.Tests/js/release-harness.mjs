@@ -54,3 +54,28 @@ if (scenario === 'url') {
     none: m.withRelease('/p/x/inbox', 'none'),
   }));
 }
+
+if (scenario === 'counts') {
+  const store = memory();
+  const unset = m.countsRelease(store, 'a');
+  m.rememberRelease(store, 'a', 'none');
+  const broken = { getItem() { throw new Error('blocked'); } };
+  console.log(JSON.stringify({ unset, saved: m.countsRelease(store, 'a'), other: m.countsRelease(store, 'b'), blocked: m.countsRelease(broken, 'a'),
+    url: m.withRelease('/api/projects/a/counts', m.countsRelease(store, 'a')) }));
+}
+
+if (scenario === 'settings') {
+  const s = await import(pathToFileURL(join(jsDir, 'releasesmodel.js')).href);
+  const view = { releases: [{ name: '7.14', branch: 'release/7.14', iteration: null, start: '2026-04-01', end: '2026-04-30', state: 'current' }], defaultForNewTasks: null };
+  const draft = s.draftOf(view);
+  const clean = s.problemsOf(draft);
+  const untouched = s.sameDraft(draft, s.draftOf(view));
+  draft.items.push(s.blankRelease());
+  const blank = s.problemsOf(draft);
+  Object.assign(draft.items[1], { name: '7.14', branch: 'x', state: 'current', start: '2026-05-02', end: '2026-05-01' });
+  draft.defaultForNewTasks = 'nope';
+  const bad = s.problemsOf(draft);
+  Object.assign(draft.items[1], { name: '7.15', branch: ' release/7.15 ', state: 'upcoming', start: '', end: '', iteration: ' P\\7.15 ' });
+  draft.defaultForNewTasks = '7.15';
+  console.log(JSON.stringify({ clean, untouched, blank, bad, ok: s.problemsOf(draft), payload: s.payloadOf(draft), changed: !s.sameDraft(draft, s.draftOf(view)), emptyView: s.draftOf(null) }));
+}

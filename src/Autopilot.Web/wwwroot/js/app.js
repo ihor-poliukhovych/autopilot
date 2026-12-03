@@ -22,6 +22,7 @@ import { watchBuild } from './build.js';
 import { updateBanner } from './update.js';
 import { projectSwitch } from './projectswitch.js';
 import { loadReleases, releaseSelect, releaseUrl } from './release.js';
+import { countsRelease, withRelease } from './releasemodel.js';
 import { pageTitle } from './projectswitchmodel.js';
 import { rememberProject, startRedirect, touchRecent } from './projectswitchkeys.js';
 import './feedback.js';
@@ -47,7 +48,7 @@ let currentKey = null;
 const switcher = projectSwitch(document.getElementById('project-switch'), {
   onPick: (key) => go(`p/${encodeURIComponent(key)}/${lastTab}`),
   onAdd: () => go('new'),
-  loadCounts: (key) => get(`/projects/${encodeURIComponent(key)}/counts`),
+  loadCounts: (key) => get(withRelease(`/projects/${encodeURIComponent(key)}/counts`, countsRelease(localStorage, key))),
 });
 const status = headerStatus({ chip: document.getElementById('status-chip'), readRuns: key => get(`/projects/${encodeURIComponent(key)}/runs`), readPauses: () => get('/pauses'), readState: () => get('/state'), readCounts: key => get(`/projects/${encodeURIComponent(key)}/counts`), liveIndicator, mountLive, hasLive });
 let state = { projects: [] };

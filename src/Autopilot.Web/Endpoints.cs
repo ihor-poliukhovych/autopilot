@@ -250,12 +250,15 @@ internal static class Endpoints
 
         project.MapGet("/inbox", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAsync(p.Get(key), ct, release));
         project.MapGet("/releases", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.ReleasesAsync(p.Get(key), ct));
+        project.MapPut("/releases", (string key, ReleasesBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.SaveReleasesAsync(p.Get(key), b, ct));
         // The switcher's small counters: what waits for a person (the Inbox list) and what the pool runs now.
-        project.MapGet("/counts", async (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
+        project.MapGet("/counts", async (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
         {
             var scope = p.Get(key);
-            var inbox = await t.InboxAsync(scope, ct).ConfigureAwait(false);
-            return new { inbox = inbox.Count, running = TaskOperations.PoolRunning(scope).Count };
+            // The switcher sends each project's own selection; "current" and an unknown name are resolved here.
+            var selected = t.ResolveRelease(scope, release);
+            var inbox = await t.InboxAsync(scope, ct, selected).ConfigureAwait(false);
+            return new { inbox = inbox.Count, running = await t.PoolRunningInReleaseAsync(scope, selected, ct).ConfigureAwait(false) };
         });
         project.MapGet("/inbox/answered", (string key, bool? all, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAnsweredAsync(p.Get(key), ct, all == true));
 
@@ -305,7 +308,7 @@ internal static class Endpoints
             return await o.ShowAsync(p.Get(key), ct, note).ConfigureAwait(false);
         });
         pool.MapGet("/status", (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.StatusAsync(p.Get(key), ct));
-        pool.MapGet("/tasks", (string key, string? scope, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.TasksAsync(p.Get(key), scope, ct));
+        pool.MapGet("/tasks", (string key, string? scope, string? release, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.TasksAsync(p.Get(key), scope, ct, release));
         pool.MapPut("/settings", (string key, PoolSettingsBody b, ProjectScopes p, PoolOperations o) => o.SaveSettings(p.Get(key), b));
         pool.MapPut("/settings/override", (string key, PoolOverrideBody b, ProjectScopes p, PoolOperations o) => o.SaveOverride(p.Get(key), b));
         pool.MapDelete("/settings/override", (string key, ProjectScopes p, PoolOperations o) => o.ClearOverride(p.Get(key)));
