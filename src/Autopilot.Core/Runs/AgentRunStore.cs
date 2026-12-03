@@ -26,6 +26,9 @@ public static class AgentRunRoles
     /// <summary>The Spec step: requirements, UX and UI requirements and the mockup of a task, before the implementer.</summary>
     public const string Spec = "spec";
 
+    /// <summary>The optional model step that words the review guide, before publish.</summary>
+    public const string ReviewGuide = "review-guide";
+
     /// <summary>True for a step that runs no agent and so has no tokens and no cost.</summary>
     public static bool IsHarnessStep(string role) => role is Gate or Publish or Merge;
 }
