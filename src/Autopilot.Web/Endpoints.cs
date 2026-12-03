@@ -132,6 +132,12 @@ internal static class Endpoints
             p.Get(key);
             return SetupWarningOf(o, SetupWarning.TurnOff(new ProjectRegistry(o.Workspace), key));
         });
+        // The project checklist: done is derived from existing state, skipped is stored per project in the registry settings.
+        project.MapGet("/checklist", (string key, ProjectScopes p) => ProjectChecklist.Build(p.Get(key)));
+        project.MapPost("/checklist/{id}/skip", (string key, string id, ProjectScopes p, WebUiOptions o) =>
+            ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: true));
+        project.MapPost("/checklist/{id}/restore", (string key, string id, ProjectScopes p, WebUiOptions o) =>
+            ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: false));
         project.MapGet("/setup", (string key, ProjectScopes p, SetupService s) => s.Load(p.Get(key)));
         project.MapPut("/setup", (string key, ProjectDraft draft, ProjectScopes p, SetupService s) => s.Save(p.Get(key), draft with { Key = key }));
         project.MapPost("/setup/models", (string key, ProjectDraft draft, ProjectScopes p, SetupService s) =>

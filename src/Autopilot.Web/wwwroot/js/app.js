@@ -25,6 +25,7 @@ import { rememberProject, startRedirect, touchRecent } from './projectswitchkeys
 import './feedback.js';
 import { pauseBanner } from './pausebanner.js';
 import { setupWarning } from './setupwarning.js';
+import { projectChecklist } from './projectchecklist.js';
 headerSwitch();
 // The account pause banner under the header (D-063).
 const headerPause = pauseBanner({ host: document.getElementById('pause-host') });
@@ -141,6 +142,8 @@ async function route() {
         // Each page draws its own columns and its own live indicator (the Pool page in its state bar, #574); the shell reserves none.
         stop = await screen.render({ view: stage, project, key: r.key, rest: r.rest, state, go, refreshState }) || null;
         // Task 644: a project added without a passing build and test shows its setup warning above the Pool page.
+        // Task 321: the project checklist stays above the first pages of a project until every item is done or skipped.
+        if (current === 'inbox' || current === 'tasks') { const checklist = await projectChecklist(r.key); if (checklist && mine === generation) stage.prepend(checklist); }
         if (current === 'pool') { const warning = await setupWarning(r.key); if (warning && mine === generation) stage.prepend(warning); }
       }
     } else if (r.name === 'new') {
