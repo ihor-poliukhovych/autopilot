@@ -14,6 +14,7 @@ public static class EvalCommand
         var caseOption = new Option<string?>("--case") { Description = "Run only this case (its folder name in .autopilot/evals/)." };
         var runsOption = new Option<int?>("--runs") { Description = $"Runs per case. Default: \"runs\" in .autopilot/evals/{EvalCaseLoader.SetFileName}, or {EvalCaseLoader.DefaultRuns}." };
         var keepOption = new Option<bool>("--keep") { Description = "Keep the temporary repositories instead of deleting them after each run." };
+        var baselineOption = new Option<string?>("--baseline") { Description = "An earlier report.json. report.md gets a \"Baseline\" section with the pass rate change per case and the holdout line. It never changes the exit code." };
         var command = new Command(
             "eval",
             "Run the eval cases in .autopilot/evals/ several times each and write a report to .autopilot/out/evals/. Exit code 0 when the eval ran, even with failing cases; 1 when it could not run or stopped on an infrastructure error.")
@@ -21,16 +22,30 @@ public static class EvalCommand
             caseOption,
             runsOption,
             keepOption,
+            baselineOption,
         };
         var flags = new ModelFlags();
         flags.AddTo(command);
         command.SetAction((parse, ct) => RunAsync(
-            projectOption.Resolve(parse), parse.GetValue(caseOption), parse.GetValue(runsOption), parse.GetValue(keepOption), flags.Apply(parse, context), ct));
+            projectOption.Resolve(parse), parse.GetValue(caseOption), parse.GetValue(runsOption), parse.GetValue(keepOption), parse.GetValue(baselineOption), flags.Apply(parse, context), ct));
         return command;
     }
 
-    private static async Task<int> RunAsync(ProjectTarget target, string? caseId, int? runsValue, bool keep, CliContext context, CancellationToken ct)
+    private static async Task<int> RunAsync(ProjectTarget target, string? caseId, int? runsValue, bool keep, string? baselinePath, CliContext context, CancellationToken ct)
     {
+        EvalBaseline? baseline = null;
+        if (baselinePath is not null)
+        {
+            try
+            {
+                baseline = await EvalBaseline.LoadAsync(Path.GetFullPath(baselinePath), ct).ConfigureAwait(false);
+            }
+            catch (InvalidDataException ex)
+            {
+                throw new UsageException("--baseline: " + ex.Message);
+            }
+        }
+
         if (runsValue is { } r && (r < 1 || r > EvalCaseLoader.MaxRuns))
         {
             throw new UsageException($"--runs must be from 1 to {EvalCaseLoader.MaxRuns}.");
@@ -111,7 +126,7 @@ public static class EvalCommand
         });
 
         var result = await runner.RunAsync(cases, runs, ct).ConfigureAwait(false);
-        await EvalReport.WriteAsync(result, output, ct).ConfigureAwait(false);
+        await EvalReport.WriteAsync(result, output, ct, baseline).ConfigureAwait(false);
         await context.Out.WriteAsync(EvalReport.ConsoleSummary(result, output)).ConfigureAwait(false);
         if (keep)
         {
