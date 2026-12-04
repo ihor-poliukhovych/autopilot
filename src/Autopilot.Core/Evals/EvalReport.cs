@@ -29,14 +29,73 @@ public static class EvalReport
         return folder;
     }
 
-    public static async Task WriteAsync(EvalResult result, string folder, CancellationToken ct)
+    public static async Task WriteAsync(EvalResult result, string folder, CancellationToken ct, EvalBaseline? baseline = null)
     {
         Directory.CreateDirectory(folder);
-        await File.WriteAllTextAsync(Path.Combine(folder, MarkdownFileName), Markdown(result), ct).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(folder, MarkdownFileName), Markdown(result, baseline), ct).ConfigureAwait(false);
         await File.WriteAllTextAsync(Path.Combine(folder, JsonFileName), Json(result), ct).ConfigureAwait(false);
     }
 
-    public static string Markdown(EvalResult result)
+    /// <summary>The "Baseline" section: per-case change, the holdout line and a warning when the case sets differ.</summary>
+    public static string BaselineSection(EvalResult result, EvalBaseline baseline)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(baseline);
+        var text = new StringBuilder();
+        var old = baseline.Cases.GroupBy(c => c.Id, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var shared = result.Cases.Where(c => old.ContainsKey(c.Case.Id)).ToList();
+        var missing = baseline.Cases.Where(b => !result.Cases.Any(c => string.Equals(c.Case.Id, b.Id, StringComparison.OrdinalIgnoreCase))).Select(b => b.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var extra = result.Cases.Where(c => !old.ContainsKey(c.Case.Id)).Select(c => c.Case.Id).ToList();
+
+        text.AppendLine("## Baseline");
+        text.AppendLine();
+        if (shared.Count == 0)
+        {
+            text.AppendLine("No case is in both reports.");
+        }
+        else
+        {
+            text.AppendLine("| Case | Split | Baseline | Now | Change |");
+            text.AppendLine("|---|---|---|---|---|");
+            foreach (var c in shared)
+            {
+                var before = Rounded(old[c.Case.Id].PassRate);
+                var now = Rounded(c.PassRate);
+                var change = before is { } b && now is { } n ? SignedPoints(n - b) : "-";
+                text.AppendLine($"| {c.Case.Id} | {c.Case.Split} | {Percent(before)} | {Percent(now)} | {change} |");
+            }
+        }
+
+        text.AppendLine();
+        var holdout = shared.Where(c => c.Case.Split == EvalCaseLoader.HoldoutSplit && Rounded(old[c.Case.Id].PassRate) is not null && Rounded(c.PassRate) is not null).ToList();
+        double? holdoutBefore = holdout.Count == 0 ? null : Math.Round(holdout.Average(c => Rounded(old[c.Case.Id].PassRate)!.Value), 3);
+        double? holdoutNow = holdout.Count == 0 ? null : Math.Round(holdout.Average(c => Rounded(c.PassRate)!.Value), 3);
+        text.AppendLine($"Holdout pass@1 over the {holdout.Count} shared holdout case(s): baseline {Percent(holdoutBefore)}, now {Percent(holdoutNow)}.");
+        text.AppendLine();
+        text.AppendLine(holdoutBefore is { } hb && holdoutNow is { } hn && hn > hb ? "Holdout: better than baseline" : "Holdout: not better than baseline");
+        text.AppendLine();
+
+        if (missing.Count > 0 || extra.Count > 0)
+        {
+            text.AppendLine("**Warning:** the case sets differ. Only cases in both reports are compared.");
+            text.AppendLine();
+            if (missing.Count > 0)
+            {
+                text.AppendLine($"- In the baseline but missing from this run: {string.Join(", ", missing)}");
+            }
+
+            if (extra.Count > 0)
+            {
+                text.AppendLine($"- In this run but not in the baseline: {string.Join(", ", extra)}");
+            }
+
+            text.AppendLine();
+        }
+
+        return text.ToString();
+    }
+
+    public static string Markdown(EvalResult result, EvalBaseline? baseline = null)
     {
         ArgumentNullException.ThrowIfNull(result);
         var n = result.RunsPerCase;
@@ -72,6 +131,8 @@ public static class EvalReport
         text.AppendLine("| Measure | Value |");
         text.AppendLine("|---|---|");
         text.AppendLine($"| pass@1 (mean pass rate over cases) | {Percent(result.PassAt1)} |");
+        text.AppendLine($"| pass@1 tune cases | {Percent(result.TunePassAt1)} |");
+        text.AppendLine($"| pass@1 holdout cases | {Percent(result.HoldoutPassAt1)} |");
         text.AppendLine($"| pass^{n} over cases | {result.CasesAllPassed} of {result.Cases.Count} cases ({Percent(result.PassAllRate)}) |");
         text.AppendLine($"| Runs | {Count(result.TotalRuns)} |");
         text.AppendLine($"| Turns | {Count(result.TotalTurns)} |");
@@ -128,6 +189,11 @@ public static class EvalReport
             text.AppendLine();
         }
 
+        if (baseline is not null)
+        {
+            text.Append(BaselineSection(result, baseline));
+        }
+
         return text.ToString();
     }
 
@@ -148,6 +214,8 @@ public static class EvalReport
                 cases = result.Cases.Count,
                 runs = result.TotalRuns,
                 passAt1 = Round(result.PassAt1),
+                tunePassAt1 = Round(result.TunePassAt1),
+                holdoutPassAt1 = Round(result.HoldoutPassAt1),
                 passAll = Round(result.PassAllRate),
                 casesAllPassed = result.CasesAllPassed,
                 turns = result.TotalTurns,
@@ -157,6 +225,7 @@ public static class EvalReport
             {
                 id = c.Case.Id,
                 workItem = c.Case.WorkItem,
+                split = c.Case.Split,
                 description = c.Case.Description,
                 expect = new
                 {
@@ -265,6 +334,15 @@ public static class EvalReport
     }
 
     private static string Short(string hash) => hash.Length > 12 ? hash[..12] : hash;
+
+    // report.json keeps three decimals, so both sides are compared at that precision.
+    private static double? Rounded(double? value) => value is { } v ? Math.Round(v, 3) : null;
+
+    private static string SignedPoints(double change)
+    {
+        var points = Math.Round(change * 100);
+        return points > 0 ? $"+{points.ToString("0", Invariant)} points" : points < 0 ? $"{points.ToString("0", Invariant)} points" : "no change";
+    }
 
     private static double? Round(double? value) => value is { } v ? Math.Round(v, 3) : null;
 }
