@@ -1204,3 +1204,16 @@ Decision:
 Consequences: a person should check that posting comment text to the pull request is acceptable for their
 organisation, and that threads do not follow edits or deletes. The run number shown on a locked comment is the id of
 the job that took it.
+
+
+## D-082 Research proposals stay in the feature's group (accepted, 2026-12-04)
+
+Context: a research task created its proposals as tasks without a parent, so a feature split into tasks by research
+could not be seen or run as one group; a person had to find the proposals one by one.
+
+Decision: `PipelinePoolResearch` creates each proposal as a child task: in the research task's group when it has one,
+under the research task itself when it has none. The proposals still get the label `proposal` and nothing puts them
+in the pool.
+
+Consequences: a feature is one group page (description, research task, proposals) with one "Run pool for this group".
+The research task stays open, so a person closes it before running the group, or the research runs again.

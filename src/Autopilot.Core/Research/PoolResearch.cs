@@ -25,7 +25,7 @@ public interface IPoolResearch
 /// <summary>
 /// The real <see cref="IPoolResearch"/>. One research run at a time (the usage limit is shared with the other tasks).
 /// The report goes to <c>research/&lt;number&gt;.md</c>; each proposal becomes a task with the label <c>proposal</c> that nothing puts in the pool,
-/// and a comment on the research task names the report. The task stays open: only a person closes it.
+/// in the research task's group (or under the research task when it has no group), and a comment on the research task names the report. The task stays open: only a person closes it.
 /// </summary>
 public sealed class PipelinePoolResearch(IWorkItemSource items, LocalTaskService? tasks, ResearchRunner runner) : IPoolResearch
 {
@@ -45,8 +45,12 @@ public sealed class PipelinePoolResearch(IWorkItemSource items, LocalTaskService
             var result = await runner.RunAsync(workItemId, item.Title, item.Body, ct).ConfigureAwait(false);
             if (tasks is not null && int.TryParse(workItemId, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
             {
+                // The proposals stay with the feature: in the research task's group, or under the research task when it has none.
+                var group = tasks.Get(number) is { } own ? own.ParentNumber ?? own.Number : (int?)null;
                 var created = result.Proposals
-                    .Select(p => tasks.Add(p.Title, p.Description, [ResearchLabels.Proposal], "research").Number)
+                    .Select(p => (group is { } g
+                        ? tasks.AddChild(g, p.Title, p.Description, [ResearchLabels.Proposal], "research")
+                        : tasks.Add(p.Title, p.Description, [ResearchLabels.Proposal], "research")).Number)
                     .ToList();
                 var text = "Report ready: " + result.ReportPath
                     + (result.UnreadSources.Count > 0 ? $" ({result.UnreadSources.Count} source(s) could not be read, named in the report)" : string.Empty)
