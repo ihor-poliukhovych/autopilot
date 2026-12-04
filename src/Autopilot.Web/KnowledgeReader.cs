@@ -73,6 +73,7 @@ public static class KnowledgeReader
         type = n.IsFolder ? "folder" : "entry",
         kind = n.Entry?.Kind,
         title = n.Entry?.Title,
+        summary = n.Entry?.Summary,
         tags = n.Entry?.Tags ?? [],
         children = n.Children.Select(Node).ToList(),
     };
