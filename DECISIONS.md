@@ -1232,3 +1232,17 @@ the first tab differs. The Task tab of a group is the group view (its tasks and 
 
 Consequences: picking a task far down a long list scrolls the page up to the panel, so the clicked row leaves the
 screen; the row stays marked and Close returns to the list. D-045 is superseded; `overflow-anchor: none` stays.
+
+## D-084 A research proposal carries its own acceptance tests (accepted, 2026-12-04)
+
+Context: the research agent wrote the acceptance tests of each proposal only in the report (`research/<n>.md` in the
+workspace, outside the repository) and the proposal task said "Acceptance tests are under task A in the report".
+Triage and the pool master read the task and the repository, never the report, so they had no contract: task 724 was
+parked for a person, and the pool master answered the other three by making up tests of its own.
+
+Decision: each proposal in the research answer has `acceptanceTests` (required in the schema), and the prompt says a
+proposal never refers to the report or to another proposal. `PipelinePoolResearch` writes them into the task as its
+`## Acceptance tests` section (`AcceptanceTestsSection.Render`).
+
+Consequences: a proposal from research is a task triage can mark agent-ready on its own. The report still lists the
+tests for a person who reads it; the task is the copy the agents work from.

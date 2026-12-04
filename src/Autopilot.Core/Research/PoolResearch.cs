@@ -49,8 +49,8 @@ public sealed class PipelinePoolResearch(IWorkItemSource items, LocalTaskService
                 var group = tasks.Get(number) is { } own ? own.ParentNumber ?? own.Number : (int?)null;
                 var created = result.Proposals
                     .Select(p => (group is { } g
-                        ? tasks.AddChild(g, p.Title, p.Description, [ResearchLabels.Proposal], "research")
-                        : tasks.Add(p.Title, p.Description, [ResearchLabels.Proposal], "research")).Number)
+                        ? tasks.AddChild(g, p.Title, ProposalBody(p), [ResearchLabels.Proposal], "research")
+                        : tasks.Add(p.Title, ProposalBody(p), [ResearchLabels.Proposal], "research")).Number)
                     .ToList();
                 var text = "Report ready: " + result.ReportPath
                     + (result.UnreadSources.Count > 0 ? $" ({result.UnreadSources.Count} source(s) could not be read, named in the report)" : string.Empty)
@@ -65,4 +65,10 @@ public sealed class PipelinePoolResearch(IWorkItemSource items, LocalTaskService
             _oneAtATime.Release();
         }
     }
+
+    // The task gets its own acceptance tests: triage and the pool master read the task, never the report.
+    internal static string ProposalBody(ResearchProposal proposal) =>
+        proposal.AcceptanceTests.Count == 0
+            ? proposal.Description
+            : proposal.Description + "\n\n" + AcceptanceTestsSection.Render(proposal.AcceptanceTests);
 }
