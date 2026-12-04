@@ -7,7 +7,8 @@ using Autopilot.Core.Prompts;
 namespace Autopilot.Core.Research;
 
 /// <summary>A follow-up task the research agent suggests. A person accepts or drops it; it never starts by itself.</summary>
-public sealed record ResearchProposal(string Title, string Description);
+/// <summary>A follow-up task the research agent suggests, with the acceptance tests that make it a task of its own.</summary>
+public sealed record ResearchProposal(string Title, string Description, IReadOnlyList<string> AcceptanceTests);
 
 /// <summary>What a research run produced: the report file, what the agent could not read, and its follow-up proposals.</summary>
 public sealed record ResearchResult(string ReportPath, IReadOnlyList<string> UnreadSources, IReadOnlyList<ResearchProposal> Proposals);
@@ -92,9 +93,12 @@ public sealed class ResearchRunner(IAgentRunner runner, string workingDirectory,
             {
                 var t = item.TryGetProperty("title", out var tt) && tt.ValueKind == JsonValueKind.String ? tt.GetString()!.Trim() : string.Empty;
                 var d = item.TryGetProperty("description", out var dd) && dd.ValueKind == JsonValueKind.String ? dd.GetString()!.Trim() : string.Empty;
+                var tests = item.TryGetProperty("acceptanceTests", out var at) && at.ValueKind == JsonValueKind.Array
+                    ? at.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!.Trim()).Where(s => s.Length > 0).ToList()
+                    : [];
                 if (t.Length > 0)
                 {
-                    proposals.Add(new ResearchProposal(t, d));
+                    proposals.Add(new ResearchProposal(t, d, tests));
                 }
             }
         }

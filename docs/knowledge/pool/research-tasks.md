@@ -18,6 +18,9 @@ implementer. It reads the sources named in the task and the repository, and chan
   it could not read.
 - One task per proposal, with the label `proposal`. Nothing puts a proposal in the pool: a person reads the report
   and adds the ones worth doing (for example with "Run pool for this group").
+- Each proposal task carries its own `## Acceptance tests` section and a description that stands alone. Triage and
+  the pool master read the task, never the report, so a proposal that only said "the tests are in the report" was
+  parked for a person (task 724, D-084).
 - A comment on the research task: "Report ready: ..." with the proposal numbers. The research task stays open; only
   a person closes it.
 
