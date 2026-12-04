@@ -18,6 +18,7 @@ public sealed class ClaudeKnowledgeKeeper(IAgentRunner runner, string workingDir
         You get the tasks merged since the last run (text, diff summary, changed paths) and the current entries.
         Propose only what a future agent or person would miss without it:
         - "new-entry": a topic no entry covers. content is the full entry: front matter (title, kind, tags, sources) and a short body.
+          Every new entry has a one-line `summary:` in its front matter that names the symptom or question the entry answers.
           path is a new file under docs/knowledge.
         - "change-entry": an entry is now wrong or incomplete. path is that entry, content is a unified diff against it with
           standard hunk headers that carry line numbers (@@ -start,count +start,count @@), never a section name. Copy the context and
