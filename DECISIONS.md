@@ -1216,4 +1216,5 @@ under the research task itself when it has none. The proposals still get the lab
 in the pool.
 
 Consequences: a feature is one group page (description, research task, proposals) with one "Run pool for this group".
-The research task stays open, so a person closes it before running the group, or the research runs again.
+A group run adds only leaf tasks: a research task without a group becomes the group, so the run takes only its
+proposals; a research task inside a group is a leaf, so a person closes it before the group run, or it runs again.
