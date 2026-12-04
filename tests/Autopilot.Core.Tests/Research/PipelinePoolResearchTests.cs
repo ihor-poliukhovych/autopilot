@@ -91,6 +91,31 @@ public sealed class PipelinePoolResearchTests : IDisposable
     }
 
     [Fact]
+    public async Task A_proposal_of_research_inside_a_group_goes_into_the_same_group()
+    {
+        var feature = _tasks.Add("Feature", "Article link.", ["group"]);
+        var research = _tasks.AddChild(feature.Number, "Research it", "Question.", ["research"]);
+        var adapter = Adapter(new SlowAgent(), new WorkItem(research.Number.ToString(), "Research it", "Question.", ["research"]));
+
+        await adapter.RunAsync(research.Number.ToString(), CancellationToken.None);
+
+        var proposal = Assert.Single(_tasks.List(), t => t.Labels.Contains("proposal"));
+        Assert.Equal(feature.Number, proposal.ParentNumber);
+    }
+
+    [Fact]
+    public async Task A_proposal_of_research_outside_a_group_goes_under_the_research_task()
+    {
+        var research = _tasks.Add("Research it", "Question.", ["research"]);
+        var adapter = Adapter(new SlowAgent(), new WorkItem(research.Number.ToString(), "Research it", "Question.", ["research"]));
+
+        await adapter.RunAsync(research.Number.ToString(), CancellationToken.None);
+
+        var proposal = Assert.Single(_tasks.List(), t => t.Labels.Contains("proposal"));
+        Assert.Equal(research.Number, proposal.ParentNumber);
+    }
+
+    [Fact]
     public async Task The_research_task_gets_a_comment_with_the_report_path_and_stays_open()
     {
         var research = _tasks.Add("Research it", "Question.", ["research"]);
