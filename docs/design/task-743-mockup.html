@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 743 mockup: Knowledge tree, summary line under the entry title</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root and dark :root[data-theme="dark"]). */
+:root, .theme-light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b; --blue: #0078d4; --link: #0062ad;
+  --amber: #c87d0a; --amber-text: #8a5300; --sel: rgba(0, 120, 212, .08); --shadow: 0 1px 2px rgba(0, 0, 0, .06);
+  --sp-2: 2px; --sp-4: 4px; --sp-6: 6px; --sp-8: 8px; --sp-10: 10px; --sp-12: 12px; --sp-16: 16px; --sp-20: 20px;
+  --radius-panel: 8px; --radius-control: 6px; --radius-pill: 999px;
+  --fs-body: 13px; --fs-label: 10.5px; --fs-sm: 12px; --fs-lg: 15px;
+  --sans: Overpass, "Segoe UI", system-ui, sans-serif;
+  --h-control: 32px; --h-touch: 44px;
+  color-scheme: light;
+}
+.theme-dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d; --blue: #4fa3e3; --link: #4fa3e3;
+  --amber: #f1a940; --amber-text: #f1a940; --sel: rgba(79, 163, 227, .10); --shadow: 0 1px 0 rgba(0, 0, 0, .25);
+  color-scheme: dark;
+}
+.theme-light, .theme-dark { --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent); }
+.phone { --fs-body: 14px; --h-control: 44px; }
+
+* { box-sizing: border-box; }
+body { margin: 0; background: #8a8886; font: 14px/1.5 var(--sans); }
+.board { display: flex; flex-wrap: wrap; gap: 24px; padding: 24px; align-items: flex-start; }
+.frame { background: var(--page); color: var(--text); padding: 16px; border-radius: 10px; }
+.frame > .cap { font-size: var(--fs-sm); color: var(--muted); margin: 0 0 8px; font-weight: 700; }
+.w-desk { width: 372px; }
+.w-phone { width: 375px; }
+
+/* existing classes (app.css) */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--shadow); }
+.kb-tree-card { padding: 0; overflow: hidden; }
+.kb-head { display: flex; align-items: center; gap: var(--sp-8); padding: var(--sp-8) var(--sp-10); border-bottom: 1px solid var(--line); }
+.kb-head h2 { margin: 0; font-size: var(--fs-lg); font-weight: 800; }
+.tree { --tree-indent: 30px; }
+.tree-row { position: relative; display: flex; align-items: center; gap: var(--sp-6); min-height: var(--h-control); height: var(--h-control); padding: 0 var(--sp-8) 0 calc(var(--sp-8) + var(--depth, 0) * var(--tree-indent)); font-size: var(--fs-body); border-left: 3px solid transparent; cursor: pointer; min-width: 0; }
+.tree-row::before { content: ""; position: absolute; left: calc(var(--sp-8) + 7px); top: 0; bottom: 0; width: calc(var(--depth, 0) * var(--tree-indent)); background: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px var(--tree-indent)); opacity: .6; pointer-events: none; }
+.tree-row:hover, .tree-row.hover { background: var(--raised); }
+.tree-row.selected { border-left-color: var(--blue); background: var(--sel); }
+.tree-row.focus { outline: 2px solid var(--blue); outline-offset: -2px; }
+.tree-chevron { width: 12px; color: var(--muted); }
+.tree-icon { flex: 0 0 auto; color: var(--muted); }
+.tree-group .tree-icon { color: var(--blue); }
+.tree-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-group .tree-title { font-weight: 700; }
+.tree-count { flex: 0 0 auto; min-width: 18px; text-align: center; font-size: var(--fs-label); color: var(--muted); background: var(--line-soft); border-radius: var(--radius-pill); padding: 0 var(--sp-6); }
+.tree-tag { flex: 0 0 auto; font-size: var(--fs-label); line-height: 1.5; padding: 0 var(--sp-6); border-radius: var(--radius-pill); background: var(--line-soft); color: var(--muted); white-space: nowrap; max-width: 7rem; overflow: hidden; text-overflow: ellipsis; }
+.tree-tag.pending { background: var(--amber-soft); color: var(--amber-text); }
+
+/* NEW (task 743): an entry row with a summary is two lines; the text column holds title + muted summary. */
+.kb-tree .tree-entry.has-summary { height: auto; padding-top: var(--sp-4); padding-bottom: var(--sp-4); }
+.kb-entry-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.kb-entry-text .tree-title { flex: none; line-height: 1.3; }
+.kb-entry-summary { font-size: var(--fs-sm); line-height: 1.3; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.tip { display: inline-block; margin: 4px 0 0 60px; padding: 2px 6px; font-size: 11px; background: var(--text); color: var(--surface); border-radius: 4px; max-width: 280px; }
+.note { font-size: var(--fs-sm); color: var(--muted); margin: 8px 0 0; max-width: 340px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-group" viewBox="0 0 16 16"><path d="M2.5 3.5h4l1.5 1.5h5.5v7.5h-11z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-entry" viewBox="0 0 16 16"><path d="M4.5 2h5l3 3v9h-8zM9.5 2v3h3M6.5 8h4M6.5 10.5h4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></symbol>
+</svg>
+
+<div class="board">
+
+<!-- ============ LIGHT, desktop ============ -->
+<section class="frame theme-light w-desk">
+  <p class="cap">Light · desktop (left column)</p>
+  <div class="card kb-tree-card">
+    <div class="kb-head"><h2>Knowledge</h2></div>
+    <div class="tree kb-tree" role="tree" aria-label="Knowledge entries by kind">
+      <!-- System group: generated pages, no summary line -->
+      <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="true" style="--depth:0"><span class="tree-chevron">▾</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg><span class="tree-title">System</span><span class="tree-count">2</span></div>
+      <div class="tree-row tree-entry" role="treeitem" aria-level="2" style="--depth:1" title="system/index"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Index</span></div>
+      <div class="tree-row tree-entry" role="treeitem" aria-level="2" style="--depth:1" title="system/log"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Change log</span></div>
+
+      <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="true" style="--depth:0"><span class="tree-chevron">▾</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg><span class="tree-title">Rules</span><span class="tree-count">3</span></div>
+      <!-- with summary -->
+      <div class="tree-row tree-entry has-summary" role="treeitem" aria-level="2" style="--depth:1" title="Every public method has a test that names the behaviour"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="kb-entry-text"><span class="tree-title">Testing conventions</span><span class="kb-entry-summary">Every public method has a test that names the behaviour</span></span><span class="tree-tag">tests</span></div>
+      <!-- selected, with summary -->
+      <div class="tree-row tree-entry has-summary selected" role="treeitem" aria-level="2" aria-selected="true" aria-current="page" style="--depth:1" title="Tests fail only under load"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="kb-entry-text"><span class="tree-title">Flaky integration tests</span><span class="kb-entry-summary">Tests fail only under load</span></span></div>
+      <!-- without summary: unchanged one-line row -->
+      <div class="tree-row tree-entry" role="treeitem" aria-level="2" style="--depth:1" title="docs/knowledge/rules/naming.md"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Naming</span><span class="tree-tag">style</span></div>
+
+      <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="true" style="--depth:0"><span class="tree-chevron">▾</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg><span class="tree-title">Notes</span><span class="tree-count">2</span></div>
+      <!-- hover + long summary cut with ellipsis, tooltip shows the full text -->
+      <div class="tree-row tree-entry has-summary hover" role="treeitem" aria-level="2" style="--depth:1" title="How the nightly export picks the files to send, what it skips and how to run it again by hand"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="kb-entry-text"><span class="tree-title">Nightly export</span><span class="kb-entry-summary">How the nightly export picks the files to send, what it skips and how to run it again by hand</span></span><span class="tree-tag pending">Pending</span></div>
+      <span class="tip">How the nightly export picks the files to send, what it skips and how to run it again by hand</span>
+      <!-- keyboard focus -->
+      <div class="tree-row tree-entry has-summary focus" role="treeitem" aria-level="2" style="--depth:1" title="Where the release checklist lives"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="kb-entry-text"><span class="tree-title">Release steps</span><span class="kb-entry-summary">Where the release checklist lives</span></span></div>
+
+      <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="false" style="--depth:0"><span class="tree-chevron">▸</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg><span class="tree-title">Glossary</span><span class="tree-count">5</span></div>
+    </div>
+  </div>
+  <p class="note">States shown: summary row, selected, no summary (unchanged), hovered with a long summary cut by an ellipsis and its tooltip, keyboard focus ring. Group and System rows unchanged.</p>
+</section>
+
+<!-- ============ DARK, desktop ============ -->
+<section class="frame theme-dark w-desk">
+  <p class="cap">Dark · desktop (left column)</p>
+  <div class="card kb-tree-card">
+    <div class="kb-head"><h2>Knowledge</h2></div>
+    <div class="tree kb-tree" role="tree" aria-label="Knowledge entries by kind">
+      <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="true" style="--depth:0"><span class="tree-chevron">▾</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg><span class="tree-title">System</span><span class="tree-count">2</span></div>
+      <div class="tree-row tree-entry" role="treeitem" aria-level="2" style="--depth:1"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Index</span></div>
+      <div class="tree-row tree-entry" role="treeitem" aria-level="2" style="--depth:1"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Change log</span></div>
+      <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="true" style="--depth:0"><span class="tree-chevron">▾</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg><span class="tree-title">Rules</span><span class="tree-count">3</span></div>
+      <div class="tree-row tree-entry has-summary" role="treeitem" aria-level="2" style="--depth:1" title="Every public method has a test that names the behaviour"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="kb-entry-text"><span class="tree-title">Testing conventions</span><span class="kb-entry-summary">Every public method has a test that names the behaviour</span></span><span class="tree-tag">tests</span></div>
+      <div class="tree-row tree-entry has-summary selected" role="treeitem" aria-level="2" aria-selected="true" style="--depth:1" title="Tests fail only under load"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="kb-entry-text"><span class="tree-title">Flaky integration tests</span><span class="kb-entry-summary">Tests fail only under load</span></span></div>
+      <div class="tree-row tree-entry" role="treeitem" aria-level="2" style="--depth:1"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Naming</span><span class="tree-tag">style</span></div>
+      <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="true" style="--depth:0"><span class="tree-chevron">▾</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg><span class="tree-title">Notes</span><span class="tree-count">2</span></div>
+      <div class="tree-row tree-entry has-summary hover" role="treeitem" aria-level="2" style="--depth:1" title="How the nightly export picks the files to send, what it skips and how to run it again by hand"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="kb-entry-text"><span class="tree-title">Nightly export</span><span class="kb-entry-summary">How the nightly export picks the files to send, what it skips and how to run it again by hand</span></span><span class="tree-tag pending">Pending</span></div>
+      <div class="tree-row tree-entry has-summary focus" role="treeitem" aria-level="2" style="--depth:1"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="kb-entry-text"><span class="tree-title">Release steps</span><span class="kb-entry-summary">Where the release checklist lives</span></span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ PHONE 375px, light and dark ============ -->
+<section class="frame theme-light w-phone phone">
+  <p class="cap">Light · 375px phone (list screen, rows ≥ 44px)</p>
+  <div class="card kb-tree-card">
+    <div class="kb-head"><h2>Knowledge</h2></div>
+    <div class="tree kb-tree" role="tree">
+      <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="true" style="--depth:0;height:auto;min-height:44px"><span class="tree-chevron">▾</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg><span class="tree-title">Rules</span><span class="tree-count">3</span></div>
+      <div class="tree-row tree-entry has-summary" role="treeitem" aria-level="2" style="--depth:1;min-height:44px" title="Every public method has a test that names the behaviour"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="kb-entry-text"><span class="tree-title">Testing conventions</span><span class="kb-entry-summary">Every public method has a test that names the behaviour</span></span><span class="tree-tag">tests</span></div>
+      <div class="tree-row tree-entry has-summary selected" role="treeitem" aria-level="2" style="--depth:1;min-height:44px"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="kb-entry-text"><span class="tree-title">Flaky integration tests</span><span class="kb-entry-summary">Tests fail only under load</span></span></div>
+      <div class="tree-row tree-entry" role="treeitem" aria-level="2" style="--depth:1;height:auto;min-height:44px"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Naming</span><span class="tree-tag">style</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="frame theme-dark w-phone phone">
+  <p class="cap">Dark · 375px phone</p>
+  <div class="card kb-tree-card">
+    <div class="kb-head"><h2>Knowledge</h2></div>
+    <div class="tree kb-tree" role="tree">
+      <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="true" style="--depth:0;height:auto;min-height:44px"><span class="tree-chevron">▾</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg><span class="tree-title">Rules</span><span class="tree-count">3</span></div>
+      <div class="tree-row tree-entry has-summary" role="treeitem" aria-level="2" style="--depth:1;min-height:44px"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="kb-entry-text"><span class="tree-title">Testing conventions</span><span class="kb-entry-summary">Every public method has a test that names the behaviour</span></span><span class="tree-tag">tests</span></div>
+      <div class="tree-row tree-entry has-summary selected" role="treeitem" aria-level="2" style="--depth:1;min-height:44px"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="kb-entry-text"><span class="tree-title">Flaky integration tests</span><span class="kb-entry-summary">Tests fail only under load</span></span></div>
+      <div class="tree-row tree-entry" role="treeitem" aria-level="2" style="--depth:1;height:auto;min-height:44px"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Naming</span><span class="tree-tag">style</span></div>
+    </div>
+  </div>
+</section>
+
+</div>
+</body>
+</html>
