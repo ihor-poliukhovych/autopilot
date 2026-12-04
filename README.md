@@ -293,6 +293,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
     - `autopilot kb proposals accept`: Apply a pending proposal to the knowledge base files as an uncommitted change
     - `autopilot kb proposals reject`: Reject a pending proposal
   - `autopilot kb migrate-context`: Turn every file of the "context" setting into a knowledge entry (kind context, always true, full text, origin path)
+  - `autopilot kb keeper-stats`: Show accepted, rejected and pending proposals and the acceptance rate for each knowledge keeper prompt version
   - `autopilot kb keeper`: Run the knowledge keeper now: it reads the tasks merged since its last run and stores proposals
 - `autopilot models`: Model and effort selection
   - `autopilot models show`: Print the resolved model and effort of each role, and whether each came from the task, the pool, the project or the built-in default
