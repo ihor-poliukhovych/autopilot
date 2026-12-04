@@ -84,7 +84,7 @@ The number of runs per case is `--runs N`, else `runs` in the optional
 ## Report
 
 ```
-autopilot eval [--case <id>] [--runs N] [--keep] [--project <folder>]
+autopilot eval [--case <id>] [--runs N] [--keep] [--baseline <report.json>] [--project <folder>]
 ```
 
 `autopilot eval` writes `.autopilot/out/evals/<yyyyMMdd-HHmmss>/report.md` and `report.json`, prints
@@ -98,6 +98,25 @@ a short summary, and keeps each run's agent logs, gate files and hidden test log
   total turns, total tokens;
 - the model per role, the tool version, the snapshot (hash of the copied files) and the date;
 - a "Failures" section with every failed run and its reasons.
+
+### Comparing with a baseline
+
+```
+autopilot eval --baseline <path to an earlier report.json>
+```
+
+report.md gets a "Baseline" section: for each case in both reports, the baseline pass rate, the new one and
+the change in percentage points. Then one of two lines:
+
+- `Holdout: better than baseline` only when holdout pass@1 over the holdout cases present in both reports
+  is strictly higher than in the baseline (compared at the three decimals report.json keeps);
+- `Holdout: not better than baseline` in every other case (equal, lower, or no shared holdout case).
+
+When the case sets differ, a **Warning** lists the cases that are in the baseline but missing from this
+run, and the cases that are in this run but not in the baseline. Only shared cases are compared.
+
+The comparison only reports. The exit code is the same with and without `--baseline`; a baseline file
+that cannot be read or is not a report.json is a usage error (exit code 2) before any run starts.
 
 Turns and tokens come from each run's `runs.jsonl`, per role. Runs that stopped on an
 infrastructure error are not graded: pass rate and means use the graded runs only, and pass^N is
