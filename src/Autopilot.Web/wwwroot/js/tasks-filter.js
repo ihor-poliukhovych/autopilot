@@ -91,10 +91,12 @@ export function chipOptions(entries, groups, cards, jobs) {
   };
 }
 
-/** The tree with only the matching tasks and the groups that hold one. */
+/** The tree with only the matching tasks, the groups that hold one, and a matching group with all its tasks. */
 export function pruneTree(nodes, keep) {
   const out = [];
   for (const n of nodes || []) {
+    // A group found by itself (its number or title) shows with all its tasks; otherwise only the branches holding a match.
+    if (n.counts && keep.has(String(n.id))) { out.push(n); continue; }
     const children = pruneTree(n.children, keep);
     if (n.counts ? children.length : (keep.has(String(n.id)) || children.length)) out.push({ ...n, children });
   }

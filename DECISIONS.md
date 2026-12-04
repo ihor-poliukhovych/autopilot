@@ -408,7 +408,7 @@ stage and how long it has run.
 
 Consequences: one more read of the pool slots per list read (a small table).
 
-## D-045 Opening a task never moves the list (accepted, 2026-11-29)
+## D-045 Opening a task never moves the list (superseded by D-083, 2026-12-04)
 
 In a long Pipeline or Tasks list, a click on a task opened its panel at the top of the right column, far above the
 row. A panel taller than the screen does not stick, so nothing seemed to happen until the person scrolled up, and the
@@ -1218,3 +1218,17 @@ in the pool.
 Consequences: a feature is one group page (description, research task, proposals) with one "Run pool for this group".
 A group run adds only leaf tasks: a research task without a group becomes the group, so the run takes only its
 proposals; a research task inside a group is a leaf, so a person closes it before the group run, or it runs again.
+
+## D-083 One task panel at the top, and a group is found and opened like a task (accepted, 2026-12-04)
+
+Context: D-045 opened the panel level with the view. On the Tasks page the list changes shape when a task opens, so
+the panel landed in the middle of the page. A group opened in its own panel without the Pipeline and System diff
+tabs, and the Tasks search counted a group found by its number but drew no row for it.
+
+Decision: the panel always shows at the top of its column; when that top is above the screen the page scrolls up to
+it (`revealPanel` in `pipeline.js`). Tasks and Pipeline open the same tabbed panel for a task and for a group; only
+the first tab differs. The Task tab of a group is the group view (its tasks and buttons, `renderTaskTab` in
+`tasks.js`). A search that matches a group shows the group row with all its tasks.
+
+Consequences: picking a task far down a long list scrolls the page up to the panel, so the clicked row leaves the
+screen; the row stays marked and Close returns to the list. D-045 is superseded; `overflow-anchor: none` stays.

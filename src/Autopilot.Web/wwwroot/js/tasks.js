@@ -8,7 +8,7 @@ import { defaultFilter, isChanged, isFiltered, taskEntries, matches, chipOptions
 import { expandedStore, findNode } from './tree.js';
 import { parseEditRoute, renderShell, shellOptions } from './taskedit.js';
 import { taskActions } from './taskedit-actions.js';
-import { detailPanel, needsAnswer, questionBlock, replaceHash, placePanel, runningOf, poolStateOf, phoneWidth } from './pipeline.js';
+import { detailPanel, needsAnswer, questionBlock, replaceHash, revealPanel, runningOf, poolStateOf, phoneWidth } from './pipeline.js';
 import { descriptionNodes, imageInput } from './attachments.js';
 import { parseAcceptance, composeBody, acceptanceField, acceptanceBlock } from './acceptance.js';
 import { commentsSection } from './taskcomments.js';
@@ -46,8 +46,8 @@ export async function render(ctx) {
     // The narrow list has other rows than the table: draw them again when the list changes shape.
     if (wasNarrow !== !!sel.id && sel.data && sel.repaint) sel.repaint(); else sel.paintList();
     await sel.loadDetail();
-    // The task opens level with the view; the list is not moved (D-045, panelOffset( in pipeline.js).
-    if (sel.id) placePanel(right);
+    // The panel shows at the top of its column; a task picked far down the list scrolls the page up to it (D-083).
+    if (sel.id) revealPanel(right);
   };
   sel.loadDetail = async () => {
     clear(right);
@@ -59,10 +59,8 @@ export async function render(ctx) {
       right.append(renderShell(sel.id, opts));
       return;
     }
-    const group = findNode(sel.tree || [], sel.id);
     const box = h('div', { class: 'stack' });
     right.append(box);
-    if (group && group.counts) { await renderGroupPanel({ ...ctx, view: box }, group, sel.tree, select, async () => { await sel.reloadList?.(); await sel.loadDetail(); }); return; }
     await renderTaskPanel({ ...ctx, view: box }, sel, () => sel.reloadList?.());
   };
   sel.open = select;
@@ -81,7 +79,21 @@ function allGroups(nodes, out = []) {
   return out;
 }
 
-/** Right pane for a group row: kind, title, description, progress, direct children and the three group buttons. */
+/**
+ * The Task tab of the shared panel (D-036) on both pages: a group shows its description, progress, buttons and the
+ * tasks inside it; any other task shows its detail. `tree` is read when the page has none (the Pipeline page);
+ * `open(id)` opens a linked task or a task of the group in the same panel.
+ */
+export async function renderTaskTab(ctx, id, changed, { tree = null, open = null } = {}) {
+  const t = tree || await get(`${base(ctx.key)}/tasks/tree`).catch(() => []);
+  const group = findNode(t || [], id);
+  // After a change inside the group (a new task or sub-group, a move) the tab is drawn again from a fresh tree.
+  const again = async () => { await changed?.(); clear(ctx.view); await renderTaskTab(ctx, id, changed, { open }); };
+  if (group && group.counts) return renderGroupPanel(ctx, group, t, open || (() => {}), again);
+  return renderDetail(ctx, id, changed, { inPanel: true, titles: treeTitles(t), open });
+}
+
+/** A group's Task tab: description, progress, direct children and the group buttons (the panel shows number and title). */
 async function renderGroupPanel(ctx, group, tree, select, changed) {
   const { view, key } = ctx;
   const holder = h('div', { class: 'stack group-panel', 'data-part': 'group-detail' });
@@ -172,9 +184,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
   };
 
   holder.append(
-    h('div', { class: 'page-head' }, h('div', {},
-      h('div', { class: 'row' }, h('span', { class: 'chip tree-kind' }, group.kind || 'group'), h('span', { class: 'inbox-id' }, `#${group.id}`)),
-      h('h1', {}, group.title))),
+    h('div', { class: 'row' }, h('span', { class: 'chip tree-kind' }, group.kind || 'group')),
     h('div', { class: 'card stack' },
       h('p', { class: 'prewrap group-description' }, description ? descriptionNodes(description, key) : 'No description.'),
       h('div', { class: 'row' },
@@ -634,7 +644,7 @@ async function renderTaskPanel(ctx, sel, changed) {
   };
   paint();
   refresh().then(paint).catch(() => {});
-  await renderDetail({ ...ctx, view: taskBody }, id, changed, { inPanel: true, titles: treeTitles(sel.tree), open: sel.open });
+  await renderTaskTab({ ...ctx, view: taskBody }, id, changed, { tree: sel.tree, open: sel.open });
   try { steps = await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`); } catch { steps = null; }
   // Repaint only when the steps show: on the Pipeline tab, or a running step that adds it. The Task tab keeps its form.
   if (steps && ((state.tab && state.tab !== 'task') || (steps.live && !card))) paint();

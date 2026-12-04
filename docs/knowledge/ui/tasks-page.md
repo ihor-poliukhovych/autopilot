@@ -29,7 +29,8 @@ one table (D-042) in the new look (D-050, D-053). It builds on the shared base (
   sort and the flat toggle work on that copy in the page (`tasks-filter.js`) and send no request; the search follows
   `TaskQuery` (title words, or the exact `#id`).
 - The page opens on State = Open, so closed tasks show only when Closed is ticked. Clear goes back to that.
-- A filtered tree keeps a group when a task inside it matches (`pruneTree`). Depends-on labels are not chips; they show
+- A filtered tree keeps a group when a task inside it matches, and a group found by its own number or title with all
+  its tasks (`pruneTree`, D-083). Depends-on labels are not chips; they show
   as "Depends on".
 - The column header is the shared `sortHeader`: Task (number), Triage, Autopilot steps (how far), Updated. No sort keeps
   the server's order; a sort orders siblings inside each group.
@@ -55,7 +56,9 @@ one table (D-042) in the new look (D-050, D-053). It builds on the shared base (
 
 ## A task open
 
-- A row click or Enter opens the shared panel (D-036) on its Task tab and sets `#/p/{key}/tasks/{id}`. The grid is
+- A row click or Enter opens the shared panel (D-036) on its Task tab and sets `#/p/{key}/tasks/{id}`. A group opens
+  in the same panel; its Task tab is the group view (`renderTaskTab`). The panel shows at the top of its column and the
+  page scrolls up to it when that top is above the screen (D-083). The grid is
   `340px minmax(0, 1fr)`: the list is 340 px, the same as the Pipeline list, and the panel takes the rest (D-068,
   it was 1 part to 2 in D-053). Below 900 px the panel replaces the list.
 - The list is a one-line tree (task 586), drawn by `treeTaskRow` in `js/task-row.js` on `.tree-row` (height

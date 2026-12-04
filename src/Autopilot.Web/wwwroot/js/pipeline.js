@@ -53,22 +53,13 @@ const cardOf = (tasks, item) => (tasks.cards && tasks.cards[item.id]) || EMPTY_C
 const labelsOf = (item, c) => item.labels || c.labels || [];
 
 /**
- * How far down its column the detail panel starts so a task opened from a long list shows level with the view: 16 px
- * under the top of the screen, never above the column (D-045). columnTop and scrollTop are page coordinates.
+ * A panel just opened shows at the top of its column (D-083). When that top is above the screen (a task picked far down
+ * a long list), the page scrolls up so the panel is seen from its first line; otherwise nothing moves.
  */
-export function panelOffset(columnTop, scrollTop, gap = 16) {
-  return Math.max(0, Math.round(scrollTop + gap - columnTop));
-}
-
-/**
- * Places the panel of a task just opened level with the view, so the list stays where it is and the page never scrolls.
- * It is measured from its column's top, so an earlier offset does not count.
- */
-export function placePanel(panel) {
-  if (!panel || typeof panel.getBoundingClientRect !== 'function' || !panel.style) return;
-  panel.style.marginTop = '0px';
-  const y = globalThis.scrollY || 0;
-  panel.style.marginTop = `${panelOffset(panel.getBoundingClientRect().top + y, y)}px`;
+export function revealPanel(panel, gap = 16) {
+  if (!panel || typeof panel.getBoundingClientRect !== 'function' || typeof globalThis.scrollBy !== 'function') return;
+  const top = panel.getBoundingClientRect().top;
+  if (top < 0) globalThis.scrollBy(0, Math.round(top - gap));
 }
 
 /**
@@ -893,8 +884,9 @@ export async function render({ view, key, rest, go }) {
         const id = String(sel.id);
         const holder = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Loading the task…'));
         taskTab = { id, element: holder };
-        // The Task tab is the Tasks page's own detail (one panel for both pages, D-036).
-        import('./tasks.js').then(m => m.renderDetail({ view: clear(holder), key }, id, () => load().catch(() => {}), { inPanel: true }))
+        // The Task tab is the Tasks page's own (one panel for both pages, D-036): a group shows its tasks, a click opens one here.
+        const open = to => { const it = tasks.items.find(i => String(i.id) === String(to)); if (it) select(it); };
+        import('./tasks.js').then(m => m.renderTaskTab({ view: clear(holder), key }, id, () => load().catch(() => {}), { open }))
           .catch(e => { clear(holder).append(h('div', { class: 'banner bad' }, e.message)); });
       }
       if (sel) detail.append(detailPanel(key, sel, c, tabState, () => paintDetail(true), jobs, load, steps.get(String(sel.id)),
@@ -920,7 +912,7 @@ export async function render({ view, key, rest, go }) {
       requestAnimationFrame(() => {
         const after = rowTop(list, id);
         if (!wasCompact && before !== null && after !== null && typeof globalThis.scrollBy === 'function') globalThis.scrollBy(0, after - before);
-        keepStickyFit(detail); placePanel(detail);
+        keepStickyFit(detail); revealPanel(detail);
       });
       loadSteps(item.id).then(ok => { if (ok && String(selected) === id) paintDetail(true); });
     };
