@@ -78,6 +78,30 @@ public sealed class KbCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Keeper_stats_prints_a_row_per_version_with_the_acceptance_rate()
+    {
+        var (_, store) = await RegisteredAsync();
+        Assert.Contains("No knowledge base proposals", (await RunAsync("kb", "keeper-stats", "--project", "demo")).Out);
+
+        KbProposal Make(string name, string version) =>
+            store.Add(new KbProposal(KbProposalKind.NewEntry, $"docs/knowledge/{name}.md", "# " + name, ["5"]) { KeeperPromptVersion = version })!;
+        store.Accept(Make("a1", "aaaaaaaaaaaa").Id);
+        store.Accept(Make("a2", "aaaaaaaaaaaa").Id);
+        store.Reject(Make("a3", "aaaaaaaaaaaa").Id);
+        Make("a4", "aaaaaaaaaaaa");
+        Make("b1", "bbbbbbbbbbbb");
+        var empty = Make("p1", "");
+
+        var result = await RunAsync("kb", "keeper-stats", "--project", "demo");
+        Assert.Equal(0, result.Exit);
+        var lines = result.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        Assert.Equal(["aaaaaaaaaaaa", "2", "1", "1", "0.67"], lines.Single(l => l.StartsWith("aaaaaaaaaaaa", StringComparison.Ordinal)).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        Assert.Equal(["bbbbbbbbbbbb", "0", "0", "1", "-"], lines.Single(l => l.StartsWith("bbbbbbbbbbbb", StringComparison.Ordinal)).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        Assert.Equal(["(none)", "0", "0", "1", "-"], lines.Single(l => l.StartsWith("(none)", StringComparison.Ordinal)).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        Assert.NotNull(empty);
+    }
+
+    [Fact]
     public async Task Proposals_accept_writes_files_without_committing_and_reject_keeps_a_record()
     {
         var (repo, store) = await RegisteredAsync();

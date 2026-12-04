@@ -176,6 +176,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot kb proposals reject` | Reject a pending proposal. No file changes; an equal proposal is not proposed again. |
 | `autopilot kb migrate-context` | Turn every file of the "context" setting into a knowledge entry (kind context, always true, full text, origin path). Removes the setting only after every entry is written; never deletes the original files. |
 | `autopilot kb keeper` | Run the knowledge keeper now: it reads the tasks merged since its last run and stores proposals. It skips when nothing was merged and stops when the pool's agent run budget is used up. It never writes knowledge base files. |
+| `autopilot kb keeper-stats` | One row per knowledge keeper prompt version (12 hex characters of the SHA-256 of its system prompt plus schema; `(none)` for a person's proposals or ones made before the version was stored): accepted, rejected, pending and the acceptance rate accepted / (accepted + rejected), `-` when both are 0. |
 | `autopilot models` | Model and effort selection. |
 | `autopilot models show` | Print the resolved model and effort of each role, and whether each came from the task, the pool, the project or the built-in default. |
 | `autopilot notify` | Notifications to outside tools. |

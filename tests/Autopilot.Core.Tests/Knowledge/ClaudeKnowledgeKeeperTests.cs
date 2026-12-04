@@ -85,6 +85,53 @@ public sealed class ClaudeKnowledgeKeeperTests : IDisposable
     }
 
     [Fact]
+    public async Task A_proposal_from_the_keeper_stores_the_prompt_version_and_a_person_s_has_none()
+    {
+        var agent = new FakeAgent(ThreeKinds);
+        var keeper = new ClaudeKnowledgeKeeper(agent, _temp, Path.Combine(_temp, "runs"));
+        var store = new KbProposalStore(new Ws(Path.Combine(_temp, "ws")), "demo");
+        var run = new KbMaintenanceRun(new FakeSource(Merged("7", 1), Merged("8", 2)), keeper, store, new InMemoryKbLastRunMarker(), new CountingAgentRunBudget(1));
+        await run.RunAsync();
+
+        var expected = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(ClaudeKnowledgeKeeper.SystemPrompt + ClaudeKnowledgeKeeper.Schema))).ToLowerInvariant()[..12];
+        Assert.Equal(expected, ClaudeKnowledgeKeeper.PromptVersion);
+        Assert.Matches("^[0-9a-f]{12}$", ClaudeKnowledgeKeeper.PromptVersion);
+        var stored = store.List();
+        Assert.Equal(3, stored.Count);
+        Assert.All(stored, p => Assert.Equal(expected, p.KeeperPromptVersion));
+        Assert.Equal(expected, store.Get(stored[0].Id)!.KeeperPromptVersion);
+
+        var person = store.Add(new KbProposal(KbProposalKind.NewEntry, "docs/knowledge/p.md", "# P", ["1"]))!;
+        Assert.Equal("", person.KeeperPromptVersion);
+        Assert.Equal("", store.Get(person.Id)!.KeeperPromptVersion);
+    }
+
+    [Fact]
+    public void Changing_one_character_of_the_system_prompt_changes_the_version()
+    {
+        var changed = ClaudeKnowledgeKeeper.SystemPrompt[..^1] + "!";
+        Assert.NotEqual(ClaudeKnowledgeKeeper.PromptVersion, ClaudeKnowledgeKeeper.ComputeVersion(changed, ClaudeKnowledgeKeeper.Schema));
+        Assert.Equal(ClaudeKnowledgeKeeper.PromptVersion, ClaudeKnowledgeKeeper.ComputeVersion(ClaudeKnowledgeKeeper.SystemPrompt, ClaudeKnowledgeKeeper.Schema));
+    }
+
+    [Fact]
+    public void A_database_without_the_version_column_still_opens_with_empty_versions()
+    {
+        var ws = new Ws(Path.Combine(_temp, "ws-old"));
+        var store = new KbProposalStore(ws, "demo");
+        store.Add(new KbProposal(KbProposalKind.NewEntry, "docs/knowledge/o.md", "# O", ["1"]));
+        using (var connection = ws.Open())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "ALTER TABLE kb_proposals DROP COLUMN keeper_prompt_version; DELETE FROM schema_version WHERE version >= 24;";
+            command.ExecuteNonQuery();
+        }
+
+        var again = new KbProposalStore(new Ws(Path.Combine(_temp, "ws-old")), "demo");
+        Assert.Equal("", Assert.Single(again.List()).KeeperPromptVersion);
+    }
+
+    [Fact]
     public async Task The_agent_is_read_only_and_gets_the_tasks_and_the_current_entries()
     {
         var agent = new FakeAgent("""{"proposals":[]}""");

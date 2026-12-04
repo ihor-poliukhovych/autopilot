@@ -131,7 +131,7 @@ public sealed class KbProposalTests : IDisposable
     [Fact]
     public void Migration_17_applies_to_a_fresh_workspace_and_to_a_version_16_one_keeping_data()
     {
-        Assert.Equal(23, Ws.LatestVersion);
+        Assert.Equal(24, Ws.LatestVersion);
 
         var path = Path.Combine(_temp, "old");
         var old = new Ws(path);

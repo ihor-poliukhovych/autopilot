@@ -89,8 +89,14 @@ public sealed class ClaudeKnowledgeKeeper(IAgentRunner runner, string workingDir
             throw new InvalidOperationException("The knowledge keeper returned no structured output.");
         }
 
-        return Parse(json, finishedTasks.Select(t => t.Id));
+        return Parse(json, finishedTasks.Select(t => t.Id)).Select(p => p with { KeeperPromptVersion = PromptVersion }).ToList();
     }
+
+    /// <summary>The first 12 lowercase hex characters of the SHA-256 of <see cref="SystemPrompt"/> plus <see cref="Schema"/>.</summary>
+    public static readonly string PromptVersion = ComputeVersion(SystemPrompt, Schema);
+
+    public static string ComputeVersion(string systemPrompt, string schema) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(systemPrompt + schema))).ToLowerInvariant()[..12];
 
     public static string BuildPrompt(IReadOnlyList<FinishedTask> tasks, IReadOnlyList<KbEntry> entries)
     {
