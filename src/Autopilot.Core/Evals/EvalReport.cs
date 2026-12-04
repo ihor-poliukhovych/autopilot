@@ -72,6 +72,8 @@ public static class EvalReport
         text.AppendLine("| Measure | Value |");
         text.AppendLine("|---|---|");
         text.AppendLine($"| pass@1 (mean pass rate over cases) | {Percent(result.PassAt1)} |");
+        text.AppendLine($"| pass@1 tune cases | {Percent(result.TunePassAt1)} |");
+        text.AppendLine($"| pass@1 holdout cases | {Percent(result.HoldoutPassAt1)} |");
         text.AppendLine($"| pass^{n} over cases | {result.CasesAllPassed} of {result.Cases.Count} cases ({Percent(result.PassAllRate)}) |");
         text.AppendLine($"| Runs | {Count(result.TotalRuns)} |");
         text.AppendLine($"| Turns | {Count(result.TotalTurns)} |");
@@ -148,6 +150,8 @@ public static class EvalReport
                 cases = result.Cases.Count,
                 runs = result.TotalRuns,
                 passAt1 = Round(result.PassAt1),
+                tunePassAt1 = Round(result.TunePassAt1),
+                holdoutPassAt1 = Round(result.HoldoutPassAt1),
                 passAll = Round(result.PassAllRate),
                 casesAllPassed = result.CasesAllPassed,
                 turns = result.TotalTurns,
@@ -157,6 +161,7 @@ public static class EvalReport
             {
                 id = c.Case.Id,
                 workItem = c.Case.WorkItem,
+                split = c.Case.Split,
                 description = c.Case.Description,
                 expect = new
                 {

@@ -102,4 +102,21 @@ public sealed class EvalCommandTests
         Assert.Equal(0, onlyGood);
         Assert.Single(runner.Requests);
     }
+
+    [Fact]
+    public async Task A_case_with_an_unknown_split_stops_the_eval_before_any_run()
+    {
+        using var repo = await EvalTestProject.CreateAsync(new Dictionary<string, string>
+        {
+            [".autopilot/evals/x03-split/case.json"] = """{ "workItem": "001", "split": "other", "expect": { "triage": "agent-ready", "outcome": ["rejected"] } }""",
+        });
+        var runner = EvalTestProject.ScriptedRunner();
+        var context = Context(repo, runner);
+
+        var exit = await CliApp.RunAsync(["eval", "--project", repo.Root], context);
+
+        Assert.Equal(1, exit);
+        Assert.Contains("x03-split: \"split\" is \"other\"", context.Error.ToString());
+        Assert.Empty(runner.Requests);
+    }
 }

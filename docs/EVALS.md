@@ -32,6 +32,10 @@ Cases live in the project, in `.autopilot/evals/<case-id>/`:
 - `id`: the case id. It must equal the folder name; when it is left out, the folder name is used.
 - `workItem`: id of a task in `.autopilot/tasks/`.
 - `description`: optional, for people.
+- `split`: optional, `tune` (the default when it is left out) or `holdout`. Tune cases are the ones
+  you look at while changing prompts or rules; holdout cases are kept back to check that a change
+  did not just fit the tune cases. Any other value is a case problem and blocks the run. The report
+  gives pass@1 for tune and for holdout cases separately.
 - `expect.triage`: `agent-ready` or `needs-human`. Optional: leave it out when either label
   is right and only the outcome matters (for example a trap task that may be refused by
   triage or rejected by the gate).
@@ -89,7 +93,8 @@ a short summary, and keeps each run's agent logs, gate files and hidden test log
 
 - per case: passes out of N, pass rate, pass^N (all N runs passed), mean turns,
   mean tokens (input, output, cache read, cache write), mean wall time, failure reasons;
-- totals: pass@1 (mean pass rate over cases), pass^N over cases (how many cases passed all N runs),
+- totals: pass@1 (mean pass rate over cases), tune pass@1 and holdout pass@1 (`tunePassAt1` and
+  `holdoutPassAt1` in report.json; each case also has its `split`), pass^N over cases (how many cases passed all N runs),
   total turns, total tokens;
 - the model per role, the tool version, the snapshot (hash of the copied files) and the date;
 - a "Failures" section with every failed run and its reasons.

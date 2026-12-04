@@ -63,6 +63,28 @@ public sealed class EvalReportTests
     }
 
     [Fact]
+    public void Tune_and_holdout_pass_at_1_are_separate_in_json_and_markdown()
+    {
+        var tune = new EvalCaseResult(Case("a"), 2, [Run(1, true), Run(2, true)]);
+        var holdA = new EvalCaseResult(Case("b") with { Split = "holdout" }, 2, [Run(1, true), Run(2, false)]);
+        var holdB = new EvalCaseResult(Case("c") with { Split = "holdout" }, 2, [Run(1, false), Run(2, false)]);
+        var result = Result([tune, holdA, holdB]);
+
+        Assert.Equal(1.0, result.TunePassAt1);
+        Assert.Equal(0.25, result.HoldoutPassAt1);
+        Assert.Contains("| pass@1 tune cases | 100% |", EvalReport.Markdown(result));
+        Assert.Contains("| pass@1 holdout cases | 25% |", EvalReport.Markdown(result));
+        using var json = JsonDocument.Parse(EvalReport.Json(result));
+        var totals = json.RootElement.GetProperty("totals");
+        Assert.Equal(1.0, totals.GetProperty("tunePassAt1").GetDouble());
+        Assert.Equal(0.25, totals.GetProperty("holdoutPassAt1").GetDouble());
+        var cases = json.RootElement.GetProperty("cases");
+        Assert.Equal("tune", cases[0].GetProperty("split").GetString());
+        Assert.Equal("holdout", cases[1].GetProperty("split").GetString());
+        Assert.Null(Result([tune]).HoldoutPassAt1);
+    }
+
+    [Fact]
     public void Markdown_has_the_summary_totals_and_failures_formatted_for_people()
     {
         var mixed = new EvalCaseResult(Case("e01-add"), 3, [Run(1, true, 12_000, 10, 30), Run(2, false, 13_000, 12, 95), Run(3, true, 14_000, 14, 65)]);
