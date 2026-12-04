@@ -179,7 +179,7 @@ internal static class PoolUnattendedCommands
                     new Autopilot.Core.Research.ResearchRunner(ProjectServices.CreateRunner(context, config), repoRoot,
                         Path.Combine(workspace.ProjectFolder(project.Key), "research"),
                         Path.Combine(workspace.ProjectFolder(project.Key), "research-runs"),
-                        config.Roles.Research)),
+                        config.Roles.Research, git, () => branch, worktreeRoot)),
                 State = state,
                 TaskLock = new TaskRunLock(workspace, context.IsProcessAlive),
                 IsProcessAlive = context.IsProcessAlive,

@@ -11,6 +11,9 @@ roles: [triage, implementer, reviewer]
 
 A task with the label `research` in the pool is done by the research agent (`PipelinePoolResearch`), not by the
 implementer. It reads the sources named in the task and the repository, and changes no code.
+In a pool run the repository it reads is the pool's integration branch, in its own detached worktree
+(`@research-...`), never the project folder: files that exist only there, such as untracked drafts, are not seen,
+so a proposal cannot point at a file the implementer will not have (D-085).
 
 ## What a run leaves
 
