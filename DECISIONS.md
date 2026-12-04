@@ -1246,3 +1246,16 @@ proposal never refers to the report or to another proposal. `PipelinePoolResearc
 
 Consequences: a proposal from research is a task triage can mark agent-ready on its own. The report still lists the
 tests for a person who reads it; the task is the copy the agents work from.
+
+## D-085 Research reads the pool's integration branch in its own worktree (accepted, 2026-12-04)
+
+Context: the research agent ran in the project folder. It read untracked files there (drafts under `docs/knowledge/`
+that were never committed), and proposal 738 named them as files to change. The implementer works on the integration
+branch, where those files do not exist, so the task would park for a person.
+
+Decision: in a pool run `ResearchRunner` resolves the integration branch and runs the agent in a detached worktree of it
+(`@research-<id>` under the worktree root), removed after the run, the same way the pool master reads the branch
+(`PoolMaster`, `@master-`). Without git or a branch it keeps the project folder.
+
+Consequences: research sees exactly what the implementer will see. Work that exists only in the project folder is
+invisible to it until it is committed.
