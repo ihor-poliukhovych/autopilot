@@ -1416,7 +1416,7 @@ push stays a fast-forward and nothing conflicts.
 Consequences: a closed (not merged) pull request drops its changes from the page and the next pull request; they stay in
 the branch history. A page opened within 30 seconds of a merge may still show the old pull request once.
 
-## D-095 Running now follows a research task step by step and keeps a finished task for two minutes (accepted, 2026-12-05)
+## D-096 Running now follows a research task step by step and keeps a finished task for two minutes (accepted, 2026-12-05)
 
 Context: in the demo video of feature #767 the research task showed one frozen "Working" on the Pool page (the first of
 the four implementation steps) for its whole run, then vanished from Running now when the report was ready, so nobody
