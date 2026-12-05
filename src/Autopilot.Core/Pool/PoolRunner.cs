@@ -50,6 +50,9 @@ public sealed class PoolRunOptions
 
     public IPoolMaster? Master { get; init; }
 
+    /// <summary>The project's risk paths, read when a question is looked at. A task that touches one never gets the default option applied. Null: none.</summary>
+    public Func<IReadOnlyList<string>>? RiskPaths { get; init; }
+
     public IPoolTasks? Tasks { get; init; }
 
     /// <summary>
@@ -1702,9 +1705,13 @@ public sealed class PoolRunner(
 
             var info = await tasks.DescribeAsync(id, ct).ConfigureAwait(false);
             AnswerVerdict verdict;
+            IReadOnlyList<string> askedOptions;
+            int? askedRecommended;
             try
             {
                 var parsed = Autopilot.Core.Tasks.TriageQuestion.Resolve(triage.Detail, triage.Options, triage.Recommended);
+                askedOptions = parsed.Options;
+                askedRecommended = parsed.Recommended is { } zeroBased ? zeroBased + 1 : null;
                 verdict = await AnswerAsync(id, info, triage.Detail, parsed.Options, parsed.Recommended is { } zero ? zero + 1 : null, master, config, reserve, decisions, nextDecision, tasks, ct).ConfigureAwait(false);
             }
             catch (InvalidOperationException ex)
@@ -1751,6 +1758,14 @@ public sealed class PoolRunner(
                 return doneAfter;
             }
 
+            // Autopilot mode: the master's answer did not settle it, so the question's safe default is recorded as an assumption
+            // and the task goes on instead of parking (ADR 0034).
+            if (await ApplyDefaultAsync(triage, info, askedOptions, askedRecommended, verdict.Category, config, decisions, tasks).ConfigureAwait(false))
+            {
+                _options.State?.ClearMasterAnswers(id);
+                return null;
+            }
+
             // Each answer that leaves the task needs-human counts; at the cap the park says the master stops here.
             var leftOpen = _options.State?.CountMasterAnswerLeftOpen(id) ?? 1;
             return NotReadyPark(verdict.Category, leftOpen >= ParkTexts.MaxMasterAnswers
@@ -1764,6 +1779,67 @@ public sealed class PoolRunner(
             _options.TaskLock?.TriageHolder(projectKey, id) is { } holder
                 ? NotReadyPark(null, $"Waiting: the triage of this task is running in {holder.Owner} (process {holder.Pid}) and no stored result exists yet. Run the pool again when it has finished.")
                 : null;
+
+        // Autopilot mode only. True when the question's default option was written into the task as an assumption and a
+        // self-answered decision with Undo was stored; false (and nothing written) for every exemption: a category that is
+        // always a person's, a question about security or authentication, a task that touches a risk path.
+        async Task<bool> ApplyDefaultAsync(PoolTriage again, PoolTaskInfo? before, IReadOnlyList<string> askedOptions, int? askedRecommended,
+            string? category, PoolConfig config, List<PoolDecision> decisions, IPoolTasks tasks)
+        {
+            var settings = PoolSettingsResolver.Resolve(config, _options.State?.Override(), _options.State?.AutopilotMode());
+            if (settings.AnswerHumanQuestions?.Value != true)
+            {
+                return false;
+            }
+
+            // The question as the second triage asks it; the first one when it lists no options.
+            var options = askedOptions;
+            var recommended = askedRecommended;
+            try
+            {
+                var parsed = Autopilot.Core.Tasks.TriageQuestion.Resolve(again.Detail, again.Options, again.Recommended);
+                if (parsed.Options.Count > 0 && parsed.Recommended is { } zero)
+                {
+                    options = parsed.Options;
+                    recommended = zero + 1;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // Keep the first question.
+            }
+
+            if (recommended is not { } option || option < 1 || option > options.Count)
+            {
+                return false;
+            }
+
+            var info = await tasks.DescribeAsync(id, ct).ConfigureAwait(false) ?? before;
+            IReadOnlyList<string> person = [.. PoolCategories.All, .. config.AlwaysAsk, .. settings.StayHuman?.Value ?? config.Master.StayHuman];
+            if ((category is not null && person.Contains(category, StringComparer.OrdinalIgnoreCase))
+                || (info?.Topic is { } topic && person.Contains(topic, StringComparer.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+
+            var text = $"{info?.Title}\n{info?.Body}\n{again.Detail}\n{string.Join('\n', options)}";
+            var writePaths = info is { PathSource: not PathSource.Project } ? info.Paths : [];
+            if (MasterGuard.IsSecurityOrAuth(text) || MasterGuard.TouchesRiskPath(writePaths, _options.RiskPaths?.Invoke() ?? []))
+            {
+                return false;
+            }
+
+            const string why = "The master's answer did not settle the question, so the question's safe default was applied (Autopilot mode).";
+            await tasks.AnswerAsync(id, MasterGuard.AssumedLine(option, options, why), ct).ConfigureAwait(false);
+            await tasks.AcceptAssumptionAsync(id, $"Ready by an assumption: option {option}.", ct).ConfigureAwait(false);
+            lock (decisions)
+            {
+                decisions.Add(Store(id, DecisionKinds.Answer, again.Detail, $"option {option} — {options[option - 1].Trim().ReplaceLineEndings(" ")}", why,
+                    category ?? PoolCategories.Other, selfAnsweredForHuman: true));
+            }
+
+            return true;
+        }
 
         Processed NotReadyPark(string? category, string reason) =>
             Parked(new ImplementResult(id, ImplementOutcome.NotReady, reason), category, reason);

@@ -189,12 +189,58 @@ public static class MasterGuard
         return text.ToString();
     }
 
+    // Words of a question about security or authentication. Narrow on purpose: the default is never applied to such a
+    // question, whatever category triage gave it ("other" included).
+    private static readonly Regex SecurityOrAuth = new(
+        @"\b(?:auth|authn|authz|authentication|authenticate|authorization|authorisation|authorize|authorise|oauth2?|openid|saml|sso|login|log-in|sign-in|signin|password|passwords|credential|credentials|token|tokens|jwt|permission|permissions|rbac|csrf|xss|security|secure|encrypt|encrypted|encryption|vulnerability|vulnerabilities)\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
+
+    /// <summary>True when the text is about security or authentication.</summary>
+    public static bool IsSecurityOrAuth(string text) => SecurityOrAuth.IsMatch(text);
+
+    /// <summary>True when one of the paths the task writes matches a risk path (a glob counts through the folder it starts in).</summary>
+    public static bool TouchesRiskPath(IReadOnlyList<string> paths, IReadOnlyList<string> riskPaths)
+    {
+        if (riskPaths.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var path in paths)
+        {
+            var clean = path.Trim().Replace('\\', '/').TrimStart('/');
+            var wildcard = clean.IndexOfAny(['*', '?', '[', '{']);
+            var probe = wildcard < 0 ? clean : clean[..wildcard].TrimEnd('/') + "/probe";
+            if (Autopilot.Core.Paths.GlobMatcher.IsMatch(probe, riskPaths))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The first line of an assumption written into the task when the default option is applied.</summary>
+    public const string AssumedPrefix = "Assumed (pool master):";
+
+    /// <summary>The text written into the task when the default option is applied instead of parking.</summary>
+    public static string AssumedLine(int option, IReadOnlyList<string> options, string reason) =>
+        $"{AssumedPrefix} option {option} — {options[option - 1].Trim().ReplaceLineEndings(" ")}\nReason: {reason.Trim().ReplaceLineEndings(" ")}";
+
     /// <summary>Removes the answer blocks the master wrote, so a person's undo makes the task a question again.</summary>
     public static string RetractAnswers(string body)
     {
         var lines = body.ReplaceLineEndings("\n").Split('\n').ToList();
         for (var i = 0; i < lines.Count; i++)
         {
+            if (lines[i].StartsWith(AssumedPrefix, StringComparison.Ordinal))
+            {
+                var stop = i + 1 < lines.Count && lines[i + 1].StartsWith("Reason:", StringComparison.Ordinal) ? i + 1 : i;
+                lines.RemoveRange(i, stop - i + 1);
+                i--;
+                continue;
+            }
+
             if (!lines[i].StartsWith("Answer:", StringComparison.Ordinal) || !lines[i].Contains("(pool master)", StringComparison.Ordinal))
             {
                 continue;

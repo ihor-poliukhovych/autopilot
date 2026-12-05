@@ -142,6 +142,17 @@ public sealed class PipelinePoolTasks(
         return Task.CompletedTask;
     }
 
+    public async Task AcceptAssumptionAsync(string workItemId, string reason, CancellationToken ct)
+    {
+        if (await items.GetAsync(workItemId, ct).ConfigureAwait(false) is not { } item
+            || await triage.LoadRecordAsync(workItemId, ct).ConfigureAwait(false) is not { } record)
+        {
+            return;
+        }
+
+        await triage.SaveAsync(item, record.Result with { Label = TriageLabel.AgentReady, Reason = reason }, ct).ConfigureAwait(false);
+    }
+
     public async Task<PoolTriage> RetriageAsync(string workItemId, CancellationToken ct)
     {
         // Triages of different tasks may run at the same time; two triages of one task never do (a per-task gate).
