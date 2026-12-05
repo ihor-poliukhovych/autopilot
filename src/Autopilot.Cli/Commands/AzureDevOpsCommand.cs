@@ -104,7 +104,7 @@ public static class AzureDevOpsCommand
 
         try
         {
-            using var ado = AzureDevOpsModule.Create(module, target.RepoRoot, config.BaseBranch, config.BranchPrefix, requireRepository, context.AzureDevOps);
+            using var ado = AzureDevOpsModule.Create(module, target.RepoRoot, config.BaseBranch, config.BranchPrefix, requireRepository, context.AzureDevOps, config.Remote);
             return await action(ado, context.Out).ConfigureAwait(false);
         }
         catch (AzureDevOpsSettingsException ex)

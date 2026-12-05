@@ -5,8 +5,10 @@ namespace Autopilot.AzureDevOps.Tests;
 /// <summary>The Azure DevOps publisher of the knowledge base pull request: a draft one is opened, an open one gets the new text.</summary>
 public sealed class AzureDevOpsKbPullRequestsTests
 {
-    private sealed class Fake(bool created) : IAzureDevOpsPullRequests
+    private sealed class Fake(bool created, string? status = "active") : IAzureDevOpsPullRequests
     {
+        public Task<string?> GetStatusAsync(int pullRequestId, CancellationToken ct) => Task.FromResult(status);
+
         public List<string> Calls { get; } = [];
 
         public Task<DraftPullRequestResult> EnsureDraftAsync(DraftPullRequestRequest request, CancellationToken ct)
@@ -50,5 +52,14 @@ public sealed class AzureDevOpsKbPullRequestsTests
 
         Assert.False(pr.Created);
         Assert.Equal(["ensure kb/updates -> main", "update 9 Knowledge base updates"], fake.Calls);
+    }
+
+    [Theory]
+    [InlineData("active", true)]
+    [InlineData("completed", false)]
+    [InlineData("abandoned", false)]
+    public async Task Only_an_active_pull_request_is_open(string status, bool open)
+    {
+        Assert.Equal(open, await new AzureDevOpsKbPullRequests(new Fake(created: false, status)).IsOpenAsync(9, CancellationToken.None));
     }
 }

@@ -99,7 +99,7 @@ public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsP
     {
         if (AzureDevOpsModule.IsSelected(config.Modules.Publisher))
         {
-            return new LazyAzureDevOpsKbPullRequests(config.Modules.Publisher, repositoryFolder);
+            return new LazyAzureDevOpsKbPullRequests(config.Modules.Publisher, repositoryFolder, config.BaseBranch);
         }
 
         var origin = await Autopilot.Core.Git.GitClient.RunAsync(repositoryFolder, ["remote", "get-url", "origin"], ct).ConfigureAwait(false);
@@ -109,14 +109,20 @@ public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsP
     }
 
     /// <summary>Opens the Azure DevOps module for one call, so its HTTP client does not outlive it.</summary>
-    private sealed class LazyAzureDevOpsKbPullRequests(ModuleConfig module, string repositoryFolder) : Autopilot.Core.Knowledge.IKbPullRequests
+    private sealed class LazyAzureDevOpsKbPullRequests(ModuleConfig module, string repositoryFolder, string baseBranch) : Autopilot.Core.Knowledge.IKbPullRequests
     {
-        public async Task<Autopilot.Core.Knowledge.KbPullRequest> EnsureDraftAsync(Autopilot.Core.Knowledge.KbPullRequestRequest request, CancellationToken ct)
+        public Task<Autopilot.Core.Knowledge.KbPullRequest> EnsureDraftAsync(Autopilot.Core.Knowledge.KbPullRequestRequest request, CancellationToken ct) =>
+            WithModuleAsync(request.BaseBranch, prs => prs.EnsureDraftAsync(request, ct));
+
+        public Task<bool> IsOpenAsync(int number, CancellationToken ct) =>
+            WithModuleAsync(baseBranch, prs => prs.IsOpenAsync(number, ct));
+
+        private async Task<T> WithModuleAsync<T>(string branch, Func<AzureDevOpsKbPullRequests, Task<T>> call)
         {
             try
             {
-                using var ado = AzureDevOpsModule.Create(module, repositoryFolder, request.BaseBranch);
-                return await new AzureDevOpsKbPullRequests(ado.PullRequests).EnsureDraftAsync(request, ct).ConfigureAwait(false);
+                using var ado = AzureDevOpsModule.Create(module, repositoryFolder, branch);
+                return await call(new AzureDevOpsKbPullRequests(ado.PullRequests)).ConfigureAwait(false);
             }
             catch (AzureDevOpsSettingsException ex)
             {

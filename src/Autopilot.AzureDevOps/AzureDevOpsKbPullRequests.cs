@@ -15,4 +15,7 @@ public sealed class AzureDevOpsKbPullRequests(IAzureDevOpsPullRequests pullReque
 
         return new KbPullRequest(draft.PullRequestId, draft.WebUrl, draft.Created);
     }
+
+    public async Task<bool> IsOpenAsync(int number, CancellationToken ct) =>
+        string.Equals(await pullRequests.GetStatusAsync(number, ct).ConfigureAwait(false), "active", StringComparison.OrdinalIgnoreCase);
 }

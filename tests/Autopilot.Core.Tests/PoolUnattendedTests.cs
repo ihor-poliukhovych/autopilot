@@ -51,6 +51,18 @@ internal sealed class FakeMaster : IPoolMaster
         lock (Verified) { Verified.Add(question.WorkItemId); }
         return Task.FromResult(Verify(question));
     }
+
+    /// <summary>The final outcome of a used-up budget (task 748); a person by default.</summary>
+    public Func<BudgetEndQuestion, BudgetEndAnswer> BudgetEnd { get; set; } =
+        _ => new BudgetEndAnswer(BudgetOutcomes.Person, "A person should look at this task.");
+
+    public List<BudgetEndQuestion> BudgetAsked { get; } = [];
+
+    public Task<BudgetEndAnswer> DecideBudgetEndAsync(BudgetEndQuestion question, CancellationToken ct)
+    {
+        lock (BudgetAsked) { BudgetAsked.Add(question); }
+        return Task.FromResult(BudgetEnd(question));
+    }
 }
 
 /// <summary>The tasks and the repository as a script.</summary>
@@ -192,6 +204,38 @@ internal sealed class FakeTasks : IPoolTasks
     {
         lock (Bugs) { Bugs.Add(title); }
         return Task.FromResult("#bug" + Bugs.Count);
+    }
+
+    /// <summary>Task 748: the subtasks a split created, the texts a rewrite wrote and the tasks closed as won't-do.</summary>
+    public List<(string Parent, BudgetSubtask Subtask, string Id)> Subtasks { get; } = [];
+
+    public List<string> Closed { get; } = [];
+
+    public Task<IReadOnlyList<string>?> SplitAsync(string id, IReadOnlyList<BudgetSubtask> subtasks, CancellationToken ct)
+    {
+        var ids = new List<string>();
+        foreach (var subtask in subtasks)
+        {
+            var child = "s" + (Subtasks.Count + 1);
+            Subtasks.Add((id, subtask, child));
+            ids.Add(child);
+        }
+
+        return Task.FromResult<IReadOnlyList<string>?>(ids);
+    }
+
+    public Task<bool> RewriteAsync(string id, string title, string body, CancellationToken ct)
+    {
+        var old = Infos.TryGetValue(id, out var info) ? info : new PoolTaskInfo("Task " + id, "Body of " + id, ["src/" + id + "/**"], []);
+        Infos[id] = old with { Title = title, Body = body };
+        return Task.FromResult(true);
+    }
+
+    public Task<bool> CloseAsync(string id, string reason, CancellationToken ct)
+    {
+        Closed.Add(id);
+        Gone.Add(id);
+        return Task.FromResult(true);
     }
 
     public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null)
@@ -707,25 +751,121 @@ public sealed class PoolUnattendedTests : IDisposable
     }
 
     [Fact]
-    public async Task A_master_that_does_not_decide_parks_the_task_and_the_decision_limit_is_kept()
+    public async Task At_the_decision_limit_the_task_waits_in_the_queue_and_gets_its_decision_when_the_window_moves()
     {
+        // Task 747 acceptance: limit 2, three questions. The third waits, is never parked, and is answered once the
+        // first decision has left the window.
         Add("1", "2", "3");
         foreach (var id in new[] { "1", "2", "3" })
         {
             _tasks.Questions[id] = "Sort by name or by date?";
         }
 
-        _config = _config with { Master = new PoolMasterConfig { MaxDecisionsPerRun = 1 } };
-        _master.Answer = q => q.WorkItemId == "1"
-            ? new MasterAnswer(true, 1, "By name.", "Fine.", PoolCategories.Other, true)
-            : new MasterAnswer(false, null, string.Empty, "unclear", PoolCategories.Other, true);
+        _config = _config with { Master = new PoolMasterConfig { MaxDecisions = 2, DecisionWindowHours = 6 } };
+        _master.Answer = _ => new MasterAnswer(true, 1, "By name.", "Fine.", PoolCategories.Other, true);
         var seen = new HashSet<string>();
+        var run = RunAsync(id => Task.FromResult(seen.Add(id) ? Result(id, ImplementOutcome.NotReady, "needs-human") : Result(id, ImplementOutcome.Published)));
 
-        var result = await RunAsync(id => Task.FromResult(seen.Add(id) ? Result(id, ImplementOutcome.NotReady, "needs-human") : Result(id, ImplementOutcome.Published)));
+        var held = await WaitForSlotAsync("3", d => d.StartsWith(PoolDecisionLimit.WaitPrefix, StringComparison.Ordinal), run);
+        Assert.Contains("2 decisions in 6 h", held, StringComparison.Ordinal);
+        Assert.Equal(["1", "2"], _master.Asked);
+        Assert.Empty(_state.Parked());
+        Assert.Contains("3", _pool.List().Select(e => e.WorkItemId));
+        var waits = PoolWaiting.Classify("3", "needs an answer", null, _state.Slots().Single(s => s.WorkItemId == "3"), null, true);
+        Assert.Equal(PoolWaitGroup.Pool, waits.Group);
+        Assert.Equal(PoolWaitCodes.DecisionLimit, waits.Code);
 
-        Assert.Equal(["1"], result.Done.Select(d => d.WorkItemId));
-        Assert.Equal(["2", "3"], _state.Parked().Select(p => p.WorkItemId).Order());
-        Assert.Single(_state.Decisions());
+        _clock.Advance(TimeSpan.FromHours(6) + TimeSpan.FromMinutes(1));
+        var result = await run;
+
+        Assert.Equal(["1", "2", "3"], result.Done.Select(d => d.WorkItemId).Order(StringComparer.Ordinal));
+        Assert.Empty(result.Parked);
+        Assert.Empty(_state.Parked());
+        Assert.Equal(3, _state.Decisions().Count);
+        Assert.DoesNotContain(_state.Decisions(), d => d.Reason.Contains("decisions in this run", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_window_holds_across_runs_and_a_held_task_and_its_dependent_stay_queued()
+    {
+        Add("1", "2", "3");
+        _tasks.Questions["1"] = "Sort by name or by date?";
+        _tasks.Questions["2"] = "Sort by name or by date?";
+        _tasks.Infos["3"] = new PoolTaskInfo("Task 3", "Body of 3", ["src/3/**"], ["2"]);
+        _config = _config with { Master = new PoolMasterConfig { MaxDecisions = 1, DecisionWindowHours = 6 } };
+        _master.Answer = _ => new MasterAnswer(true, 1, "By name.", "Fine.", PoolCategories.Other, true);
+        var seen = new HashSet<string>();
+        Task<ImplementResult> Implement(string id) =>
+            Task.FromResult(_tasks.Questions.ContainsKey(id) && seen.Add(id) ? Result(id, ImplementOutcome.NotReady, "needs-human") : Result(id, ImplementOutcome.Published));
+
+        // The window opens again only after the stop time, so the run ends and leaves the held tasks queued.
+        var first = await RunAsync(Implement, until: new TimeOnly(2, 0));
+
+        Assert.Equal(["1"], first.Done.Select(d => d.WorkItemId));
+        Assert.Empty(first.Parked);
+        Assert.Empty(_state.Parked());
+        Assert.Equal(["2", "3"], _pool.List().Select(e => e.WorkItemId));
+        Assert.Contains(first.NotReached, n => n.StartsWith("2: not started, it waits for the pool master's decision window", StringComparison.Ordinal));
+
+        // A later run inside the window does not ask the master again.
+        _clock.Advance(TimeSpan.FromHours(1));
+        await RunAsync(Implement, until: new TimeOnly(3, 0));
+        Assert.Single(_master.Asked);
+        Assert.Equal(["2", "3"], _pool.List().Select(e => e.WorkItemId));
+
+        _clock.Advance(TimeSpan.FromHours(6));
+        var last = await RunAsync(Implement);
+        Assert.Equal(["2", "3"], last.Done.Select(d => d.WorkItemId));
+        Assert.Empty(_state.Parked());
+    }
+
+    [Fact]
+    public async Task Only_a_real_decision_counts_against_the_window()
+    {
+        Add("1", "2");
+        _tasks.Questions["1"] = "Sort by name or by date?";
+        _tasks.Questions["2"] = "Sort by name or by date?";
+        _config = _config with { Master = new PoolMasterConfig { MaxDecisions = 1 } };
+        // The first ask gets no answer on any try (task 745): no decision was made, so the place stays free.
+        var asks = 0;
+        _master.Answer = q => ++asks <= 1 + _config.OnFailure.PolicyFor(StepFailureKind.HelperFailure).Retries
+            ? new MasterAnswer(false, null, string.Empty, ClaudePoolMaster.NoAnswerReason, PoolCategories.Other, false, NoAnswer: true)
+            : new MasterAnswer(true, 1, "By name.", "Fine.", PoolCategories.Other, true);
+        var seen = new HashSet<string>();
+        await RunAsync(id => Task.FromResult(seen.Add(id) ? Result(id, ImplementOutcome.NotReady, "needs-human") : Result(id, ImplementOutcome.Published)));
+
+        Assert.Empty(_state.MasterDecisionsSince(DateTimeOffset.MinValue));
+        Assert.True(new PoolDecisionLimit(() => _config.Master, _state, _clock).HasRoom());
+    }
+
+    [Fact]
+    public async Task A_task_parked_at_the_old_per_run_limit_goes_back_to_the_queue_with_its_dependent()
+    {
+        _state.Park("1", null, "The master already made 100 decisions in this run.", _clock.GetUtcNow().AddHours(-1));
+        _state.Park("2", null, ParkTexts.DependencyFailed("1", null), _clock.GetUtcNow().AddHours(-1), ParkCode.DependencyParked);
+        _state.Park("3", null, "Triage says the question is about secrets, which is always left to a person.", _clock.GetUtcNow().AddHours(-1), ParkCode.AlwaysHuman);
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal(["1", "2"], result.Done.Select(d => d.WorkItemId).Order(StringComparer.Ordinal));
+        Assert.Equal(["3"], _state.Parked().Select(p => p.WorkItemId));
+    }
+
+    // Waits until the slot of a task shows a detail the test looks for; fails when the run ends first.
+    private async Task<string> WaitForSlotAsync(string id, Func<string, bool> match, Task run)
+    {
+        for (var i = 0; i < 1000; i++)
+        {
+            if (_state.Slots().FirstOrDefault(s => s.WorkItemId == id)?.Detail is { } detail && match(detail))
+            {
+                return detail;
+            }
+
+            Assert.False(run.IsCompleted, "The run ended before the task waited.");
+            await Task.Delay(10);
+        }
+
+        throw new TimeoutException($"Task {id} never waited.");
     }
 
     [Fact]

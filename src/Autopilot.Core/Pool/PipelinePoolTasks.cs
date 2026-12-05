@@ -216,6 +216,35 @@ public sealed class PipelinePoolTasks(
         return Task.FromResult("#" + bug.Id);
     }
 
+    public Task<IReadOnlyList<string>?> SplitAsync(string workItemId, IReadOnlyList<BudgetSubtask> subtasks, CancellationToken ct)
+    {
+        if (WorkspaceTask(workItemId) is not { } parent)
+        {
+            return Task.FromResult<IReadOnlyList<string>?>(null);
+        }
+
+        IReadOnlyList<string> ids = [.. subtasks.Select(t => tasks!.AddChild(parent.Number, t.Title, t.Body, ["from-pool"], "pool master").Id)];
+        return Task.FromResult<IReadOnlyList<string>?>(ids);
+    }
+
+    public Task<bool> RewriteAsync(string workItemId, string title, string body, CancellationToken ct) =>
+        Task.FromResult(WorkspaceTask(workItemId) is { } task && tasks!.Update(task.Number, title, body, "pool master"));
+
+    public Task<bool> CloseAsync(string workItemId, string reason, CancellationToken ct)
+    {
+        if (WorkspaceTask(workItemId) is not { } task)
+        {
+            return Task.FromResult(false);
+        }
+
+        tasks!.Comment(task.Number, "Closed as won't-do by the pool master: " + reason, "pool master");
+        return Task.FromResult(tasks.Close(task.Number, "pool master"));
+    }
+
+    // The workspace task behind an id, or null when the project's tasks live in a tracker or it does not exist.
+    private LocalTask? WorkspaceTask(string workItemId) =>
+        items is LocalTaskWorkItemSource && tasks is not null && LocalTaskService.TryParseNumber(workItemId, out var number) ? tasks.Get(number) : null;
+
     public async Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null)
     {
         var runFolder = RunFolder(result.WorkItemId);

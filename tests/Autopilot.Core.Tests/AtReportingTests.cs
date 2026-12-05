@@ -105,6 +105,32 @@ public sealed class AtReportingTests
         Assert.Equal(AtStatus.Passed, inRepo.Status);
     }
 
+    // Details the reviewer wrote on real runs: the test name is followed by prose, a full stop or a second name.
+    [Theory]
+    [InlineData("InboxPageTests.No_card_shows_more_than_one_primary covers paused (with and without an account problem), schedule and sync. Passed locally.", "No_card_shows_more_than_one_primary")]
+    [InlineData("InboxPageTests.Inbox_js_has_no_old_button_classes. Passed.", "Inbox_js_has_no_old_button_classes")]
+    [InlineData("PoolButtonRulesTests.A_queue_row_has_one_bt_action, plus the existing PoolQueueRowTests (both passed)", "A_queue_row_has_one_bt_action")]
+    [InlineData("OldButtonClassGuardTests.First_guard and The_second_guard both pass. They miss a helper (see finding).", "The_second_guard")]
+    [InlineData("PromptTests.ParsesEveryStatus passed.", "ParsesEveryStatus")]
+    [InlineData("PanelTests.Each_tab_shows_one_bar, PanelTests.The_task_tab_has_no_action_row, SharedTaskPanelTests (bar counts)", "Each_tab_shows_one_bar")]
+    public void A_passed_whose_detail_names_an_existing_test_among_prose_stays_passed(string detail, string existingTest)
+    {
+        var result = AtVerifier.Verify("a", new AtResult("a", AtStatus.Passed, detail), Diff, name => name == existingTest);
+
+        Assert.Equal(AtStatus.Passed, result.Status);
+    }
+
+    [Fact]
+    public void Prose_words_in_a_detail_do_not_count_as_a_test_name()
+    {
+        // Only "Invented_test" looks like a test, and it does not exist; "Passed", "inbox.js" and "a.bt" are in every repo.
+        const string detail = "Invented_test. Checked inbox.js and no `a.bt` in any card. Passed.";
+
+        var result = AtVerifier.Verify("a", new AtResult("a", AtStatus.Passed, detail), Diff, name => name != "Invented_test");
+
+        Assert.Equal(AtStatus.NotCovered, result.Status);
+    }
+
     [Fact]
     public void The_repo_lookup_finds_a_test_in_a_source_file()
     {

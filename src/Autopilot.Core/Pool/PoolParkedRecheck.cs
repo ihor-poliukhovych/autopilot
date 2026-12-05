@@ -118,20 +118,22 @@ public sealed partial class PoolParkedRecheck(
     /// Looks at the parked tasks one at a time and puts back the ones whose cause is gone. Does nothing unless
     /// Autopilot mode answers questions. <paramref name="mergedSince"/> tells whether a task merged after a time;
     /// <paramref name="reserve"/> counts an agent run against the budget (null when allowed, else why not);
-    /// <paramref name="nextDecision"/> counts a decision against <c>pool.master.maxDecisionsPerRun</c>.
+    /// <paramref name="decisionLimit"/> holds the master's sliding decision window (task 747): each master run counts
+    /// one decision, a put-back by code counts none. At the limit the parks that need the master wait for the next
+    /// re-check; the others are still looked at.
     /// <paramref name="putBack"/>, when given, hears of each put-back at once, just before the task is added to the pool.
     /// Returns the decisions made, in order; their tasks are back in the pool.
     /// </summary>
     public async Task<IReadOnlyList<PoolDecision>> RunAsync(
         Func<string, DateTimeOffset, bool> mergedSince,
         Func<string?, string, string?> reserve,
-        Func<int> nextDecision,
+        PoolDecisionLimit decisionLimit,
         CancellationToken ct,
         Action<PoolDecision>? putBack = null)
     {
         ArgumentNullException.ThrowIfNull(mergedSince);
         ArgumentNullException.ThrowIfNull(reserve);
-        ArgumentNullException.ThrowIfNull(nextDecision);
+        ArgumentNullException.ThrowIfNull(decisionLimit);
         var settings = config();
         var resolved = PoolSettingsResolver.Resolve(settings, state.Override(), state.AutopilotMode());
         if (resolved.AnswerHumanQuestions?.Value != true)
@@ -144,21 +146,88 @@ public sealed partial class PoolParkedRecheck(
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            // Counts a master run against the decision cap and the budget; false ends this re-check.
-            bool MayAskMaster(string id) => nextDecision() <= settings.Master.MaxDecisionsPerRun && reserve(id, "master") is null;
+            // Counts a master run against the decision window and the budget. False at the decision limit skips the park
+            // (limitHit); false for the budget ends this re-check.
+            var limitHit = false;
+            bool MayAskMaster(string id)
+            {
+                if (!decisionLimit.TryReserve())
+                {
+                    limitHit = true;
+                    return false;
+                }
+
+                if (reserve(id, "master") is not null)
+                {
+                    decisionLimit.Unused();
+                    return false;
+                }
+
+                return true;
+            }
+
+            // After the master run: a decision only when the master really ran.
+            void Asked(string id, bool decided)
+            {
+                if (decided)
+                {
+                    decisionLimit.Made(id);
+                }
+                else
+                {
+                    decisionLimit.Unused();
+                }
+            }
+
+            // The decision limit only skips the parks that need the master; the budget ends the re-check.
+            bool Ends()
+            {
+                var ends = !limitHit;
+                limitHit = false;
+                return ends;
+            }
 
             foreach (var parked in state.Parked())
             {
                 ct.ThrowIfCancellationRequested();
                 var review = state.ParkReview(parked.WorkItemId);
-                if (review.Held || Classify(parked, stayHuman, settings.AlwaysAsk) is not { } cause)
+                if (review.Held)
+                {
+                    continue;
+                }
+
+                // Task 748: a task whose budget is used up is never put back as it is; the master chooses its final outcome once.
+                var classified = Classify(parked, stayHuman, settings.AlwaysAsk);
+                var use = TaskBudget.Of(state, settings.Budget, parked.WorkItemId, clock.GetUtcNow());
+                if (ParkCodes.CodeOf(parked) == ParkCode.BudgetPending || (classified is { } putsBack && putsBack != Cause.AlreadyDone && use.UsedUp))
+                {
+                    var end = new TaskBudgetEnd(state, pool, tasks, master, config, clock);
+                    var ended = await end.DecideAsync(parked.WorkItemId, use, parked.Category, MayAskMaster, Asked, ct).ConfigureAwait(false);
+                    if (ended.Decision is { } budgetDecision)
+                    {
+                        made.Add(budgetDecision);
+                        if (ended.Outcome == BudgetOutcomes.Rewrite)
+                        {
+                            // The rewritten task is back in the pool with a fresh budget: the caller hears of it like a put-back.
+                            putBack?.Invoke(budgetDecision);
+                        }
+                    }
+                    else if (Ends())
+                    {
+                        break;
+                    }
+
+                    continue;
+                }
+
+                if (classified is not { } cause)
                 {
                     continue;
                 }
 
                 if (cause == Cause.AlreadyDone)
                 {
-                    if (!await CheckDoneAsync(parked, review, MayAskMaster, reserve, ct).ConfigureAwait(false))
+                    if (!await CheckDoneAsync(parked, review, MayAskMaster, Asked, reserve, ct).ConfigureAwait(false) && Ends())
                     {
                         break;
                     }
@@ -177,10 +246,15 @@ public sealed partial class PoolParkedRecheck(
                 string? why;
                 if (cause == Cause.UsedUpRetries)
                 {
-                    var (attempt, goOn) = await UsedUpAsync(parked, review, MayAskMaster, ct).ConfigureAwait(false);
+                    var (attempt, goOn) = await UsedUpAsync(parked, review, MayAskMaster, Asked, ct).ConfigureAwait(false);
                     if (!goOn)
                     {
-                        break;
+                        if (Ends())
+                        {
+                            break;
+                        }
+
+                        continue;
                     }
 
                     extra = attempt;
@@ -198,12 +272,7 @@ public sealed partial class PoolParkedRecheck(
                     continue;
                 }
 
-                // A review by the master has counted its decision already.
-                if (!behindRoot && extra is not { Reviewed: true } && nextDecision() > settings.Master.MaxDecisionsPerRun)
-                {
-                    break;
-                }
-
+                // A put-back by code is not a master decision (task 747): it counts nothing against the decision window.
                 if (cause == Cause.NotReady)
                 {
                     if (reserve(parked.WorkItemId, "triage") is not null)
@@ -281,7 +350,7 @@ public sealed partial class PoolParkedRecheck(
 
     // A used-up task: name the files the agents cannot write, or give the one attempt once they can, or let the master
     // review the failure. GoOn is false when the budget, the decision cap or the master itself stops the re-check.
-    private async Task<(ExtraAttempt? Attempt, bool GoOn)> UsedUpAsync(ParkedTask parked, ParkReviewState review, Func<string, bool> mayAskMaster, CancellationToken ct)
+    private async Task<(ExtraAttempt? Attempt, bool GoOn)> UsedUpAsync(ParkedTask parked, ParkReviewState review, Func<string, bool> mayAskMaster, Action<string, bool> asked, CancellationToken ct)
     {
         var id = parked.WorkItemId;
         var reviewed = review.ReviewedParkedAt == parked.ParkedAt;
@@ -349,8 +418,19 @@ public sealed partial class PoolParkedRecheck(
             return (null, false);
         }
 
-        var info = await tasks.DescribeAsync(id, ct).ConfigureAwait(false);
-        var said = await master.ReviewParkAsync(new ParkReviewQuestion(id, info?.Title ?? id, info?.Body ?? string.Empty, ParkTexts.Original(parked.Reason), evidence), ct).ConfigureAwait(false);
+        ParkReview said;
+        try
+        {
+            var info = await tasks.DescribeAsync(id, ct).ConfigureAwait(false);
+            said = await master.ReviewParkAsync(new ParkReviewQuestion(id, info?.Title ?? id, info?.Body ?? string.Empty, ParkTexts.Original(parked.Reason), evidence), ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            asked(id, false);
+            throw;
+        }
+
+        asked(id, !(said.Failure is { } ran && InfrastructureErrors.Classify(ran) is not null));
         if (said.Failure is { } failure && InfrastructureErrors.Classify(failure) is not null)
         {
             // The master could not run: nothing was reviewed, so a later re-check asks again.
@@ -371,7 +451,7 @@ public sealed partial class PoolParkedRecheck(
 
     // "Already done" is checked once per park. Nothing is closed and nothing goes back to the pool: the park reason
     // gets the evidence, and a person closes the task or says what is missing. False ends this re-check.
-    private async Task<bool> CheckDoneAsync(ParkedTask parked, ParkReviewState review, Func<string, bool> mayAskMaster, Func<string?, string, string?> reserve, CancellationToken ct)
+    private async Task<bool> CheckDoneAsync(ParkedTask parked, ParkReviewState review, Func<string, bool> mayAskMaster, Action<string, bool> asked, Func<string?, string, string?> reserve, CancellationToken ct)
     {
         var id = parked.WorkItemId;
         if (master is null || review.ReviewedParkedAt == parked.ParkedAt)
@@ -405,7 +485,17 @@ public sealed partial class PoolParkedRecheck(
                 return false;
             }
 
-            check = await master.VerifyDoneAsync(question, ct).ConfigureAwait(false);
+            try
+            {
+                check = await master.VerifyDoneAsync(question, ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                asked(id, false);
+                throw;
+            }
+
+            asked(id, !(check.Failure is { } ran && InfrastructureErrors.Classify(ran) is not null));
             if (check.Failure is { } failure && InfrastructureErrors.Classify(failure) is not null)
             {
                 return false;
