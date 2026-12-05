@@ -188,6 +188,22 @@ public sealed class PoolRobustnessTests : IDisposable
     }
 
     [Fact]
+    public async Task A_branch_that_cannot_be_kept_is_parked_as_infrastructure_naming_the_branch_and_git_error()
+    {
+        Add("2");
+        _tasks.Faults["2"] = new Autopilot.Core.Git.BranchKeepException("autopilot/2", "autopilot/2-attempt-1", "error: unable to write ref (git said no)");
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Single(result.Parked);
+        var parked = Assert.Single(_state.Parked());
+        Assert.Equal(PoolParkedRecheck.Cause.Infrastructure, PoolParkedRecheck.Classify(parked, [], []));
+        Assert.Contains("autopilot/2", parked.Reason, StringComparison.Ordinal);
+        Assert.Contains("git said no", parked.Reason, StringComparison.Ordinal);
+        Assert.False(parked.Reason.StartsWith("Interrupted by an unexpected error", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Another_error_of_a_task_is_still_parked_at_once_without_a_pause()
     {
         Add("2");

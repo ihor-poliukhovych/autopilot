@@ -1861,6 +1861,12 @@ public sealed class PoolRunner(
                 }
             }
         }
+        catch (Autopilot.Core.Git.BranchKeepException ex)
+        {
+            // Saving the earlier attempt's branch failed: a problem of the repository, not of the task. The re-check puts it back.
+            var reason = $"Infrastructure problem: {ex.Message}";
+            return Parked(new ImplementResult(id, ImplementOutcome.Failed, reason), null, reason, ParkCode.TransientLock);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException && !TransientLocks.Is(ex))
         {
             // Any other error of one task never ends the pool: the task is parked as interrupted and the pool goes on with

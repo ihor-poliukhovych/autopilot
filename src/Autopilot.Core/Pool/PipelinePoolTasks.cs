@@ -199,7 +199,7 @@ public sealed class PipelinePoolTasks(
             var kept = $"{branch}-attempt-{attempt.ToString(CultureInfo.InvariantCulture)}";
             if (!await git.BranchExistsAsync(kept, ct).ConfigureAwait(false))
             {
-                await git.RenameBranchAsync(branch, kept, ct).ConfigureAwait(false);
+                await git.KeepBranchAsync(branch, kept, ct).ConfigureAwait(false);
                 return;
             }
         }
