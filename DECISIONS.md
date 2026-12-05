@@ -1290,3 +1290,18 @@ pencil next to the text it edits. The group panel shows its progress and "Run N 
 
 Consequences: Re-triage and Close take two clicks except when they are the next step. The panels show three new
 facts: the place in the pool queue, how long a running step runs, and a group's progress.
+
+## D-089 The tab icon is the brand ring with the gate dot (accepted, 2026-12-05)
+
+Context: the tab icon was a blue square with a white "A", unlike the blue ring the header shows as the brand. The owner
+picked one of five drawn options (the ring, the ring with a gate dot, the step dots, a heading dial, the gate dot with
+an Inbox badge).
+
+Decision: `favicon.svg` is the header's ring with a green dot inside: work that passed the gate. It uses the token
+colours, with the dark ones under `prefers-color-scheme: dark`, so it reads at 16 px on light and dark browser tabs.
+
+Rejected: the step dots and the heading dial (they blur at 16 px), and a red Inbox badge on the icon (a new behaviour;
+the Inbox tab already shows the count).
+
+Consequences: the icon follows the system theme, not the site's own theme switch. `LookBaseTests` checks its colours
+against the tokens.
