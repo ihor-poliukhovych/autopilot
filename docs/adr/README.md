@@ -62,6 +62,12 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0034](0034-a-gate-command-that-times-out-is-an-infrastructure-stop-not-a-task-failure.md) | A gate command that times out is an infrastructure stop, not a task failure | accepted | 2026-12-03 |
 | [0035](0035-line-comments-on-a-diff-are-mirrored-to-azure-devops-and-start-a-rework-only-after-a-confirm.md) | Line comments on a diff are mirrored to Azure DevOps and start a rework only after a confirm | accepted | 2026-12-03 |
 | [0036](0036-in-autopilot-mode-a-question-the-answer-did-not-settle-gets-its-default-instead-of-a-park.md) | In Autopilot mode a question the answer did not settle gets its default instead of a park | accepted | 2026-12-05 |
+| [0037](0037-several-build-and-test-commands-as-one-chained-line.md) | Several build and test commands as one chained line | proposed | 2026-12-02 |
+| [0038](0038-knowledge-has-a-size-capped-quickstart-and-a-generated-fix-index.md) | Knowledge has a size-capped quickstart and a generated fix index | proposed | 2026-12-04 |
+| [0039](0039-knowledge-keeper-prompt-changes-pass-a-held-out-check-run-by-the-reviewer.md) | Knowledge keeper prompt changes pass a held-out check run by the reviewer | proposed | 2026-12-04 |
+| [0040](0040-review-severity-only-important-findings-block.md) | Review severity: only important findings block | proposed | 2026-12-03 |
+| [0041](0041-the-quickstart-entry-is-first-and-changed-only-through-keeper-proposals.md) | The quickstart entry is placed first and changed only through keeper proposals | proposed | 2026-12-04 |
+| [0042](0042-runner-failure-kind-is-additive.md) | Runner failure kind is additive; the error text stays | proposed | 2026-12-03 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

@@ -1,4 +1,4 @@
-# 0035. Runner failure kind is additive; the error text stays
+# 0042. Runner failure kind is additive; the error text stays
 
 ## Status
 
