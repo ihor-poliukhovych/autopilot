@@ -80,7 +80,8 @@ public sealed class IntegrationService(
         Guard(branch);
         if (!await git.BranchExistsAsync(branch, ct).ConfigureAwait(false))
         {
-            var baseRef = await git.ResolveBranchAsync(BaseBranch, ct).ConfigureAwait(false)
+            // <remote>/<base> when the local base branch is only behind it, so the branch never starts from old code.
+            var baseRef = (await git.ResolveBaseAsync(BaseBranch, config.Remote, ct).ConfigureAwait(false))?.Branch
                 ?? throw new GitException($"The base branch \"{BaseBranch}\" does not exist, so the integration branch cannot be created from it.");
             await git.CreateBranchAsync(branch, baseRef.Commit, ct).ConfigureAwait(false);
             await PushNewBranchAsync(branch, ct).ConfigureAwait(false);
@@ -337,7 +338,7 @@ public sealed class IntegrationService(
     /// <summary>The files the final PR changes against the base branch, or null when git cannot say (the tier is then left out).</summary>
     private async Task<IReadOnlyList<string>?> ChangedPathsAsync(IntegrationInfo info, CancellationToken ct)
     {
-        var baseRef = await git.ResolveBranchAsync(info.BaseBranch, ct).ConfigureAwait(false);
+        var baseRef = (await git.ResolveBaseAsync(info.BaseBranch, config.Remote, ct).ConfigureAwait(false))?.Branch;
         if (baseRef is null)
         {
             return null;

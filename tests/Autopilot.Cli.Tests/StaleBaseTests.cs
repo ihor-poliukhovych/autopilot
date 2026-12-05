@@ -94,6 +94,24 @@ public sealed class StaleBaseTests
     }
 
     [Fact]
+    public async Task A_new_integration_branch_starts_from_origin_when_the_local_base_is_only_behind()
+    {
+        // A group run cut its integration branch from a local main 25 merges behind origin/main, so every task of the
+        // group was built on old code and triage could not find files that were already merged.
+        using var repo = await RepoAsync(2);
+        var origin = await repo.Git.GetCommitAsync("origin/main");
+        var local = await repo.Git.GetCommitAsync("main");
+        var config = new AutopilotConfig { Pool = new PoolConfig { Integration = new IntegrationConfig { Enabled = true, Branch = "integration/x" } } };
+        var integration = new Autopilot.Core.Pool.IntegrationService(
+            new Autopilot.Core.Workspace.Workspace(Path.Combine(repo.Root, ".autopilot", "ws")), "demo", repo.Git, config, repo.WorktreeRoot);
+
+        var branch = await integration.EnsureBranchAsync(DateTimeOffset.UtcNow, CancellationToken.None, "integration/x-group-7");
+
+        Assert.Equal(origin, await repo.Git.GetCommitAsync(branch!));
+        Assert.Equal(local, await repo.Git.GetCommitAsync("main")); // the local branch is not changed
+    }
+
+    [Fact]
     public async Task The_base_is_origin_only_when_the_local_branch_has_no_commit_of_its_own()
     {
         using var repo = await RepoAsync(2);

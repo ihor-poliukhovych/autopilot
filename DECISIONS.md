@@ -1385,3 +1385,33 @@ folder of the branch gets the next free number, in its file name and its heading
 
 Consequences: a repository that checks titles accepts the pull request; records accepted together never share a number.
 References to the old number inside the text of another proposal are not rewritten.
+
+## D-094 A new integration branch starts from origin when the local base is only behind (accepted, 2026-12-05)
+
+Context: the pool run of group #767 cut `integration/20261205-group-767` from the local `main` of the project folder,
+which nobody had pulled: it was more than 25 merges behind `origin/main`. Every task of the group built on old code,
+and triage parked the main task because the spec files it names were merged after that commit.
+
+Decision: the integration branch is created from the same base the task branches use (`ResolveBaseAsync`):
+`origin/<base>` when the local branch is behind it and has no commit of its own, else the local branch. The final PR's
+changed files are compared against that base too. The local branch is never changed.
+
+Consequences: a stale project checkout no longer makes a pool run build on old code. A local base with commits of its
+own is still used as it is, as for task branches.
+
+## D-095 A merged or closed knowledge base pull request ends what was pending (accepted, 2026-12-05)
+
+Context: the Knowledge page showed "1 change pending in PR #175" after #175 was squash-merged. Pending was the diff of
+the touched files against the base branch; a squash merge leaves the branch with its own copies, and #200 changed
+`docs/adr/README.md` on main again, so the diff never became empty and the stored state still named #175. The next save
+would also have failed: merging main into the branch conflicts on such a file (add/add or the same lines).
+
+Decision: the publisher is asked for the state of the stored pull request (`gh pr view --json state`, the Azure DevOps
+status) when the branch differs from the base branch. Merged or closed means nothing is pending: the stored number is
+cleared and the branch head is kept with that answer, so later reads do not ask again; an "open" answer is kept 30
+seconds. A publisher that cannot answer counts as open. The next save asks afresh and, when the pull request is no
+longer open, starts the branch again from the base branch with a merge commit that takes the base branch's files, so the
+push stays a fast-forward and nothing conflicts.
+
+Consequences: a closed (not merged) pull request drops its changes from the page and the next pull request; they stay in
+the branch history. A page opened within 30 seconds of a merge may still show the old pull request once.

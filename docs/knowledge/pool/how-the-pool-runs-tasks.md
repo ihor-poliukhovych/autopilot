@@ -3,8 +3,8 @@ title: How the pool runs tasks side by side
 kind: feature
 tags: [pool, gate, integration-branch, triage]
 status: current
-updated: 2026-12-03
-sources: [565, 566, 693]
+updated: 2026-12-05
+sources: [565, 566, 693, 767]
 roles: [triage, implementer, reviewer]
 ---
 # How the pool runs tasks side by side
@@ -102,4 +102,5 @@ starts. With a usage-limit pause, Run is disabled until the reset time, with "Pa
 - **The integration branch.** Only the pool moves it. It merges and checks on a detached checkout and moves
   the branch only after the check passed (D-059). A branch moved by hand during the check is not
   overwritten: that task ends as interrupted. While a folder has the branch checked out, the pool refuses to
-  merge.
+  merge. A new integration branch (also the one of a group run) starts from `origin/<base>` when the
+  local base branch is only behind it (D-094), so the tasks never build on old code.
