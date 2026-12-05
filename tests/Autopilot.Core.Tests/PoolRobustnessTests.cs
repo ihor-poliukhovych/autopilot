@@ -25,6 +25,9 @@ public sealed class PoolRobustnessTests : IDisposable
     private PoolConfig _config = new() { Unattended = true };
     private int _pid = 1;
 
+    // The free pauses the pool waited (task 745); a test never waits on a sleep.
+    private readonly List<TimeSpan> _waits = [];
+
     public PoolRobustnessTests()
     {
         _workspace = new Ws(Path.Combine(_temp, "ws"));
@@ -62,6 +65,8 @@ public sealed class PoolRobustnessTests : IDisposable
                 PollInterval = TimeSpan.FromMilliseconds(20),
                 HeartbeatInterval = heartbeat ?? TimeSpan.FromMilliseconds(20),
                 AgentRuns = agentRuns,
+                Wait = (wait, _) => { lock (_waits) { _waits.Add(wait); } return Task.CompletedTask; },
+                Jitter = () => 0,
             });
     }
 
@@ -126,6 +131,74 @@ public sealed class PoolRobustnessTests : IDisposable
         Assert.Contains("another process", parked.Reason, StringComparison.Ordinal);
         Assert.True(File.Exists(result.ReportPath));
         Assert.Contains("2:", await File.ReadAllTextAsync(result.ReportPath!), StringComparison.Ordinal);
+    }
+
+    // ---------- a held file or git lock (task 745) ----------
+
+    private static IOException HeldFile() =>
+        new("The process cannot access the file 'D:/wt/autopilot-2/x.cs' because it is being used by another process.");
+
+    [Fact]
+    public async Task A_held_file_twice_then_free_merges_the_task_without_using_a_retry()
+    {
+        Add("2");
+        _tasks.Faults["2"] = HeldFile();
+        _tasks.FaultTimes["2"] = 2;
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal("2", Assert.Single(result.Done).WorkItemId);
+        Assert.Empty(result.Parked);
+        Assert.Equal(0, _state.Failures("2"));
+        Assert.Equal([TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2)], _waits);
+    }
+
+    [Fact]
+    public async Task A_held_file_three_times_parks_the_task_with_the_transient_code_and_no_retry_used()
+    {
+        Add("2");
+        _tasks.Faults["2"] = HeldFile();
+        _tasks.FaultTimes["2"] = 3;
+        var implemented = 0;
+
+        var result = await RunAsync(id => { implemented++; return Task.FromResult(Result(id, ImplementOutcome.Published)); });
+
+        Assert.Equal(0, implemented);
+        Assert.Single(result.Parked);
+        var parked = Assert.Single(_state.Parked());
+        Assert.Equal("2", parked.WorkItemId);
+        Assert.Equal(ParkCodes.Name(ParkCode.TransientLock), parked.Code);
+        Assert.Equal(PoolParkedRecheck.Cause.Infrastructure, PoolParkedRecheck.Classify(parked, [], []));
+        Assert.Contains("tried 3 time(s)", parked.Reason, StringComparison.Ordinal);
+        Assert.Equal(0, _state.Failures("2"));
+        Assert.Equal([TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2)], _waits);
+    }
+
+    [Fact]
+    public async Task A_git_lock_is_tried_again_like_a_held_file()
+    {
+        Add("2");
+        _tasks.Faults["2"] = new InvalidOperationException("fatal: Unable to create 'D:/repo/.git/index.lock': File exists.");
+        _tasks.FaultTimes["2"] = 1;
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal("2", Assert.Single(result.Done).WorkItemId);
+        Assert.Equal([TimeSpan.FromSeconds(30)], _waits);
+    }
+
+    [Fact]
+    public async Task Another_error_of_a_task_is_still_parked_at_once_without_a_pause()
+    {
+        Add("2");
+        _tasks.Faults["2"] = new InvalidOperationException("Something else broke.");
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        var parked = Assert.Single(result.Parked);
+        Assert.Contains("Something else broke.", parked.Reason, StringComparison.Ordinal);
+        Assert.Equal(ParkCodes.Name(ParkCode.Interrupted), Assert.Single(_state.Parked()).Code);
+        Assert.Empty(_waits);
     }
 
     [Fact]

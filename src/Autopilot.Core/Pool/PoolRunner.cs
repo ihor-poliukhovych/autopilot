@@ -70,6 +70,15 @@ public sealed class PoolRunOptions
 
     public TimeProvider Clock { get; init; } = TimeProvider.System;
 
+    /// <summary>
+    /// Waits before a free try again (task 745): a helper run that gave no answer, a held file or git lock. Null waits on
+    /// <see cref="Clock"/>. A test gives its own, so it never waits on a sleep.
+    /// </summary>
+    public Func<TimeSpan, CancellationToken, Task>? Wait { get; init; }
+
+    /// <summary>A number from 0 to 1 that spreads the free pauses (jitter, up to a fifth more). Null uses a random one.</summary>
+    public Func<double>? Jitter { get; init; }
+
     /// <summary>The subscription usage in percent when it is known, otherwise null (then only <c>maxAgentRuns</c> limits).</summary>
     public Func<double?>? UsagePercent { get; init; }
 
@@ -1328,7 +1337,49 @@ public sealed class PoolRunner(
     private Task<Processed> Work(string id, bool unattended, Func<string?, string, string?> reserve, List<PoolDecision> decisions, List<string> bugs, List<string> cleanedUp, Func<int> nextDecision, Action<PoolRunEvent, string?, string?> record, Func<string, Task> aheadWait, CancellationToken ct) =>
         Task.Run(() => WorkAsync(id, unattended, reserve, decisions, bugs, cleanedUp, nextDecision, record, aheadWait, ct), CancellationToken.None);
 
+    // Task 745: a file of the task held by another process, or a git lock, is gone after a while. The same task is tried
+    // again after a pause (30 s, then 2 min, plus jitter; transientLock.retries) without using a retry; after the last try it is parked with
+    // the TransientLock code, which the re-check puts back.
     private async Task<Processed> WorkAsync(string id, bool unattended, Func<string?, string, string?> reserve, List<PoolDecision> decisions, List<string> bugs, List<string> cleanedUp, Func<int> nextDecision, Action<PoolRunEvent, string?, string?> record, Func<string, Task> aheadWait, CancellationToken ct)
+    {
+        for (var retry = 0; ; retry++)
+        {
+            try
+            {
+                return await WorkOnceAsync(id, unattended, reserve, decisions, bugs, cleanedUp, nextDecision, record, aheadWait, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && TransientLocks.Is(ex))
+            {
+                var held = $"Interrupted: a file or folder of the task is in use by another process ({ex.Message}).";
+                if (retry >= _options.Config().OnFailure.PolicyFor(StepFailureKind.TransientLock).Retries)
+                {
+                    var reason = $"{held} It was tried {retry + 1} time(s) with a pause between, without using a retry; it can be tried again.";
+                    _options.State?.Park(id, null, reason, _options.Clock.GetUtcNow(), ParkCode.TransientLock);
+                    return new Processed(BucketParked, new ImplementResult(id, ImplementOutcome.Failed, reason), null, false, reason);
+                }
+
+                var wait = FreeWait(StepFailureKind.TransientLock, retry);
+                _options.State?.SetSlot(id, "waiting", $"{held} Tried again in {Seconds(wait)} s.", _options.Clock.GetUtcNow());
+                await WaitAsync(wait, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    // The pause before free try number retry + 1 of a kind, with up to a fifth more as jitter, so tries do not line up.
+    private TimeSpan FreeWait(StepFailureKind kind, int retry)
+    {
+        var waits = PoolFailureConfig.FreeRetryWaits(kind);
+        var wait = waits[Math.Min(retry, waits.Count - 1)];
+        var jitter = Math.Clamp(_options.Jitter?.Invoke() ?? Random.Shared.NextDouble(), 0, 1);
+        return wait + TimeSpan.FromTicks((long)(wait.Ticks * 0.2 * jitter));
+    }
+
+    private Task WaitAsync(TimeSpan wait, CancellationToken ct) =>
+        _options.Wait is { } custom ? custom(wait, ct) : Task.Delay(wait, _options.Clock, ct);
+
+    private static string Seconds(TimeSpan wait) => ((int)wait.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+
+    private async Task<Processed> WorkOnceAsync(string id, bool unattended, Func<string?, string, string?> reserve, List<PoolDecision> decisions, List<string> bugs, List<string> cleanedUp, Func<int> nextDecision, Action<PoolRunEvent, string?, string?> record, Func<string, Task> aheadWait, CancellationToken ct)
     {
         IDisposable? taskLock = null;
         try
@@ -1544,13 +1595,22 @@ public sealed class PoolRunner(
 
                         var verdict = master is null
                             ? new FailureVerdict(FailureKind.Task, string.Empty, "No pool master, so the failure is treated as the task's own.", null)
-                            : await ClassifyAsync(id, result, master, reserve, ct).ConfigureAwait(false);
+                            : await ClassifyAsync(id, result, master, config, reserve, ct).ConfigureAwait(false);
                         if (verdict.Kind == FailureKind.Budget)
                         {
                             // Not the task's fault and not a decision: no failure is recorded, no retry is used up.
                             // The failed attempt's branch is set aside so the task starts clean when the budget has room.
                             await tasks.PrepareRetryAsync(id, ct).ConfigureAwait(false);
                             return new Processed(BucketStopped, null, verdict.Reason, true, "The budget ran out before the failed run could be looked at, so the task stays queued.");
+                        }
+
+                        if (verdict.Kind == FailureKind.Helper)
+                        {
+                            // Task 745: the master gave no answer on any try. That says nothing about the task: no failure is
+                            // counted and no decision recorded; the failed attempt is set aside and the pool pauses (or, past the
+                            // cap, parks the task for the re-check).
+                            await tasks.PrepareRetryAsync(id, ct).ConfigureAwait(false);
+                            return HelperDown(verdict.Reason, config);
                         }
 
                         if (master is not null)
@@ -1597,10 +1657,10 @@ public sealed class PoolRunner(
                 }
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException && !TransientLocks.Is(ex))
         {
-            // A locked worktree ("being used by another process") or any other error of one task never ends the pool:
-            // the task is parked as interrupted and the pool goes on with the next one.
+            // Any other error of one task never ends the pool: the task is parked as interrupted and the pool goes on with
+            // the next one. A held file or git lock goes to WorkAsync, which tries the task again after a pause.
             var reason = ex is IOException
                 ? $"Interrupted: a file or folder of the task is in use by another process ({ex.Message}). It can be tried again."
                 : $"Interrupted by an unexpected error ({ex.GetType().Name}): {ex.Message}";
@@ -1688,6 +1748,20 @@ public sealed class PoolRunner(
                 }
 
                 triage = await tasks.RetriageAsync(id, ct).ConfigureAwait(false);
+
+                // Task 745: a triage run that gave no result is asked again after a pause, unless the agent cannot run at all.
+                for (var retry = 0; triage.State == PoolTriageState.Missing && InfrastructureErrors.Classify(triage.Detail) is null
+                    && retry < config.OnFailure.PolicyFor(StepFailureKind.HelperFailure).Retries; retry++)
+                {
+                    await WaitAsync(FreeWait(StepFailureKind.HelperFailure, retry), ct).ConfigureAwait(false);
+                    if (reserve(id, "triage") is { } again)
+                    {
+                        return new Processed(BucketStopped, null, again, true);
+                    }
+
+                    triage = await tasks.RetriageAsync(id, ct).ConfigureAwait(false);
+                }
+
                 if (triage.State == PoolTriageState.Missing)
                 {
                     return InfrastructurePause(triage.Detail, config)
@@ -1737,6 +1811,11 @@ public sealed class PoolRunner(
             if (verdict.Down is { } down && InfrastructurePause(down, config) is { } masterDown)
             {
                 return masterDown;
+            }
+
+            if (verdict.HelperDown is { } helperDown)
+            {
+                return HelperDown(helperDown, config);
             }
 
             if (verdict.Park is { } park)
@@ -1864,6 +1943,23 @@ public sealed class PoolRunner(
                 ? Pause(id, reason, config, UsageLimit.IsUsageLimit(message) ? UsageLimit.ParseResetTime(message, _options.Clock) : null)
                 : null;
 
+        // Task 745: the pool master gave no answer on any try. Not the task's fault: the pool pauses as for infrastructure
+        // (helperFailure's waitMinutes), at most maxHelperPauses times in a row for this task; one more parks the task with
+        // the HelperFailed code, which the re-check puts back.
+        Processed HelperDown(string reason, PoolConfig config)
+        {
+            var pauses = _options.State?.CountHelperPause(id) ?? 1;
+            if (pauses > config.OnFailure.MaxHelperPauses)
+            {
+                _options.State?.ClearHelperPauses(id);
+                var park = $"The pool master gave no answer, also after {pauses - 1} pause(s) in a row for this task: {reason} It can be tried again.";
+                return Parked(new ImplementResult(id, ImplementOutcome.Failed, park), null, park, ParkCode.HelperFailed);
+            }
+
+            var retryAt = _options.Clock.GetUtcNow().AddMinutes(config.OnFailure.PolicyFor(StepFailureKind.HelperFailure).WaitMinutes);
+            return Pause(id, $"The pool master gave no answer (pause {pauses} of {config.OnFailure.MaxHelperPauses} for task {id}): {reason}", config, retryAt);
+        }
+
         Processed Pause(string taskId, string reason, PoolConfig config, DateTimeOffset? resetAt = null)
         {
             var now = _options.Clock.GetUtcNow();
@@ -1893,7 +1989,8 @@ public sealed class PoolRunner(
     }
 
     /// <summary><c>Park</c>: leave the task for a person. <c>Stop</c>: the budget is used up, the task stays queued and the pool stops.</summary>
-    private sealed record AnswerVerdict(string? Park, string? Category, string? Stop = null, string? Down = null, ParkCode? Code = null);
+    /// <summary><c>HelperDown</c>: the master gave no answer on any try (task 745), so the pool pauses instead of parking.</summary>
+    private sealed record AnswerVerdict(string? Park, string? Category, string? Stop = null, string? Down = null, ParkCode? Code = null, string? HelperDown = null);
 
     private async Task<AnswerVerdict> AnswerAsync(
         string id, PoolTaskInfo? info, string question, IReadOnlyList<string> options, int? recommended, IPoolMaster master, PoolConfig config,
@@ -1944,12 +2041,33 @@ public sealed class PoolRunner(
             return new AnswerVerdict(null, null, problem);
         }
 
-        var answer = await master.DecideAsync(new MasterQuestion(id, info?.Title ?? id, info?.Body ?? string.Empty, question, options, recommended), ct).ConfigureAwait(false);
-        if (answer.Failure is { } failure && InfrastructureErrors.Classify(failure) is not null)
+        var asked = new MasterQuestion(id, info?.Title ?? id, info?.Body ?? string.Empty, question, options, recommended);
+        var answer = await master.DecideAsync(asked, ct).ConfigureAwait(false);
+
+        // Task 745: a master run that gave no answer is asked again after a pause; the task's retries are not touched.
+        for (var retry = 0; answer.NoAnswer && !IsInfrastructure(answer.Failure) && retry < config.OnFailure.PolicyFor(StepFailureKind.HelperFailure).Retries; retry++)
+        {
+            await WaitAsync(FreeWait(StepFailureKind.HelperFailure, retry), ct).ConfigureAwait(false);
+            if (reserve(id, "master") is { } again)
+            {
+                return new AnswerVerdict(null, null, again);
+            }
+
+            answer = await master.DecideAsync(asked, ct).ConfigureAwait(false);
+        }
+
+        if (answer.Failure is { } failure && IsInfrastructure(failure))
         {
             // The master could not run (usage limit, sign-in): the question was not answered, so nothing is parked.
             return new AnswerVerdict(null, null, Down: failure);
         }
+
+        if (answer.NoAnswer)
+        {
+            return new AnswerVerdict(null, null, HelperDown: string.IsNullOrWhiteSpace(answer.Failure) ? answer.Reason : $"{answer.Reason} {answer.Failure}");
+        }
+
+        _options.State?.ClearHelperPauses(id);
 
         if (MasterGuard.ParkReason(answer, alwaysAsk, options) is { } park)
         {
@@ -1972,7 +2090,7 @@ public sealed class PoolRunner(
         return new AnswerVerdict(null, selfCategory ?? answer.Category);
     }
 
-    private async Task<FailureVerdict> ClassifyAsync(string id, ImplementResult result, IPoolMaster master, Func<string?, string, string?> reserve, CancellationToken ct)
+    private async Task<FailureVerdict> ClassifyAsync(string id, ImplementResult result, IPoolMaster master, PoolConfig config, Func<string?, string, string?> reserve, CancellationToken ct)
     {
         if (reserve(id, "master") is { } problem)
         {
@@ -1980,8 +2098,30 @@ public sealed class PoolRunner(
         }
 
         var info = _options.Tasks is { } tasks ? await tasks.DescribeAsync(id, ct).ConfigureAwait(false) : null;
-        return await master.ClassifyFailureAsync(new FailureInfo(id, info?.Title ?? id, result.Outcome.ToString(), result.Message, Excerpt(result.Message)), ct).ConfigureAwait(false);
+        var failure = new FailureInfo(id, info?.Title ?? id, result.Outcome.ToString(), result.Message, Excerpt(result.Message));
+        var verdict = await master.ClassifyFailureAsync(failure, ct).ConfigureAwait(false);
+
+        // Task 745: a master run that gave no answer is asked again after a pause; the task's retries are not touched.
+        for (var retry = 0; verdict.Kind == FailureKind.Helper && retry < config.OnFailure.PolicyFor(StepFailureKind.HelperFailure).Retries; retry++)
+        {
+            await WaitAsync(FreeWait(StepFailureKind.HelperFailure, retry), ct).ConfigureAwait(false);
+            if (reserve(id, "master") is { } again)
+            {
+                return new FailureVerdict(FailureKind.Budget, string.Empty, again, null);
+            }
+
+            verdict = await master.ClassifyFailureAsync(failure, ct).ConfigureAwait(false);
+        }
+
+        if (verdict.Kind is not (FailureKind.Helper or FailureKind.Budget))
+        {
+            _options.State?.ClearHelperPauses(id);
+        }
+
+        return verdict;
     }
+
+    private static bool IsInfrastructure(string? failure) => InfrastructureErrors.Classify(failure) is not null;
 
     private PoolDecision Store(string id, string kind, string question, string answer, string reason, string? category, bool selfAnsweredForHuman = false) =>
         _options.State?.AddDecision(id, kind, question, answer, reason, category, _options.Clock.GetUtcNow(), selfAnsweredForHuman)

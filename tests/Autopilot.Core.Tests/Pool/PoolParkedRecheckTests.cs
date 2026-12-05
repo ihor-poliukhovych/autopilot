@@ -138,7 +138,9 @@ public sealed class PoolParkedRecheckTests : IDisposable
     [Fact]
     public async Task An_infrastructure_park_comes_back_once_and_only_after_the_pause_ends()
     {
-        Park("5", LockReason);
+        // A merge undone for an infrastructure error keeps the once rule; a held lock comes back after each park (task 745).
+        const string MergeLockReason = "The merge was undone: fatal: Unable to create '.git/index.lock': File exists.";
+        Park("5", MergeLockReason);
         _state.Pause("Claude Code was rate limited.", _clock.GetUtcNow().AddMinutes(30), _clock.GetUtcNow());
 
         Assert.Empty(await RecheckAsync());
@@ -154,8 +156,34 @@ public sealed class PoolParkedRecheckTests : IDisposable
 
         // It fails the same way again: the one extra try is used.
         _pool.Remove("5");
-        Park("5", LockReason);
+        Park("5", MergeLockReason);
         _clock.Advance(TimeSpan.FromDays(1));
+        Assert.Empty(await RecheckAsync());
+        Assert.Single(_state.Parked());
+    }
+
+    [Theory]
+    [InlineData(ParkCode.TransientLock)]
+    [InlineData(ParkCode.HelperFailed)]
+    public async Task A_held_lock_or_a_failed_helper_comes_back_after_each_park_within_the_daily_cap(ParkCode code)
+    {
+        _state.SetFailures("5", 1, _clock.GetUtcNow());
+        for (var put = 1; put <= PoolParkedRecheck.MaxPutBacksPerDay; put++)
+        {
+            _state.Park("5", null, LockReason, _clock.GetUtcNow(), code);
+            _clock.Advance(PoolParkedRecheck.MinInfrastructureWait + TimeSpan.FromMinutes(1));
+
+            var decision = Assert.Single(await RecheckAsync());
+            Assert.Equal(PoolParkedRecheck.TransientAnswer, decision.Answer);
+            Assert.Empty(_state.Parked());
+            Assert.Contains(_pool.List(), e => e.WorkItemId == "5");
+            Assert.Equal(1, _state.Failures("5")); // not the task's fault, and no fresh set of retries either
+            _pool.Remove("5");
+        }
+
+        // The daily cap still holds.
+        _state.Park("5", null, LockReason, _clock.GetUtcNow(), code);
+        _clock.Advance(PoolParkedRecheck.MinInfrastructureWait + TimeSpan.FromMinutes(1));
         Assert.Empty(await RecheckAsync());
         Assert.Single(_state.Parked());
     }
