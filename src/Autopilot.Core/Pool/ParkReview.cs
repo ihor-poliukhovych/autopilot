@@ -189,6 +189,15 @@ public static class ParkTexts
     public static string MasterStopped(int answers, string label, string triage) =>
         $"{MasterStoppedPrefix}{answers} times and triage still says {label}, so it {MasterStoppedMarker}: only a person can take the next step. Triage says: {triage}";
 
+    /// <summary>
+    /// The park of a dependent whose root was left for a person (task 746). It names the root first, which
+    /// <see cref="ParkCodes.DependencyOf"/> reads back as the link, and the task in between when the root is not the
+    /// task's own dependency.
+    /// </summary>
+    public static string DependencyFailed(string root, string? via) => via is null || string.Equals(via, root, StringComparison.Ordinal)
+        ? $"It depends on a task that did not finish (task {root} was not completed and is left for a person)."
+        : $"It depends on a task that did not finish (task {root} was not completed and is left for a person; task {via} waits for it).";
+
     public static string Stays(string line, string reason) => $"{StaysPrefix}{ParkReviewGuard.OneLine(line)}{OriginalMarker}{Original(reason)}";
 
     /// <summary>The park reason without what was put ahead of it, so a text is never stacked twice.</summary>

@@ -69,6 +69,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0041](0041-review-severity-only-important-findings-block.md) | Review severity: only important findings block | proposed | 2026-12-03 |
 | [0042](0042-the-quickstart-entry-is-first-and-changed-only-through-keeper-proposals.md) | The quickstart entry is placed first and changed only through keeper proposals | proposed | 2026-12-04 |
 | [0043](0043-runner-failure-kind-is-additive.md) | Runner failure kind is additive; the error text stays | proposed | 2026-12-03 |
+| [0044](0044-a-dependent-waits-for-its-root-and-is-parked-only-when-the-root-is-left-for-a-person.md) | A dependent waits for its root and is parked only when the root is left for a person | accepted | 2026-12-05 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

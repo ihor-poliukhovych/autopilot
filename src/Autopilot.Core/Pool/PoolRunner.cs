@@ -213,6 +213,10 @@ public sealed class PoolRunner(
 
     // Paused: the task just put the pool into an infrastructure or budget pause. The loop learns it from the outcome, not from
     // the stored pause, which a person may already have removed by the time the loop reads the outcome.
+    // Task 746: why a dependency holds a task back. Root: the task is parked behind that root (left for a person).
+    // ParkedRoot: it waits for a parked root the re-check may still put back.
+    private readonly record struct DependencyHold(string Text, string? Root, bool ParkedRoot);
+
     private sealed record Processed(string Bucket, ImplementResult? Result, string? StopBecause, bool Keep, string? Message = null, bool Paused = false);
 
     private const string BucketDone = "done";
@@ -525,6 +529,13 @@ public sealed class PoolRunner(
         var running = new Dictionary<Task<Processed>, (string Id, DateTimeOffset Started, int Slot)>();
         var finished = new HashSet<string>(StringComparer.Ordinal);
         var failedIds = new HashSet<string>(StringComparer.Ordinal);
+        // Task 746: tasks of this run left for a person (needs-human, rejected, or parked where no store keeps the park),
+        // and the dependents this run parked behind a root, with that root.
+        var forPerson = new HashSet<string>(StringComparer.Ordinal);
+        var parkedBehind = new Dictionary<string, string>(StringComparer.Ordinal);
+        // The tasks that wait for a root the re-check may still put back, and whether a re-check was started for them.
+        var rootWaits = new HashSet<string>(StringComparer.Ordinal);
+        var recheckedForWaits = false;
         var tried = 0;
         var lastWait = new Dictionary<string, string>(StringComparer.Ordinal);
 
@@ -609,6 +620,8 @@ public sealed class PoolRunner(
 
                 handled.Remove(back);
                 failedIds.Remove(back);
+                forPerson.Remove(back);
+                parkedBehind.Remove(back);
                 finished.Remove(back);
                 infos.Remove(back);
                 parked.RemoveAll(p => p.WorkItemId == back);
@@ -668,23 +681,35 @@ public sealed class PoolRunner(
                     }
 
                     var info = await InfoAsync(id).ConfigureAwait(false);
-                    var wait = WaitReason(id, info);
+                    var wait = WaitReason(id, info, out var heldBy);
+                    rootWaits.Remove(id);
                     if (wait is not null)
                     {
                         var setupRefusal = wait.StartsWith(SetupRefusalPrefix, StringComparison.Ordinal);
-                        if (setupRefusal || wait.StartsWith("dependency failed:", StringComparison.Ordinal))
+                        if (setupRefusal || heldBy is { Root: not null })
                         {
-                            var why = wait[(setupRefusal ? SetupRefusalPrefix : "dependency failed:").Length..].Trim();
+                            var why = setupRefusal ? wait[SetupRefusalPrefix.Length..].Trim() : wait;
                             // A setup refusal carries the setup task's own words, which decide what the re-check does with it.
                             parked.Add(setupRefusal
                                 ? Park(id, null, why, ParkCodes.ForText(why, ParkCode.SetupRefused))
-                                : Park(id, null, $"It depends on a task that did not finish ({why}).", ParkCode.DependencyParked));
+                                : Park(id, null, why, ParkCode.DependencyParked));
+                            if (!setupRefusal)
+                            {
+                                // Its own dependents follow it to the same root (task 746).
+                                parkedBehind[id] = heldBy!.Value.Root!;
+                            }
+
                             Record(PoolRunEvent.TaskParked, id, setupRefusal ? "setup warning" : "dependency failed");
                             pending.RemoveAt(i);
                             handled.Add(id);
                             state?.ClearSlot(id);
                             pool.Remove(id);
                             continue;
+                        }
+
+                        if (heldBy is { ParkedRoot: true })
+                        {
+                            rootWaits.Add(id);
                         }
 
                         SetWait(id, wait);
@@ -736,10 +761,24 @@ public sealed class PoolRunner(
                     continue;
                 }
 
-                if (pending.Count > 0 && stopped is null && !(limit is { } m && tried >= m))
+                // Tasks that wait for a root the re-check may still put back (task 746), and the tasks that wait for them,
+                // stay queued; the re-check is asked once in this run whether the root can come back now.
+                var waitingForRoot = RootWaiters();
+                if (waitingForRoot.Count > 0 && !recheckedForWaits && stopped is null)
+                {
+                    recheckedForWaits = true;
+                    Recheck();
+                    if (!recheckTask.IsCompleted)
+                    {
+                        await recheckTask.ConfigureAwait(false);
+                        continue;
+                    }
+                }
+
+                if (pending.Count > waitingForRoot.Count && stopped is null && !(limit is { } m && tried >= m))
                 {
                     // Nothing runs and nothing can start: tasks that wait on each other.
-                    foreach (var id in pending.ToList())
+                    foreach (var id in pending.Where(p => !waitingForRoot.Contains(p)).ToList())
                     {
                         parked.Add(Park(id, null, "It waits for tasks that can never finish first (a dependency cycle).", ParkCode.DependencyCycle));
                         Record(PoolRunEvent.TaskParked, id, "dependency cycle");
@@ -748,7 +787,7 @@ public sealed class PoolRunner(
                         pool.Remove(id);
                     }
 
-                    pending.Clear();
+                    pending.RemoveAll(p => !waitingForRoot.Contains(p));
                 }
 
                 break;
@@ -843,17 +882,25 @@ public sealed class PoolRunner(
                         case BucketNeedsHuman:
                             needsHuman.Add(outcome.Result!);
                             failedIds.Add(doneId);
+                            forPerson.Add(doneId);
                             break;
                         case BucketParked:
                             parked.Add(new ParkedTask(doneId, null, outcome.Message ?? outcome.Result!.Message, clock.GetUtcNow()));
                             Record(PoolRunEvent.TaskParked, doneId, outcome.Message ?? outcome.Result!.Message);
                             failedIds.Add(doneId);
+                            if (state is null)
+                            {
+                                // Without a store nothing puts the task back: its dependents are parked behind it.
+                                forPerson.Add(doneId);
+                            }
+
                             // Autopilot mode looks at a new park at once: used-up retries and "already done" need no merge.
                             Recheck();
                             break;
                         default:
                             rejected.Add(outcome.Result!);
                             failedIds.Add(doneId);
+                            forPerson.Add(doneId);
                             break;
                     }
 
@@ -936,7 +983,8 @@ public sealed class PoolRunner(
         {
             notReached.Add(stopped is not null
                 ? $"{id}: not started. {stopped}"
-                : $"{id}: not started, the limit of {limit} was reached.");
+                : limit is { } reached && tried >= reached ? $"{id}: not started, the limit of {limit} was reached."
+                : $"{id}: not started, it {(lastWait.TryGetValue(id, out var waited) ? waited : "waits for a task that is parked")}; it stays queued.");
         }
 
         // A usage limit ends the run; a scheduled start goes on with the queue after the reset. Not past --until.
@@ -1257,8 +1305,28 @@ public sealed class PoolRunner(
             return info;
         }
 
-        string? WaitReason(string id, PoolTaskInfo info)
+        // The pending tasks that wait for a root the re-check may still put back, directly or through another such task.
+        HashSet<string> RootWaiters()
         {
+            var held = new HashSet<string>(pending.Where(rootWaits.Contains), StringComparer.Ordinal);
+            for (var grew = true; grew;)
+            {
+                grew = false;
+                foreach (var id in pending)
+                {
+                    if (!held.Contains(id) && infos.TryGetValue(id, out var waiting) && waiting.DependsOn.Any(held.Contains))
+                    {
+                        grew = held.Add(id) || grew;
+                    }
+                }
+            }
+
+            return held;
+        }
+
+        string? WaitReason(string id, PoolTaskInfo info, out DependencyHold? heldBy)
+        {
+            heldBy = null;
             if (_options.SetupTask?.Invoke() is { } setupId && !string.Equals(setupId, id, StringComparison.Ordinal))
             {
                 return $"{SetupRefusalPrefix} The project was added without a passing build and test. Task {setupId} \"Set up build and test\" must be merged first, or turn the setup warning off on the Pool page.";
@@ -1266,14 +1334,10 @@ public sealed class PoolRunner(
 
             foreach (var dependency in info.DependsOn)
             {
-                if (failedIds.Contains(dependency))
+                if (HoldOf(dependency) is { } hold)
                 {
-                    return $"dependency failed: task {dependency} was not completed";
-                }
-
-                if (pending.Contains(dependency) || running.Values.Any(r => r.Id == dependency))
-                {
-                    return $"waits for task {dependency} (depends-on)";
+                    heldBy = hold;
+                    return hold.Text;
                 }
             }
 
@@ -1324,6 +1388,62 @@ public sealed class PoolRunner(
                 lastWait[id] = reason;
                 state?.SetSlot(id, "waiting", reason, clock.GetUtcNow());
             }
+        }
+
+        // Task 746: what a dependency holds a task back with, or null when it does not (it merged, or the pool does not
+        // know it). A dependency counts as done only when it is not queued, not running and not parked, in this run or
+        // an earlier one. A parked dependency is followed through the dependents parked behind a root to that root: while
+        // the re-check may still put the root back, the task waits; when the root is left for a person, the task is parked
+        // behind the same root.
+        DependencyHold? HoldOf(string dependency)
+        {
+            bool Queued(string task) => pending.Contains(task) || running.Values.Any(r => r.Id == task);
+            if (Queued(dependency))
+            {
+                return new($"waits for task {dependency} (depends-on)", null, false);
+            }
+
+            var rows = state?.Parked().ToDictionary(p => p.WorkItemId, StringComparer.Ordinal) ?? [];
+            var root = dependency;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            while (seen.Add(root))
+            {
+                var next = parkedBehind.TryGetValue(root, out var behind) ? behind
+                    : rows.TryGetValue(root, out var row) && ParkCodes.CodeOf(row) == ParkCode.DependencyParked ? ParkCodes.DependencyOf(row.Reason)
+                    : null;
+                if (next is null)
+                {
+                    break;
+                }
+
+                root = next;
+            }
+
+            var via = root == dependency ? null : dependency;
+            if (via is not null && Queued(root))
+            {
+                return new($"waits for task {dependency} (depends-on): it is parked until task {root}, which is queued again, has merged", null, false);
+            }
+
+            if (forPerson.Contains(root))
+            {
+                return new(ParkTexts.DependencyFailed(root, via), root, false);
+            }
+
+            if (!rows.TryGetValue(root, out var rootRow))
+            {
+                // The root is not parked: it merged (the re-check puts the parked task in between back), or it was put back
+                // and is about to be queued again. A dependency that did not start in this run holds nothing back.
+                return via is not null ? new($"waits for task {dependency} (depends-on): it is parked until task {root} has merged", null, false)
+                    : failedIds.Contains(root) ? new($"waits for task {root} (depends-on)", null, false)
+                    : null;
+            }
+
+            var config = _options.Config();
+            var recheckable = recheck is not null && unattended && config.Master.Enabled && _options.Master is not null;
+            return recheckable && recheck!.MayPutBack(rootRow)
+                ? new($"waits for task {root} (depends-on): it is parked, and the pool may still put it back", null, true)
+                : new(ParkTexts.DependencyFailed(root, via), root, false);
         }
 
         ParkedTask Park(string id, string? category, string reason, ParkCode code)
