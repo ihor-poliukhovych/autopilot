@@ -367,7 +367,7 @@ public sealed partial class AutopilotPipeline
             // Round 1: implement. A retry of a plan whose slices are all done is one round on the whole change.
             p.Write($"{id}: implementer");
             var implement = await p.RunAgentAsync(id, AgentRole.Implementer, run.Worktree,
-                PromptLibrary.ImplementerPrompt(item, triage, writable, p._config.Commands, context: run.Context, retry: run.Retry, redTests: redTests, blockedPaths: p.BlockedPaths()),
+                PromptLibrary.ImplementerPrompt(item, triage, writable, p._config.Commands, context: run.Context, retry: run.Retry, redTests: redTests, blockedPaths: p.BlockedPaths(), fixStep: fix),
                 writable, ct, recordAs: fix ? FixStepId : null, round: 1, session: fix ? FixStepId : "implement", images: item.Images).ConfigureAwait(false);
             if (!implement.Succeeded)
             {
@@ -403,6 +403,32 @@ public sealed partial class AutopilotPipeline
     {
         public bool NeedsWorktree => true;
 
+        // The test files of the base commit (matching the project's test paths), red test files left out, as they were at the base.
+        private async Task<RedTestSnapshot> ExistingTestsAsync(StepRun run, CancellationToken ct)
+        {
+            var testPaths = RedTestPlan.TestPaths(p._config);
+            var red = run.RedTests?.Paths ?? [];
+            var files = new List<KeyValuePair<string, string>>();
+            foreach (var path in await p._git.ListAllFilesAtAsync(run.BaseCommit, ct).ConfigureAwait(false))
+            {
+                if (!GlobMatcher.IsMatch(path, testPaths) || red.Contains(path, StringComparer.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    files.Add(new(path, await p._git.ReadFileAtAsync(run.BaseCommit, path, ct).ConfigureAwait(false)));
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // A binary or unreadable file cannot be compared.
+                }
+            }
+
+            return new RedTestSnapshot(files);
+        }
+
         public async Task<ImplementResult?> RunAsync(StepRun run, PipelineStep definition, CancellationToken ct)
         {
             var id = run.Id;
@@ -431,7 +457,10 @@ public sealed partial class AutopilotPipeline
                     }
 
                     // A weakened or deleted red test ends the step at once: a second attempt would only be another chance to weaken it.
-                    var guard = RedTestGuard.Check(run.RedTests, run.Worktree, run.SelfReview?.Doubts ?? []).Findings;
+                    var doubts = run.SelfReview?.Doubts ?? [];
+                    var guard = new List<GateFinding>(RedTestGuard.Check(run.RedTests, run.Worktree, doubts).Findings);
+                    var existing = await ExistingTestsAsync(run, ct).ConfigureAwait(false);
+                    guard.AddRange(RedTestGuard.CheckExisting(existing, run.Worktree, doubts).Findings);
                     findings.AddRange(guard);
                     if (failed is null || guard.Count > 0 || attempt >= MaxAttempts)
                     {
