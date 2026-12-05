@@ -1264,7 +1264,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     private async Task<SliceCommandResult> RunShellAsync(string command, string worktree, CancellationToken ct)
     {
-        var result = await Process.ShellRunner.RunAsync(command, worktree, TimeSpan.FromMinutes(30), GateFactsCollector.CommandEnvironment, ct, _config.PassEnvironment).ConfigureAwait(false);
+        var result = await Process.ShellRunner.RunAsync(command, worktree, _config.Gate.CommandTimeout(), GateFactsCollector.CommandEnvironment, ct, _config.PassEnvironment).ConfigureAwait(false);
         return new SliceCommandResult(result.Succeeded, result.Output);
     }
 
