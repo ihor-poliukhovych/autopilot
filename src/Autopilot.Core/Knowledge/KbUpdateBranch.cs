@@ -55,13 +55,16 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
     /// <summary>The branch name: the project's branch template rendered for a work item "kb/updates".</summary>
     public string BranchName => NamingTemplates.Branch(config, Item);
 
-    /// <summary>The pull request title: the project's title template rendered for "Knowledge base updates".</summary>
-    public string PullRequestTitle => NamingTemplates.PullRequestTitle(config, Item);
+    /// <summary>
+    /// The pull request title, made the way the pipeline titles its pull requests: "docs(kb): knowledge base updates"
+    /// in a project with conventional commits (a repository that checks titles accepts it), else the title template.
+    /// </summary>
+    public string PullRequestTitle => CommitMessages.PullRequestTitle(config.CommitStyle, Item) ?? NamingTemplates.PullRequestTitle(config, Item);
 
     /// <summary>The folder of the branch's own worktree. It sits in the project's data folder, outside the repository.</summary>
     public string WorktreeFolder => Path.Combine(dataFolder, "kb-updates");
 
-    private static WorkItem Item { get; } = new("kb/updates", Subject, string.Empty, ["docs"]);
+    private static WorkItem Item { get; } = new("kb/updates", Subject, string.Empty, ["docs", "scope:kb"]);
 
     /// <summary>True when changes can go to a branch and a pull request: a git repository, the remote origin and a publisher.</summary>
     public async Task<bool> IsAvailableAsync(CancellationToken ct)

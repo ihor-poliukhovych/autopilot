@@ -1337,3 +1337,29 @@ event trigger off) and its label for an event, why and next step only for once. 
 sits in a `div.f`, not a label, because a click on a label's text presses its first button.
 
 Consequences: `AutomationsPageTests` checks which fields each trigger shows and what each save sends.
+
+## D-091 A confirm dialog opens on its default button (accepted, 2026-12-05)
+
+Context: `ask` in `dom.js` left the first focus to `showModal`, which puts it on the first field of the body. In the
+Run pool dialog that is the optional "Most tasks" field: it lit up with a focus ring as if it had to be filled in,
+while the usual answer is to leave it empty and confirm.
+
+Decision: `ask` moves the focus to its confirm button after `showModal`, so Enter confirms with the defaults. A
+`danger` dialog starts on Cancel instead, so Enter never deletes or stops something by accident.
+
+Consequences: every confirm dialog behaves the same; a field in a dialog body gets the focus only when the person
+clicks or tabs to it.
+
+## D-093 The knowledge base pull request is titled like a pipeline one, and an accepted ADR takes a free number (accepted, 2026-12-05)
+
+Context: pull request #175 (knowledge base updates) could not be merged. Its title came from the default title template,
+`[autopilot] Knowledge base updates`, which the repository's title check refuses, while the pipeline titles its own
+pull requests as conventional commits. And three accepted ADRs were all named 0034, next to a 0034 already on main:
+the keeper picks the number when it writes a proposal, and accept wrote that name as it was.
+
+Decision: the knowledge base pull request takes the title the pipeline would give (`docs(kb): knowledge base updates`
+with conventional commits, else the title template). On accept, a new ADR whose number is already taken in the ADR
+folder of the branch gets the next free number, in its file name and its heading.
+
+Consequences: a repository that checks titles accepts the pull request; records accepted together never share a number.
+References to the old number inside the text of another proposal are not rewritten.

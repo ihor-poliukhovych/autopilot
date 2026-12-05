@@ -87,10 +87,22 @@ internal sealed class FakeTasks : IPoolTasks
     /// <summary>An error the source throws when the pool touches this task (a locked worktree, for example).</summary>
     public Dictionary<string, Exception> Faults { get; } = [];
 
+    /// <summary>How many times the fault of a task is thrown before it is gone; without an entry, every time.</summary>
+    public Dictionary<string, int> FaultTimes { get; } = [];
+
     public Task<string?> ReleaseLeftoversAsync(string id, CancellationToken ct)
     {
         if (Faults.TryGetValue(id, out var fault))
         {
+            if (FaultTimes.TryGetValue(id, out var left))
+            {
+                FaultTimes[id] = left - 1;
+                if (left <= 1)
+                {
+                    Faults.Remove(id);
+                }
+            }
+
             throw fault;
         }
 
@@ -233,7 +245,12 @@ public sealed class PoolUnattendedTests : IDisposable
                 UsagePercent = usage,
                 Until = until,
                 PollInterval = TimeSpan.FromMilliseconds(20),
+                Wait = (wait, _) => { lock (_waits) { _waits.Add(wait); } return Task.CompletedTask; },
+                Jitter = () => 0,
             });
+
+    // The free pauses the pool waited (task 745); a test never waits on a sleep.
+    private readonly List<TimeSpan> _waits = [];
 
     private Task<PoolRunResult> RunAsync(Func<string, Task<ImplementResult>> implement, int? limit = null, Func<double?>? usage = null, TimeOnly? until = null) =>
         Runner(implement, usage, until).RunAsync(limit, Path.Combine(_temp, "report"), CancellationToken.None).NotCrashedAsync();
@@ -379,7 +396,7 @@ public sealed class PoolUnattendedTests : IDisposable
         Assert.Contains("did not decide", Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
     }
 
-    // ---------- the default instead of a park (Autopilot mode, ADR 0034) ----------
+    // ---------- the default instead of a park (Autopilot mode, ADR 0036) ----------
 
     private IReadOnlyList<string> _riskPaths = [];
 
@@ -930,6 +947,117 @@ public sealed class PoolUnattendedTests : IDisposable
         // No free continuation: the master was asked at once, and the failure used the agent-failure retry.
         Assert.NotEmpty(_state.Decisions());
         Assert.Equal("1", Assert.Single(_state.Parked()).WorkItemId);
+    }
+
+    // ---------- a failed helper run (task 745) ----------
+
+    private static MasterAnswer NoAnswer() =>
+        new(false, null, string.Empty, ClaudePoolMaster.NoAnswerReason, PoolCategories.Other, false, "exit code 1", NoAnswer: true);
+
+    private static FailureVerdict NoVerdict() => new(FailureKind.Helper, string.Empty, ClaudePoolMaster.NoAnswerReason, null);
+
+    [Fact]
+    public async Task A_master_that_gives_no_answer_once_is_asked_again_and_its_second_answer_counts()
+    {
+        Add("1");
+        _tasks.Questions["1"] = "Sort by name or by date?";
+        var calls = 0;
+        _master.Answer = _ => ++calls == 1
+            ? NoAnswer()
+            : new MasterAnswer(true, null, "By name.", "Names are what people look for.", PoolCategories.Other, true);
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal("1", Assert.Single(result.Done).WorkItemId);
+        Assert.Equal(2, calls);
+        Assert.Contains(_tasks.Answers, a => a.Id == "1" && a.Text.Contains("By name.", StringComparison.Ordinal));
+        Assert.Equal([TimeSpan.FromSeconds(30)], _waits);
+        Assert.Null(_state.CurrentPause());
+        Assert.Equal(0, _state.HelperPauses("1"));
+    }
+
+    [Fact]
+    public async Task A_failure_the_master_could_not_look_at_once_keeps_the_tasks_retry_and_follows_the_second_verdict()
+    {
+        Add("1");
+        var classified = 0;
+        _master.Classify = _ => ++classified == 1
+            ? NoVerdict()
+            : new FailureVerdict(FailureKind.Task, "Mind the null case.", "The tests failed on a null.", null);
+        var attempts = 0;
+
+        var result = await RunAsync(id => Task.FromResult(++attempts == 1 ? Result(id, ImplementOutcome.Failed, "The tests failed.") : Result(id, ImplementOutcome.Published)));
+
+        // One retry is configured: the master's empty run did not use it, so the second verdict could.
+        Assert.Equal("1", Assert.Single(result.Done).WorkItemId);
+        Assert.Equal(2, attempts);
+        Assert.Equal(2, classified);
+        var decision = Assert.Single(_state.Decisions(), d => d.Kind == DecisionKinds.Failure);
+        Assert.Equal(nameof(FailureKind.Task), decision.Answer);
+        Assert.Equal("The tests failed on a null.", decision.Reason);
+        Assert.Contains(_tasks.Answers, a => a.Text.Contains("Mind the null case.", StringComparison.Ordinal));
+        Assert.Equal([TimeSpan.FromSeconds(30)], _waits);
+    }
+
+    [Fact]
+    public async Task A_master_that_gives_no_answer_on_every_try_pauses_the_pool_and_blames_no_task()
+    {
+        Add("1", "2");
+        _master.Classify = _ => NoVerdict();
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Failed, "The tests failed.")));
+
+        Assert.NotNull(result.StoppedBecause);
+        var pause = _state.CurrentPause();
+        Assert.NotNull(pause);
+        Assert.Contains("gave no answer", pause!.Reason, StringComparison.Ordinal);
+        Assert.Equal(_clock.GetUtcNow().AddMinutes(30), pause.RetryAt);
+        Assert.Equal(0, _state.Failures("1"));
+        Assert.Empty(_state.Parked());
+        Assert.DoesNotContain(_state.Decisions(), d => d.Kind == DecisionKinds.Failure);
+        Assert.Equal(["1", "2"], _pool.List().Select(e => e.WorkItemId));
+        Assert.Equal(1, _state.HelperPauses("1"));
+        Assert.Equal([TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2)], _waits);
+    }
+
+    [Fact]
+    public async Task Past_the_cap_of_free_pauses_a_master_without_an_answer_parks_the_task_for_the_recheck()
+    {
+        _config = _config with { OnFailure = _config.OnFailure with { MaxHelperPauses = 1 } };
+        Add("1");
+        _tasks.Questions["1"] = "Sort by name or by date?";
+        _master.Answer = _ => NoAnswer();
+        _state.CountHelperPause("1"); // an earlier run already paused once for this task
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        var parked = Assert.Single(_state.Parked());
+        Assert.Equal(ParkCodes.Name(ParkCode.HelperFailed), parked.Code);
+        Assert.Equal(PoolParkedRecheck.Cause.Infrastructure, PoolParkedRecheck.Classify(parked, [], []));
+        Assert.Null(_state.CurrentPause());
+        Assert.Equal(0, _state.HelperPauses("1"));
+        Assert.Equal(0, _state.Failures("1"));
+        Assert.Empty(result.Done);
+    }
+
+    [Fact]
+    public void The_free_kinds_have_their_own_rows_and_defaults()
+    {
+        var defaults = new PoolFailureConfig();
+        Assert.Equal(new ResolvedStepPolicy(2, 30), defaults.PolicyFor(StepFailureKind.HelperFailure));
+        Assert.Equal(new ResolvedStepPolicy(2, 30), defaults.PolicyFor(StepFailureKind.TransientLock));
+        Assert.Equal(3, defaults.MaxHelperPauses);
+        Assert.Equal(1, defaults.HighestRetries());
+
+        var config = ConfigLoader.Parse("""{ "pool": { "onFailure": { "maxHelperPauses": 5, "steps": { "helperFailure": { "retries": 1, "waitMinutes": 10 }, "transientLock": { "retries": 3 } } } } }""");
+        Assert.Empty(ConfigLoader.Validate(config));
+        Assert.Equal(new ResolvedStepPolicy(1, 10), config.Pool.OnFailure.PolicyFor(StepFailureKind.HelperFailure));
+        Assert.Equal(3, config.Pool.OnFailure.PolicyFor(StepFailureKind.TransientLock).Retries);
+        Assert.Equal(5, config.Pool.OnFailure.MaxHelperPauses);
+        Assert.Equal(1, config.Pool.OnFailure.HighestRetries());
+
+        var wrong = ConfigLoader.Parse("""{ "pool": { "onFailure": { "maxHelperPauses": 11 } } }""");
+        Assert.Contains(ConfigLoader.Validate(wrong), p => p.Contains("maxHelperPauses", StringComparison.Ordinal));
     }
 
     [Fact]

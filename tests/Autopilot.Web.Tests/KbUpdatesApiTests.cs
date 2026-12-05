@@ -121,7 +121,7 @@ public sealed class KbUpdatesApiTests
         var request = Assert.Single(prs.Requests);
         Assert.Equal(Branch, request.Branch);
         Assert.Equal("main", request.BaseBranch);
-        Assert.Equal("[autopilot] Knowledge base updates", request.Title);
+        Assert.Equal("docs(kb): knowledge base updates", request.Title);
         Assert.Contains(Path1, request.Body);
         // The page's list shows the file as pending in the pull request.
         var (_, tree) = await ui.GetAsync("/api/projects/demo/kb/tree");

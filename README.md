@@ -462,8 +462,11 @@ is needed; the full list of settings is in [docs/POOL.md](docs/POOL.md)):
 
 - `pipeline`: which built-in pipeline the project runs (`simple` or `full`, see `autopilot pipelines show <id>`).
 - `pool.onFailure.steps`: the retry table by kind of failure (`network`, `usageLimit`, `testFailure`,
-  `goalCheck`, `agentFailure`, `mergeConflict`, `timeout`); `retries` is 0 to 3 and `waitMinutes`, at least 1, is
-  how long the pool pauses when no reset time is known. A kind without a row uses `pool.onFailure.retries`.
+  `goalCheck`, `agentFailure`, `mergeConflict`, `timeout`, `helperFailure`, `transientLock`); `retries` is 0 to 3 and
+  `waitMinutes`, at least 1, is how long the pool pauses when no reset time is known. A kind without a row uses
+  `pool.onFailure.retries`. `helperFailure` (a master or triage run without an answer) and `transientLock` (a file in
+  use or a git lock) default to 2 tries after a short pause that never use the task's retries;
+  `pool.onFailure.maxHelperPauses` (default 3) caps the pool pauses in a row one task's failing master may cause.
 - `roles.<role>.timeoutMinutes`: how long one agent run of the role may take, 1 to 1440 minutes; the default is
   60 for the implementer and 30 for the other roles.
 

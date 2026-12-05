@@ -1,4 +1,4 @@
-# 0039. Knowledge keeper prompt changes pass a held-out check run by the reviewer
+# 0040. Knowledge keeper prompt changes pass a held-out check run by the reviewer
 
 ## Status
 

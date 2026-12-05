@@ -1,4 +1,4 @@
-# 0042. Runner failure kind is additive; the error text stays
+# 0043. Runner failure kind is additive; the error text stays
 
 ## Status
 

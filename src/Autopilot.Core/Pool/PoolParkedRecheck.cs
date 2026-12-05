@@ -12,7 +12,8 @@ namespace Autopilot.Core.Pool;
 /// <list type="bullet">
 /// <item>Not ready, or waiting for a task: a depends-on task or a task named in the reason merged since the park,
 /// so the task is triaged again and goes back to the pool.</item>
-/// <item>An infrastructure error (worktree setup, git lock, usage limit): put back once, after the pool pause has ended.</item>
+/// <item>An infrastructure error (worktree setup, git lock, usage limit): put back once, after the pool pause has ended.
+/// A held lock or a failed helper run (task 745) is put back after each park instead, within the daily cap.</item>
 /// <item>Used-up retries: files the agents cannot write are named in the park reason, and the task waits; once they
 /// can be written it gets one attempt. Otherwise the master reviews the failure, and the task gets one attempt when
 /// <see cref="ParkReviewGuard"/> agrees. One such attempt per task, until a person puts it back.</item>
@@ -47,59 +48,15 @@ public sealed partial class PoolParkedRecheck(
     /// <summary>The answer of a put-back after an infrastructure error.</summary>
     public const string InfrastructureAnswer = "Put back once: the infrastructure error is over and the pool is not paused.";
 
+    /// <summary>The answer of a put-back after a held lock or a failed helper run, which may come again after each park (task 745).</summary>
+    public const string TransientAnswer = "Put back: the passing error is over and the pool is not paused.";
+
     private readonly SemaphoreSlim _gate = new(1, 1);
-
-    // Park reasons that mean a person must decide, whatever else the reason says.
-    private static readonly string[] StayMarkers =
-    [
-        "did not decide",
-        "irreversible",
-        "always left to a person",
-        "a person decides",
-        "gave no answer",
-        "defect in Autopilot",
-        "retries are used up",
-        "decisions in this run",
-        ParkTexts.MasterStoppedMarker,
-    ];
-
-    private const string UsedUpMarker = "retries are used up";
 
     /// <summary>
     /// How long an infrastructure park waits before its one extra try when no pool pause came with it.
     /// </summary>
     public static readonly TimeSpan MinInfrastructureWait = TimeSpan.FromMinutes(30);
-
-    // Only the messages of a failed worktree setup or a held lock: a reason that merely mentions the worktree (an
-    // integration merge conflict, for example) is not an infrastructure error.
-    private static readonly string[] InfrastructureMarkers =
-    [
-        "creating worktree",
-        "worktree add",
-        "could not create the worktree",
-        "could not set up the worktree",
-        "worktree setup failed",
-        "could not create work tree",
-        "worktree is locked",
-        "is already checked out",
-        "in use by another process",
-        "index.lock",
-        ".lock': file exists",
-        "git lock",
-        "usage limit",
-    ];
-
-    private static readonly string[] NotReadyMarkers =
-    [
-        "not ready",
-        "could not be triaged",
-        "needs-human",
-        "waiting",
-        "waits for",
-        "wait for",
-        "depends on",
-        "dependency",
-    ];
 
     /// <summary>Why a parked task may come back, or null when it stays for a person.</summary>
     public enum Cause
@@ -123,38 +80,14 @@ public sealed partial class PoolParkedRecheck(
             return null;
         }
 
-        // What the re-check or the pool wrote ahead of a reason does not change what kind of park it is.
-        var reason = ParkTexts.Original(parked.Reason);
-        if (MasterGuard.SafetyNet(reason, [], PoolCategories.All) is not null)
+        // The safety net stays a check of the words. What kind of park it is comes from its code and the property
+        // table; a row written before the code column has none, and gets one from ParkCodes.Infer.
+        if (MasterGuard.SafetyNet(ParkTexts.Original(parked.Reason), [], PoolCategories.All) is not null)
         {
             return null;
         }
 
-        // Checking "already done" changes no task, so words in triage's text do not rule it out. The last test is
-        // the reason an older build wrote.
-        if (reason.StartsWith(ParkTexts.AlreadyDonePrefix, StringComparison.Ordinal)
-            || reason.Contains("Triage says needs-human: Already done", StringComparison.OrdinalIgnoreCase))
-        {
-            return Cause.AlreadyDone;
-        }
-
-        var usedUp = reason.Contains(UsedUpMarker, StringComparison.OrdinalIgnoreCase);
-        if (StayMarkers.Any(m => !(usedUp && m == UsedUpMarker) && reason.Contains(m, StringComparison.OrdinalIgnoreCase)))
-        {
-            return null;
-        }
-
-        if (usedUp)
-        {
-            return Cause.UsedUpRetries;
-        }
-
-        if (InfrastructureErrors.Classify(reason) is not null || InfrastructureMarkers.Any(m => reason.Contains(m, StringComparison.OrdinalIgnoreCase)))
-        {
-            return Cause.Infrastructure;
-        }
-
-        return NotReadyMarkers.Any(m => reason.Contains(m, StringComparison.OrdinalIgnoreCase)) ? Cause.NotReady : null;
+        return ParkCodes.CodeOf(parked) is { } known ? ParkCodes.Of(known).Recheck : null;
     }
 
     /// <summary>Task ids a park reason names: "task 565", "tasks 12 and 13", "#565".</summary>
@@ -294,17 +227,19 @@ public sealed partial class PoolParkedRecheck(
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
-                        state.Park(parked.WorkItemId, parked.Category, ParkTexts.Stays($"One more attempt could not be prepared: {ex.Message}", parked.Reason), parked.ParkedAt);
+                        state.Park(parked.WorkItemId, parked.Category, ParkTexts.Stays($"One more attempt could not be prepared: {ex.Message}", parked.Reason), parked.ParkedAt, ParkCode.StaysForYou);
                         continue;
                     }
                 }
 
                 state.RemoveParked(parked.WorkItemId);
-                if (extra is null)
+                // A held lock or a failed helper run is not the task's fault, and gives no fresh set of retries either: the count stays.
+                var everyPark = cause == Cause.Infrastructure && EveryPark(parked);
+                if (extra is null && !everyPark)
                 {
                     state.ClearFailures(parked.WorkItemId);
                 }
-                else
+                else if (extra is not null)
                 {
                     // One attempt, not a new set of retries: the next failure parks the task again.
                     state.SetFailures(parked.WorkItemId, settings.OnFailure.HighestRetries(), clock.GetUtcNow());
@@ -313,12 +248,12 @@ public sealed partial class PoolParkedRecheck(
 
                 var answer = cause switch
                 {
-                    Cause.Infrastructure => InfrastructureAnswer,
+                    Cause.Infrastructure => everyPark ? TransientAnswer : InfrastructureAnswer,
                     Cause.UsedUpRetries => ExtraAttemptAnswer,
                     _ => DependencyAnswer,
                 };
                 var decision = state.AddDecision(parked.WorkItemId, DecisionKinds.PutBack, SelfAnsweredAudit.ParkedPrefix + parked.Reason, answer, why, null, clock.GetUtcNow());
-                state.SetPutBackUndo(decision.Id, new PutBackUndo(parked.Category, parked.Reason, failures, extra?.Note));
+                state.SetPutBackUndo(decision.Id, new PutBackUndo(parked.Category, parked.Reason, failures, extra?.Note, ParkCodes.CodeOf(parked) is { } kept ? ParkCodes.Name(kept) : null));
                 made.Add(decision);
 
                 // The caller hears of the put-back before the task is in the queue, so it never sees the task run first.
@@ -367,7 +302,7 @@ public sealed partial class PoolParkedRecheck(
             var reason = ParkTexts.Blocked(evidence.Blocked, parked.Reason);
             if (reason != parked.Reason)
             {
-                state.Park(id, parked.Category, reason, parked.ParkedAt);
+                state.Park(id, parked.Category, reason, parked.ParkedAt, ParkCode.BlockedFiles);
             }
 
             state.SetParkReview(id, review with { Blocked = [.. evidence.Blocked.Select(b => b.ToString())] });
@@ -391,7 +326,7 @@ public sealed partial class PoolParkedRecheck(
 
         void Stays(string line)
         {
-            state.Park(id, parked.Category, ParkTexts.Stays(line, parked.Reason), parked.ParkedAt);
+            state.Park(id, parked.Category, ParkTexts.Stays(line, parked.Reason), parked.ParkedAt, ParkCode.StaysForYou);
             state.SetParkReview(id, review with { ReviewedParkedAt = parked.ParkedAt });
         }
 
@@ -487,7 +422,7 @@ public sealed partial class PoolParkedRecheck(
         var head = proof.AllProven
             ? $"{ParkTexts.AlreadyDonePrefix}, and every criterion was proven. Close the task, or say what is missing."
             : $"{ParkTexts.AlreadyDonePrefix}, but not all of it could be proven. Close the task if you know it is done, or say what is missing.";
-        state.Park(id, parked.Category, head + "\n" + string.Join('\n', proof.Lines), parked.ParkedAt);
+        state.Park(id, parked.Category, head + "\n" + string.Join('\n', proof.Lines), parked.ParkedAt, ParkCode.AlreadyDone);
         state.SetParkReview(id, review with { ReviewedParkedAt = parked.ParkedAt, DoneProven = proof.AllProven });
         return true;
     }
@@ -498,6 +433,8 @@ public sealed partial class PoolParkedRecheck(
         var today = TimeZoneInfo.ConvertTime(clock.GetUtcNow(), zone).Date;
         return state.Decisions().Count(d => d.Kind == DecisionKinds.PutBack && d.WorkItemId == id && TimeZoneInfo.ConvertTime(d.CreatedAt, zone).Date == today);
     }
+
+    private static bool EveryPark(ParkedTask parked) => ParkCodes.CodeOf(parked) is { } code && ParkCodes.Of(code).EveryPark;
 
     private string? InfrastructureGone(ParkedTask parked)
     {
@@ -514,6 +451,12 @@ public sealed partial class PoolParkedRecheck(
         if (!pauseEnded && now - parked.ParkedAt < MinInfrastructureWait)
         {
             return null;
+        }
+
+        // A held lock or a failed helper run (task 745) comes back after each park, within the daily cap.
+        if (EveryPark(parked))
+        {
+            return $"It was parked for a passing error ({Short(parked.Reason)}); the pool is not paused any more, so it is tried again.";
         }
 
         // Once: a task that was already put back after an infrastructure error waits for a person the next time.

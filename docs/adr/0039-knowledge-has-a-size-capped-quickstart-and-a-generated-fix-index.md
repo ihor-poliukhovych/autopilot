@@ -1,4 +1,4 @@
-# 0038. Knowledge has a size-capped quickstart and a generated fix index
+# 0039. Knowledge has a size-capped quickstart and a generated fix index
 
 ## Status
 
