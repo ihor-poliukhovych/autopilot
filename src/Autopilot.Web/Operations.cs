@@ -1456,7 +1456,7 @@ public sealed class PoolOperations(WebUiOptions options)
         });
         return new PoolStatusView(
             SettingsView(scope, pool),
-            [.. slotList.Select(s => new PoolSlotView(s.WorkItemId, titles.GetValueOrDefault(s.WorkItemId, s.WorkItemId), s.State, s.Detail, s.Since, s.Stage, s.Attempt, s.StageSince))],
+            [.. slotList.Select(s => new PoolSlotView(s.WorkItemId, titles.GetValueOrDefault(s.WorkItemId, s.WorkItemId), s.State, s.State == "waiting" && currentPause is not null && !KeepsOwnWait(s.Detail) ? PoolWaiting.PauseText(currentPause) : s.Detail, s.Since, s.Stage, s.Attempt, s.StageSince))],
             currentPause,
             parked,
             state.Decisions(50),
@@ -1485,6 +1485,10 @@ public sealed class PoolOperations(WebUiOptions options)
             LeftOver = leftOver,
         };
     }
+
+    // Task 663: a depends-on or decision-limit wait holds after the pool resumes, so a pause does not replace it.
+    private static bool KeepsOwnWait(string? detail) =>
+        detail is not null && (detail.StartsWith("waits for task ", StringComparison.Ordinal) || detail.StartsWith(PoolDecisionLimit.WaitPrefix, StringComparison.Ordinal));
 
     /// <summary>The queue in the pool's planned order (pool entries, then parked tasks no longer in it), each with one readiness word.</summary>
     private static List<PoolQueueTaskView> QueueOf(ProjectScope scope, PoolStateStore state, IReadOnlyList<ParkedTask> parked, IReadOnlyDictionary<string, WorkItemListEntry> entries)
@@ -1816,10 +1820,11 @@ public sealed class PoolOperations(WebUiOptions options)
 
     /// <summary>
     /// The status and sub-status a person pause shows: "Paused" with "finishing current tasks" while a task still
-    /// runs, and no sub-status once none does. Null when the pause is not a person pause.
+    /// runs, and no sub-status once none does. Task 663: any pause record counts (person, infrastructure, usage limit,
+    /// budget). Null when there is no pause record.
     /// </summary>
     public static (string Status, string SubStatus)? PersonPauseStatus(PoolPause? pause, IEnumerable<PoolSlot> slots) =>
-        pause is not null && PoolStateStore.IsPersonPause(pause)
+        pause is not null
             ? ("Paused", slots.Any(s => s.State == "running") ? PoolStateStore.FinishingCurrentTasks : nameof(PoolRunSubStatus.None))
             : null;
 

@@ -645,6 +645,9 @@ public sealed class PoolRunner(
                 }
             }
 
+            // Task 663: while a pause record exists, every waiting task says so instead of "all N slot(s) are busy".
+            HoldForPause();
+
             // Tasks the master put back since the last turn may run again in this run. A task that runs, or was
             // started after its put-back, already counts as put back: its state is left alone.
             while (putBack.TryDequeue(out var entry))
@@ -769,7 +772,7 @@ public sealed class PoolRunner(
 
                     if (running.Count >= slots)
                     {
-                        SetWait(id, $"all {slots} slot(s) are busy");
+                        SetWait(id, state?.CurrentPause() is { } slotPause ? PoolWaiting.PauseText(slotPause, clock.LocalTimeZone) : $"all {slots} slot(s) are busy");
                         i++;
                         continue;
                     }
@@ -1452,6 +1455,32 @@ public sealed class PoolRunner(
             return load.MemoryPercent is { } memory && limits.MaxMemoryPercent < 100 && memory > limits.MaxMemoryPercent
                 ? $"machine busy: memory is over {limits.MaxMemoryPercent}%"
                 : null;
+        }
+
+        // Task 663: the pause text for every task still pending and every stored waiting slot. Depends-on and decision
+        // limit reasons are classified before the pause by PoolWaiting, so they keep their own text there.
+        void HoldForPause()
+        {
+            if (state?.CurrentPause() is not { } paused)
+            {
+                return;
+            }
+
+            var text = PoolWaiting.PauseText(paused, clock.LocalTimeZone);
+            var keep = state.Slots()
+                .Where(s => s.State == "waiting" && s.Detail is { } d
+                    && (d.StartsWith("waits for task ", StringComparison.Ordinal) || d.StartsWith(PoolDecisionLimit.WaitPrefix, StringComparison.Ordinal)))
+                .Select(s => s.WorkItemId)
+                .ToHashSet(StringComparer.Ordinal);
+            foreach (var waiting in pending.Where(p => !keep.Contains(p)).ToList())
+            {
+                SetWait(waiting, text);
+            }
+
+            foreach (var slot in state.Slots().Where(s => s.State == "waiting" && !keep.Contains(s.WorkItemId)))
+            {
+                SetWait(slot.WorkItemId, text);
+            }
         }
 
         void SetWait(string id, string reason)
