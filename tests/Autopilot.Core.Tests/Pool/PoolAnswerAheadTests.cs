@@ -234,9 +234,9 @@ public sealed class PoolAnswerAheadTests : IDisposable
     }
 
     [Fact]
-    public async Task The_decision_cap_of_the_run_also_limits_the_ahead_answers()
+    public async Task The_decision_window_also_limits_the_ahead_answers()
     {
-        _config = _config with { Master = new PoolMasterConfig { AnswerHumanQuestions = true, MaxDecisionsPerRun = 1 } };
+        _config = _config with { Master = new PoolMasterConfig { AnswerHumanQuestions = true, MaxDecisions = 1 } };
         _config = _config with { Triage = new PoolTriageConfig { Concurrency = 1 } };
         var (run, gate) = Start("3", "4");
 
@@ -248,6 +248,8 @@ public sealed class PoolAnswerAheadTests : IDisposable
         Assert.Null(_state.CurrentPause());
 
         gate.SetResult();
+        // Task 747: the run holds the other question until the window moves.
+        _clock.Advance(TimeSpan.FromHours(7));
         await run;
     }
 

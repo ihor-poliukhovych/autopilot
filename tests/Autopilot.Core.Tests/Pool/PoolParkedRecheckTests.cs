@@ -63,7 +63,7 @@ public sealed class PoolParkedRecheckTests : IDisposable
     private PoolParkedRecheck Recheck() => new(_state, _pool, _tasks, () => _config, _clock);
 
     private Task<IReadOnlyList<PoolDecision>> RecheckAsync(Func<string, DateTimeOffset, bool>? merged = null) =>
-        Recheck().RunAsync(merged ?? ((_, _) => false), (_, _) => null, () => 0, CancellationToken.None);
+        Recheck().RunAsync(merged ?? ((_, _) => false), (_, _) => null, Limit(), CancellationToken.None);
 
     private void Park(string id, string reason, string? category = null) =>
         _state.Park(id, category, reason, _clock.GetUtcNow().AddHours(-1));
@@ -236,7 +236,7 @@ public sealed class PoolParkedRecheckTests : IDisposable
         Park("2", WaitingReason);
         var seen = new List<(string Id, bool Queued)>();
 
-        var made = await Recheck().RunAsync((_, _) => true, (_, _) => null, () => 0, CancellationToken.None,
+        var made = await Recheck().RunAsync((_, _) => true, (_, _) => null, Limit(), CancellationToken.None,
             d => seen.Add((d.WorkItemId, _pool.List().Any(e => e.WorkItemId == d.WorkItemId))));
 
         Assert.Single(made);
@@ -310,16 +310,23 @@ public sealed class PoolParkedRecheckTests : IDisposable
     }
 
     [Fact]
-    public async Task The_budget_and_the_decision_cap_hold()
+    public async Task The_budget_holds_and_a_put_back_by_code_is_no_master_decision()
     {
         DependsOnOne("2");
         Park("2", WaitingReason);
 
-        Assert.Empty(await Recheck().RunAsync((_, _) => true, (_, _) => "budget used up", () => 0, CancellationToken.None));
-        Assert.Empty(await Recheck().RunAsync((_, _) => true, (_, _) => null, () => _config.Master.MaxDecisionsPerRun + 1, CancellationToken.None));
+        Assert.Empty(await Recheck().RunAsync((_, _) => true, (_, _) => "budget used up", Limit(), CancellationToken.None));
         Assert.Single(_state.Parked());
         Assert.Empty(_tasks.Triaged);
+
+        // Task 747: the master's decision window is full, but putting back a task whose dependency merged is code.
+        var full = new PoolDecisionLimit(() => new PoolMasterConfig { MaxDecisions = 0 }, _state, _clock);
+        Assert.Single(await Recheck().RunAsync((_, _) => true, (_, _) => null, full, CancellationToken.None));
+        Assert.Empty(_state.Parked());
+        Assert.Empty(_state.MasterDecisionsSince(DateTimeOffset.MinValue));
     }
+
+    private PoolDecisionLimit Limit() => new(() => _config.Master, _state, _clock);
 
     // ---------- Autopilot mode off ----------
 
