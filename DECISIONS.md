@@ -1274,3 +1274,19 @@ that opens the page in a new tab. Other relative links stay text.
 
 Consequences: a mockup that needs JavaScript or loads pictures from the network shows without them. The Spec agent
 already draws static pages with inline styles, so nothing changes for it.
+
+## D-087 A panel shows the next step, not every action (accepted, 2026-12-05)
+
+Context: the task panel showed every action at once (Start now and Add to pool as links, Edit, Triage, Close task on
+the Task tab, Edit task and Triage again in the head, Implement now and Add to the pool in the Pipeline banner), in
+four looks and under two names for the same action, with nothing saying which one to press. The group panel had four
+equal buttons with its main one, Run pool for this group, last.
+
+Decision: one next-step bar under the title, the same on every tab: the state in a sentence, one primary button for
+the next step, a second only when there are two real choices, the rest under a ⋯ menu in a fixed order. Edit becomes a
+pencil next to the text it edits. The group panel shows its progress and "Run N ready". All panel buttons use the
+`.bt` system. The rules and the table per state are in `docs/knowledge/ui/panel-actions.md`; the drawing is
+`docs/design/panel-actions-mockup.html`.
+
+Consequences: Re-triage and Close take two clicks except when they are the next step. The panels show three new
+facts: the place in the pool queue, how long a running step runs, and a group's progress.
