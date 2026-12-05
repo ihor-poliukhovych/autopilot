@@ -379,7 +379,7 @@ public sealed class PoolUnattendedTests : IDisposable
         Assert.Contains("did not decide", Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
     }
 
-    // ---------- the default instead of a park (Autopilot mode, ADR 0034) ----------
+    // ---------- the default instead of a park (Autopilot mode, ADR 0036) ----------
 
     private IReadOnlyList<string> _riskPaths = [];
 
