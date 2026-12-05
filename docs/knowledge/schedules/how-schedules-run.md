@@ -37,6 +37,19 @@ done run closes it.
 `GET/POST/PUT/DELETE /api/projects/{key}/schedules`, `/{id}/on`, `/off`, `/run`; writes need `X-Autopilot-Request: 1`. The
 page reads again every 10 s while a run is running (`js/automations.js`).
 
+The look is the shared base (D-088, `look-base.md`): the Pool page's header (h1, state chips, scheduler hint, live
+indicator, New schedule), the list in a `.panel` with the `.sort-head` column row, the Pipeline's side panel (`.rp-head`,
+`.xbtn`, `h4.sec` Runs) and only `.bt` buttons, one primary per view. Parts that may be missing (the import banner, the
+side panel) go through `put` of dom.js, never the browser's `append`, which prints "null". `AutomationsPageTests`
+checks the buttons and the empty state.
+
+## What a run cannot do yet
+
+A run's shell commands are `git status`, `git diff`, `git log` and the implementer's list, and the path guard keeps it in
+the repository. So it cannot call the Autopilot CLI (`autopilot task list`, `close-merged`, `intake github`) or read the
+workspace (POOL-REPORT.md, research reports). The `autopilot` on PATH may also be an older global tool. Task 762 adds a
+fixed list of Autopilot commands for scheduled runs; tasks 763-766 are the automations that need it.
+
 ## Why imports start off
 
 Importing from the Claude app is a one-time copy. The Claude app task keeps running until the person turns it

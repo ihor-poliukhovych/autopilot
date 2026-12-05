@@ -155,4 +155,63 @@ public sealed class AutomationsPageTests
         Assert.Equal(1, v.GetProperty("prompt").GetInt32());
         Assert.Equal(1, v.GetProperty("runs").GetInt32());
     }
+
+    // D-088: the page uses the shared base. Every button is a .bt (or the panel's close .xbtn, a day's .bt-seg-item, the row switch,
+    // a run line or the live refresh); none of the old primary, sm, link or danger classes; and no "null" text without the import banner.
+    private const string LookCheck = """
+        const allowed = c => c.has('bt') || c.has('xbtn') || c.has('bt-seg-item') || c.has('auto-switch') || c.has('auto-run') || c.has('refresh');
+        const oldOf = list => list.filter(b => ['primary', 'sm', 'link', 'danger', 'outline'].some(k => b.set.has(k)) || !allowed(b.set)).map(b => [...b.set].join(' ') + ':' + text(b));
+        const buttons = find(view, e => e.tag === 'button');
+        const old = oldOf(buttons);
+        const primary = buttons.filter(b => b.set.has('p')).map(text);
+        """;
+
+    [Fact]
+    public void The_page_uses_the_shared_buttons_and_prints_no_null()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + LookCheck + """
+            const nullBefore = text(view).includes('null');
+            const rows = find(view, e => e.tag === 'tr' && e.attrs.tabindex === '0');
+            rows[1].listeners.click();
+            await flush();
+            const open = find(view, e => e.tag === 'button');
+            console.log(JSON.stringify({
+              old, oldOpen: oldOf(open), primary, primaryOpen: open.filter(b => b.set.has('p')).map(text),
+              nullText: nullBefore || text(view).includes('null'),
+              panelHead: find(view, e => has(e, 'rp-head')).length,
+            }));
+            stop();
+            """, Api);
+        if (r is not { } v) return;
+        Assert.Empty(v.GetProperty("old").EnumerateArray());
+        Assert.Empty(v.GetProperty("oldOpen").EnumerateArray());
+        Assert.Empty(v.GetProperty("primary").EnumerateArray());
+        Assert.Equal(["Save"], v.GetProperty("primaryOpen").EnumerateArray().Select(x => x.GetString()!));
+        Assert.False(v.GetProperty("nullText").GetBoolean());
+        Assert.Equal(1, v.GetProperty("panelHead").GetInt32());
+    }
+
+    [Fact]
+    public void The_empty_page_has_one_primary_button_and_the_templates_as_buttons_inside_a_panel()
+    {
+        var api = Api.Replace("mcpServers: [], schedules };", "mcpServers: [], schedules: globalThis.EMPTY ? [] : schedules };", StringComparison.Ordinal);
+        Assert.NotEqual(Api, api);
+        var r = PipelineLiveStepsTests.RunNode("globalThis.EMPTY = true;\n" + Setup + LookCheck + """
+            const panel = find(view, e => has(e, 'auto-empty'))[0];
+            console.log(JSON.stringify({
+              old, primary, nullText: text(view).includes('null'),
+              inPanel: panel ? panel.set.has('panel') : false,
+              templates: find(view, e => e.tag === 'button' && e.attrs['data-template']).map(b => [...b.set].join(' ')),
+            }));
+            stop();
+            """, api);
+        if (r is not { } v) return;
+        Assert.Empty(v.GetProperty("old").EnumerateArray());
+        Assert.Equal(["New schedule"], v.GetProperty("primary").EnumerateArray().Select(x => x.GetString()!));
+        Assert.False(v.GetProperty("nullText").GetBoolean());
+        Assert.True(v.GetProperty("inPanel").GetBoolean());
+        var templates = v.GetProperty("templates").EnumerateArray().Select(x => x.GetString()!).ToArray();
+        Assert.Equal(4, templates.Length);
+        Assert.All(templates, t => Assert.Equal("bt", t));
+    }
 }

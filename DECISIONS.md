@@ -522,7 +522,6 @@ answered (`InboxApiTests`).
 Consequences: the Inbox draws its own question card (`inbox.js`); the Pipeline panel keeps `needs.js`. Both store the
 same answer text ("Option A: ..."), though the Inbox shows the options as 1, 2, 3.
 
-
 ## D-053 The Tasks page: shared filter chips over the loaded list, list 1 : panel 2 (accepted, 2026-11-29)
 
 The Tasks page had its own head (count buttons, Refresh, a search that asked the server for a paged flat list) and,
@@ -1205,7 +1204,6 @@ Consequences: a person should check that posting comment text to the pull reques
 organisation, and that threads do not follow edits or deletes. The run number shown on a locked comment is the id of
 the job that took it.
 
-
 ## D-082 Research proposals stay in the feature's group (accepted, 2026-12-04)
 
 Context: a research task created its proposals as tasks without a parent, so a feature split into tasks by research
@@ -1290,6 +1288,26 @@ pencil next to the text it edits. The group panel shows its progress and "Run N 
 
 Consequences: Re-triage and Close take two clicks except when they are the next step. The panels show three new
 facts: the place in the pool queue, how long a running step runs, and a group's progress.
+
+## D-088 The Automations page uses the shared base (accepted, 2026-12-05)
+
+Context: the Automations tab (task 585, D-073) was drawn before the shared base settled. It had its own header, a table
+with small faint column titles, the old `primary` / `sm` / `danger` buttons, its own panel head, an empty state outside
+any panel, and a stray "null" text under the header when there was nothing to import (the page called the browser's
+`append` with a missing banner). It did not look like Tasks, Pipeline, Pool or Inbox.
+
+Decision: visuals only, the same fields and data. The header is the Pool page's (h1, state chips, the scheduler hint, the
+live indicator and New schedule on the right). The list is a `.panel` with the `.sort-head` column row. Every button is
+from the `.bt` system: one primary per view (Save or Create in the panel, New schedule in the empty state), Delete is
+`.bt.dz`, the days are a `.bt-seg`, the MCP servers are `.bt` toggles. The side panel is the Pipeline's (`.rp`,
+`.rp-head`, `.xbtn`, `h4.sec` for Runs). The empty state sits in a panel with the templates as `.bt` buttons. Parts that
+may be missing go through `put`. Drawing: `docs/design/automations-look-mockup.html`.
+
+Rejected: a button style of the page's own; it would make the page differ from the others again.
+
+Consequences: `AutomationsPageTests` fail when a button leaves the `.bt` system or a second primary appears. The
+automations proposed with this change (close merged tasks, pool run report, stale task triage, GitHub intake) are tasks
+763-766; they need task 762 first, because a scheduled run cannot call the Autopilot CLI today.
 
 ## D-089 The tab icon is the brand ring with the gate dot (accepted, 2026-12-05)
 
