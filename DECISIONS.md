@@ -522,7 +522,6 @@ answered (`InboxApiTests`).
 Consequences: the Inbox draws its own question card (`inbox.js`); the Pipeline panel keeps `needs.js`. Both store the
 same answer text ("Option A: ..."), though the Inbox shows the options as 1, 2, 3.
 
-
 ## D-053 The Tasks page: shared filter chips over the loaded list, list 1 : panel 2 (accepted, 2026-11-29)
 
 The Tasks page had its own head (count buttons, Refresh, a search that asked the server for a paged flat list) and,
@@ -1205,7 +1204,6 @@ Consequences: a person should check that posting comment text to the pull reques
 organisation, and that threads do not follow edits or deletes. The run number shown on a locked comment is the id of
 the job that took it.
 
-
 ## D-082 Research proposals stay in the feature's group (accepted, 2026-12-04)
 
 Context: a research task created its proposals as tasks without a parent, so a feature split into tasks by research
@@ -1310,3 +1308,18 @@ Rejected: a button style of the page's own; it would make the page differ from t
 Consequences: `AutomationsPageTests` fail when a button leaves the `.bt` system or a second primary appears. The
 automations proposed with this change (close merged tasks, pool run report, stale task triage, GitHub intake) are tasks
 763-766; they need task 762 first, because a scheduled run cannot call the Autopilot CLI today.
+
+## D-089 The tab icon is the brand ring with the gate dot (accepted, 2026-12-05)
+
+Context: the tab icon was a blue square with a white "A", unlike the blue ring the header shows as the brand. The owner
+picked one of five drawn options (the ring, the ring with a gate dot, the step dots, a heading dial, the gate dot with
+an Inbox badge).
+
+Decision: `favicon.svg` is the header's ring with a green dot inside: work that passed the gate. It uses the token
+colours, with the dark ones under `prefers-color-scheme: dark`, so it reads at 16 px on light and dark browser tabs.
+
+Rejected: the step dots and the heading dial (they blur at 16 px), and a red Inbox badge on the icon (a new behaviour;
+the Inbox tab already shows the count).
+
+Consequences: the icon follows the system theme, not the site's own theme switch. `LookBaseTests` checks its colours
+against the tokens.
