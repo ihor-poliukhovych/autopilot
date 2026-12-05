@@ -29,4 +29,24 @@ public sealed class TasksGroupSearchTests
         Assert.Equal("[[713,[715]]]", v.GetProperty("task").GetRawText());
         Assert.Equal("[]", v.GetProperty("none").GetRawText());
     }
+
+    [Fact]
+    public void The_open_state_chip_hides_the_closed_tasks_of_an_open_group_and_only_the_search_shows_a_whole_group()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const { taskEntries, keptIds, pruneTree, defaultFilter } = await import('./tasks-filter.js');
+            const leaf = (id, closed = false) => ({ id, title: `Task ${id}`, closed, children: [] });
+            const tree = [{ id: 388, title: 'UI redesign', counts: { open: 1 }, children: [leaf(194, true), leaf(198)] }];
+            const items = [{ id: '388', title: 'UI redesign' }, { id: '198', title: 'Task 198' }];
+            const entries = taskEntries(tree, items);
+            const show = f => pruneTree(tree, keptIds(entries, f, {}, {})).map(n => [n.id, n.children.map(c => c.id)]);
+            console.log(JSON.stringify({
+              open: show(defaultFilter()),
+              search: show({ ...defaultFilter(), q: '#388' }),
+            }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal("[[388,[198]]]", v.GetProperty("open").GetRawText());
+        Assert.Equal("[[388,[194,198]]]", v.GetProperty("search").GetRawText());
+    }
 }

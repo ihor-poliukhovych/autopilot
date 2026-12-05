@@ -1228,7 +1228,8 @@ tabs, and the Tasks search counted a group found by its number but drew no row f
 Decision: the panel always shows at the top of its column; when that top is above the screen the page scrolls up to
 it (`revealPanel` in `pipeline.js`). Tasks and Pipeline open the same tabbed panel for a task and for a group; only
 the first tab differs. The Task tab of a group is the group view (its tasks and buttons, `renderTaskTab` in
-`tasks.js`). A search that matches a group shows the group row with all its tasks.
+`tasks.js`). A search that matches a group shows the group row with all its tasks. Only the search does: a chip
+(State Open, say) never keeps a whole group, so an open group shows only its tasks that pass the chips (`keptIds`).
 
 Consequences: picking a task far down a long list scrolls the page up to the panel, so the clicked row leaves the
 screen; the row stays marked and Close returns to the list. D-045 is superseded; `overflow-anchor: none` stays.
