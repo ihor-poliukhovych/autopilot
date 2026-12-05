@@ -222,6 +222,20 @@ switch (scenario) {
     result = { first, allLines, switched, closedAll, saving, afterAccept };
     break;
   }
+  case 'stale': {
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/proposals': () => [200, [
+      { id: 4, kind: 'ChangeEntry', targetPath: 'docs/knowledge/coding-style.md', diff: '@@ -1,1 +1,1 @@\n-a\n+b', reason: 'r', cannotApply: 'The diff does not apply: hunk 1 does not match the file.', sourceTaskIds: [], createdAt: '2026-12-01T00:00:00Z' },
+    ]] };
+    const view = await page();
+    const c = part(view, 'kb-proposals').querySelector('section');
+    result = {
+      title: c.querySelector('.kb-prop-title').textContent,
+      why: c.querySelector('[data-part="kb-cannot-apply"]')?.textContent ?? null,
+      accept: c.querySelector('[data-part="kb-accept"]') !== null,
+      reject: c.querySelector('[data-part="kb-reject"]') !== null,
+    };
+    break;
+  }
   case 'pending': {
     const pending = { number: 175, url: 'https://example.com/pr/175', branch: 'kb/updates', files: [{ state: 'modified', path: 'docs/knowledge/coding-style.md' }, { state: 'added', path: 'docs/knowledge/new.md' }] };
     routes = {

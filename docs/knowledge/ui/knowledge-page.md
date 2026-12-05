@@ -40,6 +40,12 @@ entry), Reject (`.bt`) and Accept (`.bt.p`).
 | blue | Change "entry title" (the title from the list) | Reject, Accept |
 | green | New entry "title" (front matter title, else the first heading, else the path) | Reject, Accept |
 | amber | Needs a rewrite: ... (the reason is the rewrite reason) | Reject |
+| amber | Out of date: ... (`cannotApply` from GET /kb/proposals: the diff no longer fits the file) | Reject |
+
+GET /kb/proposals checks each proposal against the files an accept writes to (the kb/updates branch while it holds
+changes, else the project folder) with `KbProposalApplier.CannotApplyReason`, so a diff written against an older file
+never shows Accept. Accept commits and pushes to the pull request and can take many seconds: the item shows a spinner
+and "Saving to the pull request…" in place of its buttons, and every other Accept and Reject waits until it is done.
 
 Only one is open; the first one at the start. An open bar shows its diff, at most 14 lines (`DIFF_PREVIEW`) with
 "Show all n lines". After Accept or Reject the next one opens and the counts in the bar and the row follow. With

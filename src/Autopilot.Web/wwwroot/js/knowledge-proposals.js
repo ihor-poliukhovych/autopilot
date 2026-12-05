@@ -40,7 +40,9 @@ export function proposalSentence(p, titles) {
   const named = p.kind === 'NewEntry'
     ? `New entry “${frontMatterTitle(p.content) || p.targetPath}”`
     : `Change “${titles?.get(p.targetPath) || p.targetPath}”`;
-  return p.needsRewrite ? `Needs a rewrite: ${named[0].toLowerCase()}${named.slice(1)}` : named;
+  const lower = `${named[0].toLowerCase()}${named.slice(1)}`;
+  if (p.needsRewrite) return `Needs a rewrite: ${lower}`;
+  return p.cannotApply ? `Out of date: ${lower}` : named;
 }
 
 /**
@@ -77,7 +79,9 @@ export async function renderProposals({ view, key, changed, titles = new Map(), 
     const isOpen = p.id === open;
     const lines = diffLines(p);
     const diffId = `kb-diff-${p.id}`;
-    const state = p.needsRewrite ? 'wait' : p.kind === 'NewEntry' ? 'new' : 'chg';
+    // A proposal that needs a rewrite, or no longer fits the file (the server's cannotApply), can only be rejected.
+    const blocked = p.needsRewrite || !!p.cannotApply;
+    const state = blocked ? 'wait' : p.kind === 'NewEntry' ? 'new' : 'chg';
     const toggle = h('button', {
       type: 'button', class: 'kb-prop-toggle', 'data-part': 'kb-prop-toggle', 'aria-expanded': String(isOpen), 'aria-controls': diffId,
       onclick: () => { open = isOpen ? null : p.id; draw(); },
@@ -93,7 +97,9 @@ export async function renderProposals({ view, key, changed, titles = new Map(), 
       sources.length ? h('span', {}, 'from ', ...sources.flatMap((id, i) => [i ? ' ' : '', h('a', { href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(id)}` }, `#${id}`)])) : null,
       p.createdAt ? h('span', {}, ago(p.createdAt)) : null,
       h('span', {}, p.kind === 'NewEntry' ? `${lines.length} lines` : `+${added} −${removed}`));
-    const reason = p.needsRewrite ? p.rewriteReason : p.reason;
+    const reason = p.needsRewrite ? p.rewriteReason
+      : p.cannotApply ? `The file changed after this was written, so it cannot be applied (${p.cannotApply.replace(/\.$/, '')}). Reject it; a later task can propose it again.`
+        : p.reason;
     const mine = busy?.id === p.id;
     const actions = mine
       ? h('div', { class: 'kb-nb-acts kb-prop-busy', 'data-part': 'kb-prop-busy', role: 'status' },
@@ -101,9 +107,9 @@ export async function renderProposals({ view, key, changed, titles = new Map(), 
         busy.action === 'accept' ? 'Saving to the pull request…' : 'Rejecting…')
       : h('div', { class: 'kb-nb-acts' },
         btn({ label: 'Reject', disabled: !!busy, attrs: { 'data-part': 'kb-reject' }, onclick: () => decide(p, 'reject') }),
-        p.needsRewrite ? null : btn({ label: 'Accept', kind: 'primary', disabled: !!busy, attrs: { 'data-part': 'kb-accept' }, onclick: () => decide(p, 'accept') }));
+        blocked ? null : btn({ label: 'Accept', kind: 'primary', disabled: !!busy, attrs: { 'data-part': 'kb-accept' }, onclick: () => decide(p, 'accept') }));
     const bar = h('div', { class: `kb-nb ${state}` },
-      h('div', { class: 'kb-nb-txt' }, toggle, reason ? h('span', { class: 'kb-nb-why', 'data-part': p.needsRewrite ? 'kb-needs-rewrite' : 'kb-reason' }, reason) : null, meta),
+      h('div', { class: 'kb-nb-txt' }, toggle, reason ? h('span', { class: 'kb-nb-why', 'data-part': p.needsRewrite ? 'kb-needs-rewrite' : p.cannotApply ? 'kb-cannot-apply' : 'kb-reason' }, reason) : null, meta),
       actions);
     let diff = null;
     if (isOpen) {

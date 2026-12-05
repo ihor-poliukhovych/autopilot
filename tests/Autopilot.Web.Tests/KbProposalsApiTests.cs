@@ -57,6 +57,24 @@ public sealed class KbProposalsApiTests
     }
 
     [Fact]
+    public async Task List_marks_a_change_written_against_an_older_file_as_cannot_apply()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var folder = Path.Combine(ui.RepoFolder, "docs", "knowledge");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "a.md"), "# A\n\ncurrent\n");
+        Add(ui, kind: KbProposalKind.ChangeEntry, content: "@@ -3,1 +3,1 @@\n-old\n+new\n");
+        Add(ui, "docs/knowledge/b.md");
+
+        var (_, body) = await ui.GetAsync(Base);
+
+        var items = body.EnumerateArray().ToDictionary(e => e.GetProperty("targetPath").GetString()!);
+        Assert.Contains("does not apply", items["docs/knowledge/a.md"].GetProperty("cannotApply").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, items["docs/knowledge/b.md"].GetProperty("cannotApply").ValueKind);
+    }
+
+    [Fact]
     public async Task Accept_writes_the_file_and_the_proposal_leaves_the_pending_list()
     {
         await using var ui = new UiFixture();

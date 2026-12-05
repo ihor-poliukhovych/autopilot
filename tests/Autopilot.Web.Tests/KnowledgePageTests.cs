@@ -164,6 +164,17 @@ public sealed class KnowledgePageTests
     }
 
     [Fact]
+    public void A_proposal_that_no_longer_fits_its_file_says_why_and_offers_Reject_only()
+    {
+        if (Run("stale") is not { } r) return;
+        Assert.Equal("Out of date: change “Coding style”", r.GetProperty("title").GetString());
+        Assert.Contains("The file changed after this was written", r.GetProperty("why").GetString());
+        Assert.Contains("hunk 1 does not match the file", r.GetProperty("why").GetString());
+        Assert.False(r.GetProperty("accept").GetBoolean(), "a proposal that cannot apply has no Accept");
+        Assert.True(r.GetProperty("reject").GetBoolean());
+    }
+
+    [Fact]
     public void Changes_pending_in_the_pull_request_are_one_line_in_the_bar_a_dot_on_the_row_and_a_bar_on_the_entry()
     {
         if (Run("pending") is not { } r) return;

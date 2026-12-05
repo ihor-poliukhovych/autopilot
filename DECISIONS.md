@@ -1347,8 +1347,9 @@ cut the titles; the reader printed Markdown tables as raw pipes; and the paid re
 
 Decision: the page asks what a person comes for. Reviewing what agents propose is the one job that waits on someone, so
 the page opens on it: a "Proposals to review" row at the top of the list and a queue on the right with one next-step bar
-per proposal (the D-087 style): Change "entry title", New entry "title" or Needs a rewrite, the reason, the source tasks,
-Reject and Accept; only the first is open, a long diff shows 14 lines and "Show all", and after a decision the next one
+per proposal (the D-087 style): Change "entry title", New entry "title", Needs a rewrite or Out of date (the server
+found the diff no longer fits the file, so only Reject is offered), the reason, the source tasks, Reject and Accept;
+Accept shows "Saving to the pull request…" at once, because the commit and push take many seconds; only the first is open, a long diff shows 14 lines and "Show all", and after a decision the next one
 opens. A bar above the columns holds the counts (entries, proposals that wait, changes pending in the pull request, its
 files behind a toggle) and the page actions (New entry the one primary, Add skill, Analyze the repository as a text
 button, hidden when the build has no analysis). The list shows whole titles; a pending file gets a dot. The reader puts
