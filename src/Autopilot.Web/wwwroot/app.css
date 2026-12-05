@@ -2241,15 +2241,15 @@ button.more { font-size: 12px; }
 .auto-panel.rp { padding: 0 16px 16px; }
 .auto-panel .rp-head { align-items: center; padding: 14px 0 12px; }
 .auto-body { display: grid; gap: 14px; padding-top: 14px; }
-.auto-panel label.f { display: grid; gap: 6px; font: 800 11px/1.2 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-.auto-panel label.f[hidden], .auto-panel .days[hidden] { display: none; }
-.auto-panel label.f .hint { font-weight: 400; letter-spacing: 0; text-transform: none; margin: 0; }
+.auto-panel .f { display: grid; gap: 6px; font: 800 11px/1.2 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.auto-panel .f[hidden] { display: none; }
+.auto-panel .f .hint { font-weight: 400; letter-spacing: 0; text-transform: none; margin: 0; }
 .auto-panel input, .auto-panel select, .auto-panel textarea { text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 13px; }
 .auto-panel textarea { font-family: var(--mono); font-size: 12px; min-height: 60px; resize: vertical; }
 .auto-panel textarea#auto-prompt { min-height: 130px; }
 .auto-panel input[readonly] { color: var(--faint); }
 .auto-panel .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
-.auto-panel .row > label.f { flex: 1 1 120px; }
+.auto-panel .row > .f { flex: 1 1 120px; }
 .auto-panel .tags { display: flex; gap: 6px; flex-wrap: wrap; }
 .auto-panel .hint { text-transform: none; letter-spacing: 0; font-weight: 400; margin: 0; }
 .auto-actions { display: flex; gap: 8px; align-items: center; padding-top: 4px; }

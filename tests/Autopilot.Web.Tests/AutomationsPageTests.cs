@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Autopilot.Web.Tests;
@@ -128,7 +129,7 @@ public sealed class AutomationsPageTests
             rows[1].listeners.click();
             await flush();
             const panel = find(view, e => has(e, 'auto-panel'))[0];
-            const labels = find(panel, e => e.tag === 'label').map(e => text(e));
+            const labels = find(panel, e => has(e, 'f')).map(e => text(e));
             console.log(JSON.stringify({
               idle, whileRunning, after,
               labels: labels.map(t => t.slice(0, 10)),
@@ -154,6 +155,72 @@ public sealed class AutomationsPageTests
         Assert.Contains("Delete", buttons);
         Assert.Equal(1, v.GetProperty("prompt").GetInt32());
         Assert.Equal(1, v.GetProperty("runs").GetInt32());
+    }
+
+    // D-090: the form's Trigger picks the fields. A schedule shows Repeats and At (Days only for "days of the week"), once shows
+    // Date, At, Why and Next step, an event shows the event (and the label for "a task gets a label"). Changing a choice never throws.
+    [Fact]
+    public void The_trigger_shows_its_own_fields_and_saves_them()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const openNew = async () => { find(view, e => e.tag === 'button' && text(e) === 'New schedule')[0].listeners.click(); await flush(); };
+            const panel = () => find(view, e => has(e, 'auto-panel'))[0];
+            const byId = id => find(panel(), e => e.attrs.id === id)[0];
+            const shown = () => find(panel(), e => has(e, 'f') && !('hidden' in e.attrs)).map(e => text(e.kids[0]));
+            const pick = async (id, value) => { const el = byId(id); el.value = value; el.listeners.change(); await flush(); };
+            // A save closes the panel (the fake API returns no id), so each save starts from a fresh New schedule form.
+            const save = async () => { find(panel(), e => e.tag === 'button' && text(e) === 'Create')[0].listeners.click(); await flush(); return api.calls.filter(c => c.method === 'POST').at(-1).body; };
+            const fill = () => { byId('auto-id').value = 'x'; byId('auto-name').value = 'X'; byId('auto-at').value = '07:30'; };
+            await openNew();
+            const schedule = shown();
+            await pick('auto-repeat', 'days');
+            const days = shown();
+            await pick('auto-trigger', 'once');
+            const once = shown();
+            await pick('auto-trigger', 'event');
+            await pick('auto-event', 'task-labelled');
+            const labelled = shown();
+            await pick('auto-event', 'pool-run-finished');
+            const finished = shown();
+            fill(); await pick('auto-trigger', 'once');
+            byId('auto-date').value = '2026-12-24'; byId('auto-why').value = 'because'; byId('auto-next').value = 'look first';
+            const onceBody = await save();
+            await openNew(); fill();
+            await pick('auto-trigger', 'event'); await pick('auto-event', 'task-labelled');
+            byId('auto-event-label').value = 'bug';
+            const eventBody = await save();
+            await openNew(); fill();
+            await pick('auto-repeat', 'weekdays');
+            const scheduleBody = await save();
+            console.log(JSON.stringify({ schedule, days, once, labelled, finished, onceBody, eventBody, scheduleBody }));
+            stop();
+            """, Api);
+        if (r is not { } v) return;
+        string Shown(string name) => string.Join('|', v.GetProperty(name).EnumerateArray().Select(x => x.GetString()!));
+        Assert.Contains("Trigger|Repeats|At|", Shown("schedule"), StringComparison.Ordinal);
+        Assert.DoesNotContain("Days", Shown("schedule"), StringComparison.Ordinal);
+        Assert.DoesNotContain("Date", Shown("schedule"), StringComparison.Ordinal);
+        Assert.Contains("Repeats|At|Days", Shown("days"), StringComparison.Ordinal);
+        Assert.Contains("Trigger|Date|At|Why|Next step|", Shown("once"), StringComparison.Ordinal);
+        Assert.DoesNotContain("Repeats", Shown("once"), StringComparison.Ordinal);
+        Assert.Contains("Trigger|Event|Label|", Shown("labelled"), StringComparison.Ordinal);
+        Assert.DoesNotContain("|At|", Shown("labelled"), StringComparison.Ordinal);
+        Assert.Contains("Trigger|Event|Prompt", Shown("finished"), StringComparison.Ordinal);
+
+        var once = v.GetProperty("onceBody");
+        Assert.Equal("none", once.GetProperty("repeat").GetString());
+        Assert.Equal("2026-12-24", once.GetProperty("date").GetString());
+        Assert.Equal("because", once.GetProperty("why").GetString());
+        Assert.Equal("look first", once.GetProperty("nextStep").GetString());
+        Assert.Equal("", once.GetProperty("eventKind").GetString());
+        var evt = v.GetProperty("eventBody");
+        Assert.Equal("task-labelled", evt.GetProperty("eventKind").GetString());
+        Assert.Equal("bug", evt.GetProperty("eventLabel").GetString());
+        var sched = v.GetProperty("scheduleBody");
+        Assert.Equal("weekdays", sched.GetProperty("repeat").GetString());
+        Assert.Equal("07:30", sched.GetProperty("at").GetString());
+        Assert.Equal(JsonValueKind.Null, sched.GetProperty("date").ValueKind);
+        Assert.Equal("", sched.GetProperty("eventKind").GetString());
     }
 
     // D-088: the page uses the shared base. Every button is a .bt (or the panel's close .xbtn, a day's .bt-seg-item, the row switch,
