@@ -93,8 +93,8 @@ export function renderEditor({ entry, key, onSaved, onClose, onDirty, onError, p
     saved = JSON.stringify(start);
   }
 
-  const save = h('button', { type: 'submit', class: 'primary', 'data-part': 'kb-save' }, isNew ? 'Create entry' : 'Save');
-  const discard = h('button', { type: 'button', 'data-part': 'kb-discard', onclick: () => close() }, 'Discard');
+  const save = h('button', { type: 'submit', class: 'bt p', 'data-part': 'kb-save' }, isNew ? 'Create entry' : 'Save');
+  const discard = h('button', { type: 'button', class: 'bt', 'data-part': 'kb-discard', onclick: () => close() }, 'Discard');
 
   async function close() {
     if (isDirty() && !await ask({ title: 'Discard the changes?', body: h('p', {}, 'The edits to this entry are not saved and will be lost.'), confirm: 'Discard', danger: true })) return;

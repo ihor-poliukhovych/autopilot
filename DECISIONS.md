@@ -1290,3 +1290,24 @@ pencil next to the text it edits. The group panel shows its progress and "Run N 
 
 Consequences: Re-triage and Close take two clicks except when they are the next step. The panels show three new
 facts: the place in the pool queue, how long a running step runs, and a group's progress.
+
+## D-089 The Knowledge page opens on what waits for a person (accepted, 2026-12-05)
+
+Context: the Knowledge page was the last page on the old look. Its column head held the title, the count and three
+buttons in 340px, so "Knowledge" broke into letters; the right pane showed every proposal with its full diff at once,
+named by its path and a kind such as "ChangeEntry"; the pending pull request listed its files above the list; tag chips
+cut the titles; the reader printed Markdown tables as raw pipes; and the paid repository analysis sat under 57 rows.
+
+Decision: the page asks what a person comes for. Reviewing what agents propose is the one job that waits on someone, so
+the page opens on it: a "Proposals to review" row at the top of the list and a queue on the right with one next-step bar
+per proposal (the D-087 style): Change "entry title", New entry "title" or Needs a rewrite, the reason, the source tasks,
+Reject and Accept; only the first is open, a long diff shows 14 lines and "Show all", and after a decision the next one
+opens. A bar above the columns holds the counts (entries, proposals that wait, changes pending in the pull request, its
+files behind a toggle) and the page actions (New entry the one primary, Add skill, Analyze the repository as a text
+button, hidden when the build has no analysis). The list shows whole titles; a pending file gets a dot. The reader puts
+the title first, one line of facts, Edit as a pencil and Delete as the red outline button; a generated page and a page
+with a pending change get a bar. The shared Markdown renderer draws tables, so task descriptions get them too. All
+buttons are the `.bt` system. Rules: `docs/knowledge/ui/knowledge-page.md`; drawing: `docs/design/knowledge-page-mockup.html`.
+
+Consequences: no new data on the page. Two ideas that need dates on `/kb/tree` are tasks 760 (a "Changed this week"
+group) and 761 (a marker for entries not reviewed for a long time).

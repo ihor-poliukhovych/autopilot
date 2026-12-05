@@ -136,7 +136,7 @@ public sealed class KbProposalsApiTests
         Assert.Contains("'Accept'", js);
         Assert.Contains("'Reject'", js);
         Assert.Contains("/tasks/", js);
-        Assert.Contains("No pending proposals", js);
+        Assert.Contains("Nothing waits for you", js);
         Assert.Contains("kb-diff", Wwwroot("app.css"));
         Assert.Contains("['knowledge', 'Knowledge', knowledge]", Wwwroot("js/app.js"));
     }

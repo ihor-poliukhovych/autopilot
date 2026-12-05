@@ -164,10 +164,73 @@ switch (scenario) {
   }
   case 'waiting': {
     routes = baseRoutes();
-    const none = part(await page(), 'kb-proposals-btn').textContent;
+    const empty = await page();
+    const none = { label: part(empty, 'kb-proposals-btn').textContent, countHidden: part(empty, 'kb-proposals-count').hidden, barHidden: part(empty, 'kb-waiting').hidden,
+      pane: part(empty, 'kb-proposals').textContent };
     routes = { ...baseRoutes(), 'GET /projects/demo/kb/proposals': () => [200, [1, 2, 3].map(id => ({ id, kind: 'NewEntry', targetPath: `docs/knowledge/n${id}.md`, content: '# N', reason: '', sourceTaskIds: ['5'], createdAt: '2026-12-01T00:00:00Z' }))] };
-    const three = part(await page(), 'kb-proposals-btn').textContent;
+    const full = await page();
+    const three = { count: part(full, 'kb-proposals-count').textContent, bar: part(full, 'kb-waiting').textContent, barHidden: part(full, 'kb-waiting').hidden };
     result = { none, three };
+    break;
+  }
+  case 'proposals': {
+    const long = ['@@ -1,3 +1,20 @@', ' keep', '-old line', ...Array.from({ length: 17 }, (_, i) => `+new ${i}`)].join('\n');
+    let items = [
+      { id: 1, kind: 'ChangeEntry', targetPath: 'docs/knowledge/coding-style.md', diff: long, reason: 'Task 9 changed the style.', sourceTaskIds: ['9'], createdAt: '2026-12-01T00:00:00Z' },
+      { id: 2, kind: 'NewEntry', targetPath: 'docs/knowledge/release.md', content: '---\ntitle: "Release checklist"\nkind: rule\n---\n# Release', reason: 'Nothing said how to release.', sourceTaskIds: ['10', '11'], createdAt: '2026-12-01T00:00:00Z' },
+      { id: 3, kind: 'NewEntry', targetPath: 'docs/adr/0009-x.md', content: '# X', reason: 'r', needsRewrite: true, rewriteReason: 'It names files the branch does not have.', sourceTaskIds: [], createdAt: '2026-12-01T00:00:00Z' },
+    ];
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/proposals': () => [200, items],
+      'POST /projects/demo/kb/proposals/1/accept': () => { items = items.filter(x => x.id !== 1); return [200, { update: { mode: 'working-tree' } }]; },
+    };
+    const view = await page();
+    const cards = () => part(view, 'kb-proposals').querySelectorAll('section');
+    const first = cards().map(c => ({
+      title: c.querySelector('.kb-prop-title').textContent,
+      open: c.querySelector('[data-part="kb-prop-toggle"]').getAttribute('aria-expanded'),
+      diffLines: c.querySelectorAll('.ln').length,
+      accept: c.querySelector('[data-part="kb-accept"]') !== null,
+      acceptClass: c.querySelector('[data-part="kb-accept"]')?.className ?? null,
+      rejectClass: c.querySelector('[data-part="kb-reject"]').className,
+      why: c.querySelector('.kb-nb-why')?.textContent ?? null,
+      meta: c.querySelector('.kb-prop-meta').textContent,
+    }));
+    part(view, 'kb-show-all').click();
+    const allLines = cards()[0].querySelectorAll('.ln').length;
+    cards()[1].querySelector('[data-part="kb-prop-toggle"]').click();
+    const switched = cards().map(c => c.querySelector('[data-part="kb-prop-toggle"]').getAttribute('aria-expanded'));
+    cards()[1].querySelector('[data-part="kb-prop-toggle"]').click();
+    const closedAll = cards().map(c => c.querySelector('[data-part="kb-prop-toggle"]').getAttribute('aria-expanded'));
+    // open the first again and accept it: the next one opens and the counts follow
+    cards()[0].querySelector('[data-part="kb-prop-toggle"]').click();
+    cards()[0].querySelector('[data-part="kb-accept"]').click();
+    await tick();
+    const afterAccept = { titles: cards().map(c => c.querySelector('.kb-prop-title').textContent), open: cards().map(c => c.querySelector('[data-part="kb-prop-toggle"]').getAttribute('aria-expanded')),
+      count: part(view, 'kb-proposals-count').textContent, bar: part(view, 'kb-waiting').textContent };
+    result = { first, allLines, switched, closedAll, afterAccept };
+    break;
+  }
+  case 'pending': {
+    const pending = { number: 175, url: 'https://example.com/pr/175', branch: 'kb/updates', files: [{ state: 'modified', path: 'docs/knowledge/coding-style.md' }, { state: 'added', path: 'docs/knowledge/new.md' }] };
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/tree': () => [200, { ...sampleTree, pending }],
+      'GET /projects/demo/kb/entry': p => [200, { path: decodeURIComponent(p.split('path=')[1]), title: 'Coding style', kind: 'rule', tags: [], sources: [], roles: [], markdown: 'x', linksTo: [], linkedFrom: [], version: 'v' }],
+    };
+    const view = await page(['docs/knowledge/coding-style.md']);
+    const btnEl = part(view, 'kb-pending-btn');
+    const listHidden = part(view, 'kb-pending-box').hidden;
+    btnEl.click();
+    const dot = rowsOf(part(view, 'kb-tree')).find(r => r.dataset.path === 'docs/knowledge/coding-style.md').querySelector('[data-part="kb-pending-tag"]');
+    const bar = part(view, 'kb-pending-bar');
+    result = {
+      button: btnEl.textContent, listHidden, listShown: part(view, 'kb-pending-box').hidden === false, expanded: btnEl.getAttribute('aria-expanded'),
+      files: part(view, 'kb-pending-box').querySelectorAll('li').map(l => l.textContent),
+      dot: dot?.getAttribute('title') ?? null,
+      bar: bar?.textContent ?? null, barLink: bar?.querySelector('a')?.getAttribute('href') ?? null,
+    };
     break;
   }
   case 'select': {
@@ -211,7 +274,7 @@ switch (scenario) {
       'docs/knowledge/coding-style.md': {
         path: 'docs/knowledge/coding-style.md', title: 'Coding style', kind: 'rule', tags: ['code', 'style'], status: 'active', updated: '2026-11-01',
         reviewed: null, sources: ['12'], always: true, roles: [], hasFrontMatter: true, version: 'v1',
-        markdown: '# Coding style\n\nSee [build](area/build.md), [gone](nope.md) and [site](https://example.com).\n\n<b>raw</b>',
+        markdown: '# Coding style\n\nSee [build](area/build.md), [gone](nope.md) and [site](https://example.com).\n\n<b>raw</b>\n\n| Case | Result |\n|---|---|\n| a | `b` |',
         linksTo: [{ path: 'docs/knowledge/area/build.md', title: 'Build steps', kind: 'rule' }],
         linkedFrom: [],
       },
@@ -226,10 +289,13 @@ switch (scenario) {
     const html = part(view, 'kb-body').innerHTML;
     const first = {
       title: art.querySelector('h1').textContent,
-      kind: art.querySelector('.badge').textContent,
+      kind: part(art, 'kb-kind').textContent,
       tags: art.querySelectorAll('[data-part="kb-tag"]').map(t => t.textContent),
-      facts: art.querySelectorAll('dt').map(d => d.textContent),
+      facts: art.querySelectorAll('[data-fact]').map(d => d.dataset.fact),
+      factsText: part(art, 'kb-facts').textContent,
       sources: art.querySelector('.kb-sources')?.textContent,
+      table: html.includes('<table><thead><tr><th>Case</th><th>Result</th></tr></thead><tbody><tr><td>a</td><td><code>b</code></td></tr></tbody></table>'),
+      noBar: art.querySelector('.kb-nb') === null,
       linksTo: part(art, 'kb-links-to').querySelectorAll('a').map(a => a.textContent),
       linkedFromEmpty: part(art, 'kb-linked-from').textContent,
       proposalsGone: part(view, 'kb-proposals-view') === null,
@@ -627,6 +693,8 @@ switch (scenario) {
       count: part(view, 'kb-count').textContent,
       chip: part(view, 'kb-generated')?.textContent ?? null,
       source: part(view, 'kb-source')?.getAttribute('href') ?? null,
+      sourceInBar: part(view, 'kb-source')?.parentNode?.parentNode === part(view, 'kb-generated-bar'),
+      barText: part(view, 'kb-generated-bar')?.textContent ?? null,
       edit: part(view, 'kb-edit') !== null,
       remove: part(view, 'kb-delete') !== null,
       addSkill: part(view, 'kb-add-skill') !== null,

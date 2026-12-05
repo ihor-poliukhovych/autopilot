@@ -34,10 +34,17 @@ function inline(s, project) {
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => held[Number(i)]);
 }
 
+// The separator row under a table head: |---|:--:|, outer pipes optional.
+const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+/** The cells of one table row: split on pipes that are not escaped, without the empty cells the outer pipes make. */
+function tableCells(line) {
+  return line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, '|'));
+}
+
 /**
  * Markdown to HTML. All HTML in the input is escaped first, markdown is applied to the escaped text after that,
  * so the result only holds tags this function writes itself. Supports headings, bold, italic, inline code,
- * code blocks, lists, links (http, https, mailto, relative), paragraphs and, with `project`, the images stored in
+ * code blocks, lists, tables, links (http, https, mailto, relative), paragraphs and, with `project`, the images stored in
  * that project (![text](attachment:name)).
  */
 export function renderMarkdown(source, { project } = {}) {
@@ -55,6 +62,17 @@ export function renderMarkdown(source, { project } = {}) {
       i++;
       while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++]);
       out.push(`<pre><code>${code.join('\n')}</code></pre>`);
+      continue;
+    }
+    // A table: a row with pipes, the separator row, then body rows while the lines hold a pipe.
+    if (line.includes('|') && i + 1 < lines.length && lines[i + 1].includes('|') && TABLE_RULE.test(lines[i + 1])) {
+      flushPara(); flushList();
+      const heads = tableCells(line);
+      const row = (cells, tag) => `<tr>${heads.map((_, k) => `<${tag}>${inline(cells[k] ?? '', project)}</${tag}>`).join('')}</tr>`;
+      const body = [];
+      for (i += 2; i < lines.length && lines[i].includes('|') && lines[i].trim(); i++) body.push(row(tableCells(lines[i]), 'td'));
+      i--;
+      out.push(`<table><thead>${row(heads, 'th')}</thead><tbody>${body.join('')}</tbody></table>`);
       continue;
     }
     const head = /^(#{1,6})\s+(.*)$/.exec(line);
