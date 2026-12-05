@@ -1,0 +1,227 @@
+using Autopilot.Core.Config;
+using Autopilot.Core.Pipeline;
+using Autopilot.Core.Pool;
+using Autopilot.Core.Runs;
+using Autopilot.TestSupport;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
+using Ws = Autopilot.Core.Workspace.Workspace;
+
+namespace Autopilot.Core.Tests;
+
+/// <summary>
+/// Task 746: a dependent waits while its root may still be fixed (retries, the re-check), is parked only when the root
+/// is left for a person, and then with its grandchildren, the code and the root. Tasks 1 -> 2 -> 3 (3 depends on 2, 2 on 1).
+/// </summary>
+public sealed class DependencyCascadeTests : IDisposable
+{
+    private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+    private readonly Ws _workspace;
+    private readonly PoolService _pool;
+    private readonly PoolStateStore _state;
+    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 12, 5, 9, 0, 0, TimeSpan.Zero));
+    private readonly FakeMaster _master = new();
+    private readonly FakeTasks _tasks = new();
+    private readonly List<string> _log = [];
+    private PoolConfig _config = new() { Unattended = true, Concurrency = 2, Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
+
+    public DependencyCascadeTests()
+    {
+        _workspace = new Ws(Path.Combine(_temp, "ws"));
+        _pool = new PoolService(_workspace, "demo");
+        _state = new PoolStateStore(_workspace, "demo");
+        _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, ["src/2/**"], ["1"]);
+        _tasks.Infos["3"] = new PoolTaskInfo("Three", string.Empty, ["src/3/**"], ["2"]);
+    }
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_temp))
+        {
+            Directory.Delete(_temp, recursive: true);
+        }
+    }
+
+    private static ImplementResult Result(string id, ImplementOutcome outcome, string message = "ok") => new(id, outcome, message, "autopilot/" + id);
+
+    private Task<PoolRunResult> RunAsync(Func<string, ImplementResult> implement) =>
+        new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, _ => false), "demo",
+            async (id, _) =>
+            {
+                lock (_log) { _log.Add("start " + id); }
+                await Task.Yield();
+                var result = implement(id);
+                lock (_log) { _log.Add("end " + id); }
+                return result;
+            },
+            new PoolRunOptions
+            {
+                Config = () => _config,
+                Master = _master,
+                Tasks = _tasks,
+                State = _state,
+                TaskLock = new TaskRunLock(_workspace, _ => false),
+                Clock = _clock,
+                PollInterval = TimeSpan.FromMilliseconds(20),
+                Wait = (_, _) => Task.CompletedTask,
+                Jitter = () => 0,
+            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None).NotCrashedAsync();
+
+    private IEnumerable<string> Started => _log.Where(l => l.StartsWith("start ", StringComparison.Ordinal)).Select(l => l[6..]);
+
+    private ParkedTask ParkedRow(string id) => Assert.Single(_state.Parked(), p => p.WorkItemId == id);
+
+    private void AssertParkedBehind(string id, string root)
+    {
+        var row = ParkedRow(id);
+        Assert.Equal(ParkCodes.Name(ParkCode.DependencyParked), row.Code);
+        Assert.Equal(root, ParkCodes.DependencyOf(row.Reason));
+    }
+
+    // ---------- the grandchild gap ----------
+
+    [Fact]
+    public async Task A_grandchild_never_starts_without_its_parent_and_is_parked_with_the_root()
+    {
+        // No Autopilot mode: nothing puts a parked task back, so the root's failure goes to a person at once.
+        _config = new PoolConfig { Unattended = false, Concurrency = 2 };
+        _pool.Add("1");
+        _pool.Add("2");
+        _pool.Add("3");
+
+        var result = await RunAsync(id => Result(id, ImplementOutcome.Rejected, "gate said no"));
+
+        Assert.Equal(["1"], Started);
+        Assert.Single(result.Rejected);
+        AssertParkedBehind("2", "1");
+        AssertParkedBehind("3", "1");
+    }
+
+    [Fact]
+    public async Task A_dependency_parked_in_an_earlier_run_does_not_count_as_done()
+    {
+        _config = new PoolConfig { Unattended = false, Concurrency = 2 };
+        _state.Park("1", null, "It failed 2 time(s) and the retries are used up: the tests are red.", _clock.GetUtcNow().AddHours(-2), ParkCode.RetriesUsedUp);
+        _state.Park("2", null, ParkTexts.DependencyFailed("1", null), _clock.GetUtcNow().AddHours(-1), ParkCode.DependencyParked);
+        _pool.Add("3");
+
+        await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Empty(Started);
+        AssertParkedBehind("3", "1");
+    }
+
+    // ---------- the root may still be fixed ----------
+
+    [Fact]
+    public async Task A_root_fixed_by_a_retry_parks_nothing_and_its_dependents_run_after_it()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        _pool.Add("3");
+        var failedOnce = false;
+
+        var result = await RunAsync(id =>
+        {
+            if (id == "1" && !failedOnce)
+            {
+                failedOnce = true;
+                return Result(id, ImplementOutcome.Failed, "the tests are red");
+            }
+
+            return Result(id, ImplementOutcome.Published);
+        });
+
+        Assert.Empty(_state.Parked());
+        Assert.Equal(["1", "2", "3"], result.Done.Select(d => d.WorkItemId));
+        Assert.Equal(["start 1", "end 1", "start 1", "end 1", "start 2", "end 2", "start 3", "end 3"], _log);
+    }
+
+    [Fact]
+    public async Task While_the_re_check_may_put_the_root_back_its_dependents_wait_and_are_not_parked()
+    {
+        // A held lock: the re-check puts the root back after a while; until then the dependents wait in the queue.
+        _state.Park("1", null, "Interrupted: a file or folder of the task is in use by another process (index.lock).", _clock.GetUtcNow().AddHours(-1), ParkCode.TransientLock);
+        _pool.Add("2");
+        _pool.Add("3");
+
+        var result = await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Empty(_state.Parked());
+        Assert.Equal(["1", "2", "3"], result.Done.Select(d => d.WorkItemId));
+        Assert.DoesNotContain(_state.Decisions(), d => d.WorkItemId is "2" or "3");
+    }
+
+    [Fact]
+    public async Task Dependents_of_a_root_that_waits_for_the_re_check_stay_queued_when_the_run_ends()
+    {
+        // Parked a minute ago for a held lock: the re-check waits half an hour before it tries again.
+        _state.Park("1", null, "Interrupted: a file or folder of the task is in use by another process (index.lock).", _clock.GetUtcNow().AddMinutes(-1), ParkCode.TransientLock);
+        _pool.Add("2");
+        _pool.Add("3");
+
+        var result = await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Empty(Started);
+        Assert.Equal("1", Assert.Single(_state.Parked()).WorkItemId);
+        Assert.Equal(["2", "3"], _pool.List().Select(e => e.WorkItemId).Order(StringComparer.Ordinal));
+        Assert.Contains(result.NotReached, n => n.StartsWith("2:", StringComparison.Ordinal) && n.Contains("task 1", StringComparison.Ordinal));
+    }
+
+    // ---------- the root is left for a person ----------
+
+    [Fact]
+    public async Task A_root_left_for_a_person_parks_its_dependents_and_grandchildren_with_the_root()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        _pool.Add("3");
+        _config = _config with { OnFailure = new PoolFailureConfig { Retries = 0 } };
+        // The master's review of the used-up root says a person should look, so the root stays for a person.
+        _master.Review = _ => new ParkReview(ParkVerdicts.Person, null, null, string.Empty, "A person should look.");
+        _tasks.Evidence["1"] = new ParkEvidence([], [], [], false);
+
+        await RunAsync(id => Result(id, ImplementOutcome.Failed, "the tests are red"));
+
+        Assert.Equal(["1"], Started);
+        Assert.Equal(ParkCode.StaysForYou, ParkCodes.CodeOf(ParkedRow("1")));
+        AssertParkedBehind("2", "1");
+        AssertParkedBehind("3", "1");
+    }
+
+    [Fact]
+    public async Task When_the_root_merges_the_dependents_come_back_without_the_master_or_the_daily_cap()
+    {
+        _state.Park("2", null, ParkTexts.DependencyFailed("1", null), _clock.GetUtcNow().AddHours(-1), ParkCode.DependencyParked);
+        _state.Park("3", null, ParkTexts.DependencyFailed("1", "2"), _clock.GetUtcNow().AddHours(-1), ParkCode.DependencyParked);
+        // Task 3 was already put back twice today for another reason.
+        for (var i = 0; i < PoolParkedRecheck.MaxPutBacksPerDay; i++)
+        {
+            _state.AddDecision("3", DecisionKinds.PutBack, "earlier", PoolParkedRecheck.TransientAnswer, "earlier", null, _clock.GetUtcNow().AddMinutes(-30 + i));
+        }
+
+        var asked = 0;
+        var made = await new PoolParkedRecheck(_state, _pool, _tasks, () => _config, _clock, _master)
+            .RunAsync((id, _) => id == "1", (_, _) => null, () => ++asked + _config.Master.MaxDecisionsPerRun, CancellationToken.None);
+
+        Assert.Equal(["2", "3"], made.Select(d => d.WorkItemId).Order(StringComparer.Ordinal));
+        Assert.Empty(_state.Parked());
+        Assert.Equal(0, asked);
+        Assert.Empty(_master.Reviewed);
+        Assert.Empty(_master.Asked);
+        Assert.Equal(["2", "3"], _pool.List().Select(e => e.WorkItemId).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_grandchild_does_not_start_before_its_parent_is_merged()
+    {
+        _pool.Add("2");
+        _pool.Add("3");
+
+        var result = await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Equal(["2", "3"], result.Done.Select(d => d.WorkItemId));
+        Assert.Equal(["start 2", "end 2", "start 3", "end 3"], _log);
+    }
+}

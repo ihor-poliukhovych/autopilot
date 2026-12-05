@@ -372,8 +372,12 @@ are working finish first. Rules:
   wildcard names one file and overlaps only a pattern that matches it). Triage can guess wrong: the
   implementer may still write inside the project's writable paths, and two such tasks then meet at the
   integration branch, where a merge conflict or a red build parks the later one;
-- a label `depends-on:<id>` holds a task back until that task is done; if that task is rejected or
-  parked the dependent task is parked too;
+- a label `depends-on:<id>` holds a task back until that task has merged: a task that is queued, running or parked
+  (in this run or an earlier one) holds it back. While Autopilot mode may still put a parked dependency back, the
+  dependent waits in the queue. Once the dependency is left for a person (rejected, needs-human, or a park the
+  re-check will not put back), the dependent and its own dependents are parked with the code `DependencyParked`
+  and that root task; they come back when the root merges, without the master and outside the daily cap of
+  put-backs (ADR 0044);
 - all agents share one budget, and an infrastructure failure stops the whole pool;
 - the Pool page shows who works on what, and why a task waits ("all 2 slots are busy",
   "shares files with task 4 (both change src/Pool/**)", "waits for task 3 (depends-on)").

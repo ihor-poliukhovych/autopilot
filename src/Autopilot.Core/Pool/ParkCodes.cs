@@ -8,7 +8,10 @@ public enum ParkCode
     /// <summary>The research agent failed: no worktree, gate or merge happened, a person looks at it.</summary>
     ResearchFailed,
 
-    /// <summary>It depends on a task that did not finish.</summary>
+    /// <summary>
+    /// It depends on a task that did not finish and is left for a person (task 746). The reason names that root task
+    /// first (<see cref="ParkCodes.DependencyOf"/>); the re-check puts the task back by code when the root merges.
+    /// </summary>
     DependencyParked,
 
     /// <summary>The tasks wait for each other and none can start.</summary>
