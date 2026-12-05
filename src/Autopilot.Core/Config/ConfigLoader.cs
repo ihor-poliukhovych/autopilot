@@ -523,9 +523,22 @@ public static class ConfigLoader
         {
             problems.Add("pool.master is missing. Remove it to use the defaults.");
         }
-        else if (pool.Master.MaxDecisionsPerRun < 0)
+        else
         {
-            problems.Add("pool.master.maxDecisionsPerRun cannot be negative.");
+            if (pool.Master.MaxDecisions < 0)
+            {
+                problems.Add("pool.master.maxDecisions cannot be negative.");
+            }
+
+            if (pool.Master.MaxDecisionsPerRun < 0)
+            {
+                problems.Add("pool.master.maxDecisionsPerRun cannot be negative. It is the old name of maxDecisions: remove it and set maxDecisions.");
+            }
+
+            if (pool.Master.DecisionWindowHours is < 1 or > 168)
+            {
+                problems.Add($"pool.master.decisionWindowHours is {pool.Master.DecisionWindowHours}. Use a number of hours from 1 to 168.");
+            }
         }
 
         foreach (var category in pool.Master?.StayHuman ?? [])

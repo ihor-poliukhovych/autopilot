@@ -15,7 +15,7 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 ```json
 "pool": {
   "unattended": false,
-  "master": { "enabled": true, "model": null, "maxDecisionsPerRun": 100 },
+  "master": { "enabled": true, "model": null, "maxDecisions": 100, "decisionWindowHours": 6 },
   "onFailure": { "retries": 1, "then": "park", "pauseMinutes": 30 },
   "alwaysAsk": ["secrets", "stored-data", "contracts", "paid", "settings", "rules"],
   "budget": { "maxAgentRuns": null, "stopAtUsagePercent": 80 },
@@ -31,7 +31,7 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | --- | --- |
 | `unattended` | The pool never waits for a person. `pool run --unattended` turns it on for one run. |
 | `master` | The pool master: a read-only `claude -p` run that answers needs-human questions and classifies failures. Only used when the pool is unattended. |
-| `master.maxDecisionsPerRun` | After this many answers in one run the master parks the rest (default 100; it was 10, which parked ready tasks in long runs). |
+| `master.maxDecisions`, `master.decisionWindowHours` | The master makes at most `maxDecisions` decisions (default 100) in any `decisionWindowHours` (default 6, 1 to 168), a sliding window kept across runs. Only a real decision counts. At the limit a task is not parked: it stays queued, shows "waits for the pool master's decision window" in the Pool group, and goes on when the window has room; an unattended run with nothing else to do waits for it, never past `--until` (ADR 0045). The old key `maxDecisionsPerRun` still counts as the limit while a file has it. |
 | `master.answerHumanQuestions` | Old place of Autopilot mode; do not set it. The mode is one switch for the whole workspace, in the site header of the web UI (`pool.autopilotMode` in the workspace database, D-038). This key counts only while that switch was never set, and the pool moves it there and removes it when it starts. |
 | `master.stayHuman` | Categories that always stay with a person in Autopilot mode. Default `["secrets", "paid"]`. |
 | `selfCheckMinutes` | How often the pool checks itself while Autopilot mode is on, in minutes. Default 20, at least 5. Each check writes one `SelfCheck` pool event ("Self-check: ok/warning/problem. ..."); a problem shows as a banner on the Pool page. The check only reads. |

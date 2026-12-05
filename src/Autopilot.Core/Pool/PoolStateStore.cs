@@ -424,6 +424,37 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         Db.Execute(connection, "DELETE FROM pool_helper_pauses WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
     }
 
+    // ---------- the master's decision window (task 747) ----------
+
+    // One row per real master decision; the store creates the table itself, like pool_master_answers.
+    private const string CreateMasterDecisions = """
+        CREATE TABLE IF NOT EXISTS pool_master_decisions (
+            project_key  TEXT NOT NULL,
+            work_item_id TEXT NOT NULL,
+            decided_at   TEXT NOT NULL
+        );
+        """;
+
+    /// <summary>Counts one real decision of the pool master; rows older than <paramref name="keepSince"/> are dropped.</summary>
+    public void CountMasterDecision(string workItemId, DateTimeOffset at, DateTimeOffset keepSince)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateMasterDecisions);
+        Db.Execute(connection, "DELETE FROM pool_master_decisions WHERE project_key = $k AND decided_at < $old", ("$k", projectKey), ("$old", Db.Stamp(keepSince.ToUniversalTime())));
+        Db.Execute(connection, "INSERT INTO pool_master_decisions (project_key, work_item_id, decided_at) VALUES ($k, $i, $t)",
+            ("$k", projectKey), ("$i", workItemId), ("$t", Db.Stamp(at.ToUniversalTime())));
+    }
+
+    /// <summary>When the master made each decision after <paramref name="since"/>, oldest first.</summary>
+    public IReadOnlyList<DateTimeOffset> MasterDecisionsSince(DateTimeOffset since)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateMasterDecisions);
+        return Db.Query(connection, r => Db.ParseStamp(r.GetString(0)),
+            "SELECT decided_at FROM pool_master_decisions WHERE project_key = $k AND decided_at > $s ORDER BY decided_at",
+            ("$k", projectKey), ("$s", Db.Stamp(since.ToUniversalTime())));
+    }
+
     /// <summary>Takes the park entry away and nothing else. The re-check uses it: what it remembers about the task stays.</summary>
     public bool RemoveParked(string workItemId)
     {
