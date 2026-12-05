@@ -1260,3 +1260,17 @@ Decision: in a pool run `ResearchRunner` resolves the integration branch and run
 
 Consequences: research sees exactly what the implementer will see. Work that exists only in the project folder is
 invisible to it until it is committed.
+
+## D-086 The task description shows the Spec mockup in a sandboxed frame (accepted, 2026-12-05)
+
+Context: the Spec step writes `### Mockup` with a link to `docs/design/task-<id>-mockup.html`. The link is relative, so
+the description showed it as plain text, and a person had to find the file on a branch to see the mockup.
+
+Decision: `GET /api/projects/{key}/tasks/{id}/mockup` reads that file from git (`TaskMockups`): the task's newest run
+branches first, then the pool's integration branch, then the base branch. It is served with a policy that allows no
+scripts and no requests (`default-src 'none'`, `sandbox`, `frame-ancestors 'self'`). In the description, a link whose
+target is exactly that path becomes a frame with `sandbox` (no `allow-same-origin`, no `allow-scripts`) plus a link
+that opens the page in a new tab. Other relative links stay text.
+
+Consequences: a mockup that needs JavaScript or loads pictures from the network shows without them. The Spec agent
+already draws static pages with inline styles, so nothing changes for it.
