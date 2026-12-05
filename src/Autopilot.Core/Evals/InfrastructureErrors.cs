@@ -10,6 +10,9 @@ public static class InfrastructureErrors
     private const string NotSignedIn = "Claude Code is not signed in. Run 'claude' once and sign in, then try again.";
     private const string CouldNotAuthenticate = "Claude Code could not authenticate. Run 'claude' once and sign in, then try again.";
 
+    /// <summary>Start of the message of a failed setup in the implementer's worktree; the gate's own setup message differs.</summary>
+    public const string SetupFailedMarker = "Setup of the task worktree failed";
+
     private static readonly (string Needle, string Reason)[] Patterns =
     [
         ("not logged in", NotSignedIn),
@@ -21,6 +24,7 @@ public static class InfrastructureErrors
         ("rate_limit", "Claude Code was rate limited. Wait a while, then try again."),
         ("overloaded", "The Claude service is overloaded. Try again later."),
         ("could not start", "A program could not be started (is Claude Code or git installed and on PATH?)."),
+        (SetupFailedMarker, "The setup command (commands.setup) failed in the task's worktree. Fix it or the environment, then try again."),
         ("the policy hook did not run", "The policy hook did not run, so agent runs cannot be trusted. Run 'autopilot doctor'."),
     ];
 

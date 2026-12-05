@@ -116,6 +116,11 @@ public static class ConfigLoader
     {
         var problems = new List<string>();
 
+        if (string.IsNullOrWhiteSpace(config.Remote) || config.Remote.StartsWith('-'))
+        {
+            problems.Add("remote must be the name of a git remote, for example \"origin\".");
+        }
+
         if (string.IsNullOrWhiteSpace(config.BaseBranch))
         {
             problems.Add("baseBranch is empty. Set it to the branch agent work starts from, for example \"main\".");

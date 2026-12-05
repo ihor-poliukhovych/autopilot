@@ -86,6 +86,9 @@ internal static class PoolUnattendedCommands
         var git = new GitClient(repoRoot, config.Identity is { } id ? new GitIdentity(id.Name, id.Email) : null) { StripAgentTrailers = config.StripAgentTrailers };
         var worktreeRoot = context.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(repoRoot);
         var integration = new IntegrationService(workspace, project.Key, git, config, worktreeRoot);
+        // Fetch the project's own base (its remote and base branch) before the integration branch is cut from it. The tasks
+        // inside the pool do not fetch again: their base is the integration branch.
+        var baseFetchWarning = await Autopilot.Core.Git.BaseFetch.RunAsync(config, git, null, ct).ConfigureAwait(false);
         string? branch;
         try
         {
@@ -102,7 +105,7 @@ internal static class PoolUnattendedCommands
         try
         {
             pipeline = await ProjectServices.CreatePipelineAsync(target.RepoRoot, context, ct, null, target.DataFolder, target.LocalTasks,
-                c => branch is null ? c : c with { BaseBranch = branch },
+                c => (branch is null ? c : c with { BaseBranch = branch }) with { FetchBeforeRun = false },
                 PipelineCommands.TriageLockFor(target, context),
                 w => w is LocalTaskWorkItemSource ? w : new PoolNotesWorkItemSource(w, state)).ConfigureAwait(false);
         }
@@ -191,6 +194,7 @@ internal static class PoolUnattendedCommands
                 IntegrationBranch = () => branch,
                 FinalPrUrl = () => integration.Info().FinalPrUrl,
                 AppContainerDetector = () => inAppContainer,
+                FetchBase = _ => Task.FromResult(baseFetchWarning),
                 ReleaseCheck = target.LocalTasks is { } releaseTasks
                     ? token => new Autopilot.Core.Tasks.MergedTaskCloser(releaseTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
                         new PoolService(workspace, project.Key), git, config.BaseBranch).CloseReleasedAsync(token)

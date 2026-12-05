@@ -35,6 +35,12 @@ public sealed record AutopilotPipelineOptions
     /// <summary>The gate. Defaults to <see cref="MergeGate.Evaluate"/>.</summary>
     public Func<GateInput, AutopilotConfig, GateDecision> EvaluateGate { get; init; } = MergeGate.Evaluate;
 
+    /// <summary>
+    /// Runs <c>commands.setup</c> in the worktree: (command, working directory, timeout, token). Null runs the real shell.
+    /// Tests replace it so that no process is started.
+    /// </summary>
+    public Func<string, string, TimeSpan, CancellationToken, Task<Process.ProcessResult>>? RunSetup { get; init; }
+
     /// <summary>Finds the chosen pipeline definition of a project. Tests replace it to run a custom definition.</summary>
     public Func<AutopilotConfig, PipelineDefinition> ResolvePipeline { get; init; } = PipelineRegistry.Resolve;
 
@@ -98,6 +104,12 @@ public sealed record AutopilotPipelineOptions
 
     /// <summary>The clock of the goal check's minutes cap. Null is the system clock; tests give a fake one.</summary>
     public TimeProvider? Clock { get; init; }
+
+    /// <summary>
+    /// Fetches the base branch (the arguments are the remote, the branch). Null runs <c>git fetch &lt;remote&gt; &lt;branch&gt;</c>
+    /// in the project; a test gives its own so that nothing touches a network.
+    /// </summary>
+    public Func<string, string, CancellationToken, Task<FetchResult>>? FetchBase { get; init; }
 }
 
 /// <summary>
@@ -576,6 +588,14 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 if (head is not null || resolved)
                 {
                     Write($"{id}: continued from attempt {attempt} ({kept}), merged with {_config.BaseBranch}");
+                    // Setup runs on the merged tree, so the cache key and the installed packages match what the agent works on.
+                    if (await RunWorktreeSetupAsync(id, worktree, runFolder, ct).ConfigureAwait(false) is { } setupFailure)
+                    {
+                        await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
+                        await _git.DeleteBranchAsync(branch, ct).ConfigureAwait(false);
+                        return new CreatedWorktree(null, saved, Failure: setupFailure);
+                    }
+
                     var failed = resolved ? await CheckAfterMergeAsync(id, worktree, runFolder, ct).ConfigureAwait(false) : null;
                     IReadOnlyList<string> open = failed is null ? findings : [.. findings, failed];
                     return new CreatedWorktree(new PromptLibrary.RetryContinuation(attempt, open, Interrupted: saved is not null), saved, resolved, failed is not null, FromGreen: fromGreen);
@@ -592,7 +612,80 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         // Without a kept branch the unfinished run had committed nothing; its conversation can still be resumed.
         Write($"{id}: creating worktree on {branch} from {_config.BaseBranch}");
         await _git.AddWorktreeAsync(worktree, branch, baseCommit, ct).ConfigureAwait(false);
+        if (await RunWorktreeSetupAsync(id, worktree, runFolder, ct).ConfigureAwait(false) is { } failure)
+        {
+            await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
+            await _git.DeleteBranchAsync(branch, ct).ConfigureAwait(false);
+            return new CreatedWorktree(null, saved, Failure: failure);
+        }
+
         return new CreatedWorktree(null, saved);
+    }
+
+    /// <summary>File in the run folder with the output of <c>commands.setup</c> run in the worktree.</summary>
+    public const string SetupOutputFileName = "setup.txt";
+
+    /// <summary>Longest time <c>commands.setup</c> may take in the worktree, as in the gate.</summary>
+    public static readonly TimeSpan SetupTimeout = TimeSpan.FromMinutes(30);
+
+    // commands.setup in the new worktree, before any agent turn, with the lockfile-keyed cache of the gate.
+    // Null when it passed, was skipped or is not configured; else the failure message (an infrastructure error).
+    private async Task<string?> RunWorktreeSetupAsync(string id, string worktree, string runFolder, CancellationToken ct)
+    {
+        var command = _config.Commands?.Setup;
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            return null;
+        }
+
+        Write($"{id}: setup: {command.Trim()}");
+        var step = AgentRunRecorder?.Begin(id, Runs.AgentRunRoles.Setup);
+        SetupOutcome outcome;
+        try
+        {
+            outcome = await SetupStep.RunAsync(command, worktree, ProjectPaths.SetupCacheFolder(_projectRoot, options.DataFolder),
+                SetupTimeout, GateFactsCollector.CommandEnvironment, _config.PassEnvironment, ct, options.RunSetup).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            step?.End(false, "Cancelled.");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Write($"{id}: setup failed: {ex.Message}");
+            step?.End(false, $"setup could not be run: {ex.Message}");
+            return $"{Evals.InfrastructureErrors.SetupFailedMarker}: the command \"{command.Trim()}\" could not be run ({ex.Message}), so no agent was run.";
+        }
+
+        if (outcome.Skipped)
+        {
+            Write($"{id}: setup skipped (cache hit, key {outcome.Key})");
+            step?.Skip($"cache hit (key {outcome.Key})");
+            return null;
+        }
+
+        var output = outcome.Result is { } r ? $"{r.StandardOutput}\n{r.StandardError}".Trim() : string.Empty;
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(runFolder, SetupOutputFileName), output, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The output file is only a record.
+        }
+
+        if (outcome.Ok)
+        {
+            Write($"{id}: setup ran (output in {SetupOutputFileName})");
+            step?.End(true, null);
+            return null;
+        }
+
+        Write($"{id}: setup failed (output in {SetupOutputFileName})");
+        step?.End(false, $"setup {(outcome.Result?.TimedOut == true ? "timed out" : "did not succeed")}; output in {Path.Combine(runFolder, SetupOutputFileName)}");
+        var tail = output.Length > 2000 ? output[^2000..] : output;
+        return $"{Evals.InfrastructureErrors.SetupFailedMarker}: the command \"{command.Trim()}\" {(outcome.Result?.TimedOut == true ? "timed out" : "did not succeed")}, so no agent was run.\n{tail}".Trim();
     }
 
     /// <summary>One implementer run that resolves, in place, the conflicts of a merge of the base branch.</summary>
@@ -1213,7 +1306,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     private async Task<string> CatchUpAsync(WorkItem item, TriageResult triage, string branch, string baseCommit, string worktree, ProjectContext context, CancellationToken ct)
     {
         var id = item.Id;
-        var current = (await _git.ResolveBaseAsync(_config.BaseBranch, ct).ConfigureAwait(false))?.Branch.Commit;
+        var current = (await _git.ResolveBaseAsync(_config.BaseBranch, _config.Remote, ct).ConfigureAwait(false))?.Branch.Commit;
         if (current is null || current == baseCommit)
         {
             return baseCommit;
@@ -1612,6 +1705,19 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     private bool _baseNoteWritten;
 
+    /// <summary>
+    /// Fetches the base branch from the project's remote before triage and implement (<c>fetchBeforeRun</c>). A failure
+    /// is a warning in the run log and never stops the run.
+    /// </summary>
+    private async Task FetchBaseAsync(CancellationToken ct)
+    {
+        var warning = await BaseFetch.RunAsync(_config, _git, options.FetchBase, ct).ConfigureAwait(false);
+        if (warning is not null)
+        {
+            Write("Warning: " + warning);
+        }
+    }
+
     private ProjectContext? _context;
 
     /// <summary>
@@ -1620,7 +1726,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// </summary>
     private async Task<string?> ResolveBaseAsync(CancellationToken ct)
     {
-        var resolution = await _git.ResolveBaseAsync(_config.BaseBranch, ct).ConfigureAwait(false);
+        await FetchBaseAsync(ct).ConfigureAwait(false);
+        var resolution = await _git.ResolveBaseAsync(_config.BaseBranch, _config.Remote, ct).ConfigureAwait(false);
         var resolved = resolution?.Branch;
         if (resolved?.RemoteNote is { } note && !resolution!.UsesOrigin && !_baseNoteWritten)
         {
@@ -1637,7 +1744,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             }
             else if (resolution.StaleLocal)
             {
-                Write($"Warning: {resolution.Note}. Push or merge the local commits so the branch contains origin/{_config.BaseBranch}, to build on the newer code.");
+                Write($"Warning: {resolution.Note}. Push or merge the local commits so the branch contains {_config.Remote}/{_config.BaseBranch}, to build on the newer code.");
             }
         }
 

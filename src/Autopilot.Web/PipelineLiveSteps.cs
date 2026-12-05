@@ -118,7 +118,7 @@ public static class PipelineLiveSteps
     private static string? StageOf(string role) => role switch
     {
         AgentRunRoles.Triage => "Qualify",
-        AgentRunRoles.RedTest or AgentRunRoles.GoalCheck or AgentRunRoles.Implementer or AgentRunRoles.Conflicts or AgentRunRoles.Reviewer or AgentRunRoles.SecondOpinion or AgentRunRoles.Gate or AgentRunRoles.Publish => "Implement",
+        AgentRunRoles.Setup or AgentRunRoles.RedTest or AgentRunRoles.GoalCheck or AgentRunRoles.Implementer or AgentRunRoles.Conflicts or AgentRunRoles.Reviewer or AgentRunRoles.SecondOpinion or AgentRunRoles.Gate or AgentRunRoles.Publish => "Implement",
         AgentRunRoles.Merge => "Merge",
         _ => null,
     };
@@ -128,6 +128,7 @@ public static class PipelineLiveSteps
         var name = run.Role switch
         {
             AgentRunRoles.Triage => "Triage",
+            AgentRunRoles.Setup => "Setup",
             AgentRunRoles.RedTest => "Red Test",
             AgentRunRoles.Implementer => $"Implementer {run.Round ?? 1}",
             AgentRunRoles.Reviewer => $"Review {run.Round ?? 1}",

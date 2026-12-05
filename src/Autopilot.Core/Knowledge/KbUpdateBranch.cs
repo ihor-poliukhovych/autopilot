@@ -129,7 +129,7 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
     {
         var branch = BranchName;
         var state = ReadState();
-        var baseRef = await _git.ResolveBaseAsync(config.BaseBranch, ct).ConfigureAwait(false);
+        var baseRef = await _git.ResolveBaseAsync(config.BaseBranch, config.Remote, ct).ConfigureAwait(false);
         var head = await _git.TryGetCommitAsync("refs/heads/" + branch, ct).ConfigureAwait(false);
         if (baseRef is null || head is null || await _git.IsAncestorAsync(head, baseRef.Branch.Commit, ct).ConfigureAwait(false))
         {
@@ -159,7 +159,7 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
         var branch = BranchName;
         // Best effort: a project that cannot reach its remote still works from the refs it has.
         await GitClient.RunAsync(repositoryFolder, ["fetch", "--quiet", Remote], ct).ConfigureAwait(false);
-        var baseRef = await _git.ResolveBaseAsync(config.BaseBranch, ct).ConfigureAwait(false)
+        var baseRef = await _git.ResolveBaseAsync(config.BaseBranch, config.Remote, ct).ConfigureAwait(false)
             ?? throw new GitException($"The base branch '{config.BaseBranch}' was not found, so the knowledge base branch cannot be cut from it.");
         var baseCommit = baseRef.Branch.Commit;
         var local = await _git.TryGetCommitAsync("refs/heads/" + branch, ct).ConfigureAwait(false);
@@ -338,7 +338,7 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
             commit = (await Checked(folder, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
         }
 
-        var baseRef = await _git.ResolveBaseAsync(config.BaseBranch, ct).ConfigureAwait(false)
+        var baseRef = await _git.ResolveBaseAsync(config.BaseBranch, config.Remote, ct).ConfigureAwait(false)
             ?? throw new GitException($"The base branch '{config.BaseBranch}' was not found.");
         var head = (await Checked(folder, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
         var files = await ChangedFilesAsync(baseRef.Branch.Commit, head, ct).ConfigureAwait(false);
