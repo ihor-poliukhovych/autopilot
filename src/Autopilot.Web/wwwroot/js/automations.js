@@ -194,10 +194,14 @@ export async function render({ view, key }) {
     const dateInput = h('input', { id: 'auto-date', type: 'date', value: s.date || '' });
     const eventKind = h('select', { id: 'auto-event', onchange: () => sync() },
       EVENT_KINDS.map(([v, t]) => h('option', { value: v, selected: v === s.eventKind }, t)));
+    // A select reads its choice from the picked option; until the person changes one, the stored values stand.
+    const triggerNow = () => trigger.value || trigger0;
+    const repeatNow = () => repeat.value || mode.mode;
+    const eventNow = () => eventKind.value || s.eventKind || EVENT_KINDS[0][0];
     const eventLabel = h('input', { id: 'auto-event-label', value: s.eventLabel || '', placeholder: 'the label, for example bug' });
     const why = h('textarea', { id: 'auto-why', rows: '2', placeholder: 'why this exists' }, s.why || '');
     const nextStep = h('textarea', { id: 'auto-next', rows: '2', placeholder: 'what the agent should do first' }, s.nextStep || '');
-    const dayRow = h('span', { class: 'bt-seg days', role: 'group', 'aria-label': 'Days', hidden: mode.mode !== 'days' }, DAYS.map(d => {
+    const dayRow = h('span', { class: 'bt-seg days', role: 'group', 'aria-label': 'Days' }, DAYS.map(d => {
       const b = h('button', { type: 'button', class: 'bt-seg-item', 'aria-pressed': String(days.includes(d)), onclick: () => {
         days = days.includes(d) ? days.filter(x => x !== d) : [...days, d];
         b.setAttribute('aria-pressed', String(days.includes(d)));
@@ -218,11 +222,36 @@ export async function render({ view, key }) {
     }));
     const folders = h('textarea', { id: 'auto-folders', class: 'mono', rows: '2', spellcheck: 'false', placeholder: 'one absolute folder per line' }, s.extraWriteFolders.join('\n'));
 
-    const body = () => ({
-      id: id.value.trim(), name: name.value.trim(), prompt: prompt.value, repeat: repeatValue(repeat.value, days), at: at.value.trim(),
-      date: repeat.value === 'none' ? dateInput.value || null : null, model: model.value.trim() || null,
-      timeLimitMinutes: Number(limit.value) || 45, mcpServers: mcp, extraWriteFolders: folderList(folders.value),
-    });
+    // The fields of each trigger (D-090): a schedule has Repeats and At (Days for "days of the week"), once has Date, At, Why
+    // and Next step, an event has the event and, for "a task gets a label", the label.
+    const fields = {
+      repeat: label('Repeats', repeat), at: label('At', at), date: label('Date', dateInput), days: label('Days', dayRow, null, false, 'div'),
+      event: label('Event', eventKind), eventLabel: label('Label', eventLabel), why: label('Why', why), nextStep: label('Next step', nextStep),
+    };
+    function sync() {
+      const t = triggerNow();
+      const shown = {
+        repeat: t === 'schedule', at: t !== 'event', date: t === 'once', days: t === 'schedule' && repeatNow() === 'days',
+        event: t === 'event', eventLabel: t === 'event' && eventNow() === 'task-labelled', why: t === 'once', nextStep: t === 'once',
+      };
+      for (const [k, el] of Object.entries(fields)) {
+        if (shown[k]) el.removeAttribute('hidden'); else el.setAttribute('hidden', '');
+      }
+    }
+    sync();
+
+    // An empty event kind turns an event trigger off on the server; why and next step are kept only for once.
+    const body = () => {
+      const t = triggerNow();
+      return {
+        id: id.value.trim(), name: name.value.trim(), prompt: prompt.value,
+        repeat: t === 'once' ? 'none' : repeatValue(repeatNow(), days), at: t === 'event' ? '00:00' : at.value.trim(),
+        date: t === 'once' ? dateInput.value || null : null,
+        eventKind: t === 'event' ? eventNow() : '', eventLabel: t === 'event' && eventNow() === 'task-labelled' ? eventLabel.value.trim() : null,
+        why: t === 'once' ? why.value : null, nextStep: t === 'once' ? nextStep.value : null,
+        model: model.value.trim() || null, timeLimitMinutes: Number(limit.value) || 45, mcpServers: mcp, extraWriteFolders: folderList(folders.value),
+      };
+    };
 
     const save = btn({ label: isNew ? 'Create' : 'Save', kind: 'primary', onclick: async () => {
       try {
@@ -251,10 +280,12 @@ export async function render({ view, key }) {
       h('div', { class: 'auto-body' },
         isNew ? label('Id', id, 'a slug, for example nightly-docs') : null,
         label('Name', name),
-        h('div', { class: 'row' }, label('Repeats', repeat), label('At', at), label('Date', dateInput, null, mode.mode !== 'none'), label('Days', dayRow)),
+        label('Trigger', trigger),
+        h('div', { class: 'row' }, fields.repeat, fields.event, fields.date, fields.at),
+        fields.days, fields.eventLabel, fields.why, fields.nextStep,
         label('Prompt', prompt, 'what the agent is told, run unchanged'),
         h('div', { class: 'row' }, label('Model', model), label('Stop after (minutes)', limit)),
-        label('MCP servers', tags, 'only these are given to the run'),
+        label('MCP servers', tags, 'only these are given to the run', false, 'div'),
         label('Folders outside the repository it may write to', folders),
         actions,
         isNew ? null : runsList(s)));
@@ -293,8 +324,9 @@ function panelHead(title, chip, onClose) {
     h('span', { class: 'acts' }, chip, h('button', { type: 'button', class: 'xbtn', 'aria-label': 'Close', onclick: onClose }, '×')));
 }
 
-function label(text, input, hint, hidden = false) {
-  return h('label', { class: 'f', hidden }, h('span', {}, text), hint ? h('span', { class: 'hint' }, hint) : null, input);
+// A field with its caption. A group of buttons gets a div, not a label: a click on a label's text would press its first button.
+function label(text, input, hint, hidden = false, tag = 'label') {
+  return h(tag, { class: 'f', hidden }, h('span', {}, text), hint ? h('span', { class: 'hint' }, hint) : null, input);
 }
 
 function slug(text) {

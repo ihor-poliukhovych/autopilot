@@ -39,7 +39,10 @@ page reads again every 10 s while a run is running (`js/automations.js`).
 
 The look is the shared base (D-088, `look-base.md`): the Pool page's header (h1, state chips, scheduler hint, live
 indicator, New schedule), the list in a `.panel` with the `.sort-head` column row, the Pipeline's side panel (`.rp-head`,
-`.xbtn`, `h4.sec` Runs) and only `.bt` buttons, one primary per view. Parts that may be missing (the import banner, the
+`.xbtn`, `h4.sec` Runs) and only `.bt` buttons, one primary per view. The form shows Trigger and then only that trigger's fields (D-090): a schedule
+Repeats, At and Days for "days of the week"; once Date, At, Why and Next step; an event the event and, for "a task gets a
+label", the label. `sync()` in `panel()` shows and hides them; `body()` sends repeat `none` for once and an empty
+`eventKind` to turn an event trigger off. Parts that may be missing (the import banner, the
 side panel) go through `put` of dom.js, never the browser's `append`, which prints "null". `AutomationsPageTests`
 checks the buttons and the empty state.
 
