@@ -828,7 +828,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         var answered = EarlierAnswers.Answered(ReadEarlierQuestions(item.Id));
-        var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, BlockedPaths(), context, dependencies, answered);
+        var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, BlockedPaths(), context, dependencies, answered, _config.Gate);
         var images = (item.Images ?? []).Concat(dependencies.SelectMany(d => d.Images ?? [])).ToList();
         var run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt, [], ct, images: images).ConfigureAwait(false);
         if (!run.Succeeded)
