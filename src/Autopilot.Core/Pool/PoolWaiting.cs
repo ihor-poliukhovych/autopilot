@@ -41,6 +41,7 @@ public static class PoolWaitCodes
     public const string AgentFailed = "agent-failed";
     public const string BlockedFiles = "blocked-files";
     public const string AlreadyDone = "already-done";
+    public const string ResearchFailed = "research-failed";
 }
 
 /// <summary>Why one task waits: its group, a reason code, the task it waits for (if any) and a short text.</summary>
@@ -145,72 +146,68 @@ public static partial class PoolWaiting
     private static PoolWaitReason OfParked(string id, ParkedTask parked)
     {
         var reason = parked.Reason ?? string.Empty;
-        // What the re-check says about a park comes first: the older words behind it must not decide the text.
-        if (reason.StartsWith(ParkTexts.BlockedPrefix, StringComparison.Ordinal))
-        {
-            var end = reason.IndexOf(". Allow it", StringComparison.Ordinal);
-            var what = end < 0 ? reason : "agents cannot " + reason[ParkTexts.BlockedPrefix.Length..end];
-            return new(id, PoolWaitGroup.You, PoolWaitCodes.BlockedFiles, null, Short(what) + ": allow it or edit it yourself");
-        }
 
-        if (reason.StartsWith(ParkTexts.StaysPrefix, StringComparison.Ordinal))
-        {
-            return new(id, PoolWaitGroup.You, PoolWaitCodes.Parked, null, "stays for you: " + Short(reason[ParkTexts.StaysPrefix.Length..]));
-        }
-
-        if (reason.StartsWith(ParkTexts.AlreadyDonePrefix, StringComparison.Ordinal))
-        {
-            return new(id, PoolWaitGroup.You, PoolWaitCodes.AlreadyDone, null, "already done? check the evidence, then close it");
-        }
-
-        if (DependencyFailedPark().Match(reason) is { Success: true } failed)
-        {
-            var other = failed.Groups[1].Value;
-            return new(id, PoolWaitGroup.OtherTask, PoolWaitCodes.DependencyFailed, other, $"waits for #{other}, which did not finish");
-        }
-
-        if (reason.StartsWith("The master already made", StringComparison.Ordinal))
-        {
-            return new(id, PoolWaitGroup.Pool, PoolWaitCodes.DecisionLimit, null, "held: the pool master reached its decision limit for this run");
-        }
-
-        if (reason.StartsWith("Waiting: the triage of this task is running", StringComparison.Ordinal))
-        {
-            return new(id, PoolWaitGroup.Pool, PoolWaitCodes.TriageElsewhere, null, "held: its triage runs in another process");
-        }
-
-        if (parked.Category is { } category && OwnerOnly.Contains(category))
+        // The group and the wait code come from the park's code and the property table. The category (data, not the
+        // reason text) only turns "parked" into "owner-only" for a park a person always decides. The reason is read
+        // below only to build the display string.
+        var code = ParkCodes.CodeOf(parked);
+        if (parked.Category is { } category && OwnerOnly.Contains(category) && code is not (ParkCode.BlockedFiles or ParkCode.BlockedFilesStays or ParkCode.StaysForYou
+            or ParkCode.AlreadyDone or ParkCode.DependencyParked or ParkCode.DecisionLimit or ParkCode.TriageElsewhere or ParkCode.ResearchFailed))
         {
             return new(id, PoolWaitGroup.You, PoolWaitCodes.OwnerOnly, null, "parked: " + category);
         }
 
-        if (reason.Contains("retries are used up", StringComparison.OrdinalIgnoreCase))
+        if (code is not { } known)
         {
-            return new(id, PoolWaitGroup.You, PoolWaitCodes.RetriesUsed, null, "failed and the retries are used up");
+            return new(id, PoolWaitGroup.You, PoolWaitCodes.Parked, null, "parked: " + Short(reason));
         }
 
-        if (reason.Contains("merge was undone", StringComparison.OrdinalIgnoreCase) || reason.Contains("gate rejected", StringComparison.OrdinalIgnoreCase))
-        {
-            return new(id, PoolWaitGroup.You, PoolWaitCodes.GateFinding, null, "a gate finding for you to judge");
-        }
+        var props = ParkCodes.Of(known);
+        var waitsFor = known == ParkCode.DependencyParked ? ParkCodes.DependencyOf(reason) : null;
+        return new(id, props.Group, props.WaitCode, waitsFor, DisplayOf(known, reason, waitsFor));
+    }
 
-        if (reason.Contains("dependency cycle", StringComparison.OrdinalIgnoreCase))
+    // The display string of a parked task: the text of the code, with a piece of the reason where it helps a person.
+    private static string DisplayOf(ParkCode code, string reason, string? waitsFor)
+    {
+        switch (code)
         {
-            return new(id, PoolWaitGroup.You, PoolWaitCodes.DependencyCycle, null, "its dependencies form a cycle");
+            case ParkCode.ResearchFailed:
+                return "research failed: " + Short(reason);
+            case ParkCode.BlockedFiles:
+            case ParkCode.BlockedFilesStays:
+                var end = reason.IndexOf(". Allow it", StringComparison.Ordinal);
+                var what = end < 0 ? reason : "agents cannot " + reason[ParkTexts.BlockedPrefix.Length..end];
+                return Short(what) + ": allow it or edit it yourself";
+            case ParkCode.StaysForYou:
+                return "stays for you: " + Short(reason.StartsWith(ParkTexts.StaysPrefix, StringComparison.Ordinal) ? reason[ParkTexts.StaysPrefix.Length..] : reason);
+            case ParkCode.AlreadyDone:
+                return "already done? check the evidence, then close it";
+            case ParkCode.DependencyParked:
+                return waitsFor is null ? "waits for another task, which did not finish" : $"waits for #{waitsFor}, which did not finish";
+            case ParkCode.DecisionLimit:
+                return "held: the pool master reached its decision limit for this run";
+            case ParkCode.TriageElsewhere:
+                return "held: its triage runs in another process";
+            case ParkCode.RetriesUsedUp:
+            case ParkCode.RetriesUsedUpStays:
+                return "failed and the retries are used up";
+            case ParkCode.MergeUndone:
+            case ParkCode.MergeUndoneInfrastructure:
+            case ParkCode.MergeUndoneNotReady:
+                return "a gate finding for you to judge";
+            case ParkCode.DependencyCycle:
+                return "its dependencies form a cycle";
+            case ParkCode.AnswerUndone:
+                return "your answer needed: the Autopilot answer was undone";
+            case ParkCode.NotReady:
+            case ParkCode.NotReadyStays:
+            case ParkCode.AlreadyDoneLegacy:
+            case ParkCode.MasterStopped:
+                return "your answer needed: " + Short(AfterColon(reason));
+            default:
+                return "parked: " + Short(reason);
         }
-
-        if (reason.Contains("answer given in Autopilot mode was undone", StringComparison.OrdinalIgnoreCase))
-        {
-            return new(id, PoolWaitGroup.You, PoolWaitCodes.AnswerUndone, null, "your answer needed: the Autopilot answer was undone");
-        }
-
-        if (reason.Contains("needs-human", StringComparison.OrdinalIgnoreCase) || reason.Contains("not ready", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("could not be triaged", StringComparison.OrdinalIgnoreCase))
-        {
-            return new(id, PoolWaitGroup.You, PoolWaitCodes.Question, null, "your answer needed: " + Short(AfterColon(reason)));
-        }
-
-        return new(id, PoolWaitGroup.You, PoolWaitCodes.Parked, null, "parked: " + Short(reason));
     }
 
     /// <summary>"Paused: &lt;short reason&gt; · resumes at &lt;time&gt;", or "until you resume" when only a person ends it.</summary>
@@ -241,6 +238,4 @@ public static partial class PoolWaiting
     [GeneratedRegex(@"^shares files with task (\S+)(?: \(([^)]*)\))?")]
     private static partial Regex SharesFiles();
 
-    [GeneratedRegex(@"depends on a task that did not finish \(task (\S+) ")]
-    private static partial Regex DependencyFailedPark();
 }

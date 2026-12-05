@@ -109,6 +109,22 @@ public sealed class PoolResearchTests : IDisposable
         Assert.Empty(_implemented);
     }
 
+    [Fact]
+    public async Task A_failed_research_run_writes_a_parked_row_with_a_code_and_shows_in_the_You_group()
+    {
+        _pool.Add("1");
+
+        await Run(new FakeResearch(_ => throw new InvalidOperationException("The research run returned an empty report."), "1"));
+
+        var row = Assert.Single(_state.Parked());
+        Assert.Equal("1", row.WorkItemId);
+        Assert.Equal("ResearchFailed", row.Code);
+        var wait = PoolWaiting.Classify("1", "parked", row, null, null, false);
+        Assert.Equal(PoolWaitGroup.You, wait.Group);
+        Assert.Equal(PoolWaitCodes.ResearchFailed, wait.Code);
+        Assert.Contains("empty report", wait.Text);
+    }
+
     [Theory]
     [InlineData("research", true)]
     [InlineData("Research", true)]
