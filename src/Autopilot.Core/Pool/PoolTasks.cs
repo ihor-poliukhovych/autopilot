@@ -53,6 +53,12 @@ public sealed record PoolTriage(PoolTriageState State, string Detail)
     /// <summary>Triage found that what the task asks for exists already.</summary>
     public bool AlreadyDone { get; init; }
 
+    /// <summary>The answers triage listed for its question, in order (numbered from 1 for the master); null or empty when it listed none.</summary>
+    public IReadOnlyList<string>? Options { get; init; }
+
+    /// <summary>The 1-based number of the option triage recommends (the safe default); null when none.</summary>
+    public int? Recommended { get; init; }
+
     public string Label => State switch
     {
         PoolTriageState.AgentReady => "agent-ready",

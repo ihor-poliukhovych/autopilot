@@ -98,6 +98,8 @@ public sealed class PipelinePoolTasks(
         return new PoolTriage(record.Result.Label == TriageLabel.AgentReady ? PoolTriageState.AgentReady : PoolTriageState.NeedsHuman, record.Result.Reason)
         {
             AlreadyDone = record.Result.AlreadyDone,
+            Options = record.Result.Options,
+            Recommended = record.Result.Recommended,
         };
     }
 

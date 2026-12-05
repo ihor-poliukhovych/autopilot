@@ -341,6 +341,44 @@ public sealed class PoolUnattendedTests : IDisposable
     }
 
     [Fact]
+    public async Task A_master_pick_of_option_2_reaches_the_second_triage_as_a_fact_and_the_task_is_agent_ready()
+    {
+        Add("1");
+        _tasks.State["1"] = new PoolTriage(PoolTriageState.NeedsHuman, "Which backoff?") { Options = ["fixed", "exponential"], Recommended = 1 };
+        _tasks.Retriage = id => _tasks.Answers.Any(a => a.Id == id && a.Text.Contains("Decided (pool master): option 2 — exponential", StringComparison.Ordinal))
+            ? new PoolTriage(PoolTriageState.AgentReady, "Clear now.")
+            : new PoolTriage(PoolTriageState.NeedsHuman, "The answer is not a fact.");
+        MasterQuestion? seen = null;
+        _master.Answer = q => { seen = q; return new MasterAnswer(true, 2, string.Empty, "Easy to change.", PoolCategories.Other, true); };
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Single(result.Done);
+        Assert.Empty(result.Parked);
+        Assert.Empty(_state.Parked());
+        Assert.Equal(["fixed", "exponential"], seen!.Options);
+        Assert.Equal(1, seen.Recommended);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(null)]
+    public async Task A_master_option_outside_the_list_counts_as_no_answer(int? option)
+    {
+        Add("1");
+        _tasks.State["1"] = new PoolTriage(PoolTriageState.NeedsHuman, "Which backoff?") { Options = ["fixed", "exponential"], Recommended = 1 };
+        _master.Answer = _ => new MasterAnswer(true, option, "Use exponential.", "Fine.", PoolCategories.Other, true);
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Empty(_tasks.Answers);
+        Assert.Empty(_tasks.Triaged);
+        Assert.Empty(result.Done);
+        Assert.Contains("did not decide", Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Two_untriaged_tasks_at_once_are_both_triaged_answered_and_implemented()
     {
         Add("1", "2");

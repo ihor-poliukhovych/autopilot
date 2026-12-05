@@ -1187,7 +1187,8 @@ public sealed class PoolRunner(
                 var tasks = _options.Tasks!;
                 var info = await tasks.DescribeAsync(id, token).ConfigureAwait(false);
                 string? NoPause(string? task, string kind) => Reserve(task, kind, pause: false);
-                var verdict = await AnswerAsync(id, info, triage.Detail, master, config, NoPause, decisions,
+                var parsed = Autopilot.Core.Tasks.TriageQuestion.Resolve(triage.Detail, triage.Options, triage.Recommended);
+                var verdict = await AnswerAsync(id, info, triage.Detail, parsed.Options, parsed.Recommended is { } zero ? zero + 1 : null, master, config, NoPause, decisions,
                     () => Interlocked.Increment(ref decisionsMade), tasks, token).ConfigureAwait(false);
                 if (verdict.Stop is not null || verdict.Down is not null)
                 {
@@ -1703,7 +1704,8 @@ public sealed class PoolRunner(
             AnswerVerdict verdict;
             try
             {
-                verdict = await AnswerAsync(id, info, triage.Detail, master, config, reserve, decisions, nextDecision, tasks, ct).ConfigureAwait(false);
+                var parsed = Autopilot.Core.Tasks.TriageQuestion.Resolve(triage.Detail, triage.Options, triage.Recommended);
+                verdict = await AnswerAsync(id, info, triage.Detail, parsed.Options, parsed.Recommended is { } zero ? zero + 1 : null, master, config, reserve, decisions, nextDecision, tasks, ct).ConfigureAwait(false);
             }
             catch (InvalidOperationException ex)
             {
@@ -1805,7 +1807,7 @@ public sealed class PoolRunner(
     private sealed record AnswerVerdict(string? Park, string? Category, string? Stop = null, string? Down = null);
 
     private async Task<AnswerVerdict> AnswerAsync(
-        string id, PoolTaskInfo? info, string question, IPoolMaster master, PoolConfig config,
+        string id, PoolTaskInfo? info, string question, IReadOnlyList<string> options, int? recommended, IPoolMaster master, PoolConfig config,
         Func<string?, string, string?> reserve, List<PoolDecision> decisions, Func<int> nextDecision, IPoolTasks tasks, CancellationToken ct)
     {
         // Autopilot mode (off by default): the categories in stayHuman stay parked, the other always-ask ones may be answered.
@@ -1853,14 +1855,14 @@ public sealed class PoolRunner(
             return new AnswerVerdict(null, null, problem);
         }
 
-        var answer = await master.DecideAsync(new MasterQuestion(id, info?.Title ?? id, info?.Body ?? string.Empty, question), ct).ConfigureAwait(false);
+        var answer = await master.DecideAsync(new MasterQuestion(id, info?.Title ?? id, info?.Body ?? string.Empty, question, options, recommended), ct).ConfigureAwait(false);
         if (answer.Failure is { } failure && InfrastructureErrors.Classify(failure) is not null)
         {
             // The master could not run (usage limit, sign-in): the question was not answered, so nothing is parked.
             return new AnswerVerdict(null, null, Down: failure);
         }
 
-        if (MasterGuard.ParkReason(answer, alwaysAsk) is { } park)
+        if (MasterGuard.ParkReason(answer, alwaysAsk, options) is { } park)
         {
             return new AnswerVerdict(park, answer.Category);
         }
@@ -1870,7 +1872,7 @@ public sealed class PoolRunner(
             selfCategory = answer.Category;
         }
 
-        var line = MasterGuard.AnswerLine(answer, answer.Reason);
+        var line = MasterGuard.AnswerLine(answer, answer.Reason, options);
         await tasks.AnswerAsync(id, line, ct).ConfigureAwait(false);
         lock (decisions)
         {
