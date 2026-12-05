@@ -1337,3 +1337,15 @@ event trigger off) and its label for an event, why and next step only for once. 
 sits in a `div.f`, not a label, because a click on a label's text presses its first button.
 
 Consequences: `AutomationsPageTests` checks which fields each trigger shows and what each save sends.
+
+## D-091 A confirm dialog opens on its default button (accepted, 2026-12-05)
+
+Context: `ask` in `dom.js` left the first focus to `showModal`, which puts it on the first field of the body. In the
+Run pool dialog that is the optional "Most tasks" field: it lit up with a focus ring as if it had to be filled in,
+while the usual answer is to leave it empty and confirm.
+
+Decision: `ask` moves the focus to its confirm button after `showModal`, so Enter confirms with the defaults. A
+`danger` dialog starts on Cancel instead, so Enter never deletes or stops something by accident.
+
+Consequences: every confirm dialog behaves the same; a field in a dialog body gets the focus only when the person
+clicks or tabs to it.
