@@ -224,6 +224,7 @@ public sealed class PoolUnattendedTests : IDisposable
             new PoolRunOptions
             {
                 Config = () => _config,
+                RiskPaths = () => _riskPaths,
                 Master = _master,
                 Tasks = _tasks,
                 State = _state,
@@ -338,6 +339,185 @@ public sealed class PoolUnattendedTests : IDisposable
         Assert.Equal(["1"], _master.Asked);
         Assert.Contains("Answer: option 2 (pool master)", Assert.Single(_tasks.Answers).Text, StringComparison.Ordinal);
         Assert.Equal(4, result.AgentRuns); // triage, master, triage, implement
+    }
+
+    [Fact]
+    public async Task A_master_pick_of_option_2_reaches_the_second_triage_as_a_fact_and_the_task_is_agent_ready()
+    {
+        Add("1");
+        _tasks.State["1"] = new PoolTriage(PoolTriageState.NeedsHuman, "Which backoff?") { Options = ["fixed", "exponential"], Recommended = 1 };
+        _tasks.Retriage = id => _tasks.Answers.Any(a => a.Id == id && a.Text.Contains("Decided (pool master): option 2 — exponential", StringComparison.Ordinal))
+            ? new PoolTriage(PoolTriageState.AgentReady, "Clear now.")
+            : new PoolTriage(PoolTriageState.NeedsHuman, "The answer is not a fact.");
+        MasterQuestion? seen = null;
+        _master.Answer = q => { seen = q; return new MasterAnswer(true, 2, string.Empty, "Easy to change.", PoolCategories.Other, true); };
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Single(result.Done);
+        Assert.Empty(result.Parked);
+        Assert.Empty(_state.Parked());
+        Assert.Equal(["fixed", "exponential"], seen!.Options);
+        Assert.Equal(1, seen.Recommended);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(null)]
+    public async Task A_master_option_outside_the_list_counts_as_no_answer(int? option)
+    {
+        Add("1");
+        _tasks.State["1"] = new PoolTriage(PoolTriageState.NeedsHuman, "Which backoff?") { Options = ["fixed", "exponential"], Recommended = 1 };
+        _master.Answer = _ => new MasterAnswer(true, option, "Use exponential.", "Fine.", PoolCategories.Other, true);
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Empty(_tasks.Answers);
+        Assert.Empty(_tasks.Triaged);
+        Assert.Empty(result.Done);
+        Assert.Contains("did not decide", Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+    }
+
+    // ---------- the default instead of a park (Autopilot mode, ADR 0034) ----------
+
+    private IReadOnlyList<string> _riskPaths = [];
+
+    // The master picks option 2 and the second triage still says needs-human; the question's safe default is option 1.
+    private void StillNeedsHumanAfterTheAnswer(string id = "1", string? topic = null, string body = "Body", PathSource source = PathSource.Triage)
+    {
+        _tasks.Infos[id] = new PoolTaskInfo("Backoff", body, ["src/" + id + "/**"], [], Topic: topic, PathSource: source);
+        _tasks.State[id] = new PoolTriage(PoolTriageState.NeedsHuman, "Which backoff?") { Options = ["fixed", "exponential"], Recommended = 1 };
+        _tasks.Retriage = _ => new PoolTriage(PoolTriageState.NeedsHuman, "Which backoff?") { Options = ["fixed", "exponential"], Recommended = 1 };
+        _master.Answer = _ => new MasterAnswer(true, 2, string.Empty, "Easy to change.", PoolCategories.Other, true);
+    }
+
+    private void AutopilotModeOn() => new WorkspaceSettings(_workspace).SetAutopilotMode(true);
+
+    [Fact]
+    public async Task In_autopilot_mode_a_task_that_is_still_needs_human_gets_the_default_option_and_is_not_parked()
+    {
+        AutopilotModeOn();
+        Add("1");
+        StillNeedsHumanAfterTheAnswer();
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Single(result.Done);
+        Assert.Empty(result.Parked);
+        Assert.Empty(_state.Parked());
+        Assert.Contains(_tasks.Answers, a => a.Text.StartsWith("Assumed (pool master): option 1 — fixed", StringComparison.Ordinal));
+        var decision = Assert.Single(_state.Decisions(), d => d.SelfAnsweredForHuman);
+        Assert.Equal(DecisionKinds.Answer, decision.Kind);
+        Assert.Equal("option 1 — fixed", decision.Answer);
+        Assert.DoesNotContain(result.Parked, p => p.Reason.Contains(ParkTexts.StillNotReadyPrefix, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task With_autopilot_mode_off_a_task_that_is_still_needs_human_parks_as_before()
+    {
+        Add("1");
+        StillNeedsHumanAfterTheAnswer();
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Empty(result.Done);
+        Assert.StartsWith(ParkTexts.StillNotReadyPrefix, Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(_tasks.Answers, a => a.Text.Contains("Assumed (pool master)", StringComparison.Ordinal));
+        Assert.DoesNotContain(_state.Decisions(), d => d.SelfAnsweredForHuman);
+    }
+
+    [Theory]
+    [InlineData("contracts")]
+    [InlineData("stored-data")]
+    [InlineData("rules")]
+    [InlineData("settings")]
+    [InlineData("secrets")]
+    [InlineData("paid")]
+    public async Task In_autopilot_mode_an_always_a_person_category_gets_no_default(string topic)
+    {
+        AutopilotModeOn();
+        Add("1");
+        StillNeedsHumanAfterTheAnswer(topic: topic);
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Empty(result.Done);
+        Assert.Single(_state.Parked());
+        Assert.DoesNotContain(_tasks.Answers, a => a.Text.Contains("Assumed (pool master)", StringComparison.Ordinal));
+        Assert.DoesNotContain(_state.Decisions(), d => d.Answer.StartsWith("option 1", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_category_in_stayHuman_gets_no_default()
+    {
+        AutopilotModeOn();
+        _state.SetOverride(new PoolOverride(null, null, null, null, null, ["other"]));
+        Add("1");
+        StillNeedsHumanAfterTheAnswer(topic: PoolCategories.Other);
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Empty(result.Done);
+        Assert.DoesNotContain(_tasks.Answers, a => a.Text.Contains("Assumed (pool master)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_security_question_filed_as_other_gets_no_default_even_in_autopilot_mode()
+    {
+        AutopilotModeOn();
+        Add("1");
+        StillNeedsHumanAfterTheAnswer(topic: PoolCategories.Other, body: "Change how the login checks the password.");
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Empty(result.Done);
+        Assert.StartsWith(ParkTexts.StillNotReadyPrefix, Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(_tasks.Answers, a => a.Text.Contains("Assumed (pool master)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_task_on_a_risk_path_gets_no_default_even_in_autopilot_mode()
+    {
+        AutopilotModeOn();
+        _riskPaths = ["src/1/**"];
+        Add("1");
+        StillNeedsHumanAfterTheAnswer(topic: PoolCategories.Other);
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Empty(result.Done);
+        Assert.StartsWith(ParkTexts.StillNotReadyPrefix, Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(_tasks.Answers, a => a.Text.Contains("Assumed (pool master)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Undo_of_a_default_applied_decision_reopens_the_question_and_parks_the_task_again()
+    {
+        AutopilotModeOn();
+        Add("1");
+        StillNeedsHumanAfterTheAnswer();
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+        var decision = Assert.Single(SelfAnsweredAudit.List(_state), d => d.Answer.StartsWith("option 1", StringComparison.Ordinal));
+
+        Assert.True(SelfAnsweredAudit.Undo(_state, _pool, null, decision.Id, "me", _clock.GetUtcNow()));
+
+        Assert.NotNull(_state.Decision(decision.Id)!.RevertedAt);
+        Assert.DoesNotContain(SelfAnsweredAudit.List(_state), d => d.Id == decision.Id);
+        Assert.Single(_state.Parked());
+        Assert.Contains(_pool.List(), e => e.WorkItemId == "1");
+    }
+
+    [Fact]
+    public void Retracting_the_answers_also_removes_the_assumption_block()
+    {
+        var body = "Task text.\n\n" + MasterGuard.AssumedLine(1, ["fixed", "exponential"], "Safe default.") + "\n\nA person's line.";
+
+        var retracted = MasterGuard.RetractAnswers(body);
+
+        Assert.DoesNotContain("Assumed (pool master)", retracted, StringComparison.Ordinal);
+        Assert.DoesNotContain("Safe default", retracted, StringComparison.Ordinal);
+        Assert.Contains("A person's line.", retracted, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -1625,6 +1625,10 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .kb-tree { --tree-indent: 30px; }
 .kb-tree .tree-entry .tree-tag { max-width: 7rem; overflow: hidden; text-overflow: ellipsis; }
 .kb-tree .tree-icon-kb { color: var(--muted); }
+.kb-tree .tree-entry.has-summary { height: auto; padding-block: var(--sp-4); }
+.kb-tree .kb-entry-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.kb-tree .kb-entry-text .tree-title { min-width: 0; }
+.kb-tree .kb-entry-summary { font-size: var(--fs-sm); line-height: 1.3; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kb-tree .tree-row:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .kb-tree-card .empty { padding: var(--s5) var(--s4); }
 @media (max-width: 900px) {

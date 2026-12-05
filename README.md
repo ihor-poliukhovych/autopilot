@@ -81,6 +81,22 @@ autopilot pool run --project shop
 Read the result in the Pool and Pipeline pages, or in `<workspace>/projects/shop/POOL-REPORT.md`.
 A ten-minute walk with an example project: [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md).
 
+### Upgrading
+
+```powershell
+autopilot update                               # git pull, dotnet pack and dotnet tool update in your clone
+# or by hand, in your clone:
+dotnet pack src/Autopilot.Cli -c Release -o artifacts
+dotnet tool update --global Autopilot --add-source artifacts
+```
+
+The workspace database is upgraded by the newest Autopilot that opens it, and an older one refuses to
+touch it. If a command stops with *"The workspace database is version N, newer than this Autopilot
+understands. Update Autopilot."*, an old global tool is running against a database that a newer build
+(for example the web UI or the pool from your clone) already upgraded. Update the global tool as above and
+run the command again; nothing in the database needs repairing. Pause the pool and wait before an update
+(see [Restarting the pool or the site](docs/POOL.md#restarting-the-pool-or-the-site)).
+
 ## For agents using this repository
 
 If you are an AI agent (Claude Code or any other) and someone gave you this repository or its link,
@@ -293,6 +309,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
     - `autopilot kb proposals accept`: Apply a pending proposal to the knowledge base files as an uncommitted change
     - `autopilot kb proposals reject`: Reject a pending proposal
   - `autopilot kb migrate-context`: Turn every file of the "context" setting into a knowledge entry (kind context, always true, full text, origin path)
+  - `autopilot kb keeper-stats`: Show accepted, rejected and pending proposals and the acceptance rate for each knowledge keeper prompt version
   - `autopilot kb keeper`: Run the knowledge keeper now: it reads the tasks merged since its last run and stores proposals
 - `autopilot models`: Model and effort selection
   - `autopilot models show`: Print the resolved model and effort of each role, and whether each came from the task, the pool, the project or the built-in default
@@ -382,6 +399,73 @@ Every tool call the agent makes goes through a PreToolUse hook written in C#
 The agent and the build and test runs get a clean environment without your tokens.
 Claude Code runs with its user, project and local settings switched off, so personal
 hooks and permissions do not leak into agent runs.
+
+## Survives a restart
+
+A pool that is stopped (Ctrl+C, a killed process, a reboot) goes on with its tasks instead of starting
+them again. What is kept and what is repeated, per stage: [docs/POOL.md](docs/POOL.md#restarting-the-pool-or-the-site).
+
+- **The pool process dies or the machine restarts.** A running pool writes a heartbeat every 30 seconds. A
+  run with no heartbeat for 3 minutes (or whose process is gone) is dead: the next pool run, `autopilot pool
+  status` or the Pool page frees its slots and locks, commits the edits the agent had not committed, removes
+  the worktree and keeps the branch as `<branch>-attempt-N` (`RunLeftovers`)
+  ([docs/POOL.md](docs/POOL.md#a-run-that-died), [D-059](DECISIONS.md)). With `pool.retry.continue` (on by
+  default) the next attempt continues from the checkpoint (`checkpoint.json` in the task's run folder): finished
+  steps are skipped when the kept branch is at the head they finished on, and an interrupted implementer run is
+  resumed in its conversation ([D-059](DECISIONS.md), [D-065](DECISIONS.md)). A restart uses no retry.
+- **The subscription usage limit is hit.** The pool pauses until the reset time shown in the message, the
+  task keeps its place in the queue and no retry is used. An unattended run installs an operating system job
+  that starts the pool again at the first minute after the reset and removes itself afterwards
+  ([docs/POOL.md](docs/POOL.md), [D-041](DECISIONS.md), [D-062](DECISIONS.md), [D-063](DECISIONS.md)). The job
+  runs only while you are signed in to the computer.
+- **An agent runs out of its `timeoutMinutes`.** The pipeline commits what the run had done as "not
+  finished", and the next attempt continues it. The first timeout of a task is not a failure
+  ([docs/POOL.md](docs/POOL.md#limits-protect-they-do-not-stop-work-task-637)).
+- **A task may run again (at least once), finished work is not lost.** After a stop the unfinished part of a step
+  is done again, and a repeated agent run counts against `budget.maxAgentRuns`
+  ([docs/POOL.md](docs/POOL.md#restarting-the-pool-or-the-site)).
+- **What does not survive.** The red-test step starts again from a clean start; the checkpoint is ignored when
+  the task text changed, when a conflict between the base and the kept branch stays unresolved, or with
+  `pool.retry.continue: false`. After a killed pool, check that none of its `claude` processes still runs
+  before you start the pool again
+  ([docs/POOL.md](docs/POOL.md#restarting-the-pool-or-the-site), [D-065](DECISIONS.md)).
+
+## A configuration example
+
+`autopilot pipelines list` prints the pipeline a project's `pipeline` setting picks (here the default,
+`simple`; the other one is `full`):
+
+```text
+simple  Simple
+  Triage the item, run the implementer once, review the change (a second implementer round and review when the reviewer asks for changes), check it with the gate (build and tests) and publish a draft pull request. The default.
+  steps: triage > spec > implement > goal-check > review > gate > publish
+```
+
+An excerpt of `.autopilot/autopilot.json` (the file is merged over the defaults, so only what you change
+is needed; the full list of settings is in [docs/POOL.md](docs/POOL.md)):
+
+```json
+{
+  "pipeline": "simple",
+  "pool": {
+    "onFailure": {
+      "steps": {
+        "testFailure": { "retries": 2 }
+      }
+    }
+  },
+  "roles": {
+    "implementer": { "timeoutMinutes": 90 }
+  }
+}
+```
+
+- `pipeline`: which built-in pipeline the project runs (`simple` or `full`, see `autopilot pipelines show <id>`).
+- `pool.onFailure.steps`: the retry table by kind of failure (`network`, `usageLimit`, `testFailure`,
+  `goalCheck`, `agentFailure`, `mergeConflict`, `timeout`); `retries` is 0 to 3 and `waitMinutes`, at least 1, is
+  how long the pool pauses when no reset time is known. A kind without a row uses `pool.onFailure.retries`.
+- `roles.<role>.timeoutMinutes`: how long one agent run of the role may take, 1 to 1440 minutes; the default is
+  60 for the implementer and 30 for the other roles.
 
 ## Evaluation
 

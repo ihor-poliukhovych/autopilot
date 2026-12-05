@@ -74,6 +74,46 @@ public sealed class KnowledgePageTests
     }
 
     [Fact]
+    public void An_entry_with_a_summary_shows_it_on_a_second_line_and_other_rows_are_unchanged()
+    {
+        if (Run("summary") is not { } r) return;
+        Assert.Equal(["Tests fail only under load", "(null)", "<b>bold</b> long text", "(null)"],
+            [.. r.GetProperty("flat").EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Null ? "(null)" : x.GetString()!)]);
+        var a = r.GetProperty("a");
+        Assert.Contains("has-summary", a.GetProperty("cls").GetString());
+        Assert.Equal("Tests fail only under load", a.GetProperty("summary").GetString());
+        Assert.Equal("Tests fail only under load", a.GetProperty("title").GetString());
+        Assert.True(a.GetProperty("textWrapper").GetBoolean());
+        Assert.True(a.GetProperty("titleInWrapper").GetBoolean());
+        Assert.False(a.GetProperty("titleDirect").GetBoolean());
+        Assert.Equal("<b>bold</b> long text", r.GetProperty("markup").GetProperty("summary").GetString());
+        foreach (var name in new[] { "blank", "plain" })
+        {
+            var row = r.GetProperty(name);
+            Assert.DoesNotContain("has-summary", row.GetProperty("cls").GetString());
+            Assert.Equal(JsonValueKind.Null, row.GetProperty("summary").ValueKind);
+            Assert.False(row.GetProperty("textWrapper").GetBoolean());
+            Assert.True(row.GetProperty("titleDirect").GetBoolean());
+        }
+
+        Assert.StartsWith("docs/knowledge/", r.GetProperty("plain").GetProperty("title").GetString());
+        Assert.Equal(0, r.GetProperty("groupSummaries").GetInt32());
+        Assert.Equal(1, r.GetProperty("systemRows").GetInt32());
+        Assert.Equal(0, r.GetProperty("systemSummaries").GetInt32());
+    }
+
+    [Fact]
+    public void The_summary_line_css_is_one_muted_line_with_an_ellipsis_scoped_to_the_knowledge_tree()
+    {
+        var css = File.ReadAllText(Find("src", "Autopilot.Web", "wwwroot", "app.css"));
+        var rule = css.Split('\n').Single(l => l.StartsWith(".kb-tree .kb-entry-summary"));
+        Assert.Contains("white-space: nowrap", rule);
+        Assert.Contains("overflow: hidden", rule);
+        Assert.Contains("text-overflow: ellipsis", rule);
+        Assert.Contains("color: var(--muted)", rule);
+    }
+
+    [Fact]
     public void The_proposals_button_shows_how_many_proposals_wait()
     {
         if (Run("waiting") is not { } r) return;

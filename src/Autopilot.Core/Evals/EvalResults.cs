@@ -82,6 +82,18 @@ public sealed record EvalResult(
         }
     }
 
+    /// <summary>pass@1 over the tune cases only.</summary>
+    public double? TunePassAt1 => PassAt1Of(EvalCaseLoader.TuneSplit);
+
+    /// <summary>pass@1 over the holdout cases only.</summary>
+    public double? HoldoutPassAt1 => PassAt1Of(EvalCaseLoader.HoldoutSplit);
+
+    private double? PassAt1Of(string split)
+    {
+        var rates = Cases.Where(c => c.Case.Split == split).Select(c => c.PassRate).OfType<double>().ToList();
+        return rates.Count == 0 ? null : rates.Average();
+    }
+
     /// <summary>Share of cases where all N runs passed, over the cases where pass^N is known.</summary>
     public double? PassAllRate
     {

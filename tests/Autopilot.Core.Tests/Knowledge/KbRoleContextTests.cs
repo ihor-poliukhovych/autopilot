@@ -45,13 +45,73 @@ public sealed class KbRoleContextTests
         Assert.Contains("Body of implementer-only.", implementer);
         Assert.Contains("Body of for-all.", implementer);
         Assert.DoesNotContain("Body of reviewer-only.", implementer);
-        Assert.DoesNotContain("Body of tagged-triage.", implementer);
-        Assert.DoesNotContain("Body of not-chosen.", implementer);
+        // Not chosen entries are not placed in full; they only appear as a one-line index entry.
+        Assert.DoesNotContain("<entry path=\"docs/knowledge/tagged-triage.md\"", implementer);
+        Assert.DoesNotContain("<entry path=\"docs/knowledge/not-chosen.md\"", implementer);
 
         var triage = KbPromptSection.Render(All, AgentRole.Triage);
         Assert.Contains("Body of tagged-triage.", triage);
         Assert.DoesNotContain("Body of implementer-only.", triage);
         Assert.DoesNotContain("Body of reviewer-only.", triage);
+    }
+
+    private static List<string> IndexLines(string prompt) =>
+        prompt.Replace("\r\n", "\n").Split('\n')
+            .SkipWhile(l => l != KbPromptSection.IndexHeading).Skip(1)
+            .TakeWhile(l => !l.StartsWith("## ", StringComparison.Ordinal))
+            .Where(l => l.StartsWith("- ", StringComparison.Ordinal)).ToList();
+
+    [Fact]
+    public void The_index_lists_the_visible_entries_not_placed_in_full_one_line_each()
+    {
+        var full = Entry("full", always: true);
+        var a = Entry("feat-a", kind: "feature", body: "# feat-a\nFirst line of a.");
+        var b = Entry("feat-b", kind: "feature", body: "# feat-b\n\nFirst line of b.\nMore.");
+        var prompt = KbPromptSection.Render([full, a, b], AgentRole.Implementer);
+
+        Assert.Equal(
+            ["- feat-a: First line of a. (docs/knowledge/feat-a.md)", "- feat-b: First line of b. (docs/knowledge/feat-b.md)"],
+            IndexLines(prompt));
+        Assert.Contains("Load an entry with kb_read, passing its path.", prompt);
+    }
+
+    [Fact]
+    public void The_index_uses_the_summary_field_and_front_matter_parses_it()
+    {
+        var parsed = FrontMatter.Parse("docs/knowledge/flaky.md", "---\ntitle: flaky\nkind: feature\nsummary: Tests fail only under load\n---\n# flaky\nBody line.");
+        Assert.Equal("Tests fail only under load", parsed.Summary);
+        Assert.Null(FrontMatter.Parse("docs/knowledge/x.md", "---\ntitle: x\nkind: feature\n---\nBody.").Summary);
+
+        var line = Assert.Single(IndexLines(KbPromptSection.Render([parsed], AgentRole.Implementer)));
+        Assert.Equal("- flaky: Tests fail only under load (docs/knowledge/flaky.md)", line);
+    }
+
+    [Fact]
+    public void The_index_leaves_out_other_roles_skills_and_adrs()
+    {
+        var reviewerOnly = Entry("rev", kind: "feature", roles: ["reviewer"]);
+        var adr = Entry("some-adr", kind: "adr");
+        var shown = Entry("shown", kind: "feature");
+        var prompt = KbPromptSection.Render([reviewerOnly, adr, Skill, shown], AgentRole.Implementer);
+
+        var line = Assert.Single(IndexLines(prompt));
+        Assert.StartsWith("- shown:", line);
+    }
+
+    [Fact]
+    public void An_entry_over_the_token_budget_is_in_the_index_and_the_old_text_is_gone()
+    {
+        var big = Entry("big", always: true, kind: "feature", body: "# big\nBig summary line.\n" + new string('x', KbPromptSection.TokenBudget * 4 + 100));
+        var prompt = KbPromptSection.Render([big], AgentRole.Implementer);
+
+        Assert.Equal(["- big: Big summary line. (docs/knowledge/big.md)"], IndexLines(prompt));
+        Assert.DoesNotContain("(Some entries were left out at the size limit", prompt);
+    }
+
+    [Fact]
+    public void The_knowledge_keeper_prompt_asks_for_a_summary_on_new_entries()
+    {
+        Assert.Contains("summary:", Autopilot.Core.Roles.ClaudeKnowledgeKeeper.SystemPrompt, StringComparison.Ordinal);
     }
 
     [Fact]
