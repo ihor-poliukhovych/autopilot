@@ -6,7 +6,9 @@ using Autopilot.Core.Config;
 namespace Autopilot.Core.Pool;
 
 /// <summary>A question a task is waiting on. <see cref="Question"/> is the triage's reason, with its options and recommendation if it has any.</summary>
-public sealed record MasterQuestion(string WorkItemId, string Title, string TaskText, string Question);
+/// <param name="Options">Triage's options in order; the master answers by the number (1-based) of one of them. Null or empty when triage listed none.</param>
+/// <param name="Recommended">The 1-based number of the option triage recommends (the safe default); null when none.</param>
+public sealed record MasterQuestion(string WorkItemId, string Title, string TaskText, string Question, IReadOnlyList<string>? Options = null, int? Recommended = null);
 
 /// <summary>
 /// What the master said about a question. The pool checks it in code (see <see cref="MasterGuard"/>):
@@ -136,11 +138,17 @@ public static class MasterGuard
     }
 
     /// <summary>A reason to park the task instead of using the master's answer, or null when the answer may be used.</summary>
-    public static string? ParkReason(MasterAnswer answer, IReadOnlyList<string> alwaysAsk)
+    public static string? ParkReason(MasterAnswer answer, IReadOnlyList<string> alwaysAsk, IReadOnlyList<string>? options = null)
     {
         if (!answer.Decide)
         {
             return $"The pool master did not decide: {answer.Reason}";
+        }
+
+        // A question with options is answered by one of them: a number outside the list, or none, is no answer.
+        if (options is { Count: > 0 } && (answer.Option is not { } picked || picked < 1 || picked > options.Count))
+        {
+            return $"The pool master did not decide: its option {(answer.Option?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "(none)")} is not one of the {options.Count} options.";
         }
 
         if (alwaysAsk.Contains(answer.Category, StringComparer.OrdinalIgnoreCase))
@@ -162,7 +170,7 @@ public static class MasterGuard
     }
 
     /// <summary>The text written into the task: <c>Answer: option N (pool master)</c> with the reason.</summary>
-    public static string AnswerLine(MasterAnswer answer, string reason)
+    public static string AnswerLine(MasterAnswer answer, string reason, IReadOnlyList<string>? options = null)
     {
         var head = answer.Option is { } n ? $"Answer: option {n} (pool master)" : "Answer: (pool master)";
         var text = new StringBuilder(head);
@@ -172,8 +180,52 @@ public static class MasterGuard
         }
 
         text.Append("\nReason: ").Append(reason.Trim().ReplaceLineEndings(" "));
+        if (answer.Option is { } chosen && options is { Count: > 0 } && chosen >= 1 && chosen <= options.Count)
+        {
+            // The choice as a fact, so the second triage reads it as decided.
+            text.Append("\nDecided (pool master): option ").Append(chosen).Append(" — ").Append(options[chosen - 1].Trim().ReplaceLineEndings(" "));
+        }
+
         return text.ToString();
     }
+
+    // Words of a question about security or authentication. Narrow on purpose: the default is never applied to such a
+    // question, whatever category triage gave it ("other" included).
+    private static readonly Regex SecurityOrAuth = new(
+        @"\b(?:auth|authn|authz|authentication|authenticate|authorization|authorisation|authorize|authorise|oauth2?|openid|saml|sso|login|log-in|sign-in|signin|password|passwords|credential|credentials|token|tokens|jwt|permission|permissions|rbac|csrf|xss|security|secure|encrypt|encrypted|encryption|vulnerability|vulnerabilities)\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
+
+    /// <summary>True when the text is about security or authentication.</summary>
+    public static bool IsSecurityOrAuth(string text) => SecurityOrAuth.IsMatch(text);
+
+    /// <summary>True when one of the paths the task writes matches a risk path (a glob counts through the folder it starts in).</summary>
+    public static bool TouchesRiskPath(IReadOnlyList<string> paths, IReadOnlyList<string> riskPaths)
+    {
+        if (riskPaths.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var path in paths)
+        {
+            var clean = path.Trim().Replace('\\', '/').TrimStart('/');
+            var wildcard = clean.IndexOfAny(['*', '?', '[', '{']);
+            var probe = wildcard < 0 ? clean : clean[..wildcard].TrimEnd('/') + "/probe";
+            if (Autopilot.Core.Paths.GlobMatcher.IsMatch(probe, riskPaths))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The first line of an assumption written into the task when the default option is applied.</summary>
+    public const string AssumedPrefix = "Assumed (pool master):";
+
+    /// <summary>The text written into the task when the default option is applied instead of parking.</summary>
+    public static string AssumedLine(int option, IReadOnlyList<string> options, string reason) =>
+        $"{AssumedPrefix} option {option} — {options[option - 1].Trim().ReplaceLineEndings(" ")}\nReason: {reason.Trim().ReplaceLineEndings(" ")}";
 
     /// <summary>Removes the answer blocks the master wrote, so a person's undo makes the task a question again.</summary>
     public static string RetractAnswers(string body)
@@ -181,12 +233,25 @@ public static class MasterGuard
         var lines = body.ReplaceLineEndings("\n").Split('\n').ToList();
         for (var i = 0; i < lines.Count; i++)
         {
+            if (lines[i].StartsWith(AssumedPrefix, StringComparison.Ordinal))
+            {
+                var stop = i + 1 < lines.Count && lines[i + 1].StartsWith("Reason:", StringComparison.Ordinal) ? i + 1 : i;
+                lines.RemoveRange(i, stop - i + 1);
+                i--;
+                continue;
+            }
+
             if (!lines[i].StartsWith("Answer:", StringComparison.Ordinal) || !lines[i].Contains("(pool master)", StringComparison.Ordinal))
             {
                 continue;
             }
 
             var end = i + 1 < lines.Count && lines[i + 1].StartsWith("Reason:", StringComparison.Ordinal) ? i + 1 : i;
+            if (end + 1 < lines.Count && lines[end + 1].StartsWith("Decided (pool master):", StringComparison.Ordinal))
+            {
+                end++;
+            }
+
             lines.RemoveRange(i, end - i + 1);
             i--;
         }
@@ -357,7 +422,8 @@ public sealed class ClaudePoolMaster(
     private const string AnswerPrompt = """
         You are the pool master of Autopilot. Nobody is watching. A task waits on a question. Choose the answer
         that is safest and easiest to undo, using the project rules and the task text. If the question lists
-        options and a recommendation, prefer the recommendation unless it breaks a rule.
+        options and a recommendation, prefer the recommendation unless it breaks a rule, and answer by setting
+        option to the number of one listed option; a number outside the list counts as no answer.
         Set decide to false when you cannot answer from what you were given. Classify the question into one
         category; use "other" when none fits, which is the usual case: pick another category only when the
         decision itself is about it. A word in the text, or a mention of a config option, is not enough.
@@ -373,6 +439,27 @@ public sealed class ClaudePoolMaster(
         Base the answer on the log excerpt. When unsure between task and autopilot-defect, answer task.
         """;
 
+    private static string OptionsBlock(MasterQuestion question)
+    {
+        if (question.Options is not { Count: > 0 } options)
+        {
+            return string.Empty;
+        }
+
+        var text = new StringBuilder("Options (answer with the number of exactly one of them in \"option\"; any other number is no answer):\n");
+        for (var i = 0; i < options.Count; i++)
+        {
+            text.Append(i + 1).Append(". ").Append(options[i].ReplaceLineEndings(" ")).Append('\n');
+        }
+
+        if (question.Recommended is { } r && r >= 1 && r <= options.Count)
+        {
+            text.Append("Recommended (the safe default): option ").Append(r).Append('\n');
+        }
+
+        return text.ToString();
+    }
+
     public async Task<MasterAnswer> DecideAsync(MasterQuestion question, CancellationToken ct)
     {
         var prompt = new StringBuilder()
@@ -381,6 +468,8 @@ public sealed class ClaudePoolMaster(
             .AppendLine("Task text:").AppendLine(question.TaskText)
             .AppendLine()
             .AppendLine("Question:").AppendLine(question.Question)
+            .AppendLine()
+            .Append(OptionsBlock(question))
             .AppendLine()
             .AppendLine("Project rules:").AppendLine(string.IsNullOrWhiteSpace(rules) ? "(none given)" : rules)
             .ToString();

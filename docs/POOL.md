@@ -102,6 +102,17 @@ When a task comes back as needs-human and the pool is unattended:
    answer is not reversible, when the master did not decide, or when the per-run limit is used up.
 4. A usable answer is written into the task as `Answer: option N (pool master)` with a
    `Reason:` line, the task is triaged again and, if it is agent-ready now, implemented.
+   When triage gave the question options, the master picks one option number from that list (a number
+   outside the list is no answer, and the task is parked) and the choice is also written as a fact,
+   `Decided (pool master): option N — <option text>`, so the second triage reads it as decided.
+5. **Default instead of a park (Autopilot mode only, ADR 0034).** When the second triage still says
+   needs-human and the question has a recommended option, the pool applies that default: it writes
+   `Assumed (pool master): option N — <text>` into the task, stores a decision with `selfAnsweredForHuman`
+   (listed under "Answered in Autopilot mode", with Undo) and does not park the task. It never does this
+   with the mode off, for contracts, stored-data, rules, settings, secrets, paid or a `master.stayHuman`
+   category, for a question about security or authentication (also when filed as `other`), or for a task
+   whose write paths match a risk path; those park as before. Undo removes the assumption and parks the
+   task again.
 
 A failed run is first checked by code for infrastructure signs (signed out, usage limit, a program
 that cannot start). The pool pauses with the reason and a retry time. Other failures go to the master:
