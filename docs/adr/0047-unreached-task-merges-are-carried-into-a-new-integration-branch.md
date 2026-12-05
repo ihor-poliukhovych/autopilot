@@ -27,6 +27,10 @@ branch is dropped.
 - A carry that conflicts or fails the check leaves the new branch where it was (`MergeAsync` undoes it). A task branch
   that no longer exists cannot be carried. In both cases the task is added to the pool again with a pool note that says
   why. Nothing is dropped silently.
+- A carry that is stopped partway (Ctrl+C, Pause now, an unexpected error) is finished by the next run: the new branch
+  is marked carry-pending (table `pool_integration_carry_pending`, created on use) when it is stored, and the mark is
+  cleared only after the whole carry ended. While it is set, `EnsureBranchAsync` runs the carry again on the stored
+  branch; the ancestor and already-holds checks make that safe.
 - `IntegrationService.LastCarry` reports the carried tasks and the tasks put back; `pool run` prints both.
 
 ## Consequences

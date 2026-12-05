@@ -108,4 +108,6 @@ starts. With a usage-limit pause, Run is disabled until the reset time, with "Pa
   `pool integration new`, or by a group run), each task branch recorded in `pool_integration_merges` for an earlier
   branch whose commit is not in the base branch is merged into it with the usual merge and check, oldest first, and
   recorded under the new branch. A conflict, a failed check or a missing task branch puts the task back in the pool
-  with a note. `pool run` prints the carried and the put-back tasks (`IntegrationService.LastCarry`).
+  with a note. `pool run` prints the carried and the put-back tasks (`IntegrationService.LastCarry`). A carry stopped
+  partway (Ctrl+C, Pause now) is finished by the next run: the branch stays carry-pending
+  (`pool_integration_carry_pending`) until the whole carry ended.

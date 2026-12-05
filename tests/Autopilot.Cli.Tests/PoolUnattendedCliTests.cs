@@ -148,6 +148,39 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.Contains("no longer exists", Assert.Single(state.Notes("2")), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_carry_stopped_partway_is_finished_by_the_next_run_on_the_stored_branch()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}\n" });
+        var stop = false;
+        var service = Service(repo, Config(), (_, _) => stop ? throw new OperationCanceledException() : Task.FromResult((true, string.Empty)));
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default, "integration/a");
+        await TaskBranchAsync(repo, "autopilot/1", "src/one.cs", "class One {}\n");
+        await TaskBranchAsync(repo, "autopilot/2", "src/two.cs", "class Two {}\n");
+        await TaskBranchAsync(repo, "autopilot/3", "src/three.cs", "class Three {}\n");
+        foreach (var id in new[] { "1", "2", "3" })
+        {
+            Assert.True((await service.MergeAsync(id, "autopilot/" + id, default)).Merged);
+        }
+
+        service.StartNew();
+        stop = true; // Ctrl+C or Pause now during the first carry's build and test
+        await Assert.ThrowsAsync<OperationCanceledException>(() => service.EnsureBranchAsync(DateTimeOffset.UtcNow, default, "integration/b"));
+        Assert.Empty(service.Info().Merges);
+
+        stop = false;
+        var branch = await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default, "integration/other");
+
+        Assert.Equal("integration/b", branch); // the stored branch wins
+        Assert.Equal(["1", "2", "3"], service.LastCarry.Carried);
+        Assert.Equal(["1", "2", "3"], service.Info().Merges.Select(m => m.WorkItemId).ToArray());
+
+        // Finished: the next run carries nothing again.
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default);
+        Assert.Empty(service.LastCarry.Carried);
+        Assert.Equal(3, service.Info().Merges.Count);
+    }
+
     private IntegrationService Service(TestRepo repo, AutopilotConfig config, Func<string, CancellationToken, Task<(bool Ok, string Message)>>? verify = null) =>
         new(new Ws(WorkspacePath), "demo", repo.Git, config, repo.WorktreeRoot, verify ?? ((_, _) => Task.FromResult((true, string.Empty))));
 

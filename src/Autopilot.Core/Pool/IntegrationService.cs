@@ -85,7 +85,7 @@ public sealed class IntegrationService(
         var branch = CurrentBranch() ?? (string.IsNullOrWhiteSpace(newBranchName) ? NewBranchName(now) : newBranchName.Trim());
         Guard(branch);
         LastCarry = IntegrationCarryReport.Empty;
-        string? createdFrom = null;
+        var created = false;
         if (!await git.BranchExistsAsync(branch, ct).ConfigureAwait(false))
         {
             // <remote>/<base> when the local base branch is only behind it, so the branch never starts from old code.
@@ -93,21 +93,42 @@ public sealed class IntegrationService(
                 ?? throw new GitException($"The base branch \"{BaseBranch}\" does not exist, so the integration branch cannot be created from it.");
             await git.CreateBranchAsync(branch, baseRef.Commit, ct).ConfigureAwait(false);
             await PushNewBranchAsync(branch, ct).ConfigureAwait(false);
-            createdFrom = baseRef.Commit;
+            created = true;
         }
 
         using (var connection = workspace.Open())
         {
+            EnsureCarryTable(connection);
             Db.Execute(connection, "INSERT OR IGNORE INTO pool_integration (project_key, branch, base_branch, created_at) VALUES ($k, $b, $base, $t)",
                 ("$k", projectKey), ("$b", branch), ("$base", BaseBranch), ("$t", Db.Stamp(now)));
+            if (created)
+            {
+                // Set in the same step as the branch row: a carry that stops partway is finished by the next run.
+                Db.Execute(connection, "INSERT OR IGNORE INTO pool_integration_carry_pending (project_key, branch) VALUES ($k, $b)", ("$k", projectKey), ("$b", branch));
+            }
         }
 
-        if (createdFrom is not null)
+        if (created || CarryPending(branch))
         {
-            LastCarry = await CarryUnreachedAsync(branch, createdFrom, now, ct).ConfigureAwait(false);
+            var baseCommit = (await git.ResolveBaseAsync(BaseBranch, config.Remote, ct).ConfigureAwait(false))?.Branch?.Commit
+                ?? throw new GitException($"The base branch \"{BaseBranch}\" does not exist, so the tasks of an earlier integration branch cannot be carried.");
+            LastCarry = await CarryUnreachedAsync(branch, baseCommit, now, ct).ConfigureAwait(false);
+            using var connection = workspace.Open();
+            Db.Execute(connection, "DELETE FROM pool_integration_carry_pending WHERE project_key = $k AND branch = $b", ("$k", projectKey), ("$b", branch));
         }
 
         return branch;
+    }
+
+    // Created here, like the run log table, so no numbered migration is needed. A row means: the carry of this branch has not finished.
+    private static void EnsureCarryTable(Microsoft.Data.Sqlite.SqliteConnection connection) =>
+        Db.Execute(connection, "CREATE TABLE IF NOT EXISTS pool_integration_carry_pending (project_key TEXT NOT NULL, branch TEXT NOT NULL, PRIMARY KEY (project_key, branch))");
+
+    private bool CarryPending(string branch)
+    {
+        using var connection = workspace.Open();
+        EnsureCarryTable(connection);
+        return Db.Query(connection, r => r.GetInt32(0), "SELECT 1 FROM pool_integration_carry_pending WHERE project_key = $k AND branch = $b", ("$k", projectKey), ("$b", branch)).Count > 0;
     }
 
     /// <summary>What the last <see cref="EnsureBranchAsync"/> carried into a new branch and what it put back in the pool (ADR 0047).</summary>
@@ -397,6 +418,8 @@ public sealed class IntegrationService(
     public bool StartNew()
     {
         using var connection = workspace.Open();
+        EnsureCarryTable(connection);
+        Db.Execute(connection, "DELETE FROM pool_integration_carry_pending WHERE project_key = $k", ("$k", projectKey));
         return Db.Execute(connection, "DELETE FROM pool_integration WHERE project_key = $k", ("$k", projectKey)) > 0;
     }
 
