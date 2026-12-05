@@ -159,7 +159,20 @@ public sealed record AgentRunResult(
     TimeSpan Duration,
     string? Model,
     string? Error,
-    decimal? CostUsd = null);
+    decimal? CostUsd = null,
+    /// <summary>Why a run failed, when the runner knows. Null: only <see cref="Error"/> says, and the text checks apply.</summary>
+    AgentFailureKind? Kind = null);
+
+/// <summary>The typed reason of a failed agent run. Not the pool's <c>Autopilot.Core.Pool.FailureKind</c>.</summary>
+public enum AgentFailureKind
+{
+    UsageLimit,
+    Auth,
+    Timeout,
+    Protocol,
+    Policy,
+    Other,
+}
 
 public interface IAgentRunner
 {

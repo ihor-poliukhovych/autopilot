@@ -374,7 +374,7 @@ public sealed partial class AutopilotPipeline
                 // A usage limit or a lost sign-in ends a run in the middle of its work: the next run goes on from it.
                 await p.TrySaveUnfinishedAsync(id, run.Worktree).ConfigureAwait(false);
                 await p.KeepTimedOutWorkAsync(implement.Error, run.Branch, run.RunFolder, ct).ConfigureAwait(false);
-                return await p.RejectAsync(item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The implementer run failed: {implement.Error}").ConfigureAwait(false);
+                return await p.RejectAsync(item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The implementer run failed: {implement.Error}", implement.Kind).ConfigureAwait(false);
             }
 
             OutputParser.TryParseSelfReview(implement, out var selfReview, out _);
@@ -585,7 +585,7 @@ public sealed partial class AutopilotPipeline
             {
                 // A usage limit or a lost sign-in says nothing about the change: the work is kept and the run ends as failed.
                 await p.TrySaveUnfinishedAsync(id, run.Worktree).ConfigureAwait(false);
-                return new FixRound(false, await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The implementer run failed: {fixRun.Error}").ConfigureAwait(false));
+                return new FixRound(false, await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The implementer run failed: {fixRun.Error}", fixRun.Kind).ConfigureAwait(false));
             }
 
             if (OutputParser.TryParseSelfReview(fixRun, out var selfReview, out _))
@@ -638,14 +638,14 @@ public sealed partial class AutopilotPipeline
                     PromptLibrary.ImplementerPrompt(run.Item, run.Triage, writable, p._config.Commands, review.Findings, run.Context, blockedPaths: p.BlockedPaths()), writable, ct, round: reviewRound + 1, images: run.Item.Images).ConfigureAwait(false);
                 if (!fix.Succeeded)
                 {
-                    if (Evals.InfrastructureErrors.Classify(fix.Error) is null)
+                    if (Evals.InfrastructureErrors.ClassifyRun(fix) is null)
                     {
                         break;
                     }
 
                     // The agent could not run, so this says nothing about the change: it is not gated half fixed.
                     await p.TrySaveUnfinishedAsync(id, run.Worktree).ConfigureAwait(false);
-                    return await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The implementer run failed: {fix.Error}").ConfigureAwait(false);
+                    return await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The implementer run failed: {fix.Error}", fix.Kind).ConfigureAwait(false);
                 }
 
                 if (OutputParser.TryParseSelfReview(fix, out var secondSelfReview, out _))
@@ -821,7 +821,7 @@ public sealed partial class AutopilotPipeline
                     blockedPaths: p.BlockedPaths(), checkFailure: failure), writable, ct, round: reviewRound, images: run.Item.Images).ConfigureAwait(false);
             if (!fixRun.Succeeded)
             {
-                if (Evals.InfrastructureErrors.Classify(fixRun.Error) is null)
+                if (Evals.InfrastructureErrors.ClassifyRun(fixRun) is null)
                 {
                     // The agent ran and failed: the change stays as it was, and the gate decides on it now.
                     return new FixRound(false);
@@ -829,7 +829,7 @@ public sealed partial class AutopilotPipeline
 
                 // The agent could not run, so this says nothing about the change: it is not gated half fixed.
                 await p.TrySaveUnfinishedAsync(id, run.Worktree).ConfigureAwait(false);
-                return new FixRound(false, await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The implementer run failed: {fixRun.Error}").ConfigureAwait(false));
+                return new FixRound(false, await p.RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The implementer run failed: {fixRun.Error}", fixRun.Kind).ConfigureAwait(false));
             }
 
             if (OutputParser.TryParseSelfReview(fixRun, out var selfReview, out _))

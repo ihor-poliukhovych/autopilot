@@ -569,7 +569,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 if (head is null && conflicts.Count > 0)
                 {
                     var resolve = await ResolveConflictsAsync(run.Item, run.Triage, worktree, conflicts, context, ct).ConfigureAwait(false);
-                    if (!resolve.Succeeded && Evals.InfrastructureErrors.Classify(resolve.Error) is not null)
+                    if (!resolve.Succeeded && Evals.InfrastructureErrors.ClassifyRun(resolve) is not null)
                     {
                         // The agent could not run, which says nothing about the conflict. The branch holds nothing new.
                         await _git.AbortMergeAsync(worktree, ct).ConfigureAwait(false);
@@ -951,7 +951,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             {
                 await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct, dropRunOutput: true).ConfigureAwait(false);
                 await KeepTimedOutWorkAsync(run.Error, branch, runFolder, ct).ConfigureAwait(false);
-                return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Failed, $"the implementer run failed: {run.Error}", carried).ConfigureAwait(false), null, 0);
+                return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Failed, $"the implementer run failed: {run.Error}", carried, run.Kind).ConfigureAwait(false), null, 0);
             }
 
             if (OutputParser.TryParseSelfReview(run, out var sliceReview, out _))
@@ -1000,7 +1000,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 if (!again.Succeeded)
                 {
                     await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct, dropRunOutput: true).ConfigureAwait(false);
-                    return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Failed, $"the implementer run failed: {again.Error}", carried).ConfigureAwait(false), null, 0);
+                    return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Failed, $"the implementer run failed: {again.Error}", carried, again.Kind).ConfigureAwait(false), null, 0);
                 }
 
                 if (OutputParser.TryParseSelfReview(again, out var fixedReview, out _))
@@ -1158,10 +1158,10 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         var writable = _config.WritablePaths;
         var fix = await RunAgentAsync(id, AgentRole.Implementer, worktree,
             PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, review.Findings, context, slice: step, blockedPaths: BlockedPaths()), writable, ct, round: step.Number, images: item.Images).ConfigureAwait(false);
-        if (!fix.Succeeded && Evals.InfrastructureErrors.Classify(fix.Error) is not null)
+        if (!fix.Succeeded && Evals.InfrastructureErrors.ClassifyRun(fix) is not null)
         {
             await TrySaveUnfinishedAsync(id, worktree).ConfigureAwait(false);
-            return new SliceReviewDone(Failure: await RejectAsync(item, branch, runFolder, ImplementOutcome.Failed, $"The implementer run failed: {fix.Error}").ConfigureAwait(false));
+            return new SliceReviewDone(Failure: await RejectAsync(item, branch, runFolder, ImplementOutcome.Failed, $"The implementer run failed: {fix.Error}", fix.Kind).ConfigureAwait(false));
         }
 
         if (fix.Succeeded && await RunSliceChecksAsync(id, step, worktree, runFolder, ct).ConfigureAwait(false) is null)
@@ -1269,14 +1269,14 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     }
 
     private async Task<ImplementResult> RejectSliceAsync(
-        WorkItem item, string branch, string runFolder, PromptLibrary.SliceStep step, ImplementOutcome outcome, string what, IReadOnlyList<string>? openReviewFindings)
+        WorkItem item, string branch, string runFolder, PromptLibrary.SliceStep step, ImplementOutcome outcome, string what, IReadOnlyList<string>? openReviewFindings, AgentFailureKind? kind = null)
     {
         var kept = step.Number > 1 ? $" Slices 1 to {step.Number - 1} are done and stay committed on {branch}; the retry starts at slice {step.Number}." : string.Empty;
         var reason = $"The slice plan stopped at {step.Label}: {what}.{kept}";
         Write($"{item.Id}: {reason}");
         // A rejection drops the checkpoint, so open review findings travel in the file the next attempt reads.
         await WriteRejectedAsync(runFolder, item, branch, reason, [new GateFinding("slice.failed", $"{step.Label}: {what}")], null, reviewerFindings: openReviewFindings).ConfigureAwait(false);
-        return new ImplementResult(item.Id, outcome, reason, branch, runFolder);
+        return new ImplementResult(item.Id, outcome, reason, branch, runFolder, Kind: kind);
     }
 
     /// <summary>
@@ -1503,7 +1503,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         // A conversation that cannot be resumed (never written, deleted) fails before its first turn: start a new one.
         // A usage limit or a lost sign-in fails that way too, and then the conversation is kept for later.
-        if (resume && !result.Succeeded && result.Turns == 0 && Evals.InfrastructureErrors.Classify(result.Error) is null)
+        if (resume && !result.Succeeded && result.Turns == 0 && Evals.InfrastructureErrors.ClassifyRun(result) is null)
         {
             Write($"{id}: the session could not be resumed, starting a new one: {result.Error}");
             sessionId = Guid.NewGuid().ToString();
@@ -1841,10 +1841,10 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    private async Task<ImplementResult> RejectAsync(WorkItem item, string branch, string runFolder, ImplementOutcome outcome, string reason)
+    private async Task<ImplementResult> RejectAsync(WorkItem item, string branch, string runFolder, ImplementOutcome outcome, string reason, AgentFailureKind? kind = null)
     {
         await WriteRejectedAsync(runFolder, item, branch, reason, [], null).ConfigureAwait(false);
-        return new ImplementResult(item.Id, outcome, reason, branch, runFolder);
+        return new ImplementResult(item.Id, outcome, reason, branch, runFolder, Kind: kind);
     }
 
     private static async Task WriteRejectedAsync(
