@@ -448,7 +448,8 @@ public static class ToolPolicyEvaluator
             if (command.Equals(prefix, StringComparison.Ordinal)
                 || command.StartsWith(prefix + " ", StringComparison.Ordinal))
             {
-                var argumentProblem = CheckArguments(command[prefix.Length..])
+                var argumentProblem = (prefix.StartsWith("autopilot ", StringComparison.Ordinal) ? AutopilotProjectProblem(command[prefix.Length..]) : null)
+                    ?? CheckArguments(command[prefix.Length..])
                     ?? (prefix.Equals("git branch", StringComparison.Ordinal) ? GitBranchProblem(command[prefix.Length..]) : null);
                 return argumentProblem is null
                     ? PolicyDecision.Allow($"shell command matches allowed '{prefix}'")
@@ -457,6 +458,23 @@ public static class ToolPolicyEvaluator
         }
 
         return PolicyDecision.Deny($"shell command '{command}' is not on the allowed list");
+    }
+
+    /// <summary>
+    /// An allowed <c>autopilot ...</c> line already carries its own <c>--project &lt;key&gt;</c>; any further <c>--project</c>
+    /// (also <c>--project=x</c>) after it is refused, so the project stays the one in the allowed line.
+    /// </summary>
+    private static string? AutopilotProjectProblem(string rest)
+    {
+        foreach (var token in rest.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (token.Equals("--project", StringComparison.OrdinalIgnoreCase) || token.StartsWith("--project=", StringComparison.OrdinalIgnoreCase))
+            {
+                return "the project of an autopilot command is fixed; '--project' cannot be given again";
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Why the shell text is refused (chaining, redirection, variables, quotes, newlines), or null.</summary>

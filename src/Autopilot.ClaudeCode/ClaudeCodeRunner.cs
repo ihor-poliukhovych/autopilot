@@ -61,6 +61,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         }
 
         ClaudeEnvironment.Apply(startInfo.Environment, Options.PassEnvironment);
+        ClaudeEnvironment.AddRunEnvironment(startInfo.Environment, request.Environment);
 
         using var process = new Process { StartInfo = startInfo };
         try

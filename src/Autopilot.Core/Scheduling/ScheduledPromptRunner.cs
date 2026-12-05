@@ -29,8 +29,17 @@ public sealed class ScheduledPromptRunner(
     IReadOnlyList<string>? allowedCommands = null,
     TimeProvider? clock = null,
     Func<PromptSchedule, TimeSpan>? timeLimit = null,
-    PromptScheduleJobs? jobs = null)
+    PromptScheduleJobs? jobs = null,
+    string? buildFolder = null,
+    string? projectKey = null)
 {
+    /// <summary>The Autopilot commands a scheduled run may use (slice 1: the task list); <c>--project</c> is added per run.</summary>
+    public static IReadOnlyList<string> CliCommands { get; } = ["autopilot task list"];
+
+    /// <summary>The allowed lines for one project: each command with <c>--project &lt;key&gt;</c> fixed.</summary>
+    public static IReadOnlyList<string> CliCommandsFor(string projectKey) =>
+        [.. CliCommands.Select(c => $"{c} --project {projectKey}")];
+
     /// <summary>The tools of a scheduled run. The path guard keeps the file tools inside the repository folder.</summary>
     public static IReadOnlyList<string> Tools { get; } = ["Read", "Grep", "Glob", "Bash", "Write", "Edit", "Skill"];
 
@@ -185,7 +194,8 @@ public sealed class ScheduledPromptRunner(
 
     private AgentRunRequest Request(PromptSchedule schedule, string folder, string preface)
     {
-        var commands = BaseCommands.Concat(allowedCommands ?? []).Distinct(StringComparer.Ordinal).ToList();
+        var hasCli = !string.IsNullOrWhiteSpace(buildFolder) && !string.IsNullOrWhiteSpace(projectKey);
+        var commands = BaseCommands.Concat(allowedCommands ?? []).Concat(hasCli ? CliCommandsFor(projectKey!) : []).Distinct(StringComparer.Ordinal).ToList();
         var servers = McpServersOf(repositoryFolder, schedule.McpServers);
         var tools = Tools.Concat(servers.Keys.Select(name => $"mcp__{name}")).ToList();
         var role = new RoleConfig { MaxToolCalls = MaxToolCalls, AllowedTools = tools, AllowedCommands = commands };
@@ -204,7 +214,8 @@ public sealed class ScheduledPromptRunner(
             Path.Combine(folder, "agent"),
             McpServers: servers.Count == 0 ? null : servers,
             Model: schedule.Model,
-            ExtraFolders: schedule.ExtraWriteFolders.Count == 0 ? null : schedule.ExtraWriteFolders);
+            ExtraFolders: schedule.ExtraWriteFolders.Count == 0 ? null : schedule.ExtraWriteFolders,
+            Environment: hasCli ? new AgentEnvironment(buildFolder, Path.Combine(buildFolder!, OperatingSystem.IsWindows() ? "autopilot.exe" : "autopilot")) : null);
     }
 
     /// <summary>

@@ -141,6 +141,79 @@ public sealed class PromptScheduleTests : IDisposable
         Assert.DoesNotContain(Repo, request.RunDirectory, StringComparison.Ordinal);
     }
 
+    private ScheduledPromptRunner CliRunner(PromptScheduleStore store, IAgentRunner agent) =>
+        new(store, agent, Repo, RunsFolder, ["dotnet build"], buildFolder: Path.Combine(_temp, "build"), projectKey: "demo");
+
+    private static bool BashAllowed(AgentRunRequest request, string command)
+    {
+        var role = request.RoleConfig;
+        var policy = new Autopilot.Core.Policy.ToolPolicy(AgentRole.Implementer, Path.GetFullPath(request.WorkingDirectory), role.AllowedTools, ["**"], [], role.AllowedCommands, 100,
+            Path.Combine(Path.GetTempPath(), "counter-" + Guid.NewGuid().ToString("N")));
+        return Autopilot.Core.Policy.ToolPolicyEvaluator.Evaluate(
+            new Autopilot.Core.Policy.ToolCall("Bash", System.Text.Json.JsonSerializer.SerializeToElement(new { command })), policy, 1).Allowed;
+    }
+
+    [Fact]
+    public async Task A_scheduled_request_puts_the_build_folder_first_on_path_and_allows_task_list_of_its_own_project()
+    {
+        var store = Store();
+        store.Add(Hello());
+        var agent = new FakeAgent((_, _) => Task.FromResult(Ok("Hello!")));
+
+        await CliRunner(store, agent).RunAsync(store.Get("hello")!, false, default);
+
+        var request = Assert.Single(agent.Requests);
+        Assert.Equal(Path.Combine(_temp, "build"), request.Environment!.PathPrefix);
+        Assert.StartsWith(Path.Combine(_temp, "build"), request.Environment.AutopilotPath, StringComparison.Ordinal);
+        Assert.Contains("autopilot task list --project demo", request.RoleConfig.AllowedCommands);
+        Assert.True(BashAllowed(request, "autopilot task list --project demo"));
+        Assert.True(BashAllowed(request, "autopilot task list --project demo --status open"));
+        Assert.True(BashAllowed(request, "dotnet build"));
+    }
+
+    [Theory]
+    [InlineData("autopilot task list")]
+    [InlineData("autopilot task list --project other")]
+    [InlineData("autopilot task list --project=other")]
+    [InlineData("autopilot task list --project demo --project other")]
+    [InlineData("autopilot task list --project demo --project=other")]
+    [InlineData("autopilot task list --project demo; autopilot pool run")]
+    [InlineData("autopilot task list --project demo > out.txt")]
+    [InlineData("autopilot pool run --project demo")]
+    public async Task A_scheduled_run_cannot_use_another_project_or_chain_commands(string command)
+    {
+        var store = Store();
+        store.Add(Hello());
+        var agent = new FakeAgent((_, _) => Task.FromResult(Ok("Hello!")));
+
+        await CliRunner(store, agent).RunAsync(store.Get("hello")!, false, default);
+
+        Assert.False(BashAllowed(Assert.Single(agent.Requests), command));
+    }
+
+    [Fact]
+    public void The_implementer_commands_hold_no_autopilot_command()
+    {
+        var implementer = new AutopilotConfig().Roles.Implementer;
+
+        Assert.DoesNotContain(implementer.AllowedCommands, c => c.StartsWith("autopilot", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(ScheduledPromptRunner.BaseCommands, c => c.StartsWith("autopilot", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task Without_a_build_folder_the_scheduled_request_has_no_autopilot_command_and_no_environment()
+    {
+        var store = Store();
+        store.Add(Hello());
+        var agent = new FakeAgent((_, _) => Task.FromResult(Ok("Hello!")));
+
+        await Runner(store, agent).RunAsync(store.Get("hello")!, false, default);
+
+        var request = Assert.Single(agent.Requests);
+        Assert.Null(request.Environment);
+        Assert.DoesNotContain(request.RoleConfig.AllowedCommands, c => c.StartsWith("autopilot", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task A_run_passes_the_picked_mcp_servers_and_the_extra_write_folders_to_the_agent()
     {
