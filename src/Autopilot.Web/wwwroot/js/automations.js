@@ -1,6 +1,8 @@
 // The Automations tab (task 585): a project's prompts that run on a schedule. Table on the left, detail panel on the right.
+// The look is the shared base (look-base.md, D-088): Pool-style header, .panel list with the sort-head column row, .bt buttons.
 import { get, post, put as putApi, del } from './api.js';
-import { h, clear, toast, ask, emptyState, liveIndicator } from './dom.js';
+import { h, clear, put, toast, ask, emptyState, liveIndicator } from './dom.js';
+import { btn } from './buttons.js';
 import {
   COLUMNS, DAYS, DAY_LABELS, barClass, chipKind, costText, whenShort, durationText, lastRunText, chips, anyRunning,
   repeatValue, repeatMode, firstLine, folderList, TRIGGERS, EVENT_KINDS, TEMPLATES, templateFill, triggerOf,
@@ -24,7 +26,7 @@ export async function render({ view, key }) {
   const useTemplate = key => { draft = templateFill(key); open(NEW); };
   const templateButtons = () => h('div', { class: 'auto-templates', role: 'group', 'aria-label': 'Start from a template' },
     h('span', { class: 'hint' }, 'Start from a template:'),
-    TEMPLATES.map(t => h('button', { type: 'button', class: 'sm', 'data-template': t.key, onclick: () => useTemplate(t.key) }, t.label)));
+    TEMPLATES.map(t => btn({ label: t.label, attrs: { 'data-template': t.key }, onclick: () => useTemplate(t.key) })));
 
   const live = liveIndicator({ every: 10, onRefresh: async () => {
     try { await load(); live.beat(true); } catch (e) { live.beat(false); throw e; }
@@ -55,21 +57,27 @@ export async function render({ view, key }) {
   function draw() {
     const count = chips(list);
     const head = h('div', { class: 'auto-head' },
-      h('h1', {}, 'Automations'),
-      h('span', { class: 'chip ok' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), `${count.on} on`),
-      h('span', { class: 'chip' }, `${count.off} off`),
-      count.needsLook ? h('span', { class: 'chip bad' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), `${count.needsLook} ${count.needsLook === 1 ? 'needs' : 'need'} a look`) : null,
-      h('span', { class: 'spacer' }),
-      h('span', { class: 'hint' }, `${list.scheduler} · times are local (${list.timeZone})`),
-      live,
-      h('button', { type: 'button', onclick: () => open(NEW) }, 'New schedule'));
+      h('div', { class: 'pool-state' },
+        h('h1', {}, 'Automations'),
+        h('span', { class: 'chip ok' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), `${count.on} on`),
+        h('span', { class: 'chip' }, `${count.off} off`),
+        count.needsLook ? h('span', { class: 'chip bad' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), `${count.needsLook} ${count.needsLook === 1 ? 'needs' : 'need'} a look`) : null),
+      h('div', { class: 'acts' },
+        h('span', { class: 'hint' }, `${list.scheduler} · times are local (${list.timeZone})`),
+        live,
+        btn({ label: 'New schedule', icon: 'plus', onclick: () => open(NEW) })));
 
     const rows = list.schedules;
+    const empty = () => {
+      const box = emptyState('An automation is a prompt that Autopilot runs by itself: at a time you choose, once, or when an event happens, as one headless Claude Code run in the repository folder.',
+        null, 'No automations yet');
+      put(box, btn({ label: 'New schedule', kind: 'primary', onclick: () => open(NEW) }));
+      return h('section', { class: 'panel auto-empty' }, box, templateButtons());
+    };
     const table = rows.length === 0 && !list.pool
-      ? h('div', {}, emptyState('An automation is a prompt that Autopilot runs by itself: at a time you choose, once, or when an event happens, as one headless Claude Code run in the repository folder.',
-        { label: 'New schedule', onclick: () => open(NEW) }, 'No automations yet'), templateButtons())
+      ? empty()
       : h('section', { class: 'panel auto-table' },
-        h('div', { class: 'panel-head' }, 'All automations ', h('span', { class: 'muted' }, '· needing a look first, then by next run')),
+        h('div', { class: 'auto-ph' }, h('h2', {}, 'All automations'), h('span', { class: 'hint' }, 'needing a look first, then by next run')),
         h('table', {},
           h('thead', {}, h('tr', {}, COLUMNS.map(c => h('th', { scope: 'col' }, c)))),
           h('tbody', {}, rows.map(row), list.pool ? poolRow(list.pool) : null)));
@@ -77,10 +85,11 @@ export async function render({ view, key }) {
     const banner = list.importable > 0 && selected !== IMPORT
       ? h('div', { class: 'auto-banner', role: 'status' },
         h('span', {}, `${list.importable} Claude app ${list.importable === 1 ? 'task' : 'tasks'} can be copied here, once. They start off.`),
-        h('button', { type: 'button', class: 'primary sm', onclick: openImport }, 'Import'))
+        btn({ label: 'Import', onclick: openImport }))
       : null;
     const side = selected === IMPORT ? importPanel() : selected ? panel() : null;
-    clear(root).append(head, banner, h('div', { class: side ? 'auto-main with-panel' : 'auto-main' }, table, side));
+    // put, not append: a missing banner or panel must not print "null" (NoNullTextInPagesTests).
+    put(clear(root), head, banner, h('div', { class: side ? 'auto-main with-panel' : 'auto-main' }, table, side));
   }
 
   async function openImport() {
@@ -95,17 +104,16 @@ export async function render({ view, key }) {
   function importPanel() {
     const offered = importList.filter(t => !t.cannotImport && !t.imported);
     const refused = importList.filter(t => t.cannotImport);
-    const go = h('button', { type: 'button', class: 'primary', onclick: async () => {
+    const go = btn({ label: 'Import ticked', kind: 'primary', onclick: async () => {
       try {
         const done = await post(`${base}/import`, { taskIds: [...ticks] });
         toast(done.created.length ? `Imported ${done.created.length}. Turn each off in the Claude app, then on here.` : 'Nothing new to import.');
         selected = null;
         await load();
       } catch (e) { toast(e.message, true); }
-    } }, 'Import ticked');
-    return h('aside', { class: 'panel auto-panel', 'aria-label': 'Import from the Claude app' },
-      h('div', { class: 'panel-head' }, 'Import from the Claude app', h('span', { class: 'spacer' }),
-        h('button', { type: 'button', class: 'xbtn', 'aria-label': 'Close', onclick: () => { selected = null; draw(); } }, '×')),
+    } });
+    return h('aside', { class: 'panel rp auto-panel', 'aria-label': 'Import from the Claude app' },
+      panelHead('Import from the Claude app', null, () => { selected = null; draw(); }),
       h('div', { class: 'auto-body' },
         h('p', { class: 'hint' }, 'A one-time copy: the prompt is copied once and edited here afterwards. Imported schedules start off, so nothing runs twice.'),
         offered.length === 0 ? h('p', { class: 'hint' }, 'Nothing left to import.') : h('ul', { class: 'auto-import' }, offered.map(t => h('li', {},
@@ -189,8 +197,8 @@ export async function render({ view, key }) {
     const eventLabel = h('input', { id: 'auto-event-label', value: s.eventLabel || '', placeholder: 'the label, for example bug' });
     const why = h('textarea', { id: 'auto-why', rows: '2', placeholder: 'why this exists' }, s.why || '');
     const nextStep = h('textarea', { id: 'auto-next', rows: '2', placeholder: 'what the agent should do first' }, s.nextStep || '');
-    const dayRow = h('span', { class: 'days', hidden: mode.mode !== 'days' }, DAYS.map(d => {
-      const b = h('button', { type: 'button', 'aria-pressed': String(days.includes(d)), onclick: () => {
+    const dayRow = h('span', { class: 'bt-seg days', role: 'group', 'aria-label': 'Days', hidden: mode.mode !== 'days' }, DAYS.map(d => {
+      const b = h('button', { type: 'button', class: 'bt-seg-item', 'aria-pressed': String(days.includes(d)), onclick: () => {
         days = days.includes(d) ? days.filter(x => x !== d) : [...days, d];
         b.setAttribute('aria-pressed', String(days.includes(d)));
       } }, DAY_LABELS[d]);
@@ -202,11 +210,10 @@ export async function render({ view, key }) {
     let mcp = [...s.mcpServers];
     const mcpNames = [...new Set([...(list.mcpServers || []), ...s.mcpServers])];
     const tags = h('span', { class: 'tags' }, mcpNames.length === 0 ? h('span', { class: 'hint' }, 'No MCP servers in the project\'s .mcp.json.') : mcpNames.map(n => {
-      const t = h('button', { type: 'button', class: 'tag' + (mcp.includes(n) ? ' on' : ''), 'aria-pressed': String(mcp.includes(n)), onclick: () => {
+      const t = btn({ label: n, pressed: mcp.includes(n), onclick: () => {
         mcp = mcp.includes(n) ? mcp.filter(x => x !== n) : [...mcp, n];
-        t.classList.toggle('on', mcp.includes(n));
         t.setAttribute('aria-pressed', String(mcp.includes(n)));
-      } }, n);
+      } });
       return t;
     }));
     const folders = h('textarea', { id: 'auto-folders', class: 'mono', rows: '2', spellcheck: 'false', placeholder: 'one absolute folder per line' }, s.extraWriteFolders.join('\n'));
@@ -217,7 +224,7 @@ export async function render({ view, key }) {
       timeLimitMinutes: Number(limit.value) || 45, mcpServers: mcp, extraWriteFolders: folderList(folders.value),
     });
 
-    const save = h('button', { type: 'button', class: 'primary', onclick: async () => {
+    const save = btn({ label: isNew ? 'Create' : 'Save', kind: 'primary', onclick: async () => {
       try {
         const saved = isNew ? await post(base, body()) : await putApi(`${base}/${encodeURIComponent(s.id)}`, body());
         selected = saved.id;
@@ -225,22 +232,22 @@ export async function render({ view, key }) {
         toast('Saved.');
         await load();
       } catch (e) { toast(e.message, true); }
-    } }, isNew ? 'Create' : 'Save');
+    } });
 
     const actions = h('div', { class: 'auto-actions' }, save,
-      isNew ? null : h('button', { type: 'button', onclick: () => act(() => post(`${base}/${encodeURIComponent(s.id)}/run`), 'Started. The run shows up in a few seconds.') }, 'Run now'),
+      isNew ? null : btn({ label: 'Run now', onclick: () => act(() => post(`${base}/${encodeURIComponent(s.id)}/run`), 'Started. The run shows up in a few seconds.') }),
       h('span', { class: 'spacer' }),
-      isNew ? null : h('button', { type: 'button', class: 'danger', onclick: async () => {
+      isNew ? null : btn({ label: 'Delete', kind: 'danger', onclick: async () => {
         const yes = await ask({ title: `Delete ${s.name}?`, body: 'The schedule, its job in the scheduler and its runs are removed.', confirm: 'Delete', danger: true });
         if (!yes) return;
         await act(() => del(`${base}/${encodeURIComponent(s.id)}`), 'Deleted.');
         selected = null; detail = null; draw();
-      } }, 'Delete'));
+      } }));
 
-    return h('aside', { class: 'panel auto-panel', 'aria-label': isNew ? 'New schedule' : s.name },
-      h('div', { class: 'panel-head' }, isNew ? 'New schedule' : s.name, h('span', { class: 'spacer' }),
+    return h('aside', { class: 'panel rp auto-panel', 'aria-label': isNew ? 'New schedule' : s.name },
+      panelHead(isNew ? 'New schedule' : s.name,
         s.running ? h('span', { class: 'chip run' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), 'running') : null,
-        h('button', { type: 'button', class: 'xbtn', 'aria-label': 'Close', onclick: () => { selected = null; detail = null; draw(); } }, '×')),
+        () => { selected = null; detail = null; draw(); }),
       h('div', { class: 'auto-body' },
         isNew ? label('Id', id, 'a slug, for example nightly-docs') : null,
         label('Name', name),
@@ -256,7 +263,7 @@ export async function render({ view, key }) {
   function runsList(s) {
     const runs = s.runs || [];
     return h('div', { class: 'auto-runs-list' },
-      h('div', { class: 'panel-head flat' }, 'Runs ', h('span', { class: 'muted' }, '· last 20')),
+      h('h4', { class: 'sec' }, 'Runs ', h('span', { class: 'c' }, 'last 20')),
       runs.length === 0 ? h('p', { class: 'hint' }, 'No runs yet.') : h('div', { class: 'hist' }, runs.map(r => runItem(s, r))));
   }
 
@@ -278,6 +285,12 @@ export async function render({ view, key }) {
   await load();
   live.beat(true);
   return () => { stopped = true; live.stop(); };
+}
+
+/** The head of the side panel, as on the Pipeline's detail panel: the title, an optional chip and the close button. */
+function panelHead(title, chip, onClose) {
+  return h('div', { class: 'rp-head' }, h('span', { class: 'title' }, title),
+    h('span', { class: 'acts' }, chip, h('button', { type: 'button', class: 'xbtn', 'aria-label': 'Close', onclick: onClose }, '×')));
 }
 
 function label(text, input, hint, hidden = false) {
