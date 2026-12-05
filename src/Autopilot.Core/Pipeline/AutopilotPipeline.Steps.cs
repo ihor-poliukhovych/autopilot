@@ -720,11 +720,12 @@ public sealed partial class AutopilotPipeline
             var id = run.Id;
             var decision = run.Decision!;
             p.Write($"{id}: gate passed, publishing");
+            var wording = await ReviewGuideWordingAsync(run, decision, ct).ConfigureAwait(false);
             var publishStep = p.AgentRunRecorder?.Begin(id, Runs.AgentRunRoles.Publish);
             PublishResult published;
             try
             {
-                published = await p.Options.Publisher.PublishAsync(new PublishRequest(run.Item, run.Branch, run.Diff, decision, run.Evidence!, run.Report!, CommitMessages.PullRequestTitle(p._config.CommitStyle, run.Item)), ct).ConfigureAwait(false);
+                published = await p.Options.Publisher.PublishAsync(new PublishRequest(run.Item, run.Branch, run.Diff, decision, run.Evidence!, run.Report!, CommitMessages.PullRequestTitle(p._config.CommitStyle, run.Item), wording, p._config.RiskPaths, p._config.Gate.TestPaths), ct).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -739,6 +740,50 @@ public sealed partial class AutopilotPipeline
             }
 
             return new ImplementResult(id, ImplementOutcome.Published, "The gate passed. A draft is waiting for a person.", published.BranchName ?? run.Branch, published.Location, decision);
+        }
+
+        /// <summary>
+        /// The optional model wording of the review guide. The model gets only the facts code selected and returns prose; the files
+        /// stay as code chose them. Skipped (off), failed or empty: null, and the guide uses the wording made by code. Never fails the publish.
+        /// </summary>
+        private async Task<string?> ReviewGuideWordingAsync(StepRun run, Gate.GateDecision decision, CancellationToken ct)
+        {
+            var id = run.Id;
+            if (!p._config.ReviewGuide.Enabled)
+            {
+                return null;
+            }
+
+            try
+            {
+                var prompt = Local.ReviewGuide.FactsPrompt(run.Diff, decision, run.Evidence, p._config.RiskPaths, p._config.Gate.TestPaths);
+                var result = await p.RunAgentAsync(id, AgentRole.ReviewGuide, run.Worktree, prompt, [], ct, Runs.AgentRunRoles.ReviewGuide).ConfigureAwait(false);
+                if (!result.Succeeded)
+                {
+                    p.Write($"{id}: review guide wording failed, using the code wording: {result.Error}");
+                    return null;
+                }
+
+                string? raw = null;
+                if (result.StructuredOutput is { ValueKind: System.Text.Json.JsonValueKind.Object } json
+                    && json.TryGetProperty("wording", out var w) && w.ValueKind == System.Text.Json.JsonValueKind.String)
+                {
+                    raw = w.GetString();
+                }
+
+                var wording = Local.ReviewGuide.CleanWording(raw);
+                if (wording is null)
+                {
+                    p.Write($"{id}: review guide wording was empty, using the code wording");
+                }
+
+                return wording;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                p.Write($"{id}: review guide wording failed, using the code wording: {ex.Message}");
+                return null;
+            }
         }
     }
 }

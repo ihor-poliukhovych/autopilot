@@ -197,7 +197,9 @@ refused.
 - **Publish** (only after the merge gate passed): pushes the agent branch
   (`autopilot/<id>`, never forced, no other branch) and opens a **draft** pull request
   `[autopilot] <title>` into the base branch, linked to the work item, with the same
-  description as the local `PULL_REQUEST.md`. It never sets auto-complete, never votes
+  description as the local `PULL_REQUEST.md`. That includes the "Review guide" section (files to look at first,
+  decisions, tests), which sits before the long detail sections, so it stays when the description is cut to the
+  4000-character limit. It never sets auto-complete, never votes
   and never completes the pull request.
 
 ### Write-back in detail

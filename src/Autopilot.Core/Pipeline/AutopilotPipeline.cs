@@ -1571,6 +1571,12 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             model = resolved.Model;
             effort = resolved.Effort;
         }
+        else if (role == AgentRole.ReviewGuide)
+        {
+            var guideDefault = Models.KnownModels.Default.ReviewGuideDefault;
+            model = roleConfig.Model ?? _config.Model ?? guideDefault?.Model;
+            effort = _config.Effort ?? guideDefault?.Effort;
+        }
 
         if (overrides is not null)
         {

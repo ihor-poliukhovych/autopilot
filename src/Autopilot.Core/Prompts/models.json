@@ -13,6 +13,7 @@
     "triage": { "model": "claude-opus-5-5", "effort": "medium" },
     "implementer": { "model": "claude-sonnet-5-5", "effort": "medium" },
     "reviewer": { "model": "claude-sonnet-5-5", "effort": "medium" },
-    "master": { "model": "claude-opus-5-5", "effort": "medium" }
+    "master": { "model": "claude-opus-5-5", "effort": "medium" },
+    "reviewGuide": { "model": "claude-sonnet-5-5", "effort": "low" }
   }
 }
