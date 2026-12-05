@@ -25,7 +25,7 @@ export function pathFromRest(rest) {
 }
 
 /**
- * The Knowledge page (D-090): a bar with the counts and the page actions, then a 340px left column (search, the
+ * The Knowledge page (D-092): a bar with the counts and the page actions, then a 340px left column (search, the
  * "Proposals to review" row, the entries grouped by kind) and the right pane. The right pane reads the selected entry;
  * without one it is the review queue of the proposals that wait for a person, the one job here that waits on someone.
  */

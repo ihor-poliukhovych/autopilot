@@ -1324,7 +1324,21 @@ the Inbox tab already shows the count).
 Consequences: the icon follows the system theme, not the site's own theme switch. `LookBaseTests` checks its colours
 against the tokens.
 
-## D-090 The Knowledge page opens on what waits for a person (accepted, 2026-12-05)
+## D-090 The Automations form shows the fields of its trigger (accepted, 2026-12-05)
+
+Context: the form of task 585 built a Trigger select, the event fields and Why and Next step, but never put them on the
+panel, and its selects called a `sync()` that did not exist. Changing Repeats threw, the days of the week never showed,
+and an automation that runs once or on an event could be made only with the CLI. The server already took every field.
+
+Decision: the form shows Trigger under Name and only the fields of the picked trigger. A schedule: Repeats and At, and
+Days for "days of the week". Once: Date, At, Why and Next step. On an event: the event, and the label for "a task gets a
+label". The save sends what the trigger needs: repeat `none` and the date for once, the event kind (an empty one turns an
+event trigger off) and its label for an event, why and next step only for once. A group of buttons (Days, MCP servers)
+sits in a `div.f`, not a label, because a click on a label's text presses its first button.
+
+Consequences: `AutomationsPageTests` checks which fields each trigger shows and what each save sends.
+
+## D-092 The Knowledge page opens on what waits for a person (accepted, 2026-12-05)
 
 Context: the Knowledge page was the last page on the old look. Its column head held the title, the count and three
 buttons in 340px, so "Knowledge" broke into letters; the right pane showed every proposal with its full diff at once,

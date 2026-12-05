@@ -91,7 +91,7 @@ primary (`.bt.p`, one per view), secondary (`.bt`), toggle (`aria-pressed`, the 
 danger (`.bt.dz`, always asks to confirm), icon only (`.bt.i`, needs a tooltip and `aria-label`), disabled (45% opacity, the
 reason in `title`). `segmented({ items, onPick })` / `.bt-seg` with `.bt-seg-item` and a muted count in `.bt-c` is the
 segmented filter. Used on the Tasks and Pipeline toolbars, the bulk bar, the Automations page (D-088) and the Knowledge page
-(D-090); other pages may follow.
+(D-092); other pages may follow.
 
 ## Step dots (task 646)
 
