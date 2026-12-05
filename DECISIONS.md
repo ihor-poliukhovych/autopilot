@@ -1415,3 +1415,17 @@ push stays a fast-forward and nothing conflicts.
 
 Consequences: a closed (not merged) pull request drops its changes from the page and the next pull request; they stay in
 the branch history. A page opened within 30 seconds of a merge may still show the old pull request once.
+
+## D-095 Running now follows a research task step by step and keeps a finished task for two minutes (accepted, 2026-12-05)
+
+Context: in the demo video of feature #767 the research task showed one frozen "Working" on the Pool page (the first of
+the four implementation steps) for its whole run, then vanished from Running now when the report was ready, so nobody
+saw it move or end. Merged tasks vanished the same way.
+
+Decision: a research run reports its own stages, `research` while the agent reads and searches and
+`research, adding proposals` while its proposals become tasks, and the slot stepper shows them as Research, Proposals,
+Report. The pool status lists the tasks that merged or got their report in the last two minutes (`finished`); Running
+now shows each as a muted "done" row with every step done and "Merged" or "Report ready".
+
+Consequences: the research step itself is one long agent run, so its dot stays on Research for most of the run, with
+the time beside it. The agent's single actions are not shown in the row.

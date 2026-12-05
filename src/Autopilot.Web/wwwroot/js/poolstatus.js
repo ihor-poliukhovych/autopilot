@@ -329,9 +329,18 @@ export function estimateLines(status) {
 /** The four steps of a running task's small stepper. */
 export const SLOT_STEPS = ['Implement', 'Review', 'Gate', 'Merge'];
 
-/** Where a running task's stage sits on its small stepper: { at, label, dots: ['ok' | 'now' | ''] }. */
+/** The steps of a research task: the agent reads and searches, its proposals become tasks, the report is ready. */
+export const RESEARCH_STEPS = ['Research', 'Proposals', 'Report'];
+
+const dotsAt = (steps, at) => steps.map((_, i) => (i < at ? 'ok' : i === at ? 'now' : ''));
+
+/** Where a running task's stage sits on its small stepper: { at, label, steps, dots: ['ok' | 'now' | ''] }. */
 export function slotSteps(stage) {
   const word = (stage ?? '').trim().toLowerCase();
+  if (word.startsWith('research')) {
+    const at = word.includes('proposals') ? 1 : 0;
+    return { at, label: RESEARCH_STEPS[at], steps: RESEARCH_STEPS, dots: dotsAt(RESEARCH_STEPS, at) };
+  }
   const round = /^reviewer round (\d+)/.exec(word);
   let at = 0;
   let label = 'Working';
@@ -341,7 +350,13 @@ export function slotSteps(stage) {
   else if (word === 'gate') { at = 2; label = 'Gate'; }
   else if (word === 'waiting to merge') { at = 3; label = 'Waiting to merge'; }
   else if (word === 'merging') { at = 3; label = 'Merge'; }
-  return { at, label, dots: SLOT_STEPS.map((_, i) => (i < at ? 'ok' : i === at ? 'now' : '')) };
+  return { at, label, steps: SLOT_STEPS, dots: dotsAt(SLOT_STEPS, at) };
+}
+
+/** The stepper of a task that just ended (status.finished): every step done and how it ended. */
+export function finishedSteps(outcome) {
+  const steps = outcome === 'report' ? RESEARCH_STEPS : SLOT_STEPS;
+  return { at: steps.length - 1, label: outcome === 'report' ? 'Report ready' : 'Merged', steps, dots: steps.map(() => 'ok') };
 }
 
 /** When the latest run started (its first Start event), or null. */
