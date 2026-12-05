@@ -32,7 +32,7 @@ main stays with a person.
 - The Pool page lists them under "Answered in Autopilot mode", each with Undo (it reopens the question and
   parks the task again, `SelfAnsweredAudit`). `POOL-REPORT.md` has the same section.
 
-## Options, the chosen fact and the default (task 749, ADR 0034)
+## Options, the chosen fact and the default (task 749, ADR 0036)
 
 - A question with options is answered by option number. A number outside the list is no answer (no free-text
   fallback) and the task is parked. The pick is written into the task as `Decided (pool master): option N — <text>`
