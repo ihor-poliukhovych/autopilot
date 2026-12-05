@@ -15,7 +15,8 @@ public sealed record MasterQuestion(string WorkItemId, string Title, string Task
 /// the master only suggests, it never has the last word on a category in <c>alwaysAsk</c>.
 /// </summary>
 /// <param name="Failure">The error of the master run when it could not run at all (for example a usage limit); null otherwise.</param>
-public sealed record MasterAnswer(bool Decide, int? Option, string Answer, string Reason, string Category, bool Reversible, string? Failure = null);
+/// <param name="NoAnswer">True when the master run failed or gave no structured answer (task 745): the pool asks again after a pause.</param>
+public sealed record MasterAnswer(bool Decide, int? Option, string Answer, string Reason, string Category, bool Reversible, string? Failure = null, bool NoAnswer = false);
 
 public enum FailureKind
 {
@@ -30,6 +31,12 @@ public enum FailureKind
 
     /// <summary>The agent-run budget is used up. Not a failure of the task: it stays queued and the pool stops.</summary>
     Budget,
+
+    /// <summary>
+    /// The master run itself failed or gave no structured answer (task 745): nothing is known about the failure, so the
+    /// task is not blamed. The pool asks again after a pause, and pauses like for infrastructure when every try failed.
+    /// </summary>
+    Helper,
 }
 
 public sealed record FailureInfo(string WorkItemId, string Title, string Outcome, string Message, string? LogExcerpt);
@@ -460,6 +467,9 @@ public sealed class ClaudePoolMaster(
         return text.ToString();
     }
 
+    /// <summary>What a master run that failed or gave no structured answer says.</summary>
+    public const string NoAnswerReason = "The master run failed or gave no structured answer.";
+
     public async Task<MasterAnswer> DecideAsync(MasterQuestion question, CancellationToken ct)
     {
         var prompt = new StringBuilder()
@@ -476,7 +486,7 @@ public sealed class ClaudePoolMaster(
         var (result, error) = await RunAsync(AnswerPrompt, prompt, AnswerSchema, "answer-" + question.WorkItemId, question.WorkItemId, ct).ConfigureAwait(false);
         if (result is not { } json)
         {
-            return new MasterAnswer(false, null, string.Empty, "The master run failed or gave no structured answer.", PoolCategories.Other, false, error);
+            return new MasterAnswer(false, null, string.Empty, NoAnswerReason, PoolCategories.Other, false, error, NoAnswer: true);
         }
 
         return new MasterAnswer(
@@ -506,7 +516,8 @@ public sealed class ClaudePoolMaster(
 
         if (result is not { } json)
         {
-            return new FailureVerdict(FailureKind.Task, string.Empty, "The master run failed, so the failure is treated as the task's own.", null);
+            // Task 745: a master that gave no answer says nothing about the task, so the task is not blamed for it.
+            return new FailureVerdict(FailureKind.Helper, string.Empty, string.IsNullOrWhiteSpace(error) ? NoAnswerReason : $"{NoAnswerReason} {error}", null);
         }
 
         var kind = Text(json, "kind") switch

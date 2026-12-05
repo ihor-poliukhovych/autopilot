@@ -56,7 +56,10 @@ public enum ParkCode
     /// <summary>The merge into the integration branch was undone or rejected.</summary>
     MergeUndone,
 
-    /// <summary>A worktree setup error, a held lock or a usage limit: not the task's fault.</summary>
+    /// <summary>
+    /// A worktree setup error, a held lock or a usage limit: not the task's fault. A held file or git lock is tried again
+    /// with pauses first (task 745); the re-check puts the task back after each such park.
+    /// </summary>
     TransientLock,
 
     /// <summary>An unexpected error of one task; the pool went on.</summary>
@@ -82,13 +85,20 @@ public enum ParkCode
 
     /// <summary>A merge-undone park whose text also carries a not-ready word: the re-check puts it back, as it did before codes.</summary>
     MergeUndoneNotReady,
+
+    /// <summary>
+    /// The pool master (or triage) failed without an answer, was asked again, and the pool paused for it as often as it may
+    /// for one task (task 745). Not the task's fault: the re-check puts it back after each such park.
+    /// </summary>
+    HelperFailed,
 }
 
 /// <summary>
 /// What the code means: what the re-check does with it (<paramref name="Recheck"/>, null when it never puts the task back
-/// on its own), where the page shows it, and whether it needs a person.
+/// on its own), where the page shows it, and whether it needs a person. <paramref name="EveryPark"/>: an infrastructure
+/// park the re-check puts back after each park (within the daily cap), not once in the task's life, and without fresh retries.
 /// </summary>
-public sealed record ParkCodeProperties(PoolParkedRecheck.Cause? Recheck, PoolWaitGroup Group, string WaitCode, bool NeedsPerson)
+public sealed record ParkCodeProperties(PoolParkedRecheck.Cause? Recheck, PoolWaitGroup Group, string WaitCode, bool NeedsPerson, bool EveryPark = false)
 {
     /// <summary>Whether the re-check may put the task back on its own.</summary>
     public bool RecheckPutsBack => Recheck is not null;
@@ -117,7 +127,8 @@ public static class ParkCodes
         [ParkCode.RetriesUsedUpStays] = new(null, PoolWaitGroup.You, PoolWaitCodes.RetriesUsed, true),
         [ParkCode.Defect] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
         [ParkCode.MergeUndone] = new(null, PoolWaitGroup.You, PoolWaitCodes.GateFinding, true),
-        [ParkCode.TransientLock] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
+        // Task 745: a held lock or a failed helper is not the task's, and the re-check puts it back: the pool waits, not a person.
+        [ParkCode.TransientLock] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false, EveryPark: true),
         [ParkCode.Interrupted] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
         [ParkCode.BlockedFiles] = new(PoolParkedRecheck.Cause.UsedUpRetries, PoolWaitGroup.You, PoolWaitCodes.BlockedFiles, true),
         [ParkCode.BlockedFilesStays] = new(null, PoolWaitGroup.You, PoolWaitCodes.BlockedFiles, true),
@@ -126,6 +137,7 @@ public static class ParkCodes
         [ParkCode.NotReadyStays] = new(null, PoolWaitGroup.You, PoolWaitCodes.Question, true),
         [ParkCode.MergeUndoneInfrastructure] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.You, PoolWaitCodes.GateFinding, true),
         [ParkCode.MergeUndoneNotReady] = new(PoolParkedRecheck.Cause.NotReady, PoolWaitGroup.You, PoolWaitCodes.GateFinding, true),
+        [ParkCode.HelperFailed] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false, EveryPark: true),
     };
 
     public static ParkCodeProperties Of(ParkCode code) => Table[code];
