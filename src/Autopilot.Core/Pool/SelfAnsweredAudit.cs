@@ -46,7 +46,7 @@ public static class SelfAnsweredAudit
         pool.Add(decision.WorkItemId);
         if (decision.SelfAnsweredForHuman)
         {
-            state.Park(decision.WorkItemId, decision.Category, "The answer given in Autopilot mode was undone; a person answers this question.", at);
+            state.Park(decision.WorkItemId, decision.Category, "The answer given in Autopilot mode was undone; a person answers this question.", at, ParkCode.AnswerUndone);
         }
 
         return true;
@@ -88,7 +88,8 @@ public static class SelfAnsweredAudit
         }
 
         state.Revert(decision.Id, at);
-        state.Park(id, before.Category, before.Reason, at);
+        // The park as it stood: its stored code. An undo record from an older build has none, and then the reason is read once.
+        state.Park(id, before.Category, before.Reason, at, ParkCodes.CodeOf(new ParkedTask(id, before.Category, before.Reason, at, before.Code)));
         state.SetFailures(id, before.Failures, at);
         state.SetParkReview(id, state.ParkReview(id) with { Held = true });
         return true;
