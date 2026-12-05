@@ -32,16 +32,17 @@ public static partial class KbProposalApplier
         string text;
         switch (proposal.Kind)
         {
+            case KbProposalKind.NewEntry when IsAdrPath(proposal.TargetPath):
+                // An ADR follows docs/adr/template.md, which has no front matter: write it as proposed, under a free number.
+                (full, text) = FreeAdrNumber(full, proposal.Content.TrimEnd() + "\n");
+                break;
             case KbProposalKind.NewEntry:
                 if (exists)
                 {
                     throw new KbProposalException($"'{proposal.TargetPath}' already exists; a new entry would overwrite it.");
                 }
 
-                // An ADR follows docs/adr/template.md, which has no front matter: write it as proposed.
-                text = IsAdrPath(proposal.TargetPath)
-                    ? proposal.Content.TrimEnd() + "\n"
-                    : WithFrontMatter(proposal.Content, proposal.TargetPath, proposal.SourceTaskIds, today, setUpdated: true);
+                text = WithFrontMatter(proposal.Content, proposal.TargetPath, proposal.SourceTaskIds, today, setUpdated: true);
                 break;
             case KbProposalKind.ChangeEntry:
                 text = WithFrontMatter(ApplyDiff(ReadExisting(full, proposal.TargetPath, exists), proposal.Content), proposal.TargetPath, proposal.SourceTaskIds, today, setUpdated: true);
@@ -74,7 +75,7 @@ public static partial class KbProposalApplier
             var exists = File.Exists(full);
             switch (proposal.Kind)
             {
-                case KbProposalKind.NewEntry when exists:
+                case KbProposalKind.NewEntry when exists && !IsAdrPath(proposal.TargetPath):
                     return $"'{proposal.TargetPath}' already exists; a new entry would overwrite it.";
                 case KbProposalKind.ChangeEntry:
                     _ = ApplyDiff(ReadExisting(full, proposal.TargetPath, exists), proposal.Content);
@@ -147,6 +148,40 @@ public static partial class KbProposalApplier
     /// <summary>True for a file directly under docs/adr, where decision records live.</summary>
     public static bool IsAdrPath(string path) =>
         KnowledgeScanner.Normalize(path).StartsWith(KnowledgeScanner.AdrPath + "/", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The path and text of a new ADR under a number no other record in its folder has. Proposals made at the same time
+    /// all pick the next number they saw, so two of them, or one and a record that reached the base branch meanwhile,
+    /// can name the same number: such a record gets the next free one, in its file name and its "# NNNN." heading.
+    /// </summary>
+    private static (string Full, string Text) FreeAdrNumber(string full, string text)
+    {
+        var folder = Path.GetDirectoryName(full)!;
+        var name = Path.GetFileName(full);
+        var match = AdrFileName().Match(name);
+        if (!match.Success || !Directory.Exists(folder))
+        {
+            return (full, text);
+        }
+
+        var number = match.Groups[1].Value;
+        var taken = Directory.EnumerateFiles(folder, "*.md")
+            .Select(f => AdrFileName().Match(Path.GetFileName(f)))
+            .Where(m => m.Success)
+            .Select(m => m.Groups[1].Value)
+            .ToList();
+        if (!taken.Contains(number, StringComparer.Ordinal))
+        {
+            return (full, text);
+        }
+
+        var free = (taken.Select(n => int.Parse(n, CultureInfo.InvariantCulture)).Max() + 1).ToString("0000", CultureInfo.InvariantCulture);
+        var heading = new Regex(@"^#\s+" + number + @"\.", RegexOptions.Multiline);
+        return (Path.Combine(folder, free + name[number.Length..]), heading.Replace(text, "# " + free + ".", 1));
+    }
+
+    [GeneratedRegex(@"^(\d{4})-.+\.md$")]
+    private static partial Regex AdrFileName();
 
     private static bool Inside(string full, string folder) =>
         full.StartsWith(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
