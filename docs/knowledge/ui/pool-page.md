@@ -3,8 +3,8 @@ title: The Pool page (tiles, progress, slots, queue, waiting groups, estimate)
 kind: feature
 tags: [ui, pool, estimate, waiting, live, autopilot-mode]
 status: current
-updated: 2026-11-29
-sources: [574, 525, 523, 507]
+updated: 2026-12-05
+sources: [574, 525, 523, 507, 680]
 roles: [implementer, reviewer]
 ---
 # The Pool page
@@ -46,6 +46,10 @@ under the columns), the `/* ===== Pool page */` block of `app.css`. Tests: `Pool
 order matters: a parked record wins, then "waits for N", then a slot held for a dependency, then a triage question
 (the master answers it when unattended with the master on), then a pause, then a shared hot file or busy slots.
 A park reason it does not know is `you`/`parked`, so add a case when `PoolRunner` gets a new reason.
+
+The same `you` count is the pool's limit on human review load (task 680): with `pool.maxWaitingForYou` above 0 (per
+project, default 0 = off), `PoolRunner` takes no new task while the count is at or above it. A wrong group for a new
+park reason therefore also stops or frees the pool.
 
 ## The estimate (#525)
 
