@@ -98,3 +98,9 @@ segmented filter. Used on the Tasks and Pipeline toolbars, the bulk bar and the 
 green done, blue ring running or waiting for its turn, amber waits (a person, a dependency, a usage limit), red failed,
 hollow not reached. Every dot's tooltip is "Step · state"; a parked or dependent task's reason is the tooltip of the strip.
 The step names come from the card's own dots (`PipelineSteps.Steps` on the server), never from a list in JS.
+
+## Confirm dialogs (`ask` in `dom.js`)
+
+The dialog opens with the focus on its confirm button (D-091), never on the first field of its body, so an optional
+field (Most tasks in the Run pool dialog) does not look required and Enter confirms with the defaults. A `danger`
+dialog opens on Cancel.

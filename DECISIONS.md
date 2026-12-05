@@ -1323,3 +1323,15 @@ the Inbox tab already shows the count).
 
 Consequences: the icon follows the system theme, not the site's own theme switch. `LookBaseTests` checks its colours
 against the tokens.
+
+## D-091 A confirm dialog opens on its default button (accepted, 2026-12-05)
+
+Context: `ask` in `dom.js` left the first focus to `showModal`, which puts it on the first field of the body. In the
+Run pool dialog that is the optional "Most tasks" field: it lit up with a focus ring as if it had to be filled in,
+while the usual answer is to leave it empty and confirm.
+
+Decision: `ask` moves the focus to its confirm button after `showModal`, so Enter confirms with the defaults. A
+`danger` dialog starts on Cancel instead, so Enter never deletes or stops something by accident.
+
+Consequences: every confirm dialog behaves the same; a field in a dialog body gets the focus only when the person
+clicks or tabs to it.
