@@ -54,14 +54,21 @@ export async function renderProposals({ view, key, changed, titles = new Map(), 
   let open = null;
   let items = [];
 
-  async function decide(proposal, action, button) {
-    if (button) button.disabled = true;
+  // Accepting commits and pushes to the knowledge pull request, which can take many seconds: the item says so at once,
+  // and every Accept and Reject waits until it is done, so two saves never race on the branch.
+  let busy = null;
+
+  async function decide(proposal, action) {
+    if (busy) return;
+    busy = { id: proposal.id, action };
+    draw();
     const at = items.findIndex(x => x.id === proposal.id);
     try {
       const result = await post(`${base(key)}/${proposal.id}/${action}`);
       toast(action === 'accept' ? savedText(`Applied ${proposal.targetPath}.`, result?.update) : 'Proposal rejected.');
       open = items[at + 1]?.id ?? items[at - 1]?.id ?? null;
     } catch (e) { toast(e.message, true); }
+    busy = null;
     await paint();
     changed?.();
   }
@@ -87,9 +94,14 @@ export async function renderProposals({ view, key, changed, titles = new Map(), 
       p.createdAt ? h('span', {}, ago(p.createdAt)) : null,
       h('span', {}, p.kind === 'NewEntry' ? `${lines.length} lines` : `+${added} −${removed}`));
     const reason = p.needsRewrite ? p.rewriteReason : p.reason;
-    const actions = h('div', { class: 'kb-nb-acts' },
-      btn({ label: 'Reject', attrs: { 'data-part': 'kb-reject' }, onclick: ev => decide(p, 'reject', ev.currentTarget) }),
-      p.needsRewrite ? null : btn({ label: 'Accept', kind: 'primary', attrs: { 'data-part': 'kb-accept' }, onclick: ev => decide(p, 'accept', ev.currentTarget) }));
+    const mine = busy?.id === p.id;
+    const actions = mine
+      ? h('div', { class: 'kb-nb-acts kb-prop-busy', 'data-part': 'kb-prop-busy', role: 'status' },
+        h('span', { class: 'te-spinner', 'aria-hidden': 'true' }),
+        busy.action === 'accept' ? 'Saving to the pull request…' : 'Rejecting…')
+      : h('div', { class: 'kb-nb-acts' },
+        btn({ label: 'Reject', disabled: !!busy, attrs: { 'data-part': 'kb-reject' }, onclick: () => decide(p, 'reject') }),
+        p.needsRewrite ? null : btn({ label: 'Accept', kind: 'primary', disabled: !!busy, attrs: { 'data-part': 'kb-accept' }, onclick: () => decide(p, 'accept') }));
     const bar = h('div', { class: `kb-nb ${state}` },
       h('div', { class: 'kb-nb-txt' }, toggle, reason ? h('span', { class: 'kb-nb-why', 'data-part': p.needsRewrite ? 'kb-needs-rewrite' : 'kb-reason' }, reason) : null, meta),
       actions);
@@ -103,7 +115,7 @@ export async function renderProposals({ view, key, changed, titles = new Map(), 
       }) : null;
       diff = h('div', { class: 'kb-prop-diff' }, pre, all ? h('div', { class: 'kb-prop-more' }, all) : null);
     }
-    return h('section', { class: 'kb-prop' + (isOpen ? ' open' : ''), 'data-id': p.id, 'data-part': 'kb-proposal' }, bar, diff);
+    return h('section', { class: 'kb-prop' + (isOpen ? ' open' : ''), 'data-id': p.id, 'data-part': 'kb-proposal', 'aria-busy': mine ? 'true' : null }, bar, diff);
   }
 
   function draw() {

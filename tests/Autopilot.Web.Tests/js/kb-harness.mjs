@@ -174,6 +174,7 @@ switch (scenario) {
     break;
   }
   case 'proposals': {
+    let finishSave = null;
     const long = ['@@ -1,3 +1,20 @@', ' keep', '-old line', ...Array.from({ length: 17 }, (_, i) => `+new ${i}`)].join('\n');
     let items = [
       { id: 1, kind: 'ChangeEntry', targetPath: 'docs/knowledge/coding-style.md', diff: long, reason: 'Task 9 changed the style.', sourceTaskIds: ['9'], createdAt: '2026-12-01T00:00:00Z' },
@@ -183,7 +184,8 @@ switch (scenario) {
     routes = {
       ...baseRoutes(),
       'GET /projects/demo/kb/proposals': () => [200, items],
-      'POST /projects/demo/kb/proposals/1/accept': () => { items = items.filter(x => x.id !== 1); return [200, { update: { mode: 'working-tree' } }]; },
+      // The save waits until the test lets it go, so the page can be read while it runs.
+      'POST /projects/demo/kb/proposals/1/accept': () => new Promise(r => { finishSave = () => { items = items.filter(x => x.id !== 1); r([200, { update: { mode: 'working-tree' } }]); }; }),
     };
     const view = await page();
     const cards = () => part(view, 'kb-proposals').querySelectorAll('section');
@@ -207,9 +209,17 @@ switch (scenario) {
     cards()[0].querySelector('[data-part="kb-prop-toggle"]').click();
     cards()[0].querySelector('[data-part="kb-accept"]').click();
     await tick();
+    const saving = {
+      busy: cards()[0].getAttribute('aria-busy'),
+      status: cards()[0].querySelector('[data-part="kb-prop-busy"]')?.textContent ?? null,
+      acceptGone: cards()[0].querySelector('[data-part="kb-accept"]') === null,
+      othersDisabled: cards().slice(1).flatMap(c => c.querySelectorAll('button.bt')).map(b => b.disabled),
+    };
+    finishSave();
+    await tick();
     const afterAccept = { titles: cards().map(c => c.querySelector('.kb-prop-title').textContent), open: cards().map(c => c.querySelector('[data-part="kb-prop-toggle"]').getAttribute('aria-expanded')),
       count: part(view, 'kb-proposals-count').textContent, bar: part(view, 'kb-waiting').textContent };
-    result = { first, allLines, switched, closedAll, afterAccept };
+    result = { first, allLines, switched, closedAll, saving, afterAccept };
     break;
   }
   case 'pending': {

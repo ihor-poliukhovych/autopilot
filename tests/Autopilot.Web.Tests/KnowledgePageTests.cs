@@ -151,6 +151,11 @@ public sealed class KnowledgePageTests
         Assert.Equal(20, r.GetProperty("allLines").GetInt32());
         Assert.Equal(["false", "true", "false"], Strings(r.GetProperty("switched")));
         Assert.Equal(["false", "false", "false"], Strings(r.GetProperty("closedAll")));
+        var saving = r.GetProperty("saving");
+        Assert.Equal("true", saving.GetProperty("busy").GetString());
+        Assert.Equal("Saving to the pull request…", saving.GetProperty("status").GetString());
+        Assert.True(saving.GetProperty("acceptGone").GetBoolean(), "the item says it is saving in place of its buttons");
+        Assert.All(saving.GetProperty("othersDisabled").EnumerateArray(), b => Assert.True(b.GetBoolean(), "no other decision starts while one saves"));
         var after = r.GetProperty("afterAccept");
         Assert.Equal(["New entry “Release checklist”", "Needs a rewrite: new entry “X”"], Strings(after.GetProperty("titles")));
         Assert.Equal(["true", "false"], Strings(after.GetProperty("open")));
