@@ -211,6 +211,12 @@ public static partial class PoolWaiting
                 return "its dependencies form a cycle";
             case ParkCode.AnswerUndone:
                 return "your answer needed: the Autopilot answer was undone";
+            case ParkCode.Budget:
+                return "its budget is used up: you decide what happens to it";
+            case ParkCode.BudgetPending:
+                return "its budget is used up: the pool master chooses its outcome when it has room";
+            case ParkCode.BudgetSplit:
+                return "split into subtasks when its budget was used up: close it when they are done";
             case ParkCode.NotReady:
             case ParkCode.NotReadyStays:
             case ParkCode.AlreadyDoneLegacy:

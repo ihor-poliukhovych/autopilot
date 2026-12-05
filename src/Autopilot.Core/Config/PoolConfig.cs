@@ -240,6 +240,18 @@ public sealed record PoolBudgetConfig
 
     /// <summary>The pool stops starting tasks when the subscription usage reaches this percent, when it is known.</summary>
     public int StopAtUsagePercent { get; init; } = 80;
+
+    /// <summary>
+    /// The budget of one task (task 748): most work runs (implement, retry and research) since its budget started.
+    /// When it is used up the master chooses a final outcome once. Null means no run limit.
+    /// </summary>
+    public int? TaskRuns { get; init; } = 8;
+
+    /// <summary>
+    /// The budget of one task in hours since its first work run. When it is over, the master chooses a final outcome once.
+    /// Null means no time limit.
+    /// </summary>
+    public int? TaskHours { get; init; } = 24;
 }
 
 /// <summary>

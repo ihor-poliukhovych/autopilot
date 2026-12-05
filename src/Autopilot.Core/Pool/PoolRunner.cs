@@ -1632,6 +1632,12 @@ public sealed class PoolRunner(
             var timeoutContinues = 0;
             var firstAttempt = true;
 
+            // Task 748: a task whose budget is used up does not run again; the master chooses its final outcome once.
+            if (await BudgetEndAsync().ConfigureAwait(false) is { } ended)
+            {
+                return ended;
+            }
+
             // A research task is done by the research agent: no triage, worktree, gate or merge. It ends with a report for a person.
             if (_options.Research is { } research && await research.IsResearchAsync(id, ct).ConfigureAwait(false))
             {
@@ -1677,6 +1683,11 @@ public sealed class PoolRunner(
 
             while (true)
             {
+                if (!firstAttempt && await BudgetEndAsync().ConfigureAwait(false) is { } budgetEnded)
+                {
+                    return budgetEnded;
+                }
+
                 if (reserve(id, firstAttempt ? "implement" : "retry") is { } budget)
                 {
                     return new Processed(BucketStopped, null, budget, true);
@@ -1864,6 +1875,66 @@ public sealed class PoolRunner(
         finally
         {
             taskLock?.Dispose();
+        }
+
+        // Task 748: when the task's budget is used up (unattended only), the final outcome replaces the next run. Null while there is budget.
+        async Task<Processed?> BudgetEndAsync()
+        {
+            if (!unattended || _options.State is not { } budgetState || _options.Tasks is not { } budgetTasks)
+            {
+                return null;
+            }
+
+            var current = _options.Config();
+            var use = TaskBudget.Of(budgetState, current.Budget, id, _options.Clock.GetUtcNow());
+            if (!use.UsedUp)
+            {
+                return null;
+            }
+
+            bool MayAskMaster(string task)
+            {
+                if (!decisionLimit.TryReserve())
+                {
+                    return false;
+                }
+
+                if (reserve(task, "master") is not null)
+                {
+                    decisionLimit.Unused();
+                    return false;
+                }
+
+                return true;
+            }
+
+            void Asked(string task, bool decided)
+            {
+                if (decided)
+                {
+                    decisionLimit.Made(task);
+                }
+                else
+                {
+                    decisionLimit.Unused();
+                }
+            }
+
+            var end = new TaskBudgetEnd(budgetState, pool, budgetTasks, current.Master.Enabled ? _options.Master : null, _options.Config, _options.Clock);
+            var result = await end.DecideAsync(id, use, null, MayAskMaster, Asked, ct).ConfigureAwait(false);
+            if (result.Decision is { } decision)
+            {
+                lock (decisions) { decisions.Add(decision); }
+            }
+
+            return result.Outcome switch
+            {
+                // Rewritten: it is back in the pool with a fresh budget, for the next run.
+                BudgetOutcomes.Rewrite => new Processed(BucketSkipped, null, null, true, result.Message),
+                // Split or closed: the pool is done with this task.
+                BudgetOutcomes.Split or BudgetOutcomes.Close => new Processed(BucketReport, null, null, false, result.Message),
+                _ => new Processed(BucketParked, new ImplementResult(id, ImplementOutcome.Failed, result.Message), null, false, result.Message),
+            };
         }
 
         // Writes the stage of this task's slot. A failing state write never stops the task.

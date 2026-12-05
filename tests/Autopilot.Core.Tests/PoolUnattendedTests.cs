@@ -51,6 +51,18 @@ internal sealed class FakeMaster : IPoolMaster
         lock (Verified) { Verified.Add(question.WorkItemId); }
         return Task.FromResult(Verify(question));
     }
+
+    /// <summary>The final outcome of a used-up budget (task 748); a person by default.</summary>
+    public Func<BudgetEndQuestion, BudgetEndAnswer> BudgetEnd { get; set; } =
+        _ => new BudgetEndAnswer(BudgetOutcomes.Person, "A person should look at this task.");
+
+    public List<BudgetEndQuestion> BudgetAsked { get; } = [];
+
+    public Task<BudgetEndAnswer> DecideBudgetEndAsync(BudgetEndQuestion question, CancellationToken ct)
+    {
+        lock (BudgetAsked) { BudgetAsked.Add(question); }
+        return Task.FromResult(BudgetEnd(question));
+    }
 }
 
 /// <summary>The tasks and the repository as a script.</summary>
@@ -192,6 +204,38 @@ internal sealed class FakeTasks : IPoolTasks
     {
         lock (Bugs) { Bugs.Add(title); }
         return Task.FromResult("#bug" + Bugs.Count);
+    }
+
+    /// <summary>Task 748: the subtasks a split created, the texts a rewrite wrote and the tasks closed as won't-do.</summary>
+    public List<(string Parent, BudgetSubtask Subtask, string Id)> Subtasks { get; } = [];
+
+    public List<string> Closed { get; } = [];
+
+    public Task<IReadOnlyList<string>?> SplitAsync(string id, IReadOnlyList<BudgetSubtask> subtasks, CancellationToken ct)
+    {
+        var ids = new List<string>();
+        foreach (var subtask in subtasks)
+        {
+            var child = "s" + (Subtasks.Count + 1);
+            Subtasks.Add((id, subtask, child));
+            ids.Add(child);
+        }
+
+        return Task.FromResult<IReadOnlyList<string>?>(ids);
+    }
+
+    public Task<bool> RewriteAsync(string id, string title, string body, CancellationToken ct)
+    {
+        var old = Infos.TryGetValue(id, out var info) ? info : new PoolTaskInfo("Task " + id, "Body of " + id, ["src/" + id + "/**"], []);
+        Infos[id] = old with { Title = title, Body = body };
+        return Task.FromResult(true);
+    }
+
+    public Task<bool> CloseAsync(string id, string reason, CancellationToken ct)
+    {
+        Closed.Add(id);
+        Gone.Add(id);
+        return Task.FromResult(true);
     }
 
     public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null)

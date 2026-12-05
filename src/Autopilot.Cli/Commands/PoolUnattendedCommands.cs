@@ -526,6 +526,8 @@ internal static class PoolUnattendedCommands
 
             await context.Out.WriteLineAsync(decision.Kind == DecisionKinds.PutBack
                 ? $"Undone. Task {decision.WorkItemId} is parked again."
+                : decision.Kind == DecisionKinds.BudgetEnd
+                    ? $"Undone. Task {decision.WorkItemId} is back in the pool with a fresh budget."
                 : decision.SelfAnsweredForHuman
                     ? $"Undone. Task {decision.WorkItemId} is parked for your answer."
                     : $"Undone. Task {decision.WorkItemId} is back in the pool; triage it again before the next run.").ConfigureAwait(false);

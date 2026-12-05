@@ -10,6 +10,9 @@ public static class DecisionKinds
 
     /// <summary>Autopilot mode put a parked task back because its cause is gone (see <see cref="PoolParkedRecheck"/>).</summary>
     public const string PutBack = "put-back";
+
+    /// <summary>The final outcome of a task whose budget is used up (see <see cref="TaskBudgetEnd"/>).</summary>
+    public const string BudgetEnd = "budget-end";
 }
 
 /// <summary>One thing the pool master decided: the task, the question, the answer and why.</summary>
@@ -39,6 +42,12 @@ public sealed record ParkReviewState(bool ExtraAttemptUsed, bool Held, DateTimeO
 {
     public static ParkReviewState None { get; } = new(false, false, null, [], null);
 }
+
+/// <summary>
+/// How a task stood before the final outcome of its used-up budget (task 748): the outcome, the task text before a
+/// rewrite, the subtasks a split created and its counted failures.
+/// </summary>
+public sealed record BudgetEndUndo(string Outcome, string? Title, string? Body, IReadOnlyList<string> Created, int Failures);
 
 /// <summary>How a task stood before a put-back: its park, its counted failures and the note the put-back added.</summary>
 public sealed record PutBackUndo(string? Category, string Reason, int Failures, string? Note, string? Code = null);
@@ -104,16 +113,24 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     // binaries from opening the workspace. A put-back is stored as 'failure' with this category and read back as its own kind.
     private const string PutBackMarker = "@put-back";
 
+    // A final outcome of a used-up budget (task 748) is stored the same way, as 'failure' with this category.
+    private const string BudgetEndMarker = "@budget-end";
+
     public PoolDecision AddDecision(string workItemId, string kind, string question, string answer, string reason, string? category, DateTimeOffset at, bool selfAnsweredForHuman = false)
     {
-        var putBack = kind == DecisionKinds.PutBack;
+        var marker = kind switch
+        {
+            DecisionKinds.PutBack => PutBackMarker,
+            DecisionKinds.BudgetEnd => BudgetEndMarker,
+            _ => null,
+        };
         using var connection = workspace.Open();
         Db.Execute(connection,
             "INSERT INTO pool_decisions (project_key, work_item_id, kind, question, answer, reason, category, created_at, self_answered_for_human) VALUES ($k, $i, $kind, $q, $a, $r, $c, $t, $s)",
-            ("$k", projectKey), ("$i", workItemId), ("$kind", putBack ? DecisionKinds.Failure : kind), ("$q", question), ("$a", answer), ("$r", reason),
-            ("$c", putBack ? PutBackMarker : category), ("$t", Db.Stamp(at)),
+            ("$k", projectKey), ("$i", workItemId), ("$kind", marker is not null ? DecisionKinds.Failure : kind), ("$q", question), ("$a", answer), ("$r", reason),
+            ("$c", marker ?? category), ("$t", Db.Stamp(at)),
             ("$s", selfAnsweredForHuman ? 1 : null));
-        if (putBack)
+        if (marker is not null)
         {
             category = null;
         }
@@ -157,8 +174,13 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     private static PoolDecision ReadDecision(SqliteDataReader r)
     {
         var category = Db.StringOrNull(r, 6);
-        var putBack = category == PutBackMarker;
-        return new(r.GetInt64(0), r.GetString(1), putBack ? DecisionKinds.PutBack : r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), putBack ? null : category,
+        var kind = category switch
+        {
+            PutBackMarker => DecisionKinds.PutBack,
+            BudgetEndMarker => DecisionKinds.BudgetEnd,
+            _ => null,
+        };
+        return new(r.GetInt64(0), r.GetString(1), kind ?? r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), kind is not null ? null : category,
             Db.ParseStamp(r.GetString(7)), Db.ParseStampOrNull(r, 8), !r.IsDBNull(9) && r.GetInt64(9) != 0);
     }
 
@@ -830,5 +852,76 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         using var connection = workspace.Open();
         var rows = Db.Query(connection, r => r.GetString(0), "SELECT started_at FROM pool_agent_runs WHERE project_key = $k", ("$k", projectKey));
         return rows.Count(s => Db.ParseStamp(s) > now.AddHours(-24));
+    }
+
+    // ---------- the budget of one task (task 748) ----------
+
+    private const string CreateTaskBudgets = """
+        CREATE TABLE IF NOT EXISTS pool_task_budgets (
+            project_key TEXT NOT NULL,
+            work_item_id TEXT NOT NULL,
+            since TEXT NOT NULL,
+            PRIMARY KEY (project_key, work_item_id)
+        )
+        """;
+
+    /// <summary>
+    /// The agent runs of the tasks since each task's budget started (the start of time when it never was reset), oldest
+    /// first. <paramref name="workItemId"/> narrows it to one task.
+    /// </summary>
+    public IReadOnlyList<(string WorkItemId, string Kind, DateTimeOffset StartedAt)> TaskRuns(string? workItemId = null)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateTaskBudgets);
+        var starts = Db.Query(connection, r => (r.GetString(0), Db.ParseStamp(r.GetString(1))),
+                "SELECT work_item_id, since FROM pool_task_budgets WHERE project_key = $k", ("$k", projectKey))
+            .ToDictionary(p => p.Item1, p => p.Item2, StringComparer.Ordinal);
+        var rows = Db.Query(connection, r => (r.GetString(0), r.GetString(1), Db.ParseStamp(r.GetString(2))),
+            "SELECT work_item_id, kind, started_at FROM pool_agent_runs WHERE project_key = $k AND work_item_id IS NOT NULL" + (workItemId is null ? string.Empty : " AND work_item_id = $i"),
+            ("$k", projectKey), ("$i", workItemId));
+        return [.. rows.Where(r => !starts.TryGetValue(r.Item1, out var since) || r.Item3 > since).OrderBy(r => r.Item3)];
+    }
+
+    /// <summary>Starts a fresh budget for the task: runs before <paramref name="at"/> no longer count.</summary>
+    public void ResetTaskBudget(string workItemId, DateTimeOffset at)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateTaskBudgets);
+        Db.Execute(connection, "INSERT OR REPLACE INTO pool_task_budgets (project_key, work_item_id, since) VALUES ($k, $i, $t)",
+            ("$k", projectKey), ("$i", workItemId), ("$t", Db.Stamp(at)));
+    }
+
+    private const string CreateBudgetEndUndo = """
+        CREATE TABLE IF NOT EXISTS pool_budget_end_undo (
+            project_key TEXT NOT NULL,
+            decision_id INTEGER NOT NULL,
+            outcome TEXT NOT NULL,
+            title TEXT NULL,
+            body TEXT NULL,
+            created TEXT NOT NULL,
+            failures INTEGER NOT NULL,
+            PRIMARY KEY (project_key, decision_id)
+        )
+        """;
+
+    /// <summary>Keeps how the task stood before its final outcome, so Undo can restore it.</summary>
+    public void SetBudgetEndUndo(long decisionId, BudgetEndUndo undo)
+    {
+        ArgumentNullException.ThrowIfNull(undo);
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateBudgetEndUndo);
+        Db.Execute(connection,
+            "INSERT OR REPLACE INTO pool_budget_end_undo (project_key, decision_id, outcome, title, body, created, failures) VALUES ($k, $d, $o, $t, $b, $c, $f)",
+            ("$k", projectKey), ("$d", decisionId), ("$o", undo.Outcome), ("$t", undo.Title), ("$b", undo.Body), ("$c", string.Join('\n', undo.Created)), ("$f", undo.Failures));
+    }
+
+    public BudgetEndUndo? BudgetEndUndoOf(long decisionId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateBudgetEndUndo);
+        return Db.Query(connection, r => new BudgetEndUndo(r.GetString(0), Db.StringOrNull(r, 1), Db.StringOrNull(r, 2),
+                r.GetString(3).Split('\n', StringSplitOptions.RemoveEmptyEntries), r.GetInt32(4)),
+            "SELECT outcome, title, body, created, failures FROM pool_budget_end_undo WHERE project_key = $k AND decision_id = $d",
+            ("$k", projectKey), ("$d", decisionId)).FirstOrDefault();
     }
 }

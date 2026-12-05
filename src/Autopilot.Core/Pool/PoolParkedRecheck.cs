@@ -191,7 +191,36 @@ public sealed partial class PoolParkedRecheck(
             {
                 ct.ThrowIfCancellationRequested();
                 var review = state.ParkReview(parked.WorkItemId);
-                if (review.Held || Classify(parked, stayHuman, settings.AlwaysAsk) is not { } cause)
+                if (review.Held)
+                {
+                    continue;
+                }
+
+                // Task 748: a task whose budget is used up is never put back as it is; the master chooses its final outcome once.
+                var classified = Classify(parked, stayHuman, settings.AlwaysAsk);
+                var use = TaskBudget.Of(state, settings.Budget, parked.WorkItemId, clock.GetUtcNow());
+                if (ParkCodes.CodeOf(parked) == ParkCode.BudgetPending || (classified is { } putsBack && putsBack != Cause.AlreadyDone && use.UsedUp))
+                {
+                    var end = new TaskBudgetEnd(state, pool, tasks, master, config, clock);
+                    var ended = await end.DecideAsync(parked.WorkItemId, use, parked.Category, MayAskMaster, Asked, ct).ConfigureAwait(false);
+                    if (ended.Decision is { } budgetDecision)
+                    {
+                        made.Add(budgetDecision);
+                        if (ended.Outcome == BudgetOutcomes.Rewrite)
+                        {
+                            // The rewritten task is back in the pool with a fresh budget: the caller hears of it like a put-back.
+                            putBack?.Invoke(budgetDecision);
+                        }
+                    }
+                    else if (Ends())
+                    {
+                        break;
+                    }
+
+                    continue;
+                }
+
+                if (classified is not { } cause)
                 {
                     continue;
                 }

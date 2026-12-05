@@ -97,6 +97,21 @@ public enum ParkCode
     /// for one task (task 745). Not the task's fault: the re-check puts it back after each such park.
     /// </summary>
     HelperFailed,
+
+    /// <summary>
+    /// The task's budget is used up (task 748) and its final outcome is to leave it to a person: the master chose so, or
+    /// could not choose, or had chosen once before. The re-check never puts it back.
+    /// </summary>
+    Budget,
+
+    /// <summary>
+    /// The task's budget is used up and the master could not be asked yet (its decision window or the run budget is
+    /// full). The re-check asks the master for the final outcome when there is room; it never puts the task back as it is.
+    /// </summary>
+    BudgetPending,
+
+    /// <summary>The task's budget is used up and the master split it into subtasks, which are in the pool. The task waits for them.</summary>
+    BudgetSplit,
 }
 
 /// <summary>
@@ -144,6 +159,10 @@ public static class ParkCodes
         [ParkCode.MergeUndoneInfrastructure] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.You, PoolWaitCodes.GateFinding, true),
         [ParkCode.MergeUndoneNotReady] = new(PoolParkedRecheck.Cause.NotReady, PoolWaitGroup.You, PoolWaitCodes.GateFinding, true),
         [ParkCode.HelperFailed] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false, EveryPark: true),
+        // Task 748: the final outcome of a used-up budget. None of them is put back by the re-check as it is.
+        [ParkCode.Budget] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
+        [ParkCode.BudgetPending] = new(null, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false),
+        [ParkCode.BudgetSplit] = new(null, PoolWaitGroup.OtherTask, PoolWaitCodes.DependsOn, false),
     };
 
     public static ParkCodeProperties Of(ParkCode code) => Table[code];

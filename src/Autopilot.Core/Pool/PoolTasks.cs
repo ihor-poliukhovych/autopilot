@@ -122,6 +122,19 @@ public interface IPoolTasks
     Task<string> CreateBugAsync(string title, string body, CancellationToken ct);
 
     /// <summary>
+    /// Task 748: creates the subtasks of a task whose budget is used up, under it, and returns their ids. Null when the
+    /// source cannot (a tracker's tasks): the task is then left to a person.
+    /// </summary>
+    Task<IReadOnlyList<string>?> SplitAsync(string workItemId, IReadOnlyList<BudgetSubtask> subtasks, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<string>?>(null);
+
+    /// <summary>Task 748: replaces the title and text of a task. False when the source cannot write the task.</summary>
+    Task<bool> RewriteAsync(string workItemId, string title, string body, CancellationToken ct) => Task.FromResult(false);
+
+    /// <summary>Task 748: closes a task as won't-do, with the reason as a comment. False when the source cannot.</summary>
+    Task<bool> CloseAsync(string workItemId, string reason, CancellationToken ct) => Task.FromResult(false);
+
+    /// <summary>
     /// Merges a published task branch into the integration branch after build and tests pass.
     /// Returns null when the integration branch is switched off.
     /// </summary>
