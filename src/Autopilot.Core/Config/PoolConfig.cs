@@ -152,24 +152,59 @@ public sealed record PoolFailureConfig
     /// <summary>
     /// The retry table: rows by <see cref="StepFailureKind"/> name in camel case (<c>testFailure</c>, <c>network</c>), each
     /// overriding the defaults of its kind. Without a row a kind uses <see cref="Retries"/> and <see cref="PauseMinutes"/>,
-    /// except the goal check, which already loops inside the run within its caps and defaults to no retry.
+    /// except the goal check, which already loops inside the run within its caps and defaults to no retry, and the two free
+    /// kinds (<c>helperFailure</c> 2, <c>transientLock</c> 2), whose tries never use the task's retries.
     /// </summary>
     public IReadOnlyDictionary<string, StepRetryPolicy> Steps { get; init; } = new Dictionary<string, StepRetryPolicy>();
 
     /// <summary>The key of a kind in <see cref="Steps"/>.</summary>
     public static string KeyOf(StepFailureKind kind) => char.ToLowerInvariant(kind.ToString()[0]) + kind.ToString()[1..];
 
+    /// <summary>The tries of a failed helper run (master or triage) after the first one, by default (task 745).</summary>
+    public const int DefaultHelperRetries = 2;
+
+    /// <summary>The tries of a task after a held file or git lock, by default (task 745).</summary>
+    public const int DefaultTransientLockRetries = 2;
+
+    /// <summary>
+    /// How many free pauses in a row a failed helper run (master or triage) may cause for one task, 0 to 10 (task 745).
+    /// One more parks the task with the HelperFailed code, which the re-check puts back.
+    /// </summary>
+    public int MaxHelperPauses { get; init; } = 3;
+
+    /// <summary>The most <see cref="MaxHelperPauses"/> may be.</summary>
+    public const int MaxHelperPausesLimit = 10;
+
+    /// <summary>
+    /// The pauses before the free tries of a kind that does not use the task's retries: before the first try again,
+    /// the second, and so on; the last one repeats. Jitter is added on top by the pool.
+    /// </summary>
+    public static IReadOnlyList<TimeSpan> FreeRetryWaits(StepFailureKind kind) => kind switch
+    {
+        StepFailureKind.TransientLock => [TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(10)],
+        _ => [TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2)],
+    };
+
+    /// <summary>Whether a kind is tried again without using the task's retries.</summary>
+    public static bool IsFree(StepFailureKind kind) => kind is StepFailureKind.HelperFailure or StepFailureKind.TransientLock;
+
     /// <summary>The numbers for a kind: its row where set, else the default of the kind.</summary>
     public ResolvedStepPolicy PolicyFor(StepFailureKind kind)
     {
         StepRetryPolicy? row = null;
         Steps?.TryGetValue(KeyOf(kind), out row);
-        var retries = kind == StepFailureKind.GoalCheck ? 0 : Retries;
+        var retries = kind switch
+        {
+            StepFailureKind.GoalCheck => 0,
+            StepFailureKind.HelperFailure => DefaultHelperRetries,
+            StepFailureKind.TransientLock => DefaultTransientLockRetries,
+            _ => Retries,
+        };
         return new ResolvedStepPolicy(row?.Retries ?? retries, row?.WaitMinutes ?? PauseMinutes);
     }
 
-    /// <summary>The highest number of retries any kind may use.</summary>
-    public int HighestRetries() => Enum.GetValues<StepFailureKind>().Max(k => PolicyFor(k).Retries);
+    /// <summary>The highest number of retries any kind that uses the task's retries may use.</summary>
+    public int HighestRetries() => Enum.GetValues<StepFailureKind>().Where(k => !IsFree(k)).Max(k => PolicyFor(k).Retries);
 }
 
 public static class PoolFailureActions

@@ -246,4 +246,36 @@ public sealed class KbProposalApplierTests : IDisposable
         Assert.Contains("needs a rewrite", ex.Message);
         Assert.Equal(KbProposalStatus.Pending, _store.Get(stored.Id)!.Status);
     }
+
+    [Fact]
+    public void Accept_new_adr_whose_number_is_taken_gets_the_next_free_number()
+    {
+        // Proposals made at the same time all pick the next number they saw, so two of them, or one and the base
+        // branch, can name the same number.
+        Write("docs/adr/0034-existing.md", "# 0034. Existing\n");
+        Write("docs/adr/0035-other.md", "# 0035. Other\n");
+        var first = Add(KbProposalKind.NewEntry, "docs/adr/0034-new-thing.md", "# 0034. New thing\n\n## Status\n\naccepted\n");
+        var second = Add(KbProposalKind.NewEntry, "docs/adr/0034-another-thing.md", "# 0034. Another thing\n");
+        Assert.Null(KbProposalApplier.CannotApplyReason(_repo, _store.Get(first)!));
+
+        Accept(first);
+        Accept(second);
+
+        var adr = Path.Combine(_repo, "docs", "adr");
+        Assert.Equal("# 0034. Existing\n", File.ReadAllText(Path.Combine(adr, "0034-existing.md")));
+        Assert.False(File.Exists(Path.Combine(adr, "0034-new-thing.md")));
+        Assert.StartsWith("# 0036. New thing\n", File.ReadAllText(Path.Combine(adr, "0036-new-thing.md")));
+        Assert.StartsWith("# 0037. Another thing\n", File.ReadAllText(Path.Combine(adr, "0037-another-thing.md")));
+    }
+
+    [Fact]
+    public void Accept_new_adr_with_a_free_number_keeps_it()
+    {
+        Write("docs/adr/0001-first.md", "# 0001. First\n");
+        var id = Add(KbProposalKind.NewEntry, "docs/adr/0002-second.md", "# 0002. Second\n");
+
+        Accept(id);
+
+        Assert.Equal("# 0002. Second\n", File.ReadAllText(Path.Combine(_repo, "docs", "adr", "0002-second.md")));
+    }
 }

@@ -580,6 +580,11 @@ public static class ConfigLoader
             {
                 problems.Add("pool.onFailure.pauseMinutes must be at least 1.");
             }
+
+            if (pool.OnFailure.MaxHelperPauses is < 0 or > PoolFailureConfig.MaxHelperPausesLimit)
+            {
+                problems.Add($"pool.onFailure.maxHelperPauses must be from 0 to {PoolFailureConfig.MaxHelperPausesLimit}.");
+            }
         }
 
         if (pool.Retry is null)

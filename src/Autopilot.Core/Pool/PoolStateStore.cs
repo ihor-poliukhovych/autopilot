@@ -380,6 +380,50 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         Db.Execute(connection, "DELETE FROM pool_master_answers WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
     }
 
+    // ---------- free pauses for a failed helper run (task 745) ----------
+
+    // The store creates the table itself, like pool_master_answers.
+    private const string CreateHelperPauses = """
+        CREATE TABLE IF NOT EXISTS pool_helper_pauses (
+            project_key  TEXT NOT NULL,
+            work_item_id TEXT NOT NULL,
+            pauses       INTEGER NOT NULL,
+            PRIMARY KEY (project_key, work_item_id)
+        );
+        """;
+
+    /// <summary>How many free pauses in a row a failed helper run (master or triage) has caused for this task.</summary>
+    public int HelperPauses(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateHelperPauses);
+        return Db.Query(connection, r => r.GetInt32(0),
+            "SELECT pauses FROM pool_helper_pauses WHERE project_key = $k AND work_item_id = $i",
+            ("$k", projectKey), ("$i", workItemId)).FirstOrDefault();
+    }
+
+    /// <summary>Counts one more free pause for a failed helper run of this task; returns the new count.</summary>
+    public int CountHelperPause(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateHelperPauses);
+        Db.Execute(connection,
+            "INSERT INTO pool_helper_pauses (project_key, work_item_id, pauses) VALUES ($k, $i, 1) "
+            + "ON CONFLICT (project_key, work_item_id) DO UPDATE SET pauses = pauses + 1",
+            ("$k", projectKey), ("$i", workItemId));
+        return Db.Query(connection, r => r.GetInt32(0),
+            "SELECT pauses FROM pool_helper_pauses WHERE project_key = $k AND work_item_id = $i",
+            ("$k", projectKey), ("$i", workItemId)).First();
+    }
+
+    /// <summary>Forgets the count: a helper run of the task answered, or the task was parked for it.</summary>
+    public void ClearHelperPauses(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateHelperPauses);
+        Db.Execute(connection, "DELETE FROM pool_helper_pauses WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
+    }
+
     /// <summary>Takes the park entry away and nothing else. The re-check uses it: what it remembers about the task stays.</summary>
     public bool RemoveParked(string workItemId)
     {

@@ -12,7 +12,8 @@ namespace Autopilot.Core.Pool;
 /// <list type="bullet">
 /// <item>Not ready, or waiting for a task: a depends-on task or a task named in the reason merged since the park,
 /// so the task is triaged again and goes back to the pool.</item>
-/// <item>An infrastructure error (worktree setup, git lock, usage limit): put back once, after the pool pause has ended.</item>
+/// <item>An infrastructure error (worktree setup, git lock, usage limit): put back once, after the pool pause has ended.
+/// A held lock or a failed helper run (task 745) is put back after each park instead, within the daily cap.</item>
 /// <item>Used-up retries: files the agents cannot write are named in the park reason, and the task waits; once they
 /// can be written it gets one attempt. Otherwise the master reviews the failure, and the task gets one attempt when
 /// <see cref="ParkReviewGuard"/> agrees. One such attempt per task, until a person puts it back.</item>
@@ -46,6 +47,9 @@ public sealed partial class PoolParkedRecheck(
 
     /// <summary>The answer of a put-back after an infrastructure error.</summary>
     public const string InfrastructureAnswer = "Put back once: the infrastructure error is over and the pool is not paused.";
+
+    /// <summary>The answer of a put-back after a held lock or a failed helper run, which may come again after each park (task 745).</summary>
+    public const string TransientAnswer = "Put back: the passing error is over and the pool is not paused.";
 
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -229,11 +233,13 @@ public sealed partial class PoolParkedRecheck(
                 }
 
                 state.RemoveParked(parked.WorkItemId);
-                if (extra is null)
+                // A held lock or a failed helper run is not the task's fault, and gives no fresh set of retries either: the count stays.
+                var everyPark = cause == Cause.Infrastructure && EveryPark(parked);
+                if (extra is null && !everyPark)
                 {
                     state.ClearFailures(parked.WorkItemId);
                 }
-                else
+                else if (extra is not null)
                 {
                     // One attempt, not a new set of retries: the next failure parks the task again.
                     state.SetFailures(parked.WorkItemId, settings.OnFailure.HighestRetries(), clock.GetUtcNow());
@@ -242,7 +248,7 @@ public sealed partial class PoolParkedRecheck(
 
                 var answer = cause switch
                 {
-                    Cause.Infrastructure => InfrastructureAnswer,
+                    Cause.Infrastructure => everyPark ? TransientAnswer : InfrastructureAnswer,
                     Cause.UsedUpRetries => ExtraAttemptAnswer,
                     _ => DependencyAnswer,
                 };
@@ -428,6 +434,8 @@ public sealed partial class PoolParkedRecheck(
         return state.Decisions().Count(d => d.Kind == DecisionKinds.PutBack && d.WorkItemId == id && TimeZoneInfo.ConvertTime(d.CreatedAt, zone).Date == today);
     }
 
+    private static bool EveryPark(ParkedTask parked) => ParkCodes.CodeOf(parked) is { } code && ParkCodes.Of(code).EveryPark;
+
     private string? InfrastructureGone(ParkedTask parked)
     {
         var now = clock.GetUtcNow();
@@ -443,6 +451,12 @@ public sealed partial class PoolParkedRecheck(
         if (!pauseEnded && now - parked.ParkedAt < MinInfrastructureWait)
         {
             return null;
+        }
+
+        // A held lock or a failed helper run (task 745) comes back after each park, within the daily cap.
+        if (EveryPark(parked))
+        {
+            return $"It was parked for a passing error ({Short(parked.Reason)}); the pool is not paused any more, so it is tried again.";
         }
 
         // Once: a task that was already put back after an infrastructure error waits for a person the next time.
