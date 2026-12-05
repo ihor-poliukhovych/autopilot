@@ -90,6 +90,8 @@ export async function render({ view, key, rest = [] }) {
   let stopped = false;
   let items = [];
   let status = null;
+  let pipelineName = '';
+  get(`${base(key)}/pipelines`).then(c => { pipelineName = c.currentName || ''; if (status) dashView(); },() => { /* the meta line shows no pipeline */ });
   let counts = null;
   let showAllRows = false;
   let showAllEvents = false;
@@ -233,6 +235,7 @@ export async function render({ view, key, rest = [] }) {
       h('ul', { class: 'pool-meta meta', 'data-part': 'pool-meta' }, [
         started ? h('li', {}, `Started ${hhmm(started)}`) : null,
         h('li', {}, h('code', { class: 'pool-branch' }, branch)),
+        pipelineName ? h('li', { class: 'pool-pipeline', 'data-part': 'pool-pipeline', title: 'The pipeline of this project' }, `Pipeline: ${pipelineName}`) : null,
         finalPr ? h('li', {}, finalPr) : null,
         merged ? h('li', {}, merged) : null,
         est?.rate ? h('li', {}, est.rate) : null,
