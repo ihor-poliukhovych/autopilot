@@ -18,6 +18,26 @@ public sealed class LookBaseTests
         return m.Groups[2].Value;
     }
 
+    // D-089: the tab icon is the header's brand ring with the green gate dot, in the token colours of each theme.
+    [Fact]
+    public void The_tab_icon_is_the_brand_ring_with_the_gate_dot_in_token_colours()
+    {
+        var index = WwwrootFiles.Read("index.html");
+        Assert.Contains("<link rel=\"icon\" href=\"favicon.svg\" type=\"image/svg+xml\">", index, StringComparison.Ordinal);
+        var icon = WwwrootFiles.Read("favicon.svg");
+        Assert.Equal(2, Regex.Matches(icon, "<circle ").Count);
+        Assert.DoesNotContain("<path", icon, StringComparison.Ordinal);
+        var css = Css();
+        string Token(string name, int nth) => Regex.Matches(css, Regex.Escape(name) + @":\s*(#[0-9a-fA-F]{6})")[nth].Groups[1].Value.ToLowerInvariant();
+        var light = icon[..icon.IndexOf("@media", StringComparison.Ordinal)].ToLowerInvariant();
+        var dark = icon[icon.IndexOf("prefers-color-scheme:dark", StringComparison.Ordinal)..].ToLowerInvariant();
+        Assert.Contains("stroke:" + Token("--blue", 0), light, StringComparison.Ordinal);
+        Assert.Contains("fill:" + Token("--green", 0), light, StringComparison.Ordinal);
+        Assert.Contains("stroke:" + Token("--blue", 1), dark, StringComparison.Ordinal);
+        Assert.Contains("fill:" + Token("--green", 1), dark, StringComparison.Ordinal);
+        Assert.Contains("fill:" + Token("--surface", 1), dark, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Old_colour_tokens_are_gone_from_every_file()
     {

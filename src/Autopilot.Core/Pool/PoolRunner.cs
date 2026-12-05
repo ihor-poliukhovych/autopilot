@@ -50,6 +50,9 @@ public sealed class PoolRunOptions
 
     public IPoolMaster? Master { get; init; }
 
+    /// <summary>The project's risk paths, read when a question is looked at. A task that touches one never gets the default option applied. Null: none.</summary>
+    public Func<IReadOnlyList<string>>? RiskPaths { get; init; }
+
     public IPoolTasks? Tasks { get; init; }
 
     /// <summary>
@@ -144,6 +147,9 @@ public sealed class PoolRunOptions
 
     /// <summary>Tells an outside tool when a task reaches a final state (the project webhook). Null sends nothing.</summary>
     public Notifications.ITaskNotifier? Notifier { get; init; }
+
+    /// <summary>Runs the project's <c>sync.onChange</c> command when a task with an external id changes state. Null runs nothing.</summary>
+    public Autopilot.Core.Sync.ITaskSyncPublisher? Sync { get; init; }
 }
 
 /// <summary>
@@ -322,9 +328,51 @@ public sealed class PoolRunner(
             }));
         }
 
+        // The sync command (sync.onChange) runs the same way: beside the pool, its failure caught here.
+        void SyncTask(string taskId, string syncEvent, string state, string? branch = null, string? pullRequest = null, string? reason = null)
+        {
+            if (_options.Sync is not { } publisher)
+            {
+                return;
+            }
+
+            deliveries.Add(Task.Run(async () =>
+            {
+                try
+                {
+                    await publisher.PublishAsync(new Autopilot.Core.Sync.TaskSyncEvent(taskId, syncEvent, state, branch, pullRequest, reason), CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // A publisher must not throw; if it does, the pool still goes on.
+                }
+            }));
+        }
+
+        if (_options.Sync is { } syncPublisher)
+        {
+            // What an earlier run left in the sync outbox goes out now, beside the pool.
+            deliveries.Add(Task.Run(async () =>
+            {
+                try
+                {
+                    await syncPublisher.FlushPendingAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // A publisher must not throw; if it does, the pool still goes on.
+                }
+            }));
+        }
+
         Record(PoolRunEvent.Enqueue);
         Record(PoolRunEvent.Start);
         var queue = (await DropGoneAsync(pool.List().Select(e => e.WorkItemId).ToList(), ct).ConfigureAwait(false)).ToList();
+        foreach (var queuedId in queue)
+        {
+            SyncTask(queuedId, Autopilot.Core.Config.SyncEvents.Queued, "queued");
+        }
+
         var done = new List<ImplementResult>();
         var rejected = new List<ImplementResult>();
         var needsHuman = new List<ImplementResult>();
@@ -659,6 +707,7 @@ public sealed class PoolRunner(
                     var slot = Enumerable.Range(1, slots).First(n => running.Values.All(r => r.Slot != n));
                     state?.SetSlot(id, "running", $"slot {slot}", started);
                     Record(PoolRunEvent.SlotGranted, id, $"slot {slot}");
+                    SyncTask(id, Autopilot.Core.Config.SyncEvents.Started, "started");
                     running[Work(id, unattended, (w, k) => Reserve(w, k), decisions, bugs, cleanedUp, () => Interlocked.Increment(ref decisionsMade), Record, AheadWaitAsync, stopNow.Token)] = (id, started, slot);
                 }
             }
@@ -804,6 +853,29 @@ public sealed class PoolRunner(
                         BucketNeedsHuman or BucketParked => WebhookEvents.NeedsHuman,
                         _ => WebhookEvents.Failed,
                     }, outcome.Result?.Location);
+
+                    switch (outcome.Bucket)
+                    {
+                        case BucketDone:
+                            if (!string.IsNullOrWhiteSpace(outcome.Result?.Location))
+                            {
+                                SyncTask(doneId, Autopilot.Core.Config.SyncEvents.PullRequest, "pull-request", outcome.Result?.BranchName, outcome.Result?.Location);
+                            }
+
+                            SyncTask(doneId, Autopilot.Core.Config.SyncEvents.Merged, "merged", outcome.Result?.BranchName, outcome.Result?.Location, outcome.Message);
+                            SyncTask(doneId, Autopilot.Core.Config.SyncEvents.Done, "done", outcome.Result?.BranchName, outcome.Result?.Location);
+                            break;
+                        case BucketNeedsHuman:
+                        case BucketParked:
+                            SyncTask(doneId, Autopilot.Core.Config.SyncEvents.NeedsHuman, "needs-human", outcome.Result?.BranchName, outcome.Result?.Location,
+                                outcome.Message ?? outcome.Result?.Message);
+                            break;
+                        default:
+                            SyncTask(doneId, Autopilot.Core.Config.SyncEvents.Failed, "failed", outcome.Result?.BranchName, outcome.Result?.Location,
+                                outcome.Message ?? outcome.Result?.Message);
+                            break;
+                    }
+
                     break;
             }
         }
@@ -1118,7 +1190,8 @@ public sealed class PoolRunner(
                 var tasks = _options.Tasks!;
                 var info = await tasks.DescribeAsync(id, token).ConfigureAwait(false);
                 string? NoPause(string? task, string kind) => Reserve(task, kind, pause: false);
-                var verdict = await AnswerAsync(id, info, triage.Detail, master, config, NoPause, decisions,
+                var parsed = Autopilot.Core.Tasks.TriageQuestion.Resolve(triage.Detail, triage.Options, triage.Recommended);
+                var verdict = await AnswerAsync(id, info, triage.Detail, parsed.Options, parsed.Recommended is { } zero ? zero + 1 : null, master, config, NoPause, decisions,
                     () => Interlocked.Increment(ref decisionsMade), tasks, token).ConfigureAwait(false);
                 if (verdict.Stop is not null || verdict.Down is not null)
                 {
@@ -1632,9 +1705,14 @@ public sealed class PoolRunner(
 
             var info = await tasks.DescribeAsync(id, ct).ConfigureAwait(false);
             AnswerVerdict verdict;
+            IReadOnlyList<string> askedOptions;
+            int? askedRecommended;
             try
             {
-                verdict = await AnswerAsync(id, info, triage.Detail, master, config, reserve, decisions, nextDecision, tasks, ct).ConfigureAwait(false);
+                var parsed = Autopilot.Core.Tasks.TriageQuestion.Resolve(triage.Detail, triage.Options, triage.Recommended);
+                askedOptions = parsed.Options;
+                askedRecommended = parsed.Recommended is { } zeroBased ? zeroBased + 1 : null;
+                verdict = await AnswerAsync(id, info, triage.Detail, parsed.Options, parsed.Recommended is { } zero ? zero + 1 : null, master, config, reserve, decisions, nextDecision, tasks, ct).ConfigureAwait(false);
             }
             catch (InvalidOperationException ex)
             {
@@ -1680,6 +1758,14 @@ public sealed class PoolRunner(
                 return doneAfter;
             }
 
+            // Autopilot mode: the master's answer did not settle it, so the question's safe default is recorded as an assumption
+            // and the task goes on instead of parking (ADR 0034).
+            if (await ApplyDefaultAsync(triage, info, askedOptions, askedRecommended, verdict.Category, config, decisions, tasks).ConfigureAwait(false))
+            {
+                _options.State?.ClearMasterAnswers(id);
+                return null;
+            }
+
             // Each answer that leaves the task needs-human counts; at the cap the park says the master stops here.
             var leftOpen = _options.State?.CountMasterAnswerLeftOpen(id) ?? 1;
             return NotReadyPark(verdict.Category, leftOpen >= ParkTexts.MaxMasterAnswers
@@ -1693,6 +1779,67 @@ public sealed class PoolRunner(
             _options.TaskLock?.TriageHolder(projectKey, id) is { } holder
                 ? NotReadyPark(null, $"Waiting: the triage of this task is running in {holder.Owner} (process {holder.Pid}) and no stored result exists yet. Run the pool again when it has finished.")
                 : null;
+
+        // Autopilot mode only. True when the question's default option was written into the task as an assumption and a
+        // self-answered decision with Undo was stored; false (and nothing written) for every exemption: a category that is
+        // always a person's, a question about security or authentication, a task that touches a risk path.
+        async Task<bool> ApplyDefaultAsync(PoolTriage again, PoolTaskInfo? before, IReadOnlyList<string> askedOptions, int? askedRecommended,
+            string? category, PoolConfig config, List<PoolDecision> decisions, IPoolTasks tasks)
+        {
+            var settings = PoolSettingsResolver.Resolve(config, _options.State?.Override(), _options.State?.AutopilotMode());
+            if (settings.AnswerHumanQuestions?.Value != true)
+            {
+                return false;
+            }
+
+            // The question as the second triage asks it; the first one when it lists no options.
+            var options = askedOptions;
+            var recommended = askedRecommended;
+            try
+            {
+                var parsed = Autopilot.Core.Tasks.TriageQuestion.Resolve(again.Detail, again.Options, again.Recommended);
+                if (parsed.Options.Count > 0 && parsed.Recommended is { } zero)
+                {
+                    options = parsed.Options;
+                    recommended = zero + 1;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // Keep the first question.
+            }
+
+            if (recommended is not { } option || option < 1 || option > options.Count)
+            {
+                return false;
+            }
+
+            var info = await tasks.DescribeAsync(id, ct).ConfigureAwait(false) ?? before;
+            IReadOnlyList<string> person = [.. PoolCategories.All, .. config.AlwaysAsk, .. settings.StayHuman?.Value ?? config.Master.StayHuman];
+            if ((category is not null && person.Contains(category, StringComparer.OrdinalIgnoreCase))
+                || (info?.Topic is { } topic && person.Contains(topic, StringComparer.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+
+            var text = $"{info?.Title}\n{info?.Body}\n{again.Detail}\n{string.Join('\n', options)}";
+            var writePaths = info is { PathSource: not PathSource.Project } ? info.Paths : [];
+            if (MasterGuard.IsSecurityOrAuth(text) || MasterGuard.TouchesRiskPath(writePaths, _options.RiskPaths?.Invoke() ?? []))
+            {
+                return false;
+            }
+
+            const string why = "The master's answer did not settle the question, so the question's safe default was applied (Autopilot mode).";
+            await tasks.AnswerAsync(id, MasterGuard.AssumedLine(option, options, why), ct).ConfigureAwait(false);
+            await tasks.AcceptAssumptionAsync(id, $"Ready by an assumption: option {option}.", ct).ConfigureAwait(false);
+            lock (decisions)
+            {
+                decisions.Add(Store(id, DecisionKinds.Answer, again.Detail, $"option {option} — {options[option - 1].Trim().ReplaceLineEndings(" ")}", why,
+                    category ?? PoolCategories.Other, selfAnsweredForHuman: true));
+            }
+
+            return true;
+        }
 
         Processed NotReadyPark(string? category, string reason) =>
             Parked(new ImplementResult(id, ImplementOutcome.NotReady, reason), category, reason);
@@ -1736,7 +1883,7 @@ public sealed class PoolRunner(
     private sealed record AnswerVerdict(string? Park, string? Category, string? Stop = null, string? Down = null);
 
     private async Task<AnswerVerdict> AnswerAsync(
-        string id, PoolTaskInfo? info, string question, IPoolMaster master, PoolConfig config,
+        string id, PoolTaskInfo? info, string question, IReadOnlyList<string> options, int? recommended, IPoolMaster master, PoolConfig config,
         Func<string?, string, string?> reserve, List<PoolDecision> decisions, Func<int> nextDecision, IPoolTasks tasks, CancellationToken ct)
     {
         // Autopilot mode (off by default): the categories in stayHuman stay parked, the other always-ask ones may be answered.
@@ -1784,14 +1931,14 @@ public sealed class PoolRunner(
             return new AnswerVerdict(null, null, problem);
         }
 
-        var answer = await master.DecideAsync(new MasterQuestion(id, info?.Title ?? id, info?.Body ?? string.Empty, question), ct).ConfigureAwait(false);
+        var answer = await master.DecideAsync(new MasterQuestion(id, info?.Title ?? id, info?.Body ?? string.Empty, question, options, recommended), ct).ConfigureAwait(false);
         if (answer.Failure is { } failure && InfrastructureErrors.Classify(failure) is not null)
         {
             // The master could not run (usage limit, sign-in): the question was not answered, so nothing is parked.
             return new AnswerVerdict(null, null, Down: failure);
         }
 
-        if (MasterGuard.ParkReason(answer, alwaysAsk) is { } park)
+        if (MasterGuard.ParkReason(answer, alwaysAsk, options) is { } park)
         {
             return new AnswerVerdict(park, answer.Category);
         }
@@ -1801,7 +1948,7 @@ public sealed class PoolRunner(
             selfCategory = answer.Category;
         }
 
-        var line = MasterGuard.AnswerLine(answer, answer.Reason);
+        var line = MasterGuard.AnswerLine(answer, answer.Reason, options);
         await tasks.AnswerAsync(id, line, ct).ConfigureAwait(false);
         lock (decisions)
         {

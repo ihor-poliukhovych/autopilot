@@ -575,6 +575,11 @@ public sealed partial class AutopilotPipeline
                 }
                 catch (Exception ex)
                 {
+                    if (ex is Facts.GateTimedOutException timedOut)
+                    {
+                        await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), timedOut.Log, CancellationToken.None).ConfigureAwait(false);
+                    }
+
                     gateStep?.End(false, ex.Message);
                     throw;
                 }

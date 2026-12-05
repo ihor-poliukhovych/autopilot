@@ -262,6 +262,14 @@ internal static class Endpoints
         });
         project.MapGet("/inbox/answered", (string key, bool? all, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAnsweredAsync(p.Get(key), ct, all == true));
 
+        // The last deliveries of the sync.onChange command, newest first (the project Settings page).
+        project.MapGet("/sync/log", (string key, ProjectScopes p) =>
+        {
+            var scope = p.Get(key);
+            var outbox = new Autopilot.Core.Sync.SyncOutbox(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(scope.Project.RepositoryFolder, scope.DataFolder));
+            return Autopilot.Core.Sync.SyncLog.Last(outbox, 20);
+        });
+
         // ----- knowledge base proposals -----
         var kb = project.MapGroup("/kb/proposals");
         kb.MapGet("/", (string key, ProjectScopes p, KbOperations k) => k.Pending(p.Get(key)));
@@ -380,6 +388,32 @@ internal static class Endpoints
             http.Response.Headers.XContentTypeOptions = "nosniff";
             return Results.Content(File.ReadAllText(file), "text/html; charset=utf-8");
         });
+        project.MapGet("/tasks/{id}/mockup", async (string key, string id, ProjectScopes p, HttpContext http, CancellationToken ct) =>
+        {
+            var html = await TaskMockups.ReadAsync(p.Get(key), id, ct).ConfigureAwait(false)
+                ?? throw new NotFoundException($"Task {id} has no mockup on its branches.");
+            http.Response.Headers.ContentSecurityPolicy = TaskMockups.Policy;
+            http.Response.Headers.XContentTypeOptions = "nosniff";
+            return Results.Content(html, "text/html; charset=utf-8");
+        });
+        project.MapGet("/runs/{id:long}/diff-lines", async (string key, long id, ProjectScopes p, CancellationToken ct) =>
+            await DiffLineOperations.DiffLinesAsync(p.Get(key), id, ct).ConfigureAwait(false));
+        project.MapPost("/runs/{id:long}/line-comments", async (string key, long id, LineCommentBody b, ProjectScopes p, CancellationToken ct) =>
+            Results.Created($"/api/projects/{key}/runs/{id}/line-comments", await DiffLineOperations.AddAsync(p.Get(key), id, b, ct).ConfigureAwait(false)));
+        project.MapPost("/line-comments/{commentId}/mirror", async (string key, string commentId, ProjectScopes p, CancellationToken ct) =>
+            await DiffLineOperations.MirrorAsync(p.Get(key), commentId, ct).ConfigureAwait(false));
+        project.MapGet("/tasks/{taskId}/line-comments", (string key, string taskId, ProjectScopes p) => DiffLineOperations.List(p.Get(key), taskId));
+        project.MapPut("/line-comments/{commentId}", (string key, string commentId, LineCommentEdit b, ProjectScopes p) =>
+            DiffLineOperations.Edit(p.Get(key), commentId, b));
+        project.MapDelete("/line-comments/{commentId}", (string key, string commentId, ProjectScopes p) =>
+        {
+            DiffLineOperations.Delete(p.Get(key), commentId);
+            return Results.NoContent();
+        });
+        project.MapGet("/tasks/{taskId}/rework-state", (string key, string taskId, long runId, ProjectScopes p) =>
+            DiffLineOperations.State(p.Get(key), taskId, runId));
+        project.MapPost("/tasks/{taskId}/rework", (string key, string taskId, ReworkBody b, ProjectScopes p, WebUiOptions o) =>
+            Results.Accepted(null, DiffLineOperations.StartRework(p.Get(key), o, taskId, b)));
         project.MapPost("/runs/{id:long}/decision", (string key, long id, DecisionBody b, ProjectScopes p, RunOperations r) =>
             new { recorded = r.Decide(p.Get(key), id, b.Decision ?? string.Empty) });
         project.MapGet("/jobs/{id}", (string key, string id, ProjectScopes p, RunOperations r, CancellationToken ct) => r.JobAsync(p.Get(key), id, ct));

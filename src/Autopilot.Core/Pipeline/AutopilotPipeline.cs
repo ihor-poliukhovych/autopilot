@@ -234,7 +234,26 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
     }
 
-    public async Task<ImplementResult> ImplementAsync(string workItemId, CancellationToken ct)
+    /// <summary>
+    /// The review points of a rework instruction: its bullet lines (each comment prefixed with file:line), or the whole text
+    /// as one point when it has none. They reach the implementer like the findings of REJECTED.md.
+    /// </summary>
+    public static IReadOnlyList<string> ReworkFindings(string instruction)
+    {
+        var bullets = instruction.ReplaceLineEndings("\n").Split('\n')
+            .Where(l => l.StartsWith("- ", StringComparison.Ordinal) && l.Length > 2)
+            .Select(l => l[2..])
+            .ToList();
+        return bullets.Count > 0 ? bullets : [instruction.Trim()];
+    }
+
+    /// <summary>
+    /// Runs the pipeline for one item. With <paramref name="reworkInstruction"/> it continues on the task's existing branch
+    /// (no 'branch already exists' failure, no clean start) and the instruction is what the implementer must fix.
+    /// </summary>
+    public Task<ImplementResult> ImplementAsync(string workItemId, CancellationToken ct) => ImplementAsync(workItemId, ct, null);
+
+    public async Task<ImplementResult> ImplementAsync(string workItemId, CancellationToken ct, string? reworkInstruction)
     {
         if (!ProjectPaths.IsValidId(workItemId))
         {
@@ -284,7 +303,14 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         var branch = _config.BranchPrefix + id;
-        if (await _git.BranchExistsAsync(branch, ct).ConfigureAwait(false))
+        var rework = !string.IsNullOrWhiteSpace(reworkInstruction);
+        var branchExists = await _git.BranchExistsAsync(branch, ct).ConfigureAwait(false);
+        if (rework && !branchExists)
+        {
+            return new ImplementResult(id, ImplementOutcome.Failed, $"A rework needs the existing branch {branch}, and it does not exist.", branch);
+        }
+
+        if (!rework && branchExists)
         {
             return new ImplementResult(id, ImplementOutcome.Failed,
                 $"Branch {branch} already exists from an earlier run. Review it, then delete it with 'git branch -D {branch}' to try again.", branch);
@@ -322,7 +348,21 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         var worktree = Path.Combine(options.WorktreeRoot, id);
         await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
-        var created = await CreateWorktreeAsync(run, branch, baseCommit, worktree, runFolder, context, previousFindings, saved, ct).ConfigureAwait(false);
+        CreatedWorktree created;
+        if (rework)
+        {
+            // The earlier checkpoint belongs to the finished run; the comments are the only open points.
+            saved = null;
+            Write($"{id}: rework: continuing on the existing branch {branch}");
+            await _git.AddWorktreeOnBranchAsync(worktree, branch, ct).ConfigureAwait(false);
+            previousFindings = [.. ReworkFindings(reworkInstruction!)];
+            created = new CreatedWorktree(new PromptLibrary.RetryContinuation(1, previousFindings), null);
+        }
+        else
+        {
+            created = await CreateWorktreeAsync(run, branch, baseCommit, worktree, runFolder, context, previousFindings, saved, ct).ConfigureAwait(false);
+        }
+
         if (created.Failure is not null)
         {
             return new ImplementResult(id, ImplementOutcome.Failed, created.Failure, branch, runFolder);
@@ -826,6 +866,10 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 selfReview = sliceReview;
             }
 
+            // What the implementer says when it changes nothing: its claim that the goal is met, else its own summary. Advice only.
+            var claim = OutputParser.TryParseAlreadyDone(run, out var alreadyDone) ? alreadyDone : null;
+            var noChangeReason = NoChangeReason(claim, sliceReview);
+
             // The slice is too big: instead of failing it, the implementer split it. The plan is replaced from this slice on, the
             // work of this round stays in the worktree for the smaller slice, and the round runs again. Logged on the task.
             if (replans < ReplannedSlices.MaxReplans && OutputParser.TryParseReplan(run, out var replan))
@@ -875,7 +919,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 if (checks is not null)
                 {
                     await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct, dropRunOutput: true).ConfigureAwait(false);
-                    return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Rejected, checks.Summary + " (also after one more round)", carried).ConfigureAwait(false), null, 0);
+                    return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Rejected, checks.Summary + " (also after one more round)" + (claim is null ? string.Empty : $"; the implementer had said the slice was already done: {noChangeReason}"), carried).ConfigureAwait(false), null, 0);
                 }
             }
 
@@ -888,11 +932,27 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                     || await _git.HasCommitMessageAsync(branch, "^" + Regex.Escape(step.Label) + @" \(not finished", ct).ConfigureAwait(false);
                 if (!onBranch)
                 {
-                    return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Rejected, "the implementer made no changes", carried).ConfigureAwait(false), null, 0);
-                }
+                    // Nothing left to do is not a failure when the implementer says so with evidence that code re-checks, and the
+                    // build and tests above passed. Anything else is today's failure, now with the implementer's reason (D-079).
+                    var problem = claim is null ? "no claim" : VerifyEvidence(worktree, claim.Evidence);
+                    if (claim is null || problem is not null)
+                    {
+                        var what = claim is null
+                            ? "the implementer made no changes"
+                            : $"the implementer made no changes and said the slice was already done, but its evidence did not check out ({problem})";
+                        return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Rejected, what + (noChangeReason is null ? string.Empty : $"; its reason: {noChangeReason}"), carried).ConfigureAwait(false), null, 0);
+                    }
 
-                // The kept branch already held the whole slice: the marker still has to be on the branch, or the next run does the slice again.
-                await _git.CommitAllOrEmptyAsync(worktree, SliceCommitMessage(item, step, done: true), ct, dropRunOutput: true).ConfigureAwait(false);
+                    await _git.CommitAllOrEmptyAsync(worktree, SliceCommitMessage(item, step, done: true, claim), ct, dropRunOutput: true).ConfigureAwait(false);
+                    var found = string.Join(", ", claim.Evidence.Take(MaxEvidenceShown).Select(e => $"{e.File}:{e.Line}"));
+                    Write($"{id}: {step.Label} was already done by an earlier slice: no changes ({claim.Reason}; {found})");
+                    await LogOnTaskAsync(id, $"Slice {number} of {plan.Count} done without changes: already done by an earlier slice.", $"{claim.Reason}\n{found}", ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    // The kept branch already held the whole slice: the marker still has to be on the branch, or the next run does the slice again.
+                    await _git.CommitAllOrEmptyAsync(worktree, SliceCommitMessage(item, step, done: true), ct, dropRunOutput: true).ConfigureAwait(false);
+                }
             }
 
             Write($"{id}: {step.Label} committed, build and tests pass");
@@ -914,6 +974,49 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         return new SlicedRun(null, selfReview, triage.ReviewEachSlice ? plan.Count : 1);
+    }
+
+    private const int MaxEvidenceShown = 5;
+    private const int MaxReasonChars = 400;
+
+    /// <summary>Why the implementer changed nothing, for the park reason: its claim, else its summary and doubts. Null when it said nothing.</summary>
+    internal static string? NoChangeReason(SliceAlreadyDone? claim, SelfReview? review)
+    {
+        var text = claim is not null
+            ? claim.Reason
+            : review is null ? string.Empty : string.Join(" ", new[] { review.Summary }.Concat(review.Doubts));
+        text = Regex.Replace(text, @"\s+", " ").Trim();
+        return text.Length == 0 ? null : text.Length <= MaxReasonChars ? text : text[..MaxReasonChars] + "...";
+    }
+
+    /// <summary>
+    /// Re-checks the evidence of an "already done" claim against the worktree: every file exists inside it (and is not in .git)
+    /// and has the named line. Null when all of it checks out, else what did not.
+    /// </summary>
+    internal static string? VerifyEvidence(string worktree, IReadOnlyList<AlreadyDoneEvidence> evidence)
+    {
+        var root = Path.GetFullPath(worktree).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        foreach (var e in evidence)
+        {
+            var full = Path.GetFullPath(Path.Combine(root, e.File));
+            var relative = full.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? full[root.Length..] : null;
+            if (relative is null || relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0] == ".git")
+            {
+                return $"{e.File} is not a file of the repository";
+            }
+
+            if (!File.Exists(full))
+            {
+                return $"{e.File} does not exist";
+            }
+
+            if (File.ReadLines(full).Skip(e.Line - 1).FirstOrDefault() is null)
+            {
+                return $"{e.File} has no line {e.Line}";
+            }
+        }
+
+        return null;
     }
 
     // A failing write of the task's history never stops a run.
@@ -1087,13 +1190,18 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// The commit of one slice: the task's commit message with the slice label in its body and, when the slice is done
     /// (its build and tests pass), the <see cref="SliceMarker"/> line a retry looks for.
     /// </summary>
-    private string SliceCommitMessage(WorkItem item, PromptLibrary.SliceStep step, bool done)
+    private string SliceCommitMessage(WorkItem item, PromptLibrary.SliceStep step, bool done, SliceAlreadyDone? alreadyDone = null)
     {
         var message = CommitMessages.Build(_config.CommitStyle, item, 1);
         var split = message.IndexOf("\n\n", StringComparison.Ordinal);
         var header = split >= 0 ? message[..split] : message;
         var footer = split >= 0 ? message[(split + 2)..] + "\n" : string.Empty;
         var body = done ? step.Label : $"{step.Label} (not finished: the run or its build and tests failed)";
+        if (alreadyDone is not null)
+        {
+            body += $"\n\nAlready done by an earlier slice, no changes: {string.Join(", ", alreadyDone.Evidence.Take(MaxEvidenceShown).Select(e => $"{e.File}:{e.Line}"))}";
+        }
+
         return $"{header}\n\n{body}\n\n{footer}{(done ? SliceMarker(item.Id, step.Number, step.Plan.Count) : string.Empty)}".TrimEnd();
     }
 

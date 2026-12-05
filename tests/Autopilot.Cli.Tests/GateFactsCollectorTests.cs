@@ -323,6 +323,70 @@ public sealed class GateFactsCollectorTests
         Assert.Matches("^[0-9a-f]{32}$", key);
     }
 
+    private static string Slow => OperatingSystem.IsWindows() ? "ping -n 30 127.0.0.1 > nul" : "sleep 30";
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_build_or_test_command_that_times_out_stops_the_gate_as_an_infrastructure_error(bool testTimesOut)
+    {
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        using var cache = new TempFolder();
+        var commit = await repo.Git.GetCommitAsync("main");
+        var config = new AutopilotConfig
+        {
+            Commands = new CommandsConfig { Build = testTimesOut ? "echo built" : Slow, Test = testTimesOut ? Slow : "echo tested" },
+        };
+        var collector = new GateFactsCollector(repo.Git, config, repo.WorktreeRoot)
+        {
+            BaseCacheFolder = cache.Path,
+            CommandTimeoutOverride = TimeSpan.FromSeconds(2),
+        };
+
+        var ex = await Assert.ThrowsAsync<GateTimedOutException>(() => collector.CollectAsync("001", commit, commit, NoEvidence, CancellationToken.None));
+
+        Assert.Contains("The gate timed out after", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("timed out", ex.Log, StringComparison.Ordinal);
+        // The pool treats it like any infrastructure error: the task stays queued, no retry is used.
+        var failure = Autopilot.Core.Pool.AgentFailure.Describe(ex.Message);
+        Assert.True(failure.Environment);
+        Assert.StartsWith("The gate timed out after", failure.Reason, StringComparison.Ordinal);
+        Assert.Equal(Autopilot.Core.Config.StepFailureKind.Network,
+            Autopilot.Core.Pool.StepFailures.Classify(new Autopilot.Core.Pipeline.ImplementResult("001", Autopilot.Core.Pipeline.ImplementOutcome.Failed, ex.Message)));
+        // A timed out run is never kept as a base result.
+        Assert.Empty(Directory.GetFiles(cache.Path));
+        Assert.Empty(Directory.GetDirectories(repo.WorktreeRoot));
+    }
+
+    [Fact]
+    public async Task The_command_timeout_comes_from_the_gate_config_and_defaults_to_30_minutes()
+    {
+        using var repo = await TestRepo.CreateAsync(Files(Trx(1, 0)));
+        var defaults = new GateFactsCollector(repo.Git, new AutopilotConfig(), repo.WorktreeRoot);
+        var configured = new GateFactsCollector(repo.Git, new AutopilotConfig { Gate = new GateConfig { CommandTimeoutMinutes = 75 } }, repo.WorktreeRoot);
+        var overridden = new GateFactsCollector(repo.Git, new AutopilotConfig { Gate = new GateConfig { CommandTimeoutMinutes = 75 } }, repo.WorktreeRoot)
+        {
+            CommandTimeoutOverride = TimeSpan.FromMinutes(5),
+        };
+
+        Assert.Equal(TimeSpan.FromMinutes(30), defaults.CommandTimeout);
+        Assert.Equal(TimeSpan.FromMinutes(75), configured.CommandTimeout);
+        Assert.Equal(TimeSpan.FromMinutes(5), overridden.CommandTimeout);
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(-5, true)]
+    [InlineData(1441, true)]
+    [InlineData(1, false)]
+    [InlineData(1440, false)]
+    public void Gate_command_timeout_minutes_must_be_between_1_and_1440(int minutes, bool invalid)
+    {
+        var problems = ConfigLoader.Validate(new AutopilotConfig { Gate = new GateConfig { CommandTimeoutMinutes = minutes } });
+
+        Assert.Equal(invalid, problems.Any(p => p.StartsWith($"gate.commandTimeoutMinutes is {minutes}.", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public async Task Summary_text_without_trx_leaves_the_counts_unknown()
     {

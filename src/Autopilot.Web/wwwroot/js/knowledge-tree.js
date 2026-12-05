@@ -17,7 +17,10 @@ export function flattenEntries(roots) {
   const out = [];
   const walk = n => {
     if (!n) return;
-    if (n.type === 'entry') out.push({ path: n.path, title: n.title || n.name, kind: n.kind || 'note', tags: n.tags || [] });
+    if (n.type === 'entry') {
+      const summary = typeof n.summary === 'string' && n.summary.trim() ? n.summary.trim() : null;
+      out.push({ path: n.path, title: n.title || n.name, kind: n.kind || 'note', tags: n.tags || [], summary });
+    }
     for (const c of n.children || []) walk(c);
   };
   for (const r of roots || []) walk(r);
@@ -95,15 +98,20 @@ export function renderKbTree(box, opts) {
     if (!open) continue;
     for (const e of g.entries) {
       const selected = e.path === opts.selected;
+      const summary = typeof e.summary === 'string' && e.summary.trim() ? e.summary.trim() : null;
       box.append(h('div', {
-        class: 'tree-row tree-entry' + (selected ? ' selected' : ''), role: 'treeitem', tabindex: '0', 'aria-level': '2', 'aria-selected': String(selected),
+        class: 'tree-row tree-entry' + (summary ? ' has-summary' : '') + (selected ? ' selected' : ''), role: 'treeitem', tabindex: '0', 'aria-level': '2', 'aria-selected': String(selected),
         'aria-current': selected ? 'page' : null,
-        'data-path': e.path, title: e.path, style: '--depth:1',
+        'data-path': e.path, title: summary || e.path, style: '--depth:1',
         onclick: () => onSelect(e.path),
         onkeydown: ev => { if (ev.target === ev.currentTarget && ev.key === 'Enter') onSelect(e.path); },
       },
       icon('entry'),
-      h('span', { class: 'tree-title' }, e.title),
+      summary
+        ? h('span', { class: 'kb-entry-text' },
+          h('span', { class: 'tree-title' }, e.title),
+          h('span', { class: 'kb-entry-summary' }, summary))
+        : h('span', { class: 'tree-title' }, e.title),
       opts.pendingPaths?.has(e.path) ? h('span', { class: 'tree-tag', 'data-part': 'kb-pending-tag' }, opts.pendingLabel || 'Pending') : null,
       e.tags.slice(0, 2).map(t => h('span', { class: 'tree-tag' }, t))));
     }

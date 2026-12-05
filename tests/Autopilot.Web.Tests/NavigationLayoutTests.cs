@@ -187,10 +187,11 @@ public sealed class NavigationLayoutTests
         // Only code and log blocks (pre) may scroll inside themselves; no other rule may set overflow auto/scroll.
         // The one exception is the body of the pool settings modal (#618): a modal is fixed over the page, so on a short
         // or 375px screen the page cannot scroll it; its own body scrolls between the fixed header and the Save row.
+        // Task 213: a file block of the Changed lines section (.lc-file) scrolls long diff lines sideways inside itself.
         foreach (var rule in Regex.Matches(css, @"([^{}]+)\{([^{}]*)\}").Select(m => (Sel: m.Groups[1].Value.Trim(), Body: m.Groups[2].Value)))
         {
             if (Regex.IsMatch(rule.Body, @"overflow(-x|-y)?:\s*(auto|scroll)"))
-                Assert.True(rule.Sel is "pre" or ".pool-dlg-body", "inner scroll on: " + rule.Sel);
+                Assert.True(rule.Sel is "pre" or ".pool-dlg-body" or ".lc-file", "inner scroll on: " + rule.Sel);
         }
         Assert.DoesNotMatch(@"max-height:\s*calc\(100vh", css);
         Assert.Matches(@"\.tabs\s*\{[^}]*flex-wrap: wrap", css);

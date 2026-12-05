@@ -3,8 +3,8 @@ title: How the pool runs tasks side by side
 kind: feature
 tags: [pool, gate, integration-branch, triage]
 status: current
-updated: 2026-11-29
-sources: [565, 566]
+updated: 2026-12-03
+sources: [565, 566, 693]
 roles: [triage, implementer, reviewer]
 ---
 # How the pool runs tasks side by side
@@ -50,6 +50,12 @@ A slice goes through every layer it needs and builds and passes on its own; laye
 - **Work already on the branch.** A slice where the implementer changes nothing passes when the branch already holds a
   "not finished" commit of that slice (or the run continues a kept branch) and the slice's build and tests pass. No changes
   and no earlier commits is still a failure ("the implementer made no changes").
+- **A slice with nothing left to do (task 693, D-079).** When the implementer changes nothing, it may answer
+  `alreadyDone` with a reason and evidence (file and line). Code re-checks that each file exists in the worktree
+  (not outside it, not in `.git`) and has the line; the slice's build and tests have already passed. Then the slice is
+  done without changes: an empty commit carries the slice marker and "Already done by an earlier slice", the run log and
+  the task history say so, and the plan goes on, also from the last slice to the gate. Without a claim, or with evidence
+  that does not check out, the slice fails as before, and the park reason now holds the implementer's own reason.
 - **Run output in the commit.** `TestResults/`, `*.trx`, `coverage*` and `*.log` are added to `info/exclude` when a
   worktree is made (`GitClient.ExcludeRunOutputAsync`), and every commit of a run unstages files of those kinds. The
   implementer prompt says to write run output to the system temp folder.

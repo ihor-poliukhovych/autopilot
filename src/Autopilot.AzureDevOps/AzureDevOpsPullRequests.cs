@@ -49,6 +49,33 @@ public sealed class AzureDevOpsPullRequests(AzureDevOpsClient client, AzureDevOp
         return ToResult(updated, repository, created: false);
     }
 
+    /// <summary>Marker that identifies a line thread of Autopilot; the key is the comment id.</summary>
+    internal static string LineThreadMarker(string key) => $"<!-- autopilot:line-comment:{key} -->";
+
+    public async Task<bool> PostLineThreadAsync(int pullRequestId, string filePath, int line, string side, string text, string key, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        if (side is not ("new" or "old"))
+        {
+            throw new ArgumentException("The side must be \"new\" or \"old\".", nameof(side));
+        }
+
+        var repository = await GetRepositoryAsync(ct).ConfigureAwait(false);
+        var marker = LineThreadMarker(key);
+        var threads = await client.GetPullRequestThreadsAsync(repository.Id, pullRequestId, ct).ConfigureAwait(false);
+        if (threads.Any(t => t.Comments.Any(c => c.Content?.Contains(marker, StringComparison.Ordinal) == true)))
+        {
+            return false;
+        }
+
+        // The text is encoded, so it can neither forge the marker nor inject markup into the thread.
+        var content = System.Net.WebUtility.HtmlEncode(AzureDevOpsPublisher.Cut(text)) + "\n\n" + marker;
+        await client.CreateLineThreadAsync(repository.Id, pullRequestId, filePath, line, side == "old", content, ct).ConfigureAwait(false);
+        return true;
+    }
+
     private async Task<AdoRepository> GetRepositoryAsync(CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(settings.Repository))

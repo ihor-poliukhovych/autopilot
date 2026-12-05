@@ -104,4 +104,14 @@ public sealed class ResearchRunnerTests : IDisposable
         Assert.Equal(["a"], result.UnreadSources);
         Assert.Equal("ok", Assert.Single(result.Proposals).Title);
     }
+
+    [Fact]
+    public void A_proposal_keeps_its_acceptance_tests_and_drops_empty_ones()
+    {
+        using var doc = JsonDocument.Parse("""{"report":"r","unreadSources":[],"proposals":[{"title":"ok","description":"d","acceptanceTests":["A test with 3 files gives 3 lines."," ",7]}]}""");
+
+        var result = ResearchRunner.Parse(doc.RootElement, out _);
+
+        Assert.Equal(["A test with 3 files gives 3 lines."], Assert.Single(result.Proposals).AcceptanceTests);
+    }
 }

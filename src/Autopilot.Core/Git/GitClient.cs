@@ -351,6 +351,14 @@ public sealed class GitClient
     public Task<int> CountCommitsAsync(string baseRevision, string headRevision, CancellationToken ct = default) =>
         CountAsync($"{baseRevision}..{headRevision}", ct);
 
+    /// <summary>Runs <c>git worktree add &lt;path&gt; &lt;branch&gt;</c>: checks out a branch that already exists.</summary>
+    public async Task AddWorktreeOnBranchAsync(string path, string branch, CancellationToken ct = default)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        await EnsureLongPathsAsync(ct).ConfigureAwait(false);
+        await RunCheckedAsync(RepositoryPath, ["-c", "core.longpaths=true", "worktree", "add", path, branch], ct).ConfigureAwait(false);
+    }
+
     /// <summary>Creates a local branch at a revision without checking it out.</summary>
     public Task CreateBranchAsync(string branch, string startPoint, CancellationToken ct = default) =>
         RunCheckedAsync(RepositoryPath, ["branch", branch, startPoint], ct);

@@ -408,7 +408,7 @@ stage and how long it has run.
 
 Consequences: one more read of the pool slots per list read (a small table).
 
-## D-045 Opening a task never moves the list (accepted, 2026-11-29)
+## D-045 Opening a task never moves the list (superseded by D-083, 2026-12-04)
 
 In a long Pipeline or Tasks list, a click on a task opened its panel at the top of the right column, far above the
 row. A panel taller than the screen does not stick, so nothing seemed to happen until the person scrolled up, and the
@@ -521,7 +521,6 @@ answered (`InboxApiTests`).
 
 Consequences: the Inbox draws its own question card (`inbox.js`); the Pipeline panel keeps `needs.js`. Both store the
 same answer text ("Option A: ..."), though the Inbox shows the options as 1, 2, 3.
-
 
 ## D-053 The Tasks page: shared filter chips over the loaded list, list 1 : panel 2 (accepted, 2026-11-29)
 
@@ -1117,3 +1116,224 @@ Slice 2 (same task), also decided here:
 - **Counts follow the release.** The Pool task list and its counts take `?release=`; a finished task that is no longer
   open has no readable release and shows under "All releases" only. The project switcher counts (Inbox and running)
   use each project's remembered choice, or the current release when none was made.
+
+## D-077 A secret goes only to its own host, checked in code (accepted, 2026-12-03)
+
+Context: task 28. A person listed each secret and the one host it may reach and confirmed the agent may build the checks. Same record as ADR 0032; the table is `docs/SECRETS.md`.
+
+Decision:
+
+- **One check in code.** `OutboundHostGuard` compares the host of the target address with the allowed host before the request is built (https only, loopback http for local fakes). A mismatch is refused and nothing is sent.
+- **Redirects are never followed.** Clients that send a secret have automatic redirects off, a 3xx answer is an error, git runs with `http.followRedirects=false`.
+- **Hosts.** Azure DevOps token and git header: the `organizationUrl` host. Service principal client secret: `login.microsoftonline.com` only (no sovereign clouds, not configurable). GitHub token: `api.github.com` or the host of the `HttpClient` base address. Webhook address: its own configured host.
+- **One refusal test per secret** (another host refused, nothing sent; redirect not followed).
+
+Consequences: a new secret needs a code check, a test and a row in the table. A secret found going to a host that is not in the table is reported, not allowed. The GitHub connector takes its `HttpClient` from the caller, who must build it with `NoRedirectHandler()`; nothing builds the connector yet.
+
+## D-078 Task events go to another system through a command hook and an outbox (accepted, 2026-12-03)
+
+Context: task 588, the outbound half of the sync with a team's own task system (task 587 is the inbound half). Record: docs/adr/0033.
+
+Decision:
+
+- `sync.onChange` (`command`, `events`) per project, off by default. Only a task with an external id and a listed event runs the command, with the event as JSON on stdin and a 10 second timeout.
+- The command's environment is `ChildEnvironment` plus the project's `passEnvironment`, nothing else.
+- Every event is written to a persistent outbox first; an idempotency key (also in the payload) stops a second delivery, also after a restart.
+- A failed delivery is retried after 5 s, 30 s, 2 min and 10 min beside the pool; the pool never waits for it. One warning and one Inbox entry for the project while it fails.
+- `autopilot sync log` and the Settings page show the last deliveries. docs/SYNC.md has the payload, an example script and the security notes (the command is trusted config, set only by the owner).
+
+Consequences: delivery is at least once, so the receiving script must use the key.
+
+## D-079 A slice with nothing left to do is done, not failed (accepted, 2026-12-03)
+
+Context: on 3 Dec 2026 three pool tasks were parked with "the implementer made no changes" twice, with no failing test
+and no review finding. The goal of the slice was already met by earlier slices, but a slice without a change counted as a
+failed attempt, the retries were used up and the task waited for a person (task 693).
+
+Decision:
+- The implementer's schema has an optional `alreadyDone` object: a `reason` and `evidence`, a list of `file` and `line`
+  (with a short `text`). It is advice: `OutputParser.TryParseAlreadyDone` reads it, and an answer without a reason or
+  without one complete evidence entry is no claim.
+- Code decides. A slice that produces no commit goes on only when there is a claim, every evidence file exists inside the
+  worktree (never in `.git`) with the named line, and the slice's build and tests, which run before the commit, passed.
+  The slice is then marked done by an empty commit with the usual slice marker and the evidence in its body. The run
+  log and the task history say "done without changes". The last slice goes on to the reviewer and the gate as any other.
+- Everything else keeps today's behaviour: the slice fails, the pool retries, then parks. The park reason now ends with
+  the implementer's own reason (its claim, else its summary and doubts, 400 characters at most). A claim followed by a
+  failing build or test keeps the one extra round and shows the claim in the stop reason.
+- A retry on a kept branch whose earlier attempt already holds the slice (D-069) is unchanged.
+
+Rejected: counting a slice done on the claim alone; running a second agent to ask whether the goal is met; a new slice
+state on the Pool page (the marker commit and the log are the record).
+
+Consequences: one more optional field in the implementer's answer, which older runs and recorded answers do not have.
+
+## D-080 A gate command that times out is an infrastructure stop, not a task failure (accepted, 2026-12-03)
+
+Context: task 694. Tasks 679 and 685 were parked for "tests failed" and "test count dropped" after the head test run hit the fixed 30 minute timeout under four busy slots. Same record as ADR 0034.
+
+Decision:
+
+- **No verdict from a timeout.** A setup, build or test command that runs out of its time throws `GateTimedOutException`: no `tests.pass`, `tests.build` or `tests.count` finding, partial result files are not read, the run is not cached as a base result.
+- **Pool treatment.** `InfrastructureErrors` recognises the text "The gate timed out after N minutes ...": the task stays queued, no retry is used, the pool pauses like for a network error.
+- **Configurable.** `gate.commandTimeoutMinutes`, default 30, 1 to 1440, refused outside that range like `roles.<role>.timeoutMinutes`.
+
+Consequences: a real hang is retried after the pause instead of rejected after two tries. Doctor keeps its own fixed build time.
+
+## D-081 Line comments on a diff are mirrored to Azure DevOps and start a rework only after a confirm (accepted, 2026-12-03)
+
+Context: task 213. A person points at lines of a run's diff and the agent reworks exactly that. The owner chose Azure
+DevOps only, and a run only after a confirm click. Full record: ADR 0035.
+
+Decision:
+
+- **The diff lines are drawn by the app**, in a "Changed lines" section under the explainer frame of the System diff
+  tab (the frame is sandboxed and cannot host an editor). GET /runs/{id}/diff-lines parses the run's branch against
+  the base branch; a branch that cannot be read is an error with a reason, never an empty list.
+- **Comments** (task, run, file, side, line, text, author, time) are kept in the project's data folder. Edit and delete
+  work until the comment is sent into a rework run; then it is read-only with the run number.
+- **The mirror is Azure DevOps only** and writes one pull request thread per comment, idempotent by the comment id. An
+  edit is not posted again; a delete removes only the local copy. A failure keeps the comment as "Not sent to PR" with
+  the reason and "Send again". Other trackers and runs without a pull request stay local, and the section says so.
+- **A rework starts only from the confirm dialog** (POST /tasks/{id}/rework with confirm and the listed comment
+  ids): one run of the same task on its existing branch (implement --rework-file), the comments as the instruction,
+  each prefixed with ile:line. The server refuses with 409 while a run of the task is active or when a listed comment
+  is already locked. Comment text is data for the agent, never a command.
+
+Consequences: a person should check that posting comment text to the pull request is acceptable for their
+organisation, and that threads do not follow edits or deletes. The run number shown on a locked comment is the id of
+the job that took it.
+
+## D-082 Research proposals stay in the feature's group (accepted, 2026-12-04)
+
+Context: a research task created its proposals as tasks without a parent, so a feature split into tasks by research
+could not be seen or run as one group; a person had to find the proposals one by one.
+
+Decision: `PipelinePoolResearch` creates each proposal as a child task: in the research task's group when it has one,
+under the research task itself when it has none. The proposals still get the label `proposal` and nothing puts them
+in the pool.
+
+Consequences: a feature is one group page (description, research task, proposals) with one "Run pool for this group".
+A group run adds only leaf tasks: a research task without a group becomes the group, so the run takes only its
+proposals; a research task inside a group is a leaf, so a person closes it before the group run, or it runs again.
+
+## D-083 One task panel at the top, and a group is found and opened like a task (accepted, 2026-12-04)
+
+Context: D-045 opened the panel level with the view. On the Tasks page the list changes shape when a task opens, so
+the panel landed in the middle of the page. A group opened in its own panel without the Pipeline and System diff
+tabs, and the Tasks search counted a group found by its number but drew no row for it.
+
+Decision: the panel always shows at the top of its column; when that top is above the screen the page scrolls up to
+it (`revealPanel` in `pipeline.js`). Tasks and Pipeline open the same tabbed panel for a task and for a group; only
+the first tab differs. The Task tab of a group is the group view (its tasks and buttons, `renderTaskTab` in
+`tasks.js`). A search that matches a group shows the group row with all its tasks. Only the search does: a chip
+(State Open, say) never keeps a whole group, so an open group shows only its tasks that pass the chips (`keptIds`).
+
+Consequences: picking a task far down a long list scrolls the page up to the panel, so the clicked row leaves the
+screen; the row stays marked and Close returns to the list. D-045 is superseded; `overflow-anchor: none` stays.
+
+## D-084 A research proposal carries its own acceptance tests (accepted, 2026-12-04)
+
+Context: the research agent wrote the acceptance tests of each proposal only in the report (`research/<n>.md` in the
+workspace, outside the repository) and the proposal task said "Acceptance tests are under task A in the report".
+Triage and the pool master read the task and the repository, never the report, so they had no contract: task 724 was
+parked for a person, and the pool master answered the other three by making up tests of its own.
+
+Decision: each proposal in the research answer has `acceptanceTests` (required in the schema), and the prompt says a
+proposal never refers to the report or to another proposal. `PipelinePoolResearch` writes them into the task as its
+`## Acceptance tests` section (`AcceptanceTestsSection.Render`).
+
+Consequences: a proposal from research is a task triage can mark agent-ready on its own. The report still lists the
+tests for a person who reads it; the task is the copy the agents work from.
+
+## D-085 Research reads the pool's integration branch in its own worktree (accepted, 2026-12-04)
+
+Context: the research agent ran in the project folder. It read untracked files there (drafts under `docs/knowledge/`
+that were never committed), and proposal 738 named them as files to change. The implementer works on the integration
+branch, where those files do not exist, so the task would park for a person.
+
+Decision: in a pool run `ResearchRunner` resolves the integration branch and runs the agent in a detached worktree of it
+(`@research-<id>` under the worktree root), removed after the run, the same way the pool master reads the branch
+(`PoolMaster`, `@master-`). Without git or a branch it keeps the project folder.
+
+Consequences: research sees exactly what the implementer will see. Work that exists only in the project folder is
+invisible to it until it is committed.
+
+## D-086 The task description shows the Spec mockup in a sandboxed frame (accepted, 2026-12-05)
+
+Context: the Spec step writes `### Mockup` with a link to `docs/design/task-<id>-mockup.html`. The link is relative, so
+the description showed it as plain text, and a person had to find the file on a branch to see the mockup.
+
+Decision: `GET /api/projects/{key}/tasks/{id}/mockup` reads that file from git (`TaskMockups`): the task's newest run
+branches first, then the pool's integration branch, then the base branch. It is served with a policy that allows no
+scripts and no requests (`default-src 'none'`, `sandbox`, `frame-ancestors 'self'`). In the description, a link whose
+target is exactly that path becomes a frame with `sandbox` (no `allow-same-origin`, no `allow-scripts`) plus a link
+that opens the page in a new tab. Other relative links stay text.
+
+Consequences: a mockup that needs JavaScript or loads pictures from the network shows without them. The Spec agent
+already draws static pages with inline styles, so nothing changes for it.
+
+## D-087 A panel shows the next step, not every action (accepted, 2026-12-05)
+
+Context: the task panel showed every action at once (Start now and Add to pool as links, Edit, Triage, Close task on
+the Task tab, Edit task and Triage again in the head, Implement now and Add to the pool in the Pipeline banner), in
+four looks and under two names for the same action, with nothing saying which one to press. The group panel had four
+equal buttons with its main one, Run pool for this group, last.
+
+Decision: one next-step bar under the title, the same on every tab: the state in a sentence, one primary button for
+the next step, a second only when there are two real choices, the rest under a ⋯ menu in a fixed order. Edit becomes a
+pencil next to the text it edits. The group panel shows its progress and "Run N ready". All panel buttons use the
+`.bt` system. The rules and the table per state are in `docs/knowledge/ui/panel-actions.md`; the drawing is
+`docs/design/panel-actions-mockup.html`.
+
+Consequences: Re-triage and Close take two clicks except when they are the next step. The panels show three new
+facts: the place in the pool queue, how long a running step runs, and a group's progress.
+
+## D-088 The Automations page uses the shared base (accepted, 2026-12-05)
+
+Context: the Automations tab (task 585, D-073) was drawn before the shared base settled. It had its own header, a table
+with small faint column titles, the old `primary` / `sm` / `danger` buttons, its own panel head, an empty state outside
+any panel, and a stray "null" text under the header when there was nothing to import (the page called the browser's
+`append` with a missing banner). It did not look like Tasks, Pipeline, Pool or Inbox.
+
+Decision: visuals only, the same fields and data. The header is the Pool page's (h1, state chips, the scheduler hint, the
+live indicator and New schedule on the right). The list is a `.panel` with the `.sort-head` column row. Every button is
+from the `.bt` system: one primary per view (Save or Create in the panel, New schedule in the empty state), Delete is
+`.bt.dz`, the days are a `.bt-seg`, the MCP servers are `.bt` toggles. The side panel is the Pipeline's (`.rp`,
+`.rp-head`, `.xbtn`, `h4.sec` for Runs). The empty state sits in a panel with the templates as `.bt` buttons. Parts that
+may be missing go through `put`. Drawing: `docs/design/automations-look-mockup.html`.
+
+Rejected: a button style of the page's own; it would make the page differ from the others again.
+
+Consequences: `AutomationsPageTests` fail when a button leaves the `.bt` system or a second primary appears. The
+automations proposed with this change (close merged tasks, pool run report, stale task triage, GitHub intake) are tasks
+763-766; they need task 762 first, because a scheduled run cannot call the Autopilot CLI today.
+
+## D-089 The tab icon is the brand ring with the gate dot (accepted, 2026-12-05)
+
+Context: the tab icon was a blue square with a white "A", unlike the blue ring the header shows as the brand. The owner
+picked one of five drawn options (the ring, the ring with a gate dot, the step dots, a heading dial, the gate dot with
+an Inbox badge).
+
+Decision: `favicon.svg` is the header's ring with a green dot inside: work that passed the gate. It uses the token
+colours, with the dark ones under `prefers-color-scheme: dark`, so it reads at 16 px on light and dark browser tabs.
+
+Rejected: the step dots and the heading dial (they blur at 16 px), and a red Inbox badge on the icon (a new behaviour;
+the Inbox tab already shows the count).
+
+Consequences: the icon follows the system theme, not the site's own theme switch. `LookBaseTests` checks its colours
+against the tokens.
+
+## D-090 The Automations form shows the fields of its trigger (accepted, 2026-12-05)
+
+Context: the form of task 585 built a Trigger select, the event fields and Why and Next step, but never put them on the
+panel, and its selects called a `sync()` that did not exist. Changing Repeats threw, the days of the week never showed,
+and an automation that runs once or on an event could be made only with the CLI. The server already took every field.
+
+Decision: the form shows Trigger under Name and only the fields of the picked trigger. A schedule: Repeats and At, and
+Days for "days of the week". Once: Date, At, Why and Next step. On an event: the event, and the label for "a task gets a
+label". The save sends what the trigger needs: repeat `none` and the date for once, the event kind (an empty one turns an
+event trigger off) and its label for an event, why and next step only for once. A group of buttons (Days, MCP servers)
+sits in a `div.f`, not a label, because a click on a label's text presses its first button.
+
+Consequences: `AutomationsPageTests` checks which fields each trigger shows and what each save sends.

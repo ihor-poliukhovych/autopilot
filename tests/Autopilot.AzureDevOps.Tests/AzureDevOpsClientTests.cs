@@ -130,6 +130,41 @@ public class AzureDevOpsClientTests
         Assert.Equal($"{Ado.Org}/Shop/_apis/git/repositories/shop-api?api-version=7.1", handler.Requests[1].Uri.AbsoluteUri);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_request_to_another_host_is_refused_and_nothing_is_sent(bool bearer)
+    {
+        var handler = new FakeHandler().On(Get, "https://evil.example/", "{}");
+        var client = Ado.Client(handler, tokens: new FixedTokenProvider(Ado.Token, bearer));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            client.SendAsync("read something", () => new HttpRequestMessage(Get, "https://evil.example/steal"), default));
+
+        Assert.Contains("evil.example", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(Ado.Token, ex.Message, StringComparison.Ordinal);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task A_redirect_to_another_host_is_not_followed()
+    {
+        var handler = new FakeHandler();
+        handler.OnSequence(Get, $"{Ado.Org}/_apis/projects/Shop", () =>
+        {
+            var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+            redirect.Headers.Location = new Uri("https://evil.example/steal");
+            return redirect;
+        });
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => Ado.Client(handler).GetProjectAsync(default));
+
+        Assert.Contains("evil.example", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(Ado.Token, ex.Message, StringComparison.Ordinal);
+        Assert.All(handler.Requests, r => Assert.Equal("dev.azure.com", r.Uri.Host));
+        Assert.Single(handler.Requests);
+    }
+
     [Fact]
     public async Task Names_with_spaces_are_escaped_in_the_path()
     {

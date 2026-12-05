@@ -16,6 +16,11 @@ public static class KbPromptSection
     public const string SkillsHeading = "## Skills";
     public const string ChecklistHeading = "## Review checklist";
     public const string AdrHeading = "## Architecture decision records";
+    public const string IndexHeading = "## Knowledge index";
+
+    /// <summary>The front matter summary, else the first non-heading body line.</summary>
+    internal static string IndexSummary(KbEntry entry) =>
+        !string.IsNullOrWhiteSpace(entry.Summary) ? entry.Summary.Trim() : Description(entry);
 
     /// <summary>Token budget of the entries placed in full in one prompt: the same size as the context setting's limit.</summary>
     public const int TokenBudget = ProjectContext.MaxChars / 4;
@@ -37,11 +42,10 @@ public static class KbPromptSection
 
         var roleName = RoleName(role);
         var chosen = Choose(entries, role);
-        var leftOut = entries.Where(e => !KbContextAssembler.IsSkill(e) && KbContextAssembler.IsChosenFor(e, roleName) && !chosen.Paths.Contains(e.Path)).ToList();
         var skills = KbContextAssembler.Skills(entries, roleName);
         var text = new StringBuilder();
 
-        if (chosen.Items.Count > 0 || leftOut.Count > 0)
+        if (chosen.Items.Count > 0)
         {
             text.AppendLine(Heading);
             text.AppendLine();
@@ -55,16 +59,22 @@ public static class KbPromptSection
                 text.AppendLine();
             }
 
-            if (leftOut.Count > 0)
-            {
-                text.AppendLine("(Some entries were left out at the size limit. Read them with kb_read.)");
-                foreach (var entry in leftOut)
-                {
-                    text.AppendLine($"- {entry.Path}");
-                }
+        }
 
-                text.AppendLine();
+        var indexed = entries.Where(e => !chosen.Paths.Contains(e.Path) && !KbContextAssembler.IsSkill(e)
+            && !string.Equals(e.Kind, KbKinds.Adr, StringComparison.OrdinalIgnoreCase) && KbContextAssembler.IsVisibleTo(e, roleName)).ToList();
+        if (indexed.Count > 0)
+        {
+            text.AppendLine(IndexHeading);
+            text.AppendLine();
+            foreach (var entry in indexed)
+            {
+                text.AppendLine($"- {entry.Title}: {IndexSummary(entry)} ({entry.Path})");
             }
+
+            text.AppendLine();
+            text.AppendLine("Load an entry with kb_read, passing its path.");
+            text.AppendLine();
         }
 
         text.Append(RenderAdrs(entries.Where(e => !chosen.Paths.Contains(e.Path)), role));

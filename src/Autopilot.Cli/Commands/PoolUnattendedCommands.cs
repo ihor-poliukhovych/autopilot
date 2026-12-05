@@ -121,6 +121,22 @@ internal static class PoolUnattendedCommands
         AutopilotModeMigration.MoveToWorkspace(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), settings.Path);
         var current = config;
         var webhook = config.Notifications.Webhook;
+        var lastSync = config;
+        AutopilotConfig ReadSync()
+        {
+            // Read again each time, so a changed sync.onChange applies to the next event. A bad file keeps the last good one.
+            try
+            {
+                lastSync = ConfigLoader.Load(target.RepoRoot, target.DataFolder);
+            }
+            catch (ConfigException)
+            {
+                // Keep the last good settings.
+            }
+
+            return lastSync;
+        }
+
         PoolConfig ReadPool()
         {
             // Read again each time: a person may move the concurrency slider while the pool runs.
@@ -153,6 +169,7 @@ internal static class PoolUnattendedCommands
             new PoolRunOptions
             {
                 Config = ReadPool,
+                RiskPaths = () => current.RiskPaths,
                 MachineLoad = new SystemMachineLoad(),
                 // Task 644: a project added without a passing build and test starts only its setup task until the warning is off.
                 SetupTask = () => Autopilot.Core.Workspace.SetupWarning.ActiveTask(workspace, new Autopilot.Core.Workspace.ProjectRegistry(workspace).Get(project.Key) ?? project)?.ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -163,7 +180,7 @@ internal static class PoolUnattendedCommands
                     new Autopilot.Core.Research.ResearchRunner(ProjectServices.CreateRunner(context, config), repoRoot,
                         Path.Combine(workspace.ProjectFolder(project.Key), "research"),
                         Path.Combine(workspace.ProjectFolder(project.Key), "research-runs"),
-                        config.Roles.Research)),
+                        config.Roles.Research, git, () => branch, worktreeRoot)),
                 State = state,
                 TaskLock = new TaskRunLock(workspace, context.IsProcessAlive),
                 IsProcessAlive = context.IsProcessAlive,
@@ -209,8 +226,15 @@ internal static class PoolUnattendedCommands
                 },
                 AgentRuns = agentRuns,
                 ResolveModels = id => ModelFlags.ResolveImplementer(target, context, id),
+                Sync = new Autopilot.Core.Sync.OutboundSyncService(project.Key, target.RepoRoot,
+                    () => ReadSync().Sync.OnChange,
+                    () => ReadSync().PassEnvironment,
+                    number => target.LocalTasks?.Get(number),
+                    clock,
+                    outbox: new Autopilot.Core.Sync.SyncOutbox(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder)),
+                    warnings: new Autopilot.Core.Sync.SyncWarningStore(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder))),
                 Notifier = new Autopilot.Core.Notifications.WebhookNotifier(
-                    new HttpClient { Timeout = Autopilot.Core.Notifications.WebhookNotifier.Timeout },
+                    new HttpClient(Autopilot.Core.Net.OutboundHostGuard.NoRedirectHandler(), disposeHandler: true) { Timeout = Autopilot.Core.Notifications.WebhookNotifier.Timeout },
                     () =>
                     {
                         // Its own read: no shared state with ReadPool, which the run loop uses. A bad file keeps the last good webhook.

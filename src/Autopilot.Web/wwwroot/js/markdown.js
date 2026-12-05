@@ -1,6 +1,7 @@
 // Markdown to DOM nodes, for task descriptions. Nothing here touches innerHTML: text becomes text nodes, so raw HTML in
 // the source stays visible as text. Links are only http and https; an image is only what `image()` returns for a stored
-// attachment, so no remote address is ever loaded.
+// attachment, so no remote address is ever loaded. A link that `block()` turns into an Element (a task's mockup preview)
+// stands as a block of its own.
 import { h } from './dom.js';
 
 /** The URL when it is http or https, else null. */
@@ -21,7 +22,7 @@ const TOKEN = new RegExp([
   '(?<![_\\w])_([^_\\s](?:[^_\\n]*[^_\\s])?)_(?![_\\w])',  // 9 italic
 ].join('|'), 'g');
 
-/** Inline items: strings, Elements, and { image } markers for the stored images (grouped by the caller). */
+/** Inline items: strings, Elements, { image } markers for the stored images (grouped by the caller) and { block } markers. */
 function inline(text, ctx, inLink = false) {
   const out = [];
   let at = 0;
@@ -38,7 +39,9 @@ function inline(text, ctx, inLink = false) {
       else push(m[0]);
     } else if (m[5] !== undefined) {
       const href = safeHref(m[5]);
-      if (href && !inLink) push(h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, ...flat(inline(m[4], ctx, true))));
+      const own = !href && !inLink && ctx.block ? ctx.block(m[5]) : null;
+      if (own) push({ block: own });
+      else if (href && !inLink) push(h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, ...flat(inline(m[4], ctx, true))));
       else push(m[0]);
     } else if (m[6] !== undefined || m[7] !== undefined) push(h('strong', {}, ...flat(inline(m[6] ?? m[7], ctx, inLink))));
     else push(h('em', {}, ...flat(inline(m[8] ?? m[9], ctx, inLink))));
@@ -48,7 +51,7 @@ function inline(text, ctx, inLink = false) {
 }
 
 // Nested inline output keeps only nodes and text (an image inside bold or a link label is shown as its text).
-const flat = items => items.map(i => (i && i.image ? '' : i));
+const flat = items => items.map(i => (i && (i.image || i.block) ? '' : i));
 
 const blank = item => typeof item === 'string' && !item.trim();
 const grid = tiles => h('div', { class: 'desc-grid', 'data-part': 'image-grid' }, ...tiles);
@@ -60,6 +63,7 @@ function settle(items) {
   let gap = [];
   for (const item of items) {
     if (item && item.image) { (run ||= []).push(item.image); gap = []; }
+    else if (item && item.block) { if (run) { out.push(grid(run)); run = null; } gap = []; out.push(item.block); }
     else if (run && blank(item)) gap.push(item);
     else { if (run) { out.push(grid(run)); run = null; } out.push(...gap, item); gap = []; }
   }
@@ -68,6 +72,7 @@ function settle(items) {
 }
 
 const isGrid = n => n && n.className === 'desc-grid';
+const isBlock = n => isGrid(n) || (n && n.className === 'desc-mockup');
 
 /** Text around a grid goes in `tag`; a grid is a block of its own. */
 function block(tag, items, attrs = {}) {
@@ -78,7 +83,7 @@ function block(tag, items, attrs = {}) {
     if (text.some(n => !blank(n))) out.push(h(tag, attrs, ...text));
     text = [];
   };
-  for (const n of nodes) { if (isGrid(n)) { flush(); out.push(n); } else text.push(n); }
+  for (const n of nodes) { if (isBlock(n)) { flush(); out.push(n); } else text.push(n); }
   flush();
   return out;
 }
@@ -92,10 +97,11 @@ const QUOTE = /^\s*>\s?(.*)$/;
 /**
  * The nodes of a markdown text: headings, paragraphs, bold, italics, inline code, code blocks, bullet and numbered
  * lists, block quotes, rules and http(s) links. `image(alt, name)` may return an Element for a stored attachment image
- * (or null: then the reference is shown as written). Returns an array of nodes.
+ * (or null: then the reference is shown as written). `block(target)` may return an Element for a link whose target is
+ * not http(s), shown as a block in place of the link (or null: the link is shown as written). Returns an array of nodes.
  */
-export function renderMarkdownNodes(source, { image } = {}) {
-  const ctx = { image };
+export function renderMarkdownNodes(source, { image, block: own } = {}) {
+  const ctx = { image, block: own };
   const lines = String(source ?? '').replace(/\u0000/g, '').replace(/\r\n?/g, '\n').split('\n');
   const out = [];
   const add = nodes => {
@@ -135,7 +141,7 @@ export function renderMarkdownNodes(source, { image } = {}) {
       flush();
       const body = [quote[1]];
       while (i + 1 < lines.length && QUOTE.test(lines[i + 1])) body.push(QUOTE.exec(lines[++i])[1]);
-      add([h('blockquote', {}, ...renderMarkdownNodes(body.join('\n'), { image }))]);
+      add([h('blockquote', {}, ...renderMarkdownNodes(body.join('\n'), { image, block: own }))]);
     } else if (item) {
       flushPara();
       const tag = /\d/.test(item[1]) ? 'ol' : 'ul';

@@ -190,6 +190,45 @@ public class WritebackTests
         Assert.Equal(2, handler.Requests.Count(r => r.Method == HttpMethod.Post));
     }
 
+    private const string ThreadsUrl = Ado.Org + "/Shop/_apis/git/repositories/" + Ado.RepoId + "/pullrequests/22/threads";
+
+    private static AzureDevOpsPullRequests PullRequests(FakeHandler handler) =>
+        new(Ado.Client(handler), new AzureDevOpsSettings { OrganizationUrl = new Uri(Ado.Org), Project = Ado.Project, Repository = Ado.Repo });
+
+    [Fact]
+    public async Task A_line_thread_is_anchored_to_the_file_and_line_and_posted_once_for_the_same_key()
+    {
+        var first = new FakeHandler()
+            .On(HttpMethod.Get, $"{Ado.Org}/Shop/_apis/git/repositories/{Ado.Repo}", Ado.RepositoryJson)
+            .On(HttpMethod.Get, ThreadsUrl, "{\"value\":[]}")
+            .On(HttpMethod.Post, ThreadsUrl, "{\"id\":7}");
+        var created = await PullRequests(first).PostLineThreadAsync(22, "src/A.cs", 12, "new", "Use <b>a</b> constant", "c1", default);
+
+        Assert.True(created);
+        var post = JsonDocument.Parse(first.Requests.Single(r => r.Method == HttpMethod.Post).Body).RootElement;
+        var context = post.GetProperty("threadContext");
+        Assert.Equal("/src/A.cs", context.GetProperty("filePath").GetString());
+        Assert.Equal(12, context.GetProperty("rightFileStart").GetProperty("line").GetInt32());
+        Assert.False(context.TryGetProperty("leftFileStart", out _));
+        var content = post.GetProperty("comments")[0].GetProperty("content").GetString()!;
+        Assert.Contains("&lt;b&gt;a&lt;/b&gt;", content, StringComparison.Ordinal);
+        Assert.Contains("<!-- autopilot:line-comment:c1 -->", content, StringComparison.Ordinal);
+
+        // The thread now exists with the marker: the same key posts nothing, another key posts.
+        var existing = JsonSerializer.Serialize(new { value = new[] { new { id = 7, status = "active", comments = new[] { new { id = 1, content } } } } });
+        var second = new FakeHandler()
+            .On(HttpMethod.Get, $"{Ado.Org}/Shop/_apis/git/repositories/{Ado.Repo}", Ado.RepositoryJson)
+            .On(HttpMethod.Get, ThreadsUrl, existing)
+            .On(HttpMethod.Post, ThreadsUrl, "{\"id\":8}");
+        var again = await PullRequests(second).PostLineThreadAsync(22, "src/A.cs", 12, "new", "Use <b>a</b> constant", "c1", default);
+        var other = await PullRequests(second).PostLineThreadAsync(22, "src/A.cs", 3, "old", "Why removed?", "c2", default);
+
+        Assert.False(again);
+        Assert.True(other);
+        var otherPost = JsonDocument.Parse(second.Requests.Single(r => r.Method == HttpMethod.Post).Body).RootElement.GetProperty("threadContext");
+        Assert.Equal(3, otherPost.GetProperty("leftFileStart").GetProperty("line").GetInt32());
+    }
+
     [Fact]
     public void State_map_and_max_items_are_read_from_the_settings_and_checked()
     {

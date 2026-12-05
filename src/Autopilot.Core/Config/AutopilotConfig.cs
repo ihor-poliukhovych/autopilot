@@ -125,6 +125,9 @@ public sealed record AutopilotConfig
     /// <summary>Tasks that come from outside: GitHub issues (off by default).</summary>
     public IntakeConfig Intake { get; init; } = new();
 
+    /// <summary>Tells another system about task changes with a command. Off until <c>sync.onChange.command</c> is set.</summary>
+    public SyncConfig Sync { get; init; } = new();
+
     public GateConfig Gate { get; init; } = new();
 
     /// <summary>Approval policy by risk tier. Missing: the default tiers.</summary>
@@ -249,6 +252,19 @@ public sealed record GateConfig
 
     /// <summary>Where the gate reads test counts from. Default: detect the format from the files found.</summary>
     public TestReportConfig TestReport { get; init; } = new();
+
+    /// <summary>The default of <see cref="CommandTimeoutMinutes"/>.</summary>
+    public const int DefaultCommandTimeoutMinutes = 30;
+
+    /// <summary>
+    /// How long one gate command (setup, build, or one test run) may take on a clean checkout. A command that runs out of it
+    /// is an infrastructure stop, not a task failure. Null means <see cref="DefaultCommandTimeoutMinutes"/>.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? CommandTimeoutMinutes { get; init; }
+
+    /// <summary>The timeout of one gate command: the project's <see cref="CommandTimeoutMinutes"/> or the default.</summary>
+    public TimeSpan CommandTimeout() => TimeSpan.FromMinutes(CommandTimeoutMinutes ?? DefaultCommandTimeoutMinutes);
 }
 
 public sealed record TestReportConfig

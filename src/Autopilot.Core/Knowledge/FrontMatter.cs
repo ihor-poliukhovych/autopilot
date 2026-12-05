@@ -46,6 +46,7 @@ public static class FrontMatter
             Kind = kind,
             Tags = List("tags"),
             Status = Scalar("status"),
+            Summary = Scalar("summary"),
             Updated = Date("updated"),
             Reviewed = Date("reviewed"),
             Sources = List("sources").Select(s => s.TrimStart('#')).Where(s => s.Length > 0).ToList(),

@@ -98,6 +98,8 @@ public sealed class PipelinePoolTasks(
         return new PoolTriage(record.Result.Label == TriageLabel.AgentReady ? PoolTriageState.AgentReady : PoolTriageState.NeedsHuman, record.Result.Reason)
         {
             AlreadyDone = record.Result.AlreadyDone,
+            Options = record.Result.Options,
+            Recommended = record.Result.Recommended,
         };
     }
 
@@ -138,6 +140,17 @@ public sealed class PipelinePoolTasks(
         var body = string.IsNullOrWhiteSpace(task.Body) ? text : task.Body.TrimEnd() + "\n\n" + text;
         tasks.Update(number, null, body, "pool master");
         return Task.CompletedTask;
+    }
+
+    public async Task AcceptAssumptionAsync(string workItemId, string reason, CancellationToken ct)
+    {
+        if (await items.GetAsync(workItemId, ct).ConfigureAwait(false) is not { } item
+            || await triage.LoadRecordAsync(workItemId, ct).ConfigureAwait(false) is not { } record)
+        {
+            return;
+        }
+
+        await triage.SaveAsync(item, record.Result with { Label = TriageLabel.AgentReady, Reason = reason }, ct).ConfigureAwait(false);
     }
 
     public async Task<PoolTriage> RetriageAsync(string workItemId, CancellationToken ct)

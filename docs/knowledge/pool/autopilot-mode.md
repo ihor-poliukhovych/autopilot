@@ -32,6 +32,21 @@ main stays with a person.
 - The Pool page lists them under "Answered in Autopilot mode", each with Undo (it reopens the question and
   parks the task again, `SelfAnsweredAudit`). `POOL-REPORT.md` has the same section.
 
+## Options, the chosen fact and the default (task 749, ADR 0036)
+
+- A question with options is answered by option number. A number outside the list is no answer (no free-text
+  fallback) and the task is parked. The pick is written into the task as `Decided (pool master): option N — <text>`
+  before the second triage runs.
+- When the second triage still says needs-human, the mode applies the question's recommended option instead of
+  parking: the task gets `Assumed (pool master): option N — <text>`, a self-answered decision with Undo is stored, and
+  the task goes on (`PoolRunner.ApplyDefaultAsync`, `IPoolTasks.AcceptAssumptionAsync`).
+- It does not apply the default, and parks as before, when the mode is off, there is no recommended option, the
+  category is contracts, stored-data, rules, settings, secrets, paid or in `pool.master.stayHuman`, the text is about
+  security or authentication (`MasterGuard.IsSecurityOrAuth`, also under topic `other`), or the task's write paths
+  match a risk path (`PoolRunOptions.RiskPaths`).
+- Undo (`SelfAnsweredAudit`) removes the assumption (`MasterGuard.RetractAnswers`), reopens the question and parks the
+  task again.
+
 ## Parked tasks
 
 The mode also looks at parked tasks again, may give one extra attempt and verifies "already done" tasks:
