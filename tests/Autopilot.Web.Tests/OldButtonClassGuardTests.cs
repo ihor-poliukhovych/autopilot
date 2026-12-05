@@ -17,14 +17,14 @@ public sealed class OldButtonClassGuardTests
         "acceptance.js", "claudeaccount.js", "connect.js", "decisions.js", "dom.js", "feedback.js", "home.js",
         "importpanel.js", "inbox.js", "intakepanel.js", "linecomments.js", "logviewer.js", "modelpanel.js", "naming.js",
         "needs.js", "notifypanel.js", "pipeline.js", "pool.js", "pooleditor.js", "poolintegration.js",
-        "poolunattended.js", "projectchecklist.js", "projects.js", "releasessettings.js", "settings.js",
+        "poolrun.js", "poolunattended.js", "projectchecklist.js", "projects.js", "releasessettings.js", "settings.js",
         "settingsautopilot.js", "setupform.js", "taskcomments.js", "taskedit-header.js", "taskedit-pool.js",
         "taskedit-spec.js", "taskedit-tabs.js", "taskedit-triage.js", "taskquestions.js", "tasks.js", "update.js",
         "wizard.js",
     ];
 
     private static readonly Regex Created = new(
-        @"h\(\s*['""](?:button|a)['""]\s*,\s*\{[^{}]*?\bclass\s*:\s*(?<v>[^,}\n]*)|<(?:button|a)\b[^>]*?\bclass=""(?<v>[^""]*)""",
+        @"h\(\s*['""](?:button|a)['""]\s*,\s*\{[^{}]*?\bclass\s*:\s*(?<v>[^,}\n]*)|\{[^{}]*?\btype\s*:\s*['""]button['""][^{}]*?\bclass\s*:\s*(?<v>[^,}\n]*)|\{[^{}]*?\bclass\s*:\s*(?<v>[^,}\n]*)[^{}]*?\btype\s*:\s*['""]button['""]|<(?:button|a)\b[^>]*?\bclass=""(?<v>[^""]*)""",
         RegexOptions.Compiled);
 
     internal static IReadOnlyCollection<string> OldClassesUsed(string js)
@@ -70,6 +70,9 @@ public sealed class OldButtonClassGuardTests
         Assert.Equal(["link", "outline"], OldClassesUsed("h('a', { href: x, class: ok ? 'link' : 'outline sm' }, 'Open')"));
         Assert.Equal(["btn"], OldClassesUsed("el.innerHTML = '<button class=\"btn x\">Go</button>';"));
         Assert.Equal(["lnk"], OldClassesUsed("h('button', {\n  class: 'lnk',\n  onclick: f }, 'Go')"));
+        Assert.Equal(["primary"], OldClassesUsed("return { attrs: { type: 'button', class: 'primary', disabled: x } };"));
+        Assert.Equal(["outline"], OldClassesUsed("const a = { class: 'outline', type: 'button' };"));
+        Assert.Empty(OldClassesUsed("return { attrs: { type: 'button', class: 'bt p' } };"));
         Assert.Empty(OldClassesUsed("h('button', { class: 'bt p' }, 'Go')"));
         Assert.Empty(OldClassesUsed("h('div', { class: 'primary' })"));
         Assert.Empty(OldClassesUsed("h('button', { class: 'bt tb-btn' }, 'Go')"));
