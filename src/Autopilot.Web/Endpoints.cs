@@ -272,7 +272,7 @@ internal static class Endpoints
 
         // ----- knowledge base proposals -----
         var kb = project.MapGroup("/kb/proposals");
-        kb.MapGet("/", (string key, ProjectScopes p, KbOperations k) => k.Pending(p.Get(key)));
+        kb.MapGet("/", (string key, ProjectScopes p, KbOperations k, CancellationToken ct) => k.PendingAsync(p.Get(key), ct));
         kb.MapPost("/{id:long}/accept", (string key, long id, ProjectScopes p, KbOperations k, CancellationToken ct) => k.AcceptAsync(p.Get(key), id, ct));
         kb.MapPost("/{id:long}/reject", (string key, long id, ProjectScopes p, KbOperations k) => k.Reject(p.Get(key), id));
 

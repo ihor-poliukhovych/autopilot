@@ -1,8 +1,12 @@
 import { get, post } from './api.js';
-import { h, clear, toast, badge, emptyState, ago } from './dom.js';
+import { h, clear, toast, emptyState, ago } from './dom.js';
+import { btn } from './buttons.js';
 import { savedText } from './kb-updates.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}/kb/proposals`;
+
+/** How many diff lines an open proposal shows before "Show all". */
+export const DIFF_PREVIEW = 14;
 
 /** One diff line with its colour class. A new entry has no diff, so its text is shown as added lines. */
 export function diffLines(proposal) {
@@ -18,46 +22,132 @@ export function diffLines(proposal) {
   });
 }
 
+/** The title of a new entry's text: its front matter title, else its first heading, else null. */
+export function frontMatterTitle(content) {
+  const text = String(content ?? '');
+  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  const line = m && /^title:\s*(.+)$/m.exec(m[1]);
+  if (line) return line[1].trim().replace(/^(['"])(.*)\1$/, '$2');
+  const head = /^#\s+(.+)$/m.exec(m ? text.slice(m[0].length) : text);
+  return head ? head[1].trim() : null;
+}
+
 /**
- * The knowledge base proposals waiting for a person, each one as a diff with Accept and Reject, drawn into `view`.
- * `changed()` is called after an accept or reject (an accepted proposal changes the tree).
+ * The sentence of a proposal's bar: Change "<entry title>" or New entry "<title>", with "Needs a rewrite:" in front
+ * when it cannot be accepted as written. `titles` maps a path to the title of an entry on the page.
  */
-export async function renderProposals({ view, key, changed }) {
-  const list = h('div', { class: 'stack', 'data-part': 'kb-proposals' });
+export function proposalSentence(p, titles) {
+  const named = p.kind === 'NewEntry'
+    ? `New entry “${frontMatterTitle(p.content) || p.targetPath}”`
+    : `Change “${titles?.get(p.targetPath) || p.targetPath}”`;
+  const lower = `${named[0].toLowerCase()}${named.slice(1)}`;
+  if (p.needsRewrite) return `Needs a rewrite: ${lower}`;
+  return p.cannotApply ? `Out of date: ${lower}` : named;
+}
+
+/**
+ * The review queue of knowledge proposals, drawn into `view`: one next-step bar per proposal (the D-087 style) with
+ * Reject and Accept, the first one open with its diff, the others closed to their bar. After a decision the next opens.
+ * `titles` (path to entry title) names the changed entries; `changed()` runs after an accept or reject; `onCount(n)`
+ * gets the number that wait after each read (null when the read failed).
+ */
+export async function renderProposals({ view, key, changed, titles = new Map(), onCount }) {
+  const list = h('div', { class: 'kb-props', 'data-part': 'kb-proposals' });
+  let open = null;
+  let items = [];
+
+  // Accepting commits and pushes to the knowledge pull request, which can take many seconds: the item says so at once,
+  // and every Accept and Reject waits until it is done, so two saves never race on the branch.
+  let busy = null;
 
   async function decide(proposal, action) {
+    if (busy) return;
+    busy = { id: proposal.id, action };
+    draw();
+    const at = items.findIndex(x => x.id === proposal.id);
     try {
       const result = await post(`${base(key)}/${proposal.id}/${action}`);
       toast(action === 'accept' ? savedText(`Applied ${proposal.targetPath}.`, result?.update) : 'Proposal rejected.');
+      open = items[at + 1]?.id ?? items[at - 1]?.id ?? null;
     } catch (e) { toast(e.message, true); }
+    busy = null;
     await paint();
     changed?.();
   }
 
-  async function paint() {
-    const items = await get(base(key));
-    clear(list);
-    if (!items.length) {
-      list.append(emptyState('Changes to the knowledge base that tasks suggest show up here.', null, 'No pending proposals'));
-      return;
+  function card(p) {
+    const isOpen = p.id === open;
+    const lines = diffLines(p);
+    const diffId = `kb-diff-${p.id}`;
+    // A proposal that needs a rewrite, or no longer fits the file (the server's cannotApply), can only be rejected.
+    const blocked = p.needsRewrite || !!p.cannotApply;
+    const state = blocked ? 'wait' : p.kind === 'NewEntry' ? 'new' : 'chg';
+    const toggle = h('button', {
+      type: 'button', class: 'kb-prop-toggle', 'data-part': 'kb-prop-toggle', 'aria-expanded': String(isOpen), 'aria-controls': diffId,
+      onclick: () => { open = isOpen ? null : p.id; draw(); },
+    },
+    h('span', { class: 'kb-tw', 'aria-hidden': 'true' }, isOpen ? '▾' : '▸'),
+    h('span', { class: 'kb-dot', 'aria-hidden': 'true' }),
+    h('b', { class: 'kb-prop-title' }, proposalSentence(p, titles)));
+    const added = lines.filter(l => l.className === 'ln add').length;
+    const removed = lines.filter(l => l.className === 'ln del').length;
+    const sources = p.sourceTaskIds || [];
+    const meta = h('div', { class: 'kb-prop-meta' },
+      h('code', {}, p.targetPath),
+      sources.length ? h('span', {}, 'from ', ...sources.flatMap((id, i) => [i ? ' ' : '', h('a', { href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(id)}` }, `#${id}`)])) : null,
+      p.createdAt ? h('span', {}, ago(p.createdAt)) : null,
+      h('span', {}, p.kind === 'NewEntry' ? `${lines.length} lines` : `+${added} −${removed}`));
+    const reason = p.needsRewrite ? p.rewriteReason
+      : p.cannotApply ? `The file changed after this was written, so it cannot be applied (${p.cannotApply.replace(/\.$/, '')}). Reject it; a later task can propose it again.`
+        : p.reason;
+    const mine = busy?.id === p.id;
+    const actions = mine
+      ? h('div', { class: 'kb-nb-acts kb-prop-busy', 'data-part': 'kb-prop-busy', role: 'status' },
+        h('span', { class: 'te-spinner', 'aria-hidden': 'true' }),
+        busy.action === 'accept' ? 'Saving to the pull request…' : 'Rejecting…')
+      : h('div', { class: 'kb-nb-acts' },
+        btn({ label: 'Reject', disabled: !!busy, attrs: { 'data-part': 'kb-reject' }, onclick: () => decide(p, 'reject') }),
+        blocked ? null : btn({ label: 'Accept', kind: 'primary', disabled: !!busy, attrs: { 'data-part': 'kb-accept' }, onclick: () => decide(p, 'accept') }));
+    const bar = h('div', { class: `kb-nb ${state}` },
+      h('div', { class: 'kb-nb-txt' }, toggle, reason ? h('span', { class: 'kb-nb-why', 'data-part': p.needsRewrite ? 'kb-needs-rewrite' : p.cannotApply ? 'kb-cannot-apply' : 'kb-reason' }, reason) : null, meta),
+      actions);
+    let diff = null;
+    if (isOpen) {
+      const long = lines.length > DIFF_PREVIEW;
+      const pre = h('pre', { class: 'kb-diff', id: diffId }, ...(long ? lines.slice(0, DIFF_PREVIEW) : lines));
+      const all = long ? btn({
+        label: `Show all ${lines.length} lines`, kind: 'text', attrs: { 'data-part': 'kb-show-all' },
+        onclick: ev => { clear(pre); pre.append(...lines); ev.currentTarget.remove(); },
+      }) : null;
+      diff = h('div', { class: 'kb-prop-diff' }, pre, all ? h('div', { class: 'kb-prop-more' }, all) : null);
     }
-    for (const p of items) {
-      list.append(h('section', { class: 'card stack kb-proposal', 'data-id': p.id },
-        h('div', { class: 'row between' },
-          h('strong', {}, p.targetPath),
-          h('span', { class: 'row' }, badge(p.kind, 'info'), h('span', { class: 'muted small' }, ago(p.createdAt)))),
-        p.reason ? h('p', { class: 'muted small' }, p.reason) : null,
-        p.needsRewrite ? h('p', { class: 'small', 'data-part': 'kb-needs-rewrite' }, badge('Needs a rewrite', 'warn'), ' ', p.rewriteReason) : null,
-        h('pre', { class: 'kb-diff' }, ...diffLines(p)),
-        h('div', { class: 'row between' },
-          h('span', { class: 'small' }, 'From ',
-            ...p.sourceTaskIds.flatMap((id, i) => [i ? ', ' : '', h('a', { href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(id)}` }, `#${id}`)])),
-          h('span', { class: 'row' },
-            h('button', { type: 'button', class: 'sm', onclick: () => decide(p, 'reject') }, 'Reject'),
-            p.needsRewrite ? null : h('button', { type: 'button', class: 'sm primary', onclick: () => decide(p, 'accept') }, 'Accept')))));
-    }
+    return h('section', { class: 'kb-prop' + (isOpen ? ' open' : ''), 'data-id': p.id, 'data-part': 'kb-proposal', 'aria-busy': mine ? 'true' : null }, bar, diff);
   }
 
-  view.append(h('div', { 'data-part': 'kb-proposals-view', role: 'region', 'aria-label': 'Knowledge proposals' }, h('h2', {}, 'Knowledge proposals'), list));
+  function draw() {
+    clear(list);
+    if (!items.length) {
+      list.append(emptyState('Search or pick an entry on the left. Changes that finished tasks suggest show up here.', null, 'Nothing waits for you'));
+      return;
+    }
+    for (const p of items) list.append(card(p));
+  }
+
+  async function paint() {
+    try { items = await get(base(key)); } catch (e) {
+      items = [];
+      clear(list).append(emptyState(e.message, null, 'Cannot read the proposals'));
+      onCount?.(null);
+      return;
+    }
+    if (!items.some(x => x.id === open)) open = items[0]?.id ?? null;
+    onCount?.(items.length);
+    draw();
+  }
+
+  view.append(h('div', { class: 'card kb-pane', 'data-part': 'kb-proposals-view', role: 'region', 'aria-label': 'Knowledge proposals' },
+    h('h2', {}, 'Proposals to review'),
+    h('p', { class: 'kb-pane-sub' }, 'Finished tasks suggest these changes. Accepting one commits it to the knowledge pull request; agents read it once that is merged.'),
+    list));
   await paint();
 }
