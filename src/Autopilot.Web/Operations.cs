@@ -1413,9 +1413,13 @@ public sealed class PoolOperations(WebUiOptions options)
         var left = queue.Where(q => !merged.Contains(q.Id)).ToList();
         var masterAnswers = pool.Unattended && pool.Master.Enabled;
         var agentFailures = state.AgentFailures();
+        // Task 747: a question the master answers waits for its decision window while the limit is reached.
+        var decisionWindow = masterAnswers && !PoolDecisionLimit.HasRoom(state, pool.Master, now)
+            ? PoolDecisionLimit.Text(pool.Master, PoolDecisionLimit.FreeAt(state, pool.Master, now), TimeZoneInfo.Local)
+            : null;
         var waiting = left
             .Where(q => slotById.GetValueOrDefault(q.Id)?.State != "running" || parkedById.ContainsKey(q.Id))
-            .Select(q => PoolWaiting.Classify(q.Id, q.Readiness, parkedById.GetValueOrDefault(q.Id), slotById.GetValueOrDefault(q.Id), currentPause, masterAnswers, agentFailures.GetValueOrDefault(q.Id)))
+            .Select(q => PoolWaiting.Classify(q.Id, q.Readiness, parkedById.GetValueOrDefault(q.Id), slotById.GetValueOrDefault(q.Id), currentPause, masterAnswers, agentFailures.GetValueOrDefault(q.Id), decisionWindow: decisionWindow))
             .ToList();
         var waitCounts = PoolWaiting.Count(waiting);
 

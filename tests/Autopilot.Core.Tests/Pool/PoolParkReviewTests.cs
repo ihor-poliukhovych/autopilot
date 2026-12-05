@@ -47,7 +47,7 @@ public sealed class PoolParkReviewTests : IDisposable
 
     private Task<IReadOnlyList<PoolDecision>> RecheckAsync(Func<string?, string, string?>? reserve = null) =>
         new PoolParkedRecheck(_state, _pool, _tasks, () => _config, _clock, _master)
-            .RunAsync((_, _) => false, (w, k) => reserve?.Invoke(w, k), () => 0, CancellationToken.None);
+            .RunAsync((_, _) => false, (w, k) => reserve?.Invoke(w, k), new PoolDecisionLimit(() => _config.Master, _state, _clock), CancellationToken.None);
 
     private void Park(string id, string reason)
     {
@@ -185,7 +185,7 @@ public sealed class PoolParkReviewTests : IDisposable
         Park("321", "It failed 2 time(s) and the retries are used up: red again.");
         // A new store and a new re-check, as after a restart.
         var again = await new PoolParkedRecheck(new PoolStateStore(_workspace, "demo"), _pool, _tasks, () => _config, _clock, _master)
-            .RunAsync((_, _) => true, (_, _) => null, () => 0, CancellationToken.None);
+            .RunAsync((_, _) => true, (_, _) => null, new PoolDecisionLimit(() => _config.Master, _state, _clock), CancellationToken.None);
 
         Assert.Empty(again);
         Assert.False(InPool("321"));

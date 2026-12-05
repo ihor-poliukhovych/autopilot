@@ -35,7 +35,10 @@ public enum ParkCode
     /// <summary>A person decides: a category that is always left to a person, a safety-net hit, or a master that did not decide.</summary>
     AlwaysHuman,
 
-    /// <summary>The master reached its decision limit for the run.</summary>
+    /// <summary>
+    /// The master reached its decision limit for the run. Only an older build wrote it: the limit now holds the task in
+    /// the queue (task 747), and the pool puts such a park back at its start.
+    /// </summary>
     DecisionLimit,
 
     /// <summary>Another process triages the task right now.</summary>

@@ -106,7 +106,7 @@ public static class KnowledgeSystemPages
         sb.AppendLine();
         sb.AppendLine($"- Enabled: {(master.Enabled ? "yes" : "no")}");
         sb.AppendLine($"- Model: {Cell(master.Model ?? config.Pool.Model ?? config.Model ?? "default of Claude Code")}");
-        sb.AppendLine($"- Decisions in one pool run: {Num(master.MaxDecisionsPerRun)}");
+        sb.AppendLine($"- Decisions in any {Num(master.DecisionWindowHours)} hours: {Num(master.DecisionLimit)}");
         sb.AppendLine($"- Categories that stay with a person: {Code(master.StayHuman)}");
         sb.AppendLine();
         return sb.ToString();
