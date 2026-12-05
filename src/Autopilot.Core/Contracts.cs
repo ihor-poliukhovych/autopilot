@@ -159,7 +159,20 @@ public sealed record AgentRunResult(
     TimeSpan Duration,
     string? Model,
     string? Error,
-    decimal? CostUsd = null);
+    decimal? CostUsd = null,
+    /// <summary>Why a run failed, when the runner knows. Null: only <see cref="Error"/> says, and the text checks apply.</summary>
+    AgentFailureKind? Kind = null);
+
+/// <summary>The typed reason of a failed agent run. Not the pool's <c>Autopilot.Core.Pool.FailureKind</c>.</summary>
+public enum AgentFailureKind
+{
+    UsageLimit,
+    Auth,
+    Timeout,
+    Protocol,
+    Policy,
+    Other,
+}
 
 public interface IAgentRunner
 {
@@ -183,7 +196,13 @@ public sealed record PublishRequest(
     /// <summary>The decision with the facts behind it. Null when only the decision is known.</summary>
     Local.GateReport? Report = null,
     /// <summary>The pull request title (the commit subject). Null keeps the publisher's own wording.</summary>
-    string? Title = null);
+    string? Title = null,
+    /// <summary>Short prose a model wrote for the review guide, from the facts code selected. Null or empty: the code wording is used. It never changes the files the guide lists.</summary>
+    string? ReviewGuideWording = null,
+    /// <summary>The configured risk paths; the review guide lists files that match them first. Null: none.</summary>
+    IReadOnlyList<string>? RiskPaths = null,
+    /// <summary>The configured test paths; the review guide lists matching files last. Null: the built-in test name rules only.</summary>
+    IReadOnlyList<string>? TestPaths = null);
 
 /// <summary>The result of publishing. <paramref name="BranchName"/> is the branch published, when the publisher had to use another name than the request (null: the requested one).</summary>
 public sealed record PublishResult(bool Succeeded, string Location, string? Error, string? BranchName = null);
@@ -215,7 +234,8 @@ public sealed record ReviewResult(
     IReadOnlyList<string> Findings,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Notes = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<DroppedFinding>? Dropped = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<DroppedFinding>? Dropped = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? PreExisting = null);
 
 /// <summary>The implementer's self-review. <paramref name="AcceptanceTestResults"/> is its status per acceptance test (null: none given).</summary>
 public sealed record SelfReview(string Summary, IReadOnlyList<string> TestsThatProveIt, IReadOnlyList<string> Doubts, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null);

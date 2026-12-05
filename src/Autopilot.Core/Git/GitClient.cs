@@ -259,6 +259,17 @@ public sealed class GitClient
             .ToList();
     }
 
+    /// <summary>Every file of a commit as repository-relative paths with forward slashes, sorted.</summary>
+    public async Task<IReadOnlyList<string>> ListAllFilesAtAsync(string commit, CancellationToken ct = default)
+    {
+        var output = await RunCheckedAsync(RepositoryPath, ["-c", "core.quotepath=false", "ls-tree", "-r", "-z", "--full-tree", "--name-only", commit], ct).ConfigureAwait(false);
+        return output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Select(f => f.Trim('\r', '\n'))
+            .Where(f => f.Length > 0)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+    }
+
     /// <summary>The text of one file in a commit (<c>git cat-file blob &lt;commit&gt;:&lt;path&gt;</c>).</summary>
     public Task<string> ReadFileAtAsync(string commit, string path, CancellationToken ct = default) =>
         RunCheckedAsync(RepositoryPath, ["cat-file", "blob", $"{commit}:{path.Replace('\\', '/')}"], ct);

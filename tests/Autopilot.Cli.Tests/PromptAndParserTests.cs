@@ -243,4 +243,33 @@ public sealed class PromptAndParserTests
         Assert.False(OutputParser.TryParseReview(Text("no json here"), out _, out var error));
         Assert.Contains("no JSON", error);
     }
+
+    [Fact]
+    public void Review_reads_pre_existing_problems()
+    {
+        Assert.True(OutputParser.TryParseReview(Text("{\"verdict\": \"approve\", \"findings\": [], \"preExisting\": [\"src/B.cs: old bug\"]}"), out var review, out _));
+        Assert.Equal(["src/B.cs: old bug"], review.PreExisting);
+
+        Assert.True(OutputParser.TryParseReview(Text("{\"verdict\": \"approve\", \"findings\": []}"), out var none, out _));
+        Assert.Null(none.PreExisting);
+    }
+
+    [Fact]
+    public void Review_rejects_a_pre_existing_field_that_is_not_a_string_array()
+    {
+        Assert.False(OutputParser.TryParseReview(Text("{\"verdict\": \"approve\", \"findings\": [], \"preExisting\": \"old\"}"), out _, out var error));
+        Assert.Contains("preExisting", error);
+        Assert.False(OutputParser.TryParseReview(Text("{\"verdict\": \"approve\", \"findings\": [], \"preExisting\": [1]}"), out _, out error));
+        Assert.Contains("preExisting", error);
+    }
+
+    [Fact]
+    public void Pre_existing_problems_are_not_findings_and_leave_the_verdict_alone()
+    {
+        Assert.True(OutputParser.TryParseReview(Text("{\"verdict\": \"approve\", \"findings\": [], \"notes\": [\"nit\"], \"preExisting\": [\"src/B.cs: old bug\"]}"), out var review, out _));
+        Assert.Empty(review.Findings);
+        Assert.Equal(ReviewVerdict.Approve, review.Verdict);
+        Assert.Equal(["nit"], review.Notes);
+        Assert.Equal(["src/B.cs: old bug"], review.PreExisting);
+    }
 }

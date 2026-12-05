@@ -72,7 +72,8 @@ public sealed class RestartContinuationTests : IDisposable
 
     private static AgentRunResult Approved() => Answer(new { verdict = "approve", findings = Array.Empty<string>() });
 
-    private static AgentRunResult Failed(string error, int turns = 4) => new(false, string.Empty, null, turns, TokenUsage.Zero, TimeSpan.FromSeconds(1), null, error);
+    private static AgentRunResult Failed(string error, int turns = 4, AgentFailureKind? kind = null) =>
+        new(false, string.Empty, null, turns, TokenUsage.Zero, TimeSpan.FromSeconds(1), null, error, Kind: kind);
 
     private static void Edit(string worktree, string name = "a.txt", string text = "work")
     {
@@ -531,6 +532,48 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
         Assert.Contains("Starting clean", log.ToString(), StringComparison.Ordinal);
         Assert.Equal("work", await GitAsync("show", $"{Branch}-attempt-1:src/2.txt"));
+    }
+
+    [Fact]
+    public async Task A_usage_limit_kind_while_resolving_stops_the_run_although_the_text_says_nothing()
+    {
+        await InitAsync();
+        await FinishedSlicesThenAConflictingBaseAsync();
+        var log = new StringWriter();
+        var limited = await PipelineAsync(_ => Failed("it stopped", turns: 0, kind: AgentFailureKind.UsageLimit), slices: TwoSlices, log: log);
+
+        var stopped = await limited.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Failed, stopped.Outcome);
+        Assert.DoesNotContain("Starting clean", log.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_timeout_kind_while_resolving_is_not_an_infrastructure_error_even_with_limit_text()
+    {
+        await InitAsync();
+        await FinishedSlicesThenAConflictingBaseAsync();
+        var log = new StringWriter();
+        var timedOut = await PipelineAsync(_ => Failed(Limit, turns: 0, kind: AgentFailureKind.Timeout), slices: TwoSlices, log: log);
+
+        await timedOut.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Contains("Starting clean", log.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(AgentFailureKind.UsageLimit, "x", true)]
+    [InlineData(AgentFailureKind.Auth, "x", true)]
+    [InlineData(AgentFailureKind.Policy, "x", true)]
+    [InlineData(AgentFailureKind.Timeout, "You've hit your limit", false)]
+    [InlineData(AgentFailureKind.Protocol, "You've hit your limit", false)]
+    [InlineData(AgentFailureKind.Other, "You've hit your limit", true)]
+    [InlineData(AgentFailureKind.Other, "boom", false)]
+    [InlineData(null, "You've hit your limit", true)]
+    [InlineData(null, "boom", false)]
+    public void ClassifyRun_uses_the_kind_and_falls_back_to_the_text(AgentFailureKind? kind, string error, bool infrastructure)
+    {
+        Assert.Equal(infrastructure, Autopilot.Core.Evals.InfrastructureErrors.ClassifyRun(Failed(error, kind: kind)) is not null);
     }
 
     [Fact]

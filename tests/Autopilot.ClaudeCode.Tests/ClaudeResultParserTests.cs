@@ -21,6 +21,71 @@ public class ClaudeResultParserTests
         Assert.Equal(0.00208802m, result.CostUsd);
     }
 
+    private static string ErrorJson(string text) =>
+        System.Text.Json.JsonSerializer.Serialize(new { type = "result", subtype = "error_during_execution", is_error = true, result = text, num_turns = 1 });
+
+    [Fact]
+    public void A_success_has_no_kind()
+    {
+        var result = ClaudeResultParser.Parse(TestData.Fixture("result-success.json"), "", 0, Duration, expectStructuredOutput: false);
+
+        Assert.Null(result.Kind);
+    }
+
+    [Fact]
+    public void Usage_limit_error_has_kind_UsageLimit()
+    {
+        var result = ClaudeResultParser.Parse(ErrorJson("You've hit your 5-hour limit"), "", 1, Duration, expectStructuredOutput: false);
+
+        Assert.Equal(Autopilot.Core.AgentFailureKind.UsageLimit, result.Kind);
+    }
+
+    [Fact]
+    public void Sign_in_error_has_kind_Auth()
+    {
+        var result = ClaudeResultParser.Parse(ErrorJson("Not logged in - Please run /login"), "", 1, Duration, expectStructuredOutput: false);
+
+        Assert.Equal(Autopilot.Core.AgentFailureKind.Auth, result.Kind);
+    }
+
+    [Fact]
+    public void Other_error_has_kind_Other()
+    {
+        var result = ClaudeResultParser.Parse(ErrorJson("something broke"), "", 1, Duration, expectStructuredOutput: false);
+
+        Assert.Equal(Autopilot.Core.AgentFailureKind.Other, result.Kind);
+    }
+
+    [Fact]
+    public void Output_that_is_not_json_has_kind_Protocol_and_missing_structured_output_too()
+    {
+        var garbage = ClaudeResultParser.Parse("garbage", "", 0, Duration, expectStructuredOutput: false);
+        var missing = ClaudeResultParser.Parse(TestData.Fixture("result-success.json"), "", 0, Duration, expectStructuredOutput: true);
+
+        Assert.Equal(Autopilot.Core.AgentFailureKind.Protocol, garbage.Kind);
+        Assert.Equal(Autopilot.Core.AgentFailureKind.Protocol, missing.Kind);
+    }
+
+    [Theory]
+    [InlineData("API Error: overloaded_error")]
+    [InlineData("429 rate limit exceeded")]
+    [InlineData("spawn failed: could not start claude")]
+    public void Output_that_is_not_json_but_has_an_infrastructure_text_stays_an_infrastructure_error(string text)
+    {
+        var result = ClaudeResultParser.Parse(text, "", 1, Duration, expectStructuredOutput: false);
+
+        Assert.NotEqual(Autopilot.Core.AgentFailureKind.Protocol, result.Kind);
+        Assert.NotNull(Autopilot.Core.Evals.InfrastructureErrors.ClassifyRun(result));
+    }
+
+    [Fact]
+    public void Output_that_is_not_json_but_says_usage_limit_has_kind_UsageLimit()
+    {
+        var result = ClaudeResultParser.Parse("", "You've hit your weekly limit", 1, Duration, expectStructuredOutput: false);
+
+        Assert.Equal(Autopilot.Core.AgentFailureKind.UsageLimit, result.Kind);
+    }
+
     [Fact]
     public void Cost_is_null_when_the_cli_reports_none()
     {

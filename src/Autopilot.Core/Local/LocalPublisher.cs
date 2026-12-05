@@ -73,6 +73,8 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
         text.AppendLine(MergedByLine);
         text.AppendLine();
 
+        text.Append(ReviewGuide.Render(request.Diff, request.Decision, evidence, request.ReviewGuideWording, request.RiskPaths, request.TestPaths));
+
         text.AppendLine("## Work item");
         text.AppendLine();
         text.AppendLine(string.IsNullOrWhiteSpace(item.Body) ? "(no description)" : item.Body);
@@ -160,6 +162,13 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             text.AppendLine("### Reviewer notes (not blocking)");
             text.AppendLine();
             AppendList(text, noted.Notes!);
+        }
+
+        if (evidence.Review is { PreExisting.Count: > 0 } older)
+        {
+            text.AppendLine("### Pre-existing problems (not blocking)");
+            text.AppendLine();
+            AppendList(text, older.PreExisting!);
         }
 
         if (evidence.Review is { Dropped.Count: > 0 } withDropped)
