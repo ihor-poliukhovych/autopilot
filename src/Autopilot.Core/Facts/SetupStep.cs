@@ -50,7 +50,8 @@ public static class SetupStep
         TimeSpan timeout,
         IReadOnlyDictionary<string, string?>? environment,
         IReadOnlyList<string>? passEnvironment,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<string, string, TimeSpan, CancellationToken, Task<ProcessResult>>? run = null)
     {
         if (string.IsNullOrWhiteSpace(setupCommand))
         {
@@ -64,7 +65,9 @@ public static class SetupStep
             return new SetupOutcome(true, true, null, key);
         }
 
-        var result = await ShellRunner.RunAsync(setupCommand, checkoutPath, timeout, environment, ct, passEnvironment).ConfigureAwait(false);
+        var result = run is null
+            ? await ShellRunner.RunAsync(setupCommand, checkoutPath, timeout, environment, ct, passEnvironment).ConfigureAwait(false)
+            : await run(setupCommand, checkoutPath, timeout, ct).ConfigureAwait(false);
         if (result.Succeeded && marker is not null)
         {
             try

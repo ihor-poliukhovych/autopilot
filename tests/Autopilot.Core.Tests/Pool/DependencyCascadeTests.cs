@@ -201,13 +201,14 @@ public sealed class DependencyCascadeTests : IDisposable
             _state.AddDecision("3", DecisionKinds.PutBack, "earlier", PoolParkedRecheck.TransientAnswer, "earlier", null, _clock.GetUtcNow().AddMinutes(-30 + i));
         }
 
-        var asked = 0;
+        // The master's decision window is full: a put-back by code is no decision and still happens (task 747).
+        var full = new PoolDecisionLimit(() => new PoolMasterConfig { MaxDecisions = 0 }, _state, _clock);
         var made = await new PoolParkedRecheck(_state, _pool, _tasks, () => _config, _clock, _master)
-            .RunAsync((id, _) => id == "1", (_, _) => null, () => ++asked + _config.Master.MaxDecisionsPerRun, CancellationToken.None);
+            .RunAsync((id, _) => id == "1", (_, _) => null, full, CancellationToken.None);
 
         Assert.Equal(["2", "3"], made.Select(d => d.WorkItemId).Order(StringComparer.Ordinal));
         Assert.Empty(_state.Parked());
-        Assert.Equal(0, asked);
+        Assert.Empty(_state.MasterDecisionsSince(DateTimeOffset.MinValue));
         Assert.Empty(_master.Reviewed);
         Assert.Empty(_master.Asked);
         Assert.Equal(["2", "3"], _pool.List().Select(e => e.WorkItemId).Order(StringComparer.Ordinal));

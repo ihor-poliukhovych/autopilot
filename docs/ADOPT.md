@@ -24,6 +24,17 @@ autopilot init --base-branch develop  # or name it
 `init` prints the base branch it chose and how to change it (`autopilot init --force
 --base-branch <name>`, or edit `baseBranch`).
 
+Two more settings in `autopilot.json` decide how fresh the base is:
+
+- `remote` (default `"origin"`): the git remote the base branch is compared with, and that
+  doctor, the pipeline's base warning and the Azure DevOps publisher name. Set it when your
+  remote has another name, for example `"remote": "upstream"`. The Azure DevOps module's own
+  `remote` wins over it; without one, the module uses this value.
+- `fetchBeforeRun` (default `true`): before triage, implement and a pool run, Autopilot runs
+  `git fetch <remote> <baseBranch>`, so the base is not as old as your last manual fetch. A
+  failed fetch (no network, no access) is a warning in the run log, or a "FetchWarning" event on
+  the Pool page, and the run goes on with the refs it has. Set it to `false` to never fetch.
+
 This writes:
 
 | File | What it is |

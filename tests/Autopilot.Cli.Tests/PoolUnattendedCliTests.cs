@@ -547,6 +547,34 @@ public sealed class PoolUnattendedCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_run_fetches_the_project_base_from_the_project_remote_before_the_integration_branch_is_cut()
+    {
+        using var repo = await AddProjectAsync();
+        var bare = _temp.Combine("upstream.git");
+        await GitClient.RunAsync(repo.Root, ["init", "--bare", bare]);
+        await repo.GitAsync("remote", "add", "upstream", bare);
+        await repo.GitAsync("push", "upstream", "main");
+        // Another clone moves the remote's main on: the local main is now behind upstream/main and has no commit of its own.
+        var other = _temp.Combine("other");
+        await GitClient.RunAsync(repo.Root, ["clone", "-b", "main", bare, other]);
+        File.WriteAllText(Path.Combine(other, "newer.txt"), "newer\n");
+        await GitClient.RunAsync(other, ["add", "."]);
+        await GitClient.RunAsync(other, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "newer"]);
+        var pushed = await GitClient.RunAsync(other, ["push", "origin", "HEAD:main"]);
+        Assert.True(pushed.Succeeded, pushed.StandardError);
+        var newest = (await GitClient.RunAsync(other, ["rev-parse", "HEAD"])).StandardOutput.Trim();
+        new ProjectSettingsService(repo.Root, new Ws(WorkspacePath).ProjectFolder("demo"))
+            .Save(JsonNode("""{ "remote": "upstream", "commands": { "build": "echo build", "test": "echo test" }, "writablePaths": ["src/**", "tests/**"] }"""));
+        var runner = new FakeAgentRunner((_, _) => FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() }));
+
+        var run = await PoolRunAsync(runner, "pool", "run", "--project", "demo");
+
+        Assert.Equal(0, run.Exit);
+        Assert.Equal(newest, (await repo.GitAsync("rev-parse", "refs/remotes/upstream/main")).Trim());
+        Assert.DoesNotContain("could not fetch", run.Out + run.Err, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_triage_command_reads_the_current_head_of_the_integration_branch_not_the_base_branch()
     {
         using var repo = await AddProjectAsync();

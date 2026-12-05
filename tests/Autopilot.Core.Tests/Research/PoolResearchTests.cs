@@ -134,4 +134,43 @@ public sealed class PoolResearchTests : IDisposable
     {
         Assert.Equal(expected, ResearchLabels.IsResearch(["P1", label]));
     }
+
+    private sealed class StagedResearch(PoolStateStore state) : IPoolResearch
+    {
+        public List<string?> Seen { get; } = [];
+
+        public Task<bool> IsResearchAsync(string workItemId, CancellationToken ct) => Task.FromResult(true);
+
+        public Task<ResearchResult> RunAsync(string workItemId, CancellationToken ct) => throw new InvalidOperationException("the pool passes its stage");
+
+        public Task<ResearchResult> RunAsync(string workItemId, Action<string> stage, CancellationToken ct)
+        {
+            Seen.Add(state.Slots().Single(s => s.WorkItemId == workItemId).Stage);
+            stage(PoolStages.ResearchProposals);
+            Seen.Add(state.Slots().Single(s => s.WorkItemId == workItemId).Stage);
+            return Report(workItemId);
+        }
+    }
+
+    [Fact]
+    public async Task A_research_run_shows_its_own_stages_while_the_agent_works_and_while_proposals_are_added()
+    {
+        // The Pool page showed one frozen "Working" for the whole research run (video of task 767).
+        _pool.Add("1");
+        var research = new StagedResearch(_state);
+
+        await new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, _ => false), "demo",
+            (id, _) => Task.FromResult(new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id)),
+            new PoolRunOptions
+            {
+                Config = () => new PoolConfig { Concurrency = 1 },
+                Research = research,
+                State = _state,
+                TaskLock = new TaskRunLock(_workspace, _ => false),
+                Clock = _clock,
+                PollInterval = TimeSpan.FromMilliseconds(20),
+            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        Assert.Equal([PoolStages.Research, PoolStages.ResearchProposals], research.Seen);
+    }
 }

@@ -19,6 +19,9 @@ public static class AgentRunRoles
     /// <summary>The implementer run that resolves a merge conflict with the moved base branch.</summary>
     public const string Conflicts = "conflicts";
     public const string Gate = "gate";
+
+    /// <summary>commands.setup run in the implementer's worktree before the first agent turn (no agent, no tokens).</summary>
+    public const string Setup = "setup";
     public const string Publish = "publish";
     public const string Merge = "merge";
     public const string Master = "master";
@@ -33,7 +36,7 @@ public static class AgentRunRoles
     public const string GoalCheck = "goal-check";
 
     /// <summary>True for a step that runs no agent and so has no tokens and no cost.</summary>
-    public static bool IsHarnessStep(string role) => role is Gate or Publish or Merge or GoalCheck;
+    public static bool IsHarnessStep(string role) => role is Gate or Publish or Merge or GoalCheck or Setup;
 }
 
 /// <summary>One stored step of a task's run. <see cref="EndedAt"/> is null while it runs.</summary>

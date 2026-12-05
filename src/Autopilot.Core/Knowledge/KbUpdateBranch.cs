@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using Autopilot.Core.Config;
@@ -20,6 +21,9 @@ public sealed record KbPullRequest(int Number, string Url, bool Created);
 public interface IKbPullRequests
 {
     Task<KbPullRequest> EnsureDraftAsync(KbPullRequestRequest request, CancellationToken ct);
+
+    /// <summary>True while pull request <paramref name="number"/> is open; false once it was merged or closed. Throws when it cannot tell.</summary>
+    Task<bool> IsOpenAsync(int number, CancellationToken ct);
 }
 
 /// <summary>One file the knowledge base branch changes against the base branch. State is added, modified or deleted.</summary>
@@ -49,6 +53,10 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
     private const string Subject = "Knowledge base updates";
 
     private static readonly SemaphoreSlim Gate = new(1, 1);
+
+    // How long an "open" answer of the publisher is kept, so a page that reads several times does not call gh each time.
+    private static readonly TimeSpan OpenAnswerLifetime = TimeSpan.FromSeconds(30);
+    private static readonly ConcurrentDictionary<string, DateTimeOffset> OpenAnswers = new(StringComparer.Ordinal);
 
     private readonly GitClient _git = new(repositoryFolder);
 
@@ -121,7 +129,7 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
     {
         var branch = BranchName;
         var state = ReadState();
-        var baseRef = await _git.ResolveBaseAsync(config.BaseBranch, ct).ConfigureAwait(false);
+        var baseRef = await _git.ResolveBaseAsync(config.BaseBranch, config.Remote, ct).ConfigureAwait(false);
         var head = await _git.TryGetCommitAsync("refs/heads/" + branch, ct).ConfigureAwait(false);
         if (baseRef is null || head is null || await _git.IsAncestorAsync(head, baseRef.Branch.Commit, ct).ConfigureAwait(false))
         {
@@ -129,7 +137,9 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
         }
 
         var files = await ChangedFilesAsync(baseRef.Branch.Commit, head, ct).ConfigureAwait(false);
-        return files.Count == 0
+        // A merged or closed pull request ends what was pending, even when the base branch changed a file since (a squash
+        // merge leaves the branch with an older copy, so the diff alone never becomes empty).
+        return files.Count == 0 || await IsRetiredAsync(state, head, fresh: false, ct).ConfigureAwait(false)
             ? new KbPending(branch, null, null, [])
             : new KbPending(branch, state?.Number, state?.Url, files);
     }
@@ -149,7 +159,7 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
         var branch = BranchName;
         // Best effort: a project that cannot reach its remote still works from the refs it has.
         await GitClient.RunAsync(repositoryFolder, ["fetch", "--quiet", Remote], ct).ConfigureAwait(false);
-        var baseRef = await _git.ResolveBaseAsync(config.BaseBranch, ct).ConfigureAwait(false)
+        var baseRef = await _git.ResolveBaseAsync(config.BaseBranch, config.Remote, ct).ConfigureAwait(false)
             ?? throw new GitException($"The base branch '{config.BaseBranch}' was not found, so the knowledge base branch cannot be cut from it.");
         var baseCommit = baseRef.Branch.Commit;
         var local = await _git.TryGetCommitAsync("refs/heads/" + branch, ct).ConfigureAwait(false);
@@ -205,6 +215,14 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
             await _git.ResetHardAsync(folder, target, ct).ConfigureAwait(false);
         }
 
+        // The pull request of what is on the branch was merged or closed: the branch starts again from the base branch.
+        // A merge commit that takes the base branch's files keeps the push a fast-forward and cannot conflict, where a
+        // plain merge does when the base branch changed a file again after a squash merge.
+        if (await IsRetiredAsync(ReadState(), target, fresh: true, ct).ConfigureAwait(false))
+        {
+            await RestartFromBaseAsync(folder, target, baseCommit, ct).ConfigureAwait(false);
+        }
+
         // A base branch that moved on (also after a squash merge of an earlier pull request) is merged in, so the next
         // pull request holds only what is still different. A conflict is left for the person; nothing is half merged.
         if (!(await GitClient.RunAsync(folder, ["merge-base", "--is-ancestor", baseCommit, "HEAD"], ct).ConfigureAwait(false)).Succeeded)
@@ -218,6 +236,67 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
         }
 
         return folder;
+    }
+
+    // True when the pull request stored for the branch was merged or closed. The answer is stored with the branch head it
+    // was given for, so later reads do not ask again; a publisher that cannot tell counts as open, so nothing is hidden.
+    // A save asks afresh (fresh), a page read may use an "open" answer of the last 30 seconds.
+    private async Task<bool> IsRetiredAsync(State? state, string head, bool fresh, CancellationToken ct)
+    {
+        if (state is null || publisher is null)
+        {
+            return false;
+        }
+
+        if (string.Equals(state.RetiredHead, head, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (state.Number is not { } number)
+        {
+            return false;
+        }
+
+        var key = Path.GetFullPath(dataFolder) + "|" + number;
+        if (!fresh && OpenAnswers.TryGetValue(key, out var at) && DateTimeOffset.UtcNow - at < OpenAnswerLifetime)
+        {
+            return false;
+        }
+
+        bool open;
+        try
+        {
+            open = await publisher.IsOpenAsync(number, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
+
+        if (open)
+        {
+            OpenAnswers[key] = DateTimeOffset.UtcNow;
+            return false;
+        }
+
+        WriteState(state with { Number = null, Url = null, RetiredHead = head });
+        return true;
+    }
+
+    private async Task RestartFromBaseAsync(string folder, string head, string baseCommit, CancellationToken ct)
+    {
+        var baseTree = (await Checked(folder, ["rev-parse", baseCommit + "^{tree}"], ct).ConfigureAwait(false)).Trim();
+        var headTree = (await Checked(folder, ["rev-parse", head + "^{tree}"], ct).ConfigureAwait(false)).Trim();
+        if (baseTree == headTree && await _git.IsAncestorAsync(baseCommit, head, ct).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        await RequireIdentityAsync(folder, ct).ConfigureAwait(false);
+        var message = $"docs(kb): start the knowledge base branch again from {StripHeads(config.BaseBranch)}";
+        var commit = (await Checked(folder, ["commit-tree", baseTree, "-p", head, "-p", baseCommit, "-m", message], ct).ConfigureAwait(false)).Trim();
+        await _git.ResetHardAsync(folder, commit, ct).ConfigureAwait(false);
     }
 
     // Checked before anything is written, so a missing identity cannot leave a change that was accepted but never committed.
@@ -259,7 +338,7 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
             commit = (await Checked(folder, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
         }
 
-        var baseRef = await _git.ResolveBaseAsync(config.BaseBranch, ct).ConfigureAwait(false)
+        var baseRef = await _git.ResolveBaseAsync(config.BaseBranch, config.Remote, ct).ConfigureAwait(false)
             ?? throw new GitException($"The base branch '{config.BaseBranch}' was not found.");
         var head = (await Checked(folder, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
         var files = await ChangedFilesAsync(baseRef.Branch.Commit, head, ct).ConfigureAwait(false);
@@ -355,7 +434,8 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
     private static string StripHeads(string branch) =>
         branch.StartsWith("refs/heads/", StringComparison.Ordinal) ? branch["refs/heads/".Length..] : branch;
 
-    private sealed record State(string Branch, int Number, string Url);
+    // Number and Url name the open pull request; RetiredHead is the branch head whose pull request was merged or closed.
+    private sealed record State(string Branch, int? Number, string? Url, string? RetiredHead = null);
 
     private State? ReadState()
     {
@@ -372,6 +452,11 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
 
     private void WriteState(State state)
     {
+        foreach (var key in OpenAnswers.Keys.Where(k => k.StartsWith(Path.GetFullPath(dataFolder) + "|", StringComparison.Ordinal)))
+        {
+            OpenAnswers.TryRemove(key, out _);
+        }
+
         Directory.CreateDirectory(dataFolder);
         File.WriteAllText(Path.Combine(dataFolder, StateFile), JsonSerializer.Serialize(state, ConfigLoader.JsonOptions));
     }

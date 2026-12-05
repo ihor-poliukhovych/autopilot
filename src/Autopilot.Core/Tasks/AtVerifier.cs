@@ -5,7 +5,7 @@ namespace Autopilot.Core.Tasks;
 /// a <c>passed</c> or <c>failed</c> must name a test that exists in the diff or the repo, otherwise it is corrected
 /// to <c>not-covered</c>. The reviewer's status wins over the implementer's; an AT nobody reported is not-covered.
 /// </summary>
-public static class AtVerifier
+public static partial class AtVerifier
 {
     private static readonly string[] SourceExtensions =
         [".cs", ".vb", ".fs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".java", ".kt", ".rs", ".rb", ".php", ".swift", ".scala"];
@@ -71,17 +71,47 @@ public static class AtVerifier
         }
     }
 
-    /// <summary>True when the test name (or its last part, such as the method of Class.Method) is in the diff or in the repo.</summary>
+    /// <summary>
+    /// True when a test named in <paramref name="name"/> is in the diff or in the repo. Agents often write prose around
+    /// the name ("Tests.Name_of_test. Passed."), so the words that look like test names are tried first; a detail
+    /// with none of them is read as one name, whose last part (the method of Class.Method) is looked up.
+    /// </summary>
     public static bool TestExists(string name, string diff, Func<string, bool> testExists)
     {
-        var simple = SimpleName(name);
-        if (simple.Length == 0)
+        var candidates = TestNames(name);
+        if (candidates.Count == 0 && SimpleName(name) is { Length: > 0 } simple)
         {
-            return false;
+            candidates = [simple];
         }
 
-        return diff.Contains(simple, StringComparison.Ordinal) || testExists(simple);
+        return candidates.Any(c => diff.Contains(c, StringComparison.Ordinal) || testExists(c));
     }
+
+    /// <summary>
+    /// The words of a detail that look like test names, as their last part: a word with an underscore
+    /// (Name_of_test, Tests.Name_of_test), or the PascalCase method of a dotted word (Tests.ParsesEveryStatus).
+    /// File names (inbox.js) and short dotted words (a.bt) are not test names.
+    /// </summary>
+    public static IReadOnlyList<string> TestNames(string detail)
+    {
+        var names = new List<string>();
+        foreach (System.Text.RegularExpressions.Match word in TestWord().Matches(detail))
+        {
+            var parts = word.Value.Split('.');
+            var last = parts[^1];
+            var looksLikeTest = last.Contains('_', StringComparison.Ordinal)
+                || (parts.Length > 1 && char.IsUpper(last[0]) && last.Skip(1).Any(char.IsUpper));
+            if (looksLikeTest && !names.Contains(last))
+            {
+                names.Add(last);
+            }
+        }
+
+        return names;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")]
+    private static partial System.Text.RegularExpressions.Regex TestWord();
 
     /// <summary>The last part of a test name: "Ns.Class.Method(args)" gives "Method".</summary>
     public static string SimpleName(string name)
