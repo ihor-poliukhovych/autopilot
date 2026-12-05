@@ -26,7 +26,7 @@ public sealed record PoolDecision(
     bool SelfAnsweredForHuman = false);
 
 /// <summary>A task the pool left for a person.</summary>
-public sealed record ParkedTask(string WorkItemId, string? Category, string Reason, DateTimeOffset ParkedAt);
+public sealed record ParkedTask(string WorkItemId, string? Category, string Reason, DateTimeOffset ParkedAt, string? Code = null);
 
 /// <summary>
 /// What the re-check remembers about a parked task until a person puts it back. <paramref name="ExtraAttemptUsed"/>:
@@ -41,7 +41,7 @@ public sealed record ParkReviewState(bool ExtraAttemptUsed, bool Held, DateTimeO
 }
 
 /// <summary>How a task stood before a put-back: its park, its counted failures and the note the put-back added.</summary>
-public sealed record PutBackUndo(string? Category, string Reason, int Failures, string? Note);
+public sealed record PutBackUndo(string? Category, string Reason, int Failures, string? Note, string? Code = null);
 
 /// <summary>The stage words a running slot carries. A reviewer stage reads "reviewer round N".</summary>
 public static class PoolStages
@@ -315,12 +315,13 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
     // ---------- parked ----------
 
-    public void Park(string workItemId, string? category, string reason, DateTimeOffset at)
+    public void Park(string workItemId, string? category, string reason, DateTimeOffset at, ParkCode? code = null)
     {
         using var connection = workspace.Open();
         Db.Execute(connection, "DELETE FROM pool_parked WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
-        Db.Execute(connection, "INSERT INTO pool_parked (project_key, work_item_id, category, reason, parked_at) VALUES ($k, $i, $c, $r, $t)",
-            ("$k", projectKey), ("$i", workItemId), ("$c", category), ("$r", reason), ("$t", Db.Stamp(at)));
+        Db.Execute(connection, "INSERT INTO pool_parked (project_key, work_item_id, category, reason, parked_at, code) VALUES ($k, $i, $c, $r, $t, $code)",
+            ("$k", projectKey), ("$i", workItemId), ("$c", category), ("$r", reason), ("$t", Db.Stamp(at)),
+            ("$code", code is { } c ? ParkCodes.Name(c) : null));
     }
 
     /// <summary>
@@ -450,18 +451,28 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     {
         ArgumentNullException.ThrowIfNull(undo);
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateParkReviews);
+        EnsureUndoCode(connection);
         Db.Execute(connection,
-            "INSERT OR REPLACE INTO pool_put_back_undo (project_key, decision_id, category, reason, failures, note) VALUES ($k, $d, $c, $r, $f, $n)",
-            ("$k", projectKey), ("$d", decisionId), ("$c", undo.Category), ("$r", undo.Reason), ("$f", undo.Failures), ("$n", undo.Note));
+            "INSERT OR REPLACE INTO pool_put_back_undo (project_key, decision_id, category, reason, failures, note, code) VALUES ($k, $d, $c, $r, $f, $n, $code)",
+            ("$k", projectKey), ("$d", decisionId), ("$c", undo.Category), ("$r", undo.Reason), ("$f", undo.Failures), ("$n", undo.Note), ("$code", undo.Code));
+    }
+
+    // The table is created by the store, not by a migration, so a table made before task 744 gets its code column here.
+    private static void EnsureUndoCode(SqliteConnection connection)
+    {
+        Db.Execute(connection, CreateParkReviews);
+        if (Db.Query(connection, r => r.GetInt32(0), "SELECT COUNT(*) FROM pragma_table_info('pool_put_back_undo') WHERE name = 'code'").FirstOrDefault() == 0)
+        {
+            Db.Execute(connection, "ALTER TABLE pool_put_back_undo ADD COLUMN code TEXT NULL");
+        }
     }
 
     public PutBackUndo? PutBackUndoOf(long decisionId)
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateParkReviews);
-        return Db.Query(connection, r => new PutBackUndo(Db.StringOrNull(r, 0), r.GetString(1), r.GetInt32(2), Db.StringOrNull(r, 3)),
-            "SELECT category, reason, failures, note FROM pool_put_back_undo WHERE project_key = $k AND decision_id = $d",
+        EnsureUndoCode(connection);
+        return Db.Query(connection, r => new PutBackUndo(Db.StringOrNull(r, 0), r.GetString(1), r.GetInt32(2), Db.StringOrNull(r, 3), Db.StringOrNull(r, 4)),
+            "SELECT category, reason, failures, note, code FROM pool_put_back_undo WHERE project_key = $k AND decision_id = $d",
             ("$k", projectKey), ("$d", decisionId)).FirstOrDefault();
     }
 
@@ -476,8 +487,8 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public IReadOnlyList<ParkedTask> Parked()
     {
         using var connection = workspace.Open();
-        return Db.Query(connection, r => new ParkedTask(r.GetString(0), Db.StringOrNull(r, 1), r.GetString(2), Db.ParseStamp(r.GetString(3))),
-            "SELECT work_item_id, category, reason, parked_at FROM pool_parked WHERE project_key = $k ORDER BY parked_at", ("$k", projectKey));
+        return Db.Query(connection, r => new ParkedTask(r.GetString(0), Db.StringOrNull(r, 1), r.GetString(2), Db.ParseStamp(r.GetString(3)), Db.StringOrNull(r, 4)),
+            "SELECT work_item_id, category, reason, parked_at, code FROM pool_parked WHERE project_key = $k ORDER BY parked_at", ("$k", projectKey));
     }
 
     /// <summary>

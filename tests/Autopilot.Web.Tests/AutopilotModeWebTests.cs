@@ -156,27 +156,28 @@ public sealed class AutopilotModeWebTests
         Assert.Contains("from './warp.js'", mode);
     }
 
+    [Fact]
+    public void The_confirmation_is_one_button_with_no_typed_word_and_no_hold()
+    {
+        var mode = WwwrootFiles.Read("js/settingsautopilot.js");
+        Assert.Contains("'Turn on Autopilot mode'", mode);
+        Assert.Contains("enable.addEventListener('click', () => done(true))", mode);
+        Assert.Contains("enable.focus()", mode);
+        Assert.DoesNotContain("disabled", mode.Split("export function confirmAutopilot")[1].Split("export async function enableWithConfirmation")[0]);
+        foreach (var gone in new[] { "Type ", "Or hold", "Hold ", "createHold", "typedConfirms", "CONFIRM_WORD", "HOLD_MS" })
+            Assert.DoesNotContain(gone, mode);
+        var rule = WwwrootFiles.Read("js/settingsautopilotrule.js");
+        foreach (var gone in new[] { "createHold", "typedConfirms", "CONFIRM_WORD", "HOLD_MS" })
+            Assert.DoesNotContain(gone, rule);
+        Assert.DoesNotContain("autopilot-hold", WwwrootFiles.Read("app.css"));
+    }
+
     // ---------- the rules and the warp, run in Node on the real files ----------
 
     private const string Harness = """
         import * as r from './settingsautopilotrule.js';
         import * as w from './warp.js';
         const out = {};
-        out.typed = ['AUTOPILOT', 'autopilot', 'AUTOPILOT ', ' AUTOPILOT', 'AUTOPILO', ''].map(r.typedConfirms);
-        const run = (releaseEarly) => {
-          let confirmed = 0; let pending = null;
-          const hold = r.createHold(() => { confirmed++; }, {
-            setTimer: (fn, ms) => { pending = { fn, ms }; return pending; },
-            clearTimer: t => { if (pending === t) pending = null; },
-          });
-          hold.press(); hold.press();
-          if (releaseEarly) hold.release();
-          if (pending) pending.fn();
-          return confirmed;
-        };
-        out.heldFully = run(false);
-        out.releasedEarly = run(true);
-        out.holdMs = r.HOLD_MS;
         out.parts = { on: r.visibleParts(true), off: r.visibleParts(false) };
         let calls = 0; r.onSwitchedOn(() => calls++); r.switchedOn(); r.switchedOn();
         out.hookCalls = calls;
@@ -282,13 +283,9 @@ public sealed class AutopilotModeWebTests
     }
 
     [Fact]
-    public void Only_the_exact_word_or_a_full_two_second_hold_confirms()
+    public void The_hook_after_a_switch_on_runs_once_per_call()
     {
         if (RunHarness() is not { } r) return;
-        Assert.Equal([true, false, false, false, false, false], r.GetProperty("typed").EnumerateArray().Select(e => e.GetBoolean()));
-        Assert.Equal(1, r.GetProperty("heldFully").GetInt32());
-        Assert.Equal(0, r.GetProperty("releasedEarly").GetInt32());
-        Assert.Equal(2000, r.GetProperty("holdMs").GetInt32());
         Assert.Equal(2, r.GetProperty("hookCalls").GetInt32());
     }
 
