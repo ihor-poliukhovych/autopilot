@@ -30,7 +30,8 @@ one table (D-042) in the new look (D-050, D-053). It builds on the shared base (
   `TaskQuery` (title words, or the exact `#id`).
 - The page opens on State = Open, so closed tasks show only when Closed is ticked. Clear goes back to that.
 - A filtered tree keeps a group when a task inside it matches, and a group found by its own number or title with all
-  its tasks (`pruneTree`, D-083). Depends-on labels are not chips; they show
+  its tasks (`pruneTree`, D-083). Only the search keeps a whole group; chips match tasks, never the group's own
+  list item (`keptIds`), so State Open hides the closed tasks of an open group. Depends-on labels are not chips; they show
   as "Depends on".
 - The column header is the shared `sortHeader`: Task (number), Triage, Autopilot steps (how far), Updated. No sort keeps
   the server's order; a sort orders siblings inside each group.

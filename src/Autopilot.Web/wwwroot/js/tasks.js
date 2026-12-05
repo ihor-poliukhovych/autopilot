@@ -4,7 +4,7 @@ import { h, clear, append, toast, badge, ago, field, emptyState, busy, ask, live
 import { filterChip } from './ui.js';
 import { btn, icon as btnIcon } from './buttons.js';
 import { modelPanel } from './modelpanel.js';
-import { defaultFilter, isChanged, isFiltered, taskEntries, matches, chipOptions, pruneTree, sortNodes, plainLabels, dependsOn } from './tasks-filter.js';
+import { defaultFilter, isChanged, isFiltered, taskEntries, keptIds, chipOptions, pruneTree, sortNodes, plainLabels, dependsOn } from './tasks-filter.js';
 import { expandedStore, findNode } from './tree.js';
 import { parseEditRoute, renderShell, shellOptions } from './taskedit.js';
 import { taskActions } from './taskedit-actions.js';
@@ -402,7 +402,7 @@ async function renderList(ctx, sel, select) {
     const options = chipOptions(entries, groups, cards, jobs);
     for (const [k] of CHIPS) chips[k].update(options[k]);
     const filtered = isFiltered(filter);
-    const keep = new Set(entries.filter(e => matches(e, filter, cards, jobs)).map(e => e.id));
+    const keep = keptIds(entries, filter, cards, jobs);
     clearBtn.hidden = !isChanged(filter);
     shown.textContent = entries.length ? (filtered ? `${keep.size} of ${entries.length}` : `${entries.length} tasks`) : '';
     box.hidden = false;
