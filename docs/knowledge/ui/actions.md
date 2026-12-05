@@ -5,8 +5,8 @@ kind: rule
 
 # Actions on every page
 
-One rule for every page, dialog and panel. It extends D-087 and builds on the `.bt` family of `js/buttons.js`
-(see [look-base.md](look-base.md)).
+One rule for every page, dialog and panel. It extends D-087 (the layout of the task and group panels is in
+[panel-actions.md](panel-actions.md)) and builds on the `.bt` family of `js/buttons.js` (see [look-base.md](look-base.md)).
 
 1. **Only the `.bt` family.** Every button comes from `btn()` / `segmented()` in `js/buttons.js`. The old classes
    `link`, `lnk`, `outline`, `primary` and `btn` are not used in new code.
