@@ -1398,3 +1398,34 @@ changed files are compared against that base too. The local branch is never chan
 
 Consequences: a stale project checkout no longer makes a pool run build on old code. A local base with commits of its
 own is still used as it is, as for task branches.
+
+## D-095 A merged or closed knowledge base pull request ends what was pending (accepted, 2026-12-05)
+
+Context: the Knowledge page showed "1 change pending in PR #175" after #175 was squash-merged. Pending was the diff of
+the touched files against the base branch; a squash merge leaves the branch with its own copies, and #200 changed
+`docs/adr/README.md` on main again, so the diff never became empty and the stored state still named #175. The next save
+would also have failed: merging main into the branch conflicts on such a file (add/add or the same lines).
+
+Decision: the publisher is asked for the state of the stored pull request (`gh pr view --json state`, the Azure DevOps
+status) when the branch differs from the base branch. Merged or closed means nothing is pending: the stored number is
+cleared and the branch head is kept with that answer, so later reads do not ask again; an "open" answer is kept 30
+seconds. A publisher that cannot answer counts as open. The next save asks afresh and, when the pull request is no
+longer open, starts the branch again from the base branch with a merge commit that takes the base branch's files, so the
+push stays a fast-forward and nothing conflicts.
+
+Consequences: a closed (not merged) pull request drops its changes from the page and the next pull request; they stay in
+the branch history. A page opened within 30 seconds of a merge may still show the old pull request once.
+
+## D-096 Running now follows a research task step by step and keeps a finished task for two minutes (accepted, 2026-12-05)
+
+Context: in the demo video of feature #767 the research task showed one frozen "Working" on the Pool page (the first of
+the four implementation steps) for its whole run, then vanished from Running now when the report was ready, so nobody
+saw it move or end. Merged tasks vanished the same way.
+
+Decision: a research run reports its own stages, `research` while the agent reads and searches and
+`research, adding proposals` while its proposals become tasks, and the slot stepper shows them as Research, Proposals,
+Report. The pool status lists the tasks that merged or got their report in the last two minutes (`finished`); Running
+now shows each as a muted "done" row with every step done and "Merged" or "Report ready".
+
+Consequences: the research step itself is one long agent run, so its dot stays on Research for most of the run, with
+the time beside it. The agent's single actions are not shown in the row.

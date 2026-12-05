@@ -211,8 +211,9 @@ public sealed class TaskOperations(WebUiOptions options)
         var costs = scope.AgentRuns.CostByTask();
         var facts = PipelineFacts.Read(scope);
         var eventCounts = scope.Runs.List().GroupBy(r => r.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        var budgets = BudgetTexts(scope);
         return new TaskListView(items, scope.LocalTasks is not null, scope.LegacyTaskFiles, active, Status(scope), matching.Count, page, pageSize, counts, triageJobs,
-            items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i)), StringComparer.Ordinal),
+            items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i), budgets.GetValueOrDefault(i.Id)), StringComparer.Ordinal),
             PoolRunning(scope));
     }
 
@@ -247,7 +248,20 @@ public sealed class TaskOperations(WebUiOptions options)
         var active = scope.Jobs.List().Any(j => j.IsActive && j.Kind == JobKinds.Implement && string.Equals(j.WorkItemId, id, StringComparison.Ordinal));
         var events = scope.Runs.List().Count(r => string.Equals(r.WorkItemId, id, StringComparison.Ordinal));
         return new TaskCardView(item, PipelineSteps.CardOf(item, active, events, item.LastRun is not null && HasSystemDiff(scope, id), new PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().Contains(id, StringComparer.Ordinal),
-            scope.AgentRuns.CostByTask().TryGetValue(id, out var cost) ? cost : null, PipelineFacts.Read(scope).ParkReasonOf(id), PipelineFacts.Read(scope).MergedIntoOf(item)));
+            scope.AgentRuns.CostByTask().TryGetValue(id, out var cost) ? cost : null, PipelineFacts.Read(scope).ParkReasonOf(id), PipelineFacts.Read(scope).MergedIntoOf(item), BudgetTexts(scope).GetValueOrDefault(id)));
+    }
+
+    /// <summary>Task 748: how much of its budget each task with a counted run used, as the card's meta line says it.</summary>
+    private static IReadOnlyDictionary<string, string> BudgetTexts(ProjectScope scope)
+    {
+        var config = scope.Settings.Read().Config.Pool.Budget;
+        if (config.TaskRuns is null && config.TaskHours is null)
+        {
+            return new Dictionary<string, string>(StringComparer.Ordinal);
+        }
+
+        return TaskBudget.All(new PoolStateStore(scope.Workspace, scope.Project.Key), config, DateTimeOffset.UtcNow)
+            .ToDictionary(p => p.Key, p => p.Value.UsedUp ? p.Value.Text + " (used up)" : p.Value.Text, StringComparer.Ordinal);
     }
 
     /// <summary>True when a system diff page is stored for the work item's runs (the same file the endpoint serves).</summary>
@@ -865,6 +879,22 @@ public sealed record PoolOverrideBody(bool? Unattended, int? Concurrency, bool? 
 /// <param name="StageSince">When the stage began; null when unknown.</param>
 public sealed record PoolSlotView(string Id, string Title, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null);
 
+/// <summary>A task that ended a moment ago: "merged" or "report" (a research task). Running now keeps it as a done row for a while.</summary>
+public sealed record PoolFinishedView(string Id, string Title, string Outcome, DateTimeOffset At)
+{
+    /// <summary>How long a finished task stays in Running now.</summary>
+    public static readonly TimeSpan ShownFor = TimeSpan.FromMinutes(2);
+
+    /// <summary>The tasks of the run that merged or got their report within <see cref="ShownFor"/>, newest first, without the ones running again.</summary>
+    public static IReadOnlyList<PoolFinishedView> From(IEnumerable<PoolRunEventRecord> runEvents, IReadOnlySet<string> running, IReadOnlyDictionary<string, string> titles, DateTimeOffset now) =>
+        [.. runEvents
+            .Where(e => e.TaskId is not null && e.At >= now - ShownFor && e.Event is PoolRunEvent.TaskMerged or PoolRunEvent.ReportReady && !running.Contains(e.TaskId!))
+            .GroupBy(e => e.TaskId!, StringComparer.Ordinal)
+            .Select(g => g.MaxBy(e => e.At)!)
+            .OrderByDescending(e => e.At)
+            .Select(e => new PoolFinishedView(e.TaskId!, titles.GetValueOrDefault(e.TaskId!, e.TaskId!), e.Event == PoolRunEvent.ReportReady ? "report" : "merged", e.At))];
+}
+
 /// <summary>Tells the UI whether a usage limit pause has a start scheduled, so it promises a restart only then.</summary>
 internal static class PoolRestarts
 {
@@ -961,6 +991,9 @@ public sealed record PoolStatusView(
     /// With an integration branch, <see cref="Integration"/> lists the merges since the last final PR instead.
     /// </summary>
     public IReadOnlyList<string> MergedTaskIds { get; init; } = [];
+
+    /// <summary>Tasks that ended in the last two minutes; Running now shows them as done rows.</summary>
+    public IReadOnlyList<PoolFinishedView> Finished { get; init; } = [];
 
     /// <summary>A warning about how the latest run was started (for example inside an app container); null when there is none.</summary>
     public string? Warning { get; init; }
@@ -1394,9 +1427,13 @@ public sealed class PoolOperations(WebUiOptions options)
         var left = queue.Where(q => !merged.Contains(q.Id)).ToList();
         var masterAnswers = pool.Unattended && pool.Master.Enabled;
         var agentFailures = state.AgentFailures();
+        // Task 747: a question the master answers waits for its decision window while the limit is reached.
+        var decisionWindow = masterAnswers && !PoolDecisionLimit.HasRoom(state, pool.Master, now)
+            ? PoolDecisionLimit.Text(pool.Master, PoolDecisionLimit.FreeAt(state, pool.Master, now), TimeZoneInfo.Local)
+            : null;
         var waiting = left
             .Where(q => slotById.GetValueOrDefault(q.Id)?.State != "running" || parkedById.ContainsKey(q.Id))
-            .Select(q => PoolWaiting.Classify(q.Id, q.Readiness, parkedById.GetValueOrDefault(q.Id), slotById.GetValueOrDefault(q.Id), currentPause, masterAnswers, agentFailures.GetValueOrDefault(q.Id)))
+            .Select(q => PoolWaiting.Classify(q.Id, q.Readiness, parkedById.GetValueOrDefault(q.Id), slotById.GetValueOrDefault(q.Id), currentPause, masterAnswers, agentFailures.GetValueOrDefault(q.Id), decisionWindow: decisionWindow))
             .ToList();
         var waitCounts = PoolWaiting.Count(waiting);
 
@@ -1438,6 +1475,7 @@ public sealed class PoolOperations(WebUiOptions options)
             Queue = queue,
             AgentRunsToday = state.AgentRunsInLastDay(DateTimeOffset.UtcNow),
             MergedTaskIds = integration.Branch is null ? events.MergedTaskIds() : [],
+            Finished = PoolFinishedView.From(runEvents, slotList.Where(s => s.State == "running").Select(s => s.WorkItemId).ToHashSet(StringComparer.Ordinal), titles, now),
             Warning = RunWarning(runEvents),
             SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow, alive, start),
             Waiting = [.. waiting.Select(PoolWaitView.Of)],

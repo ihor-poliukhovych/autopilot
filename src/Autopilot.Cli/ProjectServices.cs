@@ -159,7 +159,7 @@ public static class ProjectServices
         {
             // Both modules read the same settings block; the publisher's wins when both are set.
             var module = adoForPublisher ? config.Modules.Publisher : config.Modules.WorkItems;
-            var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, config.BranchPrefix, requireRepository: adoForPublisher);
+            var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, config.BranchPrefix, requireRepository: adoForPublisher, projectRemote: config.Remote);
             if (adoForItems)
             {
                 workItems = ado.WorkItems;

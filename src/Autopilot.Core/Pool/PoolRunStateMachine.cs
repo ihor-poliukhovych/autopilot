@@ -113,6 +113,9 @@ public enum PoolRunEvent
 
     /// <summary>A queued task was dropped from the pool because it is closed or missing; no state change.</summary>
     TaskDropped,
+
+    /// <summary>The fetch of the base branch before the run failed; the run goes on. The detail is the warning.</summary>
+    FetchWarning,
 }
 
 /// <summary>The result of a transition: allowed with the new state, or refused with a reason.</summary>

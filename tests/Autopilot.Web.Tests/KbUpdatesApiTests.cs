@@ -25,9 +25,28 @@ public sealed class KbUpdatesApiTests
         {
             if (Failure is not null) throw Failure;
             Requests.Add(request);
-            // A second request for the same branch updates the pull request, as the real publishers do.
-            var created = Requests.Count(r => r.Branch == request.Branch) == 1;
-            return Task.FromResult(new KbPullRequest(42, "https://example.test/pr/42", created));
+            // The open pull request of the branch is updated; once it was merged or closed, a new one is opened, as the real publishers do.
+            if (Numbers.LastOrDefault(n => !Closed.Contains(n)) is var open and > 0)
+            {
+                return Task.FromResult(new KbPullRequest(open, $"https://example.test/pr/{open}", false));
+            }
+
+            var number = Numbers.Count == 0 ? 42 : Numbers.Max() + 1;
+            Numbers.Add(number);
+            return Task.FromResult(new KbPullRequest(number, $"https://example.test/pr/{number}", true));
+        }
+
+        public List<int> Numbers { get; } = [];
+
+        /// <summary>Pull requests a person merged or closed.</summary>
+        public HashSet<int> Closed { get; } = [];
+
+        public List<int> StateQueries { get; } = [];
+
+        public Task<bool> IsOpenAsync(int number, CancellationToken ct)
+        {
+            StateQueries.Add(number);
+            return Task.FromResult(!Closed.Contains(number));
         }
     }
 
@@ -212,6 +231,42 @@ public sealed class KbUpdatesApiTests
         Assert.Equal(1, files.GetArrayLength());
         Assert.Equal("docs/knowledge/rules/b.md", files[0].GetProperty("path").GetString());
         Assert.DoesNotContain(Path1, prs.Requests.Last().Body);
+    }
+
+    [Fact]
+    public async Task After_a_squash_merge_and_a_later_change_of_the_same_file_on_the_base_branch_nothing_is_pending_and_the_next_save_works()
+    {
+        var (ui, repo, prs) = await StartAsync();
+        await using var _ = new GitCleanup(ui);
+        await ui.SendAsync(HttpMethod.Post, Entry, Body());
+        // A person squash-merges pull request #42, then another pull request changes the same file on the base branch.
+        Git(repo.Folder, "fetch", "-q", "origin");
+        Git(repo.Folder, "merge", "-q", "--squash", $"origin/{Branch}");
+        Git(repo.Folder, "commit", "-q", "-m", "docs: merge the knowledge updates (#42)");
+        File.AppendAllText(Path.Combine(repo.Folder, Path1), "A line added later on main.\n");
+        Git(repo.Folder, "commit", "-q", "-am", "docs: add a line (#43)");
+        Git(repo.Folder, "push", "-q", "origin", "main");
+        prs.Closed.Add(42);
+
+        var (_, tree) = await ui.GetAsync("/api/projects/demo/kb/tree");
+        var (_, again) = await ui.GetAsync("/api/projects/demo/kb/tree");
+        var (status, body) = await ui.SendAsync(HttpMethod.Post, Entry, Body("docs/knowledge/rules/b.md", "Beta"));
+
+        Assert.Equal(JsonValueKindNull, tree.GetProperty("pending").ValueKind);
+        Assert.Equal(JsonValueKindNull, again.GetProperty("pending").ValueKind);
+        // The merged pull request is asked about once; its answer is kept with the branch head.
+        Assert.Equal([42], prs.StateQueries);
+        Assert.Equal(HttpStatusCode.Created, status);
+        var update = body.GetProperty("update");
+        Assert.Equal(43, update.GetProperty("number").GetInt32());
+        var files = update.GetProperty("files");
+        Assert.Equal(1, files.GetArrayLength());
+        Assert.Equal("docs/knowledge/rules/b.md", files[0].GetProperty("path").GetString());
+        // The branch keeps the base branch's newer copy, and the push was a fast-forward of the remote branch.
+        Assert.Contains("A line added later on main.", Git(repo.Remote, "show", $"{Branch}:{Path1}"));
+        var (_, after) = await ui.GetAsync("/api/projects/demo/kb/tree");
+        Assert.Equal(43, after.GetProperty("pending").GetProperty("number").GetInt32());
+        Assert.Equal(1, after.GetProperty("pending").GetProperty("files").GetArrayLength());
     }
 
     [Fact]

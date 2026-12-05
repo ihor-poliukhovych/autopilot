@@ -378,6 +378,8 @@ export async function render({ view, key }) {
           const putBack = d.kind === 'put-back';
           const ok = await ask(putBack
             ? { title: 'Undo this put-back?', confirm: 'Undo', body: h('p', {}, `Task #${d.workItemId} leaves the pool and is parked again. The pool does not put it back until you do.`) }
+            : d.kind === 'budget-end'
+            ? { title: 'Undo this final outcome?', confirm: 'Undo', body: h('p', {}, `Task #${d.workItemId} is restored as it was (its text, or reopened; subtasks of a split are closed) and goes back in the pool with a fresh budget.`) }
             : { title: 'Undo this answer?', confirm: 'Undo', body: h('p', {}, `The master's answer leaves task #${d.workItemId}, which goes back in the pool. A question meant for you opens here again.`) });
           if (!ok) return;
           try {

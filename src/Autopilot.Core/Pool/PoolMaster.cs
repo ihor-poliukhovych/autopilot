@@ -59,6 +59,13 @@ public interface IPoolMaster
 
     /// <summary>Looks in the code for the proof of each acceptance criterion of a task triage calls already done.</summary>
     Task<DoneCheck> VerifyDoneAsync(DoneQuestion question, CancellationToken ct) => Task.FromResult(new DoneCheck([]));
+
+    /// <summary>
+    /// Chooses the final outcome of a task whose budget is used up, from the closed list of <see cref="BudgetOutcomes"/>
+    /// (task 748). <see cref="BudgetEndGuard"/> checks the answer. A master that cannot do this leaves the task to a person.
+    /// </summary>
+    Task<BudgetEndAnswer> DecideBudgetEndAsync(BudgetEndQuestion question, CancellationToken ct) =>
+        Task.FromResult(new BudgetEndAnswer(BudgetOutcomes.Person, "The pool master cannot choose a final outcome."));
 }
 
 /// <summary>Code that checks the master's answer. The model suggests, the code decides what is allowed.</summary>
@@ -329,6 +336,31 @@ public sealed class ClaudePoolMaster(
         Code checks your verdict against the facts and refuses an attempt they do not support.
         """;
 
+    private const string BudgetEndSchema = """
+        {"type":"object","additionalProperties":false,
+         "required":["outcome","reason","title","body","subtasks"],
+         "properties":{
+           "outcome":{"type":"string","enum":["split","rewrite","close","person"]},
+           "reason":{"type":"string","description":"why this outcome, in one or two sentences a person can check"},
+           "title":{"type":["string","null"],"description":"for rewrite: the new, simpler title"},
+           "body":{"type":["string","null"],"description":"for rewrite: the whole new task text, smaller than before"},
+           "subtasks":{"type":["array","null"],"description":"for split: 2 to 5 smaller tasks that together do the task",
+             "items":{"type":"object","additionalProperties":false,"required":["title","body"],
+               "properties":{"title":{"type":"string"},"body":{"type":"string"}}}}}}
+        """;
+
+    private const string BudgetEndPrompt = """
+        You are the pool master of Autopilot. Nobody is watching. A task used up its whole budget of agent runs or time
+        and did not finish; trying it again as it is would only spend more. Choose its final outcome, once:
+        - split: the task is too large. Give 2 to 5 smaller tasks that together do it, each with a title and a text
+          that an agent can finish alone.
+        - rewrite: the task text is unclear or asks for too much. Give a simpler, smaller title and text.
+        - close: the task should not be done (it is done already, obsolete, or contradicts the project). Say why.
+        - person: anything else, and whenever the task needs a secret, money, a step that cannot be undone, or a
+          decision about security design, or when you are not sure.
+        Code checks your answer and leaves the task to a person when the answer does not hold.
+        """;
+
     private const string DoneSchema = """
         {"type":"object","additionalProperties":false,
          "required":["criteria"],
@@ -419,6 +451,31 @@ public sealed class ClaudePoolMaster(
 
         return new DoneCheck([.. list.EnumerateArray().Where(c => c.ValueKind == JsonValueKind.Object).Select(c => new DoneClaim(
             Number(c, "criterion"), Bool(c, "met"), Text(c, "file"), Number(c, "line"), Text(c, "test").Trim(), Text(c, "note")))]);
+    }
+
+    public async Task<BudgetEndAnswer> DecideBudgetEndAsync(BudgetEndQuestion question, CancellationToken ct)
+    {
+        var prompt = new StringBuilder()
+            .AppendLine("Task " + question.WorkItemId + ": " + question.Title)
+            .AppendLine()
+            .AppendLine("Task text:").AppendLine(question.TaskText)
+            .AppendLine()
+            .AppendLine("Budget:").AppendLine(question.Budget)
+            .AppendLine()
+            .AppendLine("What happened in its runs:").AppendLine(string.IsNullOrWhiteSpace(question.History) ? "(nothing recorded)" : question.History)
+            .AppendLine()
+            .AppendLine("Project rules:").AppendLine(string.IsNullOrWhiteSpace(rules) ? "(none given)" : rules)
+            .ToString();
+        var (result, error) = await RunAsync(BudgetEndPrompt, prompt, BudgetEndSchema, "budget-" + question.WorkItemId, question.WorkItemId, ct).ConfigureAwait(false);
+        if (result is not { } json)
+        {
+            return new BudgetEndAnswer(BudgetOutcomes.Person, NoAnswerReason, Failure: error ?? NoAnswerReason);
+        }
+
+        IReadOnlyList<BudgetSubtask>? subtasks = json.TryGetProperty("subtasks", out var list) && list.ValueKind == JsonValueKind.Array
+            ? [.. list.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.Object).Select(t => new BudgetSubtask(Text(t, "title"), Text(t, "body")))]
+            : null;
+        return new BudgetEndAnswer(Text(json, "outcome"), Text(json, "reason"), NullIfEmpty(Text(json, "title")), NullIfEmpty(Text(json, "body")), subtasks);
     }
 
     private static string? NullIfEmpty(string text) => text.Length == 0 ? null : text;

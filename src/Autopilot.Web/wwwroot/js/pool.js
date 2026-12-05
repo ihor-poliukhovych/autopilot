@@ -16,7 +16,7 @@ import { attachDrag, keyTarget } from './pooldrag.js';
 import {
   statePill, subChips, progressSegments, rowPill, queueWindow, eventView, eventWindow,
   readinessCounts, estimateAgentRuns, startedAt, EVENT_CAP, workingSlots, doneCounts, minutesLeft, duration, WAIT_GROUPS,
-  interruptedText, agentFailureText, queueRowView, poolIsEmpty, putBack, summarySentence, waitLine, waitOf, estimateLines, slotSteps, elapsedText,
+  interruptedText, agentFailureText, queueRowView, poolIsEmpty, putBack, summarySentence, waitLine, waitOf, estimateLines, slotSteps, finishedSteps, elapsedText,
 } from './poolstatus.js';
 
 // The Pool page in the GoOps look (#574, D-054): the state bar with the live indicator and Pause pool, the Autopilot
@@ -64,9 +64,12 @@ function withTaskLink(key, text, id) {
   return [text.slice(0, at), h('a', { href: pipelineTaskHref(key, id) }, mark), text.slice(at + mark.length)];
 }
 
-/** The small stepper of one running task: Implement, Review, Gate, Merge, and the stage name. */
-function slotStepper(slot) {
-  const s = slotSteps(slot.stage);
+/**
+ * The small stepper of one running task (Implement, Review, Gate, Merge; Research, Proposals, Report for research) and
+ * the stage name. A task that just ended (status.finished) passes its finished steps: every dot done.
+ */
+function slotStepper(slot, steps = null) {
+  const s = steps ?? slotSteps(slot.stage);
   const full = s.label + (slot.attempt > 1 ? `, attempt ${slot.attempt}` : '');
   return h('div', { class: 'pool-subs', role: 'img', 'aria-label': `Stage: ${full}`, title: full },
     s.dots.map((d, i) => [i > 0 ? h('b', { class: i <= s.at ? 'ok' : '' }) : null, statusDot(d)]),
@@ -145,7 +148,7 @@ export async function render({ view, key, rest = [] }) {
           : ` It can start again after ${new Date(status.pause.retryAt).toLocaleString()}.`) : ''),
         h('button', { type: 'button', class: 'bt p', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now'))
         // A run still in a paused sub-status with no pause record left (#664): the run leaves it on its next look; Resume now is offered all the same.
-        : (status?.subStatus === 'PausedInfrastructure' || status?.subStatus === 'PausedBudget') ? h('div', { class: 'pool-pause', role: 'status', 'data-part': 'pool-resume-sub' },
+        : (!status?.pause && (status?.subStatus === 'PausedInfrastructure' || status?.subStatus === 'PausedBudget')) ? h('div', { class: 'pool-pause', role: 'status', 'data-part': 'pool-resume-sub' },
           h('p', {}, h('b', {}, 'Paused. '), SUB_PAUSE_TEXT[status.subStatus]),
           h('button', { type: 'button', class: 'bt p', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now')) : null,
       null);
@@ -242,14 +245,22 @@ export async function render({ view, key, rest = [] }) {
   function slotsView() {
     clear(slotsPanel);
     const running = workingSlots(status);
+    // A task that ended a moment ago stays as a done row for two minutes, so its end is seen (status.finished).
+    const finished = (status?.finished ?? []).filter(f => !running.some(s => s.id === f.id));
     put(slotsPanel, panelHead('Running now', `${running.length} / ${status?.settings?.concurrency ?? running.length}`));
-    if (!running.length) { put(slotsPanel, h('p', { class: 'pool-none' }, 'No task is running right now.')); return; }
+    if (!running.length && !finished.length) { put(slotsPanel, h('p', { class: 'pool-none' }, 'No task is running right now.')); return; }
     const now = new Date();
+    const title = s => h('div', { class: 't', title: s.title }, h('a', { class: 'id', href: pipelineTaskHref(key, s.id) }, '#' + s.id), h('span', { class: 'ttl' }, s.title));
     put(slotsPanel, running.map((s, i) => h('div', { class: 'pool-slot', 'data-id': s.id },
       h('span', { class: 'k' }, `slot ${i + 1}`),
-      h('div', { class: 't', title: s.title }, h('a', { class: 'id', href: pipelineTaskHref(key, s.id) }, '#' + s.id), h('span', { class: 'ttl' }, s.title)),
+      title(s),
       slotStepper(s),
       h('span', { class: 'num', title: s.since ? `On this task for ${elapsedText(Math.max(0, Math.floor((now - new Date(s.since)) / 60000)))}` : null }, s.since ? short(Math.max(0, Math.floor((now - new Date(s.since)) / 60000))) : ''))));
+    put(slotsPanel, finished.map(f => h('div', { class: 'pool-slot done', 'data-id': f.id, 'data-part': 'pool-finished' },
+      h('span', { class: 'k' }, 'done'),
+      title(f),
+      slotStepper(f, finishedSteps(f.outcome)),
+      h('span', { class: 'num', title: `Ended at ${new Date(f.at).toLocaleTimeString()}` }, 'now'))));
   }
 
   // ----- the queue: rows in the pool's order, each says what it waits for -----

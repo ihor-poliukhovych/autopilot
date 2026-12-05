@@ -20,6 +20,9 @@ public interface IPoolResearch
 
     /// <summary>Runs the research agent for the task, stores the report, and creates the proposals. Throws when the run fails.</summary>
     Task<ResearchResult> RunAsync(string workItemId, CancellationToken ct);
+
+    /// <summary>The same run, telling the pool when it moves to a new stage (see <see cref="Pool.PoolStages"/>), so the Pool page follows it.</summary>
+    Task<ResearchResult> RunAsync(string workItemId, Action<string> stage, CancellationToken ct) => RunAsync(workItemId, ct);
 }
 
 /// <summary>
@@ -34,7 +37,9 @@ public sealed class PipelinePoolResearch(IWorkItemSource items, LocalTaskService
     public async Task<bool> IsResearchAsync(string workItemId, CancellationToken ct) =>
         ResearchLabels.IsResearch((await items.GetAsync(workItemId, ct).ConfigureAwait(false))?.Labels);
 
-    public async Task<ResearchResult> RunAsync(string workItemId, CancellationToken ct)
+    public Task<ResearchResult> RunAsync(string workItemId, CancellationToken ct) => RunAsync(workItemId, _ => { }, ct);
+
+    public async Task<ResearchResult> RunAsync(string workItemId, Action<string> stage, CancellationToken ct)
     {
         var item = await items.GetAsync(workItemId, ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"Task {workItemId} does not exist.");
@@ -43,6 +48,7 @@ public sealed class PipelinePoolResearch(IWorkItemSource items, LocalTaskService
         try
         {
             var result = await runner.RunAsync(workItemId, item.Title, item.Body, ct).ConfigureAwait(false);
+            stage(Pool.PoolStages.ResearchProposals);
             if (tasks is not null && int.TryParse(workItemId, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
             {
                 // The proposals stay with the feature: in the research task's group, or under the research task when it has none.

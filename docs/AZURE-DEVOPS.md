@@ -150,7 +150,7 @@ The work item source and the publisher read the same settings block. Copy it int
 | `organizationUrl` | yes | | `https://dev.azure.com/<organisation>` |
 | `project` | yes | | Project name or id |
 | `repository` | for the publisher | | Repository name or id |
-| `remote` | no | `origin` | The git remote that points to that repository |
+| `remote` | no | the project's top-level `remote` in `autopilot.json` (default `origin`) | The git remote that points to that repository. The project-level `remote` is also the remote that base resolution and doctor's freshness check compare the base branch with; a value set here wins for this module |
 | `query` | no | see below | WIQL query that lists the items the agent may look at |
 | `queryTag` | no | `autopilot` | Tag the default query selects. Ignored when `query` is set. A project registered before the rename may store `dev-autopilot` here to keep its items |
 | `tagPrefix` | no | `autopilot:` | Prefix of the triage tag |

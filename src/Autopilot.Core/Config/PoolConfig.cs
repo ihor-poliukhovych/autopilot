@@ -120,8 +120,29 @@ public sealed record PoolMasterConfig
     /// <summary>Claude Code model name or alias for the master. Null means Claude Code's default.</summary>
     public string? Model { get; init; }
 
-    /// <summary>The master decides at most this many questions in one pool run; later ones are parked.</summary>
-    public int MaxDecisionsPerRun { get; init; } = 100;
+    /// <summary>
+    /// The master makes at most this many decisions in any <see cref="DecisionWindowHours"/> (a sliding window, task 747).
+    /// At the limit a task stays queued and waits; it is not parked.
+    /// </summary>
+    public int MaxDecisions { get; init; } = 100;
+
+    /// <summary>The length of the sliding window of <see cref="MaxDecisions"/>, in hours.</summary>
+    public int DecisionWindowHours { get; init; } = 6;
+
+    /// <summary>
+    /// The old key of the limit, once per pool run. A file that still has it keeps its number as the limit of the
+    /// window; nothing writes it any more.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? MaxDecisionsPerRun { get; init; }
+
+    /// <summary>The limit that counts: the old key when a file still has it, else <see cref="MaxDecisions"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int DecisionLimit => MaxDecisionsPerRun ?? MaxDecisions;
+
+    /// <summary>The sliding window of <see cref="DecisionLimit"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public TimeSpan DecisionWindow => TimeSpan.FromHours(DecisionWindowHours);
 
     /// <summary>
     /// The old place of Autopilot mode. The mode is now one switch for the whole workspace
@@ -219,6 +240,18 @@ public sealed record PoolBudgetConfig
 
     /// <summary>The pool stops starting tasks when the subscription usage reaches this percent, when it is known.</summary>
     public int StopAtUsagePercent { get; init; } = 80;
+
+    /// <summary>
+    /// The budget of one task (task 748): most work runs (implement, retry and research) since its budget started.
+    /// When it is used up the master chooses a final outcome once. Null means no run limit.
+    /// </summary>
+    public int? TaskRuns { get; init; } = 8;
+
+    /// <summary>
+    /// The budget of one task in hours since its first work run. When it is over, the master chooses a final outcome once.
+    /// Null means no time limit.
+    /// </summary>
+    public int? TaskHours { get; init; } = 24;
 }
 
 /// <summary>
