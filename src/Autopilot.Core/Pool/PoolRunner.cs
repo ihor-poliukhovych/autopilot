@@ -1759,7 +1759,7 @@ public sealed class PoolRunner(
             }
 
             // Autopilot mode: the master's answer did not settle it, so the question's safe default is recorded as an assumption
-            // and the task goes on instead of parking (ADR 0034).
+            // and the task goes on instead of parking (ADR 0036).
             if (await ApplyDefaultAsync(triage, info, askedOptions, askedRecommended, verdict.Category, config, decisions, tasks).ConfigureAwait(false))
             {
                 _options.State?.ClearMasterAnswers(id);
