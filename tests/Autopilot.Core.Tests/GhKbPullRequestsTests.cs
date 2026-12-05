@@ -53,4 +53,21 @@ public sealed class GhKbPullRequestsTests
 
         Assert.Contains("not signed in", ex.Message);
     }
+
+    [Theory]
+    [InlineData("OPEN", true)]
+    [InlineData("MERGED", false)]
+    [InlineData("CLOSED", false)]
+    public async Task The_state_of_a_pull_request_is_read_with_gh_pr_view(string state, bool open)
+    {
+        var calls = new List<string>();
+        var gh = new GhKbPullRequests("x", (args, _) =>
+        {
+            calls.Add(string.Join(' ', args));
+            return Task.FromResult(Ok($"{{\"state\":\"{state}\"}}"));
+        });
+
+        Assert.Equal(open, await gh.IsOpenAsync(175, CancellationToken.None));
+        Assert.Equal(["pr view 175 --json state"], calls);
+    }
 }
