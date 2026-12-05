@@ -1619,7 +1619,7 @@ public sealed class PoolRunner(
                 Stage(PoolStages.Research);
                 try
                 {
-                    var report = await research.RunAsync(id, ct).ConfigureAwait(false);
+                    var report = await research.RunAsync(id, next => Stage(next), ct).ConfigureAwait(false);
                     _options.State?.ClearFailures(id);
                     record(PoolRunEvent.ReportReady, id, report.ReportPath);
                     return new Processed(BucketReport, null, null, false, report.ReportPath);
