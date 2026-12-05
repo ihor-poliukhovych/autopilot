@@ -1096,8 +1096,8 @@ a.pool-chip { text-decoration: underline; }
 .pool-seg-slot { background: var(--track); }
 .pool-seg-pool { background: color-mix(in srgb, var(--muted) 55%, var(--surface)); }
 .pool-dash .leg { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; font-size: 12px; }
-.pool-dash .leg a, .pool-dash .leg button.link { display: inline-flex; align-items: center; gap: 6px; color: var(--text); text-decoration: none; padding: 2px 0; min-height: 0; border: 0; background: none; font: inherit; cursor: pointer; }
-.pool-dash .leg a:hover, .pool-dash .leg button.link:hover, .pool-dash .leg button.on { text-decoration: underline; }
+.pool-dash .leg a, .pool-dash .leg button { display: inline-flex; align-items: center; gap: 6px; color: var(--text); text-decoration: none; padding: 2px 0; min-height: 0; border: 0; background: none; font: inherit; cursor: pointer; }
+.pool-dash .leg a:hover, .pool-dash .leg button:hover, .pool-dash .leg button.on { text-decoration: underline; }
 .pool-dash .leg i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .pool-dash .leg .n { font-weight: 700; }
 .pool-dash .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--line-soft); margin-top: 12px; }
@@ -1131,7 +1131,7 @@ a.pool-chip { text-decoration: underline; }
 
 .pool-q-list { list-style: none; margin: 0; padding: 0; }
 /* A queue row (#648): 34px, the whole row is the grab area. Handle, position, #id and title on one line, one short note, one action. */
-.pool-q { display: grid; grid-template-columns: 16px 28px minmax(0, 1fr) 120px 72px; gap: 8px; align-items: center; height: 34px; padding: 0 12px; border-top: 1px solid var(--line-soft); font-size: 12.5px; position: relative; cursor: grab; user-select: none; -webkit-user-select: none; }
+.pool-q { display: grid; grid-template-columns: 16px 28px minmax(0, 1fr) 120px minmax(72px, auto); gap: 8px; align-items: center; height: 34px; padding: 0 12px; border-top: 1px solid var(--line-soft); font-size: 12.5px; position: relative; cursor: grab; user-select: none; -webkit-user-select: none; }
 .pool-q-list > .pool-q:first-child { border-top: 0; }
 .pool-q[data-drag="off"] { cursor: default; }
 .pool-q:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
@@ -1143,7 +1143,7 @@ a.pool-chip { text-decoration: underline; }
 .pool-q-note { text-align: right; color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pool-q-note.need { color: var(--amber-text); }
 .pool-q-note.warn { color: var(--amber-text); }
-.pool-q .pool-putback, .pool-q .pool-triage { min-height: 24px; height: 24px; box-sizing: border-box; padding: 0 .6rem; justify-self: end; white-space: nowrap; }
+.pool-q .pool-putback, .pool-q .pool-triage { justify-self: end; white-space: nowrap; }
 .pool-q.drag { background: var(--raised); box-shadow: 0 6px 18px rgba(0, 0, 0, .35); outline: 1px solid var(--blue); border-radius: 6px; z-index: 2; cursor: grabbing; }
 .pool-q.drop-before::before, .pool-q.drop-after::after { content: ""; position: absolute; left: 12px; right: 12px; height: 2px; background: var(--blue); z-index: 3; pointer-events: none; }
 .pool-q.drop-before::before { top: -1px; }
@@ -1152,7 +1152,6 @@ a.pool-chip { text-decoration: underline; }
 .pool-q-filter { cursor: pointer; border: 0; }
 .pool-more { padding: 8px 16px; border-top: 1px solid var(--line-soft); font-size: 12.5px; }
 .pool-queue .empty { border-top: 0; }
-.pool-queue .w-head .btn.sm { min-height: 26px; }
 
 .pool-ev-list { list-style: none; margin: 0; padding: 0; }
 .pool-ev { display: grid; grid-template-columns: 64px 120px minmax(0, 1fr); gap: 10px; padding: 6px 16px; border-top: 1px solid var(--line-soft); font: 12px/1.6 var(--mono); color: var(--muted); }
@@ -1281,8 +1280,8 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
   .pool-q { padding: 0 8px 0 10px; }
   .pool-q-handle, .pool-q .p, .pool-q-hint { display: none; }
   .pool-q-note { max-width: 96px; }
-  .pool-q .pool-putback, .pool-q .pool-triage { grid-column: auto; min-height: 28px; height: 28px; }
-  .pool-q { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .pool-q .pool-putback, .pool-q .pool-triage { grid-column: auto; }
+  .pool-q { grid-template-columns: minmax(0, 1fr) auto auto; height: auto; min-height: var(--h-touch); }
   .pool-ev { grid-template-columns: 64px minmax(0, 1fr); padding: 6px 14px; }
   .pool-ev span { grid-column: 1 / -1; }
   .pool-set { padding: 6px 14px; }
