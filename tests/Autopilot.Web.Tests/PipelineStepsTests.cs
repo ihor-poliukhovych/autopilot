@@ -173,6 +173,14 @@ public sealed class PipelineStepsTests
         Assert.Equal("Small and clear", detail.Note);
     }
 
+    [Fact]
+    public void Detail_meta_shows_the_budget_the_task_used_when_given()
+    {
+        var detail = PipelineSteps.DetailOf(new WorkItemListEntry("7", "T", null, "Active", null, null, null, false, null), 0, "3 of 8 runs, 5 of 24 hours");
+        Assert.Equal(["Active", "budget 3 of 8 runs, 5 of 24 hours"], detail.Meta.Select(m => m.Text));
+        Assert.Equal(["Active"], PipelineSteps.DetailOf(new WorkItemListEntry("7", "T", null, "Active", null, null, null, false, null), 0).Meta.Select(m => m.Text));
+    }
+
     static WorkItemListEntry Entry(RunRecord? run) => new("7", "T", null, null, null, null, run, false, null);
     static readonly DateTimeOffset T0 = DateTimeOffset.Parse("2026-01-02T10:00:00Z");
 

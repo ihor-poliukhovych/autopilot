@@ -18,7 +18,7 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
   "master": { "enabled": true, "model": null, "maxDecisions": 100, "decisionWindowHours": 6 },
   "onFailure": { "retries": 1, "then": "park", "pauseMinutes": 30 },
   "alwaysAsk": ["secrets", "stored-data", "contracts", "paid", "settings", "rules"],
-  "budget": { "maxAgentRuns": null, "stopAtUsagePercent": 80 },
+  "budget": { "maxAgentRuns": null, "stopAtUsagePercent": 80, "taskRuns": 8, "taskHours": 24 },
   "retry": { "continue": true },
   "concurrency": 1,
   "overlap": "off",
@@ -40,7 +40,7 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | `retry.resumeSession` | `true` (default, needs `retry.continue`): Claude Code keeps the conversation of an implementer run on this machine (`~/.claude/projects`), and an interrupted run is resumed. `false`: nothing is kept, the next run starts a new conversation on the saved code. |
 | `triage.concurrency` | Default 3, at least 1. While a pool run works, queued tasks without a valid stored triage are triaged in the background, in queue order, this many at a time. Each triage counts against the budget. Two triages of one task never run at once. A task still untriaged keeps the whole-project path and waits as before. |
 | `alwaysAsk` | Topics the master never decides. A question about one of them parks the task. |
-| `budget` | `maxAgentRuns` is the most agent runs (implement attempts and master calls) in a rolling 24 hours. `stopAtUsagePercent` stops the pool when the subscription usage is known and at or above it. |
+| `budget` | `maxAgentRuns` is the most agent runs (implement attempts and master calls) in a rolling 24 hours. `stopAtUsagePercent` stops the pool when the subscription usage is known and at or above it. `taskRuns` (default 8) and `taskHours` (default 24) are the budget of one task; `null` turns either off. See "The budget of one task". |
 | `concurrency` | 1 to 4 agents at once. |
 | `resources` | `maxCpuPercent` (default 75) and `maxMemoryPercent` (default 80), each 1 to 100. While the machine is above either limit the pool starts no further agent: the next task stays queued and its slot reads "machine busy: CPU is over 75%" (or memory). It is looked at again every few seconds and is never marked blocked or parked. The first agent always starts, so a busy machine slows the pool but never stops it. A reading that cannot be taken counts as free. 100 turns a check off. Works on Windows, Linux and macOS. |
 | `overlap` | When a task waits for a running one because of its `Paths`: `off` (default), `serial-list` or `strict`. See "Several agents at once". |
@@ -156,6 +156,33 @@ the task that was about to run stays queued (no failure decision, no retry used,
 the Pool page shows "Budget used up, resets at ..." (the time the oldest counted run leaves the 24-hour
 window). That message is only informational: the next run checks the budget again, so a raised limit
 applies at once.
+
+## The budget of one task
+
+Retries and the re-check give a failing task new attempts, and without a total a task can loop put-back, failure,
+put-back for days. So each task has a budget, counted in the workspace from `pool_agent_runs` for that task: at most
+`budget.taskRuns` work runs (implement, retry and research; triage and master runs do not count) and at most
+`budget.taskHours` hours since its first work run. The task card shows the use in its meta line, for example
+"budget 3 of 8 runs, 5 of 24 hours".
+
+In an unattended run a task whose budget is used up does not run again, and the re-check never puts it back. Instead
+the pool master chooses its final outcome once, from a closed list:
+
+- **split**: 2 to 5 subtasks, each with a title and a text, are created under the task and added to the pool; the
+  task is parked until a person closes it. A subtask of a split is never split again.
+- **rewrite**: a simpler title and text replace the task's; it goes back in the pool with a fresh budget.
+- **close**: the task is closed as won't-do, with the reason as a comment.
+- **person**: the task is parked for a person.
+
+Code checks the answer (the number and size of subtasks, a changed and long enough text, a reason, the safety net)
+and leaves the task to a person when it does not hold, or when the task source cannot do it (a tracker's tasks). The
+work branch is cleaned up first, as for a run that died: commits that the base lacks are kept as
+`<branch>-attempt-N`. When the master's decision window is full the task is parked as "budget pending" in the Pool
+group, and the re-check asks the master when there is room. A task whose master already chose once goes to a person
+without a new master run.
+
+The outcome is a `budget-end` decision on the Inbox's answered list. **Undo** restores the task (its old text, or
+reopened; the subtasks of a split are closed) and puts it back in the pool with a fresh budget (ADR 0046).
 
 ## A big task runs as vertical slices (slice plans)
 

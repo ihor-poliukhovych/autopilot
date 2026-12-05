@@ -94,7 +94,8 @@ public static class PipelineSteps
     public const string VerifiedProd = "verified:prod";
 
     /// <summary>The card of one list entry; <paramref name="jobActive"/> says whether an implement job is running for it.</summary>
-    public static PipelineCard CardOf(WorkItemListEntry item, bool jobActive, int eventCount = 0, bool hasSystemDiff = false, bool byPool = false, decimal? costUsd = null, string? parkReason = null, string? mergedInto = null)
+    /// <param name="budget">Task 748: how much of its budget the task used ("3 of 8 runs, 5 of 24 hours"); shown in the meta line when given.</param>
+    public static PipelineCard CardOf(WorkItemListEntry item, bool jobActive, int eventCount = 0, bool hasSystemDiff = false, bool byPool = false, decimal? costUsd = null, string? parkReason = null, string? mergedInto = null, string? budget = null)
     {
         var run = item.LastRun;
         var input = new PipelineInput(
@@ -103,14 +104,14 @@ public static class PipelineSteps
             parkReason, mergedInto, run?.Message);
         var dots = Dots(input);
         var (due, label) = ActionDue(dots);
-        return new PipelineCard(dots, IsOutsideAutopilot(input), ReleaseOf(item.Labels), due, label, item.Labels ?? [], Stages(dots), DetailOf(item, eventCount), hasSystemDiff && run is not null, byPool || item.InPool, costUsd is { } cost ? PipelineRunView.FormatCost(cost) : null, StatusOf(input, dots));
+        return new PipelineCard(dots, IsOutsideAutopilot(input), ReleaseOf(item.Labels), due, label, item.Labels ?? [], Stages(dots), DetailOf(item, eventCount, budget), hasSystemDiff && run is not null, byPool || item.InPool, costUsd is { } cost ? PipelineRunView.FormatCost(cost) : null, StatusOf(input, dots));
     }
 
     /// <summary>
     /// The meta line, Result and Note from data the app has. A field with no data is left out. The tracker name and a
     /// pull request link are not in the list data, so the link is the task's own URL.
     /// </summary>
-    public static PipelineDetail DetailOf(WorkItemListEntry item, int eventCount)
+    public static PipelineDetail DetailOf(WorkItemListEntry item, int eventCount, string? budget = null)
     {
         var run = item.LastRun;
         var meta = new List<PipelineMetaPart>();
@@ -119,6 +120,7 @@ public static class PipelineSteps
         if (!string.IsNullOrWhiteSpace(item.Url)) meta.Add(new PipelineMetaPart("Open task", item.Url));
         if (eventCount > 0) meta.Add(new PipelineMetaPart($"{eventCount} event{(eventCount == 1 ? "" : "s")}"));
         if (run is not null) meta.Add(new PipelineMetaPart($"last activity {run.FinishedAt.UtcDateTime:yyyy-MM-dd HH:mm} UTC"));
+        if (!string.IsNullOrWhiteSpace(budget)) meta.Add(new PipelineMetaPart($"budget {budget}"));
 
         var result = run is null ? "" : string.Join(" · ", new[]
         {

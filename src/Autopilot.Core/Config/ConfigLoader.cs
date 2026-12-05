@@ -628,6 +628,16 @@ public static class ConfigLoader
             {
                 problems.Add("pool.budget.stopAtUsagePercent must be from 1 to 100.");
             }
+
+            if (pool.Budget.TaskRuns is <= 0)
+            {
+                problems.Add("pool.budget.taskRuns must be greater than 0, or null for no run limit per task.");
+            }
+
+            if (pool.Budget.TaskHours is <= 0)
+            {
+                problems.Add("pool.budget.taskHours must be greater than 0, or null for no time limit per task.");
+            }
         }
 
         if (pool.Integration is not { } integration)
