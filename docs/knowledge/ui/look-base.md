@@ -3,7 +3,7 @@ title: The new look, shared base (tokens, fonts, buttons, chips, header)
 kind: feature
 tags: [ui, design, tokens, css, components, header]
 status: current
-updated: 2026-11-29
+updated: 2026-12-05
 sources: [570, 344]
 roles: [implementer, reviewer]
 ---
@@ -87,7 +87,7 @@ on the left. `btn({ label, kind: 'secondary' | 'primary' | 'text' | 'danger', ic
 primary (`.bt.p`, one per view), secondary (`.bt`), toggle (`aria-pressed`, the label never changes), text (`.bt.g`),
 danger (`.bt.dz`, always asks to confirm), icon only (`.bt.i`, needs a tooltip and `aria-label`), disabled (45% opacity, the
 reason in `title`). `segmented({ items, onPick })` / `.bt-seg` with `.bt-seg-item` and a muted count in `.bt-c` is the
-segmented filter. Used on the Tasks and Pipeline toolbars and the bulk bar; other pages may follow.
+segmented filter. Used on the Tasks and Pipeline toolbars, the bulk bar and the Automations page (D-088); other pages may follow.
 
 ## Step dots (task 646)
 
