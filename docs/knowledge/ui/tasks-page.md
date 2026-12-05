@@ -3,8 +3,8 @@ title: The Tasks page (table, filters, Task tab)
 kind: feature
 tags: [ui, tasks, table, groups, panel, filters]
 status: current
-updated: 2026-12-02
-sources: [436, 399, 567, 572, 'D-068']
+updated: 2026-12-05
+sources: [436, 399, 567, 572, 'D-068', 'D-086']
 roles: [implementer, reviewer]
 ---
 # The Tasks page
@@ -29,7 +29,9 @@ one table (D-042) in the new look (D-050, D-053). It builds on the shared base (
   sort and the flat toggle work on that copy in the page (`tasks-filter.js`) and send no request; the search follows
   `TaskQuery` (title words, or the exact `#id`).
 - The page opens on State = Open, so closed tasks show only when Closed is ticked. Clear goes back to that.
-- A filtered tree keeps a group when a task inside it matches (`pruneTree`). Depends-on labels are not chips; they show
+- A filtered tree keeps a group when a task inside it matches, and a group found by its own number or title with all
+  its tasks (`pruneTree`, D-083). Only the search keeps a whole group; chips match tasks, never the group's own
+  list item (`keptIds`), so State Open hides the closed tasks of an open group. Depends-on labels are not chips; they show
   as "Depends on".
 - The column header is the shared `sortHeader`: Task (number), Triage, Autopilot steps (how far), Updated. No sort keeps
   the server's order; a sort orders siblings inside each group.
@@ -55,7 +57,9 @@ one table (D-042) in the new look (D-050, D-053). It builds on the shared base (
 
 ## A task open
 
-- A row click or Enter opens the shared panel (D-036) on its Task tab and sets `#/p/{key}/tasks/{id}`. The grid is
+- A row click or Enter opens the shared panel (D-036) on its Task tab and sets `#/p/{key}/tasks/{id}`. A group opens
+  in the same panel; its Task tab is the group view (`renderTaskTab`). The panel shows at the top of its column and the
+  page scrolls up to it when that top is above the screen (D-083). The grid is
   `340px minmax(0, 1fr)`: the list is 340 px, the same as the Pipeline list, and the panel takes the rest (D-068,
   it was 1 part to 2 in D-053). Below 900 px the panel replaces the list.
 - The list is a one-line tree (task 586), drawn by `treeTaskRow` in `js/task-row.js` on `.tree-row` (height
@@ -75,7 +79,10 @@ Used by the Tasks page and, through the same panel, the Pipeline page. In order:
    (`#n` links with the title from the tree; on the Tasks page they open the task in place), Created (author · date ·
    updated date).
 3. The triage reason with its risk and age, a running or failed triage.
-4. The description (`.task-body`, raised box), or the edit form.
+4. The description (`.task-body`, raised box), or the edit form. A link to `docs/design/task-<id>-mockup.html` (the
+   Spec step's `### Mockup` line) shows the mockup in a sandboxed frame (`.desc-mockup`, `data-part="mockup-preview"`)
+   from `GET tasks/{id}/mockup`, with a link to open it in a new tab (D-086). Tests: `TaskDescriptionUiTests`,
+   `TaskMockupEndpointTests`.
 5. "Comments · N" with the add-comment box, then History in a closed `<details>`.
 
 **Hook for task editing:** `editTaskForm({ key, task, onSaved, onCancel })` in `tasks.js` is the edit form Edit opens

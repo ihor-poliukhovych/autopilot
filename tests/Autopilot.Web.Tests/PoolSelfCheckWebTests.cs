@@ -130,6 +130,12 @@ public sealed class PoolSelfCheckWebTests
           bannerWarning: s.selfCheckBanner(st(sc('warning'))),
           bannerProblem: s.selfCheckBanner(st(sc('problem'))),
           bannerOff: s.selfCheckBanner(st(null)),
+          hiddenSame: s.selfCheckHidden(st(sc('problem')), '2026-11-29T11:55:00Z'),
+          hiddenOlder: s.selfCheckHidden(st(sc('problem')), '2026-11-29T11:35:00Z'),
+          hiddenNone: s.selfCheckHidden(st(sc('problem')), null),
+          stored: (() => { const m = new Map(); const store = { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) };
+            s.hideCheck(store, 'demo', '2026-11-29T11:55:00Z'); return [s.hiddenCheckAt(store, 'demo'), s.hiddenCheckAt(store, 'other')]; })(),
+          storageOff: s.hiddenCheckAt({ getItem: () => { throw new Error('off'); } }, 'demo'),
         }));
         """;
 
@@ -183,5 +189,27 @@ public sealed class PoolSelfCheckWebTests
         var problem = r.GetProperty("bannerProblem");
         Assert.Equal("No merge for 2 h 5 min.", problem.GetProperty("reason").GetString());
         Assert.Equal("Open the Pipeline page.", problem.GetProperty("action").GetString());
+    }
+
+    [Fact]
+    public void Hide_keeps_the_strip_away_for_the_hidden_check_only_and_the_next_check_shows_again()
+    {
+        if (RunHarness() is not { } r) return;
+        Assert.True(r.GetProperty("hiddenSame").GetBoolean());
+        Assert.False(r.GetProperty("hiddenOlder").GetBoolean());
+        Assert.False(r.GetProperty("hiddenNone").GetBoolean());
+        var stored = r.GetProperty("stored");
+        Assert.Equal("2026-11-29T11:55:00Z", stored[0].GetString());
+        Assert.Equal(JsonValueKind.Null, stored[1].ValueKind);
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("storageOff").ValueKind);
+    }
+
+    [Fact]
+    public void Both_self_check_strips_have_a_hide_button_and_a_hidden_check_shows_no_line()
+    {
+        var pool = WwwrootFiles.Read("js/pool.js");
+        Assert.Contains("const problem = hidden ? null : selfCheckBanner(status);", pool);
+        Assert.Contains("const check = warning || hidden ? null : checkLine;", pool);
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(pool, @"hideButton\(\)\)").Count);
     }
 }

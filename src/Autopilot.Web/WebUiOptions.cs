@@ -26,6 +26,9 @@ public sealed class WebUiOptions
     /// </summary>
     public Func<string, Autopilot.Core.Config.AutopilotConfig, CancellationToken, Task<Autopilot.Core.Knowledge.IKbPullRequests?>>? KbPullRequests { get; init; }
 
+    /// <summary>Mirrors line comments to the pull request of the project's tracker. Null means comments stay local.</summary>
+    public ILineThreadMirror? LineMirror { get; set; }
+
     /// <summary>The Claude Code sign-in of this computer. Null means the UI cannot read or renew it.</summary>
     public IClaudeAccount? ClaudeAccount { get; init; }
 

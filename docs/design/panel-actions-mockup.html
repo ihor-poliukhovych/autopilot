@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Panel actions: one next-step bar</title>
+<style>
+:root[data-theme="dark"] {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --blue-hover: #72b6ea; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --red: #e05a52; --violet: #b4a0e5;
+}
+:root[data-theme="light"] {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --blue-hover: #106ebe; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --red: #c4314b; --violet: #8764b8;
+}
+:root { --red-soft: color-mix(in srgb, var(--red) 12%, transparent); --sans: "Segoe UI", system-ui, sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); font: 13px/1.45 var(--sans); padding: 24px 24px 80px; max-width: 1280px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+h2 { font-size: 15px; margin: 36px 0 10px; }
+p.lead { color: var(--muted); margin: 0 0 6px; max-width: 920px; }
+.theme { position: fixed; top: 16px; right: 24px; z-index: 5; }
+ol.ideas { margin: 10px 0 0; padding-left: 20px; max-width: 920px; }
+ol.ideas li { margin: 0 0 6px; }
+ol.ideas b { color: var(--text); }
+
+.bt { font: 600 12px/1 var(--sans); height: 28px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--text); white-space: nowrap; }
+.bt:hover { background: var(--raised); }
+.bt.p { background: var(--blue); border-color: var(--blue); color: var(--surface); }
+.bt.p:hover { background: var(--blue-hover); }
+.bt.dz { color: var(--red); border-color: color-mix(in srgb, var(--red) 55%, var(--line)); }
+.bt.dz:hover { background: var(--red-soft); }
+.bt.i { width: 28px; padding: 0; justify-content: center; }
+.bt.q { border-color: transparent; background: transparent; color: var(--muted); }
+.bt.q:hover { background: var(--raised); color: var(--text); }
+
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.lbl { font: 600 10.5px/1 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); margin: 0 0 6px; }
+.lbl.after { color: var(--green); }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 0 16px 14px; }
+.tabs { display: flex; align-items: center; gap: 16px; border-bottom: 1px solid var(--line); margin: 0 -16px 12px; padding: 0 8px 0 16px; height: 38px; }
+.tab { font-weight: 600; color: var(--muted); height: 100%; display: flex; align-items: center; border-bottom: 2px solid transparent; }
+.tab.on { color: var(--text); border-color: var(--blue); }
+.tabs .end { margin-left: auto; display: flex; gap: 2px; }
+.head { display: flex; align-items: flex-start; gap: 8px; }
+.num { font-size: 22px; font-weight: 700; color: var(--link); margin: 0; line-height: 1.1; }
+.title { font-weight: 700; font-size: 14px; margin: 2px 0 10px; }
+.pencil { opacity: .0; transition: opacity .1s; }
+.head:hover .pencil, .pencil.show { opacity: 1; }
+
+/* the next-step bar */
+.nb { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 8px 8px 12px; background: color-mix(in srgb, var(--raised) 55%, var(--surface)); }
+.nb .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint); }
+.nb .txt { flex: 1; min-width: 0; }
+.nb .txt b { display: block; font-size: 13px; }
+.nb .txt span { color: var(--muted); font-size: 12px; }
+.nb .acts { display: flex; gap: 6px; align-items: center; }
+.nb.ready .dot { background: var(--green); } .nb.human .dot { background: var(--amber); } .nb.stopped .dot { background: var(--amber); }
+.nb.running .dot { background: var(--blue); box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 25%, transparent); }
+.nb.done .dot { background: var(--violet); } .nb.closed .dot { background: var(--faint); }
+.steps { display: flex; gap: 3px; margin-top: 5px; }
+.steps i { width: 18px; height: 4px; border-radius: 2px; background: var(--line); }
+.steps i.ok { background: var(--green); } .steps i.cur { background: var(--blue); }
+
+.facts { display: grid; grid-template-columns: 90px 1fr; gap: 4px 12px; margin: 12px 0 0; color: var(--muted); font-size: 12px; }
+.facts b { font-weight: 400; color: var(--text); }
+.sec { margin-top: 14px; border-top: 1px solid var(--line-soft); padding-top: 10px; }
+.sec-h { display: flex; align-items: center; justify-content: space-between; font: 600 10.5px/1 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+.sec p { margin: 8px 0 0; color: var(--text); font-size: 12px; }
+
+.menu-wrap { position: relative; display: inline-block; }
+.menu { position: absolute; top: 32px; right: 0; min-width: 190px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 10px 28px rgba(0,0,0,.35); padding: 4px; z-index: 2; }
+.menu div { padding: 6px 10px; border-radius: 4px; font-size: 12px; display: flex; justify-content: space-between; gap: 12px; }
+.menu div:hover { background: var(--raised); }
+.menu small { color: var(--faint); }
+.menu .dz { color: var(--red); }
+.menu hr { border: 0; border-top: 1px solid var(--line-soft); margin: 4px 0; }
+
+/* before */
+.old-acts { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.old-acts .end { margin-left: auto; display: flex; gap: 6px; }
+.old-link { background: none; border: 0; color: var(--link); font: 600 12px var(--sans); padding: 0 4px; }
+.old-sm { font: 600 12px var(--sans); height: 26px; padding: 0 10px; border-radius: 4px; border: 1px solid var(--line); background: var(--raised); color: var(--text); }
+.old-sm.danger { color: var(--red); }
+.old-btn { font: 600 13px var(--sans); height: 32px; padding: 0 14px; border-radius: 4px; border: 1px solid var(--line); background: var(--raised); color: var(--text); }
+.old-btn.primary { background: var(--blue); border-color: var(--blue); color: var(--surface); }
+.old-banner { border: 1px solid var(--line); border-left: 3px solid var(--green); border-radius: 6px; padding: 8px 10px; display: flex; gap: 8px; align-items: center; margin-top: 10px; font-size: 12px; }
+.old-banner p { margin: 0; flex: 1; }
+.a { color: var(--link); font-size: 12px; text-decoration: none; }
+.count { color: var(--red); font-weight: 700; }
+
+/* states table */
+.states { display: grid; grid-template-columns: 1fr; gap: 8px; }
+.state-row { display: grid; grid-template-columns: 160px 1fr; gap: 12px; align-items: center; }
+.state-row .k { font-size: 12px; color: var(--muted); }
+.state-row .k b { color: var(--text); display: block; }
+
+.kids { margin-top: 12px; }
+.kid { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line-soft); font-size: 12px; }
+.kid i { font-style: normal; color: var(--link); width: 38px; }
+.kid .st { margin-left: auto; color: var(--muted); font-size: 11px; }
+.kid.add { color: var(--muted); border-bottom: 0; cursor: pointer; }
+.kid.add:hover { color: var(--link); }
+.bar { height: 6px; border-radius: 3px; background: var(--line); display: flex; overflow: hidden; margin-top: 6px; }
+.bar i { display: block; height: 100%; }
+.note { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<button class="bt theme" onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'">Light / dark</button>
+<h1>Panel actions: one next-step bar</h1>
+<p class="lead">The problem is not only how the buttons look. Today a task panel shows every action at once (5 on the Task tab, 2 in the head, 2 more in the
+Pipeline banner), the same action sits in two places under two names, and nothing tells you which one to press now. The fix is to show what the task needs next.</p>
+<ol class="ideas">
+  <li><b>One bar, one place.</b> Under the title, the same on the Task, Pipeline and Diff tabs. It replaces the Task tab's action row, the head's Edit task / Triage again and the Pipeline banner.</li>
+  <li><b>The bar follows the state.</b> A sentence says where the task is; the one button next to it is the next step (Triage, Start, Edit, Run pool, Stop, Close). One extra button at most, when there are two real choices.</li>
+  <li><b>The rest goes under ⋯</b>, in the same order every time: Re-triage, Start now, Queue, then Close / Reopen in red.</li>
+  <li><b>Edit is where the text is.</b> A pencil next to the title and on the Description section, not a button among the run actions.</li>
+  <li><b>No new actions.</b> Every button here exists today; only where it shows changes.</li>
+</ol>
+
+<h2>1. Task panel</h2>
+<div class="pair">
+  <div>
+    <p class="lbl">Before: <span class="count">6</span> buttons, 3 looks, no hint which one</p>
+    <div class="panel">
+      <div class="tabs"><span class="tab on">Task</span><span class="tab">Pipeline</span><span class="end"><a class="a" href="#">Open in a new tab ↗</a></span></div>
+      <p class="num">#739</p>
+      <p class="title">Research: what Meta's self-improving memory can give our knowledge base</p>
+      <div class="old-acts"><button class="old-link">Start now</button><button class="old-link">Add to pool</button>
+        <span class="end"><button class="old-sm">Edit</button><button class="old-sm">Triage</button><button class="old-sm danger">Close task</button></span></div>
+      <div class="facts"><span>State</span><b>open · Not triaged</b><span>Labels</span><b>research</b><span>Parent</span><b>none</b></div>
+      <div class="sec"><div class="sec-h">Description</div><p>Article: https://facebookresearch.github.io/RAM/blogs/self_improving_memory/ …</p></div>
+    </div>
+  </div>
+  <div>
+    <p class="lbl after">After: the state, one next step, the rest under ⋯</p>
+    <div class="panel">
+      <div class="tabs"><span class="tab on">Task</span><span class="tab">Pipeline</span><span class="end"><button class="bt i q" title="Open in a new tab">↗</button><button class="bt i q" title="Close the panel">✕</button></span></div>
+      <div class="head"><div><p class="num">#739</p><p class="title">Research: what Meta's self-improving memory can give our knowledge base</p></div><button class="bt i q pencil show" title="Edit the title">✎</button></div>
+      <div class="nb">
+        <span class="dot"></span>
+        <span class="txt"><b>Not triaged yet</b><span>Triage checks that an agent can do it alone.</span></span>
+        <span class="acts"><button class="bt p">Triage</button>
+          <span class="menu-wrap"><button class="bt i" title="More">⋯</button>
+            <div class="menu"><div>Start now <small>skip triage</small></div><div>Queue <small>add to the pool</small></div><hr><div class="dz">Close task</div></div></span></span>
+      </div>
+      <div class="facts" style="margin-top:56px"><span>Labels</span><b>research</b><span>Parent</span><b>none</b></div>
+      <div class="sec"><div class="sec-h">Description <button class="bt i q" title="Edit the description">✎</button></div><p>Article: https://facebookresearch.github.io/RAM/blogs/self_improving_memory/ …</p></div>
+    </div>
+    <p class="note">The ⋯ menu is drawn open. "State" leaves the facts: the bar says it.</p>
+  </div>
+</div>
+
+<h2>2. The same bar in every state (Task and Pipeline tabs alike)</h2>
+<div class="states">
+  <div class="state-row"><span class="k"><b>Not triaged</b>triage never ran</span>
+    <div class="nb"><span class="dot"></span><span class="txt"><b>Not triaged yet</b><span>Triage checks that an agent can do it alone.</span></span><span class="acts"><button class="bt p">Triage</button><button class="bt i">⋯</button></span></div></div>
+  <div class="state-row"><span class="k"><b>Agent-ready</b>two real choices</span>
+    <div class="nb ready"><span class="dot"></span><span class="txt"><b>Ready for an agent</b><span>Start it now in a free slot, or queue it for the pool.</span></span><span class="acts"><button class="bt p">Start</button><button class="bt">Queue</button><button class="bt i">⋯</button></span></div></div>
+  <div class="state-row"><span class="k"><b>Triage is stale</b>text changed after triage</span>
+    <div class="nb human"><span class="dot"></span><span class="txt"><b>The text changed after triage</b><span>Re-triage before an agent takes it.</span></span><span class="acts"><button class="bt p">Re-triage</button><button class="bt i">⋯</button></span></div></div>
+  <div class="state-row"><span class="k"><b>Needs a person</b>triage found a gap</span>
+    <div class="nb human"><span class="dot"></span><span class="txt"><b>Waits on you</b><span>Missing: which panels count as the group panel.</span></span><span class="acts"><button class="bt p">Edit task</button><button class="bt i">⋯</button></span></div></div>
+  <div class="state-row"><span class="k"><b>In the pool, pool stopped</b></span>
+    <div class="nb stopped"><span class="dot"></span><span class="txt"><b>Queued, the pool is stopped</b><span>3rd in the queue.</span></span><span class="acts"><button class="bt p">Run pool</button><button class="bt i">⋯</button></span></div></div>
+  <div class="state-row"><span class="k"><b>Running</b>no primary</span>
+    <div class="nb running"><span class="dot"></span><span class="txt"><b>Implementing · 6 min</b><div class="steps"><i class="ok"></i><i class="ok"></i><i class="cur"></i><i></i><i></i></div></span><span class="acts"><button class="bt dz">Stop</button></span></div></div>
+  <div class="state-row"><span class="k"><b>Merged</b>the work is in main</span>
+    <div class="nb done"><span class="dot"></span><span class="txt"><b>Merged in PR #187</b><span>Close the task when you have checked it.</span></span><span class="acts"><button class="bt p">Close task</button><button class="bt i">⋯</button></span></div></div>
+  <div class="state-row"><span class="k"><b>Closed</b></span>
+    <div class="nb closed"><span class="dot"></span><span class="txt"><b>Closed 4 Dec</b><span>Reopen it to run it again.</span></span><span class="acts"><button class="bt">Reopen</button></span></div></div>
+</div>
+<p class="note">Close is primary only when the task is merged, the one time you want it. In every other state it waits in ⋯, in red, with the confirm it has today.</p>
+
+<h2>3. Group panel</h2>
+<div class="pair">
+  <div>
+    <p class="lbl">Before: 4 equal buttons, the main one is last</p>
+    <div class="panel" style="padding-top:14px">
+      <p class="num">#388</p><p class="title">UI redesign</p>
+      <div class="old-acts"><button class="old-btn primary">+ New task in this group</button><button class="old-btn">+ New sub-group</button><button class="old-btn">Move group...</button><button class="old-btn">Run pool for this group</button></div>
+      <div class="kids"><div class="kid"><i>#198</i>Pool page: queue cell</div><div class="kid"><i>#201</i>Header: live state</div><div class="kid"><i>#204</i>Inbox: answer inline</div></div>
+    </div>
+  </div>
+  <div>
+    <p class="lbl after">After: progress, one next step, adding sits in the list</p>
+    <div class="panel" style="padding-top:14px">
+      <div class="head"><div><p class="num">#388</p><p class="title">UI redesign</p></div><button class="bt i q pencil show" title="Edit the title">✎</button></div>
+      <div class="nb ready">
+        <span class="dot"></span>
+        <span class="txt"><b>2 of 4 ready · 1 merged · 1 waits on you</b>
+          <div class="bar"><i style="width:25%;background:var(--violet)"></i><i style="width:50%;background:var(--green)"></i><i style="width:25%;background:var(--amber)"></i></div></span>
+        <span class="acts"><button class="bt p">Run 2 ready</button>
+          <span class="menu-wrap"><button class="bt i" title="More">⋯</button>
+            <div class="menu"><div>New sub-group</div><div>Move group…</div></div></span></span>
+      </div>
+      <div class="kids" style="margin-top:62px">
+        <div class="kid"><i>#198</i>Pool page: queue cell<span class="st">merged</span></div>
+        <div class="kid"><i>#201</i>Header: live state<span class="st">ready</span></div>
+        <div class="kid"><i>#204</i>Inbox: answer inline<span class="st">waits on you</span></div>
+        <div class="kid add">＋ Add a task to this group</div>
+      </div>
+    </div>
+    <p class="note">"Run 2 ready" is today's Run pool for this group; the count says what will run before the confirm. Adding a task is the last row of the list it adds to.</p>
+  </div>
+</div>
+
+<h2>4. What it costs</h2>
+<ol class="ideas">
+  <li>The bar reuses the Pipeline page's next-step logic (<code>nextState</code> and <code>nextBanner</code> in pipeline.js), which already knows these states. The Task tab gets it too.</li>
+  <li>All buttons use the <code>.bt</code> system the toolbars have (task 646). The old <code>link</code>, <code>sm</code>, <code>primary</code> and <code>danger</code> panel classes go.</li>
+  <li>Phone: the bar fits as it is; ⋯ opens the bottom sheet the edit page already has.</li>
+</ol>
+</body>
+</html>

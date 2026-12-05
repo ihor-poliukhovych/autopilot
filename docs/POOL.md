@@ -105,7 +105,7 @@ When a task comes back as needs-human and the pool is unattended:
    When triage gave the question options, the master picks one option number from that list (a number
    outside the list is no answer, and the task is parked) and the choice is also written as a fact,
    `Decided (pool master): option N — <option text>`, so the second triage reads it as decided.
-5. **Default instead of a park (Autopilot mode only, ADR 0034).** When the second triage still says
+5. **Default instead of a park (Autopilot mode only, ADR 0036).** When the second triage still says
    needs-human and the question has a recommended option, the pool applies that default: it writes
    `Assumed (pool master): option N — <text>` into the task, stores a decision with `selfAnsweredForHuman`
    (listed under "Answered in Autopilot mode", with Undo) and does not park the task. It never does this
@@ -206,6 +206,7 @@ N times as much, so a planned task is not rejected for its size. The multiplier 
 
 | Setting | Meaning |
 | --- | --- |
+| `gate.commandTimeoutMinutes` | How long one gate setup, build or test command may run on a clean checkout. Default 30, between 1 and 1440 (`ConfigLoader` refuses anything else). A command that runs out of it is an infrastructure stop: the task stays queued, no retry is used, no test finding is made, and the pool pauses like for any network error. See `docs/GATE.md`. |
 | `gate.maxSliceMultiplier` | The most a slice plan multiplies the two size limits by. Default 4. A task with N slices gets min(N, this) times the limits: with the defaults a 3-slice plan allows 18 files and 450 lines, and a 6-slice plan allows 24 files and 600 lines. A task without a plan keeps the plain limits. `ConfigLoader` refuses a value below 1. Set it to 1 to keep the plain limits for planned tasks too. |
 
 When the gate refuses a planned task for its size, its finding names the slice count, for example

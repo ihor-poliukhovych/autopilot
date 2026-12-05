@@ -408,7 +408,7 @@ stage and how long it has run.
 
 Consequences: one more read of the pool slots per list read (a small table).
 
-## D-045 Opening a task never moves the list (accepted, 2026-11-29)
+## D-045 Opening a task never moves the list (superseded by D-083, 2026-12-04)
 
 In a long Pipeline or Tasks list, a click on a task opened its panel at the top of the right column, far above the
 row. A panel taller than the screen does not stick, so nothing seemed to happen until the person scrolled up, and the
@@ -1144,3 +1144,149 @@ Decision:
 - `autopilot sync log` and the Settings page show the last deliveries. docs/SYNC.md has the payload, an example script and the security notes (the command is trusted config, set only by the owner).
 
 Consequences: delivery is at least once, so the receiving script must use the key.
+
+## D-079 A slice with nothing left to do is done, not failed (accepted, 2026-12-03)
+
+Context: on 3 Dec 2026 three pool tasks were parked with "the implementer made no changes" twice, with no failing test
+and no review finding. The goal of the slice was already met by earlier slices, but a slice without a change counted as a
+failed attempt, the retries were used up and the task waited for a person (task 693).
+
+Decision:
+- The implementer's schema has an optional `alreadyDone` object: a `reason` and `evidence`, a list of `file` and `line`
+  (with a short `text`). It is advice: `OutputParser.TryParseAlreadyDone` reads it, and an answer without a reason or
+  without one complete evidence entry is no claim.
+- Code decides. A slice that produces no commit goes on only when there is a claim, every evidence file exists inside the
+  worktree (never in `.git`) with the named line, and the slice's build and tests, which run before the commit, passed.
+  The slice is then marked done by an empty commit with the usual slice marker and the evidence in its body. The run
+  log and the task history say "done without changes". The last slice goes on to the reviewer and the gate as any other.
+- Everything else keeps today's behaviour: the slice fails, the pool retries, then parks. The park reason now ends with
+  the implementer's own reason (its claim, else its summary and doubts, 400 characters at most). A claim followed by a
+  failing build or test keeps the one extra round and shows the claim in the stop reason.
+- A retry on a kept branch whose earlier attempt already holds the slice (D-069) is unchanged.
+
+Rejected: counting a slice done on the claim alone; running a second agent to ask whether the goal is met; a new slice
+state on the Pool page (the marker commit and the log are the record).
+
+Consequences: one more optional field in the implementer's answer, which older runs and recorded answers do not have.
+
+## D-080 A gate command that times out is an infrastructure stop, not a task failure (accepted, 2026-12-03)
+
+Context: task 694. Tasks 679 and 685 were parked for "tests failed" and "test count dropped" after the head test run hit the fixed 30 minute timeout under four busy slots. Same record as ADR 0034.
+
+Decision:
+
+- **No verdict from a timeout.** A setup, build or test command that runs out of its time throws `GateTimedOutException`: no `tests.pass`, `tests.build` or `tests.count` finding, partial result files are not read, the run is not cached as a base result.
+- **Pool treatment.** `InfrastructureErrors` recognises the text "The gate timed out after N minutes ...": the task stays queued, no retry is used, the pool pauses like for a network error.
+- **Configurable.** `gate.commandTimeoutMinutes`, default 30, 1 to 1440, refused outside that range like `roles.<role>.timeoutMinutes`.
+
+Consequences: a real hang is retried after the pause instead of rejected after two tries. Doctor keeps its own fixed build time.
+
+## D-081 Line comments on a diff are mirrored to Azure DevOps and start a rework only after a confirm (accepted, 2026-12-03)
+
+Context: task 213. A person points at lines of a run's diff and the agent reworks exactly that. The owner chose Azure
+DevOps only, and a run only after a confirm click. Full record: ADR 0035.
+
+Decision:
+
+- **The diff lines are drawn by the app**, in a "Changed lines" section under the explainer frame of the System diff
+  tab (the frame is sandboxed and cannot host an editor). GET /runs/{id}/diff-lines parses the run's branch against
+  the base branch; a branch that cannot be read is an error with a reason, never an empty list.
+- **Comments** (task, run, file, side, line, text, author, time) are kept in the project's data folder. Edit and delete
+  work until the comment is sent into a rework run; then it is read-only with the run number.
+- **The mirror is Azure DevOps only** and writes one pull request thread per comment, idempotent by the comment id. An
+  edit is not posted again; a delete removes only the local copy. A failure keeps the comment as "Not sent to PR" with
+  the reason and "Send again". Other trackers and runs without a pull request stay local, and the section says so.
+- **A rework starts only from the confirm dialog** (POST /tasks/{id}/rework with confirm and the listed comment
+  ids): one run of the same task on its existing branch (implement --rework-file), the comments as the instruction,
+  each prefixed with ile:line. The server refuses with 409 while a run of the task is active or when a listed comment
+  is already locked. Comment text is data for the agent, never a command.
+
+Consequences: a person should check that posting comment text to the pull request is acceptable for their
+organisation, and that threads do not follow edits or deletes. The run number shown on a locked comment is the id of
+the job that took it.
+
+
+## D-082 Research proposals stay in the feature's group (accepted, 2026-12-04)
+
+Context: a research task created its proposals as tasks without a parent, so a feature split into tasks by research
+could not be seen or run as one group; a person had to find the proposals one by one.
+
+Decision: `PipelinePoolResearch` creates each proposal as a child task: in the research task's group when it has one,
+under the research task itself when it has none. The proposals still get the label `proposal` and nothing puts them
+in the pool.
+
+Consequences: a feature is one group page (description, research task, proposals) with one "Run pool for this group".
+A group run adds only leaf tasks: a research task without a group becomes the group, so the run takes only its
+proposals; a research task inside a group is a leaf, so a person closes it before the group run, or it runs again.
+
+## D-083 One task panel at the top, and a group is found and opened like a task (accepted, 2026-12-04)
+
+Context: D-045 opened the panel level with the view. On the Tasks page the list changes shape when a task opens, so
+the panel landed in the middle of the page. A group opened in its own panel without the Pipeline and System diff
+tabs, and the Tasks search counted a group found by its number but drew no row for it.
+
+Decision: the panel always shows at the top of its column; when that top is above the screen the page scrolls up to
+it (`revealPanel` in `pipeline.js`). Tasks and Pipeline open the same tabbed panel for a task and for a group; only
+the first tab differs. The Task tab of a group is the group view (its tasks and buttons, `renderTaskTab` in
+`tasks.js`). A search that matches a group shows the group row with all its tasks. Only the search does: a chip
+(State Open, say) never keeps a whole group, so an open group shows only its tasks that pass the chips (`keptIds`).
+
+Consequences: picking a task far down a long list scrolls the page up to the panel, so the clicked row leaves the
+screen; the row stays marked and Close returns to the list. D-045 is superseded; `overflow-anchor: none` stays.
+
+## D-084 A research proposal carries its own acceptance tests (accepted, 2026-12-04)
+
+Context: the research agent wrote the acceptance tests of each proposal only in the report (`research/<n>.md` in the
+workspace, outside the repository) and the proposal task said "Acceptance tests are under task A in the report".
+Triage and the pool master read the task and the repository, never the report, so they had no contract: task 724 was
+parked for a person, and the pool master answered the other three by making up tests of its own.
+
+Decision: each proposal in the research answer has `acceptanceTests` (required in the schema), and the prompt says a
+proposal never refers to the report or to another proposal. `PipelinePoolResearch` writes them into the task as its
+`## Acceptance tests` section (`AcceptanceTestsSection.Render`).
+
+Consequences: a proposal from research is a task triage can mark agent-ready on its own. The report still lists the
+tests for a person who reads it; the task is the copy the agents work from.
+
+## D-085 Research reads the pool's integration branch in its own worktree (accepted, 2026-12-04)
+
+Context: the research agent ran in the project folder. It read untracked files there (drafts under `docs/knowledge/`
+that were never committed), and proposal 738 named them as files to change. The implementer works on the integration
+branch, where those files do not exist, so the task would park for a person.
+
+Decision: in a pool run `ResearchRunner` resolves the integration branch and runs the agent in a detached worktree of it
+(`@research-<id>` under the worktree root), removed after the run, the same way the pool master reads the branch
+(`PoolMaster`, `@master-`). Without git or a branch it keeps the project folder.
+
+Consequences: research sees exactly what the implementer will see. Work that exists only in the project folder is
+invisible to it until it is committed.
+
+## D-086 The task description shows the Spec mockup in a sandboxed frame (accepted, 2026-12-05)
+
+Context: the Spec step writes `### Mockup` with a link to `docs/design/task-<id>-mockup.html`. The link is relative, so
+the description showed it as plain text, and a person had to find the file on a branch to see the mockup.
+
+Decision: `GET /api/projects/{key}/tasks/{id}/mockup` reads that file from git (`TaskMockups`): the task's newest run
+branches first, then the pool's integration branch, then the base branch. It is served with a policy that allows no
+scripts and no requests (`default-src 'none'`, `sandbox`, `frame-ancestors 'self'`). In the description, a link whose
+target is exactly that path becomes a frame with `sandbox` (no `allow-same-origin`, no `allow-scripts`) plus a link
+that opens the page in a new tab. Other relative links stay text.
+
+Consequences: a mockup that needs JavaScript or loads pictures from the network shows without them. The Spec agent
+already draws static pages with inline styles, so nothing changes for it.
+
+## D-087 A panel shows the next step, not every action (accepted, 2026-12-05)
+
+Context: the task panel showed every action at once (Start now and Add to pool as links, Edit, Triage, Close task on
+the Task tab, Edit task and Triage again in the head, Implement now and Add to the pool in the Pipeline banner), in
+four looks and under two names for the same action, with nothing saying which one to press. The group panel had four
+equal buttons with its main one, Run pool for this group, last.
+
+Decision: one next-step bar under the title, the same on every tab: the state in a sentence, one primary button for
+the next step, a second only when there are two real choices, the rest under a ⋯ menu in a fixed order. Edit becomes a
+pencil next to the text it edits. The group panel shows its progress and "Run N ready". All panel buttons use the
+`.bt` system. The rules and the table per state are in `docs/knowledge/ui/panel-actions.md`; the drawing is
+`docs/design/panel-actions-mockup.html`.
+
+Consequences: Re-triage and Close take two clicks except when they are the next step. The panels show three new
+facts: the place in the pool queue, how long a running step runs, and a group's progress.

@@ -1,4 +1,4 @@
-# 0034. In Autopilot mode a question the answer did not settle gets its default instead of a park
+# 0036. In Autopilot mode a question the answer did not settle gets its default instead of a park
 
 ## Status
 

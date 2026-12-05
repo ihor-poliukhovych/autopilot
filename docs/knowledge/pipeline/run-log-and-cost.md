@@ -61,10 +61,11 @@ panel: stations on one track, a ring on the current one, step pills, "Cost ... a
 "Running only" shows the tasks a background job runs and the tasks the pool runs now (`poolRunning` in the task
 list: stage, attempt, since). Their rows sort first and show the stage and its time (D-044).
 
-## Opening a task keeps the list where it is
+## Opening a task shows the panel at the top
 
-A click on a row only marks that row; the panel opens level with the view (`panelOffset`, `placePanel` in
-`pipeline.js`, used by the Tasks page too), and the detail column has `overflow-anchor: none` (D-045).
+A click on a row only marks that row; the panel shows at the top of its column, and when that top is above the screen
+the page scrolls up to it (`revealPanel` in `pipeline.js`, used by the Tasks page too). The detail column has
+`overflow-anchor: none`. A group opens in the same tabbed panel; its Task tab is the group view (D-083).
 
 ## Questions in the panel
 

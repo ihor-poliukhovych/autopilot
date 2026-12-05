@@ -216,6 +216,43 @@ public static class OutputParser
         return true;
     }
 
+    /// <summary>
+    /// The implementer's optional <c>alreadyDone</c>. False when the answer has none, or it has no reason or no evidence entry
+    /// with a file and a line of 1 or more (an entry that is not complete is dropped).
+    /// </summary>
+    public static bool TryParseAlreadyDone(AgentRunResult run, [NotNullWhen(true)] out SliceAlreadyDone? result)
+    {
+        result = null;
+        if (!TryGetObject(run, out var json, out _)
+            || !TryGetProperty(json, "alreadyDone", out var done) || done.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        var reason = (ReadString(done, "reason") ?? string.Empty).Trim();
+        var evidence = new List<AlreadyDoneEvidence>();
+        if (TryGetProperty(done, "evidence", out var list) && list.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var entry in list.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object))
+            {
+                var file = (ReadString(entry, "file") ?? string.Empty).Trim();
+                if (file.Length > 0 && TryGetProperty(entry, "line", out var line) && line.ValueKind == JsonValueKind.Number
+                    && line.TryGetInt32(out var number) && number >= 1)
+                {
+                    evidence.Add(new AlreadyDoneEvidence(file, number, (ReadString(entry, "text") ?? string.Empty).Trim()));
+                }
+            }
+        }
+
+        if (reason.Length == 0 || evidence.Count == 0)
+        {
+            return false;
+        }
+
+        result = new SliceAlreadyDone(reason, evidence);
+        return true;
+    }
+
     public static bool TryParseSelfReview(AgentRunResult run, [NotNullWhen(true)] out SelfReview? result, out string error)
     {
         result = null;

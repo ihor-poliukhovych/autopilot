@@ -53,7 +53,7 @@ public sealed class PipelinePoolResearchTests : IDisposable
             {
                 report = "Done. https://example.com",
                 unreadSources = new[] { "video: no transcript" },
-                proposals = new[] { new { title = "Follow up", description = "Do it." } },
+                proposals = new[] { new { title = "Follow up", description = "Do it.", acceptanceTests = new[] { "Given one fix file, the index has one line." } } },
             });
             return new AgentRunResult(true, string.Empty, json, 1, TokenUsage.Zero, TimeSpan.Zero, null, null);
         }
@@ -88,6 +88,44 @@ public sealed class PipelinePoolResearchTests : IDisposable
         Assert.Contains("proposal", proposal.Labels);
         Assert.Empty(new Autopilot.Core.Pool.PoolService(_workspace, "demo").List());
         Assert.True(File.Exists(result.ReportPath));
+    }
+
+    [Fact]
+    public async Task A_proposal_task_carries_its_own_acceptance_tests_so_it_needs_no_report()
+    {
+        var research = _tasks.Add("Research it", "Question.", ["research"]);
+        var adapter = Adapter(new SlowAgent(), new WorkItem(research.Number.ToString(), "Research it", "Question.", ["research"]));
+
+        await adapter.RunAsync(research.Number.ToString(), CancellationToken.None);
+
+        var proposal = Assert.Single(_tasks.List(), t => t.Number != research.Number);
+        Assert.StartsWith("Do it.", proposal.Body);
+        Assert.Equal(["Given one fix file, the index has one line."], proposal.AcceptanceTests);
+    }
+
+    [Fact]
+    public async Task A_proposal_of_research_inside_a_group_goes_into_the_same_group()
+    {
+        var feature = _tasks.Add("Feature", "Article link.", ["group"]);
+        var research = _tasks.AddChild(feature.Number, "Research it", "Question.", ["research"]);
+        var adapter = Adapter(new SlowAgent(), new WorkItem(research.Number.ToString(), "Research it", "Question.", ["research"]));
+
+        await adapter.RunAsync(research.Number.ToString(), CancellationToken.None);
+
+        var proposal = Assert.Single(_tasks.List(), t => t.Labels.Contains("proposal"));
+        Assert.Equal(feature.Number, proposal.ParentNumber);
+    }
+
+    [Fact]
+    public async Task A_proposal_of_research_outside_a_group_goes_under_the_research_task()
+    {
+        var research = _tasks.Add("Research it", "Question.", ["research"]);
+        var adapter = Adapter(new SlowAgent(), new WorkItem(research.Number.ToString(), "Research it", "Question.", ["research"]));
+
+        await adapter.RunAsync(research.Number.ToString(), CancellationToken.None);
+
+        var proposal = Assert.Single(_tasks.List(), t => t.Labels.Contains("proposal"));
+        Assert.Equal(research.Number, proposal.ParentNumber);
     }
 
     [Fact]

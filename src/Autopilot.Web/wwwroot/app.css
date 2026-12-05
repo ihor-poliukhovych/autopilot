@@ -660,6 +660,9 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .desc-md pre code { background: none; padding: 0; }
 .desc-md blockquote { margin: 0 0 var(--s2); padding: 0 var(--s3); border-left: 3px solid var(--line); color: var(--muted); }
 .desc-md hr { border: 0; border-top: 1px solid var(--line); margin: var(--s3) 0; }
+.desc-mockup { margin: 0 0 var(--s2); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--raised); }
+.desc-mockup-frame { display: block; width: 100%; height: 520px; min-height: 12rem; border: 0; background: #fff; resize: vertical; color-scheme: normal; }
+.desc-mockup figcaption { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; padding: 6px 10px; border-top: 1px solid var(--line); font-size: 12px; }
 .desc-grid { display: grid; grid-template-columns: repeat(auto-fill, 112px); gap: var(--s2); margin: 0 0 var(--s2); }
 .desc-tile.desc-image { position: relative; display: block; width: 112px; height: 112px; margin: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); cursor: zoom-in; }
 .desc-tile.desc-image img { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: cover; border: 0; border-radius: 0; }
@@ -821,6 +824,8 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 /* Task 654: the one live indicator sits in the header between the pool state and the Autopilot switch. At phone width only the dot, the time and the refresh icon stay. */
 .header-live { display: inline-flex; align-items: center; }
 .header-live[hidden] { display: none; }
+/* The slot keeps the width of the refresh icon also while it is empty (a page is loading), so the header buttons after it do not jump. */
+.header-live { min-width: 22px; min-height: 22px; }
 @media (max-width: 480px) { .header-live .live-label { display: none; } .header-live .live { gap: 8px; padding-left: 10px; } }
 .badge-dashed { border: 1px dashed var(--muted); color: var(--muted); border-radius: 999px; padding: 0 .5rem; font-size: var(--fs-sm, .8rem); }
 @media (min-width: 761px) { .pipeline-page .app-layout { --left-col: 340px; grid-template-columns: 340px minmax(0, 1fr); } }
@@ -2268,6 +2273,51 @@ button.more { font-size: 12px; }
 @media (max-width: 760px) {
   .onb-item { grid-template-columns: 1fr; gap: var(--s2); }
   .onb-actions .onb-btn { flex: 1; }
+}
+
+/* Line comments (task 213): the 'Changed lines' section of the System diff tab */
+.lc { margin-top: var(--sp-12); }
+.lc-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); margin-bottom: var(--sp-12); }
+.lc-bar .lc-count { margin-right: auto; }
+.lc-bar button.primary:disabled { opacity: .45; cursor: not-allowed; }
+.lc-bad { border-color: var(--red); }
+.lc-card .lc-error { font-weight: 600; }
+.lc-confirm-list { margin: var(--sp-8) 0; padding-left: 1.1rem; overflow-wrap: anywhere; }
+.lc-confirm-list li { margin-bottom: var(--sp-4); }
+.lc-file { border: 1px solid var(--line); border-radius: 6px; margin-bottom: var(--sp-12); overflow-x: auto; background: var(--surface); } /* long lines scroll sideways inside the file block, never the page */
+.lc-file-head { padding: 6px 12px; background: var(--raised); border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 12px; font-weight: 600; }
+.lc-hunk-head { padding: 0 12px; background: var(--sel); color: var(--muted); font: 12px/20px var(--mono); }
+.lc-line { display: flex; min-width: max-content; font: 12px/20px var(--mono); }
+.lc-row.add .lc-line { background: var(--green-soft); }
+.lc-row.del .lc-line { background: var(--red-soft); }
+.lc-row.add .lc-mark { color: var(--green); }
+.lc-row.del .lc-mark { color: var(--red); }
+.lc-row.lc-on .lc-line { box-shadow: inset 3px 0 0 var(--blue); }
+.lc-add { width: 28px; flex: none; text-align: center; }
+.lc-no { width: 40px; flex: none; text-align: right; padding-right: 8px; color: var(--faint); }
+.lc-mark { width: 16px; flex: none; text-align: center; }
+.lc-code { white-space: pre; font: inherit; background: transparent; padding: 0; }
+.lc-plus { width: 18px; height: 18px; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: var(--blue); color: var(--surface); font: 700 13px/18px var(--mono); opacity: 0; cursor: pointer; }
+.lc-line:hover .lc-plus, .lc-plus:focus-visible { opacity: 1; }
+.lc-card, .lc-editor { margin: 4px 12px 8px 84px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); font-family: var(--sans); }
+.lc-head { font-size: 12.5px; }
+.lc-where { font-family: var(--mono); color: var(--muted); }
+.lc-body { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lc-text { width: 100%; box-sizing: border-box; font: inherit; }
+.lc-actions { display: flex; justify-content: flex-end; gap: var(--sp-8); margin-top: var(--sp-8); }
+.lc-error { margin: 4px 0 0; color: var(--red); }
+.lc-error[hidden] { display: none; }
+@media (hover: none), (max-width: 640px) {
+  .lc-add { width: 44px; }
+  .lc-plus { opacity: 1; width: 44px; height: 44px; }
+  .lc-card, .lc-editor { margin-left: 12px; }
+  .lc-actions button, .lc-bar button { flex: 1 1 auto; min-height: var(--h-control); }
+}
+@media (max-width: 640px) {
+  /* On a phone the rework bar stays at the bottom of the panel with a full-width primary button. */
+  .lc-bar { position: sticky; bottom: 0; z-index: 1; padding: var(--sp-8); background: var(--surface); border-top: 1px solid var(--line); }
+  .lc-bar button.primary { flex-basis: 100%; }
+  #dialog .row.end button { flex: 1 1 100%; min-height: var(--h-control); }
 }
 
 /* Settings page (settings.js): stats strip, a 340px left column with one 36px row per group and the Save panel,

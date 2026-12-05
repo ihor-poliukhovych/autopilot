@@ -242,4 +242,31 @@ public sealed class IntegrationBranchReadTests
         Assert.False(hasFile);
         Assert.Empty(Directory.Exists(repo.WorktreeRoot) ? Directory.GetDirectories(repo.WorktreeRoot) : []);
     }
+
+    private static FakeAgentRunner ResearchRecording(List<(string Dir, bool HasFile, bool HasUntracked)> seen) => new((request, _) =>
+    {
+        seen.Add((request.WorkingDirectory,
+            File.Exists(Path.Combine(request.WorkingDirectory, "src", "Tree.cs")),
+            File.Exists(Path.Combine(request.WorkingDirectory, "docs", "draft.md"))));
+        return FakeAgentRunner.Answer(new { report = "Done.", unreadSources = Array.Empty<string>(), proposals = Array.Empty<object>() });
+    });
+
+    [Fact]
+    public async Task Research_reads_the_integration_branch_in_its_own_worktree_without_untracked_files()
+    {
+        using var repo = await CreateRepoAsync();
+        using var runs = new TempFolder();
+        repo.Write("docs/draft.md", "untracked, only in the project folder\n");
+        var seen = new List<(string Dir, bool HasFile, bool HasUntracked)>();
+        var research = new Autopilot.Core.Research.ResearchRunner(ResearchRecording(seen), repo.Root,
+            Path.Combine(runs.Path, "research"), Path.Combine(runs.Path, "runs"), null, repo.Git, () => Branch, repo.WorktreeRoot);
+
+        await research.RunAsync("1", "Research it", "Question.", CancellationToken.None);
+
+        var (dir, hasFile, hasUntracked) = Assert.Single(seen);
+        Assert.True(hasFile);
+        Assert.False(hasUntracked);
+        Assert.Contains(Autopilot.Core.Research.ResearchRunner.WorktreeNamePrefix, dir, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(dir));
+    }
 }
