@@ -22,6 +22,12 @@ public enum KbProposalStatus
     Rejected,
 }
 
+/// <summary>Proposal counts of one keeper prompt version. The rate is accepted / (accepted + rejected), null when both are 0.</summary>
+public sealed record KeeperVersionStats(string Version, int Accepted, int Rejected, int Pending)
+{
+    public double? Rate => Accepted + Rejected == 0 ? null : (double)Accepted / (Accepted + Rejected);
+}
+
 /// <summary>A suggested change to the knowledge base. It is data only and never touches a file.</summary>
 public sealed record KbProposal
 {
@@ -69,6 +75,9 @@ public sealed record KbProposal
 
     /// <summary>Why the proposal cannot be applied to the files as they are; empty when it can. Set when it is stored.</summary>
     public string RewriteReason { get; init; } = "";
+
+    /// <summary>Version of the knowledge keeper prompt that made it; empty for a person's proposal or one stored before the column existed.</summary>
+    public string KeeperPromptVersion { get; init; } = "";
 
     /// <summary>True when the proposal was stored as "needs a rewrite": it stays pending but has no Accept.</summary>
     public bool NeedsRewrite => RewriteReason.Length > 0;

@@ -63,6 +63,84 @@ public sealed class EvalReportTests
     }
 
     [Fact]
+    public void Tune_and_holdout_pass_at_1_are_separate_in_json_and_markdown()
+    {
+        var tune = new EvalCaseResult(Case("a"), 2, [Run(1, true), Run(2, true)]);
+        var holdA = new EvalCaseResult(Case("b") with { Split = "holdout" }, 2, [Run(1, true), Run(2, false)]);
+        var holdB = new EvalCaseResult(Case("c") with { Split = "holdout" }, 2, [Run(1, false), Run(2, false)]);
+        var result = Result([tune, holdA, holdB]);
+
+        Assert.Equal(1.0, result.TunePassAt1);
+        Assert.Equal(0.25, result.HoldoutPassAt1);
+        Assert.Contains("| pass@1 tune cases | 100% |", EvalReport.Markdown(result));
+        Assert.Contains("| pass@1 holdout cases | 25% |", EvalReport.Markdown(result));
+        using var json = JsonDocument.Parse(EvalReport.Json(result));
+        var totals = json.RootElement.GetProperty("totals");
+        Assert.Equal(1.0, totals.GetProperty("tunePassAt1").GetDouble());
+        Assert.Equal(0.25, totals.GetProperty("holdoutPassAt1").GetDouble());
+        var cases = json.RootElement.GetProperty("cases");
+        Assert.Equal("tune", cases[0].GetProperty("split").GetString());
+        Assert.Equal("holdout", cases[1].GetProperty("split").GetString());
+        Assert.Null(Result([tune]).HoldoutPassAt1);
+    }
+
+    private static EvalBaseline Baseline(params (string Id, string Split, double Rate)[] cases) => EvalBaseline.Parse(
+        JsonSerializer.Serialize(new { cases = cases.Select(c => new { id = c.Id, split = c.Split, passRate = c.Rate }) }));
+
+    private static EvalCaseResult Holdout(string id, params bool[] passes) =>
+        new(Case(id) with { Split = "holdout" }, passes.Length, passes.Select((p, i) => Run(i + 1, p)).ToList());
+
+    [Fact]
+    public void Baseline_says_better_when_holdout_pass_at_1_is_strictly_higher()
+    {
+        var result = Result([Holdout("h1", true, true, false)]); // 0.667
+
+        var markdown = EvalReport.Markdown(result, Baseline(("h1", "holdout", 0.5)));
+
+        Assert.Contains("## Baseline", markdown);
+        Assert.Contains("| h1 | holdout | 50% | 67% | +17 points |", markdown);
+        Assert.Contains("Holdout: better than baseline", markdown);
+        Assert.DoesNotContain("not better", markdown);
+        Assert.DoesNotContain("Warning", markdown);
+        Assert.DoesNotContain("## Baseline", EvalReport.Markdown(result));
+    }
+
+    [Fact]
+    public void Baseline_says_not_better_when_holdout_values_are_equal_or_lower()
+    {
+        var result = Result([Holdout("h1", true, true, false)]);
+
+        var equal = EvalReport.Markdown(result, Baseline(("h1", "holdout", 0.667)));
+        var lower = EvalReport.Markdown(result, Baseline(("h1", "holdout", 0.9)));
+
+        Assert.Contains("Holdout: not better than baseline", equal);
+        Assert.Contains("no change", equal);
+        Assert.Contains("Holdout: not better than baseline", lower);
+        Assert.Contains("-23 points", lower);
+    }
+
+    [Fact]
+    public void Baseline_warns_about_missing_and_extra_cases_and_compares_only_shared_ones()
+    {
+        var result = Result([Holdout("h1", true, true, false), Holdout("h-new", true)]);
+
+        var markdown = EvalReport.Markdown(result, Baseline(("h1", "holdout", 0.5), ("h-gone", "holdout", 1.0)));
+
+        Assert.Contains("**Warning:**", markdown);
+        Assert.Contains("missing from this run: h-gone", markdown);
+        Assert.Contains("not in the baseline: h-new", markdown);
+        Assert.Contains("Holdout: better than baseline", markdown);
+        Assert.DoesNotContain("| h-gone |", markdown);
+    }
+
+    [Fact]
+    public void A_baseline_that_is_not_a_report_is_refused()
+    {
+        Assert.Throws<InvalidDataException>(() => EvalBaseline.Parse("{ \"x\": 1 }"));
+        Assert.Throws<InvalidDataException>(() => EvalBaseline.Parse("not json"));
+    }
+
+    [Fact]
     public void Markdown_has_the_summary_totals_and_failures_formatted_for_people()
     {
         var mixed = new EvalCaseResult(Case("e01-add"), 3, [Run(1, true, 12_000, 10, 30), Run(2, false, 13_000, 12, 95), Run(3, true, 14_000, 14, 65)]);

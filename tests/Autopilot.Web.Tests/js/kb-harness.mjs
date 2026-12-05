@@ -708,6 +708,36 @@ switch (scenario) {
     result = { kinds: groups.map(g => g.kind), labels: groups.map(g => g.label), firstRule: groups[0].entries.map(e => e.title) };
     break;
   }
+  case 'summary': {
+    const withSummary = (path, title, kind, summary) => ({ ...entry(path, title, kind), summary });
+    const tree = { roots: [folder('docs/knowledge', [
+      withSummary('docs/knowledge/a.md', 'Flaky tests', 'rule', '  Tests fail only under load  '),
+      withSummary('docs/knowledge/b.md', 'Blank', 'rule', '   '),
+      withSummary('docs/knowledge/c.md', 'Markup', 'rule', '<b>bold</b> long text'),
+      entry('docs/knowledge/d.md', 'Plain', 'rule'),
+    ])], system: [{ path: 'system/pipeline', title: 'Pipeline', kind: 'system', tags: ['generated'], summary: 'must not show' }] };
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/tree': () => [200, tree] };
+    const flat = kbTree.flattenEntries(tree.roots).map(e => e.summary);
+    const view = await page();
+    const rows = rowsOf(part(view, 'kb-tree'));
+    const row = p => rows.find(r => r.dataset.path === p);
+    const a = row('docs/knowledge/a.md');
+    const d = row('docs/knowledge/d.md');
+    const describe = r => ({
+      cls: r.className, title: r.getAttribute('title'),
+      summary: r.querySelector('.kb-entry-summary')?.textContent ?? null,
+      textWrapper: r.querySelector('.kb-entry-text') !== null,
+      titleInWrapper: r.querySelector('.kb-entry-text')?.querySelector('.tree-title') != null,
+      titleDirect: r.children.some(c => c.hasClass?.('tree-title')),
+    });
+    result = {
+      flat, a: describe(a), blank: describe(row('docs/knowledge/b.md')), markup: describe(row('docs/knowledge/c.md')), plain: describe(d),
+      groupSummaries: rows.filter(r => r.hasClass('tree-group')).map(r => r.querySelector('.kb-entry-summary')).filter(Boolean).length,
+      systemSummaries: rows.filter(r => r.hasClass('tree-entry') && !r.dataset.path.startsWith('docs/')).filter(r => r.querySelector('.kb-entry-summary')).length,
+      systemRows: rows.filter(r => !r.dataset.path?.startsWith('docs/') && r.hasClass('tree-entry')).length,
+    };
+    break;
+  }
   default:
     throw new Error('unknown scenario ' + scenario);
 }

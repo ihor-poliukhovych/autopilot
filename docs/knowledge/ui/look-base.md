@@ -3,7 +3,7 @@ title: The new look, shared base (tokens, fonts, buttons, chips, header)
 kind: feature
 tags: [ui, design, tokens, css, components, header]
 status: current
-updated: 2026-11-29
+updated: 2026-12-05
 sources: [570, 344]
 roles: [implementer, reviewer]
 ---
@@ -39,6 +39,9 @@ the reference dashboard the owner likes. Use these classes and helpers; do not a
   mode switch (`.apm`, role=switch), the theme icons (`.theme-icons`, auto / light / dark with `aria-pressed`,
   stored in `localStorage` `autopilot-theme`) and Feedback (`feedback.js` replaces `#feedback-slot`). At phone width
   the controls take their own full-width row. There is no user name yet (the state API has none).
+- Tab icon (`favicon.svg`, D-089): the brand ring with a green dot inside, work that passed the gate. Two circles in
+  the token colours (`--blue` ring, `--surface` centre, `--green` dot), the dark values under `prefers-color-scheme: dark`
+  (an icon cannot follow the page's own theme switch). Change it together with `.brand-ring`.
 - Tabs: 600 weight, `8px 14px 10px`, 3px blue underline on the current one, 2px line under the row, red count badge.
 
 ## Buttons
@@ -87,7 +90,8 @@ on the left. `btn({ label, kind: 'secondary' | 'primary' | 'text' | 'danger', ic
 primary (`.bt.p`, one per view), secondary (`.bt`), toggle (`aria-pressed`, the label never changes), text (`.bt.g`),
 danger (`.bt.dz`, always asks to confirm), icon only (`.bt.i`, needs a tooltip and `aria-label`), disabled (45% opacity, the
 reason in `title`). `segmented({ items, onPick })` / `.bt-seg` with `.bt-seg-item` and a muted count in `.bt-c` is the
-segmented filter. Used on the Tasks and Pipeline toolbars, the bulk bar and the Knowledge page (D-089); other pages may follow.
+segmented filter. Used on the Tasks and Pipeline toolbars, the bulk bar, the Automations page (D-088) and the Knowledge page
+(D-090); other pages may follow.
 
 ## Step dots (task 646)
 

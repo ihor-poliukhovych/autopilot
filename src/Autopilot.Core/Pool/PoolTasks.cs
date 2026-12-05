@@ -53,6 +53,12 @@ public sealed record PoolTriage(PoolTriageState State, string Detail)
     /// <summary>Triage found that what the task asks for exists already.</summary>
     public bool AlreadyDone { get; init; }
 
+    /// <summary>The answers triage listed for its question, in order (numbered from 1 for the master); null or empty when it listed none.</summary>
+    public IReadOnlyList<string>? Options { get; init; }
+
+    /// <summary>The 1-based number of the option triage recommends (the safe default); null when none.</summary>
+    public int? Recommended { get; init; }
+
     public string Label => State switch
     {
         PoolTriageState.AgentReady => "agent-ready",
@@ -78,6 +84,12 @@ public interface IPoolTasks
 
     /// <summary>Appends text (an answer, notes for a retry) to the task so the next triage and implement see it.</summary>
     Task AnswerAsync(string workItemId, string text, CancellationToken ct);
+
+    /// <summary>
+    /// Called after the default option was written into the task as an assumption: stores the triage of the task's new text as
+    /// agent-ready, so the implement step does not refuse it. A source that cannot do this does nothing.
+    /// </summary>
+    Task AcceptAssumptionAsync(string workItemId, string reason, CancellationToken ct) => Task.CompletedTask;
 
     /// <summary>Triages the task (one agent run) and reads the stored result back.</summary>
     Task<PoolTriage> RetriageAsync(string workItemId, CancellationToken ct);

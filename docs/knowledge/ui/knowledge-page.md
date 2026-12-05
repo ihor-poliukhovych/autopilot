@@ -4,12 +4,12 @@ kind: feature
 tags: [ui, knowledge, proposals, page, design]
 status: current
 updated: 2026-12-05
-sources: ['D-089', 760, 761]
+sources: ['D-090', 760, 761]
 roles: [spec, implementer, reviewer]
 ---
 # The Knowledge page
 
-The page of `docs/knowledge` and the decision records (D-089). Drawing: `docs/design/knowledge-page-mockup.html`.
+The page of `docs/knowledge` and the decision records (D-090). Drawing: `docs/design/knowledge-page-mockup.html`.
 Code: `wwwroot/js/knowledge.js` (the page), `knowledge-proposals.js`, `knowledge-tree.js`, `knowledge-reader.js`,
 `knowledge-editor.js`, `knowledge-search.js`, `knowledge-analysis.js`; styles in the "Knowledge page" block of `app.css`.
 
