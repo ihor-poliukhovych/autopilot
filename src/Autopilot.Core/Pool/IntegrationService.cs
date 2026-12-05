@@ -14,6 +14,12 @@ public sealed record IntegrationMerge(string WorkItemId, string TaskBranch, stri
 /// <summary>The outcome of the person-triggered final merge; <see cref="Message"/> says why it was refused.</summary>
 public sealed record FinalMergeResult(bool Merged, string Message);
 
+/// <summary>The task ids carried into a new integration branch and the ones put back in the pool (with why).</summary>
+public sealed record IntegrationCarryReport(IReadOnlyList<string> Carried, IReadOnlyList<(string WorkItemId, string Reason)> PutBack)
+{
+    public static IntegrationCarryReport Empty { get; } = new([], []);
+}
+
 public sealed record IntegrationInfo(bool Enabled, string? Branch, string BaseBranch, IReadOnlyList<IntegrationMerge> Merges, string? FinalPrUrl);
 
 /// <summary>
@@ -78,6 +84,8 @@ public sealed class IntegrationService(
 
         var branch = CurrentBranch() ?? (string.IsNullOrWhiteSpace(newBranchName) ? NewBranchName(now) : newBranchName.Trim());
         Guard(branch);
+        LastCarry = IntegrationCarryReport.Empty;
+        string? createdFrom = null;
         if (!await git.BranchExistsAsync(branch, ct).ConfigureAwait(false))
         {
             // <remote>/<base> when the local base branch is only behind it, so the branch never starts from old code.
@@ -85,12 +93,105 @@ public sealed class IntegrationService(
                 ?? throw new GitException($"The base branch \"{BaseBranch}\" does not exist, so the integration branch cannot be created from it.");
             await git.CreateBranchAsync(branch, baseRef.Commit, ct).ConfigureAwait(false);
             await PushNewBranchAsync(branch, ct).ConfigureAwait(false);
+            createdFrom = baseRef.Commit;
         }
 
-        using var connection = workspace.Open();
-        Db.Execute(connection, "INSERT OR IGNORE INTO pool_integration (project_key, branch, base_branch, created_at) VALUES ($k, $b, $base, $t)",
-            ("$k", projectKey), ("$b", branch), ("$base", BaseBranch), ("$t", Db.Stamp(now)));
+        using (var connection = workspace.Open())
+        {
+            Db.Execute(connection, "INSERT OR IGNORE INTO pool_integration (project_key, branch, base_branch, created_at) VALUES ($k, $b, $base, $t)",
+                ("$k", projectKey), ("$b", branch), ("$base", BaseBranch), ("$t", Db.Stamp(now)));
+        }
+
+        if (createdFrom is not null)
+        {
+            LastCarry = await CarryUnreachedAsync(branch, createdFrom, now, ct).ConfigureAwait(false);
+        }
+
         return branch;
+    }
+
+    /// <summary>What the last <see cref="EnsureBranchAsync"/> carried into a new branch and what it put back in the pool (ADR 0047).</summary>
+    public IntegrationCarryReport LastCarry { get; private set; } = IntegrationCarryReport.Empty;
+
+    /// <summary>
+    /// Task branches merged into an earlier integration branch of this project that never reached the base branch are merged into
+    /// the new one, oldest first, through <see cref="MergeAsync"/>. A task whose carry conflicts, fails the check or whose branch
+    /// is gone goes back to the pool with a note: it is never forgotten silently.
+    /// </summary>
+    private async Task<IntegrationCarryReport> CarryUnreachedAsync(string newBranch, string baseCommit, DateTimeOffset now, CancellationToken ct)
+    {
+        List<(string Id, string TaskBranch, string Commit)> rows;
+        using (var connection = workspace.Open())
+        {
+            rows = Db.Query(connection, r => (r.GetString(0), r.GetString(1), r.GetString(2)),
+                "SELECT work_item_id, task_branch, commit_sha FROM pool_integration_merges WHERE project_key = $k AND branch <> $b ORDER BY id",
+                ("$k", projectKey), ("$b", newBranch));
+        }
+
+        var carried = new List<string>();
+        var putBack = new List<(string Id, string Reason)>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var state = new PoolStateStore(workspace, projectKey);
+        var pool = new PoolService(workspace, projectKey);
+        foreach (var (id, taskBranch, _) in rows)
+        {
+            if (!seen.Add(taskBranch))
+            {
+                continue;
+            }
+
+            // The latest record of this task branch decides: an earlier one may be an older head.
+            var commit = rows.Last(r => r.TaskBranch == taskBranch).Commit;
+            if (await git.IsAncestorAsync(commit, baseCommit, ct).ConfigureAwait(false))
+            {
+                continue; // it reached the base branch
+            }
+
+            string? reason = null;
+            if (!await git.BranchExistsAsync(taskBranch, ct).ConfigureAwait(false))
+            {
+                reason = $"the task branch {taskBranch} no longer exists in git";
+            }
+            else if (await git.IsAncestorAsync($"refs/heads/{taskBranch}", $"refs/heads/{newBranch}", ct).ConfigureAwait(false))
+            {
+                continue; // the new branch already holds it
+            }
+            else
+            {
+                IntegrationResult result;
+                try
+                {
+                    result = await MergeAsync(id, taskBranch, ct).ConfigureAwait(false);
+                }
+                catch (GitException ex)
+                {
+                    result = new IntegrationResult(false, ex.Message);
+                }
+
+                if (result.Merged)
+                {
+                    carried.Add(id);
+                    continue;
+                }
+
+                reason = result.Message;
+            }
+
+            var note = $"Carrying task {id} (merged earlier into an integration branch that never reached {BaseBranch}) into {newBranch} failed: {reason}. The task is back in the pool.";
+            state.AddNote(id, note, now);
+            try
+            {
+                pool.Add(id);
+            }
+            catch (WorkspaceException)
+            {
+                // An id the pool cannot hold: the note and the report still show it.
+            }
+
+            putBack.Add((id, reason));
+        }
+
+        return new IntegrationCarryReport(carried, putBack);
     }
 
     /// <summary>

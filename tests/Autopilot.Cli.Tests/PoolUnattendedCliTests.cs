@@ -91,6 +91,63 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.Equal(1, calls); // the second one brings task 1 along: nobody checked that tree
     }
 
+    [Fact]
+    public async Task Issue_207_a_task_merged_into_a_dropped_integration_branch_is_carried_into_the_new_one()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}\n" });
+        var service = Service(repo, Config());
+        var first = (await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default, "integration/a"))!;
+        await TaskBranchAsync(repo, "autopilot/1", "src/one.cs", "class One {}\n");
+        await TaskBranchAsync(repo, "autopilot/2", "src/two.cs", "class Two {}\n");
+        Assert.True((await service.MergeAsync("1", "autopilot/1", default)).Merged);
+        Assert.True((await service.MergeAsync("2", "autopilot/2", default)).Merged);
+        // A task that reached the base branch is not carried.
+        await repo.GitAsync("merge", "-q", "--no-edit", "autopilot/2");
+        Assert.True(service.StartNew());
+
+        var second = await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default, "integration/b");
+
+        Assert.Equal("integration/b", second);
+        Assert.Equal(["1"], service.LastCarry.Carried);
+        Assert.Empty(service.LastCarry.PutBack);
+        Assert.Contains("class One {}", await repo.GitAsync("show", "integration/b:src/one.cs"), StringComparison.Ordinal);
+        Assert.Equal("1", Assert.Single(service.Info().Merges).WorkItemId);
+        Assert.Contains("task 1", service.FinalPrText().Body, StringComparison.Ordinal);
+        Assert.Empty(new PoolService(new Ws(WorkspacePath), "demo").List());
+
+        // A stored branch that exists carries nothing, and a second start does not carry the task twice.
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default, "integration/c");
+        Assert.Empty(service.LastCarry.Carried);
+        Assert.NotEqual(first, second);
+    }
+
+    [Fact]
+    public async Task A_carry_that_conflicts_leaves_the_new_branch_alone_and_puts_the_task_back_in_the_pool()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}\n" });
+        var service = Service(repo, Config());
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default, "integration/a");
+        await TaskBranchAsync(repo, "autopilot/1", "src/a.cs", "class One {}\n");
+        await TaskBranchAsync(repo, "autopilot/2", "src/two.cs", "class Two {}\n");
+        Assert.True((await service.MergeAsync("1", "autopilot/1", default)).Merged);
+        Assert.True((await service.MergeAsync("2", "autopilot/2", default)).Merged);
+        repo.Write("src/a.cs", "class Other {}\n");
+        await repo.Git.CommitAllAsync(repo.Root, "main moved");
+        await repo.GitAsync("branch", "-D", "autopilot/2");
+        service.StartNew();
+
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default, "integration/b");
+
+        Assert.Empty(service.LastCarry.Carried);
+        Assert.Equal(["1", "2"], service.LastCarry.PutBack.Select(p => p.WorkItemId).ToArray());
+        Assert.Equal((await repo.GitAsync("rev-parse", "main")).Trim(), (await repo.GitAsync("rev-parse", "integration/b")).Trim());
+        Assert.Empty(service.Info().Merges);
+        Assert.Equal(["1", "2"], new PoolService(new Ws(WorkspacePath), "demo").List().Select(e => e.WorkItemId).ToArray());
+        var state = new PoolStateStore(new Ws(WorkspacePath), "demo");
+        Assert.Contains("conflicts", Assert.Single(state.Notes("1")), StringComparison.Ordinal);
+        Assert.Contains("no longer exists", Assert.Single(state.Notes("2")), StringComparison.Ordinal);
+    }
+
     private IntegrationService Service(TestRepo repo, AutopilotConfig config, Func<string, CancellationToken, Task<(bool Ok, string Message)>>? verify = null) =>
         new(new Ws(WorkspacePath), "demo", repo.Git, config, repo.WorktreeRoot, verify ?? ((_, _) => Task.FromResult((true, string.Empty))));
 

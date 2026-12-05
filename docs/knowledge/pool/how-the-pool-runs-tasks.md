@@ -104,3 +104,8 @@ starts. With a usage-limit pause, Run is disabled until the reset time, with "Pa
   overwritten: that task ends as interrupted. While a folder has the branch checked out, the pool refuses to
   merge. A new integration branch (also the one of a group run) starts from `origin/<base>` when the
   local base branch is only behind it (D-094), so the tasks never build on old code.
+- **Carry into a new integration branch (ADR 0047, issue #207).** When a new branch is created (after
+  `pool integration new`, or by a group run), each task branch recorded in `pool_integration_merges` for an earlier
+  branch whose commit is not in the base branch is merged into it with the usual merge and check, oldest first, and
+  recorded under the new branch. A conflict, a failed check or a missing task branch puts the task back in the pool
+  with a note. `pool run` prints the carried and the put-back tasks (`IntegrationService.LastCarry`).
