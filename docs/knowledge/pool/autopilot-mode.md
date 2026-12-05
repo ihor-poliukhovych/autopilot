@@ -19,7 +19,7 @@ main stays with a person.
   workspace database (`WorkspaceSettings`). There is no per-project or pool-level value of the mode (D-038);
   `pool.master.stayHuman` stays per project.
 - The switch is the "Autopilot mode" pill in the site header, on every page (`PUT /api/autopilot-mode`).
-  Turning it on asks first: type `AUTOPILOT` or hold the button for 2 seconds. Turning it off is at once.
+  Turning it on asks once, with one confirm dialog. Turning it off is at once.
 - The Pool page shows the state: the badge with "Back to normal", or a line that it is off.
 - After the switch-on, `wwwroot/js/warp.js` plays a 2-second warp of light streaks over the page; a key or a
   click skips it, reduced motion gets a short fade.
