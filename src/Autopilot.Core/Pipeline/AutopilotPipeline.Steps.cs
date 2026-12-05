@@ -678,7 +678,8 @@ public sealed partial class AutopilotPipeline
     /// fails only because the reviewer asked for changes, or because the build or the tests failed, does not end the attempt:
     /// the implementer gets one fix round on the same branch (<see cref="GateFix.MaxRounds"/>) with the blocking findings or
     /// the failing output, then the gate runs again (the reviewer first, when it was the reviewer who failed it). After that
-    /// round the gate decides as it always did. Size, paths and risk failures still end the attempt at once.
+    /// round the gate decides as it always did. Size, paths and risk failures still end the attempt at once. An acceptance
+    /// test that is failed or not covered gets the same round, even after a passed gate, because publishing would refuse it (D-097).
     /// </summary>
     private sealed class GateStep(AutopilotPipeline p) : IPipelineStep
     {
@@ -742,7 +743,9 @@ public sealed partial class AutopilotPipeline
                     await p.SaveGreenCommitAsync(run.RunFolder, headCommit, ct).ConfigureAwait(false);
                 }
 
-                var fix = rounds < GateFix.MaxRounds ? GateFix.Classify(decision, run.Review) : null;
+                // An acceptance test that is failed or not covered would stop publishing after a passed gate and send the
+                // task to a whole new attempt (task 768): it is fixed in this round on the same branch instead (D-097).
+                var fix = rounds < GateFix.MaxRounds ? GateFix.Classify(decision, run.Review, GateFix.GapsOf(atResults)) : null;
                 if (fix is null)
                 {
                     break;
@@ -798,14 +801,23 @@ public sealed partial class AutopilotPipeline
         // Changed: the fix round committed a change, so the gate runs again. Failure: the agent could not run.
         private sealed record FixRound(bool Changed, ImplementResult? Failure = null);
 
-        // One implementer round on the same branch with the blocking review findings and/or the failing output, then (when the
-        // reviewer had asked for changes) the reviewer again. Only the failed part of the gate is repeated; the facts are
+        // One implementer round on the same branch with the blocking review findings, the acceptance gaps and/or the failing
+        // output, then (when the reviewer had asked for changes or an acceptance test was not covered) the reviewer again. Only the failed part of the gate is repeated; the facts are
         // collected again by the caller because the head moved.
         private async Task<FixRound> FixRoundAsync(StepRun run, GateFix fix, GateInput input, int round, CancellationToken ct)
         {
             var id = run.Id;
-            var what = string.Join(" and ", new[] { fix.Review ? "the reviewer's findings" : null, fix.FailedCheck is { } c ? $"the failed {c}" : null }.Where(w => w is not null));
-            p.Write($"{id}: the gate failed on {what}; the implementer gets one fix round on the same branch (round {round})");
+            var what = string.Join(" and ", new[]
+            {
+                fix.Review ? "the reviewer's findings" : null,
+                fix.FailedCheck is { } c ? $"the failed {c}" : null,
+                fix.HasAcceptanceGaps ? "acceptance tests that are not covered" : null,
+            }.Where(w => w is not null));
+            p.Write($"{id}: the gate found {what}; the implementer gets one fix round on the same branch (round {round})");
+            // The reviewer's findings and the acceptance gaps go to the implementer as one list of points to fix.
+            IReadOnlyList<string>? findings = fix.Review || fix.HasAcceptanceGaps
+                ? [.. fix.Review ? run.Review!.Findings : [], .. fix.AcceptanceGaps ?? []]
+                : null;
             var failure = fix.FailedCheck is { } name
                 ? new PromptLibrary.CheckFailure(name, TailOf(input.Tests.Log))
                 : null;
@@ -817,7 +829,7 @@ public sealed partial class AutopilotPipeline
             var writable = p._config.WritablePaths;
             var reviewRound = run.ReviewRound + 1;
             var fixRun = await p.RunAgentAsync(id, AgentRole.Implementer, run.Worktree,
-                PromptLibrary.ImplementerPrompt(run.Item, run.Triage, writable, p._config.Commands, fix.Review ? run.Review!.Findings : null, run.Context,
+                PromptLibrary.ImplementerPrompt(run.Item, run.Triage, writable, p._config.Commands, findings, run.Context,
                     blockedPaths: p.BlockedPaths(), checkFailure: failure), writable, ct, round: reviewRound, images: run.Item.Images).ConfigureAwait(false);
             if (!fixRun.Succeeded)
             {
@@ -847,7 +859,9 @@ public sealed partial class AutopilotPipeline
 
             run.ReviewRound = reviewRound;
             await p.MarkImplementedAsync(run.Branch, run.RunFolder, run.SelfReview, run.ReviewRound, ct).ConfigureAwait(false);
-            if (fix.Review)
+            // The reviewer reads the change again after its own findings, and after acceptance gaps: its status of each
+            // acceptance test wins, so without a new review the old "not covered" would stay.
+            if (fix.Review || fix.HasAcceptanceGaps)
             {
                 var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, run.ReviewRound, ct, run.ReviewerDepth).ConfigureAwait(false);
                 run.Review = review;

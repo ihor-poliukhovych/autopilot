@@ -22,6 +22,20 @@ public sealed class PromptAndParserTests
     }
 
     [Fact]
+    public void Triage_gets_the_size_limits_of_one_round_and_plans_slices_only_past_them()
+    {
+        // Task 768 ran as 3 slices and then 4, though one round was allowed 40 files: slices cost time, not the size of the PR.
+        var item = new WorkItem("1", "Panel bar", "Replace the action rows.", []);
+
+        var prompt = PromptLibrary.TriagePrompt(item, gate: new GateConfig { MaxFilesChanged = 40, MaxSourceLinesChanged = 4000 });
+
+        Assert.Contains("One round may change up to 40 files and 4000 lines outside tests", prompt, StringComparison.Ordinal);
+        Assert.Contains("Leave `slices` empty when the change fits these limits", prompt, StringComparison.Ordinal);
+        Assert.Contains("Prefer one round", PromptLibrary.SystemPrompt(AgentRole.Triage), StringComparison.Ordinal);
+        Assert.DoesNotContain("Size limits of one round", PromptLibrary.TriagePrompt(item), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_triage_prompt_asks_for_a_check_that_the_work_is_not_already_done_and_for_a_question_with_options()
     {
         var prompt = PromptLibrary.SystemPrompt(AgentRole.Triage);

@@ -21,7 +21,8 @@ public static class PromptLibrary
         IReadOnlyList<string>? protectedPaths = null,
         ProjectContext? context = null,
         IReadOnlyList<TriageDependency>? dependencies = null,
-        IReadOnlyList<TaskQuestion>? earlierAnswers = null)
+        IReadOnlyList<TaskQuestion>? earlierAnswers = null,
+        GateConfig? gate = null)
     {
         var text = new StringBuilder();
         text.AppendLine("Triage this work item.");
@@ -30,8 +31,25 @@ public static class PromptLibrary
         AppendEarlierAnswers(text, earlierAnswers ?? []);
         AppendDependencies(text, dependencies ?? []);
         AppendPathRules(text, riskPaths ?? [], protectedPaths ?? []);
+        if (gate is not null)
+        {
+            text.AppendLine(SizeLimitsSection(gate));
+        }
+
         text.Append(context?.Render(AgentRole.Triage));
         return text.ToString();
+    }
+
+    /// <summary>
+    /// The size one round may change, so triage plans slices only past it (D-097): a big pull request in one round is
+    /// faster than slices, which each cost an agent run and a test run.
+    /// </summary>
+    public static string SizeLimitsSection(GateConfig gate)
+    {
+        ArgumentNullException.ThrowIfNull(gate);
+        return "## Size limits of one round\n\n" +
+            $"One round may change up to {gate.MaxFilesChanged} files and {gate.MaxSourceLinesChanged} lines outside tests; tests do not count. " +
+            "Leave `slices` empty when the change fits these limits, however big the pull request gets.\n";
     }
 
     /// <summary>The rule triage applies to a question a person already answered on this task.</summary>

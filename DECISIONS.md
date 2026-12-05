@@ -1429,3 +1429,19 @@ now shows each as a muted "done" row with every step done and "Merged" or "Repor
 
 Consequences: the research step itself is one long agent run, so its dot stays on Research for most of the run, with
 the time beside it. The agent's single actions are not shown in the row.
+
+## D-097 An acceptance gap gets a fix round in the gate, and triage slices only past the size limits (accepted, 2026-12-05)
+
+Context: task 768 (group #767) ran as three slices, passed review and the gate with 5790 green tests, then publishing
+refused it because two acceptance tests counted as not covered. The pool master sent it back, the task was triaged
+again into four new slices and started over: about three hours of work on a second lap. The project allows 40 files
+in one round, so the slices were not needed either.
+
+Decision: the gate computes the acceptance results as before; a failed or not covered acceptance test gets the gate's
+one fix round on the same branch, also when the gate passed. The implementer gets each gap with its reason as a point
+to fix, and the reviewer reads the change again so its new status counts. Triage gets the size limits of one round in
+its prompt and plans slices only when the change would go past them.
+
+Consequences: a gap still open after the round is refused at publishing as before, and the pool's retry rules apply.
+A big task now usually runs as one implementer run and one review; it may take longer per run but saves the runs and
+test runs of the slices.
