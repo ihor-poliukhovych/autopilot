@@ -146,7 +146,7 @@ export async function render({ view, key, rest = [] }) {
           : ` It can start again after ${new Date(status.pause.retryAt).toLocaleString()}.`) : ''),
         h('button', { type: 'button', class: 'sm', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now'))
         // A run still in a paused sub-status with no pause record left (#664): the run leaves it on its next look; Resume now is offered all the same.
-        : (status?.subStatus === 'PausedInfrastructure' || status?.subStatus === 'PausedBudget') ? h('div', { class: 'pool-pause', role: 'status', 'data-part': 'pool-resume-sub' },
+        : (!status?.pause && (status?.subStatus === 'PausedInfrastructure' || status?.subStatus === 'PausedBudget')) ? h('div', { class: 'pool-pause', role: 'status', 'data-part': 'pool-resume-sub' },
           h('p', {}, h('b', {}, 'Paused. '), SUB_PAUSE_TEXT[status.subStatus]),
           h('button', { type: 'button', class: 'sm', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now')) : null,
       null);
