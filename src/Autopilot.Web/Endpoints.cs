@@ -388,6 +388,14 @@ internal static class Endpoints
             http.Response.Headers.XContentTypeOptions = "nosniff";
             return Results.Content(File.ReadAllText(file), "text/html; charset=utf-8");
         });
+        project.MapGet("/tasks/{id}/mockup", async (string key, string id, ProjectScopes p, HttpContext http, CancellationToken ct) =>
+        {
+            var html = await TaskMockups.ReadAsync(p.Get(key), id, ct).ConfigureAwait(false)
+                ?? throw new NotFoundException($"Task {id} has no mockup on its branches.");
+            http.Response.Headers.ContentSecurityPolicy = TaskMockups.Policy;
+            http.Response.Headers.XContentTypeOptions = "nosniff";
+            return Results.Content(html, "text/html; charset=utf-8");
+        });
         project.MapGet("/runs/{id:long}/diff-lines", async (string key, long id, ProjectScopes p, CancellationToken ct) =>
             await DiffLineOperations.DiffLinesAsync(p.Get(key), id, ct).ConfigureAwait(false));
         project.MapPost("/runs/{id:long}/line-comments", async (string key, long id, LineCommentBody b, ProjectScopes p, CancellationToken ct) =>

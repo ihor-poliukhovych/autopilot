@@ -132,4 +132,20 @@ public sealed class TaskDescriptionUiTests
         if (r is null) return;
         Assert.Equal("""[[true,true,"b | 2 of 3"],"c | 3 of 3","a | 1 of 3","c | 3 of 3","a | 1 of 3",["_blank",true],true,true,true,true]""", r);
     }
+
+    [Fact]
+    public void A_link_to_a_task_mockup_shows_the_mockup_in_a_sandboxed_frame_and_other_relative_links_stay_text()
+    {
+        var r = Run("""
+            const root = render('### Mockup\n\n[docs/design/task-743-mockup.html](docs/design/task-743-mockup.html)\n\nText [other](docs/design/x.html) [up](../docs/design/task-1-mockup.html)');
+            const frame = tags(root, 'iframe')[0];
+            const figure = all(root).find(e => e.className === 'desc-mockup');
+            const link = tags(figure, 'a')[0];
+            console.log(JSON.stringify([shape(root), tags(root, 'iframe').length, frame.attrs.src, frame.attrs.sandbox,
+              link.attrs.href, link.attrs.target, root.textContent.includes('[other](docs/design/x.html)'),
+              root.textContent.includes('[up](../docs/design/task-1-mockup.html)')]));
+            """);
+        if (r is null) return;
+        Assert.Equal("""[["h3","figure","p"],1,"/api/projects/demo/tasks/743/mockup","","/api/projects/demo/tasks/743/mockup","_blank",true,true]""", r);
+    }
 }

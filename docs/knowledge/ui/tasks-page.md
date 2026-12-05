@@ -3,8 +3,8 @@ title: The Tasks page (table, filters, Task tab)
 kind: feature
 tags: [ui, tasks, table, groups, panel, filters]
 status: current
-updated: 2026-12-02
-sources: [436, 399, 567, 572, 'D-068']
+updated: 2026-12-05
+sources: [436, 399, 567, 572, 'D-068', 'D-086']
 roles: [implementer, reviewer]
 ---
 # The Tasks page
@@ -78,7 +78,10 @@ Used by the Tasks page and, through the same panel, the Pipeline page. In order:
    (`#n` links with the title from the tree; on the Tasks page they open the task in place), Created (author · date ·
    updated date).
 3. The triage reason with its risk and age, a running or failed triage.
-4. The description (`.task-body`, raised box), or the edit form.
+4. The description (`.task-body`, raised box), or the edit form. A link to `docs/design/task-<id>-mockup.html` (the
+   Spec step's `### Mockup` line) shows the mockup in a sandboxed frame (`.desc-mockup`, `data-part="mockup-preview"`)
+   from `GET tasks/{id}/mockup`, with a link to open it in a new tab (D-086). Tests: `TaskDescriptionUiTests`,
+   `TaskMockupEndpointTests`.
 5. "Comments · N" with the add-comment box, then History in a closed `<details>`.
 
 **Hook for task editing:** `editTaskForm({ key, task, onSaved, onCancel })` in `tasks.js` is the edit form Edit opens
