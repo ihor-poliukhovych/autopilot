@@ -33,6 +33,25 @@ public sealed class PoolButtonRulesTests
         Assert.Contains("'Put back'", pool);
     }
 
+    [Theory]
+    [InlineData("{ id: '1', readiness: 'ready' }", "{ state: 'running' }", "null", "none")]
+    [InlineData("{ id: '1', readiness: 'ready' }", "null", "null", "none")]
+    [InlineData("{ id: '1', readiness: 'ready' }", "{ state: 'interrupted' }", "null", "Put back")]
+    [InlineData("{ id: '1', readiness: 'not triaged' }", "null", "null", "Triage")]
+    [InlineData("{ id: '1', readiness: 'stale' }", "null", "null", "Re-triage")]
+    [InlineData("{ id: '1', readiness: 'triage failed' }", "null", "null", "Re-triage")]
+    [InlineData("{ id: '1', readiness: 'parked' }", "null", "{ group: 'you', code: 'not-triaged', waitsFor: null, text: 'x' }", "Triage")]
+    [InlineData("{ id: '1', readiness: 'parked' }", "null", "{ group: 'you', code: 'owner-only', waitsFor: null, text: 'x' }", "none")]
+    public void Each_queue_row_shows_at_most_one_action_labelled_Put_back_Triage_or_Re_triage(string row, string slot, string wait, string label)
+    {
+        // The row view carries one action; pool.js draws one button for it, with this label (and none for null).
+        var view = PoolPageLookTests.EvalPublic("(() => { const v = m.queueRowView(" + row + ", " + slot + ", " + wait
+            + "); return v.action === 'putback' ? 'Put back' : v.action === 'triage' ? (v.again ? 'Re-triage' : 'Triage') : 'none'; })()");
+        if (view is null) return;
+        Assert.Equal(label, view.Value.GetString());
+        Assert.Single(Regex.Matches(Pool, @"v\.action === 'putback'"));
+    }
+
     [Fact]
     public void When_paused_Resume_now_is_the_only_primary_and_the_header_run_button_is_secondary()
     {
