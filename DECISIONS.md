@@ -1386,7 +1386,20 @@ folder of the branch gets the next free number, in its file name and its heading
 Consequences: a repository that checks titles accepts the pull request; records accepted together never share a number.
 References to the old number inside the text of another proposal are not rewritten.
 
-## D-094 A merged or closed knowledge base pull request ends what was pending (accepted, 2026-12-05)
+## D-094 A new integration branch starts from origin when the local base is only behind (accepted, 2026-12-05)
+
+Context: the pool run of group #767 cut `integration/20261205-group-767` from the local `main` of the project folder,
+which nobody had pulled: it was more than 25 merges behind `origin/main`. Every task of the group built on old code,
+and triage parked the main task because the spec files it names were merged after that commit.
+
+Decision: the integration branch is created from the same base the task branches use (`ResolveBaseAsync`):
+`origin/<base>` when the local branch is behind it and has no commit of its own, else the local branch. The final PR's
+changed files are compared against that base too. The local branch is never changed.
+
+Consequences: a stale project checkout no longer makes a pool run build on old code. A local base with commits of its
+own is still used as it is, as for task branches.
+
+## D-095 A merged or closed knowledge base pull request ends what was pending (accepted, 2026-12-05)
 
 Context: the Knowledge page showed "1 change pending in PR #175" after #175 was squash-merged. Pending was the diff of
 the touched files against the base branch; a squash merge leaves the branch with its own copies, and #200 changed
