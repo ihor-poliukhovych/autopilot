@@ -9,6 +9,7 @@ using Autopilot.Core.Prompts;
 namespace Autopilot.Cli.Tests;
 
 /// <summary>Project context, path rules for triage, configured commands and remote-only base branches in the pipeline.</summary>
+[Trait("Category", "E2E")]
 public sealed class PipelineAdoptionTests
 {
     private const string Rules = "Business logic lives in Logic/, never in controllers.";

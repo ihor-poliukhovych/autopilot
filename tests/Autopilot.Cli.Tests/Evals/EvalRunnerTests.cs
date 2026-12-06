@@ -5,6 +5,7 @@ using Autopilot.Core.Evals;
 
 namespace Autopilot.Cli.Tests.Evals;
 
+[Trait("Category", "E2E")]
 public sealed class EvalRunnerTests
 {
     private static async Task<(EvalResult Result, string Output, string TempRoot)> RunAsync(

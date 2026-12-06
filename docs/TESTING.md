@@ -69,9 +69,23 @@ slow it down.
 
 ## Parallel runs
 
-`tests/xunit.runner.json`, copied into every test project, limits each test host to eight threads
+`tests/xunit.runner.json`, copied into every test project, limits each test host to four threads
 (`maxParallelThreads`). `dotnet test` of the solution can still run several test hosts at once. On a busy computer
 `dotnet test Autopilot.slnx -m:1` runs the projects one at a time.
+
+## End-to-end tests
+
+A test class that runs the whole pipeline, a pool run or an eval run against a real repository has
+`[Trait("Category", "E2E")]`. These classes start dozens of `git` processes per test and take about three quarters
+of the CLI test time.
+
+| Run | Command |
+|---|---|
+| Local, while you work | `dotnet test Autopilot.slnx --filter "Category!=E2E"` |
+| Before you push, and in CI on Windows, Linux and macOS | `dotnet test Autopilot.slnx` |
+
+The filter only chooses what a local run includes: no test is skipped, and CI runs every test. A new class of this
+kind gets the trait; a fast class does not.
 
 ## Real processes
 
