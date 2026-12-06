@@ -49,8 +49,13 @@ order matters: a parked record wins, then "waits for N", then a slot held for a 
 A park reason it does not know is `you`/`parked`, so add a case when `PoolRunner` gets a new reason.
 
 The same `you` count is the pool's limit on human review load (task 680): with `pool.maxWaitingForYou` above 0 (per
-project, default 0 = off), `PoolRunner` takes no new task while the count is at or above it. A wrong group for a new
-park reason therefore also stops or frees the pool.
+project, default 0 = off, a negative value is a config problem), `PoolRunner` works the count out before it starts a
+task, with `PoolWaiting.ClassifyQueue` and `Count` over its parked records, agent failures and tasks that need an
+answer. At or above the limit the task stays queued (not parked) with a slot wait text that starts with
+`PoolWaiting.ReviewLimitPrefix`; `Classify` puts it in the `pool` group with code `review-limit`, so a held task does
+not count itself. Running tasks finish and merge. The count is read again on each pass, so queued tasks start in the
+same run once it falls below the limit; a run with nothing running ends and leaves them queued (ADR 0048). A wrong
+group for a new park reason therefore also stops or frees the pool.
 
 ## The estimate (#525)
 

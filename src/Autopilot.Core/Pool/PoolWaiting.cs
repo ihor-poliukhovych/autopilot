@@ -42,6 +42,7 @@ public static class PoolWaitCodes
     public const string BlockedFiles = "blocked-files";
     public const string AlreadyDone = "already-done";
     public const string ResearchFailed = "research-failed";
+    public const string ReviewLimit = "review-limit";
 }
 
 /// <summary>Why one task waits: its group, a reason code, the task it waits for (if any) and a short text.</summary>
@@ -63,6 +64,13 @@ public static partial class PoolWaiting
     };
 
     private const int QuestionLength = 80;
+
+    /// <summary>The start of the slot wait text of a task held by <c>pool.maxWaitingForYou</c>.</summary>
+    public const string ReviewLimitPrefix = "held: waiting for you";
+
+    /// <summary>The slot wait text of a task held by <c>pool.maxWaitingForYou</c>.</summary>
+    public static string ReviewLimitText(int count, int limit) =>
+        $"{ReviewLimitPrefix}: {count} task(s) wait for you (limit {limit}); new tasks start when you have cleared some";
 
     /// <param name="id">The task.</param>
     /// <param name="readiness">The queue's readiness word: ready, needs an answer, not triaged, waits for &lt;id&gt;, parked.</param>
@@ -104,6 +112,13 @@ public static partial class PoolWaiting
         if (slot is { State: "waiting", Detail: { } limited } && limited.StartsWith(PoolDecisionLimit.WaitPrefix, StringComparison.Ordinal))
         {
             return new(id, PoolWaitGroup.Pool, PoolWaitCodes.DecisionLimit, null, limited);
+        }
+
+        // pool.maxWaitingForYou: the run holds the task in the queue while too many tasks wait for a person. It is a
+        // Pool wait so that the held task does not count itself.
+        if (slot is { State: "waiting", Detail: { } review } && review.StartsWith(ReviewLimitPrefix, StringComparison.Ordinal))
+        {
+            return new(id, PoolWaitGroup.Pool, PoolWaitCodes.ReviewLimit, null, review);
         }
 
         if (word == "needs an answer")
