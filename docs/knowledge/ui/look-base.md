@@ -23,7 +23,7 @@ the reference dashboard the owner likes. Use these classes and helpers; do not a
 - Tints: `--blue-soft --green-soft --amber-soft --red-soft` are `color-mix` of the colour, so they follow the theme.
 - Blue text uses `--link`, a blue fill or border `--blue`. Text on a blue or violet fill is `var(--surface)`.
 - Fonts: `var(--sans)` = `Sep, Overpass, "Segoe UI", system-ui, sans-serif`, `var(--mono)` = `"Overpass Mono", ...`.
-  `Sep` is a one-character face for U+00B7: Overpass draws the middle dot with zero width ("Implement ·Gate").
+  `Sep` is a small face for U+0060, U+00A8, U+00B4 and U+00B7: Overpass draws the backtick, diaeresis, acute and middle dot with zero width ("Implement ·Gate", "`init`" shown as "ìnit").
   Never write a proportional stack by hand; use `var(--sans)`. Body is 14px/1.5 with tabular numbers.
 - Overpass and Overpass Mono are served by the app from `wwwroot/fonts` (latin subset, one variable-weight woff2
   per family, licence `fonts/OFL.txt`); an installed copy is used first. The content policy (`default-src 'self'`)
