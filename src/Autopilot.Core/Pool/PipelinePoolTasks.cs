@@ -279,7 +279,9 @@ public sealed class PipelinePoolTasks(
         var branch = config.BranchPrefix + workItemId;
         await integration.RecordEarlierMergeAsync(workItemId, branch, ct).ConfigureAwait(false);
         RunCheckpoint.Delete(runFolder);
-        return new ImplementResult(workItemId, ImplementOutcome.Published, $"Merged into {target} before the pool stopped.", branch, runFolder);
+        // The gate decision was not kept with the checkpoint; gate.json in the run folder is what shows it passed with an approving review.
+        var decision = Local.GateReport.ReadPassedAndApproved(runFolder) ? new Gate.GateDecision(Gate.GateOutcome.Passed, []) : null;
+        return new ImplementResult(workItemId, ImplementOutcome.Published, $"Merged into {target} before the pool stopped.", branch, runFolder, decision);
     }
 
     // The pipeline keeps its runs under the same data folder as the triage store: <data>/out/triage.

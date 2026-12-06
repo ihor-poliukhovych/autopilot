@@ -133,7 +133,7 @@ public sealed class SelfAnsweredAuditTests : IDisposable
 
         var report = PoolRunner.Report(result, _at);
 
-        Assert.Contains("Merges without a reviewer verdict or gate verdict: 0 (target: 0).", report, StringComparison.Ordinal);
+        Assert.Contains("Merges without review: 0 (target 0)", report, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -147,7 +147,8 @@ public sealed class SelfAnsweredAuditTests : IDisposable
 
         var report = PoolRunner.Report(result, _at);
 
-        Assert.Contains("Merges without a reviewer verdict or gate verdict: 2 (target: 0). Work items: 1, 2.", report, StringComparison.Ordinal);
+        Assert.Contains("Merges without review: 2 (target 0)", report, StringComparison.Ordinal);
+        Assert.Single(report.Split('\n'), l => l.StartsWith("Merges without review:", StringComparison.Ordinal));
     }
 
     [Fact]

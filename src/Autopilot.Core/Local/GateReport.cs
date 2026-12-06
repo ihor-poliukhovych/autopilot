@@ -130,6 +130,58 @@ public sealed record GateReport(
 
     public string ToJson() => JsonSerializer.Serialize(this, ConfigLoader.JsonOptions);
 
+    /// <summary>
+    /// True when the <c>gate.json</c> of a run folder shows a Passed gate and an Approve reviewer verdict.
+    /// False when the file is missing or unreadable, or shows anything else.
+    /// </summary>
+    public static bool ReadPassedAndApproved(string runFolder)
+    {
+        try
+        {
+            var file = System.IO.Path.Combine(runFolder, FileName);
+            if (!File.Exists(file))
+            {
+                return false;
+            }
+
+            using var json = JsonDocument.Parse(File.ReadAllText(file));
+            var root = json.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !TryGet(root, "outcome", out var outcome)
+                || !TryGet(root, "evidence", out var evidence)
+                || evidence.ValueKind != JsonValueKind.Object
+                || !TryGet(evidence, "reviewVerdict", out var verdict))
+            {
+                return false;
+            }
+
+            var passed = outcome.ValueKind == JsonValueKind.String
+                ? string.Equals(outcome.GetString(), nameof(GateOutcome.Passed), StringComparison.OrdinalIgnoreCase)
+                : outcome.ValueKind == JsonValueKind.Number && outcome.TryGetInt32(out var n) && n == (int)GateOutcome.Passed;
+            return passed && verdict.ValueKind == JsonValueKind.String
+                && string.Equals(verdict.GetString(), "approve", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+
+        static bool TryGet(JsonElement element, string name, out JsonElement value)
+        {
+            foreach (var property in element.EnumerateObject())
+            {
+                if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = property.Value;
+                    return true;
+                }
+            }
+
+            value = default;
+            return false;
+        }
+    }
+
     public async Task WriteAsync(string folder, CancellationToken ct)
     {
         Directory.CreateDirectory(folder);

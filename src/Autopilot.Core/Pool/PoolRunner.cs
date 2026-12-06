@@ -2505,10 +2505,8 @@ public sealed class PoolRunner(
             text.AppendLine($"**{result.StoppedBecause}**");
         }
 
-        var unreviewed = result.Done.Where(NoApprovingVerdict).Select(r => r.WorkItemId).ToList();
         text.AppendLine();
-        text.AppendLine($"Merges without a reviewer verdict or gate verdict: {MergesWithoutVerdict(result).ToString(CultureInfo.InvariantCulture)} (target: 0)."
-            + (unreviewed.Count > 0 ? $" Work items: {string.Join(", ", unreviewed)}." : string.Empty));
+        text.AppendLine($"Merges without review: {MergesWithoutVerdict(result).ToString(CultureInfo.InvariantCulture)} (target 0)");
         Section(text, "Done (drafts waiting for a person)", result.Done.Select(r => $"{r.WorkItemId}: {r.Message}{Where(r)}"));
         Section(text, "Rejected", result.Rejected.Select(r => $"{r.WorkItemId}: {r.Message}{Where(r)}"));
         Section(text, "Needs a person", result.NeedsHuman.Select(r => $"{r.WorkItemId}: {r.Message}"));

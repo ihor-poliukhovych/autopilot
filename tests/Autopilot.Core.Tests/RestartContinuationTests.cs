@@ -749,6 +749,30 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.Equal(ImplementOutcome.Published, result?.Outcome);
         Assert.Equal("001", Assert.Single(integration.Info().Merges).WorkItemId);
         Assert.Null(await RunCheckpoint.LoadAsync(RunFolder));
+        Assert.Null(result?.Decision);
+    }
+
+    [Fact]
+    public async Task A_task_merged_before_the_stop_carries_a_passed_decision_when_gate_json_shows_an_approved_review()
+    {
+        await InitAsync();
+        await TaskBranchAsync();
+        var (integration, config, _) = await IntegrationAsync((_, _) => Task.FromResult((true, string.Empty)));
+        var items = new LocalWorkItemSource(Root);
+        var tasks = new PipelinePoolTasks(await PipelineAsync(_ => Implemented()), items, new TriageStore(Root), null, _git, config, integration);
+        await new RunCheckpoint(TriageStore.TextHash((await items.GetAsync("001", CancellationToken.None))!))
+        {
+            GatedHead = await GitAsync("rev-parse", Branch),
+        }.SaveAsync(RunFolder);
+        await new Autopilot.Core.Local.GateReport(
+            Autopilot.Core.Gate.GateOutcome.Passed, false, [], [], 0, 0, 0, true, true, 1, 2, 0, true,
+            new Autopilot.Core.Local.GateReportEvidence("001", null, true, "approve", 0, 0)).WriteAsync(RunFolder, CancellationToken.None);
+        await GitAsync("update-ref", "refs/heads/integration/x", await GitAsync("rev-parse", Branch));
+
+        var result = await tasks.FinishedEarlierAsync("001", CancellationToken.None);
+
+        Assert.Equal(Autopilot.Core.Gate.GateOutcome.Passed, result?.Decision?.Outcome);
+        Assert.Equal(0, PoolRunner.MergesWithoutVerdict(new PoolRunResult([result!], [], [], [], null, null)));
     }
 
     private sealed class RecoveredTasks : IPoolTasks
