@@ -20,6 +20,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Only for SqliteJournal: the test projects keep test databases' journals in memory (D-101). -->
+    <InternalsVisibleTo Include="Autopilot.Core.Tests" />
+    <InternalsVisibleTo Include="Autopilot.Web.Tests" />
+    <InternalsVisibleTo Include="Autopilot.Cli.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="Prompts\*.md;Prompts\*.json" LogicalName="Autopilot.Core.Prompts.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Workspace\Migrations\*.sql" LogicalName="Autopilot.Core.Migrations.%(Filename)%(Extension)" />
   </ItemGroup>
