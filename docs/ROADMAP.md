@@ -98,9 +98,7 @@ onto Autopilot completely. Generic capabilities only; order inside a group is no
 
 - **Merge gate parity:** proof that the reproducing test fails before and passes after, a
   check of the pull request's thread and vote state, project rules read from the base
-  branch instead of the branch under review, verdicts bound to one commit. The audit of
-  which inputs still come from the PR branch is in
-  [docs/audits/base-branch-inputs.md](audits/base-branch-inputs.md).
+  branch instead of the branch under review, verdicts bound to one commit.
 - **Risk classification:** a computed level from paths and diff (public contracts, stored
   data, secrets, paid resources), compared with the declared level, never lowered.
 - **Rulebook for triage:** written rules with ids that every agent-ready or needs-human mark
