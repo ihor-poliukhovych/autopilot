@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 728: Ask the knowledge base (Knowledge page)</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root, dark :root[data-theme="dark"]). Scoped per frame so both show at once. */
+.th-light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --log: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --blue-hover: #106ebe; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300;
+  --red: #c4314b; --violet: #8764b8; --track: #c8c6c4; --sel: rgba(0, 120, 212, .08); --shadow: 0 1px 2px rgba(0, 0, 0, .06);
+  color-scheme: light;
+}
+.th-dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --log: #1b1a19; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --blue-hover: #72b6ea; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940;
+  --red: #e05a52; --violet: #b4a0e5; --track: #605e5c; --sel: rgba(79, 163, 227, .10); --shadow: 0 1px 0 rgba(0, 0, 0, .25);
+  color-scheme: dark;
+}
+.th-light, .th-dark {
+  --blue-soft: color-mix(in srgb, var(--blue) 14%, transparent); --green-soft: color-mix(in srgb, var(--green) 14%, transparent);
+  --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent); --red-soft: color-mix(in srgb, var(--red) 12%, transparent);
+  --sp-2: 2px; --sp-4: 4px; --sp-6: 6px; --sp-8: 8px; --sp-10: 10px; --sp-12: 12px; --sp-16: 16px; --sp-20: 20px;
+  --radius-panel: 8px; --radius-control: 6px; --radius-pill: 999px;
+  --fs-body: 13px; --fs-label: 10.5px; --fs-sm: 12px; --fs-md: 13px; --fs-lg: 15px; --fs-xl: 20px;
+  --sans: Overpass, "Segoe UI", system-ui, sans-serif; --mono: "Overpass Mono", Consolas, ui-monospace, monospace;
+  --h-control: 32px; --h-chip: 28px; --h-touch: 44px;
+  background: var(--page); color: var(--text); font: 14px/1.5 var(--sans);
+}
+.phone { --fs-body: 14px; --h-control: 44px; --h-chip: 32px; }
+
+/* the mockup sheet itself */
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px; background: #8a8886; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; }
+.sheet-title { color: #fff; margin: 0 0 4px; font-size: 20px; }
+.sheet-lead { color: #f3f2f1; margin: 0 0 20px; max-width: 980px; }
+.cap { font: 700 11px/1 "Segoe UI", system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; color: #fff; margin: 28px 0 8px; }
+.frame { border-radius: 10px; padding: 16px; max-width: 1240px; overflow: hidden; }
+.phones { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+.phone { width: 375px; border-radius: 18px; padding: 12px; border: 6px solid #201f1e; }
+.states { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; max-width: 1240px; }
+
+/* app.css: base and shared classes */
+a { color: var(--link); text-decoration: none; }
+code { font-family: var(--mono); font-size: .88em; background: var(--log); padding: .1em .35em; border-radius: 4px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.muted { color: var(--muted); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--shadow); margin: 0; }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
+.stats { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
+.stats b { margin: 0 4px 0 0; color: var(--text); font-weight: 800; }
+.kb-bar .stats .hot, .kb-bar .stats .hot b { color: var(--amber-text); }
+.kb-actions { display: inline-flex; align-items: center; gap: var(--sp-6); flex-wrap: wrap; }
+.kb-pending-btn { color: var(--link); font-size: 12.5px; }
+textarea { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-control); padding: .45rem .6rem; width: 100%; min-height: var(--h-control); resize: vertical; }
+input { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-control); padding: .45rem .6rem; width: 100%; height: var(--h-control); }
+.spinner { width: 14px; height: 14px; border: 2px solid var(--track); border-top-color: var(--blue); border-radius: 50%; display: inline-block; flex: none; }
+.banner { padding: 12px 16px; border-radius: var(--radius-control); margin: 0; color: var(--text); border: 1px solid var(--amber-text); background: var(--amber-soft); }
+.banner.bad { background: var(--red-soft); border-color: var(--red); }
+
+.bt { font: 600 12px/1 var(--sans); height: 28px; min-height: 28px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--text); white-space: nowrap; }
+.bt.p { background: var(--blue); border-color: var(--blue); color: var(--surface); }
+.bt.g { border-color: transparent; background: transparent; color: var(--link); padding: 0 6px; }
+.bt:disabled { opacity: .45; cursor: not-allowed; }
+.bt svg { width: 14px; height: 14px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; }
+.phone .bt { height: var(--h-touch); min-height: var(--h-touch); }
+
+/* app.css: the Knowledge page */
+.kb-layout { display: grid; gap: 10px; grid-template-columns: 340px minmax(0, 1fr); align-items: start; }
+.kb-tree-card { padding: 0; overflow: hidden; }
+.kb-search { padding: var(--sp-8) var(--sp-10); border-bottom: 1px solid var(--line); }
+.kb-nav { display: flex; align-items: center; gap: var(--sp-8); width: calc(100% - 12px); margin: var(--sp-6); padding: 0 var(--sp-10); height: 34px; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--text); font: 600 var(--fs-body)/1 var(--sans); text-align: left; cursor: pointer; }
+.kb-nav + .kb-nav { margin-top: 0; }
+.kb-nav[aria-pressed="true"] { background: var(--sel); box-shadow: inset 3px 0 0 var(--blue); }
+.kb-nav svg { width: 14px; height: 14px; flex: none; stroke: var(--muted); fill: none; stroke-width: 1.6; }
+.kb-nav-label { flex: 1; }
+.kb-nav-count { font: 600 11px/1 var(--mono); padding: 3px 7px; border-radius: var(--radius-pill); background: var(--amber-soft); color: var(--amber-text); }
+.kb-tree { border-top: 1px solid var(--line-soft); padding-bottom: 6px; }
+.tree-group { font-size: var(--fs-label); font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 10px 16px 4px; }
+.tree-row { display: flex; align-items: center; gap: 8px; padding: 5px 12px 5px 30px; font-size: var(--fs-body); color: var(--text); }
+.kb-pane { padding: var(--sp-12) var(--sp-16) var(--sp-16); }
+.kb-pane h2 { margin: 0 0 var(--sp-2); font-size: var(--fs-lg); font-weight: 800; }
+.kb-pane-sub { margin: 0 0 var(--sp-12); font-size: var(--fs-sm); color: var(--muted); }
+.kb-kind { font-size: 11px; font-weight: 600; line-height: 1.6; padding: 0 var(--sp-8); border-radius: var(--radius-pill); background: var(--blue-soft); color: var(--link); white-space: nowrap; }
+.kb-path { font: 11.5px var(--mono); color: var(--faint); overflow-wrap: anywhere; background: none; padding: 0; }
+.kb-nb { display: flex; align-items: center; gap: var(--sp-10); padding: var(--sp-8) var(--sp-8) var(--sp-8) var(--sp-12); border: 1px solid var(--line); border-radius: var(--radius-panel); background: color-mix(in srgb, var(--raised) 55%, var(--surface)); }
+.kb-nb-txt { flex: 1; min-width: 0; display: grid; gap: var(--sp-2); }
+.kb-nb-txt > b { display: flex; align-items: center; gap: var(--sp-8); font-size: var(--fs-body); }
+.kb-nb-why { font-size: var(--fs-sm); color: var(--muted); }
+.kb-nb-acts { flex: none; display: inline-flex; gap: var(--sp-6); align-items: center; }
+.kb-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.kb-nb.wait .kb-dot { background: var(--amber); }
+.kb-body { padding: var(--sp-8) 0; line-height: 1.55; overflow-wrap: anywhere; font-size: 14px; }
+.kb-body p, .kb-body ul { margin: 0 0 var(--sp-8); }
+.kb-body ul { padding-left: var(--sp-20); }
+.kb-links h3 { margin: 0 0 var(--sp-4); font-size: var(--fs-label); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.kb-back { margin-bottom: var(--sp-8); }
+
+/* NEW (task 728): the Ask pane. Goes in the "Knowledge page" block of app.css. */
+.kb-ask-form { display: grid; gap: var(--sp-6); }
+.kb-ask-label { font-size: var(--fs-label); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.kb-ask-input { min-height: 4.2rem; line-height: 1.45; }
+.kb-ask-row { display: flex; align-items: center; gap: var(--sp-8); flex-wrap: wrap; }
+.kb-ask-hint { flex: 1; min-width: 0; font-size: var(--fs-sm); color: var(--muted); }
+.kb-ask-count { font: 11px var(--mono); color: var(--faint); }
+.kb-ask-busy { display: flex; align-items: center; gap: var(--sp-8); margin-top: var(--sp-12); padding: var(--sp-8) var(--sp-8) var(--sp-8) var(--sp-12); border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--sel); font-size: var(--fs-body); color: var(--muted); }
+.kb-ask-busy .grow { flex: 1; min-width: 0; }
+.kb-ask-answer { margin-top: var(--sp-12); border-top: 1px solid var(--line-soft); padding-top: var(--sp-10); }
+.kb-ask-q { margin: 0 0 var(--sp-4); font-size: var(--fs-sm); color: var(--muted); }
+.kb-ask-q b { color: var(--text); font-weight: 600; }
+.kb-ask-sources { margin-top: var(--sp-4); padding-top: var(--sp-8); border-top: 1px solid var(--line); }
+.kb-ask-sources ol { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-6); }
+.kb-ask-src { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-2) var(--sp-8); align-items: baseline; font-size: var(--fs-sm); }
+.kb-ask-src a { font-weight: 600; }
+.kb-ask-src .kb-path { grid-column: 2; }
+.kb-ask-foot { margin: var(--sp-10) 0 0; font-size: 11.5px; color: var(--faint); }
+.kb-ask-answer + .kb-nb, .kb-ask-form + .kb-nb, .kb-ask-form + .banner { margin-top: var(--sp-12); }
+.cite { font: 600 10.5px/1 var(--mono); color: var(--link); vertical-align: super; }
+@media (max-width: 640px) { .kb-ask-row .bt.p { flex: 1 1 100%; } }
+.phone .kb-ask-row .bt { flex: 1 1 0; }
+.phone .kb-ask-src a { display: inline-flex; align-items: center; min-height: var(--h-touch); }
+.phone .kb-pane { padding: var(--sp-10) var(--sp-12); }
+
+/* review notes, not part of the product */
+.note { margin: 8px 0 0; max-width: 1240px; color: #fff; font-size: 13px; }
+</style>
+</head>
+<body>
+
+<h1 class="sheet-title">Task 728: Ask the knowledge base</h1>
+<p class="sheet-lead">A new "Ask a question" row in the left column of the Knowledge page, under "Proposals to review". It opens the Ask pane on the right: a question box, then an answer written by a read-only agent run (Sonnet, only kb_search and kb_read) with the entries and decision records it used. Nothing is saved.</p>
+
+<!-- ============ 1. Desktop, light: an answer ============ -->
+<p class="cap">1 · Desktop, light: answered</p>
+<div class="frame th-light">
+  <div class="bar kb-bar">
+    <div class="stats"><span><b>57</b>entries</span><span class="hot"><b>3</b>proposals wait for you</span></div>
+    <div class="kb-actions">
+      <button class="bt g" type="button">Analyze the repository…</button>
+      <button class="bt" type="button">Add skill</button>
+      <button class="bt p" type="button"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>New entry</button>
+    </div>
+  </div>
+  <div class="kb-layout">
+    <div class="app-left">
+      <section class="card kb-tree-card">
+        <div class="kb-search"><input type="search" placeholder="Search entries" aria-label="Search entries"></div>
+        <button class="kb-nav" type="button" aria-pressed="false"><span class="kb-nav-label">Proposals to review</span><span class="kb-nav-count">3</span></button>
+        <button class="kb-nav" type="button" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M6.3 6.2a1.8 1.8 0 1 1 2.4 1.7c-.5.2-.7.6-.7 1.1M8 11.2v.1"/></svg><span class="kb-nav-label">Ask a question</span></button>
+        <div class="kb-tree">
+          <div class="tree-group">Conventions</div>
+          <div class="tree-row">Branch names and commit messages</div>
+          <div class="tree-row">Writing tests for a bug</div>
+          <div class="tree-group">Pipeline</div>
+          <div class="tree-row">The gate (build and test check)</div>
+          <div class="tree-row">How a task moves through the steps</div>
+          <div class="tree-group">Decisions</div>
+          <div class="tree-row">0012 Build the gate on a clean checkout</div>
+        </div>
+      </section>
+    </div>
+    <div class="app-right">
+      <section class="card kb-pane" aria-labelledby="ask-h-1">
+        <h2 id="ask-h-1">Ask the knowledge base</h2>
+        <p class="kb-pane-sub">An agent reads the entries and decision records and answers with its sources. It changes nothing and nothing is saved.</p>
+        <form class="kb-ask-form">
+          <label class="kb-ask-label" for="ask-1">Your question</label>
+          <textarea id="ask-1" class="kb-ask-input" rows="2" maxlength="500">Why does the gate build on a clean checkout?</textarea>
+          <div class="kb-ask-row">
+            <span class="kb-ask-hint">Ctrl+Enter asks. One Sonnet run, at most 20 steps.</span>
+            <span class="kb-ask-count">45 / 500</span>
+            <button class="bt p" type="submit">Ask</button>
+          </div>
+        </form>
+        <div class="kb-ask-answer" aria-live="polite">
+          <p class="kb-ask-q">Answer to <b>Why does the gate build on a clean checkout?</b></p>
+          <div class="kb-body">
+            <p>The gate builds and tests the branch in a fresh copy of the repository so that a passing result does not depend on files left behind by an earlier step<span class="cite">1</span>. Build outputs and ignored files from the working folder would otherwise hide a missing file or a broken project reference.</p>
+            <p>The decision record explains the choice: it costs about one extra minute per run, which was judged cheaper than a merge that fails on the main branch<span class="cite">2</span>. The step list shows where the gate sits, after Implement and before Review<span class="cite">3</span>.</p>
+          </div>
+          <div class="kb-ask-sources kb-links">
+            <h3>Based on 3 sources</h3>
+            <ol>
+              <li class="kb-ask-src"><span class="kb-kind">feature</span><a href="#">1 · The gate (build and test check)</a><code class="kb-path">docs/knowledge/pipeline/gate.md</code></li>
+              <li class="kb-ask-src"><span class="kb-kind">decision</span><a href="#">2 · 0012 Build the gate on a clean checkout</a><code class="kb-path">docs/adr/0012-clean-checkout-gate.md</code></li>
+              <li class="kb-ask-src"><span class="kb-kind">feature</span><a href="#">3 · How a task moves through the steps</a><code class="kb-path">docs/knowledge/pipeline/steps.md</code></li>
+            </ol>
+          </div>
+          <p class="kb-ask-foot">Answered in 18 s · not saved: it is gone when you leave the page.</p>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 2. Desktop, dark: same answer ============ -->
+<p class="cap">2 · Desktop, dark: answered</p>
+<div class="frame th-dark">
+  <div class="bar kb-bar">
+    <div class="stats"><span><b>57</b>entries</span><span class="hot"><b>3</b>proposals wait for you</span></div>
+    <div class="kb-actions">
+      <button class="bt g" type="button">Analyze the repository…</button>
+      <button class="bt" type="button">Add skill</button>
+      <button class="bt p" type="button"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>New entry</button>
+    </div>
+  </div>
+  <div class="kb-layout">
+    <div class="app-left">
+      <section class="card kb-tree-card">
+        <div class="kb-search"><input type="search" placeholder="Search entries" aria-label="Search entries"></div>
+        <button class="kb-nav" type="button" aria-pressed="false"><span class="kb-nav-label">Proposals to review</span><span class="kb-nav-count">3</span></button>
+        <button class="kb-nav" type="button" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M6.3 6.2a1.8 1.8 0 1 1 2.4 1.7c-.5.2-.7.6-.7 1.1M8 11.2v.1"/></svg><span class="kb-nav-label">Ask a question</span></button>
+        <div class="kb-tree">
+          <div class="tree-group">Conventions</div>
+          <div class="tree-row">Branch names and commit messages</div>
+          <div class="tree-row">Writing tests for a bug</div>
+          <div class="tree-group">Pipeline</div>
+          <div class="tree-row">The gate (build and test check)</div>
+          <div class="tree-row">How a task moves through the steps</div>
+        </div>
+      </section>
+    </div>
+    <div class="app-right">
+      <section class="card kb-pane" aria-labelledby="ask-h-2">
+        <h2 id="ask-h-2">Ask the knowledge base</h2>
+        <p class="kb-pane-sub">An agent reads the entries and decision records and answers with its sources. It changes nothing and nothing is saved.</p>
+        <form class="kb-ask-form">
+          <label class="kb-ask-label" for="ask-2">Your question</label>
+          <textarea id="ask-2" class="kb-ask-input" rows="2" maxlength="500">Why does the gate build on a clean checkout?</textarea>
+          <div class="kb-ask-row">
+            <span class="kb-ask-hint">Ctrl+Enter asks. One Sonnet run, at most 20 steps.</span>
+            <span class="kb-ask-count">45 / 500</span>
+            <button class="bt p" type="submit">Ask</button>
+          </div>
+        </form>
+        <div class="kb-ask-answer">
+          <p class="kb-ask-q">Answer to <b>Why does the gate build on a clean checkout?</b></p>
+          <div class="kb-body">
+            <p>The gate builds and tests the branch in a fresh copy of the repository so that a passing result does not depend on files left behind by an earlier step<span class="cite">1</span>.</p>
+            <p>The decision record explains the choice: about one extra minute per run, judged cheaper than a merge that fails on the main branch<span class="cite">2</span>.</p>
+          </div>
+          <div class="kb-ask-sources kb-links">
+            <h3>Based on 2 sources</h3>
+            <ol>
+              <li class="kb-ask-src"><span class="kb-kind">feature</span><a href="#">1 · The gate (build and test check)</a><code class="kb-path">docs/knowledge/pipeline/gate.md</code></li>
+              <li class="kb-ask-src"><span class="kb-kind">decision</span><a href="#">2 · 0012 Build the gate on a clean checkout</a><code class="kb-path">docs/adr/0012-clean-checkout-gate.md</code></li>
+            </ol>
+          </div>
+          <p class="kb-ask-foot">Answered in 18 s · not saved: it is gone when you leave the page.</p>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 3. The other states of the pane ============ -->
+<p class="cap">3 · States of the Ask pane (light left, dark right)</p>
+<div class="states">
+  <!-- empty -->
+  <div class="frame th-light">
+    <section class="card kb-pane">
+      <h2>Ask the knowledge base</h2>
+      <p class="kb-pane-sub">An agent reads the entries and decision records and answers with its sources. It changes nothing and nothing is saved.</p>
+      <form class="kb-ask-form">
+        <label class="kb-ask-label" for="ask-e">Your question</label>
+        <textarea id="ask-e" class="kb-ask-input" rows="2" placeholder="For example: why does the gate build on a clean checkout?"></textarea>
+        <div class="kb-ask-row">
+          <span class="kb-ask-hint">Ctrl+Enter asks. One Sonnet run, at most 20 steps.</span>
+          <span class="kb-ask-count">0 / 500</span>
+          <button class="bt p" type="submit" disabled>Ask</button>
+        </div>
+      </form>
+    </section>
+    <p class="note" style="color:var(--muted)">Empty: Ask is disabled until the box holds text. Focus lands in the box when the pane opens.</p>
+  </div>
+  <!-- running -->
+  <div class="frame th-dark">
+    <section class="card kb-pane" aria-busy="true">
+      <h2>Ask the knowledge base</h2>
+      <p class="kb-pane-sub">An agent reads the entries and decision records and answers with its sources. It changes nothing and nothing is saved.</p>
+      <form class="kb-ask-form">
+        <label class="kb-ask-label" for="ask-r">Your question</label>
+        <textarea id="ask-r" class="kb-ask-input" rows="2" readonly>Which roles see the testing conventions?</textarea>
+        <div class="kb-ask-row">
+          <span class="kb-ask-hint">Ctrl+Enter asks. One Sonnet run, at most 20 steps.</span>
+          <span class="kb-ask-count">40 / 500</span>
+          <button class="bt p" type="submit" disabled>Ask</button>
+        </div>
+      </form>
+      <div class="kb-ask-busy" role="status"><span class="spinner"></span><span class="grow">Reading the knowledge base… 12 s</span><button class="bt" type="button">Cancel</button></div>
+    </section>
+    <p class="note" style="color:var(--muted)">Running: the box is read only, Ask is disabled, Cancel stops the run. The rest of the page stays usable.</p>
+  </div>
+  <!-- no answer -->
+  <div class="frame th-dark">
+    <section class="card kb-pane">
+      <h2>Ask the knowledge base</h2>
+      <p class="kb-pane-sub">An agent reads the entries and decision records and answers with its sources. It changes nothing and nothing is saved.</p>
+      <form class="kb-ask-form">
+        <label class="kb-ask-label" for="ask-n">Your question</label>
+        <textarea id="ask-n" class="kb-ask-input" rows="2">How are release notes written?</textarea>
+        <div class="kb-ask-row">
+          <span class="kb-ask-hint">Ctrl+Enter asks. One Sonnet run, at most 20 steps.</span>
+          <span class="kb-ask-count">30 / 500</span>
+          <button class="bt p" type="submit">Ask</button>
+        </div>
+      </form>
+      <div class="kb-nb wait">
+        <div class="kb-nb-txt">
+          <b><span class="kb-dot"></span>The knowledge base has no answer to this</b>
+          <span class="kb-nb-why">No entry or decision record covers it. If you know the answer, add it as an entry.</span>
+        </div>
+        <div class="kb-nb-acts"><button class="bt" type="button">New entry</button></div>
+      </div>
+    </section>
+  </div>
+  <!-- error -->
+  <div class="frame th-light">
+    <section class="card kb-pane">
+      <h2>Ask the knowledge base</h2>
+      <p class="kb-pane-sub">An agent reads the entries and decision records and answers with its sources. It changes nothing and nothing is saved.</p>
+      <form class="kb-ask-form">
+        <label class="kb-ask-label" for="ask-x">Your question</label>
+        <textarea id="ask-x" class="kb-ask-input" rows="2">How are release notes written?</textarea>
+        <div class="kb-ask-row">
+          <span class="kb-ask-hint">Ctrl+Enter asks. One Sonnet run, at most 20 steps.</span>
+          <span class="kb-ask-count">30 / 500</span>
+          <button class="bt p" type="submit">Ask</button>
+        </div>
+      </form>
+      <div class="banner bad" role="alert">The question was not answered: Claude Code is not signed in on this computer. Your question is kept; press Ask to try again.</div>
+    </section>
+  </div>
+</div>
+
+<!-- ============ 4. Phone, 375px ============ -->
+<p class="cap">4 · Phone, 375px: the list screen and the Ask screen (light and dark)</p>
+<div class="phones">
+  <div class="phone th-light">
+    <div class="bar kb-bar">
+      <div class="stats"><span><b>57</b>entries</span><span class="hot"><b>3</b>proposals wait</span></div>
+    </div>
+    <section class="card kb-tree-card">
+      <div class="kb-search"><input type="search" placeholder="Search entries" aria-label="Search entries"></div>
+      <button class="kb-nav" type="button" aria-pressed="false" style="height:44px"><span class="kb-nav-label">Proposals to review</span><span class="kb-nav-count">3</span></button>
+      <button class="kb-nav" type="button" aria-pressed="false" style="height:44px"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M6.3 6.2a1.8 1.8 0 1 1 2.4 1.7c-.5.2-.7.6-.7 1.1M8 11.2v.1"/></svg><span class="kb-nav-label">Ask a question</span></button>
+      <div class="kb-tree">
+        <div class="tree-group">Pipeline</div>
+        <div class="tree-row" style="min-height:44px">The gate (build and test check)</div>
+        <div class="tree-row" style="min-height:44px">How a task moves through the steps</div>
+      </div>
+    </section>
+  </div>
+
+  <div class="phone th-light">
+    <button class="bt g kb-back" type="button" aria-label="Back to the list">‹ Back</button>
+    <section class="card kb-pane">
+      <h2>Ask the knowledge base</h2>
+      <p class="kb-pane-sub">An agent reads the entries and decision records and answers with its sources. Nothing is saved.</p>
+      <form class="kb-ask-form">
+        <label class="kb-ask-label" for="ask-p1">Your question</label>
+        <textarea id="ask-p1" class="kb-ask-input" rows="3">Why does the gate build on a clean checkout?</textarea>
+        <div class="kb-ask-row">
+          <span class="kb-ask-hint">One Sonnet run, at most 20 steps.</span>
+          <span class="kb-ask-count">45 / 500</span>
+          <button class="bt p" type="submit">Ask</button>
+        </div>
+      </form>
+      <div class="kb-ask-answer">
+        <p class="kb-ask-q">Answer to <b>Why does the gate build on a clean checkout?</b></p>
+        <div class="kb-body"><p>The gate builds and tests the branch in a fresh copy of the repository, so a passing result does not depend on files left by an earlier step<span class="cite">1</span>. The decision record weighs the extra minute against a failed merge<span class="cite">2</span>.</p></div>
+        <div class="kb-ask-sources kb-links">
+          <h3>Based on 2 sources</h3>
+          <ol>
+            <li class="kb-ask-src"><span class="kb-kind">feature</span><a href="#">1 · The gate (build and test check)</a><code class="kb-path">docs/knowledge/pipeline/gate.md</code></li>
+            <li class="kb-ask-src"><span class="kb-kind">decision</span><a href="#">2 · 0012 Build the gate on a clean checkout</a><code class="kb-path">docs/adr/0012-clean-checkout-gate.md</code></li>
+          </ol>
+        </div>
+        <p class="kb-ask-foot">Answered in 18 s · not saved.</p>
+      </div>
+    </section>
+  </div>
+
+  <div class="phone th-dark">
+    <button class="bt g kb-back" type="button" aria-label="Back to the list">‹ Back</button>
+    <section class="card kb-pane" aria-busy="true">
+      <h2>Ask the knowledge base</h2>
+      <p class="kb-pane-sub">An agent reads the entries and decision records and answers with its sources. Nothing is saved.</p>
+      <form class="kb-ask-form">
+        <label class="kb-ask-label" for="ask-p2">Your question</label>
+        <textarea id="ask-p2" class="kb-ask-input" rows="3" readonly>Which roles see the testing conventions?</textarea>
+        <div class="kb-ask-row">
+          <span class="kb-ask-hint">One Sonnet run, at most 20 steps.</span>
+          <span class="kb-ask-count">40 / 500</span>
+          <button class="bt p" type="submit" disabled>Ask</button>
+        </div>
+      </form>
+      <div class="kb-ask-busy" role="status"><span class="spinner"></span><span class="grow">Reading the knowledge base… 12 s</span><button class="bt" type="button">Cancel</button></div>
+    </section>
+  </div>
+</div>
+
+<p class="note">Notes for the builder: the Ask row and pane reuse <code>.kb-nav</code>, <code>.kb-pane</code>, <code>.kb-body</code>, <code>.kb-links</code>, <code>.kb-kind</code>, <code>.kb-path</code>, <code>.kb-nb.wait</code>, <code>.banner.bad</code>, <code>.spinner</code> and the <code>.bt</code> system. Only the <code>.kb-ask-*</code> classes and <code>.cite</code> are new; they go in the "Knowledge page" block of app.css and use only tokens.</p>
+
+</body>
+</html>
