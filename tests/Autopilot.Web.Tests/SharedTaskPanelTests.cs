@@ -42,7 +42,7 @@ public sealed class SharedTaskPanelTests
 
     // #571, D-055: the tabs sit at the very top with "Open in a new tab" and x, then the big number and the title.
     [Fact]
-    public void The_tabs_come_first_then_the_head_with_its_actions_only_outside_the_Task_tab()
+    public void The_tabs_come_first_then_the_head_with_no_action_buttons_of_its_own()
     {
         var r = RunPanel(Setup + """
             const item = { id: 7, title: 'Seven', lastRun: { id: 'r1' } };
@@ -58,7 +58,7 @@ public sealed class SharedTaskPanelTests
               order: kids.map(k => [...k.set][0]), closed,
               train: text(find(p, e => has(e, 'train'))[0]),
               newTab: find(p, e => e.attrs['data-action'] === 'open-new-tab').map(e => e.attrs.target),
-              acts: find(p, e => e.attrs['data-action'] === 'edit-task' || e.attrs['data-action'] === 'triage-again').map(e => e.attrs.title || text(e)),
+              acts: find(p, e => e.attrs['data-part'] === 'head-actions' || e.attrs['data-action'] === 'triage-again' || (e.attrs['data-action'] === 'edit-task' && !has(e, 'i'))).map(e => e.attrs.title || text(e)),
               onTaskActs: find(onTask, e => e.attrs['data-action'] === 'triage-again').length,
               onTaskPencil: find(onTask, e => e.attrs['data-action'] === 'edit-task').length,
               noClose: find(onTask, e => e.attrs['data-action'] === 'close-panel').length,
@@ -70,7 +70,8 @@ public sealed class SharedTaskPanelTests
         Assert.Equal(1, v.GetProperty("closed").GetInt32());
         Assert.Equal("#7", v.GetProperty("train").GetString());
         Assert.Equal(["_blank"], v.GetProperty("newTab").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal(["Edit task", "Triage again"], v.GetProperty("acts").EnumerateArray().Select(x => x.GetString()));
+        // D-087: the head has no action buttons; the one next-step bar sits under the title on every tab.
+        Assert.Equal(0, v.GetProperty("acts").GetArrayLength());
         Assert.Equal(0, v.GetProperty("onTaskActs").GetInt32());
         Assert.Equal(1, v.GetProperty("onTaskPencil").GetInt32()); // D-087: the Edit pencil sits next to the title on every tab
         Assert.Equal(0, v.GetProperty("noClose").GetInt32());

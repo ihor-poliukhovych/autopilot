@@ -36,7 +36,8 @@ public sealed class PanelButtonSystemTests
         const classes = e => [...(e.set || [])];
         const buttonsOf = root => find(root, e => e.tag === 'button' || e.tag === 'a');
         const banned = root => buttonsOf(root).filter(e => classes(e).some(c => BANNED.includes(c))).map(e => `${e.tag}.${classes(e).join('.')} "${text(e)}"`);
-        const notBt = root => find(root, e => e.tag === 'button' && e.attrs.role !== 'tab' && !classes(e).includes('bt')).map(e => `button.${classes(e).join('.')} "${text(e)}"`);
+        // The items of the next-step bar's ⋯ menu (.mi, nextbar.js, D-087) are menu rows, not buttons of the .bt system.
+        const notBt = root => find(root, e => e.tag === 'button' && e.attrs.role !== 'tab' && !classes(e).includes('bt') && !classes(e).includes('mi')).map(e => `button.${classes(e).join('.')} "${text(e)}"`);
         const parentOf = (root, el) => find(root, e => (e.kids || []).includes(el))[0];
         const taskTab = async id => { const view = h('div', {}); await renderTaskTab({ view, key: 'k' }, id, null, { tree: [{ id: 5, title: 'A group', counts: { done: 1, inProgress: 0, needsYou: 1, notStarted: 1, ready: 1, open: 2 }, children: [] }] }); return view; };
         const panel = async (item, tab, view, extra = {}) => detailPanel('k', item, card(), { tab }, () => {}, [], async () => {}, null, null, { from: 'tasks', taskTab: view, hash: null, onClose: () => {}, ...extra });
@@ -100,11 +101,11 @@ public sealed class PanelButtonSystemTests
         Assert.True(v.GetProperty("panelPlain").GetArrayLength() == 0, "outside .bt: " + v.GetProperty("panelPlain"));
         Assert.True(v.GetProperty("panelBanned").GetArrayLength() == 0, "banned: " + v.GetProperty("panelBanned"));
         var cards = v.GetProperty("cards").EnumerateArray().Select(x => x.GetString()!).ToList();
-        Assert.True(cards.Count >= 7, "pool and triage cards drew " + cards.Count + " buttons");
+        Assert.True(cards.Count >= 3, "pool and triage cards drew " + cards.Count + " buttons");
         Assert.Contains(cards, c => c.Contains("te-unpark"));
         Assert.Contains(cards, c => c.Contains("te-remove"));
-        Assert.Contains(cards, c => c.Contains("te-add-anyway"));
-        Assert.Contains(cards, c => c.Contains("te-triage-again"));
+        // Triage again and Add anyway are run actions: they moved to the next-step bar (D-087, task 785).
+        Assert.DoesNotContain(cards, c => c.Contains("te-add-anyway") || c.Contains("te-triage-again"));
         Assert.True(v.GetProperty("cardPlain").GetArrayLength() == 0, "outside .bt: " + v.GetProperty("cardPlain"));
         Assert.True(v.GetProperty("cardBanned").GetArrayLength() == 0, "banned: " + v.GetProperty("cardBanned"));
     }

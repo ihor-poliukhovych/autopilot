@@ -44,13 +44,21 @@ allowlist. A needs-a-person state has no Edit button in the bar: the pencil is t
 | Not triaged | Not triaged yet | Triage | |
 | Agent-ready | Ready for an agent | Start | Queue |
 | Triage is stale | The text changed after triage | Re-triage | |
-| Needs a person | Waits on you, and what is missing | Edit task | |
+| Needs a person | Waits on you, and what is missing | none; the pencil next to the title opens the edit form | |
 | Queued, pool stopped or paused | Queued, the pool is stopped; the place in the queue | Run pool | |
 | Running | The step and how long it runs, with the step dots | none; Stop as `.bt.dz` | |
 | Merged | Merged in PR #n | Close task | |
 | Closed | Closed and the day | none; Reopen as `.bt` | |
 
 Close task is primary only when the task is merged. In every other state it waits in ⋯ with its confirm.
+
+## Code
+
+`js/nextbar.js`: `barModel(next, item)` is the pure state-to-bar table, `nextBar(key, item, next, ctx)` draws it.
+`detailPanel` in `pipeline.js` calls it once under the title and meta line, outside the tab content, with the `next`
+from `nextState` (states: not-triaged, triaging, agent-ready, stale, needs-human, pool-stopped, queued, running, merged,
+closed). Merged is the card status pill "Merged". Stop of a job goes through `stop()` (confirm); a pool slot pauses the
+pool now. Tests: `NextBarTests`.
 
 ## The group panel
 

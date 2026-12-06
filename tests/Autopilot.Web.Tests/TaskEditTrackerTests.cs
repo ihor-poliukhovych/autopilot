@@ -31,8 +31,8 @@ public sealed class TaskEditTrackerTests
         """;
 
     private const string Mk = "const mk = () => S.createChangeStore({ title: { label: 'Title', value: 'Sample task' }, text: { label: 'Text', value: 'Some text' }, labels: { label: 'Labels', value: ['ui'] }, paths: { label: 'Paths', value: [] } });\n"
-        + "const opts = (o = {}) => ({ readOnly: true, trackerUrl: 'https://tracker.example/7', lastSyncedAt: new Date(2026, 10, 30, 14, 5), openTracker: u => opened.push(u), onTriage: async () => { tri++; }, onAddToPool: async () => { pool++; }, ...o });\n"
-        + "const opened = []; let tri = 0, pool = 0; let closed = 0;\n";
+        + "const opts = (o = {}) => ({ readOnly: true, trackerUrl: 'https://tracker.example/7', lastSyncedAt: new Date(2026, 10, 30, 14, 5), openTracker: u => opened.push(u), ...o });\n"
+        + "const opened = [];\n";
 
     private static JsonElement? Run(string body)
     {
@@ -145,14 +145,14 @@ public sealed class TaskEditTrackerTests
     }
 
     [Fact]
-    public void Local_task_has_no_banner_and_keeps_Save_Discard_Close_and_editable_fields()
+    public void Local_task_has_no_banner_and_keeps_Save_Discard_and_editable_fields_but_no_Close()
     {
-        var r = Run(Mk + "const s = mk(); const e = T.renderShell(7, { store: s, onTriage: async () => {}, actions: { close: async () => {} } });"
+        var r = Run(Mk + "const s = mk(); const e = T.renderShell(7, { store: s, actions: { close: async () => {} } });"
             + " const t = e.find('te-title'); t.value = 'Changed'; t.fire('input');"
-            + " console.log(JSON.stringify([e.find('te-tracker-banner'), e.find('te-save').hidden, e.find('te-discard').hidden, e.find('te-close').textContent, e.find('te-open-tracker').hidden,"
+            + " console.log(JSON.stringify([e.find('te-tracker-banner'), e.find('te-save').hidden, e.find('te-discard').hidden, e.find('te-close'), e.find('te-open-tracker').hidden,"
             + " t.readOnly, e.editor.textarea.readOnly, s.isDirty(), e.find('te-title-lock'), e.find('te-text-lock'), e.panel.labelChips.findAll('te-chip-x').length, e.panel.labelChips.findAll('te-label-input').length]));");
         if (r is null) return;
-        Assert.Equal("[null,false,false,\"Close\",true,false,false,true,null,null,1,1]", r.Value.GetRawText());
+        Assert.Equal("[null,false,false,null,true,false,false,true,null,null,1,1]", r.Value.GetRawText());
     }
 
     [Fact]
@@ -176,22 +176,12 @@ public sealed class TaskEditTrackerTests
     }
 
     [Fact]
-    public void Close_in_tracker_opens_the_link_without_asking_or_calling_close()
+    public void Tracker_header_has_no_Close_Triage_or_Add_to_pool_button()
     {
-        var r = Run(Mk + "let asked = 0; const e = T.renderShell(7, { store: mk(), confirm: async () => { asked++; return true; }, actions: { close: async () => { closed++; }, reopen: async () => { closed++; } }, ...opts() });"
-            + " const c = e.find('te-close'); const label = c.textContent; await c.click();"
-            + " console.log(JSON.stringify([label, c.disabled, opened, asked, closed, e.header.mode.state]));");
+        var r = Run(Mk + "const e = T.renderShell(7, { store: mk(), ...opts() });"
+            + " console.log(JSON.stringify([e.find('te-close'), e.find('te-triage'), e.find('te-add-pool'), opened, e.header.mode.state, e.panel.inert === true]));");
         if (r is null) return;
-        Assert.Equal("[\"Close in tracker\",false,[\"https://tracker.example/7\"],0,0,\"open\"]", r.Value.GetRawText());
-    }
-
-    [Fact]
-    public void Triage_and_Add_to_pool_still_act_at_once_in_tracker_mode()
-    {
-        var r = Run(Mk + "const e = T.renderShell(7, { store: mk(), ...opts() }); await e.find('te-triage').click(); await e.find('te-add-pool').click();"
-            + " console.log(JSON.stringify([tri, pool, e.find('te-triage').disabled, e.find('te-add-pool').disabled, e.panel.inert === true]));");
-        if (r is null) return;
-        Assert.Equal("[1,1,false,false,false]", r.Value.GetRawText());
+        Assert.Equal("[null,null,null,[],\"open\",false]", r.Value.GetRawText());
     }
 
     [Fact]
@@ -209,13 +199,13 @@ public sealed class TaskEditTrackerTests
     }
 
     [Fact]
-    public void Phone_tracker_bar_has_no_Save_or_Discard_and_Close_reads_Close_in_tracker()
+    public void Phone_tracker_bar_has_no_Save_Discard_or_run_action_and_the_sheet_only_opens_the_tracker()
     {
         var r = Run(Mk + "const e = T.renderShell(7, { phone: true, store: mk(), ...opts() }); const bar = e.find('te-bottombar');"
             + " const parts = bar.children.map(c => c.attrs['data-part']); await e.find('te-more').click();"
-            + " console.log(JSON.stringify([parts, e.find('te-sheet-close').textContent, !!e.find('te-tracker-banner')]));");
+            + " console.log(JSON.stringify([parts, e.find('te-sheet-close'), !!e.find('te-tracker-banner')]));");
         if (r is null) return;
-        Assert.Equal("[[\"te-bar-triage\",\"te-open-tracker\",\"te-more\"],\"Close in tracker\",true]", r.Value.GetRawText());
+        Assert.Equal("[[\"te-open-tracker\",\"te-more\"],null,true]", r.Value.GetRawText());
     }
 
     [Fact]

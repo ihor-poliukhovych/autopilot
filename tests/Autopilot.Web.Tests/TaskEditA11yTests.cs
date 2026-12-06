@@ -81,18 +81,19 @@ public sealed class TaskEditA11yTests
             + " const ps = ph.find('te-accordion').children.concat(ph.find('te-accordion-2').children); const pBefore = ok(check(ps));"
             + " for (const s of ps) await s.children[0].click(); const pOpen = check(ps); const pAfter = ok(pOpen);"
             + " console.log(JSON.stringify([ds.length, before, afterOpen, afterClose, ps.length, pBefore, pAfter, ps.every(s => s.children[0].getAttribute('aria-expanded') !== null),"
-            + " ph.find('te-more').getAttribute('aria-expanded')]));");
+            + " ph.find('te-sheet-layer').hidden]));");
         if (r is null) return;
-        Assert.Equal("[5,true,true,true,8,true,true,true,\"false\"]", r.Value.GetRawText());
+        Assert.Equal("[5,true,true,true,8,true,true,true,true]", r.Value.GetRawText());
     }
 
     [Fact]
     public void Errors_on_the_page_render_with_role_alert()
     {
         var r = Run("const save = async () => { throw new Error('Sample failure'); };"
-            + " const p = T.renderShell(7, { store: mkStore(), actions: { save }, onTriage: async () => { throw new Error('Triage failed'); } });"
-            + " typeTitle(p, 'Changed'); await p.header.find('te-save').click(); await p.header.find('te-triage').click();"
-            + " const b = p.find('te-banner'); const e = p.header.find('te-error');"
+            + " const p = T.renderShell(7, { store: mkStore(), actions: { save } });"
+            + " typeTitle(p, 'Changed'); await p.header.find('te-save').click();"
+            + " const n = T.renderShell(null, { isNew: true, actions: { create: async () => { throw new Error('Triage failed'); } } }); typeTitle(n, 'New one'); await n.header.find('te-save').click();"
+            + " const b = p.find('te-banner'); const e = n.header.find('te-error');"
             + " console.log(JSON.stringify([b.getAttribute('role'), b.hidden, b.find('te-banner-text').textContent, e.getAttribute('role'), e.hidden, e.textContent]));");
         if (r is null) return;
         Assert.Equal("[\"alert\",false,\"Sample failure\",\"alert\",false,\"Triage failed\"]", r.Value.GetRawText());
