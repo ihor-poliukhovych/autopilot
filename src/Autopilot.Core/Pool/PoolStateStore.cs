@@ -13,6 +13,9 @@ public static class DecisionKinds
 
     /// <summary>The final outcome of a task whose budget is used up (see <see cref="TaskBudgetEnd"/>).</summary>
     public const string BudgetEnd = "budget-end";
+
+    /// <summary>What the master did about a task signal of the self-check (see <see cref="TaskSignalActor"/>).</summary>
+    public const string Signal = "task-signal";
 }
 
 /// <summary>One thing the pool master decided: the task, the question, the answer and why.</summary>
@@ -116,12 +119,16 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     // A final outcome of a used-up budget (task 748) is stored the same way, as 'failure' with this category.
     private const string BudgetEndMarker = "@budget-end";
 
+    // A decision about a task signal (ADR 0054) is stored the same way.
+    private const string SignalMarker = "@task-signal";
+
     public PoolDecision AddDecision(string workItemId, string kind, string question, string answer, string reason, string? category, DateTimeOffset at, bool selfAnsweredForHuman = false)
     {
         var marker = kind switch
         {
             DecisionKinds.PutBack => PutBackMarker,
             DecisionKinds.BudgetEnd => BudgetEndMarker,
+            DecisionKinds.Signal => SignalMarker,
             _ => null,
         };
         using var connection = workspace.Open();
@@ -178,6 +185,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         {
             PutBackMarker => DecisionKinds.PutBack,
             BudgetEndMarker => DecisionKinds.BudgetEnd,
+            SignalMarker => DecisionKinds.Signal,
             _ => null,
         };
         return new(r.GetInt64(0), r.GetString(1), kind ?? r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), kind is not null ? null : category,

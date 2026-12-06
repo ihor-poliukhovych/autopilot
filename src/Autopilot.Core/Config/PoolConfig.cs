@@ -68,6 +68,16 @@ public sealed record PoolConfig
     /// <see cref="Autopilot.Core.Pool.PoolWaiting"/>), the pool starts no new task; running ones finish. 0 (default) is off.
     /// </summary>
     public int MaxWaitingForYou { get; init; }
+
+    public const int DefaultTaskSignalNoCommitHours = 3;
+
+    public const int MinTaskSignalNoCommitHours = 1;
+
+    /// <summary>
+    /// A running task with no new commit on its branch for this many hours gets a "no-commit" task signal (ADR 0054).
+    /// Default 3, at least 1.
+    /// </summary>
+    public int TaskSignalNoCommitHours { get; init; } = DefaultTaskSignalNoCommitHours;
 }
 
 /// <summary>The values of <c>pool.overlap</c>.</summary>

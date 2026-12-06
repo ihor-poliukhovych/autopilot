@@ -53,6 +53,12 @@ public sealed class PoolRunOptions
     /// <summary>The project's risk paths, read when a question is looked at. A task that touches one never gets the default option applied. Null: none.</summary>
     public Func<IReadOnlyList<string>>? RiskPaths { get; init; }
 
+    /// <summary>
+    /// The run folder of a task (its checkpoint, review rounds and gate result), for the task signals of the self-check
+    /// (ADR 0054). Null: the self-check looks only at the pool as a whole.
+    /// </summary>
+    public Func<string, string?>? RunFolder { get; init; }
+
     public IPoolTasks? Tasks { get; init; }
 
     /// <summary>
@@ -230,6 +236,9 @@ public sealed class PoolRunner(
     private const string BucketRejected = "rejected";
     private const string BucketNeedsHuman = "needs-human";
     private const string BucketParked = "parked";
+
+    /// <summary>How often the master is asked about one task signal when it has no room or gives no answer.</summary>
+    private const int MaxSignalTries = 3;
     private const string BucketStopped = "stopped";
     private const string BucketSkipped = "skipped";
     // Task 747: the master's decision limit holds the task; it stays queued and waits for the window, it is not parked.
@@ -455,7 +464,7 @@ public sealed class PoolRunner(
         Task? intakeTask = null;
         DateTimeOffset? intakeAt = null;
         var selfCheck = state is not null && _options.Events is { } checkEvents
-            ? new PoolSelfCheck(state, checkEvents, pool, _options.Config, clock, _options.UsagePercent)
+            ? new PoolSelfCheck(state, checkEvents, pool, _options.Config, clock, _options.UsagePercent, _options.RunFolder)
             : null;
 
         // A pause from an earlier run (infrastructure) holds until its retry time. A budget pause is only a
@@ -606,6 +615,17 @@ public sealed class PoolRunner(
         var queuedAt = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
         var recheckTask = Task.CompletedTask;
         var recheckAgain = false;
+
+        // ADR 0054: a task signal with the verdict "problem" becomes one decision of the master while Autopilot mode is
+        // on, in the background. A park stops only that task's run, through its own cancellation source.
+        var signalActor = state is not null
+            ? new TaskSignalActor(state, pool, _options.Tasks, _options.Master, _options.Config, () => _options.RiskPaths?.Invoke() ?? [], clock)
+            : null;
+        var taskStops = new System.Collections.Concurrent.ConcurrentDictionary<string, CancellationTokenSource>(StringComparer.Ordinal);
+        var signalParked = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+        var openSignals = new System.Collections.Concurrent.ConcurrentQueue<(TaskSignal Signal, int Tries)>();
+        var signalTask = Task.CompletedTask;
+        long signalsNotBefore = 0;
 
         try
         {
@@ -872,7 +892,10 @@ public sealed class PoolRunner(
                     state?.SetSlot(id, "running", $"slot {slot}", started);
                     Record(PoolRunEvent.SlotGranted, id, $"slot {slot}");
                     SyncTask(id, Autopilot.Core.Config.SyncEvents.Started, "started");
-                    running[Work(id, unattended, (w, k) => Reserve(w, k), decisions, bugs, cleanedUp, decisionLimit, Record, AheadWaitAsync, stopNow.Token)] = (id, started, slot);
+                    signalParked.TryRemove(id, out _);
+                    var taskStop = CancellationTokenSource.CreateLinkedTokenSource(stopNow.Token);
+                    taskStops[id] = taskStop;
+                    running[Work(id, unattended, (w, k) => Reserve(w, k), decisions, bugs, cleanedUp, decisionLimit, Record, AheadWaitAsync, taskStop.Token)] = (id, started, slot);
                 }
             }
 
@@ -966,6 +989,13 @@ public sealed class PoolRunner(
                 Recheck();
             }
 
+            foreach (var signal in selfCheck?.TakeSignals() ?? [])
+            {
+                openSignals.Enqueue((signal, 0));
+            }
+
+            ActOnSignals();
+
             var waiting = new List<Task>(running.Keys);
             waiting.Add(Task.Delay(Min(_options.PollInterval, _options.HeartbeatInterval), ct));
 
@@ -978,10 +1008,29 @@ public sealed class PoolRunner(
             var (doneId, doneStarted, _) = running[completed];
             running.Remove(completed);
             state?.ClearSlot(doneId);
+            if (taskStops.TryRemove(doneId, out var doneStop))
+            {
+                doneStop.Dispose();
+            }
+
             Processed outcome;
             try
             {
                 outcome = await completed.ConfigureAwait(false);
+                if (signalParked.TryRemove(doneId, out _) && outcome.Bucket != BucketParked)
+                {
+                    // The run ended by itself before the stop reached it: its own outcome stands, the park does not.
+                    state?.Unpark(doneId);
+                    if (outcome.Keep)
+                    {
+                        pool.Add(doneId);
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (!stopNow.IsCancellationRequested && signalParked.TryRemove(doneId, out var signalReason))
+            {
+                // The master parked the task after a task signal: its run was stopped, its work is saved on its branch.
+                outcome = new Processed(BucketParked, new ImplementResult(doneId, ImplementOutcome.Failed, signalReason), null, false, signalReason);
             }
             catch (OperationCanceledException) when (stopNow.IsCancellationRequested && !ct.IsCancellationRequested)
             {
@@ -1125,6 +1174,12 @@ public sealed class PoolRunner(
         // A slow webhook gets a short grace period at the end of the run, never more.
         await Process.ProcessRunner.WaitAtMostAsync(Task.WhenAll(deliveries), TimeSpan.FromSeconds(15)).ConfigureAwait(false);
         await recheckTask.ConfigureAwait(false);
+        await signalTask.ConfigureAwait(false);
+        foreach (var left in taskStops.Values)
+        {
+            left.Dispose();
+        }
+
         await aheadCts.CancelAsync().ConfigureAwait(false);
         await aheadTask.ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
@@ -1210,6 +1265,98 @@ public sealed class PoolRunner(
 
         // Starts a re-check of the parked tasks (rules in PoolParkedRecheck) when Autopilot mode may put tasks back.
         // Only one runs at a time; a call while one runs makes it look once more when it is done.
+        // Hands the open task signals to the master, one background pass at a time. Nothing happens while the run is
+        // attended or stopped; the actor itself does nothing while Autopilot mode is off.
+        void ActOnSignals()
+        {
+            if (signalActor is null || openSignals.IsEmpty || !signalTask.IsCompleted || clock.GetUtcNow().UtcTicks < Interlocked.Read(ref signalsNotBefore))
+            {
+                return;
+            }
+
+            if (!unattended || stopped is not null)
+            {
+                openSignals.Clear();
+                return;
+            }
+
+            var count = openSignals.Count;
+            signalTask = Task.Run(() => ActOnSignalsAsync(count, aheadCts.Token), CancellationToken.None);
+        }
+
+        async Task ActOnSignalsAsync(int count, CancellationToken token)
+        {
+            for (var i = 0; i < count && openSignals.TryDequeue(out var open); i++)
+            {
+                try
+                {
+                    var result = await signalActor!.DecideAsync(open.Signal,
+                        task =>
+                        {
+                            if (!decisionLimit.TryReserve())
+                            {
+                                return false;
+                            }
+
+                            if (Reserve(task, "master", pause: false) is not null)
+                            {
+                                decisionLimit.Unused();
+                                return false;
+                            }
+
+                            return true;
+                        },
+                        (task, decided) =>
+                        {
+                            if (decided)
+                            {
+                                decisionLimit.Made(task);
+                            }
+                            else
+                            {
+                                decisionLimit.Unused();
+                            }
+                        },
+                        token).ConfigureAwait(false);
+                    if (result.Decision is { } decision)
+                    {
+                        lock (decisions) { decisions.Add(decision); }
+                    }
+
+                    if (result.Outcome == SignalOutcomes.Park)
+                    {
+                        // The park is stored; stopping the run makes the task leave its slot as parked.
+                        signalParked[open.Signal.TaskId] = result.Message;
+                        if (taskStops.TryGetValue(open.Signal.TaskId, out var stop))
+                        {
+                            try
+                            {
+                                await stop.CancelAsync().ConfigureAwait(false);
+                            }
+                            catch (ObjectDisposedException)
+                            {
+                                // The task ended at this moment; the loop sorts its outcome out.
+                            }
+                        }
+                    }
+                    else if (result.Again && open.Tries + 1 < MaxSignalTries)
+                    {
+                        // No room for a decision, or no answer: asked again after the shortest self-check interval.
+                        openSignals.Enqueue((open.Signal, open.Tries + 1));
+                        Interlocked.Exchange(ref signalsNotBefore, (clock.GetUtcNow() + TimeSpan.FromMinutes(PoolConfig.MinSelfCheckMinutes)).UtcTicks);
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // A failing decision never stops the pool: the signal stays written and shown.
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
+        }
+
         void Recheck()
         {
             var config = _options.Config();

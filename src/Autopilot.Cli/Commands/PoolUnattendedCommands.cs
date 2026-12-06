@@ -183,6 +183,7 @@ internal static class PoolUnattendedCommands
             {
                 Config = ReadPool,
                 RiskPaths = () => current.RiskPaths,
+                RunFolder = id => ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder),
                 MachineLoad = new SystemMachineLoad(),
                 // Task 644: a project added without a passing build and test starts only its setup task until the warning is off.
                 SetupTask = () => Autopilot.Core.Workspace.SetupWarning.ActiveTask(workspace, new Autopilot.Core.Workspace.ProjectRegistry(workspace).Get(project.Key) ?? project)?.ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -355,6 +356,7 @@ internal static class PoolUnattendedCommands
         pool.Subcommands.Add(Pause(options, context));
         pool.Subcommands.Add(Resume(options, context));
         pool.Subcommands.Add(Decisions(options, context));
+        pool.Subcommands.Add(PoolSignalsCommand.Create(options, context));
         pool.Subcommands.Add(Parked(options, context));
         pool.Subcommands.Add(Unpark(options, context));
         pool.Subcommands.Add(IntegrationCommand(options, context));
@@ -540,6 +542,8 @@ internal static class PoolUnattendedCommands
                 ? $"Undone. Task {decision.WorkItemId} is parked again."
                 : decision.Kind == DecisionKinds.BudgetEnd
                     ? $"Undone. Task {decision.WorkItemId} is back in the pool with a fresh budget."
+                : decision.Kind == DecisionKinds.Signal
+                    ? $"Undone. What the master did about the task signal of task {decision.WorkItemId} is taken back."
                 : decision.SelfAnsweredForHuman
                     ? $"Undone. Task {decision.WorkItemId} is parked for your answer."
                     : $"Undone. Task {decision.WorkItemId} is back in the pool; triage it again before the next run.").ConfigureAwait(false);

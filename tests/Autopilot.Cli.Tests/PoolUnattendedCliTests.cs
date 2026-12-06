@@ -581,6 +581,37 @@ public sealed class PoolUnattendedCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_signals_prints_the_task_signals_of_the_last_24_hours_with_facts_and_evidence_paths()
+    {
+        using var repo = await AddProjectAsync();
+        var events = new PoolRunEventStore(new Ws(WorkspacePath), "demo");
+        var now = DateTimeOffset.UtcNow;
+        TaskSignal Signal(string task, string kind, DateTimeOffset at) =>
+            new(task, kind, TaskSignalKinds.VerdictOf(kind), "abc123", ["The reviewer named docs/adr/0047.md in 2 rounds on one head"], ["runs/" + task + "/review-rounds.json"], at);
+        var recent = Signal("762", TaskSignalKinds.SameFinding, now.AddHours(-1));
+        var old = Signal("700", TaskSignalKinds.NoCommit, now.AddHours(-30));
+        events.Append("run-1", PoolRunEvent.TaskSignal, old.At, old.TaskId, old.ToDetail());
+        events.Append("run-1", PoolRunEvent.TaskSignal, recent.At, recent.TaskId, recent.ToDetail());
+
+        var json = JsonDocument.Parse((await Cli("pool", "signals", "--json", "--project", "demo")).Out).RootElement;
+        var text = (await Cli("pool", "signals", "--project", "demo")).Out;
+        var wide = JsonDocument.Parse((await Cli("pool", "signals", "--json", "--hours", "48", "--project", "demo")).Out).RootElement;
+        var bad = await Cli("pool", "signals", "--hours", "0", "--project", "demo");
+
+        var row = Assert.Single(json.EnumerateArray());
+        Assert.Equal("762", row.GetProperty("taskId").GetString());
+        Assert.Equal("same-finding", row.GetProperty("kind").GetString());
+        Assert.Equal("problem", row.GetProperty("verdict").GetString());
+        Assert.Contains("docs/adr/0047.md", Assert.Single(row.GetProperty("facts").EnumerateArray()).GetString(), StringComparison.Ordinal);
+        Assert.Equal("runs/762/review-rounds.json", Assert.Single(row.GetProperty("evidence").EnumerateArray()).GetString());
+        Assert.Contains("task 762", text, StringComparison.Ordinal);
+        Assert.Contains("evidence: runs/762/review-rounds.json", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("task 700", text, StringComparison.Ordinal);
+        Assert.Equal(2, wide.GetArrayLength());
+        Assert.Equal(1, bad.Exit);
+    }
+
+    [Fact]
     public async Task Pool_pause_sets_a_person_pause_says_so_when_already_paused_and_resume_lifts_it()
     {
         using var repo = await AddProjectAsync();

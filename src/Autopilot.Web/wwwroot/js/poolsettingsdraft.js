@@ -15,6 +15,7 @@ export function initialDraft(s) {
     stopAtUsagePercent: String(s.stopAtUsagePercent ?? ''),
     integrationEnabled: !!s.integrationEnabled,
     selfCheckMinutes: String(s.selfCheckMinutes ?? 20),
+    taskSignalNoCommitHours: String(s.taskSignalNoCommitHours ?? 3),
   };
 }
 
@@ -44,6 +45,7 @@ export function buildChange(s, draft) {
   number('maxAgentRuns', 'Most agent runs per day', 1, 100000, true);
   number('stopAtUsagePercent', 'Stop at usage limit', 1, 100, false);
   number('selfCheckMinutes', 'Self-check every (minutes)', MIN_SELF_CHECK, 1440, false);
+  number('taskSignalNoCommitHours', 'Task signal after hours without a commit', 1, 168, false);
   return { change, errors };
 }
 
