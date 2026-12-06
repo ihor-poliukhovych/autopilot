@@ -23,7 +23,7 @@ the reference dashboard the owner likes. Use these classes and helpers; do not a
 - Tints: `--blue-soft --green-soft --amber-soft --red-soft` are `color-mix` of the colour, so they follow the theme.
 - Blue text uses `--link`, a blue fill or border `--blue`. Text on a blue or violet fill is `var(--surface)`.
 - Fonts: `var(--sans)` = `Sep, Overpass, "Segoe UI", system-ui, sans-serif`, `var(--mono)` = `"Overpass Mono", ...`.
-  `Sep` is a one-character face for U+00B7: Overpass draws the middle dot with zero width ("Implement ·Gate").
+  `Sep` is a small face for U+0060, U+00A8, U+00B4 and U+00B7: Overpass draws the backtick, diaeresis, acute and middle dot with zero width ("Implement ·Gate", "`init`" shown as "ìnit").
   Never write a proportional stack by hand; use `var(--sans)`. Body is 14px/1.5 with tabular numbers.
 - Overpass and Overpass Mono are served by the app from `wwwroot/fonts` (latin subset, one variable-weight woff2
   per family, licence `fonts/OFL.txt`); an installed copy is used first. The content policy (`default-src 'self'`)
@@ -46,10 +46,12 @@ the reference dashboard the owner likes. Use these classes and helpers; do not a
 
 ## Buttons
 
-`button` (and `.btn`) is the secondary button: 32px, radius 6, 600 13px, `--raised` with a `--line` border, blue
-border on hover. Add `primary` (blue fill, `--blue-hover`), `outline` (pill for a row's next action, usually with
-`sm`), `link` / `.lnk` (12.5px 600 link-like action) or `danger` (red text). `sm` is 26px (44px on touch) with a
-32px hit area. Focus: 2px blue outline, offset 2. Disabled: `--raised`, `--faint` text, no opacity. `ghost` is gone.
+New code uses only the `.bt` family of `js/buttons.js` (see "One button system" below) and follows the one rule for
+actions in [actions.md](actions.md). The classes `primary`, `outline`, `link`, `.lnk` and `.btn` on a bare `button` are
+legacy: they still style the pages that have not moved yet (a test allowlist names them and may only shrink), and
+are not an option for new code. Legacy base: 32px, radius 6, 600 13px, `--raised` with a `--line` border, blue border
+on hover; `sm` is 26px (44px on touch). Focus: 2px blue outline, offset 2. Disabled: `--raised`, `--faint` text, no
+opacity. `ghost` is gone.
 
 ## Shared components (`js/ui.js`, `js/dom.js`)
 

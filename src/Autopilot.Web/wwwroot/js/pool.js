@@ -90,6 +90,8 @@ export async function render({ view, key, rest = [] }) {
   let stopped = false;
   let items = [];
   let status = null;
+  let pipelineName = '';
+  get(`${base(key)}/pipelines`).then(c => { pipelineName = c.currentName || ''; if (status) dashView(); },() => { /* the meta line shows no pipeline */ });
   let counts = null;
   let showAllRows = false;
   let showAllEvents = false;
@@ -117,6 +119,8 @@ export async function render({ view, key, rest = [] }) {
     const p = statePill(status, status?.busy);
     const { chips } = subChips(status);
     const run = runPoolButton(items.length, status?.pause);
+    // One primary per view: while a Resume now button is shown, the header run button is secondary.
+    const resumeShown = !!(status?.pause && !status.pause.accountProblem) || status?.subStatus === 'PausedInfrastructure' || status?.subStatus === 'PausedBudget';
     // While a run works, "Pause pool" stops new tasks and lets the started ones finish; "Pause now" stops those too.
     // Resume is in the pause block.
     const pause = h('button', { type: 'button', onclick: async () => { try { await post(`${base(key)}/pool/pause`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Pause pool');
@@ -124,7 +128,7 @@ export async function render({ view, key, rest = [] }) {
     const action = status?.busy
       ? [status?.pause ? null : pause, status?.pause?.stopsRunning ? null : pauseNow]
       : [run.hint ? h('span', { class: 'hint pool-run-hint', id: run.hint.id }, run.hint.text) : null,
-        h('button', { ...run.attrs, onclick: () => runPool(run.resume) }, run.label)];
+        h('button', { ...run.attrs, class: resumeShown ? 'bt' : 'bt p', onclick: () => runPool(run.resume) }, run.label)];
     const sub = p.tone === 'run' && chips[0] ? ` · ${chips[0].text}` : '';
     // #648: the header is the name, the state, Updated and the one action; the rest lives in the dashboard card.
     put(top,
@@ -138,17 +142,17 @@ export async function render({ view, key, rest = [] }) {
     put(notices,
       failureText ? h('div', { class: 'pool-agent-failed', role: 'alert', 'data-part': 'pool-agent-failed' },
         h('p', {}, failureText),
-        status.agentFailure.signIn ? h('a', { class: 'btn outline sm', href: `#/p/${encodeURIComponent(key)}/settings` }, 'Settings → Claude Code account') : null,
-        status.agentFailure.signIn ? signInButton('sm') : null) : null,
+        status.agentFailure.signIn ? h('a', { href: `#/p/${encodeURIComponent(key)}/settings` }, 'Settings → Claude Code account') : null,
+        status.agentFailure.signIn ? signInButton('bt') : null) : null,
       status?.pause && !status.pause.accountProblem ? h('div', { class: 'pool-pause', role: 'status' },
         h('p', {}, h('b', {}, 'Paused. '), status.pause.reason, status.pause.retryAt ? (status.pause.restartScheduled
           ? ` A start is scheduled after ${new Date(status.pause.retryAt).toLocaleString()}.`
           : ` It can start again after ${new Date(status.pause.retryAt).toLocaleString()}.`) : ''),
-        h('button', { type: 'button', class: 'sm', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now'))
+        h('button', { type: 'button', class: 'bt p', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now'))
         // A run still in a paused sub-status with no pause record left (#664): the run leaves it on its next look; Resume now is offered all the same.
         : (!status?.pause && (status?.subStatus === 'PausedInfrastructure' || status?.subStatus === 'PausedBudget')) ? h('div', { class: 'pool-pause', role: 'status', 'data-part': 'pool-resume-sub' },
           h('p', {}, h('b', {}, 'Paused. '), SUB_PAUSE_TEXT[status.subStatus]),
-          h('button', { type: 'button', class: 'sm', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now')) : null,
+          h('button', { type: 'button', class: 'bt p', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now')) : null,
       null);
     notices.hidden = notices.childElementCount === 0;
   }
@@ -180,7 +184,7 @@ export async function render({ view, key, rest = [] }) {
     // A warning of the self-check is a strip at the top too, not a line at the bottom; only an ok or a pending check stays quiet in the meta row.
     const warning = !hidden && checkLine && status.selfCheck.last?.verdict === 'warning' ? checkLine : null;
     const check = warning || hidden ? null : checkLine;
-    const hideButton = () => h('button', { type: 'button', class: 'link', 'data-part': 'pool-selfcheck-hide', title: 'Hide until the next self-check',
+    const hideButton = () => h('button', { type: 'button', class: 'bt g', 'data-part': 'pool-selfcheck-hide', title: 'Hide until the next self-check',
       onclick: () => { hideCheck(globalThis.localStorage, key, status.selfCheck.last.at); dashView(); } }, 'Hide');
 
     // The legend is the only list of counts. Done, running and "wait for you" open their lists; the waiting groups filter the queue below.
@@ -196,7 +200,7 @@ export async function render({ view, key, rest = [] }) {
       const body = [h('i', { class: 'pool-seg-' + x.css, 'aria-hidden': 'true' }), h('span', { class: 'n' }, String(x.n)), ' ' + x.words];
       if (x.href) return h('a', { href: x.href, 'data-part': 'pool-legend' }, body);
       const on = waitFilter === x.group;
-      return h('button', { type: 'button', class: 'link' + (on ? ' on' : ''), 'aria-pressed': String(on), title: on ? 'Show the whole queue' : 'Show only these in the queue',
+      return h('button', { type: 'button', class: (on ? 'on' : ''), 'aria-pressed': String(on), title: on ? 'Show the whole queue' : 'Show only these in the queue',
         'data-part': 'pool-legend', onclick: () => { waitFilter = on ? null : x.group; queueView(); dashView(); } }, body);
     };
     const bar = (n, group) => n > 0 ? h('span', { class: 'pool-seg-' + group, style: `flex:${n}` }) : null;
@@ -211,7 +215,7 @@ export async function render({ view, key, rest = [] }) {
     put(dash,
       problem ? h('div', { class: 'warn', role: 'alert', 'data-part': 'pool-selfcheck-problem' },
         h('span', { class: 'warn-text' }, h('b', {}, `Self-check ${Math.max(0, Math.round((Date.now() - new Date(problem.at)) / 60000))} min ago: `), problem.reason),
-        problem.action ? h('button', { type: 'button', class: 'link why', 'aria-expanded': String(whyOpen), onclick: () => { whyOpen = !whyOpen; dashView(); } }, 'Why?') : null,
+        problem.action ? h('button', { type: 'button', class: 'bt g why', 'aria-expanded': String(whyOpen), onclick: () => { whyOpen = !whyOpen; dashView(); } }, 'Why?') : null,
         hideButton()) : null,
       warning ? h('div', { class: 'warn', role: 'status', 'data-part': 'pool-selfcheck-warning' }, h('span', { class: 'warn-text' }, warning), hideButton()) : null,
       problem?.action && whyOpen ? h('p', { class: 'warn-why' }, h('b', {}, 'Suggested: '), problem.action) : null,
@@ -233,6 +237,7 @@ export async function render({ view, key, rest = [] }) {
       h('ul', { class: 'pool-meta meta', 'data-part': 'pool-meta' }, [
         started ? h('li', {}, `Started ${hhmm(started)}`) : null,
         h('li', {}, h('code', { class: 'pool-branch' }, branch)),
+        pipelineName ? h('li', { class: 'pool-pipeline', 'data-part': 'pool-pipeline', title: 'The pipeline of this project' }, `Pipeline: ${pipelineName}`) : null,
         finalPr ? h('li', {}, finalPr) : null,
         merged ? h('li', {}, merged) : null,
         est?.rate ? h('li', {}, est.rate) : null,
@@ -318,9 +323,9 @@ export async function render({ view, key, rest = [] }) {
     clear(queue);
     const all = status?.queue ?? [];
     const rows = queueRows();
-    const filterChip = waitFilter ? h('button', { type: 'button', class: 'chip sm pool-q-filter', 'data-part': 'pool-q-filter', title: 'Show the whole queue', onclick: () => { waitFilter = null; queueView(); dashView(); } }, GROUP_WORDS[waitFilter] ?? waitFilter, ' ×') : null;
+    const filterChip = waitFilter ? h('button', { type: 'button', class: 'chip pool-q-filter', 'data-part': 'pool-q-filter', title: 'Show the whole queue', onclick: () => { waitFilter = null; queueView(); dashView(); } }, GROUP_WORDS[waitFilter] ?? waitFilter, ' ×') : null;
     put(queue, panelHead('Queue', rows.length, filterChip, h('span', { class: 'pool-q-hint' }, 'drag a row to reorder · Alt+↑/↓ with the keyboard'),
-      h('a', { class: 'btn sm', href: `#/p/${encodeURIComponent(key)}/tasks` }, 'Add tasks')));
+      h('a', { href: `#/p/${encodeURIComponent(key)}/tasks` }, 'Add tasks')));
     visibleIds = [];
     if (!all.length) {
       put(queue, emptyState('The pool is the queue the agent works through. Add triaged tasks to it from the Tasks page.', { label: 'Pick tasks', href: `#/p/${encodeURIComponent(key)}/tasks` }, 'The pool is empty'));
@@ -343,15 +348,15 @@ export async function render({ view, key, rest = [] }) {
       h('span', { class: 'p' }, String(all.indexOf(row) + 1)),
       h('span', { class: 'pool-q-title' }, h('a', { class: 'id', href: pipelineTaskHref(key, row.id) }, '#' + row.id), h('span', { class: 'ttl', title: row.title }, row.title)),
       h('span', { class: 'pool-q-note pool-q-chip ' + v.tone, 'data-part': 'pool-q-chip' }, note),
-      v.action === 'putback' ? h('button', { type: 'button', class: 'sm pool-putback', 'data-part': 'pool-q-action', onclick: () => putBack(key, row.id, { post, toast, reload: () => refresh(true) }) }, 'Put back')
-        : v.action === 'triage' ? h('button', { type: 'button', class: 'sm pool-triage', 'data-part': 'pool-q-action', onclick: ev => triageAgain(row.id, ev.currentTarget) }, v.again ? 'Triage again' : 'Triage') : h('span'));
+      v.action === 'putback' ? h('button', { type: 'button', class: 'bt pool-putback', 'data-part': 'pool-q-action', onclick: () => putBack(key, row.id, { post, toast, reload: () => refresh(true) }) }, 'Put back')
+        : v.action === 'triage' ? h('button', { type: 'button', class: 'bt pool-triage', 'data-part': 'pool-q-action', onclick: ev => triageAgain(row.id, ev.currentTarget) }, v.again ? 'Re-triage' : 'Triage') : h('span'));
     }));
     list.addEventListener('keydown', onRowKey);
     stopDrag?.();
     stopDrag = attachDrag(list, { onDrop: (id, to) => moveTo(id, visibleIds[to]) });
     put(queue, list);
-    if (win.hidden) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'link', onclick: () => { showAllRows = true; queueView(); } }, `Show all ${rows.length}`)));
-    else if (win.canCollapse) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'link', onclick: () => { showAllRows = false; queueView(); } }, 'Show fewer')));
+    if (win.hidden) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'bt g', onclick: () => { showAllRows = true; queueView(); } }, `Show all ${rows.length}`)));
+    else if (win.canCollapse) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'bt g', onclick: () => { showAllRows = false; queueView(); } }, 'Show fewer')));
     if (focusAfter) { queue.querySelector(`.pool-q[data-id="${CSS.escape(focusAfter)}"]`)?.focus(); }
     focusAfter = null;
   }
@@ -362,7 +367,7 @@ export async function render({ view, key, rest = [] }) {
     const win = eventWindow(status?.timeline, showAllEvents);
     put(events, panelHead('Events', null,
       (status?.timeline?.length ?? 0) > EVENT_CAP
-        ? h('button', { type: 'button', class: 'link', onclick: () => { showAllEvents = !showAllEvents; eventsView(); } }, showAllEvents ? 'Fewer events' : `All events (${status.timeline.length})`)
+        ? h('button', { type: 'button', class: 'bt g', onclick: () => { showAllEvents = !showAllEvents; eventsView(); } }, showAllEvents ? 'Fewer events' : `All events (${status.timeline.length})`)
         : 'newest first'));
     if (!win.rows.length) {
       put(events, h('div', { class: 'pool-empty' }, clockIcon(), h('b', {}, 'Nothing has run yet'),
@@ -406,7 +411,7 @@ export async function render({ view, key, rest = [] }) {
     clear(facts);
     const s = status?.settings;
     if (!s) return;
-    const change = h('button', { type: 'button', class: 'link', 'data-part': 'pool-change', 'aria-haspopup': 'dialog', onclick: openEditor }, 'Change');
+    const change = h('button', { type: 'button', class: 'bt g', 'data-part': 'pool-change', 'aria-haspopup': 'dialog', onclick: openEditor }, 'Change');
     const row = (k, v) => [h('dt', {}, k), h('dd', {}, v)];
     const overlap = { off: 'never wait', 'serial-list': 'hot files only', strict: 'any shared path' }[s.overlap ?? 'off'] ?? s.overlap;
     put(facts, panelHead('Settings in effect', null, change),

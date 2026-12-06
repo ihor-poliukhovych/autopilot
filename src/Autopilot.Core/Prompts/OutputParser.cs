@@ -351,7 +351,21 @@ public static class OutputParser
             findings = [];
         }
 
-        result = new ReviewResult(parsed.Value, findings, ReadAtResults(json), notes.Count > 0 ? notes : null, filtered.Dropped.Count > 0 ? filtered.Dropped : null);
+        // Problems that came before this change are reported to the person and never block it.
+        IReadOnlyList<string> preExisting = [];
+        if (TryGetProperty(json, "preExisting", out var pre) && pre.ValueKind != JsonValueKind.Null)
+        {
+            if (pre.ValueKind != JsonValueKind.Array || pre.EnumerateArray().Any(e => e.ValueKind != JsonValueKind.String))
+            {
+                error = "review field \"preExisting\" is not an array of strings";
+                return false;
+            }
+
+            preExisting = ReadList(json, "preExisting");
+        }
+
+        result = new ReviewResult(parsed.Value, findings, ReadAtResults(json), notes.Count > 0 ? notes : null, filtered.Dropped.Count > 0 ? filtered.Dropped : null,
+            preExisting.Count > 0 ? preExisting : null);
         return true;
     }
 

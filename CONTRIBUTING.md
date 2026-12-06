@@ -7,12 +7,14 @@ Thanks for helping. This page is short on purpose.
 1. Open an issue first for anything bigger than a small fix (use the templates).
 2. Branch from `main`: `feat/<topic>`, `fix/<topic>`, `docs/<topic>`.
 3. Keep a change focused: one idea per pull request.
-4. Run `dotnet build` and `dotnet test` before you push. Tests follow [docs/TESTING.md](docs/TESTING.md): they never
-   assert elapsed time and never wait on a sleep.
+4. Run `dotnet build` and `dotnet test` before you push. While you work, `dotnet test --filter "Category!=E2E"`
+   leaves out the slow end-to-end classes; run everything before you push, because CI only builds (D-028). Tests
+   follow [docs/TESTING.md](docs/TESTING.md): they never assert elapsed time and never wait on a sleep.
 5. Open a pull request; the template asks for what changed, why, and how you checked it.
 
 Pull requests are squash-merged, so the **pull request title** becomes the commit on `main`
-and must follow the commit format below.
+and must follow the commit format below. A title may start with the Autopilot task id, as the pool's own
+commits and pull requests do in the `id-conventional` style: `#784 fix(gate): keep the last green run`.
 
 ## Architecture decision records
 
@@ -26,13 +28,15 @@ except its status; to change a decision, write a new ADR that supersedes it.
 [Conventional Commits](https://www.conventionalcommits.org/), in English:
 
 ```
-<type>(<scope>): <subject>
+[#<task id> ]<type>(<scope>): <subject>
 
 <body: what and why, wrapped at 72 columns>
 
 <footer: Closes #123, BREAKING CHANGE: ...>
 ```
 
+- **task id** (optional): `#` and the Autopilot task number, then a space; the pool writes it in the
+  `id-conventional` style. No other text may come before the type.
 - **type**: `feat`, `fix`, `docs`, `refactor`, `test`, `perf`, `build`, `ci`, `chore`.
 - **scope** (optional): `core`, `cli`, `ui`, `azure-devops`, `claude-code`, `diagnostics`,
   `workspace`, `docs`.

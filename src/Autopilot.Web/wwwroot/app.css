@@ -1,9 +1,10 @@
 /* Autopilot UI. One file: fonts and tokens first, then base, shell, components, pages. The look (D-050):
    docs/knowledge/ui/look-base.md lists every shared class and token; docs/ui-tokens.md the contrast checks. */
 
-/* Overpass draws the middle dot (U+00B7) with zero width, so "Implement · Gate" collapses. This face gives that one
-   character the width of Segoe UI / Arial; it comes FIRST in every proportional stack (var(--sans)). */
-@font-face { font-family: "Sep"; src: local("Segoe UI"), local("Arial"), local("Helvetica"); font-weight: 100 900; unicode-range: U+00B7; }
+/* Overpass draws the backtick (U+0060), diaeresis (U+00A8), acute (U+00B4) and middle dot (U+00B7) with zero width, so
+   "Implement · Gate" collapses and "`autopilot init`" shows as "àutopilot inìt". This face gives those characters the
+   width of Segoe UI / Arial; it comes FIRST in every proportional stack (var(--sans)). */
+@font-face { font-family: "Sep"; src: local("Segoe UI"), local("Arial"), local("Helvetica"); font-weight: 100 900; unicode-range: U+0060, U+00A8, U+00B4, U+00B7; }
 /* Overpass and Overpass Mono, latin subset, variable weight (one file per family), served by the app: the content policy
    allows no outside fonts. Licence: fonts/OFL.txt (SIL Open Font License 1.1). An installed copy is used first. */
 @font-face { font-family: "Overpass"; src: local("Overpass"), url("fonts/overpass-latin.woff2") format("woff2"); font-weight: 400 800; font-display: swap; }
@@ -930,9 +931,18 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .substeps .sub.paused .sdot { background: var(--amber); border-color: var(--amber); }
 .substeps .sub.off { background: none; border: 1px dashed var(--track); font-style: italic; }
 .substeps .sub.pulse .sdot { animation: dot-pulse 1.6s ease-out infinite; }
-.substeps .sretry { font-style: normal; opacity: .75; }
-.substeps .stime { font-size: 10.5px; white-space: nowrap; }
-@media (prefers-reduced-motion: reduce) { .substeps .sub.pulse .sdot, .stepper .stage.current .node { animation: none; } }
+/* A stage that ran several attempts: a header per attempt shaped like a sub-step pill, with the arrow in the place of the
+   dot and the colour of how the attempt ended (no reason: open the attempt to see it). The pills of a folded attempt are hidden. */
+.substeps .attempt { list-style: none; }
+.substeps .attempt-head { position: relative; display: block; width: 100%; min-height: 0; height: auto; margin-top: 4px; padding: 2px 8px 2px 19px; border: 0; border-radius: 10px; background: var(--raised); color: var(--muted); font-size: 11.5px; font-weight: 600; line-height: 1.4; text-align: left; white-space: normal; cursor: pointer; }
+.substeps .attempt:first-child .attempt-head { margin-top: 0; }
+.substeps .attempt-head:hover:not(:disabled) { border-color: transparent; filter: brightness(1.15); }
+.substeps .attempt-head.done { color: var(--text); }
+.substeps .attempt-head.current { background: color-mix(in srgb, var(--green) 16%, transparent); color: var(--green); }
+.substeps .attempt-head.problem { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); }
+.substeps .attempt-head.paused { background: var(--amber-soft); color: var(--amber-text); }
+.substeps .attempt-chevron { position: absolute; left: 4px; top: 2px; width: 11px; font-size: 10px; text-align: center; }
+.substeps .attempt-text { min-width: 0; overflow-wrap: break-word; }
 /* questions: one line per answered question, the open one expanded in amber */
 .qa { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .qa li { display: grid; grid-template-columns: 16px minmax(0, 1.1fr) minmax(0, 1fr) 92px; gap: 10px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--line-soft); font-size: 13px; }
@@ -1057,6 +1067,15 @@ a.pool-chip { text-decoration: underline; }
 .pool-meta code { font-size: 12px; }
 .pool-branch { overflow-wrap: anywhere; }
 .pool-meta > li:has(.pool-branch) { white-space: normal; }
+.pool-pipeline { color: var(--text); font-weight: 600; }
+
+/* Pipeline choice (task 459): one select, the description and the ordered steps read only under it. Tokens only, so light and dark follow the theme. */
+.pipeline-choice { display: grid; gap: var(--sp-8); }
+.pipeline-choice select { min-height: var(--h-control); }
+.pipeline-details { display: grid; gap: var(--sp-8); padding: var(--sp-8) var(--sp-12); background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-panel); }
+.pipeline-desc { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+.pipeline-steps { margin: 0; padding-left: 1.4em; color: var(--text); font-size: var(--fs-sm); }
+.pipeline-steps li::marker { color: var(--faint); font-variant-numeric: tabular-nums; }
 .pool-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .pool-actions .pool-run-hint { margin: 0; }
 .pool-notices { display: flex; flex-direction: column; gap: 8px; }
@@ -1096,8 +1115,8 @@ a.pool-chip { text-decoration: underline; }
 .pool-seg-slot { background: var(--track); }
 .pool-seg-pool { background: color-mix(in srgb, var(--muted) 55%, var(--surface)); }
 .pool-dash .leg { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; font-size: 12px; }
-.pool-dash .leg a, .pool-dash .leg button.link { display: inline-flex; align-items: center; gap: 6px; color: var(--text); text-decoration: none; padding: 2px 0; min-height: 0; border: 0; background: none; font: inherit; cursor: pointer; }
-.pool-dash .leg a:hover, .pool-dash .leg button.link:hover, .pool-dash .leg button.on { text-decoration: underline; }
+.pool-dash .leg a, .pool-dash .leg button { display: inline-flex; align-items: center; gap: 6px; color: var(--text); text-decoration: none; padding: 2px 0; min-height: 0; border: 0; background: none; font: inherit; cursor: pointer; }
+.pool-dash .leg a:hover, .pool-dash .leg button:hover, .pool-dash .leg button.on { text-decoration: underline; }
 .pool-dash .leg i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .pool-dash .leg .n { font-weight: 700; }
 .pool-dash .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--line-soft); margin-top: 12px; }
@@ -1132,7 +1151,7 @@ a.pool-chip { text-decoration: underline; }
 
 .pool-q-list { list-style: none; margin: 0; padding: 0; }
 /* A queue row (#648): 34px, the whole row is the grab area. Handle, position, #id and title on one line, one short note, one action. */
-.pool-q { display: grid; grid-template-columns: 16px 28px minmax(0, 1fr) 120px 72px; gap: 8px; align-items: center; height: 34px; padding: 0 12px; border-top: 1px solid var(--line-soft); font-size: 12.5px; position: relative; cursor: grab; user-select: none; -webkit-user-select: none; }
+.pool-q { display: grid; grid-template-columns: 16px 28px minmax(0, 1fr) 120px minmax(72px, auto); gap: 8px; align-items: center; height: 34px; padding: 0 12px; border-top: 1px solid var(--line-soft); font-size: 12.5px; position: relative; cursor: grab; user-select: none; -webkit-user-select: none; }
 .pool-q-list > .pool-q:first-child { border-top: 0; }
 .pool-q[data-drag="off"] { cursor: default; }
 .pool-q:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
@@ -1144,7 +1163,7 @@ a.pool-chip { text-decoration: underline; }
 .pool-q-note { text-align: right; color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pool-q-note.need { color: var(--amber-text); }
 .pool-q-note.warn { color: var(--amber-text); }
-.pool-q .pool-putback, .pool-q .pool-triage { min-height: 24px; height: 24px; box-sizing: border-box; padding: 0 .6rem; justify-self: end; white-space: nowrap; }
+.pool-q .pool-putback, .pool-q .pool-triage { justify-self: end; white-space: nowrap; }
 .pool-q.drag { background: var(--raised); box-shadow: 0 6px 18px rgba(0, 0, 0, .35); outline: 1px solid var(--blue); border-radius: 6px; z-index: 2; cursor: grabbing; }
 .pool-q.drop-before::before, .pool-q.drop-after::after { content: ""; position: absolute; left: 12px; right: 12px; height: 2px; background: var(--blue); z-index: 3; pointer-events: none; }
 .pool-q.drop-before::before { top: -1px; }
@@ -1153,7 +1172,6 @@ a.pool-chip { text-decoration: underline; }
 .pool-q-filter { cursor: pointer; border: 0; }
 .pool-more { padding: 8px 16px; border-top: 1px solid var(--line-soft); font-size: 12.5px; }
 .pool-queue .empty { border-top: 0; }
-.pool-queue .w-head .btn.sm { min-height: 26px; }
 
 .pool-ev-list { list-style: none; margin: 0; padding: 0; }
 .pool-ev { display: grid; grid-template-columns: 64px 120px minmax(0, 1fr); gap: 10px; padding: 6px 16px; border-top: 1px solid var(--line-soft); font: 12px/1.6 var(--mono); color: var(--muted); }
@@ -1282,8 +1300,8 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
   .pool-q { padding: 0 8px 0 10px; }
   .pool-q-handle, .pool-q .p, .pool-q-hint { display: none; }
   .pool-q-note { max-width: 96px; }
-  .pool-q .pool-putback, .pool-q .pool-triage { grid-column: auto; min-height: 28px; height: 28px; }
-  .pool-q { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .pool-q .pool-putback, .pool-q .pool-triage { grid-column: auto; }
+  .pool-q { grid-template-columns: minmax(0, 1fr) auto auto; height: auto; min-height: var(--h-touch); }
   .pool-ev { grid-template-columns: 64px minmax(0, 1fr); padding: 6px 14px; }
   .pool-ev span { grid-column: 1 / -1; }
   .pool-set { padding: 6px 14px; }

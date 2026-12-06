@@ -272,10 +272,12 @@ const IMPLEMENT_STEP = 'Implement';
 export function implementFailure(steps) {
   const stage = ((steps && steps.stages) || []).find(s => s.step === IMPLEMENT_STEP);
   if (!stage) return null;
-  const chips = latestSubSteps(stage.subSteps);
+  // Only the last attempt counts: an earlier one was followed by a new attempt, and a timed-out gate is paused, not a problem.
+  const groups = attemptGroups(stage.subSteps);
+  const chips = groups.length ? groups[groups.length - 1].chips : [];
   if (chips.some(x => x.state === 'current')) return null;
   const bad = chips.find(x => x.state === 'problem');
-  return bad ? { at: bad.base, attempts: bad.attempt || 1 } : null;
+  return bad ? { at: bad.base, attempts: groups.length } : null;
 }
 
 /** 'running', 'paused' or 'stopped' from the pool status API; null when it is unknown (no banner is guessed from nothing). */
@@ -320,20 +322,45 @@ export function nextBanner(key, item, jobs, reload, ctx = {}) {
 /**
  * The pipeline of the task page (task 646, frame 7): step names above, big circles on one line, and under each step an
  * always-open list of its sub-steps as small pills: done is bold with a green dot, not run grey and hollow, running a
- * green pill, failed a red pill. A repeat shows "×2". The times are only in the tooltips. There is no dropdown.
+ * green pill, failed a red pill, paused (usage limit, gate timeout) amber. The times are only in the tooltips. A stage
+ * that ran more than one attempt groups its pills under a small header per attempt; only the last one is open.
  */
 function stepper(stages, models, reason = null) {
   const first = reason ? stages.findIndex(s => s.state !== 'done' && s.state !== 'current' && s.state !== 'problem') : -1;
   return h('ol', { class: 'stepper', 'aria-label': 'Pipeline stages' }, stages.map((s, n) => {
-    const subs = latestSubSteps(s.subSteps);
-    const list = subs.length ? h('ul', { class: 'substeps', 'data-part': 'sub-steps' }, subs.map(x => {
+    // Only Implement is grouped by attempt (owner, 6 Dec); the other stages keep one plain list.
+    const groups = s.step === IMPLEMENT_STEP ? attemptGroups(s.subSteps) : [{ attempt: 1, chips: (s.subSteps || []).map(x => ({ ...x, base: baseName(x.name) })) }];
+    const chip = (x, folded) => {
       const state = x.state || 'pending';
       const time = x.time || (state === 'current' && x.since ? elapsed(x.since) : '');
-      return h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}`, title: `${x.name}${time ? ' ' + time : ''}` },
+      const title = x.hint
+        ? `${x.base}: ${x.hint}${/[.!?]$/.test(x.hint) ? '' : '.'}${time ? ' ' + time : ''}`
+        : `${x.name}${time ? ' ' + time : ''}${x.note ? ' · ' + x.note : ''}`;
+      return h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}`, title,
+          'data-attempt': groups.length > 1 ? x.attempt : null, hidden: folded },
         h('span', { class: 'sdot', 'aria-hidden': 'true' }),
-        h('span', { class: 'sname' }, x.base, x.attempt > 1 ? h('i', { class: 'sretry' }, ` ×${x.attempt}`) : null),
+        h('span', { class: 'sname' }, x.hint && x.note ? `${x.base} · ${x.note}` : x.base),
         h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[state] || state})`));
-    })) : null;
+    };
+    const items = groups.length > 1 ? groups.flatMap((g, i) => {
+      const folded = i < groups.length - 1;
+      const pills = g.chips.map(x => chip(x, folded));
+      // The chevron points down on the open attempt and right on a folded one.
+      const chevron = h('span', { class: 'attempt-chevron', 'aria-hidden': 'true' }, folded ? '▸' : '▾');
+      // The header is a pill like a sub-step (owner, 6 Dec): the arrow in the place of the dot and the colour of how the attempt
+      // ended. It names no reason: the person opens the attempt to see which chip failed (the reason is only the tooltip).
+      const head = h('button', { type: 'button', class: `attempt-head ${g.state}`, 'aria-expanded': String(!folded), title: g.reason || null,
+        onclick: () => {
+          const open = head.getAttribute('aria-expanded') !== 'true';
+          head.setAttribute('aria-expanded', String(open));
+          chevron.textContent = open ? '▾' : '▸';
+          for (const p of pills) { if (open) p.removeAttribute('hidden'); else p.setAttribute('hidden', ''); }
+        } },
+        chevron, h('span', { class: 'attempt-text' }, `Attempt ${g.attempt}`),
+        h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[g.state] || g.state})`));
+      return [h('li', { class: 'attempt', 'data-part': 'attempt', 'data-attempt': g.attempt }, head), ...pills];
+    }) : (groups[0] ? groups[0].chips.map(x => chip(x, false)) : []);
+    const list = items.length ? h('ul', { class: 'substeps', 'data-part': 'sub-steps' }, items) : null;
     return h('li', { class: `stage ${s.state}`, 'data-stage': s.step },
       h('span', { class: 'node', title: `${s.step}: ${s.state}` }, h('span', { class: 'sr-only' }, `${s.step}: ${s.state}`)),
       h('div', { class: 'stage-name' }, s.step),
@@ -343,21 +370,42 @@ function stepper(stages, models, reason = null) {
   }));
 }
 
+const ATTEMPT_SUFFIX = /^(.*?)\s*\(attempt (\d+)\)$/;
+/** A chip name without its attempt suffix: "Gate" for "Gate (attempt 2)". */
+const baseName = name => { const m = ATTEMPT_SUFFIX.exec(name || ''); return m ? m[1] : name; };
+
 /**
- * Each sub-step once (owner, 30 Nov): "Gate", "Gate (attempt 2)" and a second "Review 1 (attempt 2)" are one chip in
- * the place of the first, with the state and time of the latest, so a retry that passed turns the red chip green.
- * The chip shows the attempt as "×2", as on the Pool page; the full name of the latest is its tooltip.
+ * The sub-steps of Implement by attempt (owner, 6 Dec): one group per attempt, in order. The server numbers each Implement
+ * chip's attempt (`attempt`: a new pool run or a new attempt within one, task 762); without it the name says ("Gate
+ * (attempt 2)"), and a chip with neither belongs to the attempt before it. Within an attempt the chips keep the order
+ * they ran in and each sub-step is one chip in the place of the first, with the state and time of the latest, so a
+ * retry that passed turns the red chip green; pending chips come last. A group that is not the last says in a few words
+ * why it ended: the note of its last failed or paused chip (a gate timeout), or which chip failed or paused.
  */
-export function latestSubSteps(subSteps) {
-  const byBase = new Map();
+export function attemptGroups(subSteps) {
+  const groups = [];
+  let current = 1;
   for (const x of subSteps || []) {
-    const m = /^(.*?)\s*\(attempt (\d+)\)$/.exec(x.name || '');
+    const m = ATTEMPT_SUFFIX.exec(x.name || '');
     const base = m ? m[1] : x.name;
-    const attempt = m ? Number(m[2]) : 1;
-    const seen = byBase.get(base);
-    byBase.set(base, { ...x, base, attempt: Math.max(attempt, seen ? seen.attempt : 1) });
+    const at = Number.isInteger(x.attempt) ? x.attempt : m ? Number(m[2]) : null;
+    if (at !== null) current = Math.max(current, at);
+    let g = groups[groups.length - 1];
+    if (!g || g.attempt !== current) groups.push(g = { attempt: current, byBase: new Map() });
+    g.byBase.set(base, { ...x, base, attempt: current });
   }
-  return [...byBase.values()];
+  return groups.map((g, i) => {
+    const all = [...g.byBase.values()];
+    const chips = [...all.filter(x => x.state !== 'pending'), ...all.filter(x => x.state === 'pending')];
+    const stop = i < groups.length - 1 ? [...chips].reverse().find(x => x.state === 'problem' || x.state === 'paused') : null;
+    const what = stop ? stop.base.toLowerCase() : '';
+    const reason = !stop ? null : stop.note || (stop.state === 'paused' ? `${what} paused by a usage limit` : `${what} failed`);
+    const last = i === groups.length - 1;
+    const fail = [...chips].reverse().find(x => x.state === 'problem' || x.state === 'paused');
+    const state = last && chips.some(x => x.state === 'current') ? 'current' : stop ? stop.state
+      : last && fail ? fail.state : chips.every(x => x.state === 'pending') ? 'pending' : 'done';
+    return { attempt: g.attempt, chips, reason, state };
+  });
 }
 
 /**

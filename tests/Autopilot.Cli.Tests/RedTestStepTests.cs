@@ -9,6 +9,7 @@ using Autopilot.Core.Prompts;
 namespace Autopilot.Cli.Tests;
 
 /// <summary>The test-first red-test step: order, write restriction, revert, and the cases where it does not run.</summary>
+[Trait("Category", "E2E")]
 public sealed class RedTestStepTests
 {
     private sealed class PassingFacts : IGateFactsCollector

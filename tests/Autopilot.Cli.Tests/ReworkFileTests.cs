@@ -8,6 +8,7 @@ using Autopilot.Core.Pipeline;
 namespace Autopilot.Cli.Tests;
 
 /// <summary>The hidden --rework-file option of 'autopilot implement' (task 213): a run on the task's existing branch.</summary>
+[Trait("Category", "E2E")]
 public sealed class ReworkFileTests
 {
     private sealed class PassingFacts : IGateFactsCollector

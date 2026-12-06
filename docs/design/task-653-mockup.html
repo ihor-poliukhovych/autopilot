@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 653: the Gate pill after a fix round</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root and dark :root[data-theme="dark"]). */
+:root, .theme-light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300;
+  --red: #c4314b; --unlit: #c8c6c4; --track: #c8c6c4;
+  --sans: "Segoe UI", system-ui, sans-serif; --mono: Consolas, ui-monospace, monospace;
+  color-scheme: light;
+}
+.theme-dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940;
+  --red: #e05a52; --unlit: #605e5c; --track: #605e5c;
+  color-scheme: dark;
+}
+.theme-light, .theme-dark { --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent); }
+
+body { margin: 0; font: 14px/1.45 var(--sans); background: #e9e7e5; color: #201f1e; }
+.doc { max-width: 1240px; margin: 0 auto; padding: 24px; }
+.doc h1 { font-size: 20px; margin: 0 0 6px; }
+.doc > p, .doc li { font-size: 13px; color: #444; max-width: 900px; }
+.frame-title { font: 800 11px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: #605e5c; margin: 28px 0 8px; }
+.frame { background: var(--page); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
+.rp { background: var(--surface); border-radius: 8px; padding: 14px 18px 18px; }
+.rp h4.sec { display: flex; gap: 10px; align-items: baseline; margin: 0 0 10px; font: 800 11px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.phone { width: 375px; box-sizing: border-box; }
+.muted { color: var(--muted); } .small { font-size: 12px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ---- the product's stepper and sub-step pills, as in app.css (lines 900-935) ---- */
+.stepper { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); list-style: none; margin: 4px 0 6px; padding: 0; }
+.stepper .stage { position: relative; display: flex; flex-direction: column; align-items: center; min-width: 0; }
+.stepper .stage-name { order: -1; height: 16px; margin: 0 0 6px; font-size: 12px; color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.stepper .stage.current .stage-name, .stepper .stage.problem .stage-name { font-weight: 800; color: var(--text); }
+.stepper .stage::before { content: ""; position: absolute; top: 33px; left: 0; right: 0; height: 3px; background: var(--track); border-radius: 2px; }
+.stepper .stage:first-child::before { left: 50%; }
+.stepper .stage:last-child::before { right: 50%; }
+.stepper .stage.done::before { background: var(--green); }
+.stepper .stage.current::before, .stepper .stage.problem::before { background: linear-gradient(90deg, var(--green) 50%, var(--track) 50%); }
+.stepper .node { position: relative; z-index: 1; width: 19px; height: 19px; margin: 3px 0; border-radius: 50%; border: 3px solid var(--unlit); background: var(--surface); box-sizing: border-box; }
+.stepper .stage.done .node { background: var(--green); border-color: var(--green); }
+.stepper .stage.current .node { background: var(--green); border-color: var(--green); }
+.stepper .stage.problem .node { background: var(--red); border-color: var(--red); box-shadow: 0 0 0 4px var(--surface), 0 0 0 6px color-mix(in srgb, var(--red) 45%, transparent); }
+.substeps { display: flex; flex-direction: column; align-items: stretch; align-self: stretch; gap: 4px; list-style: none; margin: 0; padding: 10px 6px 0; }
+.substeps .sub { position: relative; display: block; max-width: 100%; padding: 2px 8px 2px 19px; border-radius: 10px; background: var(--raised); font-size: 11.5px; line-height: 1.4; color: var(--muted); overflow-wrap: break-word; }
+.substeps .sdot { position: absolute; left: 5px; top: 6px; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--unlit); background: var(--surface); box-sizing: border-box; }
+.substeps .sub.done { color: var(--text); font-weight: 600; }
+.substeps .sub.done .sdot { background: var(--green); border-color: var(--green); }
+.substeps .sub.problem { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); font-weight: 600; }
+.substeps .sub.problem .sdot { background: var(--red); border-color: var(--red); }
+.substeps .sub.off { background: none; border: 1px dashed var(--track); font-style: italic; }
+@media (max-width: 760px) { .stepper { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 14px; } }
+.phone .stepper { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 14px; }
+
+/* mockup only: the open tooltip drawn as the browser shows a title */
+.tip { display: inline-block; margin-top: 8px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--text); font-size: 12px; box-shadow: 0 2px 6px rgba(0,0,0,.18); }
+.note { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<div class="doc">
+  <h1>Task 653: the Gate pill after a fix round</h1>
+  <p>The Pipeline tab of the task panel and the task page draw the stored Gate step with its outcome. Only the Gate pill changes; the stage
+    circles, the track and every other pill stay as task 646 drew them. Sample task: #42 "Add a search box to the list".</p>
+  <ul>
+    <li><b>fixed-after-review / fixed-after-tests</b>: the done pill (green dot, bold text), text "Gate · fixed after review, 1 round"; Implement stays done.</li>
+    <li><b>rejected-after-fix</b>: the red problem pill, text "Gate · rejected after 1 fix round"; Implement is the red stage.</li>
+    <li>The tooltip (title) says what was fixed, or the gate's findings for a rejection, then the time.</li>
+  </ul>
+
+  <!-- ========== Frame 1: light, three outcomes ========== -->
+  <div class="frame-title">Frame 1 · light · fixed after review (Implement done, the draft waits in Merge)</div>
+  <div class="frame theme-light">
+    <div class="rp">
+      <h4 class="sec">Steps</h4>
+      <ol class="stepper" aria-label="Pipeline stages">
+        <li class="stage done"><span class="node"></span><div class="stage-name">Start</div></li>
+        <li class="stage done"><span class="node"></span><div class="stage-name">Qualify</div>
+          <ul class="substeps"><li class="sub done" title="Triage 1 min"><span class="sdot"></span><span class="sname">Triage</span></li></ul></li>
+        <li class="stage done"><span class="node"></span><div class="stage-name">Implement</div>
+          <ul class="substeps">
+            <li class="sub done" title="Implementer 1 6 min"><span class="sdot"></span><span class="sname">Implementer 1</span></li>
+            <li class="sub done" title="Review 1 2 min"><span class="sdot"></span><span class="sname">Review 1</span></li>
+            <li class="sub done" title="Implementer 2 3 min"><span class="sdot"></span><span class="sname">Implementer 2</span></li>
+            <li class="sub done" title="Review 2 2 min"><span class="sdot"></span><span class="sname">Review 2</span></li>
+            <li class="sub done" data-outcome="fixed-after-review" title="Gate: the reviewer asked for changes; 1 fix round fixed them. 4 min"><span class="sdot"></span><span class="sname">Gate · fixed after review, 1 round</span><span class="sr-only"> (done)</span></li>
+            <li class="sub done" title="Publish 20 s"><span class="sdot"></span><span class="sname">Publish</span></li>
+          </ul></li>
+        <li class="stage current"><span class="node"></span><div class="stage-name">Merge</div>
+          <ul class="substeps"><li class="sub" title="Waiting to merge"><span class="sdot"></span><span class="sname">Waiting to merge</span></li>
+            <li class="sub" title="Merge into pool branch"><span class="sdot"></span><span class="sname">Merge into pool branch</span></li></ul></li>
+        <li class="stage pending"><span class="node"></span><div class="stage-name">Verify dev</div>
+          <ul class="substeps"><li class="sub off"><span class="sdot"></span><span class="sname">Not run by the pool</span></li></ul></li>
+        <li class="stage pending"><span class="node"></span><div class="stage-name">Verify prod</div>
+          <ul class="substeps"><li class="sub off"><span class="sdot"></span><span class="sname">Not run by the pool</span></li></ul></li>
+        <li class="stage pending"><span class="node"></span><div class="stage-name">Done</div></li>
+      </ol>
+      <span class="tip">Gate: the reviewer asked for changes; 1 fix round fixed them. 4 min</span>
+      <p class="note">Tooltip of the Gate pill on hover (drawn open here).</p>
+    </div>
+  </div>
+
+  <div class="frame-title">Frame 2 · light · fixed after tests, and rejected after the fix round</div>
+  <div class="frame theme-light">
+    <div class="row2">
+      <div class="rp">
+        <h4 class="sec">Implement · fixed after tests</h4>
+        <ul class="substeps" style="max-width:260px">
+          <li class="sub done"><span class="sdot"></span><span class="sname">Implementer 1</span></li>
+          <li class="sub done"><span class="sdot"></span><span class="sname">Review 1</span></li>
+          <li class="sub done"><span class="sdot"></span><span class="sname">Implementer 2</span></li>
+          <li class="sub done" data-outcome="fixed-after-tests" title="Gate: the build or the tests failed on a clean checkout; 1 fix round fixed them. 5 min"><span class="sdot"></span><span class="sname">Gate · fixed after tests, 1 round</span><span class="sr-only"> (done)</span></li>
+          <li class="sub done"><span class="sdot"></span><span class="sname">Publish</span></li>
+        </ul>
+        <span class="tip">Gate: the build or the tests failed on a clean checkout; 1 fix round fixed them. 5 min</span>
+      </div>
+      <div class="rp">
+        <h4 class="sec">Implement · rejected after the fix round</h4>
+        <ul class="substeps" style="max-width:260px">
+          <li class="sub done"><span class="sdot"></span><span class="sname">Implementer 1</span></li>
+          <li class="sub done"><span class="sdot"></span><span class="sname">Review 1</span></li>
+          <li class="sub done"><span class="sdot"></span><span class="sname">Implementer 2</span></li>
+          <li class="sub done"><span class="sdot"></span><span class="sname">Review 2</span></li>
+          <li class="sub problem" data-outcome="rejected-after-fix" title="Gate: rejected after 1 fix round. 2 tests failed on a clean checkout. 6 min"><span class="sdot"></span><span class="sname">Gate · rejected after 1 fix round</span><span class="sr-only"> (problem)</span></li>
+          <li class="sub"><span class="sdot"></span><span class="sname">Publish</span></li>
+        </ul>
+        <span class="tip">Gate: rejected after 1 fix round. 2 tests failed on a clean checkout. 6 min</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== Frame 3: dark ========== -->
+  <div class="frame-title">Frame 3 · dark · the same three outcomes</div>
+  <div class="frame theme-dark">
+    <div class="rp">
+      <h4 class="sec">Steps</h4>
+      <ol class="stepper" aria-label="Pipeline stages">
+        <li class="stage done"><span class="node"></span><div class="stage-name">Start</div></li>
+        <li class="stage done"><span class="node"></span><div class="stage-name">Qualify</div>
+          <ul class="substeps"><li class="sub done"><span class="sdot"></span><span class="sname">Triage</span></li></ul></li>
+        <li class="stage problem"><span class="node"></span><div class="stage-name">Implement</div>
+          <ul class="substeps">
+            <li class="sub done"><span class="sdot"></span><span class="sname">Implementer 1</span></li>
+            <li class="sub done"><span class="sdot"></span><span class="sname">Review 1</span></li>
+            <li class="sub done"><span class="sdot"></span><span class="sname">Implementer 2</span></li>
+            <li class="sub problem" title="Gate: rejected after 1 fix round. The reviewer still asks for changes. 6 min"><span class="sdot"></span><span class="sname">Gate · rejected after 1 fix round</span><span class="sr-only"> (problem)</span></li>
+            <li class="sub"><span class="sdot"></span><span class="sname">Publish</span></li>
+          </ul></li>
+        <li class="stage pending"><span class="node"></span><div class="stage-name">Merge</div>
+          <ul class="substeps"><li class="sub"><span class="sdot"></span><span class="sname">Waiting to merge</span></li>
+            <li class="sub"><span class="sdot"></span><span class="sname">Merge into pool branch</span></li></ul></li>
+        <li class="stage pending"><span class="node"></span><div class="stage-name">Verify dev</div>
+          <ul class="substeps"><li class="sub off"><span class="sdot"></span><span class="sname">Not run by the pool</span></li></ul></li>
+        <li class="stage pending"><span class="node"></span><div class="stage-name">Verify prod</div>
+          <ul class="substeps"><li class="sub off"><span class="sdot"></span><span class="sname">Not run by the pool</span></li></ul></li>
+        <li class="stage pending"><span class="node"></span><div class="stage-name">Done</div></li>
+      </ol>
+    </div>
+    <div class="row2" style="margin-top:16px">
+      <div class="rp">
+        <h4 class="sec">Implement · fixed after review</h4>
+        <ul class="substeps" style="max-width:260px">
+          <li class="sub done"><span class="sdot"></span><span class="sname">Review 2</span></li>
+          <li class="sub done" title="Gate: the reviewer asked for changes; 1 fix round fixed them. 4 min"><span class="sdot"></span><span class="sname">Gate · fixed after review, 1 round</span></li>
+          <li class="sub done"><span class="sdot"></span><span class="sname">Publish</span></li>
+        </ul>
+      </div>
+      <div class="rp">
+        <h4 class="sec">Implement · fixed after tests</h4>
+        <ul class="substeps" style="max-width:260px">
+          <li class="sub done"><span class="sdot"></span><span class="sname">Implementer 2</span></li>
+          <li class="sub done" title="Gate: the build or the tests failed on a clean checkout; 1 fix round fixed them. 5 min"><span class="sdot"></span><span class="sname">Gate · fixed after tests, 1 round</span></li>
+          <li class="sub done"><span class="sdot"></span><span class="sname">Publish</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== Frame 4: phone 375px ========== -->
+  <div class="frame-title">Frame 4 · 375px phone · light and dark (the stepper wraps to 4 columns, long pills wrap inside)</div>
+  <div style="display:flex; gap:16px; flex-wrap:wrap">
+    <div class="frame theme-light phone">
+      <div class="rp" style="padding:12px 14px">
+        <ol class="stepper" aria-label="Pipeline stages">
+          <li class="stage done"><span class="node"></span><div class="stage-name">Start</div></li>
+          <li class="stage done"><span class="node"></span><div class="stage-name">Qualify</div>
+            <ul class="substeps"><li class="sub done"><span class="sdot"></span><span class="sname">Triage</span></li></ul></li>
+          <li class="stage done"><span class="node"></span><div class="stage-name">Implement</div>
+            <ul class="substeps">
+              <li class="sub done"><span class="sdot"></span><span class="sname">Implementer 2</span></li>
+              <li class="sub done"><span class="sdot"></span><span class="sname">Gate · fixed after review, 1 round</span></li>
+              <li class="sub done"><span class="sdot"></span><span class="sname">Publish</span></li>
+            </ul></li>
+          <li class="stage current"><span class="node"></span><div class="stage-name">Merge</div>
+            <ul class="substeps"><li class="sub"><span class="sdot"></span><span class="sname">Waiting to merge</span></li></ul></li>
+          <li class="stage pending"><span class="node"></span><div class="stage-name">Verify dev</div></li>
+          <li class="stage pending"><span class="node"></span><div class="stage-name">Verify prod</div></li>
+          <li class="stage pending"><span class="node"></span><div class="stage-name">Done</div></li>
+        </ol>
+      </div>
+    </div>
+    <div class="frame theme-dark phone">
+      <div class="rp" style="padding:12px 14px">
+        <ol class="stepper" aria-label="Pipeline stages">
+          <li class="stage done"><span class="node"></span><div class="stage-name">Start</div></li>
+          <li class="stage done"><span class="node"></span><div class="stage-name">Qualify</div>
+            <ul class="substeps"><li class="sub done"><span class="sdot"></span><span class="sname">Triage</span></li></ul></li>
+          <li class="stage problem"><span class="node"></span><div class="stage-name">Implement</div>
+            <ul class="substeps">
+              <li class="sub done"><span class="sdot"></span><span class="sname">Implementer 2</span></li>
+              <li class="sub problem"><span class="sdot"></span><span class="sname">Gate · rejected after 1 fix round</span></li>
+              <li class="sub"><span class="sdot"></span><span class="sname">Publish</span></li>
+            </ul></li>
+          <li class="stage pending"><span class="node"></span><div class="stage-name">Merge</div></li>
+          <li class="stage pending"><span class="node"></span><div class="stage-name">Verify dev</div></li>
+          <li class="stage pending"><span class="node"></span><div class="stage-name">Verify prod</div></li>
+          <li class="stage pending"><span class="node"></span><div class="stage-name">Done</div></li>
+        </ol>
+      </div>
+    </div>
+  </div>
+
+  <div class="frame-title">Unchanged cases</div>
+  <div class="frame theme-light">
+    <div class="rp">
+      <ul class="substeps" style="max-width:520px">
+        <li class="sub done"><span class="sdot"></span><span class="sname">Gate</span> <span class="muted small" style="font-weight:400">— passed with no fix round: the plain pill, as today</span></li>
+        <li class="sub problem"><span class="sdot"></span><span class="sname">Gate</span> <span class="small" style="font-weight:400">— rejected with no fix round (size, paths, risk): the plain red pill, as today</span></li>
+        <li class="sub"><span class="sdot"></span><span class="sname">Gate</span> <span class="muted small" style="font-weight:400">— not reached yet: pending, as today</span></li>
+      </ul>
+    </div>
+  </div>
+</div>
+</body>
+</html>

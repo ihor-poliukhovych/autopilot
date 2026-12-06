@@ -23,9 +23,8 @@ public static class ClaudeResultParser
         {
             string raw = stdout.Trim().Length > 0 ? stdout : stderr;
             string what = stdout.Trim().Length > 0 ? "output that is not a Claude Code JSON result" : "no output";
-            return Failure(
-                $"Claude Code exited with code {exitCode} and {what}. First {MaxRawOutputInError} characters: {Truncate(raw)}",
-                duration);
+            string text = $"Claude Code exited with code {exitCode} and {what}. First {MaxRawOutputInError} characters: {Truncate(raw)}";
+            return Failure(text, duration, KindOf(text, AgentFailureKind.Protocol));
         }
 
         using (document)
@@ -45,18 +44,22 @@ public static class ClaudeResultParser
                     : null;
 
             string? error = null;
+            AgentFailureKind? kind = null;
             if (isError || !string.Equals(subtype, "success", StringComparison.Ordinal))
             {
                 string terminal = GetString(root, "terminal_reason") is { Length: > 0 } t ? $", {t}" : string.Empty;
                 error = $"Claude Code reported an error ({(subtype.Length > 0 ? subtype : "no subtype")}{terminal}): {Truncate(resultText)}";
+                kind = KindOf(error, AgentFailureKind.Other);
             }
             else if (exitCode != 0)
             {
                 error = $"Claude Code exited with code {exitCode}. {Truncate(stderr)}".TrimEnd();
+                kind = KindOf(error, AgentFailureKind.Other);
             }
             else if (expectStructuredOutput && structured is null)
             {
                 error = "Claude Code finished without structured_output although a JSON schema was given.";
+                kind = AgentFailureKind.Protocol;
             }
 
             return new AgentRunResult(
@@ -68,7 +71,8 @@ public static class ClaudeResultParser
                 duration,
                 model,
                 error,
-                ParseCost(root));
+                ParseCost(root),
+                kind);
         }
     }
 
@@ -78,8 +82,27 @@ public static class ClaudeResultParser
             ? value
             : null;
 
-    public static AgentRunResult Failure(string error, TimeSpan duration) =>
-        new(false, string.Empty, null, 0, TokenUsage.Zero, duration, null, error);
+    public static AgentRunResult Failure(string error, TimeSpan duration, AgentFailureKind kind = AgentFailureKind.Other) =>
+        new(false, string.Empty, null, 0, TokenUsage.Zero, duration, null, error, Kind: kind);
+
+    /// <summary>The kind of a failure text: usage limit, sign-in, otherwise <paramref name="fallback"/>.</summary>
+    internal static AgentFailureKind KindOf(string error, AgentFailureKind fallback)
+    {
+        if (Autopilot.Core.Evals.UsageLimit.IsUsageLimit(error))
+        {
+            return AgentFailureKind.UsageLimit;
+        }
+
+        string? reason = Autopilot.Core.Evals.InfrastructureErrors.Classify(error);
+        if (Autopilot.Core.Evals.InfrastructureErrors.IsAccountProblem(reason))
+        {
+            return AgentFailureKind.Auth;
+        }
+
+        // Another infrastructure text (overloaded, rate limit, could not start): Protocol would hide it from the
+        // text check, so the kind stays Other and the text check still sees it.
+        return reason is not null && fallback == AgentFailureKind.Protocol ? AgentFailureKind.Other : fallback;
+    }
 
     private static JsonDocument? TryParseResultObject(string stdout)
     {

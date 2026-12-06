@@ -100,6 +100,16 @@ internal static class PoolUnattendedCommands
             return ExitCodes.Failure;
         }
 
+        if (integration.LastCarry.Carried.Count > 0)
+        {
+            await context.Out.WriteLineAsync($"Carried into {branch}: task {string.Join(", task ", integration.LastCarry.Carried)} (merged earlier into an integration branch that never reached the base branch).").ConfigureAwait(false);
+        }
+
+        foreach (var (carryId, carryReason) in integration.LastCarry.PutBack)
+        {
+            await context.Out.WriteLineAsync($"Put back in the pool: task {carryId}. The carry into {branch} failed: {carryReason}").ConfigureAwait(false);
+        }
+
         var state = new PoolStateStore(workspace, project.Key);
         Autopilot.Core.Pipeline.AutopilotPipeline pipeline;
         try

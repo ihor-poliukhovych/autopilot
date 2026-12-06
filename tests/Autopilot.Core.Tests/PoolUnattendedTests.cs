@@ -913,6 +913,42 @@ public sealed class PoolUnattendedTests : IDisposable
         Assert.Null(_state.CurrentPause());
     }
 
+    [Fact]
+    public async Task A_usage_limit_kind_with_neutral_text_pauses_the_pool_as_a_usage_limit()
+    {
+        Add("1", "2");
+        var calls = 0;
+        Task<ImplementResult> Implement(string id)
+        {
+            calls++;
+            return Task.FromResult(Result(id, ImplementOutcome.Failed, "The run ended early.") with { Kind = AgentFailureKind.UsageLimit });
+        }
+
+        var first = await RunAsync(Implement);
+
+        Assert.NotNull(first.StoppedBecause);
+        var pause = _state.CurrentPause();
+        Assert.NotNull(pause);
+        Assert.True(pause!.IsUsageLimit);
+        Assert.Equal(1, calls);
+        Assert.Equal(["1", "2"], _pool.List().Select(e => e.WorkItemId));
+    }
+
+    [Fact]
+    public void A_timeout_kind_with_limit_like_text_is_not_an_infrastructure_failure()
+    {
+        Assert.False(AgentFailure.Describe("You have hit your limit", AgentFailureKind.Timeout).Environment);
+    }
+
+    [Fact]
+    public void A_null_kind_describes_a_failure_by_its_text_as_before()
+    {
+        Assert.True(AgentFailure.Describe("You have hit your limit").Environment);
+        Assert.False(AgentFailure.Describe("compile error").Environment);
+        Assert.True(AgentFailure.Describe("compile error", AgentFailureKind.Auth).SignIn);
+        Assert.True(AgentFailure.Describe("whatever", AgentFailureKind.UsageLimit).Environment);
+    }
+
     // The text Claude Code printed on 29 Nov 2026, when the pool swept its queue instead of pausing (task 569).
     private const string FiveHourLimit = "Claude Code reported an error (success, api_error): You've hit your 5-hour limit · resets 7pm (Europe/Warsaw)";
 
