@@ -92,6 +92,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0058](0058-a-continued-attempt-starts-from-green-only-when-a-check-failed-after-it.md) | A continued attempt starts from the green commit only when a check failed after it | accepted | 2026-12-06 |
 | [0059](0059-in-autopilot-mode-the-master-decides-the-process-improvement-inbox-question.md) | In Autopilot mode the master decides the process-improvement Inbox question | accepted | 2026-12-06 |
 | [0063](0063-in-autopilot-mode-the-master-closes-the-junk-the-weekly-check-finds.md) | In Autopilot mode the master closes the junk the weekly check finds | accepted | 2026-12-06 |
+| [0065](0065-tasks-merged-into-an-unfinished-integration-branch-are-carried-into-the-next-one.md) | Tasks merged into an unfinished integration branch are carried into the next one | proposed | 2026-12-06 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number
