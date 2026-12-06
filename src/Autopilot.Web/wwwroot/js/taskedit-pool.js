@@ -32,10 +32,10 @@ export function PoolCard({ state = {}, dirty = false, projectKey, onAdd, onRemov
       el.append(h('div', { class: 'te-pool-row' },
         h('span', { class: 'chip warn te-parked' }, 'Parked'),
         s.parkReason ? h('span', { class: 'te-park-reason' }, s.parkReason) : null));
-      el.append(h('button', { type: 'button', class: 'sm te-unpark', onclick: () => onUnpark && onUnpark() }, 'Unpark'));
+      el.append(h('button', { type: 'button', class: 'bt te-unpark', onclick: () => onUnpark && onUnpark() }, 'Unpark'));
     } else if (s.inPool) {
       el.append(h('p', { class: 'te-pool-pos' }, `Position ${s.position} of ${s.total}`));
-      el.append(h('button', { type: 'button', class: 'sm te-remove', onclick: () => onRemove && onRemove() }, 'Remove'));
+      el.append(h('button', { type: 'button', class: 'bt te-remove', onclick: () => onRemove && onRemove() }, 'Remove'));
     } else {
       el.append(h('p', { class: 'te-pool-empty' }, 'Not in the pool'));
       el.append(h('button', { type: 'button', class: 'bt p te-add',

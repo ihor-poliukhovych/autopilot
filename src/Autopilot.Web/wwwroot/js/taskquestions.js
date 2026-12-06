@@ -50,7 +50,7 @@ function changeAnswer(q, ctx) {
         if (ctx.onChanged) await ctx.onChanged();
       } catch (e) { toast(e.message, true); }
     }) }, 'Save answer');
-    holder.replaceChildren(text, h('div', { class: 'row' }, save, h('button', { type: 'button', class: 'sm', onclick: () => holder.replaceChildren(button) }, 'Cancel')));
+    holder.replaceChildren(text, h('div', { class: 'row' }, save, h('button', { type: 'button', class: 'bt', onclick: () => holder.replaceChildren(button) }, 'Cancel')));
   } }, 'Change the answer');
   holder.append(button);
   return holder;

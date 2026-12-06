@@ -72,6 +72,44 @@ public sealed class PanelButtonSystemTests
     }
 
     [Fact]
+    public void Buttons_drawn_only_in_some_states_are_in_the_bt_system_too()
+    {
+        // An active job (Stop), an answered question with its change form open (Cancel), and the pool and triage cards of the editor.
+        var r = Run("""
+            const view = await taskTab(7);
+            const jobs = [{ job: { id: 3, workItemId: 7, status: 'running', isActive: true, step: 'Implement', startedAt: '2026-12-06T10:00:00Z' }, logTail: 'out' }];
+            const steps = { questions: [{ question: 'Which database?', answer: 'Postgres', askedAt: '2026-12-05T10:00:00Z', answeredAt: '2026-12-05T11:00:00Z' }], cost: null, log: [], stages: [], models: [] };
+            const p = detailPanel('k', items[0], card(), { tab: 'progress' }, () => {}, jobs, async () => {}, steps, null, { from: 'tasks', taskTab: view, hash: null, onClose: () => {} });
+            const stop = find(p, e => e.attrs['data-action'] === 'stop-job').length;
+            const change = find(p, e => e.attrs['data-action'] === 'change-answer')[0];
+            change.listeners.click({ currentTarget: change });
+            const cancelForm = find(p, e => e.tag === 'button' && text(e) === 'Cancel').length;
+            const panelPlain = notBt(p);
+            const panelBanned = banned(p);
+            const { PoolCard } = await import('./taskedit-pool.js');
+            const { TriageCard } = await import('./taskedit-triage.js');
+            const pools = [{ parked: true, parkReason: 'x' }, { inPool: true, position: 1, total: 2 }, {}].map(s => PoolCard({ state: s }));
+            const triages = [TriageCard({ triage: { verdict: 'agent-ready', reasons: [], triagedAt: '2026-12-01T10:00:00Z' }, textChangedAt: '2026-12-02T10:00:00Z' }), TriageCard({ triage: null })];
+            const all = h('div', {}, ...pools, ...triages);
+            console.log(JSON.stringify({ stop, change: !!change, cancelForm, panelPlain, panelBanned,
+              cards: buttonsOf(all).map(e => classes(e).join('.')), cardPlain: notBt(all), cardBanned: banned(all) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(1, v.GetProperty("stop").GetInt32());
+        Assert.Equal(1, v.GetProperty("cancelForm").GetInt32());
+        Assert.True(v.GetProperty("panelPlain").GetArrayLength() == 0, "outside .bt: " + v.GetProperty("panelPlain"));
+        Assert.True(v.GetProperty("panelBanned").GetArrayLength() == 0, "banned: " + v.GetProperty("panelBanned"));
+        var cards = v.GetProperty("cards").EnumerateArray().Select(x => x.GetString()!).ToList();
+        Assert.True(cards.Count >= 7, "pool and triage cards drew " + cards.Count + " buttons");
+        Assert.Contains(cards, c => c.Contains("te-unpark"));
+        Assert.Contains(cards, c => c.Contains("te-remove"));
+        Assert.Contains(cards, c => c.Contains("te-add-anyway"));
+        Assert.Contains(cards, c => c.Contains("te-triage-again"));
+        Assert.True(v.GetProperty("cardPlain").GetArrayLength() == 0, "outside .bt: " + v.GetProperty("cardPlain"));
+        Assert.True(v.GetProperty("cardBanned").GetArrayLength() == 0, "banned: " + v.GetProperty("cardBanned"));
+    }
+
+    [Fact]
     public void No_button_of_the_group_panel_carries_a_banned_class_also_after_its_forms_open()
     {
         var r = Run("""
