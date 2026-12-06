@@ -4,7 +4,7 @@ kind: feature
 tags: [testing, git, performance, windows]
 status: current
 updated: 2026-12-06
-sources: [D-098]
+sources: [D-098, D-099]
 roles: [implementer, reviewer]
 ---
 # Test repositories are copied from templates
@@ -42,6 +42,15 @@ between the two runs, so this pair is rough.
 
 The whole project gains least: pipeline, eval and pool tests spend most of their `git` calls in the product, and the
 computer was saturated by the pool during the runs.
+
+## End-to-end classes left out of a local run (D-099)
+
+The 19 classes that run the whole pipeline, a pool run or an eval run have `[Trait("Category", "E2E")]`. A local run
+while working may use `dotnet test --filter "Category!=E2E"`; CI and the run before a push take every test
+(`docs/TESTING.md`, "End-to-end tests").
+
+Measured at the same time on the same computer: `main` with every test took 16 m 19 s (778 tests); this branch
+without the end-to-end classes took 6 m 11 s (583 tests).
 
 ## Rejected
 
