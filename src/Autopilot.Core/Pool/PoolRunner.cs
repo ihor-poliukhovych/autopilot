@@ -1398,6 +1398,9 @@ public sealed class PoolRunner(
                         var made = await new ProcessImprovementReview(state, pool, inboxTasks, _options.Config, clock, inboxMaster)
                             .RunAsync((w, k) => Reserve(w, k, pause: false), decisionLimit, token).ConfigureAwait(false);
                         lock (decisions) { decisions.AddRange(made); }
+                        var checks = await new WeeklyCheckReview(state, pool, inboxTasks, _options.Config, clock, inboxMaster)
+                            .RunAsync((w, k) => Reserve(w, k, pause: false), decisionLimit, token).ConfigureAwait(false);
+                        lock (decisions) { decisions.AddRange(checks); }
                     }
                 }
                 catch (Exception)

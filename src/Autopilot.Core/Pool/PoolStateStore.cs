@@ -19,6 +19,9 @@ public static class DecisionKinds
 
     /// <summary>The master's answer to "Should this process improvement go into the pool?" (see <see cref="ProcessImprovementReview"/>).</summary>
     public const string ProcessImprovement = "process-improvement";
+
+    /// <summary>The master closed or kept a task after the weekly check (see <see cref="WeeklyCheckReview"/>).</summary>
+    public const string WeeklyCheck = "weekly-check";
 }
 
 /// <summary>One thing the pool master decided: the task, the question, the answer and why.</summary>
@@ -128,6 +131,8 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     // A process-improvement decision is stored the same way.
     private const string ProcessImprovementMarker = "@process-improvement";
 
+    private const string WeeklyCheckMarker = "@weekly-check";
+
     public PoolDecision AddDecision(string workItemId, string kind, string question, string answer, string reason, string? category, DateTimeOffset at, bool selfAnsweredForHuman = false)
     {
         var marker = kind switch
@@ -136,6 +141,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             DecisionKinds.BudgetEnd => BudgetEndMarker,
             DecisionKinds.Signal => SignalMarker,
             DecisionKinds.ProcessImprovement => ProcessImprovementMarker,
+            DecisionKinds.WeeklyCheck => WeeklyCheckMarker,
             _ => null,
         };
         using var connection = workspace.Open();
@@ -194,6 +200,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             BudgetEndMarker => DecisionKinds.BudgetEnd,
             SignalMarker => DecisionKinds.Signal,
             ProcessImprovementMarker => DecisionKinds.ProcessImprovement,
+            WeeklyCheckMarker => DecisionKinds.WeeklyCheck,
             _ => null,
         };
         return new(r.GetInt64(0), r.GetString(1), kind ?? r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), kind is not null ? null : category,
