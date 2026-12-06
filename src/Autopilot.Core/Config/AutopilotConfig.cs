@@ -14,14 +14,30 @@ public sealed record AutopilotConfig
     /// <summary>Branch that agent branches start from and that draft PRs target.</summary>
     public string BaseBranch { get; init; } = "main";
 
+    /// <summary>Git remote that the base branch is compared with and published to. Default "origin".</summary>
+    public string Remote { get; init; } = "origin";
+
+    /// <summary>
+    /// Fetch <c>&lt;remote&gt;/&lt;baseBranch&gt;</c> (<c>git fetch &lt;remote&gt; &lt;base&gt;</c>) before triage, implement and a pool
+    /// run, so the base is not stale. A failed fetch is a warning in the run log. Default true; false never fetches.
+    /// </summary>
+    public bool FetchBeforeRun { get; init; } = true;
+
     /// <summary>Prefix for agent branches, followed by the work item id.</summary>
     public string BranchPrefix { get; init; } = "autopilot/";
 
     /// <summary>
     /// How the agent's commits and draft pull request titles are worded: "conventional" (a Conventional
-    /// Commits subject, accepted by the usual commit-msg hooks) or "plain" (<c>&lt;id&gt;: &lt;title&gt;</c>).
+    /// Commits subject, accepted by the usual commit-msg hooks), "id-conventional" (the same with the task id
+    /// first, <c>#784 fix(gate): subject</c>) or "plain" (<c>&lt;id&gt;: &lt;title&gt;</c>).
     /// </summary>
     public string CommitStyle { get; init; } = CommitStyles.Conventional;
+
+    /// <summary>
+    /// When true, the commits the pool makes lose agent trailers: Co-Authored-By lines and "Generated with" lines.
+    /// Default false: messages stay as they are. Commits already made are never rewritten.
+    /// </summary>
+    public bool StripAgentTrailers { get; init; }
 
     /// <summary>
     /// Optional branch name template with {id}, {slug}, {subject}, {type}, {title}; must contain {id}.
@@ -48,6 +64,9 @@ public sealed record AutopilotConfig
     /// <summary>The tracker field the target branch is read from, for example "iteration". Unset: not used.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? TargetBranchField { get; init; }
+
+    /// <summary>The releases the project defines by hand (name, target branch, iteration, dates, state). Empty: no releases.</summary>
+    public ReleasesConfig Releases { get; init; } = new();
 
     /// <summary>Project-wide model for every role (a known model id). Unset: the built-in default of the role.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -116,7 +135,13 @@ public sealed record AutopilotConfig
     /// <summary>Tasks that come from outside: GitHub issues (off by default).</summary>
     public IntakeConfig Intake { get; init; } = new();
 
+    /// <summary>Tells another system about task changes with a command. Off until <c>sync.onChange.command</c> is set.</summary>
+    public SyncConfig Sync { get; init; } = new();
+
     public GateConfig Gate { get; init; } = new();
+
+    /// <summary>Approval policy by risk tier. Missing: the default tiers.</summary>
+    public ApprovalConfig Approval { get; init; } = new();
 
     public RolesConfig Roles { get; init; } = new();
 
@@ -127,6 +152,41 @@ public sealed record AutopilotConfig
     public ReviewGuideConfig ReviewGuide { get; init; } = new();
 
     public ModulesConfig Modules { get; init; } = new();
+
+    /// <summary>The optional second-opinion reviewer: off by default.</summary>
+    public SecondOpinionConfig SecondOpinion { get; init; } = new();
+
+    /// <summary>Where the project keeps its architecture decision records (markdown files). Read by the Decisions page.</summary>
+    public AdrConfig Adr { get; init; } = new();
+}
+
+/// <summary>The architecture decision records of the project: one markdown file per decision in <see cref="Path"/>.</summary>
+public sealed record AdrConfig
+{
+    public const string DefaultPath = "docs/adr";
+
+    /// <summary>Folder of the ADR files, relative to the project root. Never outside the project.</summary>
+    public string Path { get; init; } = DefaultPath;
+}
+
+/// <summary>
+/// The second-opinion reviewer: a read-only agent on a different model that reads the finished change after the review and
+/// lists findings with cited lines. It is advice for the person only: it never changes the verdict, never edits a file and
+/// never blocks the gate. It runs only when the task's triage risk is at least <see cref="MinRisk"/>, so it is off for most tasks.
+/// </summary>
+public sealed record SecondOpinionConfig
+{
+    /// <summary>Off by default. When true, <see cref="Model"/> must be set.</summary>
+    public bool Enabled { get; init; }
+
+    /// <summary>The lowest triage risk that gets a second opinion. High by default, so only the riskiest tasks pay for it.</summary>
+    public RiskLevel MinRisk { get; init; } = RiskLevel.High;
+
+    /// <summary>The model of the second opinion. It must differ from the reviewer's model: a second opinion on the same model shares its blind spots.</summary>
+    public string? Model { get; init; }
+
+    /// <summary>The most findings kept; the rest are dropped.</summary>
+    public const int MaxFindings = 5;
 }
 
 public sealed record MergeConfig
@@ -156,7 +216,10 @@ public static class CommitStyles
     public const string Conventional = "conventional";
     public const string Plain = "plain";
 
-    public static IReadOnlyList<string> All { get; } = [Conventional, Plain];
+    /// <summary>The task id first, then a Conventional Commits header: <c>#784 fix(gate): subject</c>, with no <c>Refs:</c> footer.</summary>
+    public const string IdConventional = "id-conventional";
+
+    public static IReadOnlyList<string> All { get; } = [Conventional, Plain, IdConventional];
 }
 
 public static class TrustLevels
@@ -205,6 +268,19 @@ public sealed record GateConfig
 
     /// <summary>Where the gate reads test counts from. Default: detect the format from the files found.</summary>
     public TestReportConfig TestReport { get; init; } = new();
+
+    /// <summary>The default of <see cref="CommandTimeoutMinutes"/>.</summary>
+    public const int DefaultCommandTimeoutMinutes = 30;
+
+    /// <summary>
+    /// How long one gate command (setup, build, or one test run) may take on a clean checkout. A command that runs out of it
+    /// is an infrastructure stop, not a task failure. Null means <see cref="DefaultCommandTimeoutMinutes"/>.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? CommandTimeoutMinutes { get; init; }
+
+    /// <summary>The timeout of one gate command: the project's <see cref="CommandTimeoutMinutes"/> or the default.</summary>
+    public TimeSpan CommandTimeout() => TimeSpan.FromMinutes(CommandTimeoutMinutes ?? DefaultCommandTimeoutMinutes);
 }
 
 public sealed record TestReportConfig

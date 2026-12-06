@@ -13,9 +13,15 @@ public static class AgentRunRoles
     public const string Implementer = "implementer";
     public const string Reviewer = "reviewer";
 
+    /// <summary>The optional read-only second opinion on another model, after the review. Advice only.</summary>
+    public const string SecondOpinion = "second-opinion";
+
     /// <summary>The implementer run that resolves a merge conflict with the moved base branch.</summary>
     public const string Conflicts = "conflicts";
     public const string Gate = "gate";
+
+    /// <summary>commands.setup run in the implementer's worktree before the first agent turn (no agent, no tokens).</summary>
+    public const string Setup = "setup";
     public const string Publish = "publish";
     public const string Merge = "merge";
     public const string Master = "master";
@@ -26,11 +32,14 @@ public static class AgentRunRoles
     /// <summary>The Spec step: requirements, UX and UI requirements and the mockup of a task, before the implementer.</summary>
     public const string Spec = "spec";
 
+    /// <summary>The goal check (D-071): Autopilot runs the command a person stored on the task; one step per round, no agent.</summary>
+    public const string GoalCheck = "goal-check";
+
     /// <summary>The optional model step that words the review guide, before publish.</summary>
     public const string ReviewGuide = "review-guide";
 
     /// <summary>True for a step that runs no agent and so has no tokens and no cost.</summary>
-    public static bool IsHarnessStep(string role) => role is Gate or Publish or Merge;
+    public static bool IsHarnessStep(string role) => role is Gate or Publish or Merge or GoalCheck or Setup;
 }
 
 /// <summary>One stored step of a task's run. <see cref="EndedAt"/> is null while it runs.</summary>
@@ -56,7 +65,7 @@ public sealed record AgentRunRecord(
     /// <summary>An agent step the account's usage limit ended: it is paused, not failed. A harness step is never one.</summary>
     public bool StoppedByUsageLimit =>
         Succeeded == false
-        && Role is AgentRunRoles.Triage or AgentRunRoles.RedTest or AgentRunRoles.Implementer or AgentRunRoles.Reviewer or AgentRunRoles.Conflicts or AgentRunRoles.Master
+        && Role is AgentRunRoles.Triage or AgentRunRoles.RedTest or AgentRunRoles.Implementer or AgentRunRoles.Reviewer or AgentRunRoles.SecondOpinion or AgentRunRoles.Conflicts or AgentRunRoles.Master
         && Evals.UsageLimit.IsUsageLimit(Error);
 
     /// <summary>A step that did not run: it ended with no result, and <see cref="Error"/> holds the reason.</summary>
@@ -167,6 +176,14 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
         using var connection = Open();
         return Db.Query(connection, Read,
             $"SELECT {Columns} FROM agent_runs WHERE project_key = $k AND pipeline_run_id = $p ORDER BY started_at, id", ("$k", projectKey), ("$p", pipelineRunId));
+    }
+
+    /// <summary>Every step of the project, oldest first (the Insights panel).</summary>
+    public IReadOnlyList<AgentRunRecord> All()
+    {
+        using var connection = Open();
+        return Db.Query(connection, Read,
+            $"SELECT {Columns} FROM agent_runs WHERE project_key = $k ORDER BY started_at, id", ("$k", projectKey));
     }
 
     /// <summary>The summed reported cost of every task that has one, in one read (the Pipeline table's COST column).</summary>

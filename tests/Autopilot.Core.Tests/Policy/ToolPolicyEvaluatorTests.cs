@@ -52,6 +52,52 @@ public class ToolPolicyEvaluatorTests
         Assert.True(Eval(call, policy, callNumber: 10_000).Allowed);
     }
 
+    [Fact]
+    public void Skill_is_a_known_tool_that_a_role_gets_only_when_its_list_names_it()
+    {
+        Assert.Contains("Skill", ToolPolicyEvaluator.KnownTools);
+        var call = Call("Skill", new { skill = "docs" });
+
+        Assert.True(Eval(call, Policy(tools: ["Read", "Skill"])).Allowed);
+        Assert.Contains("not allowed", Eval(call, Policy(tools: ["Read"])).Reason, StringComparison.Ordinal);
+    }
+
+    private static readonly string Extra = Path.Combine(Path.GetTempPath(), "autopilot-policy-tests", "extra");
+
+    private static ToolPolicy ScheduledPolicy() => Policy(tools: ["Read", "Write", "Edit", "Glob", "mcp__diag"], writable: ["**"]) with { ExtraFolders = [Extra] };
+
+    [Fact]
+    public void An_extra_folder_allows_a_write_inside_it()
+    {
+        Allowed(Eval(Call("Write", new { file_path = Path.Combine(Extra, "reports", "a.md"), content = "x" }), ScheduledPolicy()));
+    }
+
+    [Theory]
+    [InlineData("other-folder/a.md")]
+    [InlineData("../extra-sibling/a.md")]
+    public void A_path_outside_the_worktree_and_the_extra_folders_is_denied(string relativeToExtra)
+    {
+        var path = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Extra)!, relativeToExtra));
+        Assert.False(Eval(Call("Write", new { file_path = path, content = "x" }), ScheduledPolicy()).Allowed);
+    }
+
+    [Fact]
+    public void A_dot_dot_escape_out_of_an_extra_folder_is_denied()
+    {
+        var escape = Extra + Path.DirectorySeparatorChar + ".." + Path.DirectorySeparatorChar + "secret.txt";
+        Assert.False(Eval(Call("Write", new { file_path = escape, content = "x" }), ScheduledPolicy()).Allowed);
+        Assert.False(Eval(Call("Read", new { file_path = escape }), ScheduledPolicy()).Allowed);
+    }
+
+    [Fact]
+    public void A_server_entry_allows_that_servers_tools_and_not_another_servers()
+    {
+        var policy = ScheduledPolicy();
+        Allowed(Eval(Call("mcp__diag__search", new { query = "x" }), policy));
+        Assert.False(Eval(Call("mcp__other__search", new { query = "x" }), policy).Allowed);
+        Assert.False(Eval(Call("mcp__diagnostics__search", new { query = "x" }), policy).Allowed);
+    }
+
     private static void Allowed(PolicyDecision decision)
     {
         Assert.True(decision.Allowed, decision.Reason);
@@ -467,6 +513,48 @@ public class ToolPolicyEvaluatorTests
         {
             LinkHelper.DeleteTree(root);
         }
+    }
+
+    [Theory]
+    [InlineData("git rm src/Old.cs")]
+    [InlineData("git rm -q src/Old.cs tests/OldTests.cs")]
+    [InlineData("git rm --quiet -- src/Old.cs")]
+    public void The_implementer_may_git_rm_files_inside_its_writable_paths(string command)
+    {
+        // The implementer can write or empty these files with Write, so removing them is the same right (a reviewer asked to
+        // delete a leftover file and the run looped because no tool could do it).
+        var decision = Eval(Call("Bash", new { command }));
+
+        Assert.True(decision.Allowed, decision.Reason);
+    }
+
+    [Theory]
+    [InlineData("git rm docs/Old.md", "outside the writable paths")]
+    [InlineData("git rm .autopilot/autopilot.json", "protected")]
+    [InlineData("git rm -r src", "-r")]
+    [InlineData("git rm --cached src/Old.cs", "--cached")]
+    [InlineData("git rm -f src/Old.cs", "-f")]
+    [InlineData("git rm src/*.cs", "pattern")]
+    [InlineData("git rm src", "needs files")]
+    [InlineData("git rm ../outside/Old.cs", "..")]
+    [InlineData("git rm src/sub/../Old.cs", "..")]
+    [InlineData("git rm", "needs files")]
+    [InlineData("git rm src/Old.cs; git push", "")]
+    public void A_git_rm_outside_the_writable_files_or_with_other_options_is_denied(string command, string because)
+    {
+        Directory.CreateDirectory(Path.Combine(Root, "src"));
+        var decision = Eval(Call("Bash", new { command }));
+
+        Assert.False(decision.Allowed);
+        Assert.Contains(because, decision.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_role_that_cannot_write_may_not_git_rm()
+    {
+        var reviewer = Policy(tools: ["Read", "Grep", "Glob", "Bash"], writable: []);
+
+        Assert.False(Eval(Call("Bash", new { command = "git rm src/Old.cs" }), reviewer).Allowed);
     }
 }
 

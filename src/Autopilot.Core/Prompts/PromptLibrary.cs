@@ -21,7 +21,9 @@ public static class PromptLibrary
         IReadOnlyList<string>? protectedPaths = null,
         ProjectContext? context = null,
         IReadOnlyList<TriageDependency>? dependencies = null,
-        IReadOnlyList<TaskQuestion>? earlierAnswers = null)
+        IReadOnlyList<TaskQuestion>? earlierAnswers = null,
+        GateConfig? gate = null,
+        TaskBranchWork? branchWork = null)
     {
         var text = new StringBuilder();
         text.AppendLine("Triage this work item.");
@@ -30,8 +32,61 @@ public static class PromptLibrary
         AppendEarlierAnswers(text, earlierAnswers ?? []);
         AppendDependencies(text, dependencies ?? []);
         AppendPathRules(text, riskPaths ?? [], protectedPaths ?? []);
+        if (gate is not null)
+        {
+            text.AppendLine(SizeLimitsSection(gate));
+        }
+
+        if (branchWork is not null)
+        {
+            text.AppendLine(BranchWorkSection(branchWork));
+        }
+
         text.Append(context?.Render(AgentRole.Triage));
         return text.ToString();
+    }
+
+    /// <summary>Work an earlier run already committed on the task branch: its tip, and the files it changed against the base.</summary>
+    public sealed record TaskBranchWork(string Branch, string Commit, IReadOnlyList<string> Files);
+
+    /// <summary>
+    /// Tells triage that it reads the task branch, not the base, and which files that branch already changed, so it judges
+    /// what is left instead of reporting done work as missing.
+    /// </summary>
+    public static string BranchWorkSection(TaskBranchWork work)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        var text = new StringBuilder();
+        text.AppendLine("## Work already on the task branch");
+        text.AppendLine();
+        text.AppendLine($"An earlier run already committed work on `{work.Branch}`. The code you read is that branch, not the base branch. It changed these files against the base:");
+        foreach (var file in work.Files.Take(MaxBranchWorkFiles))
+        {
+            text.AppendLine($"- {file}");
+        }
+
+        if (work.Files.Count > MaxBranchWorkFiles)
+        {
+            text.AppendLine($"- ... and {work.Files.Count - MaxBranchWorkFiles} more");
+        }
+
+        text.AppendLine();
+        text.AppendLine("Judge what is still left against the acceptance tests. Do not report as missing what this branch already has; say what it already covers.");
+        return text.ToString();
+    }
+
+    private const int MaxBranchWorkFiles = 40;
+
+    /// <summary>
+    /// The size one round may change, so triage plans slices only past it (D-097): a big pull request in one round is
+    /// faster than slices, which each cost an agent run and a test run.
+    /// </summary>
+    public static string SizeLimitsSection(GateConfig gate)
+    {
+        ArgumentNullException.ThrowIfNull(gate);
+        return "## Size limits of one round\n\n" +
+            $"One round may change up to {gate.MaxFilesChanged} files and {gate.MaxSourceLinesChanged} lines outside tests; tests do not count. " +
+            "Leave `slices` empty when the change fits these limits, however big the pull request gets.\n";
     }
 
     /// <summary>The rule triage applies to a question a person already answered on this task.</summary>
@@ -214,6 +269,7 @@ public static class PromptLibrary
                 : "This is the first slice: the tracer bullet through every layer the item touches.");
             text.AppendLine("Do only this slice; later slices come in their own rounds. When you finish, the build and the tests must pass: the harness runs them before the next slice starts. Answer with a self-review of this slice.");
             text.AppendLine("If this slice is too big to finish in one round, do not fail it and do not leave it half done: split it. Finish what already builds and passes, and give `replan` in your answer with the slices that replace this one and every later one (at least two, each a thin end-to-end change). The harness runs the plan you gave.");
+            text.AppendLine("If earlier slices already met the goal of this slice and nothing is left to change, do not invent a change: give `alreadyDone` in your answer with the reason and the evidence (file and line in the code). The harness checks the evidence and runs the build and the tests before it counts the slice as done.");
             if (slice.ReplanReason is { Length: > 0 } replanned)
             {
                 text.AppendLine($"The round before found this slice too big and split it ({replanned}). What it did so far is in this worktree, not committed yet: keep it if it is right, and finish only this smaller slice.");
@@ -516,6 +572,29 @@ public static class PromptLibrary
             text.Append(rules);
         }
 
+        return text.ToString();
+    }
+
+    /// <summary>The system prompt of the second-opinion reviewer.</summary>
+    public static string SecondOpinionSystemPrompt() => ReadResource("second-opinion.md");
+
+    public static string SecondOpinionSchema() => ReadResource("second-opinion.schema.json");
+
+    /// <summary>The prompt of the second opinion: the work item and the diff, nothing from the first review, so the read stays independent.</summary>
+    public static string SecondOpinionPrompt(WorkItem item, TriageResult triage, string diff)
+    {
+        var text = new StringBuilder();
+        text.AppendLine("Give a second opinion on this change.");
+        text.AppendLine();
+        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
+        text.AppendLine("## Diff");
+        text.AppendLine();
+        var shown = diff.Length > MaxDiffChars
+            ? diff[..MaxDiffChars] + "\n... (diff cut here; read the files for the rest)\n"
+            : diff;
+        text.AppendLine("```diff");
+        text.AppendLine(shown.TrimEnd());
+        text.AppendLine("```");
         return text.ToString();
     }
 

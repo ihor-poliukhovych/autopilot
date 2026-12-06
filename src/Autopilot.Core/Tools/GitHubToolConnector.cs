@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
+using Autopilot.Core.Net;
 
 namespace Autopilot.Core.Tools;
 
@@ -25,7 +26,7 @@ public sealed class GitHubToolConnector : IToolConnector
     /// <param name="owner">The repository owner (user or organisation).</param>
     /// <param name="repo">The repository name.</param>
     /// <param name="tokenEnvVar">The name of the environment variable that holds the GitHub token.</param>
-    /// <param name="http">The HTTP client; its BaseAddress is used when set, else https://api.github.com/.</param>
+    /// <param name="http">The HTTP client; its BaseAddress is used when set, else https://api.github.com/. Build it with <see cref="OutboundHostGuard.NoRedirectHandler"/>: a client that follows redirects itself would resend the token before the connector sees the 3xx answer.</param>
     /// <param name="readEnv">Reads an environment variable; <see cref="Environment.GetEnvironmentVariable(string)"/> when null.</param>
     public GitHubToolConnector(string owner, string repo, string tokenEnvVar, HttpClient http, Func<string, string?>? readEnv = null)
     {
@@ -98,7 +99,10 @@ public sealed class GitHubToolConnector : IToolConnector
                 $"The GitHub token environment variable '{_tokenEnvVar}' is not set or is empty. Set it before using the GitHub tools.");
 
         var baseAddress = _http.BaseAddress ?? new Uri("https://api.github.com/");
-        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(baseAddress, path));
+        var target = new Uri(baseAddress, path);
+        // The token goes only to api.github.com or the host of the configured base address; checked before the request exists.
+        OutboundHostGuard.EnsureAllowed(target, "GitHub token", "api.github.com", _http.BaseAddress?.Host);
+        using var request = new HttpRequestMessage(HttpMethod.Post, target);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         request.Headers.UserAgent.Add(new ProductInfoHeaderValue("autopilot", "1.0"));
@@ -106,6 +110,7 @@ public sealed class GitHubToolConnector : IToolConnector
         request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
 
         using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+        OutboundHostGuard.EnsureNotRedirected(response, "GitHub token");
         var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {

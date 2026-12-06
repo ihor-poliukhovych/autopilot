@@ -127,6 +127,8 @@ export function gateChecks(detail, baseText) {
   const pathBad = findings.some(f => /path|writable|forbidden/i.test(f.ruleId || f.rule || ''));
   checks.push(lineOf('Paths', pathBad, pathBad ? 'Some files are outside the writable paths' : 'All inside the writable paths'));
   if (detail.base) checks.push(lineOf('Base', false, h('code', {}, baseText(detail.base))));
+  // Task 198: a pull request that does not target the branch of the task's release is flagged. Nothing is changed.
+  if (detail.targetWarning) checks.push(lineOf('Target', true, detail.targetWarning));
   const items = findings.map(f => h('li', { class: 'finding' }, h('code', {}, f.ruleId || f.rule || 'rule'), ' ', f.message || ''));
   return [h('div', { class: 'fx' }, checks),
     items.length ? h('ul', { class: 'gate-findings' }, items) : h('p', { class: 'muted small' }, 'No findings.')];

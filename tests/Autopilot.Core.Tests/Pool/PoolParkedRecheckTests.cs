@@ -63,7 +63,7 @@ public sealed class PoolParkedRecheckTests : IDisposable
     private PoolParkedRecheck Recheck() => new(_state, _pool, _tasks, () => _config, _clock);
 
     private Task<IReadOnlyList<PoolDecision>> RecheckAsync(Func<string, DateTimeOffset, bool>? merged = null) =>
-        Recheck().RunAsync(merged ?? ((_, _) => false), (_, _) => null, () => 0, CancellationToken.None);
+        Recheck().RunAsync(merged ?? ((_, _) => false), (_, _) => null, Limit(), CancellationToken.None);
 
     private void Park(string id, string reason, string? category = null) =>
         _state.Park(id, category, reason, _clock.GetUtcNow().AddHours(-1));
@@ -138,7 +138,9 @@ public sealed class PoolParkedRecheckTests : IDisposable
     [Fact]
     public async Task An_infrastructure_park_comes_back_once_and_only_after_the_pause_ends()
     {
-        Park("5", LockReason);
+        // A merge undone for an infrastructure error keeps the once rule; a held lock comes back after each park (task 745).
+        const string MergeLockReason = "The merge was undone: fatal: Unable to create '.git/index.lock': File exists.";
+        Park("5", MergeLockReason);
         _state.Pause("Claude Code was rate limited.", _clock.GetUtcNow().AddMinutes(30), _clock.GetUtcNow());
 
         Assert.Empty(await RecheckAsync());
@@ -154,8 +156,34 @@ public sealed class PoolParkedRecheckTests : IDisposable
 
         // It fails the same way again: the one extra try is used.
         _pool.Remove("5");
-        Park("5", LockReason);
+        Park("5", MergeLockReason);
         _clock.Advance(TimeSpan.FromDays(1));
+        Assert.Empty(await RecheckAsync());
+        Assert.Single(_state.Parked());
+    }
+
+    [Theory]
+    [InlineData(ParkCode.TransientLock)]
+    [InlineData(ParkCode.HelperFailed)]
+    public async Task A_held_lock_or_a_failed_helper_comes_back_after_each_park_within_the_daily_cap(ParkCode code)
+    {
+        _state.SetFailures("5", 1, _clock.GetUtcNow());
+        for (var put = 1; put <= PoolParkedRecheck.MaxPutBacksPerDay; put++)
+        {
+            _state.Park("5", null, LockReason, _clock.GetUtcNow(), code);
+            _clock.Advance(PoolParkedRecheck.MinInfrastructureWait + TimeSpan.FromMinutes(1));
+
+            var decision = Assert.Single(await RecheckAsync());
+            Assert.Equal(PoolParkedRecheck.TransientAnswer, decision.Answer);
+            Assert.Empty(_state.Parked());
+            Assert.Contains(_pool.List(), e => e.WorkItemId == "5");
+            Assert.Equal(1, _state.Failures("5")); // not the task's fault, and no fresh set of retries either
+            _pool.Remove("5");
+        }
+
+        // The daily cap still holds.
+        _state.Park("5", null, LockReason, _clock.GetUtcNow(), code);
+        _clock.Advance(PoolParkedRecheck.MinInfrastructureWait + TimeSpan.FromMinutes(1));
         Assert.Empty(await RecheckAsync());
         Assert.Single(_state.Parked());
     }
@@ -208,7 +236,7 @@ public sealed class PoolParkedRecheckTests : IDisposable
         Park("2", WaitingReason);
         var seen = new List<(string Id, bool Queued)>();
 
-        var made = await Recheck().RunAsync((_, _) => true, (_, _) => null, () => 0, CancellationToken.None,
+        var made = await Recheck().RunAsync((_, _) => true, (_, _) => null, Limit(), CancellationToken.None,
             d => seen.Add((d.WorkItemId, _pool.List().Any(e => e.WorkItemId == d.WorkItemId))));
 
         Assert.Single(made);
@@ -282,16 +310,23 @@ public sealed class PoolParkedRecheckTests : IDisposable
     }
 
     [Fact]
-    public async Task The_budget_and_the_decision_cap_hold()
+    public async Task The_budget_holds_and_a_put_back_by_code_is_no_master_decision()
     {
         DependsOnOne("2");
         Park("2", WaitingReason);
 
-        Assert.Empty(await Recheck().RunAsync((_, _) => true, (_, _) => "budget used up", () => 0, CancellationToken.None));
-        Assert.Empty(await Recheck().RunAsync((_, _) => true, (_, _) => null, () => _config.Master.MaxDecisionsPerRun + 1, CancellationToken.None));
+        Assert.Empty(await Recheck().RunAsync((_, _) => true, (_, _) => "budget used up", Limit(), CancellationToken.None));
         Assert.Single(_state.Parked());
         Assert.Empty(_tasks.Triaged);
+
+        // Task 747: the master's decision window is full, but putting back a task whose dependency merged is code.
+        var full = new PoolDecisionLimit(() => new PoolMasterConfig { MaxDecisions = 0 }, _state, _clock);
+        Assert.Single(await Recheck().RunAsync((_, _) => true, (_, _) => null, full, CancellationToken.None));
+        Assert.Empty(_state.Parked());
+        Assert.Empty(_state.MasterDecisionsSince(DateTimeOffset.MinValue));
     }
+
+    private PoolDecisionLimit Limit() => new(() => _config.Master, _state, _clock);
 
     // ---------- Autopilot mode off ----------
 

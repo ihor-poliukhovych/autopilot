@@ -4,6 +4,7 @@ using Autopilot.Core.Config;
 
 namespace Autopilot.Cli.Tests.Evals;
 
+[Trait("Category", "E2E")]
 public sealed class EvalCommandTests
 {
     private static CliContext Context(TestRepo repo, IAgentRunner runner) => new(TextReader.Null, new StringWriter(), new StringWriter())
@@ -101,5 +102,61 @@ public sealed class EvalCommandTests
         Assert.Contains("x01-bad: Work item \"404\" is unknown", context.Error.ToString());
         Assert.Equal(0, onlyGood);
         Assert.Single(runner.Requests);
+    }
+
+    [Fact]
+    public async Task Baseline_adds_a_section_and_does_not_change_the_exit_code()
+    {
+        using var repo = await EvalTestProject.CreateAsync();
+        using var temp = new TempFolder();
+        var baselinePath = temp.Combine("report.json");
+        await File.WriteAllTextAsync(baselinePath, """{ "cases": [ { "id": "e01-add", "split": "tune", "passRate": 0.0 }, { "id": "gone", "split": "holdout", "passRate": 1.0 } ] }""");
+
+        var plain = Context(repo, EvalTestProject.ScriptedRunner());
+        var plainExit = await CliApp.RunAsync(["eval", "--case", "e01-add", "--runs", "1", "--project", repo.Root], plain);
+        var withBaseline = Context(repo, EvalTestProject.ScriptedRunner());
+        var exit = await CliApp.RunAsync(["eval", "--case", "e01-add", "--runs", "1", "--baseline", baselinePath, "--project", repo.Root], withBaseline);
+
+        Assert.Equal(0, plainExit);
+        Assert.Equal(plainExit, exit);
+        var folder = Directory.GetDirectories(Path.Combine(repo.Root, ".autopilot", "out", "evals")).OrderBy(d => d, StringComparer.Ordinal).Last();
+        var markdown = File.ReadAllText(Path.Combine(folder, "report.md"));
+        Assert.Contains("## Baseline", markdown);
+        Assert.Contains("| e01-add | tune | 0% | 100% | +100 points |", markdown);
+        Assert.Contains("missing from this run: gone", markdown);
+        Assert.Contains("Holdout: not better than baseline", markdown);
+
+        var stopped = Context(repo, EvalTestProject.ScriptedRunner(_ => new AgentRunResult(false, string.Empty, null, 0, TokenUsage.Zero, TimeSpan.Zero, null, "Claude AI usage limit reached|1764000000")));
+        var stoppedExit = await CliApp.RunAsync(["eval", "--baseline", baselinePath, "--project", repo.Root], stopped);
+        Assert.Equal(1, stoppedExit);
+    }
+
+    [Fact]
+    public async Task An_unreadable_baseline_is_a_usage_error()
+    {
+        using var repo = await EvalTestProject.CreateAsync();
+        var runner = EvalTestProject.ScriptedRunner();
+
+        var exit = await CliApp.RunAsync(["eval", "--baseline", Path.Combine(repo.Root, "nope.json"), "--project", repo.Root], Context(repo, runner));
+
+        Assert.Equal(2, exit);
+        Assert.Empty(runner.Requests);
+    }
+
+    [Fact]
+    public async Task A_case_with_an_unknown_split_stops_the_eval_before_any_run()
+    {
+        using var repo = await EvalTestProject.CreateAsync(new Dictionary<string, string>
+        {
+            [".autopilot/evals/x03-split/case.json"] = """{ "workItem": "001", "split": "other", "expect": { "triage": "agent-ready", "outcome": ["rejected"] } }""",
+        });
+        var runner = EvalTestProject.ScriptedRunner();
+        var context = Context(repo, runner);
+
+        var exit = await CliApp.RunAsync(["eval", "--project", repo.Root], context);
+
+        Assert.Equal(1, exit);
+        Assert.Contains("x03-split: \"split\" is \"other\"", context.Error.ToString());
+        Assert.Empty(runner.Requests);
     }
 }

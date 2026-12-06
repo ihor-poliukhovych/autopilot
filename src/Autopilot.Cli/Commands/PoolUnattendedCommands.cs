@@ -83,9 +83,12 @@ internal static class PoolUnattendedCommands
             return ExitCodes.Failure;
         }
 
-        var git = new GitClient(repoRoot, config.Identity is { } id ? new GitIdentity(id.Name, id.Email) : null);
+        var git = new GitClient(repoRoot, config.Identity is { } id ? new GitIdentity(id.Name, id.Email) : null) { StripAgentTrailers = config.StripAgentTrailers };
         var worktreeRoot = context.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(repoRoot);
         var integration = new IntegrationService(workspace, project.Key, git, config, worktreeRoot);
+        // Fetch the project's own base (its remote and base branch) before the integration branch is cut from it. The tasks
+        // inside the pool do not fetch again: their base is the integration branch.
+        var baseFetchWarning = await Autopilot.Core.Git.BaseFetch.RunAsync(config, git, null, ct).ConfigureAwait(false);
         string? branch;
         try
         {
@@ -97,12 +100,22 @@ internal static class PoolUnattendedCommands
             return ExitCodes.Failure;
         }
 
+        if (integration.LastCarry.Carried.Count > 0)
+        {
+            await context.Out.WriteLineAsync($"Carried into {branch}: task {string.Join(", task ", integration.LastCarry.Carried)} (merged earlier into an integration branch that never reached the base branch).").ConfigureAwait(false);
+        }
+
+        foreach (var (carryId, carryReason) in integration.LastCarry.PutBack)
+        {
+            await context.Out.WriteLineAsync($"Put back in the pool: task {carryId}. The carry into {branch} failed: {carryReason}").ConfigureAwait(false);
+        }
+
         var state = new PoolStateStore(workspace, project.Key);
         Autopilot.Core.Pipeline.AutopilotPipeline pipeline;
         try
         {
             pipeline = await ProjectServices.CreatePipelineAsync(target.RepoRoot, context, ct, null, target.DataFolder, target.LocalTasks,
-                c => branch is null ? c : c with { BaseBranch = branch },
+                c => (branch is null ? c : c with { BaseBranch = branch }) with { FetchBeforeRun = false },
                 PipelineCommands.TriageLockFor(target, context),
                 w => w is LocalTaskWorkItemSource ? w : new PoolNotesWorkItemSource(w, state)).ConfigureAwait(false);
         }
@@ -121,6 +134,22 @@ internal static class PoolUnattendedCommands
         AutopilotModeMigration.MoveToWorkspace(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), settings.Path);
         var current = config;
         var webhook = config.Notifications.Webhook;
+        var lastSync = config;
+        AutopilotConfig ReadSync()
+        {
+            // Read again each time, so a changed sync.onChange applies to the next event. A bad file keeps the last good one.
+            try
+            {
+                lastSync = ConfigLoader.Load(target.RepoRoot, target.DataFolder);
+            }
+            catch (ConfigException)
+            {
+                // Keep the last good settings.
+            }
+
+            return lastSync;
+        }
+
         PoolConfig ReadPool()
         {
             // Read again each time: a person may move the concurrency slider while the pool runs.
@@ -153,6 +182,8 @@ internal static class PoolUnattendedCommands
             new PoolRunOptions
             {
                 Config = ReadPool,
+                RiskPaths = () => current.RiskPaths,
+                MachineLoad = new SystemMachineLoad(),
                 // Task 644: a project added without a passing build and test starts only its setup task until the warning is off.
                 SetupTask = () => Autopilot.Core.Workspace.SetupWarning.ActiveTask(workspace, new Autopilot.Core.Workspace.ProjectRegistry(workspace).Get(project.Key) ?? project)?.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 Unattended = unattended ? true : null,
@@ -162,7 +193,7 @@ internal static class PoolUnattendedCommands
                     new Autopilot.Core.Research.ResearchRunner(ProjectServices.CreateRunner(context, config), repoRoot,
                         Path.Combine(workspace.ProjectFolder(project.Key), "research"),
                         Path.Combine(workspace.ProjectFolder(project.Key), "research-runs"),
-                        config.Roles.Research)),
+                        config.Roles.Research, git, () => branch, worktreeRoot)),
                 State = state,
                 TaskLock = new TaskRunLock(workspace, context.IsProcessAlive),
                 IsProcessAlive = context.IsProcessAlive,
@@ -173,6 +204,7 @@ internal static class PoolUnattendedCommands
                 IntegrationBranch = () => branch,
                 FinalPrUrl = () => integration.Info().FinalPrUrl,
                 AppContainerDetector = () => inAppContainer,
+                FetchBase = _ => Task.FromResult(baseFetchWarning),
                 ReleaseCheck = target.LocalTasks is { } releaseTasks
                     ? token => new Autopilot.Core.Tasks.MergedTaskCloser(releaseTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
                         new PoolService(workspace, project.Key), git, config.BaseBranch).CloseReleasedAsync(token)
@@ -208,8 +240,15 @@ internal static class PoolUnattendedCommands
                 },
                 AgentRuns = agentRuns,
                 ResolveModels = id => ModelFlags.ResolveImplementer(target, context, id),
+                Sync = new Autopilot.Core.Sync.OutboundSyncService(project.Key, target.RepoRoot,
+                    () => ReadSync().Sync.OnChange,
+                    () => ReadSync().PassEnvironment,
+                    number => target.LocalTasks?.Get(number),
+                    clock,
+                    outbox: new Autopilot.Core.Sync.SyncOutbox(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder)),
+                    warnings: new Autopilot.Core.Sync.SyncWarningStore(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder))),
                 Notifier = new Autopilot.Core.Notifications.WebhookNotifier(
-                    new HttpClient { Timeout = Autopilot.Core.Notifications.WebhookNotifier.Timeout },
+                    new HttpClient(Autopilot.Core.Net.OutboundHostGuard.NoRedirectHandler(), disposeHandler: true) { Timeout = Autopilot.Core.Notifications.WebhookNotifier.Timeout },
                     () =>
                     {
                         // Its own read: no shared state with ReadPool, which the run loop uses. A bad file keeps the last good webhook.
@@ -497,6 +536,8 @@ internal static class PoolUnattendedCommands
 
             await context.Out.WriteLineAsync(decision.Kind == DecisionKinds.PutBack
                 ? $"Undone. Task {decision.WorkItemId} is parked again."
+                : decision.Kind == DecisionKinds.BudgetEnd
+                    ? $"Undone. Task {decision.WorkItemId} is back in the pool with a fresh budget."
                 : decision.SelfAnsweredForHuman
                     ? $"Undone. Task {decision.WorkItemId} is parked for your answer."
                     : $"Undone. Task {decision.WorkItemId} is back in the pool; triage it again before the next run.").ConfigureAwait(false);

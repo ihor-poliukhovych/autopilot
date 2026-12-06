@@ -53,6 +53,14 @@ public sealed class HeaderLiveTests
         var cleared = v.GetProperty("afterClear");
         Assert.Equal(0, cleared.GetProperty("inSlot").GetInt32());
         Assert.Equal(0, cleared.GetProperty("running").GetInt32());
-        Assert.True(cleared.GetProperty("hidden").GetBoolean());
+        // The slot stays visible while the next page loads, so the header buttons after it do not move.
+        Assert.False(cleared.GetProperty("hidden").GetBoolean());
+    }
+
+    [Fact]
+    public void The_empty_slot_keeps_the_width_of_the_refresh_icon_from_the_first_paint()
+    {
+        Assert.DoesNotMatch(@"id=""header-live""[^>]*\bhidden\b", WwwrootFiles.Read("index.html"));
+        Assert.Matches(@"(?m)^\.header-live\s*\{[^}]*min-width:\s*22px", WwwrootFiles.Read("app.css"));
     }
 }

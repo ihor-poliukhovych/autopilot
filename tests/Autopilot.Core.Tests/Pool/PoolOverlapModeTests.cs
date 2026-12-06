@@ -151,7 +151,7 @@ public sealed class PoolOverlapModeTests : IDisposable
                 TaskLock = new TaskRunLock(_workspace, _ => false),
                 Clock = _clock,
                 PollInterval = TimeSpan.FromMilliseconds(20),
-            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None).NotCrashedAsync();
 
     private static ImplementResult Published(string id) => new(id, ImplementOutcome.Published, "ok", "autopilot/" + id);
 

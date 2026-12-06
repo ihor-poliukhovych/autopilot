@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Autopilot.Core.Gate;
 using Autopilot.Core.Process;
+using LibGit2Sharp;
 
 namespace Autopilot.Core.Git;
 
@@ -11,7 +12,10 @@ public sealed record GitIdentity(string Name, string Email)
     public static GitIdentity Default { get; } = new("Autopilot", "autopilot@localhost");
 }
 
-/// <summary>Thin wrapper over the git command line for one repository.</summary>
+/// <summary>
+/// Git for one repository. Reads of refs, commits, trees and config run in-process (<see cref="LibGitReader"/>, D-101);
+/// everything that changes the repository or the files runs the git command line.
+/// </summary>
 public sealed class GitClient
 {
     private static readonly TimeSpan GitTimeout = TimeSpan.FromMinutes(5);
@@ -30,6 +34,9 @@ public sealed class GitClient
 
     public GitIdentity Identity { get; }
 
+    /// <summary>When true, the commits this client makes lose agent trailers (see <see cref="AgentTrailers"/>). Default off.</summary>
+    public bool StripAgentTrailers { get; init; }
+
     /// <summary>Returns the top-level folder of the repository that contains <paramref name="path"/>, or null.</summary>
     public static async Task<string?> FindRepositoryRootAsync(string path, CancellationToken ct = default)
     {
@@ -38,9 +45,20 @@ public sealed class GitClient
             return null;
         }
 
+        if (LibGitReader.TryRead(path, WorkingFolder, out var root))
+        {
+            return root;
+        }
+
         var result = await RunGitAsync(path, ["rev-parse", "--show-toplevel"], ct).ConfigureAwait(false);
         return result.Succeeded ? Path.GetFullPath(result.StandardOutput.Trim()) : null;
     }
+
+    // The top-level folder of a repository's working tree, or null for a bare repository (like git rev-parse --show-toplevel).
+    private static string? WorkingFolder(Repository repository) =>
+        repository.Info.WorkingDirectory is { } folder
+            ? Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            : null;
 
     /// <summary>
     /// Default folder for this repository's worktrees. It is outside the project on purpose: Claude Code
@@ -64,31 +82,60 @@ public sealed class GitClient
             $"{name}-{hash}");
     }
 
-    public async Task<string> GetRepositoryRootAsync(CancellationToken ct = default) =>
-        Path.GetFullPath((await RunCheckedAsync(RepositoryPath, ["rev-parse", "--show-toplevel"], ct).ConfigureAwait(false)).Trim());
+    public async Task<string> GetRepositoryRootAsync(CancellationToken ct = default)
+    {
+        if (LibGitReader.TryRead(RepositoryPath, WorkingFolder, out var root) && root is not null)
+        {
+            return root;
+        }
+
+        return Path.GetFullPath((await RunCheckedAsync(RepositoryPath, ["rev-parse", "--show-toplevel"], ct).ConfigureAwait(false)).Trim());
+    }
 
     /// <summary>Full commit hash of a revision (branch, tag, HEAD, hash).</summary>
     public async Task<string> GetCommitAsync(string revision, CancellationToken ct = default) =>
-        (await RunCheckedAsync(RepositoryPath, ["rev-parse", "--verify", "--quiet", revision + "^{commit}"], ct).ConfigureAwait(false)).Trim();
+        await PeelAsync<Commit>(revision, "commit", ct).ConfigureAwait(false)
+        ?? (await RunCheckedAsync(RepositoryPath, ["rev-parse", "--verify", "--quiet", revision + "^{commit}"], ct).ConfigureAwait(false)).Trim();
 
     /// <summary>Hash of the tree (the files) of a revision. Two commits with the same files have the same tree.</summary>
     public async Task<string> GetTreeAsync(string revision, CancellationToken ct = default) =>
-        (await RunCheckedAsync(RepositoryPath, ["rev-parse", "--verify", "--quiet", revision + "^{tree}"], ct).ConfigureAwait(false)).Trim();
+        await PeelAsync<Tree>(revision, "tree", ct).ConfigureAwait(false)
+        ?? (await RunCheckedAsync(RepositoryPath, ["rev-parse", "--verify", "--quiet", revision + "^{tree}"], ct).ConfigureAwait(false)).Trim();
 
-    public async Task<string?> TryGetCommitAsync(string revision, CancellationToken ct = default)
+    public Task<string?> TryGetCommitAsync(string revision, CancellationToken ct = default) =>
+        PeelAsync<Commit>(revision, "commit", ct);
+
+    // The hash of a revision peeled to a commit or a tree, or null when there is none.
+    private async Task<string?> PeelAsync<T>(string revision, string type, CancellationToken ct)
+        where T : GitObject
     {
-        var result = await RunGitAsync(RepositoryPath, ["rev-parse", "--verify", "--quiet", revision + "^{commit}"], ct).ConfigureAwait(false);
+        if (LibGitReader.TryRead(RepositoryPath, r => LibGitReader.Peel<T>(r, revision)?.Sha, out var sha))
+        {
+            return sha;
+        }
+
+        var result = await RunGitAsync(RepositoryPath, ["rev-parse", "--verify", "--quiet", $"{revision}^{{{type}}}"], ct).ConfigureAwait(false);
         return result.Succeeded ? result.StandardOutput.Trim() : null;
     }
 
     public async Task<string?> GetCurrentBranchAsync(CancellationToken ct = default)
     {
+        if (LibGitReader.TryRead(RepositoryPath, r => r.Info.IsHeadDetached ? null : r.Head.FriendlyName, out var name))
+        {
+            return name;
+        }
+
         var result = await RunGitAsync(RepositoryPath, ["symbolic-ref", "--quiet", "--short", "HEAD"], ct).ConfigureAwait(false);
         return result.Succeeded ? result.StandardOutput.Trim() : null;
     }
 
     public async Task<bool> BranchExistsAsync(string branch, CancellationToken ct = default)
     {
+        if (LibGitReader.TryRead(RepositoryPath, r => r.Refs[HeadsPrefix + branch] is not null, out var exists))
+        {
+            return exists;
+        }
+
         var result = await RunGitAsync(RepositoryPath, ["show-ref", "--verify", "--quiet", "refs/heads/" + branch], ct).ConfigureAwait(false);
         return result.Succeeded;
     }
@@ -145,44 +192,94 @@ public sealed class GitClient
     /// <c>origin/&lt;branch&gt;</c> when the local branch is behind it and has no commit of its own, else what
     /// <see cref="ResolveBranchAsync"/> finds. A local branch with commits of its own is kept, and the result says it is behind.
     /// </summary>
-    public async Task<BaseResolution?> ResolveBaseAsync(string branch, CancellationToken ct = default)
+    public async Task<BaseResolution?> ResolveBaseAsync(string branch, string remote = "origin", CancellationToken ct = default)
     {
         var resolved = await ResolveBranchAsync(branch, ct).ConfigureAwait(false);
         if (resolved is null || resolved.RemoteOnly || !resolved.Ref.StartsWith(HeadsPrefix, StringComparison.Ordinal))
         {
-            return resolved is null ? null : new BaseResolution(resolved, 0, 0);
+            return resolved is null ? null : new BaseResolution(resolved, 0, 0, null, remote);
         }
 
-        var originRef = $"{RemotesPrefix}origin/{resolved.Name}";
+        var originRef = $"{RemotesPrefix}{remote}/{resolved.Name}";
         var origin = await TryGetCommitAsync(originRef, ct).ConfigureAwait(false);
         if (origin is null || origin == resolved.Commit)
         {
-            return new BaseResolution(resolved, 0, 0);
+            return new BaseResolution(resolved, 0, 0, null, remote);
         }
 
-        var behind = await CountAsync($"{resolved.Commit}..{origin}", ct).ConfigureAwait(false);
+        var behind = await CountAsync(resolved.Commit, origin, ct).ConfigureAwait(false);
         if (behind == 0)
         {
-            return new BaseResolution(resolved, 0, 0);
+            return new BaseResolution(resolved, 0, 0, null, remote);
         }
 
-        var ahead = await CountAsync($"{origin}..{resolved.Commit}", ct).ConfigureAwait(false);
+        var ahead = await CountAsync(origin, resolved.Commit, ct).ConfigureAwait(false);
         return ahead == 0
-            ? new BaseResolution(new ResolvedBranch(resolved.Name, originRef, origin), behind, 0, resolved.Commit)
-            : new BaseResolution(resolved, behind, ahead);
+            ? new BaseResolution(new ResolvedBranch(resolved.Name, originRef, origin), behind, 0, resolved.Commit, remote)
+            : new BaseResolution(resolved, behind, ahead, null, remote);
     }
 
-    private async Task<int> CountAsync(string range, CancellationToken ct)
+    /// <summary>
+    /// Runs <c>git fetch &lt;remote&gt; &lt;branch&gt;</c>, which also moves <c>&lt;remote&gt;/&lt;branch&gt;</c>. Never throws
+    /// (except on cancellation): a failure comes back as an unsuccessful result with the first line of git's message.
+    /// </summary>
+    public async Task<FetchResult> FetchBranchAsync(string remote, string branch, CancellationToken ct = default)
     {
-        var result = await RunGitAsync(RepositoryPath, ["rev-list", "--count", range], ct).ConfigureAwait(false);
+        try
+        {
+            if (IsRemoteName(remote)
+                && LibGitReader.TryRead(RepositoryPath, r => r.Network.Remotes[remote] is null, out var missing) && missing)
+            {
+                // The first line git fetch prints for a remote that is not configured, without starting it.
+                return new FetchResult(false, $"fatal: '{remote}' does not appear to be a git repository");
+            }
+
+            var result = await RunGitAsync(RepositoryPath, ["fetch", remote, branch], ct).ConfigureAwait(false);
+            if (result.Succeeded)
+            {
+                return new FetchResult(true, string.Empty);
+            }
+
+            var text = result.StandardError.Trim();
+            var line = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? $"exit code {result.ExitCode}";
+            return new FetchResult(false, line);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new FetchResult(false, ex.Message);
+        }
+    }
+
+    // A configured remote's name, not a URL or a path (git fetch takes both).
+    private static bool IsRemoteName(string remote) =>
+        remote.Length > 0 && remote.IndexOfAny(['/', '\\', ':', '.']) < 0;
+
+    // How many commits head has that base lacks (git rev-list --count base..head); 0 when either is unknown.
+    private async Task<int> CountAsync(string baseRevision, string headRevision, CancellationToken ct)
+    {
+        if (LibGitReader.TryRead(RepositoryPath, r => CountAhead(r, baseRevision, headRevision), out var counted))
+        {
+            return counted ?? 0;
+        }
+
+        var result = await RunGitAsync(RepositoryPath, ["rev-list", "--count", $"{baseRevision}..{headRevision}"], ct).ConfigureAwait(false);
         return result.Succeeded && int.TryParse(result.StandardOutput.Trim(), out var count) ? count : 0;
+    }
+
+    private static int? CountAhead(Repository repository, string baseRevision, string headRevision)
+    {
+        var baseCommit = LibGitReader.Peel<Commit>(repository, baseRevision);
+        var headCommit = LibGitReader.Peel<Commit>(repository, headRevision);
+        return baseCommit is null || headCommit is null
+            ? null
+            : repository.ObjectDatabase.CalculateHistoryDivergence(headCommit, baseCommit).AheadBy ?? 0;
     }
 
     /// <summary>
     /// How many commits <c>origin/&lt;branch&gt;</c> has that the local branch lacks, from the refs already
     /// fetched (nothing is fetched). Null when there is no local branch or no origin ref; 0 when not behind. Never throws.
     /// </summary>
-    public async Task<int?> GetCommitsBehindOriginAsync(string branch, CancellationToken ct = default)
+    public async Task<int?> GetCommitsBehindOriginAsync(string branch, string remote = "origin", CancellationToken ct = default)
     {
         try
         {
@@ -193,14 +290,13 @@ public sealed class GitClient
 
             var name = branch.Trim();
             var local = await TryGetCommitAsync(HeadsPrefix + name, ct).ConfigureAwait(false);
-            var remote = await TryGetCommitAsync($"{RemotesPrefix}origin/{name}", ct).ConfigureAwait(false);
-            if (local is null || remote is null)
+            var remoteCommit = await TryGetCommitAsync($"{RemotesPrefix}{remote}/{name}", ct).ConfigureAwait(false);
+            if (local is null || remoteCommit is null)
             {
                 return null;
             }
 
-            var result = await RunGitAsync(RepositoryPath, ["rev-list", "--count", $"{HeadsPrefix}{name}..{RemotesPrefix}origin/{name}"], ct).ConfigureAwait(false);
-            return result.Succeeded && int.TryParse(result.StandardOutput.Trim(), out var count) ? count : null;
+            return await CountAsync(local, remoteCommit, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -211,6 +307,11 @@ public sealed class GitClient
     /// <summary>Names of the configured remotes (<c>git remote</c>).</summary>
     public async Task<IReadOnlyList<string>> ListRemotesAsync(CancellationToken ct = default)
     {
+        if (LibGitReader.TryRead(RepositoryPath, r => (IReadOnlyList<string>)r.Network.Remotes.Select(remote => remote.Name).ToList(), out var names))
+        {
+            return names;
+        }
+
         var result = await RunGitAsync(RepositoryPath, ["remote"], ct).ConfigureAwait(false);
         return result.Succeeded
             ? result.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -224,6 +325,11 @@ public sealed class GitClient
     public async Task<IReadOnlyList<string>> ListFilesAtAsync(string commit, string path, CancellationToken ct = default)
     {
         var normalized = path.Replace('\\', '/').Trim('/');
+        if (LibGitReader.TryRead(RepositoryPath, r => FilesAt(r, commit, normalized), out var files) && files is not null)
+        {
+            return files;
+        }
+
         var output = await RunCheckedAsync(RepositoryPath, ["-c", "core.quotepath=false", "ls-tree", "-r", "-z", "--full-tree", "--name-only", commit, "--", normalized], ct).ConfigureAwait(false);
         return output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
             .Select(f => f.Trim('\r', '\n'))
@@ -243,6 +349,50 @@ public sealed class GitClient
             .ToList();
     }
 
+    // The files at a path in a commit, like the git ls-tree call above; null when the commit is unknown (git.exe then names the error).
+    private static IReadOnlyList<string>? FilesAt(Repository repository, string commit, string normalized)
+    {
+        var tree = LibGitReader.Peel<Tree>(repository, commit);
+        if (tree is null)
+        {
+            return null;
+        }
+
+        if (normalized.Length == 0 || tree[normalized] is not { } entry)
+        {
+            return [];
+        }
+
+        var found = new List<string>();
+        if (entry.Target is Tree folder)
+        {
+            AddFiles(folder, normalized, found);
+        }
+        else
+        {
+            found.Add(normalized);
+        }
+
+        found.Sort(StringComparer.Ordinal);
+        return found;
+    }
+
+    private static void AddFiles(Tree tree, string prefix, List<string> found)
+    {
+        foreach (var entry in tree)
+        {
+            var path = prefix + "/" + entry.Name;
+            if (entry.Target is Tree folder)
+            {
+                AddFiles(folder, path, found);
+            }
+            else
+            {
+                found.Add(path);
+            }
+        }
+    }
+
     /// <summary>The text of one file in a commit (<c>git cat-file blob &lt;commit&gt;:&lt;path&gt;</c>).</summary>
     public Task<string> ReadFileAtAsync(string commit, string path, CancellationToken ct = default) =>
         RunCheckedAsync(RepositoryPath, ["cat-file", "blob", $"{commit}:{path.Replace('\\', '/')}"], ct);
@@ -253,7 +403,8 @@ public sealed class GitClient
     /// never global or system. Does nothing on other platforms. Returns true when the setting is on.
     /// The setting is written only when it is not on yet: all worktrees share .git/config, and parallel pool runs
     /// that wrote it every time raced for .git/config.lock (bug #578). When the write still loses that race, the
-    /// setting is read again, as the other writer may have turned it on.
+    /// setting is read again, as the other writer may have turned it on. Once this client has seen the setting on, it
+    /// does not read it again (D-100): a new client reads it.
     /// </summary>
     public Task<bool> EnsureLongPathsAsync(CancellationToken ct = default) =>
         EnsureLongPathsAsync(OperatingSystem.IsWindows(), ct);
@@ -266,8 +417,9 @@ public sealed class GitClient
             return false;
         }
 
-        if (await LongPathsOnAsync(ct).ConfigureAwait(false))
+        if (_longPathsOn || await LongPathsOnAsync(ct).ConfigureAwait(false))
         {
+            _longPathsOn = true;
             return true;
         }
 
@@ -277,11 +429,20 @@ public sealed class GitClient
             throw new GitException($"git config --local core.longpaths true failed (exit code {write.ExitCode}): {write.StandardError.Trim()}");
         }
 
+        _longPathsOn = true;
         return true;
     }
 
+    // Set once the setting is known to be on; a race only costs one more read.
+    private volatile bool _longPathsOn;
+
     private async Task<bool> LongPathsOnAsync(CancellationToken ct)
     {
+        if (LibGitReader.TryRead(RepositoryPath, r => r.Config.Get<string>("core.longpaths", ConfigurationLevel.Local)?.Value, out var value))
+        {
+            return string.Equals(value?.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+        }
+
         var result = await RunAsync(RepositoryPath, ["config", "--local", "--get", "core.longpaths"], ct).ConfigureAwait(false);
         return result.Succeeded && string.Equals(result.StandardOutput.Trim(), "true", StringComparison.OrdinalIgnoreCase);
     }
@@ -299,10 +460,13 @@ public sealed class GitClient
     /// Run output that never belongs on a branch (D-069): test results, coverage and logs. A commit of a run drops
     /// them from the index too, for the folders an agent made for them under another name.
     /// </summary>
-    public static readonly IReadOnlyList<string> RunOutputPatterns = ["TestResults/", "*.trx", "coverage*", "*.log"];
+    public static readonly IReadOnlyList<string> RunOutputPatterns = ["TestResults/", "*.trx", "coverage*", "*.log", "node_modules/", ".venv/"];
 
     private static readonly string[] RunOutputPathspecs =
         [":(glob)**/TestResults/**", ":(glob)**/*.trx", ":(glob)**/coverage*", ":(glob)**/coverage*/**", ":(glob)**/*.log"];
+
+    // Install folders made by commands.setup: never committed, even when .gitignore does not list them.
+    private static readonly string[] InstallFolderPathspecs = [":(glob)**/node_modules/**", ":(glob)**/.venv/**"];
 
     /// <summary>Adds <see cref="RunOutputPatterns"/> to <c>info/exclude</c> of the repository the worktree belongs to, once.</summary>
     public async Task ExcludeRunOutputAsync(string worktreePath, CancellationToken ct = default)
@@ -357,7 +521,15 @@ public sealed class GitClient
 
     /// <summary>How many commits <paramref name="headRevision"/> has that <paramref name="baseRevision"/> lacks.</summary>
     public Task<int> CountCommitsAsync(string baseRevision, string headRevision, CancellationToken ct = default) =>
-        CountAsync($"{baseRevision}..{headRevision}", ct);
+        CountAsync(baseRevision, headRevision, ct);
+
+    /// <summary>Runs <c>git worktree add &lt;path&gt; &lt;branch&gt;</c>: checks out a branch that already exists.</summary>
+    public async Task AddWorktreeOnBranchAsync(string path, string branch, CancellationToken ct = default)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        await EnsureLongPathsAsync(ct).ConfigureAwait(false);
+        await RunCheckedAsync(RepositoryPath, ["-c", "core.longpaths=true", "worktree", "add", path, branch], ct).ConfigureAwait(false);
+    }
 
     /// <summary>Creates a local branch at a revision without checking it out.</summary>
     public Task CreateBranchAsync(string branch, string startPoint, CancellationToken ct = default) =>
@@ -376,8 +548,30 @@ public sealed class GitClient
         RunCheckedAsync(RepositoryPath, ["branch", "-D", branch], ct);
 
     /// <summary>True when every commit of <paramref name="revision"/> is already in <paramref name="descendant"/>, so deleting the first loses nothing.</summary>
-    public async Task<bool> IsAncestorAsync(string revision, string descendant, CancellationToken ct = default) =>
-        (await RunGitAsync(RepositoryPath, ["merge-base", "--is-ancestor", revision, descendant], ct).ConfigureAwait(false)).Succeeded;
+    public async Task<bool> IsAncestorAsync(string revision, string descendant, CancellationToken ct = default)
+    {
+        if (LibGitReader.TryRead(RepositoryPath, r => IsAncestor(r, revision, descendant), out var ancestor))
+        {
+            return ancestor;
+        }
+
+        return (await RunGitAsync(RepositoryPath, ["merge-base", "--is-ancestor", revision, descendant], ct).ConfigureAwait(false)).Succeeded;
+    }
+
+    private static bool IsAncestor(Repository repository, string revision, string descendant)
+    {
+        var older = LibGitReader.Peel<Commit>(repository, revision);
+        var newer = LibGitReader.Peel<Commit>(repository, descendant);
+        return older is not null && newer is not null
+            && (older.Sha == newer.Sha || repository.ObjectDatabase.FindMergeBase(older, newer)?.Sha == older.Sha);
+    }
+
+    /// <summary>The best common ancestor of two revisions, or null when they share none.</summary>
+    public async Task<string?> MergeBaseAsync(string first, string second, CancellationToken ct = default)
+    {
+        var result = await RunGitAsync(RepositoryPath, ["merge-base", first, second], ct).ConfigureAwait(false);
+        return result.Succeeded && result.StandardOutput.Trim() is { Length: > 0 } commit ? commit : null;
+    }
 
     /// <summary>True when a commit reachable from <paramref name="revision"/> has a message line that matches <paramref name="pattern"/> (a case-insensitive regular expression).</summary>
     public async Task<bool> HasCommitMessageAsync(string revision, string pattern, CancellationToken ct = default)
@@ -456,7 +650,7 @@ public sealed class GitClient
             return (null, await UnmergedFilesAsync(worktreePath, ct).ConfigureAwait(false));
         }
 
-        return ((await RunCheckedAsync(worktreePath, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim(), []);
+        return (await HeadCommitAsync(worktreePath, ct).ConfigureAwait(false), []);
     }
 
     /// <summary>The files a merge in progress still has conflicts in.</summary>
@@ -557,11 +751,15 @@ public sealed class GitClient
 
     private async Task<string?> CommitAsync(string worktreePath, string message, IReadOnlyList<string> extra, bool allowEmpty, CancellationToken ct, bool dropRunOutput = false)
     {
-        await RunCheckedAsync(worktreePath, ["add", "--all"], ct).ConfigureAwait(false);
-        if (dropRunOutput)
+        if (StripAgentTrailers)
         {
-            await RunGitAsync(worktreePath, ["reset", "--quiet", "--", .. RunOutputPathspecs], ct).ConfigureAwait(false);
+            message = AgentTrailers.Strip(message);
         }
+
+        await RunCheckedAsync(worktreePath, ["add", "--all"], ct).ConfigureAwait(false);
+        // One git process for both lists: a pathspec that matches nothing does not fail a reset.
+        string[] dropped = dropRunOutput ? [.. InstallFolderPathspecs, .. RunOutputPathspecs] : InstallFolderPathspecs;
+        await RunGitAsync(worktreePath, ["reset", "--quiet", "--", .. dropped], ct).ConfigureAwait(false);
 
         var status = await RunCheckedAsync(worktreePath, ["status", "--porcelain"], ct).ConfigureAwait(false);
         if (!allowEmpty && string.IsNullOrWhiteSpace(status))
@@ -575,7 +773,8 @@ public sealed class GitClient
                 "-c", "user.name=" + Identity.Name,
                 "-c", "user.email=" + Identity.Email,
                 "-c", "commit.gpgsign=false",
-                "commit", "--quiet", "--no-edit", .. extra, "-m", message,
+                // A first line may start with "#784" (the id-conventional style): a commit.cleanup=strip setting would drop it as a comment.
+                "commit", "--quiet", "--no-edit", "--cleanup=whitespace", .. extra, "-m", message,
             ],
             ct,
             new Dictionary<string, string?>
@@ -585,6 +784,17 @@ public sealed class GitClient
                 ["GIT_COMMITTER_NAME"] = Identity.Name,
                 ["GIT_COMMITTER_EMAIL"] = Identity.Email,
             }).ConfigureAwait(false);
+
+        return await HeadCommitAsync(worktreePath, ct).ConfigureAwait(false);
+    }
+
+    // The commit checked out in a worktree (git rev-parse HEAD).
+    private async Task<string> HeadCommitAsync(string worktreePath, CancellationToken ct)
+    {
+        if (LibGitReader.TryRead(worktreePath, r => r.Head.Tip?.Sha, out var sha) && sha is not null)
+        {
+            return sha;
+        }
 
         return (await RunCheckedAsync(worktreePath, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
     }
@@ -778,11 +988,14 @@ public sealed record ResolvedBranch(string Name, string Ref, string Commit)
         : null;
 }
 
+/// <summary>The result of <see cref="GitClient.FetchBranchAsync"/>: whether it worked and, when not, why.</summary>
+public sealed record FetchResult(bool Succeeded, string Message);
+
 /// <summary>
 /// The base commit work starts from (<see cref="GitClient.ResolveBaseAsync"/>). <see cref="Behind"/> is how many commits
 /// origin has that the local branch lacks; <see cref="LocalCommit"/> is set when origin was used instead of the stale local branch.
 /// </summary>
-public sealed record BaseResolution(ResolvedBranch Branch, int Behind, int Ahead, string? LocalCommit = null)
+public sealed record BaseResolution(ResolvedBranch Branch, int Behind, int Ahead, string? LocalCommit = null, string Remote = "origin")
 {
     /// <summary>True when the local branch was behind and had no commit of its own, so origin/&lt;branch&gt; is used.</summary>
     public bool UsesOrigin => LocalCommit is not null;
@@ -792,9 +1005,9 @@ public sealed record BaseResolution(ResolvedBranch Branch, int Behind, int Ahead
 
     /// <summary>What a person should know about the choice, or null when the local branch is up to date.</summary>
     public string? Note => UsesOrigin
-        ? $"the local {Branch.Name} is {Behind} commits behind origin/{Branch.Name} and has no commit of its own, so origin/{Branch.Name} ({Short(Branch.Commit)}) is used"
+        ? $"the local {Branch.Name} is {Behind} commits behind {Remote}/{Branch.Name} and has no commit of its own, so {Remote}/{Branch.Name} ({Short(Branch.Commit)}) is used"
         : StaleLocal
-            ? $"the local {Branch.Name} ({Short(Branch.Commit)}) is {Behind} commits behind origin/{Branch.Name} and has {Ahead} commit(s) of its own, so the local branch is used"
+            ? $"the local {Branch.Name} ({Short(Branch.Commit)}) is {Behind} commits behind {Remote}/{Branch.Name} and has {Ahead} commit(s) of its own, so the local branch is used"
             : null;
 
     private static string Short(string commit) => commit[..Math.Min(12, commit.Length)];

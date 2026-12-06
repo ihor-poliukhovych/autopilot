@@ -6,10 +6,12 @@ using Autopilot.Core.Gate;
 using Autopilot.Core.Local;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
+using Autopilot.Core.Prompts;
 
 namespace Autopilot.Cli.Tests;
 
 /// <summary>Task 565: a task with a slice plan runs its slices in order on one branch, with one review, gate and publish.</summary>
+[Trait("Category", "E2E")]
 public sealed partial class PipelineSliceTests
 {
     private static readonly string[] Titles = ["Tracer: add numbers in the API, page and test", "Subtract, with its test", "Multiply, with its test", "Divide, with its test"];
@@ -59,6 +61,14 @@ public sealed partial class PipelineSliceTests
 
         /// <summary>The implementer also writes run output (test results) into the worktree, as the agent of #620 did.</summary>
         public bool WritesRunOutput { get; set; }
+
+        /// <summary>The structured answer of an implementer round that writes nothing (null: the ordinary "Done." answer).</summary>
+        public object? NoChangeAnswer { get; set; }
+
+        /// <summary>The tests fail from the round that changes nothing on (the check of that slice fails).</summary>
+        public bool BreakTestsAtNoChange { get; set; }
+
+        public bool TestsBroken { get; set; }
 
         public bool LayersFirst { get; set; }
         public bool ReviewEachSlice { get; set; }
@@ -170,6 +180,12 @@ public sealed partial class PipelineSliceTests
                     File.WriteAllText(Path.Combine(request.WorkingDirectory, "coverage.cobertura.xml"), "<c />");
                 }
 
+                if (world.WritesNothingAtSlice.ToString() == number && world.NoChangeAnswer is { } noChange)
+                {
+                    world.TestsBroken = world.BreakTestsAtNoChange;
+                    return FakeAgentRunner.Answer(noChange);
+                }
+
                 return FakeAgentRunner.Answer(new { summary = "Done.", testsThatProveIt = new[] { "CalcTests.Works" }, doubts = Array.Empty<string>() });
             default:
                 world.Events.Add("reviewer");
@@ -214,8 +230,9 @@ public sealed partial class PipelineSliceTests
                     return Task.FromResult(new SliceCommandResult(!fails, fails ? "a test failed" : "ok"));
                 }
 
-                var failing = world.FailTestsAtSlice > 0 && name == "test" && !world.FixedSlices.Contains(world.FailTestsAtSlice.ToString())
-                    && File.Exists(Path.Combine(worktree, "src", $"Slice{world.FailTestsAtSlice}.cs"));
+                var failing = (world.FailTestsAtSlice > 0 && name == "test" && !world.FixedSlices.Contains(world.FailTestsAtSlice.ToString())
+                    && File.Exists(Path.Combine(worktree, "src", $"Slice{world.FailTestsAtSlice}.cs")))
+                    || (world.TestsBroken && name == "test");
                 var buildFails = world.FailBuildAtSlice > 0 && name == "build" && !world.FixedSlices.Contains(world.FailBuildAtSlice.ToString())
                     && File.Exists(Path.Combine(worktree, "src", $"Slice{world.FailBuildAtSlice}.cs"));
                 return Task.FromResult(new SliceCommandResult(!failing && !buildFails, failing ? "1 test failed: Calc.Tests.Divide" : buildFails ? "error CS1002: ; expected" : "ok"));
@@ -540,6 +557,114 @@ public sealed partial class PipelineSliceTests
 
         Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
         Assert.Contains("made no changes", result.Message, StringComparison.Ordinal);
+    }
+
+    // Task 693: a slice with nothing left to do counts as done when the implementer says so with evidence and the checks pass.
+    private static object AlreadyDone(string file = "src/Calc.cs", int line = 1) => new
+    {
+        summary = "Nothing to change.",
+        testsThatProveIt = Array.Empty<string>(),
+        doubts = Array.Empty<string>(),
+        alreadyDone = new { reason = "an earlier slice already did this", evidence = new[] { new { file, line, text = "the class" } } },
+    };
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(4)]
+    public async Task A_slice_with_no_changes_and_evidence_and_passing_checks_is_done_and_the_plan_goes_on(int slice)
+    {
+        using var repo = await ProjectAsync();
+        var world = new World { WritesNothingAtSlice = slice, NoChangeAnswer = AlreadyDone() };
+        var pipeline = Pipeline(repo, world, new StringWriter());
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        var expected = new List<string>();
+        for (var n = 1; n <= 4; n++)
+        {
+            expected.AddRange([$"implementer {n}", "build", "test"]);
+        }
+
+        expected.AddRange(["reviewer", "gate", "publish"]);
+        Assert.Equal(expected, world.Events);
+        var commits = await SubjectsAsync(repo, "autopilot/001");
+        var marked = Assert.Single(commits, c => c.Contains(AutopilotPipeline.SliceMarker("001", slice, 4), StringComparison.Ordinal));
+        Assert.Contains("Already done by an earlier slice, no changes: src/Calc.cs:1", marked, StringComparison.Ordinal);
+        Assert.Contains(world.TaskLog, l => l.Contains($"Slice {slice} of 4 done without changes", StringComparison.Ordinal));
+        Assert.DoesNotContain($"src/Slice{slice}.cs", await repo.GitAsync("ls-tree", "--name-only", "autopilot/001", "src/"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_slice_with_no_changes_whose_check_fails_gets_one_more_round_then_stops_with_the_reason()
+    {
+        using var repo = await ProjectAsync();
+        var world = new World { BreakTestsAtNoChange = true, WritesNothingAtSlice = 3, NoChangeAnswer = AlreadyDone() };
+        var pipeline = Pipeline(repo, world, new StringWriter());
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains("stopped at slice 3 of 4", result.Message, StringComparison.Ordinal);
+        Assert.Contains("also after one more round", result.Message, StringComparison.Ordinal);
+        Assert.Contains("an earlier slice already did this", result.Message, StringComparison.Ordinal);
+        Assert.Equal(2, world.Events.Count(e => e == "implementer 3"));
+        Assert.DoesNotContain("implementer 4", world.Events);
+        Assert.DoesNotContain("publish", world.Events);
+    }
+
+    [Fact]
+    public async Task A_slice_with_no_changes_and_no_claim_stops_and_the_park_reason_has_what_the_implementer_said()
+    {
+        using var repo = await ProjectAsync();
+        var world = new World
+        {
+            WritesNothingAtSlice = 3,
+            NoChangeAnswer = new { summary = "The secret host is already fixed.", testsThatProveIt = Array.Empty<string>(), doubts = new[] { "no test names it" } },
+        };
+        var pipeline = Pipeline(repo, world, new StringWriter());
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains("made no changes; its reason: The secret host is already fixed. no test names it", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("implementer 4", world.Events);
+    }
+
+    [Theory]
+    [InlineData("src/Missing.cs", 1, "does not exist")]
+    [InlineData("src/Calc.cs", 99, "has no line 99")]
+    [InlineData("../outside.txt", 1, "is not a file of the repository")]
+    [InlineData(".git/config", 1, "is not a file of the repository")]
+    public async Task A_claim_whose_evidence_does_not_check_out_is_not_taken(string file, int line, string problem)
+    {
+        using var repo = await ProjectAsync();
+        var world = new World { WritesNothingAtSlice = 2, NoChangeAnswer = AlreadyDone(file, line) };
+        var pipeline = Pipeline(repo, world, new StringWriter());
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains("evidence did not check out", result.Message, StringComparison.Ordinal);
+        Assert.Contains(problem, result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("implementer 3", world.Events);
+    }
+
+    [Fact]
+    public void An_already_done_answer_needs_a_reason_and_at_least_one_complete_evidence_entry()
+    {
+        static AgentRunResult Run(object alreadyDone) => FakeAgentRunner.Answer(new { summary = "s", testsThatProveIt = Array.Empty<string>(), doubts = Array.Empty<string>(), alreadyDone });
+
+        Assert.True(OutputParser.TryParseAlreadyDone(Run(new { reason = "r", evidence = new object[] { new { file = "a.cs", line = 3 }, new { file = "b.cs", line = 0 }, new { line = 2 } } }), out var ok));
+        var entry = Assert.Single(ok!.Evidence);
+        Assert.Equal(("a.cs", 3), (entry.File, entry.Line));
+        Assert.False(OutputParser.TryParseAlreadyDone(Run(new { reason = " ", evidence = new[] { new { file = "a.cs", line = 3 } } }), out _));
+        Assert.False(OutputParser.TryParseAlreadyDone(Run(new { reason = "r", evidence = new[] { new { file = "a.cs", line = 0 } } }), out _));
+        Assert.False(OutputParser.TryParseAlreadyDone(FakeAgentRunner.Answer(new { summary = "s", testsThatProveIt = Array.Empty<string>(), doubts = Array.Empty<string>() }), out _));
     }
 
     // Case of #620: run output is excluded in the worktree and never committed.

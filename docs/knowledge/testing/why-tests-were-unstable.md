@@ -4,7 +4,7 @@ kind: feature
 tags: [testing, flaky-tests, parallel, timeouts]
 status: current
 updated: 2026-12-01
-sources: [568, 524]
+sources: [568, 524, 714, 717]
 roles: [triage, implementer, reviewer]
 ---
 # Why tests were unstable under load
@@ -43,6 +43,13 @@ is D-064 and the rules are in `docs/TESTING.md`.
 - **No limit on parallel tests:** each host ran as many tests at once as the computer has logical processors, next
   to other hosts and agents.
 
+- **A fake runner told tasks apart by a substring of the prompt (task 695).** The test chose its task marker with
+  `request.Prompt.Contains("ONE")`. A prompt carries project context, which depends on what already merged, so
+  task TWO's prompt could contain "ONE" when task ONE merged first. TWO then wrote `src/ONE/Work.cs`, the same
+  file and content as ONE: an empty change, "the implementer made no changes", the task parked. The pool run still
+  exits 0 (a parked task is not an error), so the only symptom was "Done 1" instead of "Done 2". The order of the
+  merges is a race, hence a pass on re-run. The marker now comes from the task's own `Paths: src/ONE/**` line.
+
 ## What it costs
 
 The limit of eight threads and the tests that now run alone make the CLI test project, the slowest one, slower: 12 and
@@ -52,8 +59,8 @@ varied a lot with that work (the Core tests took between 3 and 11 minutes), so t
 
 ## Not shown
 
-- Why `PoolUnattendedCliTests.Two_untriaged_tasks_run_together_and_each_triage_counts_as_one_agent_run` failed. It
-  has no waits of its own. It passed 15 times in a row when run alone; no cause was found.
+- That the 3 Dec 2026 failures of `PoolUnattendedCliTests.Two_untriaged_tasks_run_together_and_each_triage_counts_as_one_agent_run`
+  ("Done 2" missing) had the cause below. It is the likely one, not reproduced on the CI machine (task 695).
 - That the suite is stable under load: the check of five green runs next to three other copies of the suite is a
   person's check after the merge.
 - That the shorter redactor input still catches every kind of bad backtracking.

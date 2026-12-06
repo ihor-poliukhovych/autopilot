@@ -42,7 +42,8 @@ public static class ProcessRunner
         IReadOnlyDictionary<string, string?>? environment = null,
         CancellationToken ct = default,
         bool cleanEnvironment = false,
-        IReadOnlyList<string>? passEnvironment = null)
+        IReadOnlyList<string>? passEnvironment = null,
+        string? standardInput = null)
     {
         startInfo.UseShellExecute = false;
         startInfo.RedirectStandardOutput = true;
@@ -91,7 +92,7 @@ public static class ProcessRunner
             return new ProcessResult(-1, string.Empty, message, message, false, stopwatch.Elapsed);
         }
 
-        process.StandardInput.Close();
+        await WriteInputAsync(process, standardInput).ConfigureAwait(false);
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
 
@@ -134,6 +135,34 @@ public static class ProcessRunner
             {
                 target.AppendLine(line);
                 combined.AppendLine(line);
+            }
+        }
+    }
+
+    private static async Task WriteInputAsync(System.Diagnostics.Process process, string? text)
+    {
+        try
+        {
+            if (!string.IsNullOrEmpty(text))
+            {
+                var bytes = new UTF8Encoding(false).GetBytes(text);
+                await process.StandardInput.BaseStream.WriteAsync(bytes).ConfigureAwait(false);
+                await process.StandardInput.BaseStream.FlushAsync().ConfigureAwait(false);
+            }
+        }
+        catch (IOException)
+        {
+            // The child ended or closed its input before it read everything.
+        }
+        finally
+        {
+            try
+            {
+                process.StandardInput.Close();
+            }
+            catch (IOException)
+            {
+                // The pipe is already gone.
             }
         }
     }

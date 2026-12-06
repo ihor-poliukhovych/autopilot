@@ -35,9 +35,10 @@ runs, "Qualify · Answer the question", "Merge · Review the draft", "Done", "No
 
 ## The detail panel
 
-Tabs at the very top (Task, Pipeline, System diff when a diff page exists), "Open in a new tab" and × (the Pipeline
+Tabs at the very top (Task, Pipeline, System diff for a task with a run: the raw diff with a scope selector, and the explainer page below it when one exists), "Open in a new tab" and × (the Pipeline
 page closes the panel and goes back to the table). Then the big number, the title, Edit task and Triage again (left
-out on the Task tab, which has its own), and the meta line. The Pipeline tab, in order: the steps with their sub-steps,
+out on the Task tab, which has its own), and the meta line. The Task tab is the same content as on the Tasks page
+(`renderTaskTab`): for a group, the group view with its tasks. The panel shows at the top of its column (D-083). The Pipeline tab, in order: the steps with their sub-steps,
 Questions (answered ones on one line, the open one expanded on `--q-bg`), the background jobs and the run, Result and
 notes, Cost (step with its tokens, start, amount, total) and Log (one track per stage; times shown as clock times, the
 full time in the tooltip).
@@ -45,9 +46,19 @@ full time in the tooltip).
 ## Stages and sub-steps
 
 Each stage shows its models short and once ("Opus 5.5", or "Sonnet 5.5 · Opus 5.5"), the roles with full ids in the
-tooltip. Sub-steps are left-aligned chips at the width of the column. A sub-step is shown once (owner, 30 Nov): its
-retries ("Gate (attempt 2)") and repeats merge into the chip of the first, with the state and time of the latest and
-the attempt as "×2", so a retry that passed turns the red chip green (`latestSubSteps` in `js/pipeline.js`).
+tooltip. Sub-steps are left-aligned chips at the width of the column. Within one attempt a sub-step is shown once
+(owner, 30 Nov): its repeats merge into the chip of the first, with the state and time of the latest, so a retry that
+passed turns the red chip green. Implement, when it ran several attempts (owner, 6 Dec, task 762), groups its chips
+under a header per attempt shaped like a sub-step pill: the arrow (▸ folded, ▾ open) in the place of the dot and the
+colour of how the attempt ended (amber for a gate timeout or usage limit, red for a failure, green while it runs). The
+header says only "Attempt N": to see why an attempt ended, open it (the reason is also its tooltip). Only the last
+attempt is open. Other stages are
+never grouped. The server numbers the attempt of each Implement chip (`PipelineSubStep.Attempt`): a new pool run (another
+pipeline run id) or a new attempt within one starts the next group, because a run resumed after a reboot keeps attempt 1.
+Within a group the chips keep the order they ran in and pending chips come last; one attempt has no header and looks as
+before (`attemptGroups` in `js/pipeline.js`). The server adds the pending default chips after the last attempt's chips
+only, and a gate that ran out of `gate.commandTimeoutMinutes` is amber (paused, like a usage limit) with that note, not
+red: it judged nothing (`PipelineLiveSteps`). Only the last attempt can make Implement the failed step.
 
 ## No Runs pages (D-056)
 
@@ -67,7 +78,7 @@ or `$12` from $10. `PoolRunningView.Slot` names the pool slot shown in the Next 
 - **Wide list**: Task, Autopilot steps (the shared step dots), Updated; the same 52px row as the Tasks list, no Triage
   column. The compact list beside the panel is the same card as on the Tasks page.
 - **Task page pipeline**: step names above, big circles on one line, under each step an always-open list of sub-step pills
-  (done bold with a green dot, not run grey and hollow, running a green pill, failed a red pill, repeats "×2", times only in
-  tooltips). There is no dropdown and no Implement summary line.
+  (done bold with a green dot, not run grey and hollow, running a green pill, failed a red pill, paused amber, several attempts
+  grouped under a folding header each, times only in tooltips). There is no dropdown and no Implement summary line.
 - **Cost**: "Cost $X at API prices" in the title, one row per run (name, when, price on the right).
   **Log**: one block per step with its time span, a bar on the left and a dark monospace block with one line per event.

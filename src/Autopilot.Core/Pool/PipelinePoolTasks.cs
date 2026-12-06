@@ -98,6 +98,8 @@ public sealed class PipelinePoolTasks(
         return new PoolTriage(record.Result.Label == TriageLabel.AgentReady ? PoolTriageState.AgentReady : PoolTriageState.NeedsHuman, record.Result.Reason)
         {
             AlreadyDone = record.Result.AlreadyDone,
+            Options = record.Result.Options,
+            Recommended = record.Result.Recommended,
         };
     }
 
@@ -138,6 +140,17 @@ public sealed class PipelinePoolTasks(
         var body = string.IsNullOrWhiteSpace(task.Body) ? text : task.Body.TrimEnd() + "\n\n" + text;
         tasks.Update(number, null, body, "pool master");
         return Task.CompletedTask;
+    }
+
+    public async Task AcceptAssumptionAsync(string workItemId, string reason, CancellationToken ct)
+    {
+        if (await items.GetAsync(workItemId, ct).ConfigureAwait(false) is not { } item
+            || await triage.LoadRecordAsync(workItemId, ct).ConfigureAwait(false) is not { } record)
+        {
+            return;
+        }
+
+        await triage.SaveAsync(item, record.Result with { Label = TriageLabel.AgentReady, Reason = reason }, ct).ConfigureAwait(false);
     }
 
     public async Task<PoolTriage> RetriageAsync(string workItemId, CancellationToken ct)
@@ -202,6 +215,35 @@ public sealed class PipelinePoolTasks(
         var bug = tasks.Add(title, body, ["bug", "from-pool"], "pool master");
         return Task.FromResult("#" + bug.Id);
     }
+
+    public Task<IReadOnlyList<string>?> SplitAsync(string workItemId, IReadOnlyList<BudgetSubtask> subtasks, CancellationToken ct)
+    {
+        if (WorkspaceTask(workItemId) is not { } parent)
+        {
+            return Task.FromResult<IReadOnlyList<string>?>(null);
+        }
+
+        IReadOnlyList<string> ids = [.. subtasks.Select(t => tasks!.AddChild(parent.Number, t.Title, t.Body, ["from-pool"], "pool master").Id)];
+        return Task.FromResult<IReadOnlyList<string>?>(ids);
+    }
+
+    public Task<bool> RewriteAsync(string workItemId, string title, string body, CancellationToken ct) =>
+        Task.FromResult(WorkspaceTask(workItemId) is { } task && tasks!.Update(task.Number, title, body, "pool master"));
+
+    public Task<bool> CloseAsync(string workItemId, string reason, CancellationToken ct)
+    {
+        if (WorkspaceTask(workItemId) is not { } task)
+        {
+            return Task.FromResult(false);
+        }
+
+        tasks!.Comment(task.Number, "Closed as won't-do by the pool master: " + reason, "pool master");
+        return Task.FromResult(tasks.Close(task.Number, "pool master"));
+    }
+
+    // The workspace task behind an id, or null when the project's tasks live in a tracker or it does not exist.
+    private LocalTask? WorkspaceTask(string workItemId) =>
+        items is LocalTaskWorkItemSource && tasks is not null && LocalTaskService.TryParseNumber(workItemId, out var number) ? tasks.Get(number) : null;
 
     public async Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null)
     {

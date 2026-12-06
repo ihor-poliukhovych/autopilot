@@ -53,7 +53,7 @@ public static class ProjectServices
             ?? throw new ProjectSetupException($"{projectRoot} is not in a git repository. Run 'git init' and commit your code first.");
 
         var diagnosticsServer = DiagnosticsServerFor(projectRoot, config, dataFolder);
-        var git = new GitClient(repoRoot, config.Identity is { } id ? new GitIdentity(id.Name, id.Email) : null);
+        var git = new GitClient(repoRoot, config.Identity is { } id ? new GitIdentity(id.Name, id.Email) : null) { StripAgentTrailers = config.StripAgentTrailers };
         var worktreeRoot = context.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(repoRoot);
         var localSource = string.Equals(source, LocalSource, StringComparison.OrdinalIgnoreCase);
         if (localSource && !string.Equals(config.Modules.WorkItems.Type, LocalSource, StringComparison.OrdinalIgnoreCase))
@@ -81,6 +81,7 @@ public static class ProjectServices
             Log = context.Out,
             DiagnosticsServer = diagnosticsServer,
             AcquireTriageLock = acquireTriageLock,
+            GoalChecks = tasks?.GoalChecks,
             SaveSpec = tasks is null ? null : (id, spec, _) => SaveSpec(tasks, id, spec),
             LogOnTask = tasks is null ? null : (id, summary, detail, _) => LogOnTask(tasks, id, summary, detail),
             EarlierQuestions = tasks is not null && workItems is LocalTaskWorkItemSource ? id => EarlierQuestionsOf(tasks, id) : null,
@@ -158,7 +159,7 @@ public static class ProjectServices
         {
             // Both modules read the same settings block; the publisher's wins when both are set.
             var module = adoForPublisher ? config.Modules.Publisher : config.Modules.WorkItems;
-            var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, config.BranchPrefix, requireRepository: adoForPublisher);
+            var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, config.BranchPrefix, requireRepository: adoForPublisher, projectRemote: config.Remote);
             if (adoForItems)
             {
                 workItems = ado.WorkItems;

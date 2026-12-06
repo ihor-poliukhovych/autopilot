@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Autopilot.Core.Config;
+using Autopilot.Core.Review;
 
 namespace Autopilot.Core.Prompts;
 
@@ -215,6 +216,43 @@ public static class OutputParser
         return true;
     }
 
+    /// <summary>
+    /// The implementer's optional <c>alreadyDone</c>. False when the answer has none, or it has no reason or no evidence entry
+    /// with a file and a line of 1 or more (an entry that is not complete is dropped).
+    /// </summary>
+    public static bool TryParseAlreadyDone(AgentRunResult run, [NotNullWhen(true)] out SliceAlreadyDone? result)
+    {
+        result = null;
+        if (!TryGetObject(run, out var json, out _)
+            || !TryGetProperty(json, "alreadyDone", out var done) || done.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        var reason = (ReadString(done, "reason") ?? string.Empty).Trim();
+        var evidence = new List<AlreadyDoneEvidence>();
+        if (TryGetProperty(done, "evidence", out var list) && list.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var entry in list.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object))
+            {
+                var file = (ReadString(entry, "file") ?? string.Empty).Trim();
+                if (file.Length > 0 && TryGetProperty(entry, "line", out var line) && line.ValueKind == JsonValueKind.Number
+                    && line.TryGetInt32(out var number) && number >= 1)
+                {
+                    evidence.Add(new AlreadyDoneEvidence(file, number, (ReadString(entry, "text") ?? string.Empty).Trim()));
+                }
+            }
+        }
+
+        if (reason.Length == 0 || evidence.Count == 0)
+        {
+            return false;
+        }
+
+        result = new SliceAlreadyDone(reason, evidence);
+        return true;
+    }
+
     public static bool TryParseSelfReview(AgentRunResult run, [NotNullWhen(true)] out SelfReview? result, out string error)
     {
         result = null;
@@ -265,7 +303,13 @@ public static class OutputParser
         return results;
     }
 
-    public static bool TryParseReview(AgentRunResult run, [NotNullWhen(true)] out ReviewResult? result, out string error)
+    /// <summary>
+    /// Reads the reviewer's verdict. Every finding must be a structured object (severity, file, line, text, scenario or ruleId, fix);
+    /// a finding that is not, or a severity that is unknown, makes the answer invalid so the caller can ask once more. A well-formed
+    /// finding without evidence is not an error: <see cref="ReviewFindingFilter"/> drops it and the reason is kept in <see cref="ReviewResult.Dropped"/>.
+    /// <paramref name="seen"/> carries the keys of findings kept in earlier rounds so a repeat is merged.
+    /// </summary>
+    public static bool TryParseReview(AgentRunResult run, [NotNullWhen(true)] out ReviewResult? result, out string error, ISet<string>? seen = null)
     {
         result = null;
         if (!TryGetObject(run, out var json, out error))
@@ -286,16 +330,130 @@ public static class OutputParser
             return false;
         }
 
-        // Only blocking findings make request-changes. What an approving reviewer lists as findings is a note.
-        var findings = ReadList(json, "findings");
+        if (!TryReadReviewFindings(json, out var raw, out error))
+        {
+            return false;
+        }
+
+        // The verdict is the model's own and stays so. Code decides which findings count: evidence, style, speculation, repeats, the limit.
+        var filtered = ReviewFindingFilter.Apply(raw, seen);
+        var findings = filtered.Blocking;
         var notes = ReadList(json, "notes");
+        if (filtered.Minor.Count > 0)
+        {
+            notes = [.. notes, $"Minor findings ({filtered.Minor.Count}): {string.Join(" | ", filtered.Minor)}"];
+        }
+
+        // Only blocking findings make request-changes. What an approving reviewer lists as findings is a note.
         if (parsed.Value == ReviewVerdict.Approve && findings.Count > 0)
         {
             notes = [.. findings, .. notes];
             findings = [];
         }
 
-        result = new ReviewResult(parsed.Value, findings, ReadAtResults(json), notes.Count > 0 ? notes : null);
+        // Problems that came before this change are reported to the person and never block it.
+        IReadOnlyList<string> preExisting = [];
+        if (TryGetProperty(json, "preExisting", out var pre) && pre.ValueKind != JsonValueKind.Null)
+        {
+            if (pre.ValueKind != JsonValueKind.Array || pre.EnumerateArray().Any(e => e.ValueKind != JsonValueKind.String))
+            {
+                error = "review field \"preExisting\" is not an array of strings";
+                return false;
+            }
+
+            preExisting = ReadList(json, "preExisting");
+        }
+
+        result = new ReviewResult(parsed.Value, findings, ReadAtResults(json), notes.Count > 0 ? notes : null, filtered.Dropped.Count > 0 ? filtered.Dropped : null,
+            preExisting.Count > 0 ? preExisting : null);
+        return true;
+    }
+
+    private static bool TryReadReviewFindings(JsonElement json, out List<ReviewFinding> findings, out string error)
+    {
+        findings = [];
+        error = string.Empty;
+        if (!TryGetProperty(json, "findings", out var list) || list.ValueKind != JsonValueKind.Array)
+        {
+            error = "review has no findings array";
+            return false;
+        }
+
+        var index = 0;
+        foreach (var entry in list.EnumerateArray())
+        {
+            index++;
+            if (entry.ValueKind != JsonValueKind.Object)
+            {
+                error = $"review finding {index} is not an object with severity, file, line, text, scenario or ruleId, and fix";
+                return false;
+            }
+
+            FindingSeverity? severity = ReadString(entry, "severity")?.Trim().ToLowerInvariant() switch
+            {
+                "blocker" => FindingSeverity.Blocker,
+                "major" => FindingSeverity.Major,
+                "minor" => FindingSeverity.Minor,
+                _ => null,
+            };
+            var text = ReadString(entry, "text")?.Trim();
+            if (severity is null || string.IsNullOrEmpty(text))
+            {
+                error = $"review finding {index} needs a severity (blocker, major or minor) and a text";
+                return false;
+            }
+
+            var line = TryGetProperty(entry, "line", out var number) && number.ValueKind == JsonValueKind.Number && number.TryGetInt32(out var parsedLine) ? parsedLine : 0;
+            findings.Add(new ReviewFinding(severity.Value, ReadString(entry, "file")?.Trim() ?? string.Empty, line, text, ReadString(entry, "scenario")?.Trim(), ReadString(entry, "ruleId")?.Trim(), ReadString(entry, "fix")?.Trim()));
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Reads the second opinion's findings. A finding without a file, a line, a text, a failing scenario or rule id, or a fix is dropped (a second opinion that cites
+    /// nothing cannot be checked), as are style-only and speculative ones, and at most <see cref="SecondOpinionConfig.MaxFindings"/> are kept.
+    /// </summary>
+    public static bool TryParseSecondOpinion(AgentRunResult run, string model, [NotNullWhen(true)] out SecondOpinion? result, out string error)
+    {
+        result = null;
+        if (!TryGetObject(run, out var json, out error))
+        {
+            return false;
+        }
+
+        var findings = new List<SecondOpinionFinding>();
+        if (TryGetProperty(json, "findings", out var list) && list.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var entry in list.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object))
+            {
+                var file = ReadString(entry, "file")?.Trim().Replace('\\', '/');
+                var text = ReadString(entry, "text")?.Trim();
+                if (string.IsNullOrEmpty(file) || string.IsNullOrEmpty(text)
+                    || !TryGetProperty(entry, "line", out var line) || line.ValueKind != JsonValueKind.Number
+                    || !line.TryGetInt32(out var number) || number < 1)
+                {
+                    continue;
+                }
+
+                // The same evidence rules as the first reviewer: a failing scenario or a rule id, a fix, no style, no guesses.
+                var scenario = ReadString(entry, "scenario")?.Trim();
+                var ruleId = ReadString(entry, "ruleId")?.Trim();
+                var fix = ReadString(entry, "fix")?.Trim();
+                if (ReviewFindingFilter.Reject(new ReviewFinding(FindingSeverity.Major, file, number, text, scenario, ruleId, fix)) is not null)
+                {
+                    continue;
+                }
+
+                findings.Add(new SecondOpinionFinding(file, number, text, scenario, ruleId, fix));
+                if (findings.Count == SecondOpinionConfig.MaxFindings)
+                {
+                    break;
+                }
+            }
+        }
+
+        result = new SecondOpinion(model, findings);
         return true;
     }
 

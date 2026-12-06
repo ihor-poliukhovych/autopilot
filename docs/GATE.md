@@ -40,6 +40,10 @@ that the branch grew.
   cached result. Only a complete result (build passed, tests counted) is cached; delete
   the folder to force a fresh run.
 - An optional setup step (`commands.setup`, see below) runs on each clean checkout before build and test.
+- A setup, build or test command may run for `gate.commandTimeoutMinutes` (default 30, between 1 and 1440, checked like
+  `roles.<role>.timeoutMinutes`). A command that runs out of it is an infrastructure stop, not a task failure: see
+  "A gate command that times out" below. The same limit applies to the build and test after a merge into the integration
+  branch, to the slice commands and to the named-test rerun of a parked task.
 - Test counts from report files: TRX that `dotnet test` writes into a folder the gate owns, JUnit XML, or Jest/Vitest JSON.
   Summary text in the output is ignored, so a test that prints a fake summary changes
   nothing.
@@ -119,6 +123,25 @@ Test counts come from TRX (`dotnet test`), JUnit XML, or a Jest/Vitest JSON repo
 (`kind`: `auto`, `trx`, `junit`, `jest-json`, `vitest-json`; `path`: a glob pattern relative to the checkout; default is auto-detect).
 When no supported report is found the count is unknown: the gate records the warning "test count unknown" (written to the `warnings` list in
 `gate.json`, shown as "test count unknown" in the gate facts table, and printed by the CLI) and still applies the other rules (tests changed, build, tests passed).
+
+## A gate command that times out
+
+When the setup, build or a test run on a clean checkout does not finish in `gate.commandTimeoutMinutes` (default 30), the
+machine was too slow, not the change wrong (typical: several pool slots building and testing at once). The gate does not
+judge the change:
+
+- No finding is made: no `tests.pass`, no `tests.build`, and no `tests.count` "drop" from the partial result files of the
+  stopped run. Those files are not read, and the run is never kept as a cached base result.
+- The run ends with the infrastructure error "The gate timed out after N minutes ...". The pool handles it like a usage limit
+  or a lost network: the task stays queued, no retry is used, and the pool pauses for the `network` wait of `onFailure`.
+- The gate log (`gate-log.txt` in the run folder) holds the output up to the timeout.
+
+```json
+"gate": { "commandTimeoutMinutes": 60 }
+```
+
+Raise the value when a full test run on a loaded machine needs more than 30 minutes. `autopilot doctor` keeps its own
+fixed time for its build and test check.
 
 ## Rules enforced before the gate
 

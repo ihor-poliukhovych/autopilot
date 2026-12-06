@@ -166,6 +166,35 @@ public sealed class GitPusherTests : IDisposable
         Assert.Contains("remote 'upstream' does not exist", ex.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_remote_on_another_host_is_refused_and_nothing_is_pushed()
+    {
+        await SetUpAsync();
+        await Git(_work, "remote", "set-url", "origin", "https://evil.example/contoso/shop-api.git");
+        var credential = AzureDevOpsCredential.FromPat(Ado.Token);
+        var pusher = new GitPusher(new Uri(Ado.Org));
+
+        var push = await Assert.ThrowsAsync<AzureDevOpsPublishException>(() =>
+            pusher.PushAsync(_work, "origin", "autopilot/42", "autopilot/", credential, default));
+        var resolve = await Assert.ThrowsAsync<AzureDevOpsPublishException>(() =>
+            pusher.ResolveBranchAsync(_work, "origin", "autopilot/42", "autopilot/", credential, default));
+
+        Assert.Contains("evil.example", push.Message, StringComparison.Ordinal);
+        Assert.Contains("evil.example", resolve.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(Ado.Token, push.Message, StringComparison.Ordinal);
+        Assert.Equal(string.Empty, (await Git(_bare, "branch", "--list")).Trim());
+    }
+
+    [Fact]
+    public void Git_runs_with_redirects_off_so_the_header_cannot_travel_to_another_host()
+    {
+        var environment = GitPusher.AuthEnvironment(AzureDevOpsCredential.FromPat(Ado.Token));
+
+        var keys = environment.Where(p => p.Key.StartsWith("GIT_CONFIG_KEY_", StringComparison.Ordinal)).ToDictionary(p => p.Value!, p => p.Key["GIT_CONFIG_KEY_".Length..]);
+        Assert.Equal("false", environment["GIT_CONFIG_VALUE_" + keys["http.followRedirects"]]);
+        Assert.StartsWith("Authorization: ", environment["GIT_CONFIG_VALUE_" + keys["http.extraHeader"]], StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("https://dev.azure.com/contoso/Shop/_git/shop-api", true)]
     [InlineData("https://contoso@dev.azure.com/contoso/Shop/_git/shop-api", true)]

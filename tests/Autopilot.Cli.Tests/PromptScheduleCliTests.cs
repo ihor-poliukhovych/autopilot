@@ -1,0 +1,249 @@
+using Autopilot.Core;
+using Autopilot.Core.Jobs;
+using Autopilot.Core.Scheduling;
+using Microsoft.Data.Sqlite;
+
+namespace Autopilot.Cli.Tests;
+
+/// <summary>
+/// <c>schedule add/list/show/run/remove/on/off</c> (task 585, slice 1) through the real command line with a fake agent and a
+/// fake scheduler. The pool's own <c>schedule set/show/remove</c> stay as they were.
+/// </summary>
+public sealed class PromptScheduleCliTests : IDisposable
+{
+    private readonly TempFolder _temp = new();
+    private readonly FakeJobScheduler _scheduler = new();
+    private Func<AgentRunRequest, int, AgentRunResult> _respond = (_, _) => Answer("Hello!");
+    private FakeAgentRunner? _agent;
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        _temp.Dispose();
+    }
+
+    private static AgentRunResult Answer(string text, decimal? cost = 0.42m) =>
+        new(true, text, null, 2, TokenUsage.Zero, TimeSpan.FromSeconds(1), "m", null, cost);
+
+    private async Task<(int Exit, string Out, string Err)> RunAsync(params string[] args)
+    {
+        var output = new StringWriter();
+        var error = new StringWriter();
+        _agent = new FakeAgentRunner((request, n) => _respond(request, n));
+        var context = new CliContext(TextReader.Null, output, error)
+        {
+            DoctorChecksTools = false,
+            Scheduler = _scheduler,
+            RunnerFactory = () => _agent,
+            Program = ("autopilot", []),
+            ClaudeTasksFolder = _temp.Combine("claude-tasks"),
+        };
+        var exit = await CliApp.RunAsync([.. args, "--workspace", _temp.Combine("ws")], context);
+        return (exit, output.ToString(), error.ToString());
+    }
+
+    private async Task<TestRepo> AddProjectAsync()
+    {
+        var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}" });
+        Assert.Equal(0, (await RunAsync("project", "add", "demo", "--repo", repo.Root)).Exit);
+        return repo;
+    }
+
+    private async Task AddHelloAsync(string id = "hello") =>
+        Assert.Equal(0, (await RunAsync("schedule", "add", "--id", id, "--name", "Hello", "--at", "23:59", "--prompt", "Say hello in one line.", "--project", "demo")).Exit);
+
+    [Fact]
+    public async Task Add_list_show_run_and_remove_print_what_they_did()
+    {
+        using var repo = await AddProjectAsync();
+
+        var added = await RunAsync("schedule", "add", "--id", "hello", "--name", "Hello", "--at", "23:59", "--prompt", "Say hello in one line.", "--project", "demo");
+        Assert.Equal(0, added.Exit);
+        Assert.Contains("Added schedule hello: every day 23:59, off.", added.Out);
+        Assert.Empty(_scheduler.Jobs);
+
+        var listed = await RunAsync("schedule", "list", "--project", "demo");
+        Assert.Contains("hello", listed.Out);
+        Assert.Contains("off", listed.Out);
+        Assert.Contains("every day 23:59", listed.Out);
+        Assert.Contains("never run", listed.Out);
+
+        var ran = await RunAsync("schedule", "run", "hello", "--project", "demo");
+        Assert.Equal(0, ran.Exit);
+        Assert.Equal("hello done in 1 min, $0.42: Hello!", ran.Out.Trim());
+        var request = Assert.Single(_agent!.Requests);
+        Assert.Equal("Say hello in one line.", request.Prompt);
+        Assert.Equal(Path.GetFullPath(repo.Root), Path.GetFullPath(request.WorkingDirectory));
+
+        var shown = await RunAsync("schedule", "show", "hello", "--project", "demo");
+        Assert.Equal(0, shown.Exit);
+        Assert.Contains("hello  Hello  (off)", shown.Out);
+        Assert.Contains("runs (1, newest first):", shown.Out);
+        Assert.Contains("done", shown.Out);
+        Assert.Contains("$0.42", shown.Out);
+        Assert.Contains("Hello!", shown.Out);
+
+        Assert.Contains("last done", (await RunAsync("schedule", "list", "--project", "demo")).Out);
+
+        var removed = await RunAsync("schedule", "remove", "hello", "--project", "demo");
+        Assert.Equal(0, removed.Exit);
+        Assert.Contains("Removed schedule hello", removed.Out);
+        Assert.Contains("No prompt schedules", (await RunAsync("schedule", "list", "--project", "demo")).Out);
+        Assert.Equal(1, (await RunAsync("schedule", "remove", "hello", "--project", "demo")).Exit);
+        Assert.Equal(1, (await RunAsync("schedule", "show", "hello", "--project", "demo")).Exit);
+    }
+
+    [Fact]
+    public async Task A_stopped_text_needs_a_look_in_the_list_and_a_failed_run_exits_1()
+    {
+        using var repo = await AddProjectAsync();
+        await AddHelloAsync();
+        _respond = (_, _) => Answer("Stopped: the database is down.");
+
+        var ran = await RunAsync("schedule", "run", "hello", "--project", "demo");
+
+        Assert.Equal(0, ran.Exit);
+        Assert.Contains("(needs a look)", (await RunAsync("schedule", "list", "--project", "demo")).Out);
+
+        _respond = (_, _) => new AgentRunResult(false, string.Empty, null, 0, TokenUsage.Zero, TimeSpan.Zero, null, "Claude Code was not found.");
+        var failed = await RunAsync("schedule", "run", "hello", "--project", "demo");
+        Assert.Equal(1, failed.Exit);
+        Assert.Contains("hello failed", failed.Out);
+    }
+
+    [Fact]
+    public async Task A_run_that_finds_one_running_prints_already_running_and_exits_0_scheduled_or_by_hand()
+    {
+        using var repo = await AddProjectAsync();
+        await AddHelloAsync();
+        var store = new PromptScheduleStore(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")), "demo");
+        Assert.NotNull(store.TryStartRun("hello", true, TimeSpan.FromHours(2)));
+
+        var scheduled = await RunAsync("schedule", "run", "hello", "--scheduled", "--project", "demo");
+        Assert.Equal(0, scheduled.Exit);
+        Assert.Equal("hello already running", scheduled.Out.Trim());
+
+        var manual = await RunAsync("schedule", "run", "hello", "--project", "demo");
+        Assert.Equal(0, manual.Exit);
+        Assert.Equal("hello already running", manual.Out.Trim());
+
+        Assert.Empty(_agent!.Requests);
+        Assert.Single(store.Runs("hello"));
+    }
+
+    [Fact]
+    public async Task Show_and_remove_without_an_id_are_still_the_pool_night_schedule()
+    {
+        using var repo = await AddProjectAsync();
+        await AddHelloAsync();
+
+        Assert.Contains("No night schedule", (await RunAsync("schedule", "show", "--project", "demo")).Out);
+        Assert.Contains("There was no night schedule", (await RunAsync("schedule", "remove", "--project", "demo")).Out);
+
+        Assert.Contains("Installed", (await RunAsync("schedule", "set", "--at", "02:30", "--limit", "4", "--yes", "--project", "demo")).Out);
+        Assert.Contains("autopilot-demo", _scheduler.Jobs.Keys);
+        Assert.Contains("It is installed", (await RunAsync("schedule", "show", "--project", "demo")).Out);
+
+        // Removing the night schedule leaves the prompt schedule alone, and the other way round.
+        Assert.Contains("Removed the night schedule", (await RunAsync("schedule", "remove", "--project", "demo")).Out);
+        Assert.Contains("hello", (await RunAsync("schedule", "list", "--project", "demo")).Out);
+        Assert.Contains("Installed", (await RunAsync("schedule", "set", "--at", "02:30", "--limit", "4", "--yes", "--project", "demo")).Out);
+        Assert.Equal(0, (await RunAsync("schedule", "remove", "hello", "--project", "demo")).Exit);
+        Assert.Contains("autopilot-demo", _scheduler.Jobs.Keys);
+    }
+
+    [Fact]
+    public async Task On_installs_the_job_off_removes_it_and_remove_leaves_none()
+    {
+        using var repo = await AddProjectAsync();
+        await AddHelloAsync();
+        const string name = "Autopilot demo schedule hello";
+
+        Assert.Contains("Schedule hello is on", (await RunAsync("schedule", "on", "hello", "--project", "demo")).Out);
+        var job = _scheduler.Jobs[name];
+        Assert.Equal("23:59", job.AtTime);
+        Assert.Contains("schedule run hello", job.Command);
+        Assert.Contains("--scheduled", job.Command);
+        Assert.Contains("--project demo", job.Command);
+
+        Assert.Contains("Schedule hello is off", (await RunAsync("schedule", "off", "hello", "--project", "demo")).Out);
+        Assert.Empty(_scheduler.Jobs);
+
+        await RunAsync("schedule", "on", "hello", "--project", "demo");
+        Assert.Equal(0, (await RunAsync("schedule", "remove", "hello", "--project", "demo")).Exit);
+        Assert.Empty(_scheduler.Jobs);
+    }
+
+    private void SeedClaudeApp(string repoRoot)
+    {
+        var folder = Path.Combine(repoRoot, ".claude", "autopilot-runs");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "automations.json"),
+            """{"tasks":[{"taskId":"nightly-docs","title":"Nightly docs","cronExpression":"0 3 * * *","enabled":true},{"taskId":"automations-export","title":"Export","cronExpression":"0 1 * * *","enabled":true},{"taskId":"often","title":"Often","cronExpression":"*/30 * * * *","enabled":true},{"taskId":"old","title":"Old","cronExpression":"0 4 * * *","enabled":false}]}""");
+        foreach (var id in new[] { "nightly-docs", "automations-export", "often", "old" })
+        {
+            Directory.CreateDirectory(_temp.Combine("claude-tasks", id));
+            File.WriteAllText(_temp.Combine("claude-tasks", id, "SKILL.md"), $"---\nname: {id}\ndescription: d\n---\nPrompt of {id}.");
+        }
+    }
+
+    [Fact]
+    public async Task Import_dry_run_lists_what_it_would_create_and_the_real_import_creates_it_off_once()
+    {
+        using var repo = await AddProjectAsync();
+        SeedClaudeApp(repo.Root);
+
+        var dry = await RunAsync("schedule", "import", "--dry-run", "--project", "demo");
+        Assert.Equal(0, dry.Exit);
+        Assert.Contains("[x] nightly-docs (daily 03:00)", dry.Out);
+        Assert.Contains("[ ] automations-export (daily 01:00) offered, not ticked", dry.Out);
+        Assert.Contains("cannot import: often:", dry.Out);
+        Assert.DoesNotContain("] old ", dry.Out);
+        Assert.Contains("No prompt schedules", (await RunAsync("schedule", "list", "--project", "demo")).Out);
+
+        var real = await RunAsync("schedule", "import", "--project", "demo");
+        Assert.Equal(0, real.Exit);
+        Assert.Contains("Imported nightly-docs (every day 03:00), off.", real.Out);
+        var shown = await RunAsync("schedule", "show", "nightly-docs", "--project", "demo");
+        Assert.Contains("(off)", shown.Out);
+        Assert.Contains("imported from the Claude app task nightly-docs", shown.Out);
+        Assert.Empty(_scheduler.Jobs);
+
+        Assert.Contains("Nothing new to import", (await RunAsync("schedule", "import", "--project", "demo")).Out);
+        Assert.DoesNotContain("automations-export", (await RunAsync("schedule", "list", "--project", "demo")).Out);
+    }
+
+    [Fact]
+    public async Task Turning_on_an_imported_schedule_whose_claude_app_task_is_still_on_warns()
+    {
+        using var repo = await AddProjectAsync();
+        SeedClaudeApp(repo.Root);
+        await RunAsync("schedule", "import", "--project", "demo");
+
+        var on = await RunAsync("schedule", "on", "nightly-docs", "--project", "demo");
+
+        Assert.Equal(0, on.Exit);
+        Assert.Contains("The Claude app task nightly-docs is still on; turn it off there first or it runs twice.", on.Err);
+        Assert.Single(_scheduler.Jobs);
+
+        await RunAsync("schedule", "add", "--id", "mine", "--name", "Mine", "--at", "10:00", "--prompt", "x", "--project", "demo");
+        Assert.DoesNotContain("still on", (await RunAsync("schedule", "on", "mine", "--project", "demo")).Err);
+    }
+
+    private sealed class FakeJobScheduler : IScheduler
+    {
+        public Dictionary<string, ScheduledJob> Jobs { get; } = [];
+
+        public string Description => "a fake scheduler";
+
+        public Task InstallAsync(ScheduledJob job, CancellationToken ct)
+        {
+            Jobs[job.Name] = job;
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> RemoveAsync(string name, CancellationToken ct) => Task.FromResult(Jobs.Remove(name));
+
+        public Task<bool> ExistsAsync(string name, CancellationToken ct) => Task.FromResult(Jobs.ContainsKey(name));
+    }
+}

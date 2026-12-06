@@ -22,6 +22,20 @@ public sealed class PromptAndParserTests
     }
 
     [Fact]
+    public void Triage_gets_the_size_limits_of_one_round_and_plans_slices_only_past_them()
+    {
+        // Task 768 ran as 3 slices and then 4, though one round was allowed 40 files: slices cost time, not the size of the PR.
+        var item = new WorkItem("1", "Panel bar", "Replace the action rows.", []);
+
+        var prompt = PromptLibrary.TriagePrompt(item, gate: new GateConfig { MaxFilesChanged = 40, MaxSourceLinesChanged = 4000 });
+
+        Assert.Contains("One round may change up to 40 files and 4000 lines outside tests", prompt, StringComparison.Ordinal);
+        Assert.Contains("Leave `slices` empty when the change fits these limits", prompt, StringComparison.Ordinal);
+        Assert.Contains("Prefer one round", PromptLibrary.SystemPrompt(AgentRole.Triage), StringComparison.Ordinal);
+        Assert.DoesNotContain("Size limits of one round", PromptLibrary.TriagePrompt(item), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_triage_prompt_asks_for_a_check_that_the_work_is_not_already_done_and_for_a_question_with_options()
     {
         var prompt = PromptLibrary.SystemPrompt(AgentRole.Triage);
@@ -232,9 +246,9 @@ public sealed class PromptAndParserTests
     [Fact]
     public void Review_and_self_review_from_text_with_a_json_block()
     {
-        Assert.True(OutputParser.TryParseReview(Text("Here you go:\n```json\n{\"verdict\": \"request-changes\", \"findings\": [\"src/A.cs: off by one\"]}\n```"), out var review, out _));
+        Assert.True(OutputParser.TryParseReview(Text("Here you go:\n```json\n{\"verdict\": \"request-changes\", \"findings\": [{\"severity\": \"major\", \"file\": \"src/A.cs\", \"line\": 7, \"text\": \"off by one\", \"scenario\": \"n = 3 returns 2.\", \"fix\": \"Use <= instead of <.\"}]}\n```"), out var review, out _));
         Assert.Equal(ReviewVerdict.RequestChanges, review.Verdict);
-        Assert.Equal(["src/A.cs: off by one"], review.Findings);
+        Assert.Equal(["src/A.cs:7: off by one Fails when: n = 3 returns 2. Fix: Use <= instead of <."], review.Findings);
 
         Assert.True(OutputParser.TryParseSelfReview(Text("{\"summary\": \"Did it.\", \"testsThatProveIt\": [\"T1\"], \"doubts\": []}"), out var self, out _));
         Assert.Equal("Did it.", self.Summary);
@@ -242,5 +256,34 @@ public sealed class PromptAndParserTests
 
         Assert.False(OutputParser.TryParseReview(Text("no json here"), out _, out var error));
         Assert.Contains("no JSON", error);
+    }
+
+    [Fact]
+    public void Review_reads_pre_existing_problems()
+    {
+        Assert.True(OutputParser.TryParseReview(Text("{\"verdict\": \"approve\", \"findings\": [], \"preExisting\": [\"src/B.cs: old bug\"]}"), out var review, out _));
+        Assert.Equal(["src/B.cs: old bug"], review.PreExisting);
+
+        Assert.True(OutputParser.TryParseReview(Text("{\"verdict\": \"approve\", \"findings\": []}"), out var none, out _));
+        Assert.Null(none.PreExisting);
+    }
+
+    [Fact]
+    public void Review_rejects_a_pre_existing_field_that_is_not_a_string_array()
+    {
+        Assert.False(OutputParser.TryParseReview(Text("{\"verdict\": \"approve\", \"findings\": [], \"preExisting\": \"old\"}"), out _, out var error));
+        Assert.Contains("preExisting", error);
+        Assert.False(OutputParser.TryParseReview(Text("{\"verdict\": \"approve\", \"findings\": [], \"preExisting\": [1]}"), out _, out error));
+        Assert.Contains("preExisting", error);
+    }
+
+    [Fact]
+    public void Pre_existing_problems_are_not_findings_and_leave_the_verdict_alone()
+    {
+        Assert.True(OutputParser.TryParseReview(Text("{\"verdict\": \"approve\", \"findings\": [], \"notes\": [\"nit\"], \"preExisting\": [\"src/B.cs: old bug\"]}"), out var review, out _));
+        Assert.Empty(review.Findings);
+        Assert.Equal(ReviewVerdict.Approve, review.Verdict);
+        Assert.Equal(["nit"], review.Notes);
+        Assert.Equal(["src/B.cs: old bug"], review.PreExisting);
     }
 }

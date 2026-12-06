@@ -111,7 +111,7 @@ public sealed record AzureDevOpsSettings
     /// Reads and checks the settings block. Every problem is listed in one
     /// <see cref="AzureDevOpsSettingsException"/>, in plain words.
     /// </summary>
-    public static AzureDevOpsSettings FromModule(ModuleConfig module, bool requireRepository)
+    public static AzureDevOpsSettings FromModule(ModuleConfig module, bool requireRepository, string? projectRemote = null)
     {
         ArgumentNullException.ThrowIfNull(module);
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -193,7 +193,7 @@ public sealed record AzureDevOpsSettings
         var clientIdVariable = VariableName("clientIdVariable", DefaultClientIdVariable);
         var clientSecretVariable = VariableName("clientSecretVariable", DefaultClientSecretVariable);
 
-        var remote = Get("remote") ?? DefaultRemote;
+        var remote = Get("remote") ?? (string.IsNullOrWhiteSpace(projectRemote) ? DefaultRemote : projectRemote.Trim());
         if (remote.StartsWith('-') || !remote.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.'))
         {
             problems.Add($"\"remote\" must be the name of a git remote such as \"origin\"; got \"{remote}\".");

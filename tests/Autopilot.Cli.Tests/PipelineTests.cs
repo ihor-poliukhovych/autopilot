@@ -7,8 +7,20 @@ using Autopilot.Core.Pipeline;
 
 namespace Autopilot.Cli.Tests;
 
+[Trait("Category", "E2E")]
 public sealed class PipelineTests
 {
+    /// <summary>A well-formed blocking reviewer finding: file and line, a failing scenario, a fix.</summary>
+    internal static readonly object NegativeCaseFinding = new
+    {
+        severity = "major",
+        file = "tests/CalcTests.cs",
+        line = 1,
+        text = "add a negative case",
+        scenario = "Add(-1, 1) is not tested, so a sign bug would pass.",
+        fix = "Add a test that asserts Add(-1, 1) == 0.",
+    };
+
     internal static readonly AutopilotConfig Config = new()
     {
         Commands = new CommandsConfig { Build = "echo build", Test = "echo test" },
@@ -56,7 +68,7 @@ public sealed class PipelineTests
                 return FakeAgentRunner.Answer(new { summary = "Added Calc.Add and a negative case.", testsThatProveIt = new[] { "CalcTests.Add", "CalcTests.Negative" }, doubts = Array.Empty<string>() });
 
             case AgentRole.Reviewer when call == 1 && reviewerAsksForChanges:
-                return FakeAgentRunner.Answer(new { verdict = "request-changes", findings = new[] { "tests/CalcTests.cs: add a negative case" } });
+                return FakeAgentRunner.Answer(new { verdict = "request-changes", findings = new[] { NegativeCaseFinding } });
 
             default:
                 return FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() });

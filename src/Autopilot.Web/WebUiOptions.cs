@@ -20,6 +20,15 @@ public sealed class WebUiOptions
 
     public IAzureDevOpsProbe? AzureDevOps { get; init; }
 
+    /// <summary>
+    /// The project's publisher for the knowledge base pull request (repository folder, config). Null, or a null result,
+    /// means the project has none, so knowledge and decision changes stay uncommitted files in the project folder.
+    /// </summary>
+    public Func<string, Autopilot.Core.Config.AutopilotConfig, CancellationToken, Task<Autopilot.Core.Knowledge.IKbPullRequests?>>? KbPullRequests { get; init; }
+
+    /// <summary>Mirrors line comments to the pull request of the project's tracker. Null means comments stay local.</summary>
+    public ILineThreadMirror? LineMirror { get; set; }
+
     /// <summary>The Claude Code sign-in of this computer. Null means the UI cannot read or renew it.</summary>
     public IClaudeAccount? ClaudeAccount { get; init; }
 
@@ -34,6 +43,12 @@ public sealed class WebUiOptions
     public IProcessKiller Killer { get; init; } = new ProcessTreeKiller();
 
     public IScheduler? Scheduler { get; init; }
+
+    /// <summary>The Claude app's scheduled-tasks folder the import reads. Null means <c>~/.claude/scheduled-tasks</c>.</summary>
+    public string? ClaudeTasksFolder { get; init; }
+
+    /// <summary>The clock and local time zone of the Automations page (next runs, the zone shown). Tests set a fake one.</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
 
     public Func<int, bool>? IsProcessAlive { get; init; }
 
@@ -73,5 +88,5 @@ public sealed class WebUiOptions
         _cache = new Lazy<WorkItemCache>(() => new WorkItemCache(TrackerCacheTtl), LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
-    public string Version { get; init; } = "0.1.0";
+    public string Version { get; init; } = "1.0.0";
 }

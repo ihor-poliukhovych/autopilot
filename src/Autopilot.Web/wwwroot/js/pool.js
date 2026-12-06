@@ -1,20 +1,22 @@
 import { get, post, put as putJson } from './api.js';
+import { releaseUrl } from './release.js';
 import { openSettingsDialog, saveSession } from './pooleditor.js';
 import { h, clear, put, toast, emptyState, ask, liveIndicator, mountLive } from './dom.js';
 import { statusDot } from './ui.js';
 import { pipelineHref, pipelineTaskHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
 import { modelPanel } from './modelpanel.js';
-import { selfCheckLine, selfCheckBanner } from './poolselfcheck.js';
+import { selfCheckLine, selfCheckBanner, selfCheckHidden, hiddenCheckAt, hideCheck } from './poolselfcheck.js';
 import { runPoolButton } from './poolrun.js';
 import { signInButton } from './claudeaccount.js';
 import { finalPrControl, mergedTasks } from './poolintegration.js';
 import { poolBanner } from './settingsautopilot.js';
+import { insightsPanel } from './poolinsights.js';
 import { attachDrag, keyTarget } from './pooldrag.js';
 import {
   statePill, subChips, progressSegments, rowPill, queueWindow, eventView, eventWindow,
   readinessCounts, estimateAgentRuns, startedAt, EVENT_CAP, workingSlots, doneCounts, minutesLeft, duration, WAIT_GROUPS,
-  interruptedText, agentFailureText, queueRowView, poolIsEmpty, putBack, summarySentence, waitLine, waitOf, estimateLines, slotSteps, elapsedText,
+  interruptedText, agentFailureText, queueRowView, poolIsEmpty, putBack, summarySentence, waitLine, waitOf, estimateLines, slotSteps, finishedSteps, elapsedText,
 } from './poolstatus.js';
 
 // The Pool page in the GoOps look (#574, D-054): the state bar with the live indicator and Pause pool, the Autopilot
@@ -62,9 +64,12 @@ function withTaskLink(key, text, id) {
   return [text.slice(0, at), h('a', { href: pipelineTaskHref(key, id) }, mark), text.slice(at + mark.length)];
 }
 
-/** The small stepper of one running task: Implement, Review, Gate, Merge, and the stage name. */
-function slotStepper(slot) {
-  const s = slotSteps(slot.stage);
+/**
+ * The small stepper of one running task (Implement, Review, Gate, Merge; Research, Proposals, Report for research) and
+ * the stage name. A task that just ended (status.finished) passes its finished steps: every dot done.
+ */
+function slotStepper(slot, steps = null) {
+  const s = steps ?? slotSteps(slot.stage);
   const full = s.label + (slot.attempt > 1 ? `, attempt ${slot.attempt}` : '');
   return h('div', { class: 'pool-subs', role: 'img', 'aria-label': `Stage: ${full}`, title: full },
     s.dots.map((d, i) => [i > 0 ? h('b', { class: i <= s.at ? 'ok' : '' }) : null, statusDot(d)]),
@@ -86,7 +91,7 @@ export async function render({ view, key, rest = [] }) {
   let items = [];
   let status = null;
   let pipelineName = '';
-  get(`${base(key)}/pipelines`).then(c => { pipelineName = c.currentName || ''; if (status) dashView(); },() => { /* the header shows no pipeline */ });
+  get(`${base(key)}/pipelines`).then(c => { pipelineName = c.currentName || ''; if (status) dashView(); },() => { /* the meta line shows no pipeline */ });
   let counts = null;
   let showAllRows = false;
   let showAllEvents = false;
@@ -114,6 +119,8 @@ export async function render({ view, key, rest = [] }) {
     const p = statePill(status, status?.busy);
     const { chips } = subChips(status);
     const run = runPoolButton(items.length, status?.pause);
+    // One primary per view: while a Resume now button is shown, the header run button is secondary.
+    const resumeShown = !!(status?.pause && !status.pause.accountProblem) || status?.subStatus === 'PausedInfrastructure' || status?.subStatus === 'PausedBudget';
     // While a run works, "Pause pool" stops new tasks and lets the started ones finish; "Pause now" stops those too.
     // Resume is in the pause block.
     const pause = h('button', { type: 'button', onclick: async () => { try { await post(`${base(key)}/pool/pause`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Pause pool');
@@ -121,7 +128,7 @@ export async function render({ view, key, rest = [] }) {
     const action = status?.busy
       ? [status?.pause ? null : pause, status?.pause?.stopsRunning ? null : pauseNow]
       : [run.hint ? h('span', { class: 'hint pool-run-hint', id: run.hint.id }, run.hint.text) : null,
-        h('button', { ...run.attrs, onclick: () => runPool(run.resume) }, run.label)];
+        h('button', { ...run.attrs, class: resumeShown ? 'bt' : 'bt p', onclick: () => runPool(run.resume) }, run.label)];
     const sub = p.tone === 'run' && chips[0] ? ` · ${chips[0].text}` : '';
     // #648: the header is the name, the state, Updated and the one action; the rest lives in the dashboard card.
     put(top,
@@ -135,17 +142,17 @@ export async function render({ view, key, rest = [] }) {
     put(notices,
       failureText ? h('div', { class: 'pool-agent-failed', role: 'alert', 'data-part': 'pool-agent-failed' },
         h('p', {}, failureText),
-        status.agentFailure.signIn ? h('a', { class: 'btn outline sm', href: `#/p/${encodeURIComponent(key)}/settings` }, 'Settings → Claude Code account') : null,
-        status.agentFailure.signIn ? signInButton('sm') : null) : null,
+        status.agentFailure.signIn ? h('a', { href: `#/p/${encodeURIComponent(key)}/settings` }, 'Settings → Claude Code account') : null,
+        status.agentFailure.signIn ? signInButton('bt') : null) : null,
       status?.pause && !status.pause.accountProblem ? h('div', { class: 'pool-pause', role: 'status' },
         h('p', {}, h('b', {}, 'Paused. '), status.pause.reason, status.pause.retryAt ? (status.pause.restartScheduled
           ? ` A start is scheduled after ${new Date(status.pause.retryAt).toLocaleString()}.`
           : ` It can start again after ${new Date(status.pause.retryAt).toLocaleString()}.`) : ''),
-        h('button', { type: 'button', class: 'sm', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now'))
+        h('button', { type: 'button', class: 'bt p', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now'))
         // A run still in a paused sub-status with no pause record left (#664): the run leaves it on its next look; Resume now is offered all the same.
-        : (status?.subStatus === 'PausedInfrastructure' || status?.subStatus === 'PausedBudget') ? h('div', { class: 'pool-pause', role: 'status', 'data-part': 'pool-resume-sub' },
+        : (!status?.pause && (status?.subStatus === 'PausedInfrastructure' || status?.subStatus === 'PausedBudget')) ? h('div', { class: 'pool-pause', role: 'status', 'data-part': 'pool-resume-sub' },
           h('p', {}, h('b', {}, 'Paused. '), SUB_PAUSE_TEXT[status.subStatus]),
-          h('button', { type: 'button', class: 'sm', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now')) : null,
+          h('button', { type: 'button', class: 'bt p', onclick: async () => { try { await post(`${base(key)}/pool/resume`); await refresh(true); } catch (e) { toast(e.message, true); } } }, 'Resume now')) : null,
       null);
     notices.hidden = notices.childElementCount === 0;
   }
@@ -160,7 +167,9 @@ export async function render({ view, key, rest = [] }) {
     const s = status?.settings ?? {};
     const w = status?.waitCounts;
     const started = startedAt(status);
-    const problem = selfCheckBanner(status);
+    // A person can hide the strip of the latest check; the next check shows again.
+    const hidden = selfCheckHidden(status, hiddenCheckAt(globalThis.localStorage, key));
+    const problem = hidden ? null : selfCheckBanner(status);
     const done = doneCounts(status);
     const percent = seg.total ? Math.round((seg.done / seg.total) * 100) : 0;
     const left = est ? est.main : (minutesLeft(status) ? `about ${duration(minutesLeft(status))} left` : '');
@@ -173,8 +182,10 @@ export async function render({ view, key, rest = [] }) {
     // A problem shows once, as the strip; the quiet line in the meta row is for the other states.
     const checkLine = problem ? null : selfCheckLine(status, new Date());
     // A warning of the self-check is a strip at the top too, not a line at the bottom; only an ok or a pending check stays quiet in the meta row.
-    const warning = checkLine && status.selfCheck.last?.verdict === 'warning' ? checkLine : null;
-    const check = warning ? null : checkLine;
+    const warning = !hidden && checkLine && status.selfCheck.last?.verdict === 'warning' ? checkLine : null;
+    const check = warning || hidden ? null : checkLine;
+    const hideButton = () => h('button', { type: 'button', class: 'bt g', 'data-part': 'pool-selfcheck-hide', title: 'Hide until the next self-check',
+      onclick: () => { hideCheck(globalThis.localStorage, key, status.selfCheck.last.at); dashView(); } }, 'Hide');
 
     // The legend is the only list of counts. Done, running and "wait for you" open their lists; the waiting groups filter the queue below.
     const legend = [
@@ -189,7 +200,7 @@ export async function render({ view, key, rest = [] }) {
       const body = [h('i', { class: 'pool-seg-' + x.css, 'aria-hidden': 'true' }), h('span', { class: 'n' }, String(x.n)), ' ' + x.words];
       if (x.href) return h('a', { href: x.href, 'data-part': 'pool-legend' }, body);
       const on = waitFilter === x.group;
-      return h('button', { type: 'button', class: 'link' + (on ? ' on' : ''), 'aria-pressed': String(on), title: on ? 'Show the whole queue' : 'Show only these in the queue',
+      return h('button', { type: 'button', class: (on ? 'on' : ''), 'aria-pressed': String(on), title: on ? 'Show the whole queue' : 'Show only these in the queue',
         'data-part': 'pool-legend', onclick: () => { waitFilter = on ? null : x.group; queueView(); dashView(); } }, body);
     };
     const bar = (n, group) => n > 0 ? h('span', { class: 'pool-seg-' + group, style: `flex:${n}` }) : null;
@@ -204,8 +215,9 @@ export async function render({ view, key, rest = [] }) {
     put(dash,
       problem ? h('div', { class: 'warn', role: 'alert', 'data-part': 'pool-selfcheck-problem' },
         h('span', { class: 'warn-text' }, h('b', {}, `Self-check ${Math.max(0, Math.round((Date.now() - new Date(problem.at)) / 60000))} min ago: `), problem.reason),
-        problem.action ? h('button', { type: 'button', class: 'link why', 'aria-expanded': String(whyOpen), onclick: () => { whyOpen = !whyOpen; dashView(); } }, 'Why?') : null) : null,
-      warning ? h('div', { class: 'warn', role: 'status', 'data-part': 'pool-selfcheck-warning' }, h('span', { class: 'warn-text' }, warning)) : null,
+        problem.action ? h('button', { type: 'button', class: 'bt g why', 'aria-expanded': String(whyOpen), onclick: () => { whyOpen = !whyOpen; dashView(); } }, 'Why?') : null,
+        hideButton()) : null,
+      warning ? h('div', { class: 'warn', role: 'status', 'data-part': 'pool-selfcheck-warning' }, h('span', { class: 'warn-text' }, warning), hideButton()) : null,
       problem?.action && whyOpen ? h('p', { class: 'warn-why' }, h('b', {}, 'Suggested: '), problem.action) : null,
       h('div', { class: 'prog', 'data-part': 'pool-progress', role: 'group', 'aria-label': 'Progress' },
         h('div', { class: 'ptop' },
@@ -236,14 +248,22 @@ export async function render({ view, key, rest = [] }) {
   function slotsView() {
     clear(slotsPanel);
     const running = workingSlots(status);
+    // A task that ended a moment ago stays as a done row for two minutes, so its end is seen (status.finished).
+    const finished = (status?.finished ?? []).filter(f => !running.some(s => s.id === f.id));
     put(slotsPanel, panelHead('Running now', `${running.length} / ${status?.settings?.concurrency ?? running.length}`));
-    if (!running.length) { put(slotsPanel, h('p', { class: 'pool-none' }, 'No task is running right now.')); return; }
+    if (!running.length && !finished.length) { put(slotsPanel, h('p', { class: 'pool-none' }, 'No task is running right now.')); return; }
     const now = new Date();
+    const title = s => h('div', { class: 't', title: s.title }, h('a', { class: 'id', href: pipelineTaskHref(key, s.id) }, '#' + s.id), h('span', { class: 'ttl' }, s.title));
     put(slotsPanel, running.map((s, i) => h('div', { class: 'pool-slot', 'data-id': s.id },
       h('span', { class: 'k' }, `slot ${i + 1}`),
-      h('div', { class: 't', title: s.title }, h('a', { class: 'id', href: pipelineTaskHref(key, s.id) }, '#' + s.id), h('span', { class: 'ttl' }, s.title)),
+      title(s),
       slotStepper(s),
       h('span', { class: 'num', title: s.since ? `On this task for ${elapsedText(Math.max(0, Math.floor((now - new Date(s.since)) / 60000)))}` : null }, s.since ? short(Math.max(0, Math.floor((now - new Date(s.since)) / 60000))) : ''))));
+    put(slotsPanel, finished.map(f => h('div', { class: 'pool-slot done', 'data-id': f.id, 'data-part': 'pool-finished' },
+      h('span', { class: 'k' }, 'done'),
+      title(f),
+      slotStepper(f, finishedSteps(f.outcome)),
+      h('span', { class: 'num', title: `Ended at ${new Date(f.at).toLocaleTimeString()}` }, 'now'))));
   }
 
   // ----- the queue: rows in the pool's order, each says what it waits for -----
@@ -303,9 +323,9 @@ export async function render({ view, key, rest = [] }) {
     clear(queue);
     const all = status?.queue ?? [];
     const rows = queueRows();
-    const filterChip = waitFilter ? h('button', { type: 'button', class: 'chip sm pool-q-filter', 'data-part': 'pool-q-filter', title: 'Show the whole queue', onclick: () => { waitFilter = null; queueView(); dashView(); } }, GROUP_WORDS[waitFilter] ?? waitFilter, ' ×') : null;
+    const filterChip = waitFilter ? h('button', { type: 'button', class: 'chip pool-q-filter', 'data-part': 'pool-q-filter', title: 'Show the whole queue', onclick: () => { waitFilter = null; queueView(); dashView(); } }, GROUP_WORDS[waitFilter] ?? waitFilter, ' ×') : null;
     put(queue, panelHead('Queue', rows.length, filterChip, h('span', { class: 'pool-q-hint' }, 'drag a row to reorder · Alt+↑/↓ with the keyboard'),
-      h('a', { class: 'btn sm', href: `#/p/${encodeURIComponent(key)}/tasks` }, 'Add tasks')));
+      h('a', { href: `#/p/${encodeURIComponent(key)}/tasks` }, 'Add tasks')));
     visibleIds = [];
     if (!all.length) {
       put(queue, emptyState('The pool is the queue the agent works through. Add triaged tasks to it from the Tasks page.', { label: 'Pick tasks', href: `#/p/${encodeURIComponent(key)}/tasks` }, 'The pool is empty'));
@@ -328,15 +348,15 @@ export async function render({ view, key, rest = [] }) {
       h('span', { class: 'p' }, String(all.indexOf(row) + 1)),
       h('span', { class: 'pool-q-title' }, h('a', { class: 'id', href: pipelineTaskHref(key, row.id) }, '#' + row.id), h('span', { class: 'ttl', title: row.title }, row.title)),
       h('span', { class: 'pool-q-note pool-q-chip ' + v.tone, 'data-part': 'pool-q-chip' }, note),
-      v.action === 'putback' ? h('button', { type: 'button', class: 'sm pool-putback', 'data-part': 'pool-q-action', onclick: () => putBack(key, row.id, { post, toast, reload: () => refresh(true) }) }, 'Put back')
-        : v.action === 'triage' ? h('button', { type: 'button', class: 'sm pool-triage', 'data-part': 'pool-q-action', onclick: ev => triageAgain(row.id, ev.currentTarget) }, v.again ? 'Triage again' : 'Triage') : h('span'));
+      v.action === 'putback' ? h('button', { type: 'button', class: 'bt pool-putback', 'data-part': 'pool-q-action', onclick: () => putBack(key, row.id, { post, toast, reload: () => refresh(true) }) }, 'Put back')
+        : v.action === 'triage' ? h('button', { type: 'button', class: 'bt pool-triage', 'data-part': 'pool-q-action', onclick: ev => triageAgain(row.id, ev.currentTarget) }, v.again ? 'Re-triage' : 'Triage') : h('span'));
     }));
     list.addEventListener('keydown', onRowKey);
     stopDrag?.();
     stopDrag = attachDrag(list, { onDrop: (id, to) => moveTo(id, visibleIds[to]) });
     put(queue, list);
-    if (win.hidden) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'link', onclick: () => { showAllRows = true; queueView(); } }, `Show all ${rows.length}`)));
-    else if (win.canCollapse) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'link', onclick: () => { showAllRows = false; queueView(); } }, 'Show fewer')));
+    if (win.hidden) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'bt g', onclick: () => { showAllRows = true; queueView(); } }, `Show all ${rows.length}`)));
+    else if (win.canCollapse) put(queue, h('div', { class: 'pool-more' }, h('button', { type: 'button', class: 'bt g', onclick: () => { showAllRows = false; queueView(); } }, 'Show fewer')));
     if (focusAfter) { queue.querySelector(`.pool-q[data-id="${CSS.escape(focusAfter)}"]`)?.focus(); }
     focusAfter = null;
   }
@@ -347,7 +367,7 @@ export async function render({ view, key, rest = [] }) {
     const win = eventWindow(status?.timeline, showAllEvents);
     put(events, panelHead('Events', null,
       (status?.timeline?.length ?? 0) > EVENT_CAP
-        ? h('button', { type: 'button', class: 'link', onclick: () => { showAllEvents = !showAllEvents; eventsView(); } }, showAllEvents ? 'Fewer events' : `All events (${status.timeline.length})`)
+        ? h('button', { type: 'button', class: 'bt g', onclick: () => { showAllEvents = !showAllEvents; eventsView(); } }, showAllEvents ? 'Fewer events' : `All events (${status.timeline.length})`)
         : 'newest first'));
     if (!win.rows.length) {
       put(events, h('div', { class: 'pool-empty' }, clockIcon(), h('b', {}, 'Nothing has run yet'),
@@ -391,7 +411,7 @@ export async function render({ view, key, rest = [] }) {
     clear(facts);
     const s = status?.settings;
     if (!s) return;
-    const change = h('button', { type: 'button', class: 'link', 'data-part': 'pool-change', 'aria-haspopup': 'dialog', onclick: openEditor }, 'Change');
+    const change = h('button', { type: 'button', class: 'bt g', 'data-part': 'pool-change', 'aria-haspopup': 'dialog', onclick: openEditor }, 'Change');
     const row = (k, v) => [h('dt', {}, k), h('dd', {}, v)];
     const overlap = { off: 'never wait', 'serial-list': 'hot files only', strict: 'any shared path' }[s.overlap ?? 'off'] ?? s.overlap;
     put(facts, panelHead('Settings in effect', null, change),
@@ -410,7 +430,7 @@ export async function render({ view, key, rest = [] }) {
     try {
       // One status request feeds both this page and the unattended panel.
       const [next, nextStatus, nextTasks] = await Promise.all([
-        get(`${base(key)}/pool${loud ? '?fresh=true' : ''}`), get(`${base(key)}/pool/status`), get(`${base(key)}/pool/tasks`).catch(() => null)]);
+        get(releaseUrl(key, `${base(key)}/pool${loud ? '?fresh=true' : ''}`)), get(`${base(key)}/pool/status`), get(releaseUrl(key, `${base(key)}/pool/tasks`)).catch(() => null)]);
       if (stopped) return; // the page was left (another project, another tab) while this read was out
       live.beat(true);
       // Draw again only when something changed: a redraw drops the focus from the button a person tabbed to.
@@ -465,7 +485,7 @@ export async function render({ view, key, rest = [] }) {
   }
 
   async function load() {
-    const [nextItems, nextStatus, nextTasks] = await Promise.all([get(`${base(key)}/pool`), get(`${base(key)}/pool/status`), get(`${base(key)}/pool/tasks`).catch(() => null)]);
+    const [nextItems, nextStatus, nextTasks, nextInsights] = await Promise.all([get(releaseUrl(key, `${base(key)}/pool`)), get(`${base(key)}/pool/status`), get(releaseUrl(key, `${base(key)}/pool/tasks`)).catch(() => null), get(`${base(key)}/insights`).catch(() => null)]);
     items = nextItems;
     status = nextStatus;
     counts = nextTasks?.counts ?? null;
@@ -476,7 +496,8 @@ export async function render({ view, key, rest = [] }) {
     holder.append(top, notices, poolBanner(), nothing, dash,
       h('div', { class: 'pool-cols' },
         h('div', { class: 'pool-col' }, slotsPanel, queue),
-        h('div', { class: 'pool-col' }, events, facts)));
+        h('div', { class: 'pool-col' }, events, facts)),
+      ...(nextInsights ? [insightsPanel(nextInsights)] : []));
   }
 
   await load();

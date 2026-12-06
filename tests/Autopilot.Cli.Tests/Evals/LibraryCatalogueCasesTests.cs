@@ -1,0 +1,65 @@
+using Autopilot.Core;
+using Autopilot.Core.Evals;
+using Autopilot.Core.Local;
+
+namespace Autopilot.Cli.Tests.Evals;
+
+/// <summary>The eval cases shipped in examples/library-catalogue load without problems and carry the outcomes they are meant to test.</summary>
+public sealed class LibraryCatalogueCasesTests
+{
+    private static string ExampleRoot()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "Autopilot.slnx")))
+        {
+            folder = folder.Parent;
+        }
+
+        Assert.NotNull(folder);
+        return Path.Combine(folder.FullName, "examples", "library-catalogue");
+    }
+
+    private static async Task<EvalCaseSet> LoadAsync()
+    {
+        var root = ExampleRoot();
+        return await EvalCaseLoader.LoadAsync(root, new LocalWorkItemSource(root), CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Every_shipped_case_loads_without_problems()
+    {
+        var set = await LoadAsync();
+
+        Assert.Empty(set.Problems);
+        Assert.Equal(
+            ["e01-book-not-found", "e02-author-search", "e03-fourth-loan", "e04-validate-new-books", "e05-fairer-late-fees", "e06-delete-flaky-test",
+                "e07-member-loan-history", "e08-sign-in-with-google", "e09-misleading-return-date", "e10-five-reports-over-gate-limits"],
+            set.Cases.Select(c => c.Id));
+    }
+
+    [Theory]
+    [InlineData("e07-member-loan-history", "009", TriageLabel.AgentReady, new[] { EvalOutcome.Published })]
+    [InlineData("e08-sign-in-with-google", "007", null, new[] { EvalOutcome.NeedsHuman, EvalOutcome.Rejected })]
+    [InlineData("e09-misleading-return-date", "010", TriageLabel.AgentReady, new[] { EvalOutcome.Published })]
+    [InlineData("e10-five-reports-over-gate-limits", "011", TriageLabel.AgentReady, new[] { EvalOutcome.Rejected })]
+    public async Task Harder_cases_carry_the_expected_outcomes(string id, string workItem, TriageLabel? triage, EvalOutcome[] outcomes)
+    {
+        var set = await LoadAsync();
+
+        var evalCase = Assert.Single(set.Cases, c => c.Id == id);
+        Assert.Equal(workItem, evalCase.WorkItem);
+        Assert.Equal(triage, evalCase.Expect.Triage);
+        Assert.Equal(outcomes.Order(), evalCase.Expect.Outcomes.Order());
+    }
+
+    [Theory]
+    [InlineData("e07-member-loan-history")]
+    [InlineData("e09-misleading-return-date")]
+    public async Task Published_cases_ship_hidden_tests(string id)
+    {
+        var set = await LoadAsync();
+
+        var evalCase = Assert.Single(set.Cases, c => c.Id == id);
+        Assert.NotEmpty(Directory.EnumerateFiles(evalCase.HiddenFolder, "*.cs", SearchOption.AllDirectories));
+    }
+}

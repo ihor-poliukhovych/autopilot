@@ -45,6 +45,8 @@ public static class UiCommand
                 Checker = backend,
                 Sources = backend,
                 AzureDevOps = backend,
+                KbPullRequests = backend.KbPullRequestsAsync,
+                LineMirror = backend,
                 ClaudeAccount = backend,
                 Updates = context.Updates,
                 Program = new ProgramInfo(file, arguments),

@@ -73,7 +73,7 @@ public sealed class ProjectScope
             source = new CachedWorkItemSource(source, Options.ListCache, Project.Key);
         }
 
-        return new WorkItemListService(source, Triage, Pool, Runs);
+        return new WorkItemListService(source, Triage, Pool, Runs, new ReleaseCatalog(config.Releases));
     }
 
     public ScheduleServiceFactory Schedule => new(this);

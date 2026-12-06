@@ -37,14 +37,18 @@ export function stepName(entry, cards = {}, jobs = {}) {
   return s.stage.split(' · ')[0];
 }
 
-/** Every task of the page once, groups left out: the tree's task nodes with their group, then list items the tree lacks. */
+/**
+ * Every task of the page once: the tree's task nodes with their group, then list items the tree lacks. A group's own
+ * list item is marked `group`, so only the search finds it (D-083), never a chip.
+ */
 export function taskEntries(tree, items) {
   const byId = Object.fromEntries((items || []).map(i => [String(i.id), i]));
   const out = [];
   const seen = new Set();
+  const groups = new Set();
   const walk = (nodes, parent) => {
     for (const n of nodes || []) {
-      if (n.counts) { walk(n.children, String(n.id)); continue; }
+      if (n.counts) { groups.add(String(n.id)); walk(n.children, String(n.id)); continue; }
       const id = String(n.id);
       seen.add(id);
       out.push({ id, node: n, item: byId[id] || null, parent });
@@ -52,8 +56,27 @@ export function taskEntries(tree, items) {
     }
   };
   walk(tree, NO_GROUP);
-  for (const item of items || []) if (!seen.has(String(item.id))) out.push({ id: String(item.id), node: null, item, parent: NO_GROUP });
+  for (const item of items || []) {
+    const id = String(item.id);
+    if (!seen.has(id)) out.push({ id, node: null, item, parent: NO_GROUP, group: groups.has(id) });
+  }
   return out;
+}
+
+/** True when the search (#id, or words in the title) finds the entry; an empty search finds everything. */
+function found(entry, f) {
+  const q = (f.q || '').trim();
+  if (!q) return true;
+  const title = (entry.node || entry.item).title || '';
+  return title.toLowerCase().includes(q.toLowerCase()) || entry.id === q.replace(/^#/, '');
+}
+
+/**
+ * The ids the table keeps: the tasks that pass every chip and the search, and a group only when the search names it
+ * (then it shows with all its tasks). A chip such as STATE Open never keeps a whole group, or its closed tasks would show.
+ */
+export function keptIds(entries, f, cards, jobs) {
+  return new Set(entries.filter(e => (e.group ? !!(f.q || '').trim() && found(e, f) : matches(e, f, cards, jobs))).map(e => e.id));
 }
 
 /** True when a task passes every chip and the search (#id, or words in the title). */
@@ -65,10 +88,7 @@ export function matches(entry, f, cards, jobs) {
   if (!any(f.step, [stepName(entry, cards, jobs)])) return false;
   if (!any(f.label, plainLabels(entry.item && entry.item.labels))) return false;
   if (!any(f.parent, [entry.parent])) return false;
-  const q = (f.q || '').trim();
-  if (!q) return true;
-  const title = (entry.node || entry.item).title || '';
-  return title.toLowerCase().includes(q.toLowerCase()) || entry.id === q.replace(/^#/, '');
+  return found(entry, f);
 }
 
 /** The options of each chip with how many tasks have each value. */
@@ -91,10 +111,12 @@ export function chipOptions(entries, groups, cards, jobs) {
   };
 }
 
-/** The tree with only the matching tasks and the groups that hold one. */
+/** The tree with only the matching tasks, the groups that hold one, and a matching group with all its tasks. */
 export function pruneTree(nodes, keep) {
   const out = [];
   for (const n of nodes || []) {
+    // A group found by itself (its number or title) shows with all its tasks; otherwise only the branches holding a match.
+    if (n.counts && keep.has(String(n.id))) { out.push(n); continue; }
     const children = pruneTree(n.children, keep);
     if (n.counts ? children.length : (keep.has(String(n.id)) || children.length)) out.push({ ...n, children });
   }

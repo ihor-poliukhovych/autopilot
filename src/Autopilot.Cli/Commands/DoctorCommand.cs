@@ -237,7 +237,7 @@ public static partial class DoctorCommand
         }
         else
         {
-            resolution = await git.ResolveBaseAsync(config.BaseBranch, ct).ConfigureAwait(false);
+            resolution = await git.ResolveBaseAsync(config.BaseBranch, config.Remote, ct).ConfigureAwait(false);
             baseBranch = resolution?.Branch;
             if (baseBranch is null)
             {
@@ -250,18 +250,18 @@ public static partial class DoctorCommand
             }
             else
             {
-                await Report(new CheckResult(CheckStatus.Ok, "base branch", $"{config.BaseBranch} ({Short(baseBranch.Commit)}{(resolution!.UsesOrigin ? $", from origin/{config.BaseBranch}" : string.Empty)})")).ConfigureAwait(false);
+                await Report(new CheckResult(CheckStatus.Ok, "base branch", $"{config.BaseBranch} ({Short(baseBranch.Commit)}{(resolution!.UsesOrigin ? $", from {config.Remote}/{config.BaseBranch}" : string.Empty)})")).ConfigureAwait(false);
                 if (resolution.UsesOrigin)
                 {
                     await Report(new CheckResult(CheckStatus.Warn, "base freshness",
-                        $"{config.BaseBranch} is {resolution.Behind} commits behind origin/{config.BaseBranch}; the checks and runs use origin/{config.BaseBranch} ({Short(baseBranch.Commit)}) because the local branch has no commit of its own",
+                        $"{config.BaseBranch} is {resolution.Behind} commits behind {config.Remote}/{config.BaseBranch}; the checks and runs use {config.Remote}/{config.BaseBranch} ({Short(baseBranch.Commit)}) because the local branch has no commit of its own",
                         "Nothing is needed: runs use origin until the local branch catches up. Run 'git fetch' now and then to see newer commits.")).ConfigureAwait(false);
                 }
                 else if (resolution.StaleLocal)
                 {
                     await Report(new CheckResult(CheckStatus.Warn, "base freshness",
-                        $"{config.BaseBranch} is {resolution.Behind} commits behind origin/{config.BaseBranch} and has {resolution.Ahead} commit(s) of its own; runs use the local {config.BaseBranch} ({Short(baseBranch.Commit)})",
-                        $"Push the local commits or merge origin/{config.BaseBranch} into {config.BaseBranch}, so the base contains the newer code.")).ConfigureAwait(false);
+                        $"{config.BaseBranch} is {resolution.Behind} commits behind {config.Remote}/{config.BaseBranch} and has {resolution.Ahead} commit(s) of its own; runs use the local {config.BaseBranch} ({Short(baseBranch.Commit)})",
+                        $"Push the local commits or merge {config.Remote}/{config.BaseBranch} into {config.BaseBranch}, so the base contains the newer code.")).ConfigureAwait(false);
                 }
             }
         }
@@ -591,11 +591,11 @@ public static partial class DoctorCommand
                 return [new(CheckStatus.Skip, "build command", Reason), new(CheckStatus.Skip, "test command", Reason)];
             }
 
-            where = $"on a clean checkout of {(resolution?.UsesOrigin == true ? "origin/" : string.Empty)}{config.BaseBranch} ({Short(baseBranch.Commit)}), like the gate";
+            where = $"on a clean checkout of {(resolution?.UsesOrigin == true ? config.Remote + "/" : string.Empty)}{config.BaseBranch} ({Short(baseBranch.Commit)}), like the gate";
             var worktreeRoot = options.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(projectRoot);
             var collector = new GateFactsCollector(git, config, worktreeRoot)
             {
-                CommandTimeout = BuildTimeout,
+                CommandTimeoutOverride = BuildTimeout,
                 SetupCacheFolder = ProjectPaths.SetupCacheFolder(projectRoot, options.DataFolder),
             };
             await output.WriteLineAsync("running build and tests on a clean checkout (can take minutes; use --skip-build to skip) ...").ConfigureAwait(false);
@@ -614,7 +614,7 @@ public static partial class DoctorCommand
         // On a local base that is behind origin, the old code is the first suspect of a failure.
         var stale = !options.InPlace && resolution is { StaleLocal: true } ? resolution : null;
         string Cause(string detail) => stale is null ? detail : $"Likely cause: {stale.Note}; the check ran on that old code.{Environment.NewLine}        {detail}";
-        string StaleFix(string fix) => stale is null ? fix : $"Push the local commits or merge origin/{config.BaseBranch} into {config.BaseBranch} first, then run the checks again. Otherwise: {fix}";
+        string StaleFix(string fix) => stale is null ? fix : $"Push the local commits or merge {config.Remote}/{config.BaseBranch} into {config.BaseBranch} first, then run the checks again. Otherwise: {fix}";
 
         var checks = new List<CheckResult>();
         await File.WriteAllTextAsync(buildLog, build.Output, ct).ConfigureAwait(false);
@@ -802,12 +802,12 @@ public static partial class DoctorCommand
         var module = forPublisher ? config.Modules.Publisher : config.Modules.WorkItems;
         try
         {
-            using var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, config.BranchPrefix, requireRepository: forPublisher);
+            using var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, config.BranchPrefix, requireRepository: forPublisher, projectRemote: config.Remote);
             var results = new List<CheckResult>();
             if (forItems)
             {
                 // The work item source reads its own block; recordTriage lives there.
-                var itemSettings = AzureDevOpsSettings.FromModule(config.Modules.WorkItems, requireRepository: false);
+                var itemSettings = AzureDevOpsSettings.FromModule(config.Modules.WorkItems, requireRepository: false, projectRemote: config.Remote);
                 results.Add(new CheckResult(CheckStatus.Ok, $"{Name}: triage results", itemSettings.RecordTriageDescription));
             }
 

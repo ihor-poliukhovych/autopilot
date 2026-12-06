@@ -25,6 +25,9 @@ public sealed class PoolRobustnessTests : IDisposable
     private PoolConfig _config = new() { Unattended = true };
     private int _pid = 1;
 
+    // The free pauses the pool waited (task 745); a test never waits on a sleep.
+    private readonly List<TimeSpan> _waits = [];
+
     public PoolRobustnessTests()
     {
         _workspace = new Ws(Path.Combine(_temp, "ws"));
@@ -62,6 +65,8 @@ public sealed class PoolRobustnessTests : IDisposable
                 PollInterval = TimeSpan.FromMilliseconds(20),
                 HeartbeatInterval = heartbeat ?? TimeSpan.FromMilliseconds(20),
                 AgentRuns = agentRuns,
+                Wait = (wait, _) => { lock (_waits) { _waits.Add(wait); } return Task.CompletedTask; },
+                Jitter = () => 0,
             });
     }
 
@@ -126,6 +131,74 @@ public sealed class PoolRobustnessTests : IDisposable
         Assert.Contains("another process", parked.Reason, StringComparison.Ordinal);
         Assert.True(File.Exists(result.ReportPath));
         Assert.Contains("2:", await File.ReadAllTextAsync(result.ReportPath!), StringComparison.Ordinal);
+    }
+
+    // ---------- a held file or git lock (task 745) ----------
+
+    private static IOException HeldFile() =>
+        new("The process cannot access the file 'D:/wt/autopilot-2/x.cs' because it is being used by another process.");
+
+    [Fact]
+    public async Task A_held_file_twice_then_free_merges_the_task_without_using_a_retry()
+    {
+        Add("2");
+        _tasks.Faults["2"] = HeldFile();
+        _tasks.FaultTimes["2"] = 2;
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal("2", Assert.Single(result.Done).WorkItemId);
+        Assert.Empty(result.Parked);
+        Assert.Equal(0, _state.Failures("2"));
+        Assert.Equal([TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2)], _waits);
+    }
+
+    [Fact]
+    public async Task A_held_file_three_times_parks_the_task_with_the_transient_code_and_no_retry_used()
+    {
+        Add("2");
+        _tasks.Faults["2"] = HeldFile();
+        _tasks.FaultTimes["2"] = 3;
+        var implemented = 0;
+
+        var result = await RunAsync(id => { implemented++; return Task.FromResult(Result(id, ImplementOutcome.Published)); });
+
+        Assert.Equal(0, implemented);
+        Assert.Single(result.Parked);
+        var parked = Assert.Single(_state.Parked());
+        Assert.Equal("2", parked.WorkItemId);
+        Assert.Equal(ParkCodes.Name(ParkCode.TransientLock), parked.Code);
+        Assert.Equal(PoolParkedRecheck.Cause.Infrastructure, PoolParkedRecheck.Classify(parked, [], []));
+        Assert.Contains("tried 3 time(s)", parked.Reason, StringComparison.Ordinal);
+        Assert.Equal(0, _state.Failures("2"));
+        Assert.Equal([TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2)], _waits);
+    }
+
+    [Fact]
+    public async Task A_git_lock_is_tried_again_like_a_held_file()
+    {
+        Add("2");
+        _tasks.Faults["2"] = new InvalidOperationException("fatal: Unable to create 'D:/repo/.git/index.lock': File exists.");
+        _tasks.FaultTimes["2"] = 1;
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal("2", Assert.Single(result.Done).WorkItemId);
+        Assert.Equal([TimeSpan.FromSeconds(30)], _waits);
+    }
+
+    [Fact]
+    public async Task Another_error_of_a_task_is_still_parked_at_once_without_a_pause()
+    {
+        Add("2");
+        _tasks.Faults["2"] = new InvalidOperationException("Something else broke.");
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        var parked = Assert.Single(result.Parked);
+        Assert.Contains("Something else broke.", parked.Reason, StringComparison.Ordinal);
+        Assert.Equal(ParkCodes.Name(ParkCode.Interrupted), Assert.Single(_state.Parked()).Code);
+        Assert.Empty(_waits);
     }
 
     [Fact]
@@ -377,17 +450,17 @@ public sealed class PoolRobustnessTests : IDisposable
     }
 
     [Fact]
-    public void LatestVersion_is_23_and_an_old_database_opens_with_the_new_stage_columns()
+    public void LatestVersion_is_25_and_an_old_database_opens_with_the_new_stage_columns()
     {
         // The work item named migration 012, but 012 already exists; the stage columns are migration 016.
-        Assert.Equal(23, Ws.LatestVersion);
+        Assert.Equal(25, Ws.LatestVersion);
 
         var path = Path.Combine(_temp, "old");
         var old = new Ws(path);
         using (var connection = old.Open())
         {
             Run(connection, "INSERT INTO pool_status (project_key, work_item_id, state, detail, since) VALUES ('demo', '9', 'running', 'slot 1', '2026-11-28T01:00:00.0000000+00:00')");
-            Run(connection, "ALTER TABLE pool_status DROP COLUMN stage; ALTER TABLE pool_status DROP COLUMN attempt; ALTER TABLE pool_status DROP COLUMN stage_since; DELETE FROM schema_version WHERE version >= 16; DROP TABLE kb_proposals; DROP TABLE kb_rejected_proposals; ALTER TABLE pool_integration DROP COLUMN reviewed_head_sha; ALTER TABLE projects DROP COLUMN last_intake_note; ALTER TABLE projects DROP COLUMN last_intake_at; ALTER TABLE projects DROP COLUMN last_synced_at; DROP INDEX IF EXISTS ix_pool_run_events_project; ALTER TABLE pool_run_events DROP COLUMN project_key; ALTER TABLE runs DROP COLUMN model; ALTER TABLE runs DROP COLUMN model_source; ALTER TABLE runs DROP COLUMN effort; ALTER TABLE runs DROP COLUMN effort_source;");
+            Run(connection, "ALTER TABLE pool_status DROP COLUMN stage; ALTER TABLE pool_status DROP COLUMN attempt; ALTER TABLE pool_status DROP COLUMN stage_since; DELETE FROM schema_version WHERE version >= 16; DROP TABLE kb_proposals; DROP TABLE kb_rejected_proposals; ALTER TABLE pool_integration DROP COLUMN reviewed_head_sha; ALTER TABLE projects DROP COLUMN last_intake_note; ALTER TABLE projects DROP COLUMN last_intake_at; ALTER TABLE projects DROP COLUMN last_synced_at; DROP INDEX IF EXISTS ix_pool_run_events_project; ALTER TABLE pool_run_events DROP COLUMN project_key; ALTER TABLE runs DROP COLUMN model; ALTER TABLE runs DROP COLUMN model_source; ALTER TABLE runs DROP COLUMN effort; ALTER TABLE runs DROP COLUMN effort_source; ALTER TABLE pool_parked DROP COLUMN code;");
         }
 
         SqliteConnection.ClearAllPools();

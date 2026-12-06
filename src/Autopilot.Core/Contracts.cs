@@ -70,6 +70,16 @@ public sealed record TriageSlice(string Title, string Description);
 /// </summary>
 public sealed record SliceReplan(string Reason, IReadOnlyList<TriageSlice> Slices);
 
+/// <summary>One place in the code that shows the goal of a slice is met: a file of the worktree, a 1-based line, and what it shows.</summary>
+public sealed record AlreadyDoneEvidence(string File, int Line, string Text);
+
+/// <summary>
+/// The implementer's optional <c>alreadyDone</c>: it made no change because the goal of the slice is already met by earlier
+/// work. The harness never takes it as it is: <see cref="Evidence"/> is re-checked against the files, and the build and tests
+/// must pass.
+/// </summary>
+public sealed record SliceAlreadyDone(string Reason, IReadOnlyList<AlreadyDoneEvidence> Evidence);
+
 public interface IWorkItemSource
 {
     Task<IReadOnlyList<WorkItem>> ListOpenAsync(CancellationToken ct);
@@ -122,7 +132,9 @@ public sealed record AgentRunRequest(
     /// Files outside the worktree the agent may open with the Read tool, and nothing else: the images of the work
     /// item. The pipeline fills it; null or empty means no file outside the worktree.
     /// </summary>
-    IReadOnlyList<string>? ReadableFiles = null);
+    IReadOnlyList<string>? ReadableFiles = null,
+    /// <summary>Absolute folders outside the worktree the file tools may read and write (a scheduled prompt's extra write folders).</summary>
+    IReadOnlyList<string>? ExtraFolders = null);
 
 /// <summary>A stdio MCP server: the program and its arguments, one argv entry each.</summary>
 public sealed record McpServerSpec(string Command, IReadOnlyList<string> Args);
@@ -147,10 +159,29 @@ public sealed record AgentRunResult(
     TimeSpan Duration,
     string? Model,
     string? Error,
-    decimal? CostUsd = null);
+    decimal? CostUsd = null,
+    /// <summary>Why a run failed, when the runner knows. Null: only <see cref="Error"/> says, and the text checks apply.</summary>
+    AgentFailureKind? Kind = null);
+
+/// <summary>The typed reason of a failed agent run. Not the pool's <c>Autopilot.Core.Pool.FailureKind</c>.</summary>
+public enum AgentFailureKind
+{
+    UsageLimit,
+    Auth,
+    Timeout,
+    Protocol,
+    Policy,
+    Other,
+}
 
 public interface IAgentRunner
 {
+    /// <summary>
+    /// What this runner can do. The default declares nothing, so a runner states each capability it has; a caller that
+    /// depends on one checks it before the run and does not assume it.
+    /// </summary>
+    AgentCapabilities Capabilities => AgentCapabilities.None;
+
     Task<AgentRunResult> RunAsync(AgentRunRequest request, CancellationToken ct);
 }
 
@@ -189,12 +220,22 @@ public enum ReviewVerdict
     RequestChanges,
 }
 
-/// <summary>The reviewer's verdict. <paramref name="Findings"/> are the blocking ones (they make request-changes); <paramref name="Notes"/> are non-blocking remarks that go into the draft and never block. <paramref name="AcceptanceTestResults"/> is its confirmed or corrected status per acceptance test (null: none given).</summary>
+/// <summary>A reviewer finding that code dropped, with the reason. It is not sent to the implementer and not counted; it stays in the report so a rejection can be understood and the reviewer measured.</summary>
+public sealed record DroppedFinding(string Finding, string Reason);
+
+/// <summary>
+/// The reviewer's verdict. <paramref name="Findings"/> are the blocking ones that survived the evidence filter (blocker or major);
+/// <paramref name="Notes"/> are non-blocking remarks, with the minor findings in one summary entry, that go into the draft and never block.
+/// <paramref name="AcceptanceTestResults"/> is its confirmed or corrected status per acceptance test (null: none given).
+/// <paramref name="Dropped"/> are the findings code dropped (null: none). The verdict is the model's own: the filter never changes it.
+/// </summary>
 public sealed record ReviewResult(
     ReviewVerdict Verdict,
     IReadOnlyList<string> Findings,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Notes = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Notes = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<DroppedFinding>? Dropped = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? PreExisting = null);
 
 /// <summary>The implementer's self-review. <paramref name="AcceptanceTestResults"/> is its status per acceptance test (null: none given).</summary>
 public sealed record SelfReview(string Summary, IReadOnlyList<string> TestsThatProveIt, IReadOnlyList<string> Doubts, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null);
@@ -224,6 +265,15 @@ public sealed record AtResult(string AcceptanceTest, AtStatus Status, string? De
     };
 }
 
+/// <summary>One finding of the second opinion: the line it cites, the failing scenario or the rule id, and the fix.</summary>
+public sealed record SecondOpinionFinding(string File, int Line, string Text, string? Scenario = null, string? RuleId = null, string? Fix = null);
+
+/// <summary>
+/// The advisory second opinion of a different model (see <see cref="Config.SecondOpinionConfig"/>). It is shown with the draft
+/// and never read by the gate or the verdict.
+/// </summary>
+public sealed record SecondOpinion(string Model, IReadOnlyList<SecondOpinionFinding> Findings);
+
 public sealed record Evidence(
     string WorkItemId,
     TriageResult? Triage,
@@ -231,7 +281,10 @@ public sealed record Evidence(
     ReviewResult? Review,
     /// <summary>One result per acceptance test. Null or empty for a task without acceptance tests.</summary>
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    IReadOnlyList<AtResult>? AcceptanceTestResults = null);
+    IReadOnlyList<AtResult>? AcceptanceTestResults = null,
+    /// <summary>The advisory second opinion. Null when none ran. Never read by the gate.</summary>
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    SecondOpinion? SecondOpinion = null);
 
 // ---------- Diagnostics ----------
 

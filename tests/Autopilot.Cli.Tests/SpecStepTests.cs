@@ -9,6 +9,7 @@ using Autopilot.Core.Spec;
 namespace Autopilot.Cli.Tests;
 
 /// <summary>The Spec step: when it runs, what it may write, the first commit, and that a UI task never reaches the implementer without a mockup.</summary>
+[Trait("Category", "E2E")]
 public sealed class SpecStepTests
 {
     private sealed class PassingFacts : IGateFactsCollector

@@ -115,7 +115,7 @@ public sealed class SharedTaskPanelTests
             console.log(JSON.stringify(info(p)));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["task:Task", "progress:Pipeline"], v.GetProperty("tabs").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["task:Task", "progress:Pipeline", "diff:System diff"], v.GetProperty("tabs").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["task"], v.GetProperty("selected").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(1, v.GetProperty("task").GetInt32());
         Assert.Equal(1, v.GetProperty("ownTask").GetInt32());

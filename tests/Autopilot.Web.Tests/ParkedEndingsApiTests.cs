@@ -37,6 +37,24 @@ public sealed class ParkedEndingsApiTests
     }
 
     [Fact]
+    public async Task A_parked_card_names_who_must_approve_from_the_gate_report_and_stays_plain_without_one()
+    {
+        var (ui, _, _) = await ParkedAsync();
+        await using var _ui = ui;
+        var (_, before) = await ui.GetAsync(Inbox);
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, Assert.Single(before.EnumerateArray()).GetProperty("approval").ValueKind);
+
+        var folder = Autopilot.Core.Local.ProjectPaths.RunFolder(ui.RepoFolder, "1", ui.Workspace.ProjectFolder("demo"));
+        Directory.CreateDirectory(folder);
+        var line = "sensitive: 2 people needed, one from payments. A person still merges.";
+        await File.WriteAllTextAsync(Path.Combine(folder, "gate.json"), System.Text.Json.JsonSerializer.Serialize(new { approval = new { tier = "sensitive", line } }));
+
+        var (_, after) = await ui.GetAsync(Inbox);
+
+        Assert.Equal(line, Assert.Single(after.EnumerateArray()).GetProperty("approval").GetString());
+    }
+
+    [Fact]
     public void The_leftover_is_the_first_line_of_a_plain_reason_and_is_cut_to_one_line()
     {
         Assert.Equal("The implementer made no changes.", ParkedEndings.Leftover("The implementer made no changes.\nmore"));

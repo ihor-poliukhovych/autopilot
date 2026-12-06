@@ -22,6 +22,29 @@ public sealed class GitClientTests
     }
 
     [Fact]
+    public async Task A_commit_that_drops_run_output_leaves_out_install_folders_and_run_output_and_keeps_the_work()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        repo.Write("src/App.cs", "class App { }\n");
+        repo.Write("web/node_modules/lib/index.js", "x\n");
+        repo.Write(".venv/lib/site.py", "x\n");
+        repo.Write("tests/TestResults/run.trx", "<x/>\n");
+        repo.Write("build/output.log", "log\n");
+        repo.Write("coverage/report.xml", "<x/>\n");
+
+        var commit = await repo.Git.CommitAllAsync(repo.Root, "work", dropRunOutput: true);
+
+        Assert.NotNull(commit);
+        var files = await repo.GitAsync("ls-tree", "-r", "--name-only", "HEAD");
+        Assert.Contains("src/App.cs", files, StringComparison.Ordinal);
+        Assert.DoesNotContain("node_modules", files, StringComparison.Ordinal);
+        Assert.DoesNotContain(".venv", files, StringComparison.Ordinal);
+        Assert.DoesNotContain("TestResults", files, StringComparison.Ordinal);
+        Assert.DoesNotContain("output.log", files, StringComparison.Ordinal);
+        Assert.DoesNotContain("coverage", files, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task FindRepositoryRoot_outside_a_repo_is_null()
     {
         using var temp = new TempFolder();

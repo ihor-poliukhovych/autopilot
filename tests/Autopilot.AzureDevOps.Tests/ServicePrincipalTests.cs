@@ -67,6 +67,38 @@ public sealed class ServicePrincipalTests
     }
 
     [Fact]
+    public async Task A_token_endpoint_on_another_host_is_refused_and_nothing_is_sent()
+    {
+        var handler = new FakeHandler().On(HttpMethod.Post, "https://", """{ "access_token": "x" }""");
+        var provider = new ServicePrincipalTokenProvider(new HttpClient(handler), "AUTOPILOT_ADO_TENANT_ID", "AUTOPILOT_ADO_CLIENT_ID",
+            "AUTOPILOT_ADO_CLIENT_SECRET", Lookup, authority: new Uri("https://login.microsoftonline.com.evil.example/"));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetCredentialAsync(default));
+
+        Assert.Contains("evil.example", error.Message);
+        Assert.DoesNotContain(Secret, error.Message);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task A_redirect_to_another_host_is_not_followed_and_the_secret_is_not_resent()
+    {
+        var handler = new FakeHandler().OnSequence(HttpMethod.Post, "https://", () =>
+        {
+            var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+            redirect.Headers.Location = new Uri("https://evil.example/steal");
+            return redirect;
+        });
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Provider(handler).GetCredentialAsync(default));
+
+        Assert.Contains("not followed", error.Message);
+        Assert.DoesNotContain(Secret, error.Message);
+        var sent = Assert.Single(handler.Requests);
+        Assert.Equal("login.microsoftonline.com", sent.Uri.Host);
+    }
+
+    [Fact]
     public void Settings_accept_service_principal_with_default_or_custom_variable_names_and_never_values()
     {
         var settings = AzureDevOpsSettings.FromModule(Ado.Module(("organizationUrl", Ado.Org), ("project", Ado.Project), ("auth", "service-principal")), requireRepository: false);

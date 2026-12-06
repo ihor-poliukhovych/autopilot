@@ -1,6 +1,6 @@
 import { get, put } from './api.js';
 import { h, clear, toast } from './dom.js';
-import { CONFIRM_WORD, HOLD_MS, SWITCH_LABEL, BADGE_TEXT, typedConfirms, createHold, visibleParts, switchedOn, onSwitchedOn } from './settingsautopilotrule.js';
+import { SWITCH_LABEL, BADGE_TEXT, visibleParts, switchedOn, onSwitchedOn } from './settingsautopilotrule.js';
 import { warp } from './warp.js';
 
 // Autopilot mode in the page: one switch for the whole workspace in the site header, the confirmation, and the
@@ -36,25 +36,14 @@ export async function backToNormal() {
 
 const STAY_LABELS = { secrets: 'Secrets, passwords and keys', paid: 'Anything that costs money' };
 
-/** The confirmation. Resolves true only after AUTOPILOT was typed exactly or the button was held for two seconds. */
+/** The confirmation. Resolves true after one click on the confirm button; Cancel and Esc resolve false. */
 export function confirmAutopilot(stayHuman = current.stayHuman) {
   const dialog = document.getElementById('dialog');
   return new Promise(resolve => {
     let settled = false;
-    const done = value => { if (settled) return; settled = true; hold.release(); dialog.close(); resolve(value); };
-    const hold = createHold(() => done(true));
-    const typed = h('input', { type: 'text', id: 'autopilot-confirm-text', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'autopilot-confirm-hint' });
-    const enable = h('button', { type: 'button', class: 'primary', disabled: true }, 'Turn on Autopilot mode');
-    typed.addEventListener('input', () => { enable.disabled = !typedConfirms(typed.value); });
-    typed.addEventListener('keydown', ev => { if (ev.key === 'Enter' && typedConfirms(typed.value)) done(true); });
-    enable.addEventListener('click', () => { if (typedConfirms(typed.value)) done(true); });
-    const holdBtn = h('button', { type: 'button', class: 'autopilot-hold' }, `Hold ${HOLD_MS / 1000} seconds to turn on`);
-    const press = () => { holdBtn.classList.add('holding'); hold.press(); };
-    const release = () => { holdBtn.classList.remove('holding'); hold.release(); };
-    holdBtn.addEventListener('pointerdown', press);
-    for (const ev of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) holdBtn.addEventListener(ev, release);
-    holdBtn.addEventListener('keydown', ev => { if ((ev.key === ' ' || ev.key === 'Enter') && !ev.repeat) { ev.preventDefault(); press(); } });
-    holdBtn.addEventListener('keyup', ev => { if (ev.key === ' ' || ev.key === 'Enter') release(); });
+    const done = value => { if (settled) return; settled = true; dialog.close(); resolve(value); };
+    const enable = h('button', { type: 'button', class: 'primary' }, 'Turn on Autopilot mode');
+    enable.addEventListener('click', () => done(true));
     const stays = [...stayHuman.map(c => STAY_LABELS[c] || c), 'Merging into main: a person reviews and merges every result'];
     clear(dialog);
     dialog.append(
@@ -64,18 +53,15 @@ export function confirmAutopilot(stayHuman = current.stayHuman) {
         h('div', {}, h('b', {}, 'What the agent decides'),
           h('ul', {}, ['Which option to take when a task asks a question', 'Settings, stored data, contracts, rules and similar choices that normally wait for you'].map(t => h('li', {}, t)))),
         h('div', {}, h('b', {}, 'What stays with a person'), h('ul', {}, stays.map(t => h('li', {}, t)))),
-        h('p', {}, h('b', {}, 'Every answer can be undone. '), 'Each one is listed in the Inbox under "Answered by the master" with an Undo button.'),
-        h('label', { class: 'field' }, h('span', { class: 'lbl' }, `Type ${CONFIRM_WORD} to confirm`), typed),
-        h('p', { class: 'hint', id: 'autopilot-confirm-hint' }, `Or hold the button for ${HOLD_MS / 1000} seconds.`),
-        holdBtn),
+        h('p', {}, h('b', {}, 'Every answer can be undone. '), 'Each one is listed in the Inbox under "Answered by the master" with an Undo button.')),
       h('div', { class: 'row end' }, h('button', { type: 'button', onclick: () => done(false) }, 'Cancel'), enable));
-    dialog.addEventListener('cancel', () => { if (!settled) { settled = true; hold.release(); resolve(false); } }, { once: true });
+    dialog.addEventListener('cancel', () => { if (!settled) { settled = true; resolve(false); } }, { once: true });
     dialog.showModal();
-    typed.focus();
+    enable.focus();
   });
 }
 
-/** Turns the mode on after the confirmation. Leaves it off (and returns false) on a cancel, wrong text or early release. */
+/** Turns the mode on after the confirmation. Leaves it off (and returns false) on a cancel. */
 export async function enableWithConfirmation() {
   if (!await confirmAutopilot()) return false;
   try { await save(true); } catch (e) { toast(e.message, true); return false; }

@@ -22,6 +22,24 @@
       "required": ["reason", "slices"],
       "additionalProperties": false
     },
+    "alreadyDone": {
+      "description": "Only when you made no change to this slice because its goal is already met by earlier work in this worktree. 'reason' says why; 'evidence' names the places in the code that show it (file relative to the repository root, 1-based line, and what that line shows). Leave out when you changed something.",
+      "type": "object",
+      "properties": {
+        "reason": { "type": "string" },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": { "file": { "type": "string" }, "line": { "type": "integer", "minimum": 1 }, "text": { "type": "string" } },
+            "required": ["file", "line"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["reason", "evidence"],
+      "additionalProperties": false
+    },
     "acceptanceTestResults": {
       "type": "array",
       "items": {

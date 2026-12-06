@@ -7,7 +7,8 @@ using Autopilot.Core.Prompts;
 namespace Autopilot.Core.Research;
 
 /// <summary>A follow-up task the research agent suggests. A person accepts or drops it; it never starts by itself.</summary>
-public sealed record ResearchProposal(string Title, string Description);
+/// <summary>A follow-up task the research agent suggests, with the acceptance tests that make it a task of its own.</summary>
+public sealed record ResearchProposal(string Title, string Description, IReadOnlyList<string> AcceptanceTests);
 
 /// <summary>What a research run produced: the report file, what the agent could not read, and its follow-up proposals.</summary>
 public sealed record ResearchResult(string ReportPath, IReadOnlyList<string> UnreadSources, IReadOnlyList<ResearchProposal> Proposals);
@@ -16,9 +17,14 @@ public sealed record ResearchResult(string ReportPath, IReadOnlyList<string> Unr
 /// Runs the research agent for one task. The agent has the web tools and read-only repository tools and no way to write;
 /// its answer is the report, and this class stores it as <c>&lt;research folder&gt;/&lt;task number&gt;.md</c>. That file is the only thing
 /// a research run writes.
+/// With a pool's integration branch the agent reads that branch in its own detached worktree, the same way the pool master
+/// does, so it never sees files that exist only in the project folder (untracked drafts, other work in progress).
 /// </summary>
-public sealed class ResearchRunner(IAgentRunner runner, string workingDirectory, string researchFolder, string runFolder, RoleConfig? role = null)
+public sealed class ResearchRunner(IAgentRunner runner, string workingDirectory, string researchFolder, string runFolder, RoleConfig? role = null,
+    Git.GitClient? git = null, Func<string?>? integrationBranch = null, string? worktreeRoot = null)
 {
+    public const string WorktreeNamePrefix = "@research-";
+
     public async Task<ResearchResult> RunAsync(string taskNumber, string title, string body, CancellationToken cancellationToken = default)
     {
         if (taskNumber.Length == 0 || !taskNumber.All(char.IsAsciiDigit))
@@ -29,17 +35,37 @@ public sealed class ResearchRunner(IAgentRunner runner, string workingDirectory,
         var folder = Path.Combine(runFolder, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{taskNumber}-research");
         Directory.CreateDirectory(folder);
 
-        var request = new AgentRunRequest(
-            AgentRole.Research,
-            workingDirectory,
-            PromptLibrary.SystemPrompt(AgentRole.Research),
-            BuildPrompt(title, body),
-            role ?? RoleConfig.ResearchDefault,
-            [],
-            PromptLibrary.OutputSchema(AgentRole.Research),
-            folder);
+        string? worktree = null;
+        AgentRunResult run;
+        try
+        {
+            if (git is not null && worktreeRoot is not null && integrationBranch?.Invoke() is { } branch
+                && await git.ResolveBranchAsync(branch, cancellationToken).ConfigureAwait(false) is { } resolved)
+            {
+                worktree = Path.Combine(worktreeRoot, WorktreeNamePrefix + Guid.NewGuid().ToString("N")[..8]);
+                await git.AddDetachedWorktreeAsync(worktree, resolved.Commit, cancellationToken).ConfigureAwait(false);
+            }
 
-        var run = await runner.RunAsync(request, cancellationToken).ConfigureAwait(false);
+            var request = new AgentRunRequest(
+                AgentRole.Research,
+                worktree ?? workingDirectory,
+                PromptLibrary.SystemPrompt(AgentRole.Research),
+                BuildPrompt(title, body),
+                role ?? RoleConfig.ResearchDefault,
+                [],
+                PromptLibrary.OutputSchema(AgentRole.Research),
+                folder);
+
+            run = await runner.RunAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (worktree is not null && Directory.Exists(worktree))
+            {
+                await git!.RemoveWorktreeAsync(worktree).ConfigureAwait(false);
+            }
+        }
+
         if (!run.Succeeded)
         {
             throw new InvalidOperationException("The research run failed: " + (string.IsNullOrWhiteSpace(run.Error) ? "no error given." : run.Error));
@@ -92,9 +118,12 @@ public sealed class ResearchRunner(IAgentRunner runner, string workingDirectory,
             {
                 var t = item.TryGetProperty("title", out var tt) && tt.ValueKind == JsonValueKind.String ? tt.GetString()!.Trim() : string.Empty;
                 var d = item.TryGetProperty("description", out var dd) && dd.ValueKind == JsonValueKind.String ? dd.GetString()!.Trim() : string.Empty;
+                var tests = item.TryGetProperty("acceptanceTests", out var at) && at.ValueKind == JsonValueKind.Array
+                    ? at.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!.Trim()).Where(s => s.Length > 0).ToList()
+                    : [];
                 if (t.Length > 0)
                 {
-                    proposals.Add(new ResearchProposal(t, d));
+                    proposals.Add(new ResearchProposal(t, d, tests));
                 }
             }
         }

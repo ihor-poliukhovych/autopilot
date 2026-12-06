@@ -20,12 +20,15 @@ public interface IPoolResearch
 
     /// <summary>Runs the research agent for the task, stores the report, and creates the proposals. Throws when the run fails.</summary>
     Task<ResearchResult> RunAsync(string workItemId, CancellationToken ct);
+
+    /// <summary>The same run, telling the pool when it moves to a new stage (see <see cref="Pool.PoolStages"/>), so the Pool page follows it.</summary>
+    Task<ResearchResult> RunAsync(string workItemId, Action<string> stage, CancellationToken ct) => RunAsync(workItemId, ct);
 }
 
 /// <summary>
 /// The real <see cref="IPoolResearch"/>. One research run at a time (the usage limit is shared with the other tasks).
 /// The report goes to <c>research/&lt;number&gt;.md</c>; each proposal becomes a task with the label <c>proposal</c> that nothing puts in the pool,
-/// and a comment on the research task names the report. The task stays open: only a person closes it.
+/// in the research task's group (or under the research task when it has no group), and a comment on the research task names the report. The task stays open: only a person closes it.
 /// </summary>
 public sealed class PipelinePoolResearch(IWorkItemSource items, LocalTaskService? tasks, ResearchRunner runner) : IPoolResearch
 {
@@ -34,7 +37,9 @@ public sealed class PipelinePoolResearch(IWorkItemSource items, LocalTaskService
     public async Task<bool> IsResearchAsync(string workItemId, CancellationToken ct) =>
         ResearchLabels.IsResearch((await items.GetAsync(workItemId, ct).ConfigureAwait(false))?.Labels);
 
-    public async Task<ResearchResult> RunAsync(string workItemId, CancellationToken ct)
+    public Task<ResearchResult> RunAsync(string workItemId, CancellationToken ct) => RunAsync(workItemId, _ => { }, ct);
+
+    public async Task<ResearchResult> RunAsync(string workItemId, Action<string> stage, CancellationToken ct)
     {
         var item = await items.GetAsync(workItemId, ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"Task {workItemId} does not exist.");
@@ -43,10 +48,15 @@ public sealed class PipelinePoolResearch(IWorkItemSource items, LocalTaskService
         try
         {
             var result = await runner.RunAsync(workItemId, item.Title, item.Body, ct).ConfigureAwait(false);
+            stage(Pool.PoolStages.ResearchProposals);
             if (tasks is not null && int.TryParse(workItemId, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
             {
+                // The proposals stay with the feature: in the research task's group, or under the research task when it has none.
+                var group = tasks.Get(number) is { } own ? own.ParentNumber ?? own.Number : (int?)null;
                 var created = result.Proposals
-                    .Select(p => tasks.Add(p.Title, p.Description, [ResearchLabels.Proposal], "research").Number)
+                    .Select(p => (group is { } g
+                        ? tasks.AddChild(g, p.Title, ProposalBody(p), [ResearchLabels.Proposal], "research")
+                        : tasks.Add(p.Title, ProposalBody(p), [ResearchLabels.Proposal], "research")).Number)
                     .ToList();
                 var text = "Report ready: " + result.ReportPath
                     + (result.UnreadSources.Count > 0 ? $" ({result.UnreadSources.Count} source(s) could not be read, named in the report)" : string.Empty)
@@ -61,4 +71,10 @@ public sealed class PipelinePoolResearch(IWorkItemSource items, LocalTaskService
             _oneAtATime.Release();
         }
     }
+
+    // The task gets its own acceptance tests: triage and the pool master read the task, never the report.
+    internal static string ProposalBody(ResearchProposal proposal) =>
+        proposal.AcceptanceTests.Count == 0
+            ? proposal.Description
+            : proposal.Description + "\n\n" + AcceptanceTestsSection.Render(proposal.AcceptanceTests);
 }

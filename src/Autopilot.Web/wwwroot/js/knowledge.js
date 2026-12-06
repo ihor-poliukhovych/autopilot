@@ -1,7 +1,9 @@
-import { get, del } from './api.js';
-import { h, clear, toast, emptyState, ask } from './dom.js';
+import { get, del, post } from './api.js';
+import { h, clear, toast, emptyState, ask, svgIcon } from './dom.js';
+import { btn } from './buttons.js';
 import { expandedStore } from './tree.js';
 import { flattenEntries, groupByKind, renderKbTree } from './knowledge-tree.js';
+import { savedText, pendingNote, pendingPaths, pendingLabel } from './kb-updates.js';
 import { renderProposals } from './knowledge-proposals.js';
 import { renderEntry } from './knowledge-reader.js';
 import { renderEditor, isEditable } from './knowledge-editor.js';
@@ -11,6 +13,7 @@ import { analysisAction } from './knowledge-analysis.js';
 export { diffLines } from './knowledge-proposals.js';
 
 const api = key => `/projects/${encodeURIComponent(key)}/kb`;
+const PENCIL = 'M11 2.5 13.5 5 6 12.5H3.5V10z';
 
 /** Address of an entry on the Knowledge page; the whole path is one encoded part. */
 export const entryHref = (key, path) => `#/p/${encodeURIComponent(key)}/knowledge/${encodeURIComponent(path)}`;
@@ -22,26 +25,28 @@ export function pathFromRest(rest) {
 }
 
 /**
- * The Knowledge page: a 340px left column with the entries grouped by kind, and the right pane.
- * The right pane reads the selected entry; without one it shows the proposals waiting for a person.
+ * The Knowledge page (D-092): a bar with the counts and the page actions, then a 340px left column (search, the
+ * "Proposals to review" row, the entries grouped by kind) and the right pane. The right pane reads the selected entry;
+ * without one it is the review queue of the proposals that wait for a person, the one job here that waits on someone.
  */
 export async function render(ctx) {
   const { view, key } = ctx;
-  const left = h('div', { class: 'app-left stack', 'data-part': 'kb-left', role: 'region', 'aria-label': 'Knowledge entries' });
+  const left = h('div', { class: 'app-left', 'data-part': 'kb-left', role: 'region', 'aria-label': 'Knowledge entries' });
   // On a phone (max-width 640px) the page is two screens: the list first, the entry after a pick.
   // Back is only shown there; it returns to the list and keeps the open entry and any unsaved edits.
-  const back = h('button', { type: 'button', class: 'kb-back', 'data-part': 'kb-back', 'aria-label': 'Back to the list', onclick: () => showList() }, '‹ Back');
+  const back = h('button', { type: 'button', class: 'bt g kb-back', 'data-part': 'kb-back', 'aria-label': 'Back to the list', onclick: () => showList() }, '‹ Back');
   const pane = h('div', { 'data-part': 'kb-pane' });
   const right = h('div', { class: 'app-right', 'data-part': 'kb-right', role: 'region', 'aria-label': 'Entry' }, back, pane);
   // Says which entry is open, for screen readers.
   const announce = h('p', { class: 'sr-only', role: 'status', 'aria-live': 'polite', 'data-part': 'kb-announce' });
   const layout = h('div', { class: 'app-layout kb-layout', 'data-page': 'knowledge', 'data-screen': 'list' }, left, right, announce);
-  view.append(layout);
+  const top = h('div', { class: 'kb-top', 'data-part': 'kb-top' });
+  view.append(top, layout);
   const setScreen = screen => layout.setAttribute('data-screen', screen);
   const phone = () => globalThis.matchMedia?.('(max-width: 640px)').matches === true;
 
   // mode: 'read' (reader or proposals), 'edit' (the selected entry) or 'new' (a new entry).
-  const page = { key, selected: pathFromRest(ctx.rest), entries: [], groups: [], mode: 'read', dirty: false };
+  const page = { key, selected: pathFromRest(ctx.rest), entries: [], groups: [], mode: 'read', dirty: false, preset: null };
   if (page.selected) setScreen('entry');
 
   function showList() {
@@ -57,33 +62,62 @@ export async function render(ctx) {
   }
   const expanded = expandedStore(`autopilot.kb.closed.${key}`);
   const treeBox = h('div', { 'data-part': 'kb-tree' });
-  const count = h('span', { class: 'muted small', 'data-part': 'kb-count' });
-  const proposalsBtn = h('button', { type: 'button', class: 'sm', 'data-part': 'kb-proposals-btn', onclick: () => select(null, { open: true }) }, 'Proposals');
-  // While the search box holds text its results take the place of the tree; a picked result opens in the reader.
-  const search = createSearch({ key, onOpen: path => select(path), onActive: on => { treeBox.hidden = on; } });
-  const newBtn = h('button', { type: 'button', class: 'sm primary', 'data-part': 'kb-new', onclick: () => startNew() }, 'New entry');
-  left.append(h('section', { class: 'card kb-tree-card' },
-    h('div', { class: 'kb-head' }, h('h2', {}, 'Knowledge'), count, h('span', { class: 'kb-head-actions' }, proposalsBtn, newBtn)),
-    search.box, search.results, treeBox,
-    analysisAction({ key, onProposals: () => select(null, { open: true }) })));
+
+  // The bar: counts on the left (entries, proposals that wait, changes pending in the pull request), actions on the right.
+  const count = h('span', { 'data-part': 'kb-count' });
+  const waiting = h('span', { class: 'hot', 'data-part': 'kb-waiting' });
+  waiting.hidden = true;
+  const pendingList = h('div', { class: 'kb-pending-list', id: 'kb-pending-list', 'data-part': 'kb-pending-box' });
+  pendingList.hidden = true;
+  const pendingBtn = h('button', { type: 'button', class: 'kb-pending-btn', 'data-part': 'kb-pending-btn', 'aria-expanded': 'false', 'aria-controls': 'kb-pending-list',
+    onclick: () => { pendingList.hidden = !pendingList.hidden; pendingBtn.setAttribute('aria-expanded', String(!pendingList.hidden)); } });
+  pendingBtn.hidden = true;
+  const analysis = analysisAction({ key, onProposals: () => select(null, { open: true }) });
+  const skillBtn = btn({ label: 'Add skill', attrs: { 'data-part': 'kb-add-skill' }, onclick: () => startNew({ kind: 'skill', folder: 'skills' }) });
+  const newBtn = btn({ label: 'New entry', kind: 'primary', icon: 'plus', attrs: { 'data-part': 'kb-new' }, onclick: () => startNew() });
+  top.append(
+    h('div', { class: 'bar kb-bar' },
+      h('div', { class: 'stats' }, count, waiting, pendingBtn),
+      h('div', { class: 'kb-actions' }, analysis.button, skillBtn, newBtn)),
+    analysis.status, pendingList);
+
+  // The left column: search, the proposals row (this page's inbox), then the list; search results replace the list.
+  const proposalsCount = h('span', { class: 'kb-nav-count', 'data-part': 'kb-proposals-count' });
+  const proposalsBtn = h('button', { type: 'button', class: 'kb-nav', 'data-part': 'kb-proposals-btn', onclick: () => select(null, { open: true }) },
+    h('span', { class: 'kb-nav-label' }, 'Proposals to review'), proposalsCount);
+  const search = createSearch({ key, onOpen: path => select(path), onActive: on => { treeBox.hidden = on; proposalsBtn.hidden = on; } });
+  left.append(h('section', { class: 'card kb-tree-card' }, search.box, search.results, proposalsBtn, treeBox));
+
+  // The number of proposals that wait: the bar, the proposals row.
+  function showWaiting(n) {
+    proposalsCount.textContent = n ? String(n) : '';
+    proposalsCount.hidden = !n;
+    waiting.hidden = !n;
+    clear(waiting);
+    if (n) waiting.append(h('b', {}, String(n)), ` ${n === 1 ? 'proposal waits' : 'proposals wait'} for you`);
+  }
 
   function paintTree() {
-    count.textContent = `${page.entries.length} ${page.entries.length === 1 ? 'entry' : 'entries'}`;
+    clear(count).append(h('b', {}, String(page.entries.length)), ` ${page.entries.length === 1 ? 'entry' : 'entries'}`);
+    const files = page.pending?.files?.length || 0;
+    pendingBtn.hidden = !files;
+    pendingBtn.textContent = files ? `${files} ${files === 1 ? 'change' : 'changes'} ${pendingLabel(page.pending).replace(/^Pending/, 'pending')} ▾` : '';
+    clear(pendingList);
+    const note = pendingNote(page.pending);
+    if (note) pendingList.append(note); else pendingList.hidden = true;
+    const system = page.groups.some(g => g.kind === 'system');
     proposalsBtn.setAttribute('aria-pressed', String(page.selected === null && page.mode !== 'new'));
-    if (!page.entries.length) {
+    if (!page.entries.length && !system) {
       clear(treeBox);
       treeBox.append(emptyState('Add Markdown files under docs/knowledge in the project and they show up here, grouped by kind.', null, 'No entries yet'));
       return;
     }
-    renderKbTree(treeBox, { groups: page.groups, selected: page.selected, expanded, onSelect: path => select(path) });
+    renderKbTree(treeBox, { groups: page.groups, selected: page.selected, expanded, onSelect: path => select(path), pendingPaths: pendingPaths(page.pending), pendingLabel: pendingLabel(page.pending) });
   }
 
-  // The number of proposals that wait, shown on the Proposals button.
+  // The number of proposals that wait, read with the tree (the proposals view also reports it after each decision).
   async function loadWaiting() {
-    try {
-      const items = await get(`${api(key)}/proposals`);
-      proposalsBtn.textContent = items.length ? `Proposals (${items.length})` : 'Proposals';
-    } catch { /* the proposals view shows the error */ }
+    try { showWaiting((await get(`${api(key)}/proposals`)).length); } catch { /* the proposals view shows the error */ }
   }
 
   async function loadTree() {
@@ -91,9 +125,12 @@ export async function render(ctx) {
     try {
       const tree = await get(`${api(key)}/tree`);
       page.entries = flattenEntries(tree.roots);
-      page.groups = groupByKind(page.entries);
+      page.pending = tree.pending || null;
+      // The System group comes first: generated pages, read only, never counted as entries.
+      const system = (tree.system || []).map(e => ({ path: e.path, title: e.title, kind: 'system', tags: e.tags || [] }));
+      page.groups = [...(system.length ? [{ kind: 'system', label: 'System', entries: system }] : []), ...groupByKind(page.entries)];
     } catch (e) {
-      page.entries = []; page.groups = [];
+      page.entries = []; page.groups = []; page.pending = null;
       toast(e.message, true);
     }
     paintTree();
@@ -111,7 +148,8 @@ export async function render(ctx) {
     if (!page.selected) {
       clear(pane);
       announce.textContent = 'Knowledge proposals';
-      await renderProposals({ view: pane, key, changed: loadTree });
+      const titles = new Map(page.entries.map(e => [e.path, e.title]));
+      await renderProposals({ view: pane, key, titles, changed: loadTree, onCount: n => { if (n !== null) showWaiting(n); } });
       return;
     }
     let entry;
@@ -119,26 +157,32 @@ export async function render(ctx) {
       entry = await get(`${api(key)}/entry?path=${encodeURIComponent(page.selected)}`);
     } catch (e) {
       if (mine !== drawn) return;
-      clear(pane).append(h('div', { class: 'card' }, emptyState(e.message, { label: 'Show proposals', onclick: () => select(null, { open: true }) }, 'Cannot open this entry')));
+      clear(pane).append(h('div', { class: 'card kb-pane' }, emptyState(e.message, null, 'Cannot open this entry'),
+        h('p', { class: 'kb-pane-act' }, btn({ label: 'Show the proposals', onclick: () => select(null, { open: true }) }))));
       announce.textContent = 'Cannot open this entry';
       return;
     }
     if (mine !== drawn) return;
-    if (page.mode === 'edit' && isEditable(entry.path)) {
+    if (page.mode === 'edit' && !entry.generated && isEditable(entry.path)) {
       clear(pane).append(editor(entry));
       announce.textContent = `Editing ${entry.title || entry.path}`;
       return;
     }
     page.mode = 'read';
     const known = new Set(page.entries.map(x => x.path));
-    const edit = isEditable(entry.path)
-      ? h('button', { type: 'button', class: 'sm', 'data-part': 'kb-edit', onclick: () => { page.mode = 'edit'; paintRight(); } }, 'Edit')
-      : h('button', { type: 'button', class: 'sm', 'data-part': 'kb-edit', disabled: true, title: 'Decision records outside docs/knowledge are read only here' }, 'Edit');
+    // Edit is a pencil next to the title (D-087 rule 4); Delete is the red outline button and always asks.
+    const editable = isEditable(entry.path);
+    const edit = entry.generated ? null : h('button', {
+      type: 'button', class: 'bt i', 'data-part': 'kb-edit', disabled: !editable,
+      title: editable ? 'Edit this entry' : 'Decision records outside docs/knowledge are read only here', 'aria-label': 'Edit this entry',
+      onclick: () => { page.mode = 'edit'; paintRight(); },
+    }, svgIcon(PENCIL, 14, 16));
     // Only entries under docs/knowledge can be deleted here; decision records elsewhere get no Delete button.
-    const remove = isEditable(entry.path)
-      ? h('button', { type: 'button', class: 'sm danger', 'data-part': 'kb-delete', onclick: ev => removeEntry(entry, ev.currentTarget) }, 'Delete')
+    const remove = !entry.generated && editable
+      ? btn({ label: 'Delete', kind: 'danger', attrs: { 'data-part': 'kb-delete' }, onclick: ev => removeEntry(entry, ev.currentTarget) })
       : null;
-    clear(pane).append(renderEntry({ entry, key, known, onOpen: path => select(path), actions: remove ? [edit, remove] : [edit] }));
+    const pending = pendingPaths(page.pending).has(entry.path) ? { label: pendingLabel(page.pending), url: page.pending?.url || null } : null;
+    clear(pane).append(renderEntry({ entry, key, known, pending, onOpen: path => select(path), actions: [edit, remove].filter(Boolean) }));
     announce.textContent = `Opened ${entry.title || entry.path}`;
   }
 
@@ -156,15 +200,16 @@ export async function render(ctx) {
     const ok = await ask({ title: 'Delete this entry?', body, confirm: 'Delete', danger: true });
     if (!ok) return;
     if (button) button.disabled = true;
+    let deleted = null;
     try {
-      await del(`${api(key)}/entry?path=${encodeURIComponent(entry.path)}&version=${encodeURIComponent(entry.version ?? '')}`);
+      deleted = await del(`${api(key)}/entry?path=${encodeURIComponent(entry.path)}&version=${encodeURIComponent(entry.version ?? '')}`);
     } catch (e) {
       if (button) button.disabled = false;
       announce.textContent = `Delete failed: ${e.message}`;
       toast(e.message, true);
       return;
     }
-    toast(`Deleted ${entry.path} (not committed).`);
+    toast(savedText(`Deleted ${entry.path}.`, deleted?.update));
     await loadTree();
     await select(null, { force: true });
     announce.textContent = `Deleted ${entry.path}`;
@@ -172,12 +217,12 @@ export async function render(ctx) {
 
   function editor(entry) {
     return renderEditor({
-      entry, key,
+      entry, key, preset: page.preset,
       onDirty: dirty => { page.dirty = dirty; },
       onError: text => { announce.textContent = text; },
       onClose: () => { page.mode = 'read'; page.dirty = false; paintTree(); paintRight(); },
       onSaved: async saved => {
-        toast(entry ? `Saved ${saved.path} (not committed).` : `Created ${saved.path} (not committed).`);
+        toast(savedText(entry ? `Saved ${saved.path}.` : `Created ${saved.path}.`, saved.update));
         page.mode = 'read'; page.dirty = false;
         await loadTree();
         await select(saved.path, { force: true });
@@ -194,9 +239,10 @@ export async function render(ctx) {
     return ok;
   }
 
-  async function startNew() {
+  async function startNew(preset = null) {
     if (!await mayLeave()) return;
     page.mode = 'new';
+    page.preset = preset;
     paintTree();
     await paintRight();
     showEntry();
@@ -220,6 +266,8 @@ export async function render(ctx) {
   const beforeUnload = ev => { if (page.dirty) { ev.preventDefault(); ev.returnValue = ''; } };
   globalThis.addEventListener?.('beforeunload', beforeUnload);
 
+  // The starter entries are written once per project; a failure only means the tree shows what is there.
+  try { await post(`${api(key)}/starters`); } catch { /* the tree below shows any real problem */ }
   await loadTree();
   await paintRight();
   return () => globalThis.removeEventListener?.('beforeunload', beforeUnload);

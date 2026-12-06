@@ -31,6 +31,12 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
     /// <summary>The operating system's scheduler for <c>schedule</c>. Null means Task Scheduler on Windows, crontab elsewhere.</summary>
     public IScheduler? Scheduler { get; init; }
 
+    /// <summary>The Claude app's scheduled-tasks folder for <c>schedule import</c>. Null means <c>~/.claude/scheduled-tasks</c>.</summary>
+    public string? ClaudeTasksFolder { get; init; }
+
+    /// <summary>Where <c>schedule tick</c> reads events from. Null means the workspace's task history and run tables; tests give a fake.</summary>
+    public Autopilot.Core.Scheduling.IScheduleEventSource? ScheduleEvents { get; init; }
+
     /// <summary>Starts detached jobs. Null means a real detached process.</summary>
     public IJobLauncher? JobLauncher { get; init; }
 
@@ -81,6 +87,9 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
 
     /// <summary>The HTTP handler of <c>notify test</c> (tests pass a fake). Null means the real network.</summary>
     public HttpMessageHandler? WebhookHandler { get; init; }
+
+    /// <summary>The adapter <c>feedback confirm</c> sends through (tests pass a fake). Null means none is configured.</summary>
+    public Core.Feedback.IFeedbackAdapter? FeedbackAdapter { get; init; }
 
     /// <summary>Reads the open GitHub issues for the intake. Null: gh, then the public REST API. A test gives a fake.</summary>
     public Core.Intake.IGitHubIssueReader? IssueReader { get; init; }
