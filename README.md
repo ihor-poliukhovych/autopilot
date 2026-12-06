@@ -254,6 +254,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot project list`: List the registered projects
   - `autopilot project show`: Show one project
   - `autopilot project remove`: Unlink a project
+  - `autopilot project rename`: Rename a project key (a dry run without --yes): moves its folder and rows, keeps the old key as an alias
   - `autopilot project import-local`: Register a project from an existing .autopilot/ folder: copies its settings and tasks into the workspace and leaves the source untouched
 - `autopilot ado`: Azure DevOps: preview the query, check the connection, import work items as local tasks
   - `autopilot ado preview`: Show the work items the query would read, without changing anything
