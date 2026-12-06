@@ -406,6 +406,57 @@ public class MergeGateTests
         Assert.Equal(GateOutcome.Passed, Run(Clean([Test()])).Outcome);
     }
 
+    private static readonly AutopilotConfig DocsWritable = Config with { WritablePaths = ["src/**", "tests/**", "docs/**", "*.md"] };
+
+    private static FileChange Doc(string path) => new(path, FileChangeKind.Added, 40, 0);
+
+    [Fact]
+    public void Docs_only_change_needs_no_test_change()
+    {
+        var decision = Run(Clean([Doc("docs/AUDIT.md")]), DocsWritable);
+
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+    }
+
+    [Fact]
+    public void Root_readme_only_change_needs_no_test_change()
+    {
+        var decision = Run(Clean([new FileChange("README.md", FileChangeKind.Modified, 3, 1)]), DocsWritable);
+
+        Assert.DoesNotContain("evidence.test-change", Rules(decision));
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+    }
+
+    [Fact]
+    public void Code_and_docs_without_a_test_change_is_rejected()
+    {
+        Single(Run(Clean([Source(), Doc("docs/AUDIT.md")]), DocsWritable), "evidence.test-change");
+    }
+
+    [Fact]
+    public void Code_and_test_change_passes_with_docs()
+    {
+        Assert.Equal(GateOutcome.Passed, Run(Clean([Source(), Test(), Doc("docs/AUDIT.md")]), DocsWritable).Outcome);
+    }
+
+    [Fact]
+    public void Doc_paths_from_config_decide_what_documentation_is()
+    {
+        var config = DocsWritable with { Gate = DocsWritable.Gate with { DocPaths = ["notes/**"] }, WritablePaths = ["src/**", "tests/**", "docs/**", "notes/**"] };
+
+        // docs/ is code under this config, notes/ is documentation.
+        Single(Run(Clean([Doc("docs/AUDIT.md")]), config), "evidence.test-change");
+        Assert.Equal(GateOutcome.Passed, Run(Clean([Doc("notes/AUDIT.txt")]), config).Outcome);
+    }
+
+    [Fact]
+    public void Docs_still_count_toward_the_size_limits()
+    {
+        var config = DocsWritable with { Gate = DocsWritable.Gate with { MaxSourceLinesChanged = 10 } };
+
+        Single(Run(Clean([Doc("docs/AUDIT.md")]), config), "scope.source-lines");
+    }
+
     [Fact]
     public void Test_change_not_required_when_disabled()
     {

@@ -190,7 +190,9 @@ public static class MergeGate
 
         if (gate.RequireTestChange)
         {
-            var sourceChanged = changes.Any(c => !IsTest(c.Path));
+            // Documentation is not code: a docs-only change needs no test line.
+            var docPaths = gate.DocPaths ?? [];
+            var sourceChanged = changes.Any(c => !IsTest(c.Path) && !GlobMatcher.IsMatch(c.Path, docPaths));
             // A test must gain at least one line; removing or renaming tests proves nothing.
             var testChanged = changes.Any(c => c.Kind != FileChangeKind.Deleted && IsTest(c.Path) && c.AddedLines > 0);
             if (sourceChanged && !testChanged)
