@@ -117,7 +117,7 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 | `evidence.triage` | no triage, or triage did not say `agent-ready` | |
 | `evidence.self-review` | the implementer gave no self-review | |
 | `evidence.review` | no review, or the reviewer did not approve; for a delta attempt (ADR 0056), also an earlier review round that is missing or not an approval | |
-| `evidence.test-change` | non-test code changed but no test file gained a line (`gate.requireTestChange`) | |
+| `evidence.test-change` | code changed (a file that is neither a test nor documentation, `gate.docPaths`, default `docs/**`, `**/*.md`, `*.md`) but no test file gained a line (`gate.requireTestChange`); a docs-only change passes (ADR 0066) | |
 
 All rules run every time, so a rejection lists everything that is wrong at once.
 
