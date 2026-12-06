@@ -1689,3 +1689,14 @@ scheduled run gets its own project's `out` folder, so another project's runs sta
 `docs/schedules/process-review.md`. `task add` and `task comment` accept several unquoted words.
 
 Consequences: a schedule's prompt can create labelled tasks and queue them; the label is the only guard.
+
+## D-112 A continued attempt starts from the green commit only when a check failed after it (accepted, 2026-12-06)
+
+Context: tasks 696 and 663 lost an already resolved merge with the integration branch at each pool restart, because the
+continue logic always went back to `green-commit.txt`. Record: ADR 0058.
+
+Decision: a failed check (green test, gate rejection, check after a merge, a failed slice) writes `red-commit.txt`. A
+continued attempt starts from the green commit only when the red commit lies after green and on the kept branch; else it
+continues from the kept head. No green file: unchanged.
+
+Consequences: a resolved merge survives restarts; an unchecked broken head is carried on until the next check.
