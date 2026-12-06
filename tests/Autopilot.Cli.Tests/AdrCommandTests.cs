@@ -1,6 +1,6 @@
 namespace Autopilot.Cli.Tests;
 
-/// <summary><c>autopilot adr next</c> prints the next ADR or decision number of a registered project (ADR 0063).</summary>
+/// <summary><c>autopilot adr next</c> prints the next ADR or decision number of a registered project (ADR 0064).</summary>
 public sealed class AdrCommandTests : IDisposable
 {
     private readonly TempFolder _temp = new();

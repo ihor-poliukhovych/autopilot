@@ -6,7 +6,7 @@ using Ws = Autopilot.Core.Workspace.Workspace;
 namespace Autopilot.Core.Tests.Pipeline;
 
 /// <summary>
-/// The workspace counter that hands out ADR and decision numbers (ADR 0063): each call gives a new number, the counter
+/// The workspace counter that hands out ADR and decision numbers (ADR 0064): each call gives a new number, the counter
 /// survives a restart, a number is above everything on the base, integration and task branches, and parallel callers
 /// never get the same one. Runs on a real git repository and a real workspace database.
 /// </summary>

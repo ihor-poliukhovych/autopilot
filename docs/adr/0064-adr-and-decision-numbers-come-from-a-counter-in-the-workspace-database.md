@@ -1,4 +1,4 @@
-# 0063. ADR and decision numbers come from a counter in the workspace database
+# 0064. ADR and decision numbers come from a counter in the workspace database
 
 ## Status
 

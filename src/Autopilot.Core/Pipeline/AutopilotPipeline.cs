@@ -1798,7 +1798,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             };
         }
 
-        // The implementer gets its ADR and decision numbers from the workspace counter, never by guessing (ADR 0063).
+        // The implementer gets its ADR and decision numbers from the workspace counter, never by guessing (ADR 0064).
         AgentEnvironment? environment = null;
         if (overrides is null && role == AgentRole.Implementer && options.AdrNumbers is { } numbers && roleConfig.AllowedTools.Contains("Bash", StringComparer.Ordinal))
         {
