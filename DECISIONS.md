@@ -1712,3 +1712,17 @@ continued attempt starts from the green commit only when the red commit lies aft
 continues from the kept head. No green file: unchanged.
 
 Consequences: a resolved merge survives restarts; an unchecked broken head is carried on until the next check.
+
+## D-113 In Autopilot mode the master decides the process-improvement Inbox question (accepted, 2026-12-06)
+
+Extends D-111. Context: the Inbox asked a person "Should this process improvement go into the pool?" even in Autopilot
+mode, and also for tasks a person builds. Record: ADR 0059.
+
+Decision: the rule skips a task with the label `person` or a text "do not add this task to the pool". In Autopilot mode
+the pool runs `ProcessImprovementReview` after each re-check: one master run per task (add or leave out), checked by
+`MasterGuard`, `stayHuman` and the safety net, counted in the decision window and the budget. The answer is a
+`process-improvement` decision with a reason that a person can undo; "add" puts the task in the pool, undo takes it out.
+Approvals on risk or protected paths, secrets, paid work and anything the master does not decide stay for the person.
+
+Consequences: the master may queue a task the owner would have left out. Follow-ups: closing parked tasks whose parent
+was split or whose done-proof passed, and other mechanical Inbox kinds.
