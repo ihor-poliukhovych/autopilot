@@ -8,7 +8,7 @@ import { defaultFilter, isChanged, isFiltered, taskEntries, keptIds, chipOptions
 import { expandedStore, findNode } from './tree.js';
 import { parseEditRoute, renderShell, shellOptions } from './taskedit.js';
 import { taskActions } from './taskedit-actions.js';
-import { detailPanel, needsAnswer, questionBlock, replaceHash, revealPanel, runningOf, poolStateOf, phoneWidth } from './pipeline.js';
+import { detailPanel, editButton, needsAnswer, questionBlock, replaceHash, revealPanel, runningOf, poolStateOf, phoneWidth } from './pipeline.js';
 import { descriptionNodes, imageInput } from './attachments.js';
 import { parseAcceptance, composeBody, acceptanceField, acceptanceBlock } from './acceptance.js';
 import { commentsSection } from './taskcomments.js';
@@ -53,7 +53,7 @@ export async function render(ctx) {
     clear(right);
     if (!sel.id) return;
     right.append(h('div', { class: 'tt-close-row' },
-      h('button', { type: 'button', class: 'link tt-close', 'data-action': 'close-task', 'aria-label': 'Close the task and show the whole table', onclick: () => select(null) }, 'Close')));
+      h('button', { type: 'button', class: 'bt g tt-close', 'data-action': 'close-task', 'aria-label': 'Close the task and show the whole table', onclick: () => select(null) }, 'Close')));
     if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) {
       const opts = await shellOptions(ctx.key, sel.id, get, { actions: taskActions(ctx.key), imageProject: ctx.key, onBack: () => select(null) });
       right.append(renderShell(sel.id, opts));
@@ -123,7 +123,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
     const images = body ? imageInput(body, { key }) : null;
     const f = h('form', { class: 'card stack' },
       h('h3', {}, heading), field('Title', title), body ? field('Description', body) : null, images,
-      h('div', { class: 'row' }, h('button', { class: 'primary', type: 'submit' }, 'Add'), h('button', { type: 'button', onclick: () => clear(form) }, 'Cancel')));
+      h('div', { class: 'row' }, h('button', { class: 'bt p', type: 'submit' }, 'Add'), h('button', { type: 'button', class: 'bt', onclick: () => clear(form) }, 'Cancel')));
     f.addEventListener('submit', async ev => {
       ev.preventDefault();
       await images?.settled();
@@ -148,7 +148,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
         await reload();
       } catch (e) { toast(e.message, true); }
     });
-    form.append(h('div', { class: 'card row' }, picker, h('button', { type: 'button', onclick: () => clear(form) }, 'Cancel')));
+    form.append(h('div', { class: 'card row' }, picker, h('button', { type: 'button', class: 'bt', onclick: () => clear(form) }, 'Cancel')));
   };
 
   // Read only (task 269): the summary of a pool run for this group. It adds nothing and starts nothing; there is only Cancel.
@@ -170,8 +170,8 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
       row('Daily agent runs', st.maxAgentRuns ?? 'no limit'),
       s.message ? h('p', { class: 'muted', 'data-part': 'group-run-message' }, s.message) : null,
       h('div', { class: 'row' },
-        h('button', { type: 'button', class: 'primary', 'data-action': 'confirm-group-run', onclick: confirmRun }, 'Confirm'),
-        h('button', { type: 'button', 'data-action': 'cancel-group-run', onclick: () => clear(form) }, 'Cancel'))));
+        h('button', { type: 'button', class: 'bt p', 'data-action': 'confirm-group-run', onclick: confirmRun }, 'Confirm'),
+        h('button', { type: 'button', class: 'bt', 'data-action': 'cancel-group-run', onclick: () => clear(form) }, 'Cancel'))));
   };
 
   // Only this click adds the open tasks to the pool and starts it; the server checks idle and pause like Run pool.
@@ -192,10 +192,10 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
           h('span', { class: 'tree-progress-fill', style: `width:${total ? Math.round(100 * c.done / total) : 0}%` })),
         h('span', { class: 'muted small' }, `${c.done} of ${total}`))),
     h('div', { class: 'row group-actions' },
-      h('button', { type: 'button', class: 'primary', onclick: () => openForm('New task in this group', true, createIn) }, '+ New task in this group'),
-      h('button', { type: 'button', onclick: () => openForm('New sub-group', false, (t) => createIn(t, '')) }, '+ New sub-group'),
-      h('button', { type: 'button', onclick: openMove }, 'Move group...'),
-      h('button', { type: 'button', 'data-action': 'run-pool-group', onclick: openRunSummary }, 'Run pool for this group')),
+      h('button', { type: 'button', class: 'bt p', onclick: () => openForm('New task in this group', true, createIn) }, '+ New task in this group'),
+      h('button', { type: 'button', class: 'bt', onclick: () => openForm('New sub-group', false, (t) => createIn(t, '')) }, '+ New sub-group'),
+      h('button', { type: 'button', class: 'bt', onclick: openMove }, 'Move group...'),
+      h('button', { type: 'button', class: 'bt', 'data-action': 'run-pool-group', onclick: openRunSummary }, 'Run pool for this group')),
     form,
     h('section', { class: 'card stack', 'data-part': 'group-children' },
       h('h2', {}, 'Inside this group'),
@@ -344,7 +344,7 @@ async function renderList(ctx, sel, select) {
       bar.append(h('div', { class: 'stack bulk-progress', 'data-part': 'triage-progress', role: 'status' },
         h('div', { class: 'row between' },
           h('span', {}, h('b', {}, 'Triage again'), ` · ${queue.done} of ${queue.total}`),
-          h('button', { type: 'button', class: 'link', 'data-action': 'stop-triage', disabled: queue.stop, onclick: () => { queue.stop = true; paintBar(groups); } }, queue.stop ? 'Stopping…' : 'Stop after this one')),
+          h('button', { type: 'button', class: 'bt g', 'data-action': 'stop-triage', disabled: queue.stop, onclick: () => { queue.stop = true; paintBar(groups); } }, queue.stop ? 'Stopping…' : 'Stop after this one')),
         h('span', { class: 'tree-progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(queue.total), 'aria-valuenow': String(queue.done) },
           h('span', { class: 'tree-progress-fill', style: `width:${Math.round(100 * queue.done / queue.total)}%` }))));
       return;
@@ -582,13 +582,13 @@ function showAddForm(ctx, holder, reload) {
     at.label,
     field('Labels', labels),
     h('div', { class: 'row' },
-      h('button', { class: 'primary', type: 'submit' }, 'Add task'),
-      h('button', { type: 'button', onclick: () => form.remove() }, 'Cancel')));
+      h('button', { class: 'bt p', type: 'submit' }, 'Add task'),
+      h('button', { type: 'button', class: 'bt', onclick: () => form.remove() }, 'Cancel')));
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
     if (adding) return; // a second press while the task is being added must not add it again
     adding = true;
-    const submit = form.querySelector('button.primary');
+    const submit = form.querySelector('button[type="submit"]');
     if (submit) submit.disabled = true;
     try {
       await images.settled();
@@ -692,7 +692,7 @@ export function editTaskForm({ key, task, onSaved, onCancel }) {
   const images = imageInput(body, { key });
   const form = h('form', { class: 'stack task-edit', 'data-part': 'task-edit-form' },
     field('Title', title), field('Description', body), images, at.label, field('Labels', labels, 'Comma separated. depends-on:N makes the task wait for task N.'),
-    h('div', { class: 'row' }, h('button', { class: 'primary', type: 'submit' }, 'Save changes'), h('button', { type: 'button', onclick: onCancel }, 'Cancel')));
+    h('div', { class: 'row' }, h('button', { class: 'bt p', type: 'submit' }, 'Save changes'), h('button', { type: 'button', class: 'bt', onclick: onCancel }, 'Cancel')));
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
     await images.settled();
@@ -745,12 +745,11 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
     append(holder, [
       inPanel ? null : h('h1', {}, `#${t.number} ${t.title}`),
       h('div', { class: 'task-acts', 'data-part': 'task-actions' },
-        t.closed ? null : h('button', { type: 'button', class: 'link', onclick: ev => act(ev.currentTarget, 'start', 'Started. Follow it on the Pipeline page.') }, 'Start now'),
-        t.closed ? null : h('button', { type: 'button', class: 'link', onclick: async ev => { await busy(ev.currentTarget, async () => { try { await post(`${base(key)}/pool`, { id: t.id }); toast('Added to the pool.'); } catch (e) { toast(e.message, true); } }); } }, 'Add to pool'),
+        t.closed ? null : h('button', { type: 'button', class: 'bt', onclick: ev => act(ev.currentTarget, 'start', 'Started. Follow it on the Pipeline page.') }, 'Start now'),
+        t.closed ? null : h('button', { type: 'button', class: 'bt', onclick: async ev => { await busy(ev.currentTarget, async () => { try { await post(`${base(key)}/pool`, { id: t.id }); toast('Added to the pool.'); } catch (e) { toast(e.message, true); } }); } }, 'Add to pool'),
         h('span', { class: 'task-acts-end' },
-          h('button', { type: 'button', class: 'sm', 'data-action': 'edit-task', 'aria-expanded': String(editing), onclick: () => { editing = !editing; load(); } }, 'Edit'),
-          t.closed ? null : h('button', { type: 'button', class: 'sm', 'data-action': 'triage-task', disabled: job?.isActive, onclick: ev => startTriage(ev.currentTarget, key, t.id, load) }, tr ? 'Triage again' : 'Triage'),
-          h('button', { type: 'button', class: t.closed ? 'sm' : 'sm danger', 'data-action': t.closed ? 'reopen-task' : 'close-task',
+          t.closed ? null : h('button', { type: 'button', class: 'bt', 'data-action': 'triage-task', disabled: job?.isActive, onclick: ev => startTriage(ev.currentTarget, key, t.id, load) }, tr ? 'Triage again' : 'Triage'),
+          h('button', { type: 'button', class: t.closed ? 'bt' : 'bt dz', 'data-action': t.closed ? 'reopen-task' : 'close-task',
             onclick: ev => act(ev.currentTarget, t.closed ? 'reopen' : 'close', t.closed ? 'Task reopened.' : 'Task closed.') }, t.closed ? 'Reopen' : 'Close task'))),
       h('dl', { class: 'tfacts', 'data-part': 'task-facts' },
         fact('State', t.state, ' · ', h('span', { class: `tt-tri ${pill.cls}` }, h('i', { 'aria-hidden': 'true' }), pill.text),
@@ -762,11 +761,14 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
         fact('Created', `${t.author} · ${dayTime(t.createdAt)}`, t.updatedAt && t.updatedAt !== t.createdAt ? ` · updated ${dayTime(t.updatedAt)}` : null)),
       triageNotes(detail),
       modelPanel({ url: `${base(key)}/tasks/${t.number}/models`, level: 'task', settingsHref: `#/p/${encodeURIComponent(key)}/settings` }),
+      // Edit sits where the text is (D-087 rule 4): a pencil on the Description section, never among the run actions.
+      h('div', { class: 'task-sec-row', 'data-part': 'description-head' }, h('span', { class: 'task-sec' }, 'Description'),
+        editButton({ attrs: { 'data-part': 'description-edit', 'aria-expanded': String(editing) }, onclick: () => { editing = !editing; load(); } })),
       editing
         ? editTaskForm({ key, task: t, onSaved: async () => { editing = false; await load(); }, onCancel: () => { editing = false; load(); } })
         : (story ? h('div', { class: 'task-body prewrap', 'data-part': 'task-body' }, descriptionNodes(story, key)) : h('p', { class: 'muted task-nobody' }, 'No description.')),
       editing ? null : acceptanceBlock(atItems, tr && tr.acceptanceCriteria, { onEdit: () => { editing = true; load(); } }),
-      commentsSection(detail.comments, h('div', { class: 'stack task-comment-form' }, comment, h('div', {}, h('button', { type: 'button', class: 'sm', onclick: async ev => {
+      commentsSection(detail.comments, h('div', { class: 'stack task-comment-form' }, comment, h('div', {}, h('button', { type: 'button', class: 'bt', onclick: async ev => {
           await busy(ev.currentTarget, async () => { try { await post(`${base(key)}/tasks/${t.number}/comments`, { text: comment.value }); await load(); } catch (e) { toast(e.message, true); } });
         } }, 'Add comment'))), { you: t.author, when: dayTime }),
       h('details', { class: 'task-history', 'data-part': 'task-history' },

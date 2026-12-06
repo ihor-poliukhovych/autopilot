@@ -34,7 +34,7 @@ export function commentsPanel({ comments = [], postComment, now = () => new Date
   const empty = h('p', { class: 'te-empty muted' }, 'No comments yet.');
   const error = h('p', { class: 'te-comment-error', role: 'alert', hidden: true });
   const input = h('textarea', { class: 'te-comment-input', rows: '3', 'aria-label': 'New comment', placeholder: 'Write a comment' });
-  const button = h('button', { type: 'button', class: 'primary te-comment-post' }, 'Post');
+  const button = h('button', { type: 'button', class: 'bt p te-comment-post' }, 'Post');
   error.hidden = true;
   let inFlight = false;
 

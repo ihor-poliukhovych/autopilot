@@ -148,8 +148,8 @@ public sealed class TaskEditLifecycleTests
     {
         var r = Run("const calls = []; const post = async p => { calls.push(p); return { changed: true }; }; let asked = 0;"
             + "const p = T.renderShell(12, { state: 'closed', actions: A.taskActions('demo', { post }), confirm: async () => { asked++; return true; } }); const e = p.header;"
-            + "const b = e.find('te-close'); const o = [e.find('te-state').textContent, b.textContent, b.className.split(' ').includes('primary'), e.find('te-save').className.split(' ').includes('primary')];"
-            + "await b.click(); o.push(calls, asked, e.find('te-state').textContent, b.textContent, b.className.split(' ').includes('primary')); console.log(JSON.stringify(o));");
+            + "const b = e.find('te-close'); const o = [e.find('te-state').textContent, b.textContent, b.className.split(' ').includes('p'), e.find('te-save').className.split(' ').includes('p')];"
+            + "await b.click(); o.push(calls, asked, e.find('te-state').textContent, b.textContent, b.className.split(' ').includes('p')); console.log(JSON.stringify(o));");
         if (r is null) return;
         Assert.Equal("[\"Closed\",\"Reopen\",true,false,[\"/projects/demo/tasks/12/reopen\"],0,\"Open\",\"Close\",false]", r.Value.GetRawText());
     }
