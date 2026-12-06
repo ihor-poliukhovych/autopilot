@@ -53,8 +53,11 @@ public sealed class ReworkFileTests
             WorktreeRoot = repo.WorktreeRoot,
         };
 
-        Assert.Equal(0, (await RunAsync(Context(), "triage", "--project", repo.Root)).Exit);
-        Assert.Equal(0, (await RunAsync(Context(), "implement", "001", "--project", repo.Root)).Exit);
+        // A failed step shows what the CLI said, so a failure in setup can be told apart from the behaviour under test.
+        var triage = await RunAsync(Context(), "triage", "--project", repo.Root);
+        Assert.True(triage.Exit == 0, triage.Out + triage.Err);
+        var implement = await RunAsync(Context(), "implement", "001", "--project", repo.Root);
+        Assert.True(implement.Exit == 0, implement.Out + implement.Err);
         return (repo, prompts, Context);
     }
 

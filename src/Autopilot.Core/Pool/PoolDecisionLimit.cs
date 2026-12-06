@@ -92,6 +92,26 @@ public sealed class PoolDecisionLimit
     }
 
     /// <summary>
+    /// True when a place is free now or the window frees one before <paramref name="deadline"/> (any time without one):
+    /// a run with nothing else to do may wait for it. One look at the clock answers both, so a decision that leaves the
+    /// window between two looks can never make both answers "no".
+    /// </summary>
+    public bool HasRoomBy(DateTimeOffset? deadline)
+    {
+        var config = _config();
+        lock (_gate)
+        {
+            var inWindow = InWindow(config);
+            if (inWindow.Count + _reserved < config.DecisionLimit)
+            {
+                return true;
+            }
+
+            return FreeAt(inWindow, _reserved, config) is { } opens && (deadline is null || opens < deadline);
+        }
+    }
+
+    /// <summary>
     /// When the window frees a place, or null when no time is known: a place is free now, only reservations hold the
     /// places (they free themselves), or the limit is 0.
     /// </summary>

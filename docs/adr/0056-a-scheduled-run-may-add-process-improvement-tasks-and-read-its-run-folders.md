@@ -1,4 +1,4 @@
-# 0051. A scheduled run may add process-improvement tasks, move them in the pool and read its run folders
+# 0056. A scheduled run may add process-improvement tasks, move them in the pool and read its run folders
 
 ## Status
 
@@ -10,7 +10,7 @@ accepted
 
 ## Context
 
-Task 788. It extends ADR 0050 (D-105). The automation "Daily process review" reads how the pool and its tasks went and
+Task 788. It extends ADR 0055 (D-105). The automation "Daily process review" reads how the pool and its tasks went and
 turns problems of Autopilot into tasks. For that a scheduled run must read the project's run folders (`out/runs/<task>`,
 the pool run log), which can lie in the workspace, outside the repository the path guard allows; it must add tasks; and it
 must put a critical one at the front of the pool. The owner chose (6 Dec) to allow `pool add` and `pool move` for tasks
@@ -23,7 +23,7 @@ with the label `process-improvement`.
   `task add --label process-improvement`, `pool add --require-label process-improvement`,
   `pool move --require-label process-improvement`. The fixed option is part of the allowed prefix, so it cannot be left
   out, and the tool policy refuses a second `--label` or `--require-label` (also `--label=x`), on top of the rules of
-  ADR 0050 against another `--project` or any `--workspace`.
+  ADR 0055 against another `--project` or any `--workspace`.
 - `pool add` and `pool move` have a new option `--require-label <label>`: when it is given, the command checks every task
   first and, if one does not exist or lacks the label, prints a message and exits 1 with the pool unchanged.
 - `pool remove`, `pool pause`, `pool resume`, `pool unpark`, `pool clear` and `pool run` stay off the list, so the policy

@@ -109,6 +109,13 @@ public interface IPoolTasks
     /// </summary>
     Task<Pipeline.ImplementResult?> FinishedEarlierAsync(string workItemId, CancellationToken ct) => Task.FromResult<Pipeline.ImplementResult?>(null);
 
+    /// <summary>
+    /// Asked right after <see cref="FinishedEarlierAsync"/>, under the task's lock: the published result of a run whose
+    /// change passed the gate but could not be merged because the integration branch was busy (ADR 0051). The pool
+    /// then only merges: no agent runs and no run of the task's budget is used. Null when there is none.
+    /// </summary>
+    Task<Pipeline.ImplementResult?> GatedEarlierAsync(string workItemId, CancellationToken ct) => Task.FromResult<Pipeline.ImplementResult?>(null);
+
     /// <summary>Why the task failed, as code reads it from the run folder and git. Null when it cannot be told.</summary>
     Task<ParkEvidence?> ParkEvidenceAsync(string workItemId, CancellationToken ct) => Task.FromResult<ParkEvidence?>(null);
 

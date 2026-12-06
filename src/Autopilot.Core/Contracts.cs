@@ -248,7 +248,19 @@ public sealed record ReviewResult(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? PreExisting = null);
 
 /// <summary>The implementer's self-review. <paramref name="AcceptanceTestResults"/> is its status per acceptance test (null: none given).</summary>
-public sealed record SelfReview(string Summary, IReadOnlyList<string> TestsThatProveIt, IReadOnlyList<string> Doubts, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null);
+public sealed record SelfReview(string Summary, IReadOnlyList<string> TestsThatProveIt, IReadOnlyList<string> Doubts, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null)
+{
+    /// <summary>
+    /// The findings or failing checks the implementer was given in a fix round and says it did not fix, each with why
+    /// (ADR 0052). Null or empty: it fixed what it was given, or this was no fix round.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? NotFixed { get; init; }
+
+    /// <summary>True when the implementer itself says a finding it was given is still open.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool SaysNotFixed => NotFixed is { Count: > 0 };
+}
 
 /// <summary>Result of one acceptance test (AT): covered by a passing test, covered by a failing test, to be checked by a person, or not addressed.</summary>
 public enum AtStatus

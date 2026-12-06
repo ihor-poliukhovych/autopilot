@@ -6,7 +6,7 @@ import { statusDot } from './ui.js';
 import { pipelineHref, pipelineTaskHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
 import { modelPanel } from './modelpanel.js';
-import { selfCheckLine, selfCheckBanner, selfCheckHidden, hiddenCheckAt, hideCheck } from './poolselfcheck.js';
+import { taskSignalLines, selfCheckLine, selfCheckBanner, selfCheckHidden, hiddenCheckAt, hideCheck } from './poolselfcheck.js';
 import { runPoolButton } from './poolrun.js';
 import { signInButton } from './claudeaccount.js';
 import { finalPrControl, mergedTasks } from './poolintegration.js';
@@ -184,6 +184,8 @@ export async function render({ view, key, rest = [] }) {
     // A warning of the self-check is a strip at the top too, not a line at the bottom; only an ok or a pending check stays quiet in the meta row.
     const warning = !hidden && checkLine && status.selfCheck.last?.verdict === 'warning' ? checkLine : null;
     const check = warning || hidden ? null : checkLine;
+    // Task signals (ADR 0054) sit under the self-check line; they show with Autopilot mode off too.
+    const signals = taskSignalLines(status, new Date());
     const hideButton = () => h('button', { type: 'button', class: 'bt g', 'data-part': 'pool-selfcheck-hide', title: 'Hide until the next self-check',
       onclick: () => { hideCheck(globalThis.localStorage, key, status.selfCheck.last.at); dashView(); } }, 'Hide');
 
@@ -241,7 +243,9 @@ export async function render({ view, key, rest = [] }) {
         finalPr ? h('li', {}, finalPr) : null,
         merged ? h('li', {}, merged) : null,
         est?.rate ? h('li', {}, est.rate) : null,
-        check ? h('li', { class: 'pool-selfcheck', 'data-part': 'pool-selfcheck', 'data-verdict': status.selfCheck.last?.verdict ?? 'none' }, check) : null].filter(Boolean)));
+        check ? h('li', { class: 'pool-selfcheck', 'data-part': 'pool-selfcheck', 'data-verdict': status.selfCheck.last?.verdict ?? 'none' }, check) : null].filter(Boolean)),
+      signals.length ? h('ul', { class: 'pool-signals', 'data-part': 'pool-task-signals', 'aria-label': 'Task signals of the last 24 hours' },
+        signals.map(x => h('li', { class: 'pool-selfcheck', 'data-verdict': x.verdict, title: x.title }, x.text))) : null);
   }
 
   // ----- running now: one 34px row per working slot: slot, #id and title, step dots, time -----

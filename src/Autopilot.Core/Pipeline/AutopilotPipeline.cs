@@ -129,6 +129,12 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     private readonly TriageStore _triageStore = new(options.ProjectRoot, options.DataFolder);
     private readonly string _projectRoot = Path.GetFullPath(options.ProjectRoot);
 
+    /// <summary>
+    /// Told when a gate waited for another task's build and test of the same base: the task, when the waiting began and
+    /// how long it took. The pool sets it to store the time, which does not count against the task's hours (ADR 0052).
+    /// </summary>
+    public Action<string, DateTimeOffset, TimeSpan>? GateWaited { get; set; }
+
     /// <summary>Told (work item id, stage word) when an implement run enters the reviewer or the gate. The pool runner sets it to write the slot's stage.</summary>
     public Action<string, string>? StageReporter { get; set; }
 
@@ -392,7 +398,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         DeleteIfExists(Path.Combine(runFolder, "PULL_REQUEST.md"));
         var retry = created.Retry;
         saved = created.Saved;
-        var checkpoint = new RunCheckpoint(textHash) { Findings = retry?.Findings ?? previousFindings, Session = saved?.Session, SliceReview = saved?.SliceReview };
+        // The count of cut-off gate runs is kept: the run that follows one must not get a second free stop (ADR 0052).
+        var checkpoint = new RunCheckpoint(textHash) { Findings = retry?.Findings ?? previousFindings, Session = saved?.Session, SliceReview = saved?.SliceReview, GateCutOffs = saved?.GateCutOffs ?? 0 };
         if (retry is not null && !created.CheckFailed && !created.FromGreen && saved?.ImplementedHead is { } finished
             && await _git.GetCommitAsync($"{branch}-attempt-{retry.Attempt}", ct).ConfigureAwait(false) == finished)
         {
@@ -596,6 +603,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 if (head is not null || resolved)
                 {
                     Write($"{id}: continued from attempt {attempt} ({kept}), merged with {_config.BaseBranch}");
+                    await RepairAdrNumbersAsync(id, worktree, start, baseCommit, ct).ConfigureAwait(false);
                     // Setup runs on the merged tree, so the cache key and the installed packages match what the agent works on.
                     if (await RunWorktreeSetupAsync(id, worktree, runFolder, ct).ConfigureAwait(false) is { } setupFailure)
                     {
@@ -1364,6 +1372,26 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         await _git.AbortMergeAsync(worktree, ct).ConfigureAwait(false);
         Write($"{id}: the conflicts were not resolved, the merge was undone");
         return baseCommit;
+    }
+
+    /// <summary>
+    /// After the base branch was merged into the task branch: when a record the task added in <c>adr.path</c> has a
+    /// number that a record of the base branch also has, the task's record gets the next free number, in code and
+    /// in its own commit (ADR 0053). A failure is written to the log and the run goes on; the gate then shows the clash.
+    /// </summary>
+    private async Task RepairAdrNumbersAsync(string id, string worktree, string taskRevision, string baseCommit, CancellationToken ct)
+    {
+        try
+        {
+            foreach (var moved in await AdrNumberRepair.RunAsync(_git, worktree, _config.Adr.Path, taskRevision, baseCommit, ct).ConfigureAwait(false))
+            {
+                Write($"{id}: {_config.BaseBranch} already has an ADR numbered {moved.OldNumber}; this task's record is now {moved.To}");
+            }
+        }
+        catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
+        {
+            Write($"{id}: the ADR numbers could not be repaired after the merge: {ex.Message}");
+        }
     }
 
     /// <summary>

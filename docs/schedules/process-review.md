@@ -1,7 +1,7 @@
 # Daily process review (schedule `process-review`)
 
 Load this file as the prompt of the automation `process-review` of project dev-autopilot: every day 07:00, Opus 5.5,
-time limit 30 minutes. The text below the line is the prompt, unchanged. The decision is ADR 0051 (D-106).
+time limit 30 minutes. The text below the line is the prompt, unchanged. The decision is ADR 0056 (D-106).
 
 ---
 

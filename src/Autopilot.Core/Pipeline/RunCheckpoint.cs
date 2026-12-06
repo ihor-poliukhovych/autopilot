@@ -48,8 +48,21 @@ public sealed record RunCheckpoint(string TextHash)
     /// <summary>The verdict of the finished review of <see cref="ImplementedHead"/>. Null while the review is not finished.</summary>
     public ReviewResult? Review { get; init; }
 
+    /// <summary>
+    /// How often the gate's test run on the branch was cut off in this run (ADR 0052). The first time the gate stops as
+    /// an infrastructure error and runs again; after that the cut-off is a finding, so a branch that kills its own test
+    /// process cannot keep the task in the queue for ever.
+    /// </summary>
+    public int GateCutOffs { get; init; }
+
     /// <summary>The head that passed the gate. When the integration branch holds it, the task was merged.</summary>
     public string? GatedHead { get; init; }
+
+    /// <summary>
+    /// The task branch whose merge still waits: <see cref="GatedHead"/> passed the gate and was published, but the
+    /// integration branch was checked out in a person's folder (ADR 0051). The next pass only merges. Null otherwise.
+    /// </summary>
+    public string? MergeWaiting { get; init; }
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 

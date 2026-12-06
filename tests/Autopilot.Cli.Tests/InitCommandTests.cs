@@ -72,6 +72,66 @@ public sealed class InitCommandTests
     }
 
     [Fact]
+    public async Task Init_proposes_python_commands_for_a_pyproject_repository()
+    {
+        using var temp = new TempFolder();
+        temp.Write("pyproject.toml", "[project]\nname = \"report\"\n\n[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\n");
+        temp.Write("src/report/__init__.py", "");
+        temp.Write("tests/test_report.py", "def test_ok():\n    assert True\n");
+
+        Assert.Equal(0, (await RunCliAsync("init", "--project", temp.Path)).Exit);
+
+        var config = ConfigLoader.Load(temp.Path);
+        Assert.Contains("compileall", config.Commands.Build, StringComparison.Ordinal);
+        Assert.Contains("pytest", config.Commands.Test, StringComparison.Ordinal);
+        Assert.NotEmpty(config.WritablePaths);
+        Assert.NotEmpty(config.RiskPaths);
+    }
+
+    [Fact]
+    public async Task Init_runs_the_build_and_test_scripts_of_a_package_json_repository()
+    {
+        using var temp = new TempFolder();
+        temp.Write("package.json", """{ "scripts": { "build": "tsc", "test": "vitest run" } }""");
+        temp.Write("package-lock.json", "{}");
+        temp.Write("src/index.ts", "export const a = 1;\n");
+
+        Assert.Equal(0, (await RunCliAsync("init", "--project", temp.Path)).Exit);
+
+        var config = ConfigLoader.Load(temp.Path);
+        Assert.Contains("npm run build", config.Commands.Build, StringComparison.Ordinal);
+        Assert.Contains("npm test", config.Commands.Test, StringComparison.Ordinal);
+        Assert.NotEmpty(config.WritablePaths);
+        Assert.NotEmpty(config.RiskPaths);
+    }
+
+    [Fact]
+    public async Task Init_chains_a_backend_and_a_frontend_into_one_line_each()
+    {
+        using var temp = new TempFolder();
+        temp.Write("backend/Api.slnx", "<Solution />");
+        temp.Write("backend/src/Api/Api.csproj", "<Project />");
+        temp.Write("frontend/package.json", """{ "scripts": { "build": "vite build", "test": "vitest run" } }""");
+        temp.Write("frontend/src/main.ts", "export {};\n");
+
+        Assert.Equal(0, (await RunCliAsync("init", "--project", temp.Path)).Exit);
+
+        var config = ConfigLoader.Load(temp.Path);
+        foreach (var line in new[] { config.Commands.Build, config.Commands.Test })
+        {
+            Assert.DoesNotContain('\n', line);
+            Assert.Contains(" && ", line, StringComparison.Ordinal);
+            Assert.Contains("backend", line, StringComparison.Ordinal);
+            Assert.Contains("frontend", line, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("dotnet test", config.Commands.Test, StringComparison.Ordinal);
+        Assert.Contains("npm", config.Commands.Test, StringComparison.Ordinal);
+        Assert.NotEmpty(config.WritablePaths);
+        Assert.NotEmpty(config.RiskPaths);
+    }
+
+    [Fact]
     public async Task Init_takes_the_base_branch_from_the_option_and_says_how_to_change_it()
     {
         using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/App.cs"] = "class App { }\n" });

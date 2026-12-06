@@ -1555,11 +1555,91 @@ that does not start with the type; the default stays `conventional`.
 Consequences: a project switches by setting `"commitStyle": "id-conventional"`. The ids are local Autopilot ids,
 not GitHub issue numbers, so on GitHub a `#784` in a title may link to an unrelated issue or pull request.
 
-## D-105 A scheduled run may call the Autopilot CLI of its own project (accepted, 2026-12-06)
+## D-105 A merge that finds the integration branch checked out is not a failure of the task (accepted, 2026-12-06)
+
+Context: a person had the integration branch of group run 767 checked out in a worktree of their own. Task 762
+passed review and the gate and was published; its merge then stopped with "The integration branch ... is checked
+out in ...". The pool recorded the run as failed, left the task for a person, and the next start ran implement,
+review and gate again on one more of the task's 8 budgeted runs. The cause showed only at the merge step.
+
+Decision: `autopilot pool run` checks at its start, and `autopilot doctor` in an `integration branch` line, whether
+the integration branch is checked out in a folder that is not the pool's own; if so they name the branch and the
+folder and no task starts. When the merge step finds it, the task is parked with the park code `MergeWaiting`: no
+failure is counted, the run stays published and the checkpoint keeps the gated head. The re-check or a person puts
+the task back, and that pass only merges, as long as the task text is the same and the task branch still points at
+the gated head; no agent runs and no run of the task's budget is used. Full record: ADR 0051. Rejected: waiting
+inside the merge step, moving the branch under the person's folder, and reusing the held-lock park code.
+
+Consequences: `CONTRIBUTING.md` tells people to use `git worktree add --detach <folder> <branch>` and
+`git push . HEAD:<branch>` for a manual merge. A detached checkout left behind is not detected.
+
+## D-106 The gate does not build for a rejection it already knows; a cut-off test run is not judged; waiting is not the task's time (accepted, 2026-12-06)
+
+Context: task 762 ran for about 13 hours. Its reviewer said RequestChanges and its implementer wrote "I did not fix
+the finding", yet the gate built and ran the full suite (40 to 60 minutes) before it rejected, three times. A gate
+whose test process was killed reported "Test count dropped from 5929 to 5208", and the master passed that on as a
+finding. The gate also waited 27 minutes for the gate of task 779 on the same base, and that counted against the
+task's 24 hours.
+
+Decision: (1) when the reviewer's verdict for the head is missing or not Approve, the gate rejects on the evidence and
+the diff without building or testing, and says "not built or tested: the reviewer did not approve this head" in the
+gate log and `gate.json`; an approved head runs as before. (2) A fix round for reviewer findings that commits nothing,
+or whose implementer lists the finding in `notFixed` while the reviewer still asks for changes, ends the run for a
+person: the pool parks the task (`FindingStands`) without a master run or a retry. (3) A branch test command that
+fails while its result files name no failed test was cut off: the first time the gate stops like a timeout and runs
+again, a second time it is the finding `tests.cut-off`; `tests.count` is never reported for it. (4) The time a gate
+waits for another task's base result is measured, logged, stored as the step `gate-wait` and left out of the task's
+hours. Record: ADR 0052.
+
+Consequences: a head without approval costs seconds at the gate. A head the reviewer rejected has no green commit, so
+the next attempt starts from the kept branch. The pipeline page does not show `gate-wait` yet.
+
+## D-107 The self-check writes task signals, and the master decides once per problem (accepted, 2026-12-06)
+
+Context: the self-check (D-039) looks at the pool as a whole, so a task that goes in circles is not seen while
+other tasks merge: task 762 got the same reviewer finding in round after round on an unchanged head. D-039 also
+left the automatic actions for later. This extends D-039; the full record is ADR 0054.
+
+Decision: at each self-check `TaskSignalSensor` reads the stored run data of every running task and appends a
+`TaskSignal` pool event (task, kind, verdict, head, facts, evidence paths) for: the same reviewer or gate finding
+twice on an unchanged head (`same-finding`, problem); the gate next or started without an Approve for the head
+(`gate-without-approve`, warning); no new commit for `pool.taskSignalNoCommitHours` (default 3; `no-commit`,
+warning); more than half of the budget used and no gate passed (`budget-half`, warning). One signal per task,
+kind and head. No model call, no change, in both modes. While Autopilot mode is on, a problem signal gets one
+decision of the pool master from a closed list (park, one more attempt with a note, leave), checked by code,
+stored as a `task-signal` decision with Undo; person topics, security and risk paths are parked without the
+model. `autopilot pool signals` and the Pool page show the signals.
+
+Consequences: a stuck task is seen with its facts within one self-check after the second round, and in Autopilot
+mode it stops spending runs. The strongest action is a park. The head of a review round is not stored, so after a
+restart the sensor sees a repeated finding one round later.
+
+## D-108 The pool renumbers a task's ADR when another record took its number (accepted, 2026-12-06)
+
+Context: parallel pool tasks each pick "the next free number" for a new record in `docs/adr`, from the commit they
+started on. Task 762 and another task both wrote 0047; the files have different names, so the merge had no conflict
+and the branch held two records numbered 0047. `AdrStructureTests` failed, a triage note said "use 0048", the agent
+could not finish the renumbering, and the task looped for hours. A person renumbered by hand twice more that day.
+
+Decision (ADR 0053, [the record](docs/adr/0053-the-pool-renumbers-a-task-adr-when-its-number-is-taken.md)):
+`AdrNumberRepair` runs in code after the pool merges the base branch into a task branch (the catch-up before the
+gate, and the merge that continues a kept attempt) and after it merges a task branch into the integration branch.
+A record that is neither on the other side of the merge nor in the merge base is the task's. When such a record
+shares its number with a record that is not the task's, it moves with `git mv` to the highest number plus one; its
+heading, its row in the index, links to its file and the words `ADR NNNN` on the task's own lines follow; the step
+commits `docs(adr): renumber NNNN to MMMM`. Nothing to renumber means no change and no commit. `docs/adr/README.md`
+and `DECISIONS.md` merge as a union (`.gitattributes`), so two tasks that both append to them do not conflict. The
+prompts tell agents not to renumber by hand. Rejected: a placeholder name until the merge, because it changes the
+file name rule, the validator, the Decisions page and the knowledge keeper.
+
+Consequences: a number an agent wrote outside the repository (a summary, an earlier pull request body) can differ
+from the final one. The `D-NNN` numbers of this file are picked the same way and are not repaired.
+
+## D-109 A scheduled run may call the Autopilot CLI of its own project (accepted, 2026-12-06)
 
 Extends D-073. Context: a scheduled run could not call `autopilot`, and the `autopilot` on PATH may be an older global
 tool. The automations that close merged tasks, report on the pool, triage stale tasks and run the GitHub intake need the
-CLI of the build that runs them. Record: ADR 0050.
+CLI of the build that runs them. Record: ADR 0055.
 
 Decision: the child gets the running build's folder first on PATH, `AUTOPILOT` and `AUTOPILOT_WORKSPACE`. For scheduled
 runs only, nine commands are allowed, each with `--project <own key>` fixed: `task list`, `task show`, `task comment`,
@@ -1573,7 +1653,7 @@ change settings, and never reach another project.
 ## D-106 A scheduled run may add process-improvement tasks, move them in the pool and read its run folders (accepted, 2026-12-06)
 
 Extends D-105. Context: the daily process review (schedule `process-review`) must read the project's run folders, add
-tasks and put a critical one first in the pool. Owner's answer (6 Dec): option A. Record: ADR 0051.
+tasks and put a critical one first in the pool. Owner's answer (6 Dec): option A. Record: ADR 0056.
 
 Decision: `pool decisions` and `pool parked` are allowed; `task add` only with the fixed `--label process-improvement`;
 `pool add` and `pool move` only with the fixed `--require-label process-improvement`, which makes the CLI refuse, and
