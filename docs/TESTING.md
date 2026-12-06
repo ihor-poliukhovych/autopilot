@@ -74,6 +74,12 @@ slow it down.
 Prefer an in-memory fake to starting `git`, `dotnet` or `claude`. Tests of the git client, of the gate and of the
 command line do start real programs, because the program is what they test; each uses its own temporary folder.
 
+A test that needs a git repository takes it from `TestRepo.CreateAsync`. The first request for a set of files builds
+the repository with git in a template folder of the test host; every request copies that folder, so getting a
+repository starts no process. Do not run `git init` and a first commit in a test class. Why: starting a process on a
+loaded Windows computer takes a quarter of a second or more, and the CLI tests started about 11,000 `git` processes per
+run ([test repositories from templates](knowledge/testing/test-repositories-from-templates.md)).
+
 ## Repeats
 
 Do not commit repeat tests, loop scripts or diagnostic messages. Run repeats locally and report the pass counts.

@@ -35,7 +35,7 @@ All values are the design's reference values, except light `--faint`: the refere
 `#6f6d6b`. `--blue-hover`, `--q-bg` and `--sel` are added by the design.
 
 Fonts: `--sans` is `Sep, Overpass, "Segoe UI", system-ui, sans-serif`; `--mono` is `"Overpass Mono", Consolas, ...`.
-`Sep` is a one-character face (U+00B7 from Segoe UI or Arial): Overpass draws the middle dot with zero width, so
+`Sep` is a small face (U+0060, U+00A8, U+00B4 and U+00B7 from Segoe UI or Arial): Overpass draws these with zero width, so
 "Implement · Gate" would collapse. Every proportional stack starts with `Sep`; write `var(--sans)`, not a new stack.
 
 ## Spacing
