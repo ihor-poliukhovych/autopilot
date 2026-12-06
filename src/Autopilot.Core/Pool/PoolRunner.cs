@@ -598,6 +598,8 @@ public sealed class PoolRunner(
         var putBack = new System.Collections.Concurrent.ConcurrentQueue<(string Id, long Seq)>();
         var startedSeq = new System.Collections.Concurrent.ConcurrentDictionary<string, long>(StringComparer.Ordinal);
         long seq = 0;
+        // The time each task was last seen added to the queue, to notice a task a person put back.
+        var queuedAt = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
         var recheckTask = Task.CompletedTask;
         var recheckAgain = false;
 
@@ -642,6 +644,28 @@ public sealed class PoolRunner(
                 else if (PoolStateStore.IsPersonPause(pausedNow))
                 {
                     pauseResumable = false;
+                }
+            }
+
+            // A task this run already handled that is back in the queue with a newer time was put back by a person
+            // ("pool unpark", "pool add"): it is taken like a put-back of the master. One still parked stays for a person.
+            var readded = new List<string>();
+            foreach (var entry in pool.List())
+            {
+                if (queuedAt.TryGetValue(entry.WorkItemId, out var seenAt) && entry.AddedAt > seenAt && handled.Contains(entry.WorkItemId))
+                {
+                    readded.Add(entry.WorkItemId);
+                }
+
+                queuedAt[entry.WorkItemId] = entry.AddedAt;
+            }
+
+            if (readded.Count > 0)
+            {
+                var parkedNow = state?.Parked().Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal) ?? [];
+                foreach (var again in readded.Where(r => !parkedNow.Contains(r)))
+                {
+                    putBack.Enqueue((again, Interlocked.Increment(ref seq)));
                 }
             }
 
