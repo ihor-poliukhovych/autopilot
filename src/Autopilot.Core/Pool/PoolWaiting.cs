@@ -253,6 +253,8 @@ public static partial class PoolWaiting
                 return "its budget is used up: you decide what happens to it";
             case ParkCode.BudgetPending:
                 return "its budget is used up: the pool master chooses its outcome when it has room";
+            case ParkCode.FindingStands:
+                return "a review finding the agents could not fix: you decide";
             case ParkCode.BudgetSplit:
                 return "split into subtasks when its budget was used up: close it when they are done";
             case ParkCode.NotReady:

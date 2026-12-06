@@ -118,6 +118,12 @@ public enum ParkCode
     /// (ADR 0051). Not the task's fault: the re-check puts it back after each such park, and the next pass only merges.
     /// </summary>
     MergeWaiting,
+
+    /// <summary>
+    /// The reviewer's finding was still open after a fix round in which the implementer changed nothing or said it could
+    /// not fix it (ADR 0052). Another agent round would repeat it, so a person decides; the re-check never puts it back.
+    /// </summary>
+    FindingStands,
 }
 
 /// <summary>
@@ -171,6 +177,8 @@ public static class ParkCodes
         [ParkCode.BudgetSplit] = new(null, PoolWaitGroup.OtherTask, PoolWaitCodes.DependsOn, false),
         // ADR 0051: like a held lock, the pool waits and the re-check puts it back; nothing of the task's budget is used.
         [ParkCode.MergeWaiting] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false, EveryPark: true),
+        // ADR 0052: the agents cannot close this finding, so no re-check and no retry: a person decides.
+        [ParkCode.FindingStands] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
     };
 
     public static ParkCodeProperties Of(ParkCode code) => Table[code];

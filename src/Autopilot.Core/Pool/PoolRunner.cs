@@ -1925,6 +1925,11 @@ public sealed class PoolRunner(
                         continue;
                     }
 
+                    case ImplementOutcome.Rejected when unattended && result.PersonReason is { } stands:
+                        // ADR 0052: the reviewer's finding is still open and the implementer could not or did not change the
+                        // branch. A new attempt would repeat it (task 762 did so three times), so no master run, no retry: a person decides.
+                        return Parked(result, null, stands, ParkCode.FindingStands);
+
                     case ImplementOutcome.Rejected or ImplementOutcome.Failed when unattended && _options.Tasks is { } tasks:
                     {
                         if (result.Outcome == ImplementOutcome.Failed && AgentTimeout.IsTimeout(result.Message) && timeoutContinues++ < config.OnFailure.PolicyFor(StepFailureKind.Timeout).Retries)

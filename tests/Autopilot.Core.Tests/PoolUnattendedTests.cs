@@ -1159,6 +1159,33 @@ public sealed class PoolUnattendedTests : IDisposable
     }
 
     [Fact]
+    public async Task A_finding_the_agents_could_not_fix_parks_the_task_for_a_person_without_a_new_attempt()
+    {
+        // Task 762: the implementer could not delete a file, said so, and the pool started the same round three times.
+        Add("1");
+        var asked = 0;
+        _master.Classify = _ => { asked++; return new FailureVerdict(FailureKind.Task, "Try again.", "task failure", null); };
+        var attempts = 0;
+        const string reason = "The reviewer's finding is still open and the fix round did not change the branch. Another round would repeat it, so a person decides.";
+
+        var result = await RunAsync(id =>
+        {
+            attempts++;
+            return Task.FromResult(Result(id, ImplementOutcome.Rejected, reason + "\nThe reviewer asked for:\n- delete the duplicate record") with { PersonReason = reason });
+        });
+
+        Assert.Equal(1, attempts);
+        Assert.Equal(0, asked);
+        Assert.Empty(_tasks.Retried);
+        Assert.Empty(result.Done);
+        var parked = Assert.Single(_state.Parked());
+        Assert.Equal(ParkCodes.Name(ParkCode.FindingStands), parked.Code);
+        Assert.Equal(reason, parked.Reason);
+        Assert.False(ParkCodes.Of(ParkCode.FindingStands).RecheckPutsBack);
+        Assert.True(ParkCodes.Of(ParkCode.FindingStands).NeedsPerson);
+    }
+
+    [Fact]
     public async Task A_failed_task_is_tried_once_more_with_the_masters_notes_and_then_parked()
     {
         Add("1", "2");

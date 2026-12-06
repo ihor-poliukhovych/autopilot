@@ -277,6 +277,8 @@ internal static class PoolUnattendedCommands
 
         pipeline.StageReporter = runner.ReportStage;
         pipeline.AgentRunRecorder = agentRuns;
+        // ADR 0052: the time a gate waits for another task's build and test does not count against the task's hours.
+        pipeline.GateWaited = (id, started, waited) => state.AddTaskWait(id, started, waited);
 
         if (branch is not null)
         {

@@ -129,6 +129,12 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     private readonly TriageStore _triageStore = new(options.ProjectRoot, options.DataFolder);
     private readonly string _projectRoot = Path.GetFullPath(options.ProjectRoot);
 
+    /// <summary>
+    /// Told when a gate waited for another task's build and test of the same base: the task, when the waiting began and
+    /// how long it took. The pool sets it to store the time, which does not count against the task's hours (ADR 0052).
+    /// </summary>
+    public Action<string, DateTimeOffset, TimeSpan>? GateWaited { get; set; }
+
     /// <summary>Told (work item id, stage word) when an implement run enters the reviewer or the gate. The pool runner sets it to write the slot's stage.</summary>
     public Action<string, string>? StageReporter { get; set; }
 
@@ -392,7 +398,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         DeleteIfExists(Path.Combine(runFolder, "PULL_REQUEST.md"));
         var retry = created.Retry;
         saved = created.Saved;
-        var checkpoint = new RunCheckpoint(textHash) { Findings = retry?.Findings ?? previousFindings, Session = saved?.Session, SliceReview = saved?.SliceReview };
+        // The count of cut-off gate runs is kept: the run that follows one must not get a second free stop (ADR 0052).
+        var checkpoint = new RunCheckpoint(textHash) { Findings = retry?.Findings ?? previousFindings, Session = saved?.Session, SliceReview = saved?.SliceReview, GateCutOffs = saved?.GateCutOffs ?? 0 };
         if (retry is not null && !created.CheckFailed && !created.FromGreen && saved?.ImplementedHead is { } finished
             && await _git.GetCommitAsync($"{branch}-attempt-{retry.Attempt}", ct).ConfigureAwait(false) == finished)
         {

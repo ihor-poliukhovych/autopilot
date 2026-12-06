@@ -33,6 +33,20 @@ public sealed class PipelineGateFixTests
         public int ReviewerRuns { get; set; }
         public bool FixChangesNothing { get; set; }
         public int MaxFixRounds { get; set; } = FixRoundCap.Default;
+
+        /// <summary>From this implementer run on, the implementer says in <c>notFixed</c> that it could not fix what it was given.</summary>
+        public int SaysNotFixedFromImplementerRun { get; set; } = int.MaxValue;
+
+        /// <summary>The gate's branch test run is cut off this many times (its first runs): 5929 tests on the base, 5208 counted.</summary>
+        public int CutOffGates { get; set; }
+
+        /// <summary>How long the gate waited for another task's build and test of the same base.</summary>
+        public TimeSpan Waited { get; set; }
+
+        /// <summary>The real merge gate decides instead of the short one of these tests.</summary>
+        public bool RealGate { get; set; }
+        public int Gates { get; set; }
+        public List<(string Id, DateTimeOffset Started, TimeSpan Waited)> Waits { get; } = [];
         public StringWriter Log { get; } = new();
 
         /// <summary>The task has one acceptance test; the reviewer reports it passed from this reviewer run on, else not covered.</summary>
@@ -47,10 +61,23 @@ public sealed class PipelineGateFixTests
         public Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct)
         {
             world.Events.Add("gate");
+            if (++world.Gates <= world.CutOffGates)
+            {
+                return Task.FromResult(new GateInput([], new TestFacts(true, false, 5929, 5208, 0, "the test process ended") { TestsCutOff = true }, evidence));
+            }
+
             var testsFail = world.ImplementerRuns < world.TestsFailUntilImplementerRun;
-            return Task.FromResult(new GateInput([], new TestFacts(true, !testsFail, 1, 2, 0, testsFail ? "FAILED Calc.Tests.Add: expected 5 but got 4" : "ok"), evidence));
+            var facts = new TestFacts(true, !testsFail, 1, 2, 0, testsFail ? "FAILED Calc.Tests.Add: expected 5 but got 4" : "ok");
+            if (world.Waited > TimeSpan.Zero)
+            {
+                facts = facts with { Waited = world.Waited, WaitStarted = WaitStarted };
+            }
+
+            return Task.FromResult(new GateInput([], facts, evidence));
         }
     }
+
+    private static readonly DateTimeOffset WaitStarted = new(2026, 12, 6, 11, 2, 0, TimeSpan.Zero);
 
     private static GateDecision Decide(World world, GateInput input)
     {
@@ -103,7 +130,9 @@ public sealed class PipelineGateFixTests
                         }
                     }
 
-                    return FakeAgentRunner.Answer(new { summary = "Done.", testsThatProveIt = new[] { "CalcTests.Add" }, doubts = Array.Empty<string>() });
+                    return world.ImplementerRuns >= world.SaysNotFixedFromImplementerRun
+                        ? FakeAgentRunner.Answer(new { summary = "I did not fix the finding.", testsThatProveIt = Array.Empty<string>(), doubts = Array.Empty<string>(), notFixed = new[] { "the duplicate record is still there: git rm was refused" } })
+                        : FakeAgentRunner.Answer(new { summary = "Done.", testsThatProveIt = new[] { "CalcTests.Add" }, doubts = Array.Empty<string>() });
                 default:
                     world.ReviewerRuns++;
                     world.Events.Add("reviewer " + world.ReviewerRuns);
@@ -131,12 +160,13 @@ public sealed class PipelineGateFixTests
             Git = repo.Git,
             Facts = new Facts(world),
             WorktreeRoot = repo.WorktreeRoot,
-            EvaluateGate = (input, _) => Decide(world, input),
+            EvaluateGate = (input, config) => world.RealGate ? MergeGate.Evaluate(input, config) : Decide(world, input),
             MaxFixRounds = world.MaxFixRounds,
             Log = world.Log,
         })
         {
             AgentRunRecorder = new Autopilot.Core.Runs.AgentRunRecorder(store),
+            GateWaited = (id, started, waited) => world.Waits.Add((id, started, waited)),
         };
         Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
         return (repo, pipeline, world, store);
@@ -151,8 +181,9 @@ public sealed class PipelineGateFixTests
         var result = await pipeline.ImplementAsync("001", CancellationToken.None);
 
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
-        // The review step has its own two rounds; the reviewer still asks for changes after the second, so the gate's fix round is the third implementer run.
-        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2", "gate", "implementer 3", "reviewer 3", "gate"], world.Events);
+        // The review step has its own two rounds; the reviewer still asks for changes after the second, so the gate's fix round is the
+        // third implementer run. The gate builds and tests once, on the head the reviewer approved (ADR 0052).
+        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2", "implementer 3", "reviewer 3", "gate"], world.Events);
         Assert.Contains("tests/CalcTests.cs:1: add a negative case", world.ImplementerPrompts[2], StringComparison.Ordinal);
         var gate = store.ForTask("001").Last(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate);
         Assert.Equal("fixed-after-review", gate.Outcome);
@@ -195,7 +226,7 @@ public sealed class PipelineGateFixTests
 
         Assert.Equal(ImplementOutcome.Rejected, (await pipeline.ImplementAsync("001", CancellationToken.None)).Outcome);
 
-        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2", "gate"], world.Events);
+        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2"], world.Events);
     }
 
     [Fact]
@@ -207,7 +238,7 @@ public sealed class PipelineGateFixTests
         var result = await pipeline.ImplementAsync("001", CancellationToken.None);
 
         Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
-        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2", "gate", "implementer 3", "reviewer 3", "gate"], world.Events);
+        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2", "implementer 3", "reviewer 3"], world.Events);
         Assert.Equal("rejected-after-fix", store.ForTask("001").Single(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate).Outcome);
     }
 
@@ -221,7 +252,7 @@ public sealed class PipelineGateFixTests
 
         Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
         // One implementer run plus exactly one fix round (the review step's); the gate starts none.
-        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2", "gate"], world.Events);
+        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2"], world.Events);
         Assert.Contains("round cap (1)", world.Log.ToString(), StringComparison.Ordinal);
     }
 
@@ -272,15 +303,154 @@ public sealed class PipelineGateFixTests
     }
 
     [Fact]
-    public async Task A_fix_round_that_changes_nothing_does_not_run_the_gate_again()
+    public async Task A_fix_round_that_changes_nothing_leaves_the_finding_to_a_person_without_reviewer_gate_or_another_round()
     {
+        // Task 762: the head did not change, so the reviewer's finding is still open. Reading it again, the gate and a third
+        // implementer run would only repeat it.
         var (repo, pipeline, world, _) = await SetupAsync(new World { ReviewerRequestsChanges = 2, FixChangesNothing = true });
         using var _ = repo;
 
         var result = await pipeline.ImplementAsync("001", CancellationToken.None);
 
         Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
-        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2", "gate", "implementer 3"], world.Events);
+        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2"], world.Events);
+        Assert.Equal("The reviewer's finding is still open and the fix round did not change the branch. Another round would repeat it, so a person decides.", result.PersonReason);
+        Assert.Contains("add a negative case", result.Message, StringComparison.Ordinal);
+        Assert.Contains("finding still open after a fix round", world.Log.ToString(), StringComparison.Ordinal);
+        var rejected = File.ReadAllText(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), "REJECTED.md"));
+        Assert.Contains("a person decides", rejected, StringComparison.Ordinal);
+        Assert.Contains("add a negative case", rejected, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_head_the_reviewer_did_not_approve_is_rejected_without_build_and_tests_and_the_gate_says_so()
+    {
+        // Task 762: the verdict was RequestChanges on the same commit, and the gate still built and tested for an hour, three times.
+        var (repo, pipeline, world, store) = await SetupAsync(new World { ReviewerRequestsChanges = 10 });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.DoesNotContain("gate", world.Events);
+        Assert.Equal("evidence.review", Assert.Single(result.Decision!.Findings).RuleId);
+        const string notBuilt = "not built or tested: the reviewer did not approve this head";
+        var runFolder = ProjectPaths.RunFolder(repo.Root, "001");
+        Assert.Contains(notBuilt, File.ReadAllText(Path.Combine(runFolder, "gate-log.txt")), StringComparison.Ordinal);
+        using var gate = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(runFolder, "gate.json")));
+        Assert.Equal(notBuilt, gate.RootElement.GetProperty("notBuiltOrTested").GetString());
+        Assert.False(gate.RootElement.GetProperty("buildSucceeded").GetBoolean());
+        Assert.Contains(notBuilt, world.Log.ToString(), StringComparison.Ordinal);
+        Assert.Contains(notBuilt, File.ReadAllText(Path.Combine(runFolder, "REJECTED.md")), StringComparison.Ordinal);
+        Assert.Single(store.ForTask("001"), r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate);
+    }
+
+    [Fact]
+    public async Task The_real_gate_skips_build_and_tests_only_for_a_head_without_approval()
+    {
+        var (repo, pipeline, world, _) = await SetupAsync(new World { ReviewerRequestsChanges = 10, RealGate = true, MaxFixRounds = 0 });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Equal(["implementer 1", "reviewer 1"], world.Events);
+        Assert.Equal("evidence.review", Assert.Single(result.Decision!.Findings).RuleId);
+    }
+
+    [Fact]
+    public async Task A_finding_the_implementer_says_it_did_not_fix_goes_to_a_person_when_the_reviewer_still_asks()
+    {
+        // The implementer changed other files but said plainly that the finding is open ("git rm was refused").
+        var (repo, pipeline, world, _) = await SetupAsync(new World { ReviewerRequestsChanges = 10, SaysNotFixedFromImplementerRun = 2 });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2"], world.Events);
+        Assert.NotNull(result.PersonReason);
+        Assert.Contains("git rm was refused", result.PersonReason, StringComparison.Ordinal);
+        Assert.Contains("a person decides", result.PersonReason, StringComparison.Ordinal);
+        var rounds = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), FixRoundCap.ReviewRoundsFile)))!.AsArray();
+        Assert.Equal(FixRoundCap.FindingStands, (string?)rounds[^1]!["stopReason"]);
+    }
+
+    [Fact]
+    public async Task An_implementer_that_says_not_fixed_is_overruled_by_a_reviewer_that_approves()
+    {
+        var (repo, pipeline, world, _) = await SetupAsync(new World { ReviewerRequestsChanges = 1, SaysNotFixedFromImplementerRun = 2 });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2", "gate"], world.Events);
+    }
+
+    [Fact]
+    public async Task A_test_fix_round_whose_implementer_says_not_fixed_does_not_run_the_gate_again()
+    {
+        var (repo, pipeline, world, _) = await SetupAsync(new World { TestsFailUntilImplementerRun = 100, SaysNotFixedFromImplementerRun = 2 });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Null(result.PersonReason);
+        Assert.Equal(["implementer 1", "reviewer 1", "gate", "implementer 2"], world.Events);
+        Assert.Equal("tests.pass", Assert.Single(result.Decision!.Findings).RuleId);
+    }
+
+    [Fact]
+    public async Task A_cut_off_test_run_stops_the_gate_once_without_a_finding_and_never_reports_a_count_drop()
+    {
+        // Task 762: the gate's test process was killed and the gate said "Test count dropped from 5929 to 5208".
+        var (repo, pipeline, world, store) = await SetupAsync(new World { CutOffGates = 2, RealGate = true });
+        using var _ = repo;
+
+        var first = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Failed, first.Outcome);
+        Assert.Null(first.Decision);
+        Assert.StartsWith("The gate's test run was cut off", first.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("dropped", first.Message, StringComparison.Ordinal);
+        Assert.NotNull(Autopilot.Core.Evals.InfrastructureErrors.Classify(first.Message));
+        Assert.Equal(["implementer 1", "reviewer 1", "gate"], world.Events);
+        var runFolder = ProjectPaths.RunFolder(repo.Root, "001");
+        Assert.Equal(1, (await RunCheckpoint.LoadAsync(runFolder))!.GateCutOffs);
+        Assert.StartsWith("The gate's test run was cut off", store.ForTask("001").Last(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate).Error, StringComparison.Ordinal);
+
+        // The pool sets the branch aside and runs the task again: it goes on from the finished review, straight to the gate.
+        // A second cut-off is a finding, and still not a count drop.
+        await repo.GitAsync("branch", "-m", "autopilot/001", "autopilot/001-attempt-1");
+        var second = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.True(second.Outcome == ImplementOutcome.Rejected, second.Message);
+        Assert.Equal(MergeGate.TestsCutOffRule, Assert.Single(second.Decision!.Findings).RuleId);
+        Assert.Equal(1, world.ImplementerRuns);
+        Assert.Equal(["implementer 1", "reviewer 1", "gate", "gate"], world.Events);
+        using var gate = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(runFolder, "gate.json")));
+        Assert.True(gate.RootElement.GetProperty("testsCutOff").GetBoolean());
+    }
+
+    [Fact]
+    public async Task The_time_the_gate_waited_for_another_task_is_logged_and_stored_apart_from_the_gate()
+    {
+        // Task 762: the gate step began at 11:02 and its tests at 11:29; the 27 minutes were the gate of task 779.
+        var (repo, pipeline, world, store) = await SetupAsync(new World { Waited = TimeSpan.FromMinutes(27) });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal([("001", WaitStarted, TimeSpan.FromMinutes(27))], world.Waits);
+        Assert.Contains("001: the gate waited 27 min for another task's build and test of the same base", world.Log.ToString(), StringComparison.Ordinal);
+        var wait = Assert.Single(store.ForTask("001"), r => r.Role == Autopilot.Core.Runs.AgentRunRoles.GateWait);
+        Assert.Equal(WaitStarted, wait.StartedAt);
+        Assert.Equal(WaitStarted.AddMinutes(27), wait.EndedAt);
+        Assert.True(wait.Succeeded);
+        Assert.True(Autopilot.Core.Runs.AgentRunRoles.IsHarnessStep(wait.Role));
     }
 
     [Fact]
@@ -301,10 +471,10 @@ public sealed class PipelineGateFixTests
     [Fact]
     public async Task A_new_attempt_starts_from_the_last_green_commit_of_the_kept_branch()
     {
-        var world = new World { ReviewerRequestsChanges = 3 };
+        var world = new World { SizeFails = true };
         var (repo, pipeline, _, _) = await SetupAsync(world);
         using var _ = repo;
-        // Run 1 is green at the gate (tests pass) but rejected on review twice: its gate head is the green commit.
+        // Run 1 is green at the gate (tests pass) but rejected on its size: its gate head is the green commit.
         Assert.Equal(ImplementOutcome.Rejected, (await pipeline.ImplementAsync("001", CancellationToken.None)).Outcome);
         var runFolder = ProjectPaths.RunFolder(repo.Root, "001");
         var green = (await File.ReadAllTextAsync(Path.Combine(runFolder, AutopilotPipeline.GreenCommitFileName))).Trim();
@@ -317,7 +487,7 @@ public sealed class PipelineGateFixTests
         await repo.GitAsync("-C", wt, "add", "-A");
         await repo.GitAsync("-C", wt, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "broken after green");
         await repo.GitAsync("worktree", "remove", "--force", wt);
-        world.ReviewerRuns = 100; // approve from now on
+        world.SizeFails = false;
 
         var retried = await pipeline.ImplementAsync("001", CancellationToken.None);
 

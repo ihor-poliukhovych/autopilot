@@ -1592,3 +1592,23 @@ inside the merge step, moving the branch under the person's folder, and reusing 
 
 Consequences: `CONTRIBUTING.md` tells people to use `git worktree add --detach <folder> <branch>` and
 `git push . HEAD:<branch>` for a manual merge. A detached checkout left behind is not detected.
+## D-105 The gate does not build for a rejection it already knows; a cut-off test run is not judged; waiting is not the task's time (accepted, 2026-12-06)
+
+Context: task 762 ran for about 13 hours. Its reviewer said RequestChanges and its implementer wrote "I did not fix
+the finding", yet the gate built and ran the full suite (40 to 60 minutes) before it rejected, three times. A gate
+whose test process was killed reported "Test count dropped from 5929 to 5208", and the master passed that on as a
+finding. The gate also waited 27 minutes for the gate of task 779 on the same base, and that counted against the
+task's 24 hours.
+
+Decision: (1) when the reviewer's verdict for the head is missing or not Approve, the gate rejects on the evidence and
+the diff without building or testing, and says "not built or tested: the reviewer did not approve this head" in the
+gate log and `gate.json`; an approved head runs as before. (2) A fix round for reviewer findings that commits nothing,
+or whose implementer lists the finding in `notFixed` while the reviewer still asks for changes, ends the run for a
+person: the pool parks the task (`FindingStands`) without a master run or a retry. (3) A branch test command that
+fails while its result files name no failed test was cut off: the first time the gate stops like a timeout and runs
+again, a second time it is the finding `tests.cut-off`; `tests.count` is never reported for it. (4) The time a gate
+waits for another task's base result is measured, logged, stored as the step `gate-wait` and left out of the task's
+hours. Record: ADR 0052.
+
+Consequences: a head without approval costs seconds at the gate. A head the reviewer rejected has no green commit, so
+the next attempt starts from the kept branch. The pipeline page does not show `gate-wait` yet.
