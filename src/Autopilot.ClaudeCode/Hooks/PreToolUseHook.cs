@@ -82,6 +82,12 @@ public static class PreToolUseHook
             {
                 decision = PolicyDecision.Deny(stalled);
             }
+
+            // Only an allowed call counts toward a command's cap.
+            if (decision.Allowed && CommandLimits.Check(call, policy) is { } overCap)
+            {
+                decision = PolicyDecision.Deny(overCap);
+            }
         }
         catch (Exception ex)
         {

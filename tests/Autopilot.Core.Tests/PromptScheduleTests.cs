@@ -244,7 +244,7 @@ public sealed class PromptScheduleTests : IDisposable
     }
 
     [Fact]
-    public async Task The_allowed_cli_lines_are_exactly_the_nine_commands_each_with_the_project()
+    public async Task The_allowed_cli_lines_are_the_listed_commands_each_with_the_project_and_the_fixed_labels()
     {
         var store = Store();
         store.Add(Hello());
@@ -258,8 +258,160 @@ public sealed class PromptScheduleTests : IDisposable
                 "autopilot task list --project demo", "autopilot task show --project demo", "autopilot task comment --project demo",
                 "autopilot task close-merged --project demo", "autopilot list --project demo", "autopilot pool status --project demo",
                 "autopilot runs --project demo", "autopilot intake github --project demo", "autopilot stats --project demo",
+                "autopilot pool decisions --project demo", "autopilot pool parked --project demo",
+                "autopilot task add --project demo --label process-improvement",
+                "autopilot pool add --project demo --require-label process-improvement",
+                "autopilot pool move --project demo --require-label process-improvement",
             ],
             lines);
+    }
+
+    private async Task<AgentRunRequest> CliRequestAsync()
+    {
+        var store = Store();
+        store.Add(Hello());
+        var agent = new FakeAgent((_, _) => Task.FromResult(Ok("Hello!")));
+        await CliRunner(store, agent).RunAsync(store.Get("hello")!, false, default);
+        return Assert.Single(agent.Requests);
+    }
+
+    [Theory]
+    [InlineData("autopilot task add --project demo --label process-improvement Fix the merge abort --body-file body.md")]
+    [InlineData("autopilot pool add --project demo --require-label process-improvement 812")]
+    [InlineData("autopilot pool move --project demo --require-label process-improvement 812 1")]
+    [InlineData("autopilot pool decisions --project demo --json")]
+    [InlineData("autopilot pool parked --project demo --json")]
+    [InlineData("autopilot runs --project demo --json")]
+    public async Task The_process_review_commands_are_allowed_in_their_fixed_form(string command)
+    {
+        Assert.True(BashAllowed(await CliRequestAsync(), command));
+    }
+
+    [Theory]
+    [InlineData("autopilot task add --project demo Fix the merge abort")]
+    [InlineData("autopilot task add --project demo --label bug Fix it")]
+    [InlineData("autopilot task add --project demo --label process-improvement Fix --label research")]
+    [InlineData("autopilot task add --project demo --label process-improvement Fix --label=research")]
+    [InlineData("autopilot task add --project demo --label process-improvement --project other Fix")]
+    [InlineData("autopilot task add --project demo --label process-improvement --workspace x Fix")]
+    [InlineData("autopilot task add --label process-improvement Fix")]
+    [InlineData("autopilot pool add --project demo 812")]
+    [InlineData("autopilot pool add --project demo --require-label bug 812")]
+    [InlineData("autopilot pool add --project demo --require-label process-improvement 812 --require-label bug")]
+    [InlineData("autopilot pool move --project demo 812 1")]
+    [InlineData("autopilot pool move --project demo --require-label process-improvement 812 1 --require-label=bug")]
+    public async Task A_task_add_without_the_fixed_label_or_with_another_project_or_label_is_denied(string command)
+    {
+        Assert.False(BashAllowed(await CliRequestAsync(), command));
+    }
+
+    [Theory]
+    [InlineData("autopilot pool remove --project demo 5")]
+    [InlineData("autopilot pool pause --project demo")]
+    [InlineData("autopilot pool resume --project demo")]
+    [InlineData("autopilot pool unpark --project demo 5")]
+    [InlineData("autopilot pool clear --project demo")]
+    [InlineData("autopilot pool run --project demo")]
+    public async Task Pool_remove_pause_resume_unpark_clear_and_run_are_denied(string command)
+    {
+        Assert.False(BashAllowed(await CliRequestAsync(), command));
+    }
+
+    [Fact]
+    public async Task A_scheduled_run_may_add_three_tasks_and_the_fourth_task_add_is_denied()
+    {
+        var request = await CliRequestAsync();
+        var role = request.RoleConfig;
+        var policy = new Autopilot.Core.Policy.ToolPolicy(AgentRole.Implementer, Path.GetFullPath(request.WorkingDirectory), role.AllowedTools, ["**"], [], role.AllowedCommands, 100,
+            Path.Combine(_temp, "limit-" + Guid.NewGuid().ToString("N"), "tool-calls.count"), CommandLimits: request.CommandLimits);
+        Assert.NotNull(request.CommandLimits);
+
+        Autopilot.Core.Policy.ToolCall Call(string command) => new("Bash", System.Text.Json.JsonSerializer.SerializeToElement(new { command }));
+        const string add = "autopilot task add --project demo --label process-improvement Fix the merge abort";
+
+        // Other commands are not counted, and the cap applies to allowed adds only.
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Null(Autopilot.Core.Policy.CommandLimits.Check(Call("autopilot task list --project demo"), policy));
+        }
+
+        for (var i = 1; i <= 3; i++)
+        {
+            Assert.True(Autopilot.Core.Policy.ToolPolicyEvaluator.Evaluate(Call(add), policy, i).Allowed);
+            Assert.Null(Autopilot.Core.Policy.CommandLimits.Check(Call(add), policy));
+        }
+
+        Assert.True(Autopilot.Core.Policy.ToolPolicyEvaluator.Evaluate(Call(add), policy, 4).Allowed);
+        Assert.Contains("at most 3", Autopilot.Core.Policy.CommandLimits.Check(Call(add), policy));
+        Assert.Null(Autopilot.Core.Policy.CommandLimits.Check(Call("autopilot task comment --project demo 5 hi"), policy));
+    }
+
+    [Fact]
+    public async Task A_scheduled_request_carries_its_own_out_folder_as_read_only()
+    {
+        var store = Store();
+        store.Add(Hello());
+        var agent = new FakeAgent((_, _) => Task.FromResult(Ok("Hello!")));
+        var outFolder = Path.GetFullPath(Path.Combine(_temp, "ws", "projects", "demo", "out"));
+
+        await new ScheduledPromptRunner(store, agent, Repo, RunsFolder, [], buildFolder: Path.Combine(_temp, "build"), projectKey: "demo",
+            workspaceRoot: Path.Combine(_temp, "ws"), readOnlyFolders: [outFolder]).RunAsync(store.Get("hello")!, false, default);
+
+        Assert.Equal([outFolder], Assert.Single(agent.Requests).ReadOnlyFolders);
+    }
+
+    [Fact]
+    public async Task A_scheduled_prompt_names_the_full_path_of_the_read_only_folder()
+    {
+        var store = Store();
+        store.Add(Hello());
+        var agent = new FakeAgent((_, _) => Task.FromResult(Ok("Hello!")));
+        var outFolder = Path.GetFullPath(Path.Combine(_temp, "ws", "projects", "demo", "out"));
+
+        await new ScheduledPromptRunner(store, agent, Repo, RunsFolder, [], buildFolder: Path.Combine(_temp, "build"), projectKey: "demo",
+            workspaceRoot: Path.Combine(_temp, "ws"), readOnlyFolders: [outFolder]).RunAsync(store.Get("hello")!, false, default);
+
+        var prompt = Assert.Single(agent.Requests).Prompt;
+        Assert.Contains(outFolder, prompt);
+        Assert.EndsWith(store.Get("hello")!.Prompt, prompt);
+    }
+
+    [Fact]
+    public void The_policy_reads_the_own_run_folders_and_never_writes_them_or_reads_another_project()
+    {
+        var worktree = Path.GetFullPath(Repo);
+        var ownOut = Path.GetFullPath(Path.Combine(_temp, "ws", "projects", "demo", "out"));
+        var otherOut = Path.GetFullPath(Path.Combine(_temp, "ws", "projects", "other", "out"));
+        var policy = new Autopilot.Core.Policy.ToolPolicy(AgentRole.Implementer, worktree, ["Read", "Grep", "Glob", "Write", "Edit"], ["**"], [".autopilot/**"], [], 100,
+            Path.Combine(_temp, "counter"), ReadOnlyFolders: [ownOut]);
+
+        bool Allowed(string tool, object input) =>
+            Autopilot.Core.Policy.ToolPolicyEvaluator.Evaluate(new Autopilot.Core.Policy.ToolCall(tool, System.Text.Json.JsonSerializer.SerializeToElement(input)), policy, 1).Allowed;
+
+        var run = Path.Combine(ownOut, "runs", "788");
+        Assert.True(Allowed("Read", new { file_path = Path.Combine(run, "runs.jsonl") }));
+        Assert.True(Allowed("Grep", new { pattern = "Interrupted", path = Path.Combine(ownOut, "runs") }));
+        Assert.False(Allowed("Write", new { file_path = Path.Combine(run, "runs.jsonl") }));
+        Assert.False(Allowed("Edit", new { file_path = Path.Combine(run, "gate-log.txt") }));
+        Assert.False(Allowed("Read", new { file_path = Path.Combine(otherOut, "runs", "1", "runs.jsonl") }));
+        Assert.False(Allowed("Grep", new { pattern = "x", path = Path.Combine(otherOut, "runs") }));
+        Assert.False(Allowed("Read", new { file_path = Path.Combine(ownOut, "..", "..", "other", "out", "runs", "1", "runs.jsonl") }));
+    }
+
+    [Fact]
+    public void The_policy_reads_the_repository_run_folder_and_denies_a_write_there_as_protected()
+    {
+        var worktree = Path.GetFullPath(Repo);
+        var policy = new Autopilot.Core.Policy.ToolPolicy(AgentRole.Implementer, worktree, ["Read", "Grep", "Glob", "Write", "Edit"], ["**"], [".autopilot/**"], [], 100,
+            Path.Combine(_temp, "counter"));
+
+        bool Allowed(string tool, object input) =>
+            Autopilot.Core.Policy.ToolPolicyEvaluator.Evaluate(new Autopilot.Core.Policy.ToolCall(tool, System.Text.Json.JsonSerializer.SerializeToElement(input)), policy, 1).Allowed;
+
+        Assert.True(Allowed("Read", new { file_path = ".autopilot/out/runs/788/runs.jsonl" }));
+        Assert.True(Allowed("Glob", new { pattern = ".autopilot/out/runs/*/gate-log.txt" }));
+        Assert.False(Allowed("Write", new { file_path = ".autopilot/out/runs/788/runs.jsonl" }));
+        Assert.False(Allowed("Edit", new { file_path = ".autopilot/out/runs/788/REJECTED.md" }));
     }
 
     [Fact]
