@@ -3,8 +3,8 @@ title: The new look, shared base (tokens, fonts, buttons, chips, header)
 kind: feature
 tags: [ui, design, tokens, css, components, header]
 status: current
-updated: 2026-12-05
-sources: [570, 344]
+updated: 2026-12-06
+sources: [570, 344, 770, 771]
 roles: [implementer, reviewer]
 ---
 # The new look: the shared base
@@ -93,7 +93,10 @@ primary (`.bt.p`, one per view), secondary (`.bt`), toggle (`aria-pressed`, the 
 danger (`.bt.dz`, always asks to confirm), icon only (`.bt.i`, needs a tooltip and `aria-label`), disabled (45% opacity, the
 reason in `title`). `segmented({ items, onPick })` / `.bt-seg` with `.bt-seg-item` and a muted count in `.bt-c` is the
 segmented filter. Used on the Tasks and Pipeline toolbars, the bulk bar, the Automations page (D-088) and the Knowledge page
-(D-092); other pages may follow.
+(D-092), the Inbox page (task 770) and the Pool page (task 771); other pages may follow. On the Inbox and Pool pages a
+source test fails when an old class (`primary`, `outline`, `link`, `lnk`, `btn`, `sm`) comes back. On the Pool page the
+header Run pool is `.bt` while a Resume now is shown, so Resume now stays the only `.bt.p`; queue rows have one `.bt`
+(Put back, Triage or Re-triage). The old classes in the Buttons section above remain only on pages not moved yet.
 
 ## Step dots (task 646)
 
