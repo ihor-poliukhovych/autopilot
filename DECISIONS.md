@@ -1770,3 +1770,14 @@ folder, stop between tasks, start from the new folder, health check, re-point sc
 unhealthy, unless the commit has a database migration, then stop and leave one Inbox item.
 
 Consequences: the pool is stopped while it waits for the running tasks; a migrating bad build needs a person.
+## D-119 Documentation does not count as code in the test-change rule (accepted, 2026-12-06)
+
+Context: task 685 (docs-only audit) was approved by the reviewer and rejected by `evidence.test-change`, because every
+file outside the test paths counted as code. Record: ADR 0066.
+
+Decision: `gate.docPaths` (default `docs/**`, `**/*.md`, `*.md`) marks documentation. `evidence.test-change` fires only
+when a changed file is neither a test nor documentation; code plus docs still needs a test line. Size limits, `paths.*`
+rules and the ADR and knowledge-base protections are unchanged. `ConfigLoader` refuses an empty entry.
+
+Consequences: a docs-only task passes without a made-up test; a Markdown file the program reads as code must stay out of
+`gate.docPaths`.
