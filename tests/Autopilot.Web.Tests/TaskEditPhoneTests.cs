@@ -72,12 +72,11 @@ public sealed class TaskEditPhoneTests
     }
 
     [Fact]
-    public void MoreItems_list_pool_triage_close_and_the_tracker_link_only_for_tracker_projects()
+    public void MoreItems_list_only_the_tracker_link_and_only_for_tracker_projects_and_no_run_action()
     {
-        var r = Run("const l = o => P.moreItems(o).map(i => i.label); console.log(JSON.stringify([l({}), l({ tracker: true }), l({ closed: true })]));");
+        var r = Run("const l = o => P.moreItems(o).map(i => i.label); console.log(JSON.stringify([l({}), l({ tracker: true })]));");
         if (r is null) return;
-        Assert.Equal("[[\"Add to pool\",\"Triage again\",\"Close task\"],[\"Add to pool\",\"Triage again\",\"Close in tracker\",\"Open in tracker\"],[\"Add to pool\",\"Triage again\",\"Reopen task\"]]",
-            r.Value.GetRawText());
+        Assert.Equal("[[],[\"Open in tracker\"]]", r.Value.GetRawText());
     }
 
     [Fact]
@@ -126,41 +125,36 @@ public sealed class TaskEditPhoneTests
     }
 
     [Fact]
-    public void Bottom_bar_has_Discard_Triage_Save_and_More_and_reuses_the_header_rules()
+    public void Bottom_bar_has_Discard_and_Save_no_run_action_and_reuses_the_header_rules()
     {
         var r = Run(Mk + "const s = mk(); let saved = 0; const e = T.renderShell(7, { phone: true, store: s, onSave: async () => { saved++; } });"
-            + " const bar = e.find('te-bottombar'); const o = [texts(bar), bar.find('te-save').disabled, bar.find('te-discard').disabled, bar.find('te-bar-triage').disabled];"
+            + " const bar = e.find('te-bottombar'); const o = [texts(bar), bar.find('te-save').disabled, bar.find('te-discard').disabled, bar.find('te-bar-triage')];"
             + " s.set('title', 'Other'); o.push(bar.find('te-save').disabled, e.find('te-unsaved').textContent); await bar.find('te-save').click(); o.push(saved, s.isDirty());"
             + " console.log(JSON.stringify(o));");
         if (r is null) return;
-        Assert.Equal("[[\"Discard\",\"Triage\",\"Save\",\"More\"],true,true,true,false,\"Unsaved: Title\",1,false]", r.Value.GetRawText());
+        Assert.Equal("[[\"Discard\",\"Save\"],true,true,null,false,\"Unsaved: Title\",1,false]", r.Value.GetRawText());
     }
 
     [Fact]
-    public void More_sheet_lists_the_items_and_Close_task_asks_first()
+    public void Non_tracker_phone_page_has_no_More_button_and_no_run_action_in_the_sheet()
     {
-        var r = Run(Mk + "let closed = 0; let asked = 0; let triaged = 0; let pooled = 0;"
-            + " const e = T.renderShell(7, { phone: true, store: mk(), confirm: async () => { asked++; return true; }, onTriage: async () => { triaged++; }, onAddToPool: async () => { pooled++; },"
-            + " actions: { close: async () => { closed++; } } });"
-            + " const sheet = e.find('te-sheet-layer'); const o = [sheet.hidden]; await e.find('te-more').click();"
-            + " o.push(sheet.hidden, texts(e.find('te-sheet').children[0]), e.find('te-sheet-tracker'));"
-            + " await e.find('te-sheet-triage').click(); o.push(sheet.hidden, triaged); await e.find('te-more').click(); await e.find('te-sheet-add-pool').click(); o.push(pooled);"
-            + " await e.find('te-more').click(); await e.find('te-sheet-close').click(); o.push(asked, closed, e.find('te-state').textContent);"
-            + " await e.find('te-more').click(); o.push(texts(e.find('te-sheet').children[0])[2]); await e.find('te-sheet-cancel').click(); o.push(sheet.hidden);"
+        var r = Run(Mk + "const e = T.renderShell(7, { phone: true, store: mk(), state: 'closed' });"
+            + " const sheet = e.find('te-sheet-layer'); const o = [sheet.hidden, e.find('te-bottombar').find('te-more'), e.find('te-sheet-triage'), e.find('te-sheet-add-pool'), e.find('te-sheet-close')];"
+            + " await e.phone.openSheet(); o.push(sheet.hidden, texts(e.find('te-sheet').children[0]), e.find('te-sheet-tracker')); await e.find('te-sheet-cancel').click(); o.push(sheet.hidden);"
             + " console.log(JSON.stringify(o));");
         if (r is null) return;
-        Assert.Equal("[true,false,[\"Add to pool\",\"Triage again\",\"Close task\"],null,true,1,1,1,1,\"Closed\",\"Reopen task\",true]", r.Value.GetRawText());
+        Assert.Equal("[true,null,null,null,null,false,[],null,true]", r.Value.GetRawText());
     }
 
     [Fact]
-    public void Tracker_project_keeps_title_and_text_read_only_adds_Open_in_tracker_and_keeps_triage_and_pool()
+    public void Tracker_project_keeps_title_and_text_read_only_adds_Open_in_tracker_and_has_no_run_action()
     {
-        var r = Run(Mk + "const s = mk(); const e = T.renderShell(7, { phone: true, store: s, readOnly: true, trackerUrl: 'https://tracker.example/7', onTriage: async () => {}, onAddToPool: async () => {} });"
+        var r = Run(Mk + "const s = mk(); const e = T.renderShell(7, { phone: true, store: s, readOnly: true, trackerUrl: 'https://tracker.example/7' });"
             + " const t = e.find('te-title'); t.value = 'Changed'; t.fire('input'); await e.find('te-more').click(); const link = e.find('te-sheet-tracker');"
             + " console.log(JSON.stringify([t.readOnly, e.editor.textarea.readOnly, s.isDirty(), texts(e.find('te-sheet').children[0]), link.tagName, link.getAttribute('href'),"
-            + " e.find('te-sheet-triage').disabled, e.find('te-sheet-add-pool').disabled, e.find('te-bar-triage').disabled]));");
+            + " e.find('te-sheet-triage'), e.find('te-sheet-add-pool'), e.find('te-bar-triage')]));");
         if (r is null) return;
-        Assert.Equal("[true,true,false,[\"Add to pool\",\"Triage again\",\"Close in tracker\",\"Open in tracker\"],\"a\",\"https://tracker.example/7\",false,false,false]", r.Value.GetRawText());
+        Assert.Equal("[true,true,false,[\"Open in tracker\"],\"a\",\"https://tracker.example/7\",null,null,null]", r.Value.GetRawText());
     }
 
     [Fact]

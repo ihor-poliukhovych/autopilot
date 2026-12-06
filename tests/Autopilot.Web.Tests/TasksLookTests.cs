@@ -52,7 +52,8 @@ public sealed class TasksLookTests
         Assert.Equal("#1 Feedback form", dds[3]);
         Assert.StartsWith("ipoli · 28 Nov", dds[4]);
         Assert.Contains("updated 29 Nov", dds[4]);
-        Assert.Equal(["Triage again", "Close task"], Strings(r.GetProperty("buttons")).Where(b => b is "Edit" or "Triage again" or "Close task"));
+        // D-087: the run actions are on the next-step bar of the panel, not on the Task tab.
+        Assert.DoesNotContain(Strings(r.GetProperty("buttons")), b => b is "Triage again" or "Close task" or "Start now" or "Add to pool");
         Assert.Equal(0, r.GetProperty("editInActions").GetInt32());
         Assert.Equal("Split of 178, part 3.", r.GetProperty("body").GetString());
         Assert.Contains("Comments · 1", Strings(r.GetProperty("comments")));

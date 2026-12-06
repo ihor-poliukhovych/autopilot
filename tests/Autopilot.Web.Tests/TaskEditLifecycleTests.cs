@@ -57,9 +57,9 @@ public sealed class TaskEditLifecycleTests
     {
         var r = Run("const p = T.renderShell(null, { isNew: true }); const e = p.header;"
             + "console.log(JSON.stringify([e.find('te-number').textContent, e.find('te-state').textContent, e.find('te-title').getAttribute('placeholder'),"
-            + " e.find('te-triage').disabled, e.find('te-add-pool').disabled, e.find('te-close').disabled, e.find('te-save').disabled, p.getAttribute('data-task')]));");
+            + " e.find('te-save').disabled, p.getAttribute('data-task')]));");
         if (r is null) return;
-        Assert.Equal("[\"New\",\"Draft\",\"Title of the new task\",true,true,true,true,\"new\"]", r.Value.GetRawText());
+        Assert.Equal("[\"New\",\"Draft\",\"Title of the new task\",true,\"new\"]", r.Value.GetRawText());
     }
 
     [Fact]
@@ -93,12 +93,11 @@ public sealed class TaskEditLifecycleTests
     public void First_save_posts_to_the_create_endpoint_and_switches_to_the_saved_task()
     {
         var r = Run("const calls = []; const post = async (path, body) => { calls.push([path, body]); return { number: 412, title: body.title }; };"
-            + "let told = null; const p = T.renderShell(null, { isNew: true, actions: A.taskActions('demo', { post }), onTriage: async () => {}, onAddToPool: async () => {}, onCreated: t => { told = t.number; } }); const e = p.header;"
+            + "let told = null; const p = T.renderShell(null, { isNew: true, actions: A.taskActions('demo', { post }), onCreated: t => { told = t.number; } }); const e = p.header;"
             + "type(e, '  Fix the login page '); await e.find('te-save').click();"
-            + "console.log(JSON.stringify([calls, e.find('te-number').textContent, e.find('te-state').textContent, e.find('te-triage').disabled, e.find('te-add-pool').disabled,"
-            + " e.find('te-close').disabled, e.find('te-unsaved').textContent, secState(sec(p, 'Triage')), secState(sec(p, 'Pool')), p.getAttribute('data-task'), told, e.find('te-error').textContent]));");
+            + "console.log(JSON.stringify([calls, e.find('te-number').textContent, e.find('te-state').textContent, e.find('te-unsaved').textContent, secState(sec(p, 'Triage')), secState(sec(p, 'Pool')), p.getAttribute('data-task'), told, e.find('te-error').textContent]));");
         if (r is null) return;
-        Assert.Equal("[[[\"/projects/demo/tasks\",{\"title\":\"Fix the login page\",\"body\":\"\",\"labels\":[]}]],\"#412\",\"Open\",false,false,false,\"All changes saved\","
+        Assert.Equal("[[[\"/projects/demo/tasks\",{\"title\":\"Fix the login page\",\"body\":\"\",\"labels\":[]}]],\"#412\",\"Open\",\"All changes saved\","
             + "[false,\"false\",\"\"],[false,\"false\",\"\"],\"412\",412,\"\"]", r.Value.GetRawText());
     }
 
@@ -117,77 +116,21 @@ public sealed class TaskEditLifecycleTests
         var r = Run("const p = T.renderShell(null, { isNew: true, actions: { create: async () => { throw new Error('Title is too long.'); } } }); const e = p.header;"
             + "type(e, 'My title'); await e.find('te-save').click();"
             + "console.log(JSON.stringify([e.find('te-number').textContent, e.find('te-state').textContent, e.find('te-title').value, e.find('te-error').textContent,"
-            + " e.find('te-save').disabled, e.find('te-close').disabled, e.find('te-unsaved').textContent, secState(sec(p, 'Triage'))[0]]));");
+            + " e.find('te-save').disabled, e.find('te-unsaved').textContent, secState(sec(p, 'Triage'))[0]]));");
         if (r is null) return;
-        Assert.Equal("[\"New\",\"Draft\",\"My title\",\"Title is too long.\",false,true,\"Unsaved: Title\",true]", r.Value.GetRawText());
+        Assert.Equal("[\"New\",\"Draft\",\"My title\",\"Title is too long.\",false,\"Unsaved: Title\",true]", r.Value.GetRawText());
     }
 
     [Fact]
-    public void Close_asks_a_confirm_without_a_reason_and_calls_close()
+    public void The_header_has_no_run_actions_and_still_shows_the_state_pill()
     {
-        var r = Run("const calls = []; const post = async p => { calls.push(p); return { changed: true }; }; const asked = [];"
-            + "const p = T.renderShell(12, { actions: A.taskActions('demo', { post }), confirm: async q => { asked.push(q); return true; } }); const e = p.header;"
-            + "await e.find('te-close').click();"
-            + "console.log(JSON.stringify([asked.length, Object.keys(asked[0]).sort(), typeof asked[0].body, /reason/i.test(JSON.stringify(asked[0])), calls, e.find('te-state').textContent]));");
+        // Triage, Add to pool, Close and Reopen are the next-step bar of the task panel (D-087), not the edit header.
+        var r = Run("const open = T.renderShell(5, { actions: {} }).header; const shut = T.renderShell(6, { state: 'closed' }).header;"
+            + "const parts = e => ['te-triage', 'te-add-pool', 'te-close'].map(p => e.find(p));"
+            + "const fresh = T.renderShell(null, { isNew: true }).header; type(fresh, 'A title'); const sv = fresh.find('te-save'); const o = [sv.disabled]; sv.disabled = false; await sv.click();"
+            + "console.log(JSON.stringify([parts(open), parts(shut), open.find('te-state').textContent, shut.find('te-state').textContent, o, fresh.find('te-state').textContent]));");
         if (r is null) return;
-        Assert.Equal("[1,[\"body\",\"cancel\",\"confirm\",\"title\"],\"string\",false,[\"/projects/demo/tasks/12/close\"],\"Closed\"]", r.Value.GetRawText());
-    }
-
-    [Fact]
-    public void Cancelling_the_close_confirm_changes_nothing()
-    {
-        var r = Run("const calls = []; const e = H.editHeader({ store: S.createChangeStore({ title: { label: 'Title', value: 'A' } }), number: 3,"
-            + " onClose: async n => { calls.push(n); }, confirm: async () => false });"
-            + "await e.find('te-close').click(); console.log(JSON.stringify([calls, e.find('te-state').textContent, e.find('te-close').textContent]));");
-        if (r is null) return;
-        Assert.Equal("[[],\"Open\",\"Close\"]", r.Value.GetRawText());
-    }
-
-    [Fact]
-    public void Closed_task_shows_Closed_and_primary_Reopen_which_calls_reopen()
-    {
-        var r = Run("const calls = []; const post = async p => { calls.push(p); return { changed: true }; }; let asked = 0;"
-            + "const p = T.renderShell(12, { state: 'closed', actions: A.taskActions('demo', { post }), confirm: async () => { asked++; return true; } }); const e = p.header;"
-            + "const b = e.find('te-close'); const o = [e.find('te-state').textContent, b.textContent, b.className.split(' ').includes('p'), e.find('te-save').className.split(' ').includes('p')];"
-            + "await b.click(); o.push(calls, asked, e.find('te-state').textContent, b.textContent, b.className.split(' ').includes('p')); console.log(JSON.stringify(o));");
-        if (r is null) return;
-        Assert.Equal("[\"Closed\",\"Reopen\",true,false,[\"/projects/demo/tasks/12/reopen\"],0,\"Open\",\"Close\",false]", r.Value.GetRawText());
-    }
-
-    [Fact]
-    public void Failed_close_keeps_the_state_and_shows_the_error()
-    {
-        var r = Run("const e = H.editHeader({ store: S.createChangeStore({ title: { label: 'Title', value: 'A' } }), number: 3,"
-            + " onClose: async () => { throw new Error('Cannot close.'); }, confirm: async () => true });"
-            + "await e.find('te-close').click(); console.log(JSON.stringify([e.find('te-state').textContent, e.find('te-error').textContent]));");
-        if (r is null) return;
-        Assert.Equal("[\"Open\",\"Cannot close.\"]", r.Value.GetRawText());
-    }
-
-    [Fact]
-    public void Without_actions_Close_Reopen_and_first_Save_are_disabled_and_change_nothing()
-    {
-        var r = Run("let asked = 0; const confirm = async () => { asked++; return true; };"
-            + "const open = T.renderShell(5, { confirm }).header; const c1 = open.find('te-close'); const o = [c1.disabled]; c1.disabled = false; await c1.click();"
-            + "o.push(asked, open.find('te-state').textContent, c1.textContent);"
-            + "const shut = T.renderShell(6, { state: 'closed', confirm }).header; const c2 = shut.find('te-close'); o.push(c2.disabled); c2.disabled = false; await c2.click();"
-            + "o.push(shut.find('te-state').textContent, c2.textContent);"
-            + "const fresh = T.renderShell(null, { isNew: true }).header; type(fresh, 'A title'); const sv = fresh.find('te-save'); o.push(sv.disabled); sv.disabled = false; await sv.click();"
-            + "o.push(fresh.find('te-number').textContent, fresh.find('te-state').textContent, fresh.mode.isNew); console.log(JSON.stringify(o));");
-        if (r is null) return;
-        Assert.Equal("[true,0,\"Open\",\"Close\",true,\"Closed\",\"Reopen\",true,\"New\",\"Draft\",true]", r.Value.GetRawText());
-    }
-
-    [Fact]
-    public void Triage_and_Add_to_pool_are_hidden_without_a_handler_and_work_with_one()
-    {
-        var r = Run("const mk = () => S.createChangeStore({ title: { label: 'Title', value: 'A' } });"
-            + "const bare = H.editHeader({ store: mk(), number: 3 }); const o = [bare.find('te-triage').hidden, bare.find('te-triage').disabled, bare.find('te-add-pool').hidden, bare.find('te-add-pool').disabled];"
-            + "const calls = []; const e = H.editHeader({ store: mk(), number: 3, onTriage: async () => { calls.push('triage'); }, onAddToPool: async () => { calls.push('pool'); } });"
-            + "o.push(e.find('te-triage').hidden, e.find('te-triage').disabled, e.find('te-add-pool').hidden, e.find('te-add-pool').disabled);"
-            + "await e.find('te-triage').click(); await e.find('te-add-pool').click(); o.push(calls); console.log(JSON.stringify(o));");
-        if (r is null) return;
-        Assert.Equal("[true,true,true,true,false,false,false,false,[\"triage\",\"pool\"]]", r.Value.GetRawText());
+        Assert.Equal("[[null,null,null],[null,null,null],\"Open\",\"Closed\",[true],\"Draft\"]", r.Value.GetRawText());
     }
 
     [Fact]
