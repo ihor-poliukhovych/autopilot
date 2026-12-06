@@ -1701,10 +1701,10 @@ continues from the kept head. No green file: unchanged.
 
 Consequences: a resolved merge survives restarts; an unchecked broken head is carried on until the next check.
 
-## D-113 In Autopilot mode the master decides the process-improvement Inbox question (accepted, 2026-12-06)
+## D-116 In Autopilot mode the master decides the process-improvement Inbox question (accepted, 2026-12-06)
 
 Extends D-111. Context: the Inbox asked a person "Should this process improvement go into the pool?" even in Autopilot
-mode, and also for tasks a person builds. Record: ADR 0059.
+mode, and also for tasks a person builds. Record: ADR 0062.
 
 Decision: the rule skips a task with the label `person` or a text "do not add this task to the pool". In Autopilot mode
 the pool runs `ProcessImprovementReview` after each re-check: one master run per task (add or leave out), checked by
@@ -1714,3 +1714,11 @@ Approvals on risk or protected paths, secrets, paid work and anything the master
 
 Consequences: the master may queue a task the owner would have left out. Follow-ups: closing parked tasks whose parent
 was split or whose done-proof passed, and other mechanical Inbox kinds.
+
+Added to D-116: the weekly `stale-triage` check cannot close tasks (D-109). In Autopilot mode `WeeklyCheckReview` acts on
+its `Weekly check:` comments for the groups `split`, `done` and `duplicate`. Code collects the evidence (children
+exist, the named commit is in main, the other task is open); without it the task is kept with a comment. With it the
+master confirms and the task is closed. Never a `person` task, a task in the pool or running, or one with an unmerged
+task branch. One `weekly-check` decision per task with a reason; undo reopens it. `blocked`, `stale-draft` and `keep`
+get no action.
+

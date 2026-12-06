@@ -7,7 +7,7 @@ using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
 
-/// <summary>In Autopilot mode the master decides the Inbox question "Should this process improvement go into the pool?" (ADR 0059).</summary>
+/// <summary>In Autopilot mode the master decides the Inbox question "Should this process improvement go into the pool?" (ADR 0062).</summary>
 public sealed class ProcessImprovementReviewTests : IDisposable
 {
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);

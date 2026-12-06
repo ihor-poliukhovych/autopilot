@@ -1,4 +1,4 @@
-# 0059. In Autopilot mode the master decides the process-improvement Inbox question
+# 0062. In Autopilot mode the master decides the process-improvement Inbox question
 
 ## Status
 
@@ -31,6 +31,13 @@ a person builds (label `person`, or text that says "Do not add this task to the 
 - Not changed: merge approvals for `paths.risk` and `paths.protected` ("Merge waits for you"), `stayHuman` categories,
   and anything the master leaves to a person. The re-check of parked tasks already puts back a task whose dependency
   merged or whose cause is gone; it is not changed here.
+
+- The same pass runs `WeeklyCheckReview` for the `Weekly check:` comments of the `stale-triage` schedule, which cannot
+  close tasks (ADR 0055). Groups `split`, `done` and `duplicate` only. Code finds the evidence (children exist, the named
+  commit is in main, the other task is open); if it is missing the task is kept with a comment, otherwise one master run
+  confirms and the task is closed. Never a task with the label `person`, one in the pool or running, or one whose
+  `autopilot/<id>` branch is not merged (a pull request may be open). One `weekly-check` decision per task, undone by
+  reopening it. `blocked`, `stale-draft` and `keep` get no action.
 
 ## Consequences
 
