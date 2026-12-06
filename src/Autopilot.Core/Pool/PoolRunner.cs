@@ -1965,6 +1965,7 @@ public sealed class PoolRunner(
             var conflictRequeues = 0;
             var timeoutContinues = 0;
             var firstAttempt = true;
+            string? reservedKind = null;
 
             // Task 748: a task whose budget is used up does not run again; the master chooses its final outcome once.
             if (gatedEarlier is null && await BudgetEndAsync().ConfigureAwait(false) is { } ended)
@@ -2037,6 +2038,7 @@ public sealed class PoolRunner(
                         return new Processed(BucketStopped, null, budget, true);
                     }
 
+                    reservedKind = firstAttempt ? "implement" : "retry";
                     firstAttempt = false;
                     Stage(PoolStages.Implementer, attempts + 1);
                     try
@@ -2066,6 +2068,12 @@ public sealed class PoolRunner(
                     if (failure.Environment)
                     {
                         // Not signed in, claude missing, usage limit: every task would fail the same way, so the run stops once.
+                        // ADR 0059: a usage limit also gives back the run it had reserved; the agent never worked.
+                        if (reservedKind is { } held && (result.Kind == AgentFailureKind.UsageLimit || UsageLimit.IsUsageLimit(result.Message)))
+                        {
+                            _options.State?.ReleaseAgentRun(id, held);
+                        }
+
                         return InfrastructurePause(result.Message, config, result.Kind) ?? Pause(id, failure.Reason, config);
                     }
                 }
@@ -2144,6 +2152,10 @@ public sealed class PoolRunner(
                         // ADR 0052: the reviewer's finding is still open and the implementer could not or did not change the
                         // branch. A new attempt would repeat it (task 762 did so three times), so no master run, no retry: a person decides.
                         return Parked(result, null, stands, ParkCode.FindingStands);
+
+                    case ImplementOutcome.Failed when unattended && result.BaseRedReason is { } baseRed:
+                        // ADR 0059: the same tests fail on a clean base worktree. No retry, no master run: the base must be fixed.
+                        return Parked(result, null, baseRed, ParkCode.BaseRed);
 
                     case ImplementOutcome.Rejected or ImplementOutcome.Failed when unattended && _options.Tasks is { } tasks:
                     {

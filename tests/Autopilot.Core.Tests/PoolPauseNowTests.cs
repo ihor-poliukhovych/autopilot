@@ -147,6 +147,57 @@ public sealed class PoolPauseNowTests : IDisposable
     }
 
     [Fact]
+    public async Task A_usage_limit_leaves_the_attempt_and_run_counters_unchanged()
+    {
+        // ADR 0059: the agent never worked, so the run reserved for it is given back and no failure is counted.
+        _pool.Remove("2");
+        _pool.Remove("3");
+        _config = _config with { Concurrency = 1 };
+
+        await Run((id, _) => Task.FromResult(Result(id, ImplementOutcome.Failed, FiveHourLimit)));
+
+        Assert.Equal(0, _state.Failures("1"));
+        Assert.Equal(0, _state.AgentRunsInLastDay(_clock.GetUtcNow()));
+        Assert.Empty(_state.TaskRuns("1"));
+        Assert.Equal(Reset, _state.CurrentPause()!.RetryAt);
+        Assert.Equal(["1"], _pool.List().Select(e => e.WorkItemId));
+    }
+
+    [Fact]
+    public async Task A_red_base_parks_the_task_without_a_retry()
+    {
+        _pool.Remove("2");
+        _pool.Remove("3");
+        _config = _config with { Concurrency = 1 };
+        var calls = 0;
+
+        await Run((id, _) =>
+        {
+            calls++;
+            return Task.FromResult(Result(id, ImplementOutcome.Failed, "x") with { BaseRedReason = "The base is red: the same tests fail without this task." });
+        });
+
+        Assert.Equal(1, calls);
+        Assert.Equal(0, _state.Failures("1"));
+        var parked = Assert.Single(_state.Parked());
+        Assert.Equal(ParkCodes.Name(ParkCode.BaseRed), parked.Code);
+        Assert.Contains("base is red", parked.Reason, StringComparison.Ordinal);
+        Assert.False(ParkCodes.Of(ParkCode.BaseRed).RecheckPutsBack);
+    }
+
+    [Fact]
+    public async Task Another_failure_still_counts_its_run()
+    {
+        _pool.Remove("2");
+        _pool.Remove("3");
+        _config = _config with { Concurrency = 1 };
+
+        await Run((id, _) => Task.FromResult(Result(id, ImplementOutcome.Failed, "Claude Code reported an error: Not logged in · Please run /login")));
+
+        Assert.Equal(1, _state.AgentRunsInLastDay(_clock.GetUtcNow()));
+    }
+
+    [Fact]
     public async Task The_restart_keeps_what_is_left_of_the_task_limit()
     {
         _config = _config with { Concurrency = 1 };
