@@ -27,7 +27,6 @@ public sealed class ReviewRoundHistoryTests
         {
             await ReviewRoundHistory.AppendAsync(folder, 1, new ReviewResult(ReviewVerdict.RequestChanges, ["x", "y"]));
             await ReviewRoundHistory.AppendAsync(folder, 2, new ReviewResult(ReviewVerdict.Approve, []));
-            await ReviewRoundHistory.AppendAsync(folder, 2, new ReviewResult(ReviewVerdict.Approve, []));
 
             var records = await ReviewRoundHistory.ReadAsync(folder);
             Assert.Equal(2, records.Count);
@@ -38,6 +37,15 @@ public sealed class ReviewRoundHistoryTests
             Assert.Equal(2, records[1].Round);
             Assert.Equal("approve", records[1].Verdict);
             Assert.Empty(records[1].Findings);
+
+            // A round number used again (another attempt, the gate fix round) is a new record, not dropped.
+            await ReviewRoundHistory.AppendAsync(folder, 2, new ReviewResult(ReviewVerdict.RequestChanges, ["z"]));
+            records = await ReviewRoundHistory.ReadAsync(folder);
+            Assert.Equal(3, records.Count);
+            Assert.Equal("approve", records[1].Verdict);
+            Assert.Equal(2, records[2].Round);
+            Assert.Equal("request-changes", records[2].Verdict);
+            Assert.Equal(["R2-F1"], records[2].Findings.Select(f => f.Id));
         }
         finally
         {

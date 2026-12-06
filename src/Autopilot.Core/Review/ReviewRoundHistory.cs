@@ -32,17 +32,12 @@ public static class ReviewRoundHistory
         return [.. findings.Select((text, index) => new ReviewRoundFinding(IdOf(round, index + 1), BlockingSeverity, text))];
     }
 
-    /// <summary>Adds the record of one round to the file; the records of earlier rounds stay. A round that is already there is not added twice.</summary>
+    /// <summary>Adds the record of one round to the file; the records of earlier rounds stay. A round number used again (a later attempt, the gate fix round) adds its own record.</summary>
     public static async Task AppendAsync(string runFolder, int round, ReviewResult review, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(review);
         var path = Path.Combine(runFolder, FileName);
         var records = await ReadAsync(runFolder, ct).ConfigureAwait(false);
-        if (records.Any(r => r.Round == round))
-        {
-            return;
-        }
-
         var verdict = review.Verdict == ReviewVerdict.Approve ? "approve" : "request-changes";
         records.Add(new ReviewRoundRecord(round, verdict, AssignIds(round, review.Findings)));
         await File.WriteAllTextAsync(path, JsonSerializer.Serialize(records, Options), ct).ConfigureAwait(false);
