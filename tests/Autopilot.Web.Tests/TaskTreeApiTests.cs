@@ -137,13 +137,13 @@ public sealed class TaskTreeApiTests
         Assert.Contains("renderGroupPanel(", js);
         Assert.Contains("data-part': 'group-detail'", js);
         Assert.Contains("get(`${base(key)}/tasks/${group.id}`)", js);
-        Assert.Contains("`${c.done} of ${total}`", js);
+        Assert.Contains("`${ready} of ${total} ready`", js);
         Assert.Contains("data-part': 'group-children'", js);
         Assert.Contains("group.children.length", js);
         Assert.Contains("onclick: () => select(ch.id)", js);
-        Assert.Contains("'+ New task in this group'", js);
-        Assert.Contains("'+ New sub-group'", js);
-        Assert.Contains("'Move group...'", js);
+        Assert.Contains("'+ Add a task to this group'", js);
+        Assert.Contains("['New sub-group', 'new-sub-group'", js);
+        Assert.Contains("['Move group…', 'move-group'", js);
         Assert.Contains("post(`${base(key)}/tasks`, { title, body, labels: [] })", js);
         Assert.Contains("/parent`, { parentId: group.id }", js);
         Assert.Contains("g.id !== group.id && !excluded.has(g.id)", js);

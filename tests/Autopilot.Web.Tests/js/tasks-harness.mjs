@@ -86,7 +86,7 @@ const richItems = [
   { ...item(4), title: 'Gate limits', triage: { label: 'agent-ready', stale: true, triagedAt: at }, labels: ['P2'], inPool: true, poolPosition: 1 },
 ];
 const richTree = [
-  { id: 10, title: 'Feedback loop', status: 'in progress', counts: { done: 0, inProgress: 2, needsYou: 0, notStarted: 0 }, children: [
+  { id: 10, title: 'Feedback loop', status: 'in progress', counts: { done: 0, inProgress: 2, needsYou: 0, notStarted: 0, ready: 0, open: 2 }, children: [
     { id: 1, title: 'Feedback form', status: 'needs you', children: [] },
     { id: 2, title: 'Tracker adapter', status: 'in progress', dependsOn: ['1'], children: [] }] },
   { id: 3, title: 'Pool page', status: 'not started', children: [] },
