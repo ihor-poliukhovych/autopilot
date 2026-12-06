@@ -110,11 +110,12 @@ public sealed class NextBarTests
     {
         var r = Run("console.log(JSON.stringify(Object.fromEntries(Object.entries(stateInfo).map(([k, f]) => [k, f()]))));");
         if (r is not { } v) return;
-        void Check(string state, string sentence, string primary, string cls)
+        void Check(string state, string sentence, string? primary, string? cls)
         {
             var s = v.GetProperty(state);
             Assert.Contains(sentence, s.GetProperty("sentence").GetString());
             Assert.Equal(1, s.GetProperty("dot").GetInt32());
+            if (primary is null) { Assert.Equal(0, s.GetProperty("visible").GetArrayLength()); return; }
             var first = s.GetProperty("visible")[0];
             Assert.Equal(primary, first.GetProperty("text").GetString());
             Assert.Equal(cls, first.GetProperty("cls").GetString());
@@ -122,7 +123,7 @@ public sealed class NextBarTests
         Check("not-triaged", "Not triaged yet", "Triage", "bt p");
         Check("agent-ready", "Ready for an agent", "Start", "bt p");
         Check("stale", "The text changed after triage", "Re-triage", "bt p");
-        Check("needs-human", "Waits on you", "Edit task", "bt p");
+        Check("needs-human", "Waits on you", null, null);
         Check("pool-stopped", "Queued, the pool is stopped", "Run pool", "bt p");
         Check("running", "Running: Review 1", "Stop", "bt dz");
         Check("merged", "Merged in PR #187", "Close task", "bt p");
@@ -138,7 +139,7 @@ public sealed class NextBarTests
         foreach (var s in v.EnumerateObject())
         {
             var n = s.Value.GetProperty("visible").GetArrayLength();
-            Assert.Equal(s.Name == "agent-ready" ? 2 : 1, n);
+            Assert.Equal(s.Name == "agent-ready" ? 2 : s.Name == "needs-human" ? 0 : 1, n);
         }
         Assert.Equal("Queue", v.GetProperty("agent-ready").GetProperty("visible")[1].GetProperty("text").GetString());
         Assert.Equal("bt", v.GetProperty("agent-ready").GetProperty("visible")[1].GetProperty("cls").GetString());
@@ -231,6 +232,35 @@ public sealed class NextBarTests
         Assert.Equal(["/projects/k/tasks/7/start", "/projects/k/pool"], v.GetProperty("posts").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("#/p/k/pool/run", v.GetProperty("href").GetString());
         Assert.Equal("Run pool", v.GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public void A_needs_human_task_has_no_Edit_button_in_the_bar_and_the_pencil_opens_the_editor_on_the_Task_tab_and_the_Task_tab_from_the_others()
+    {
+        var r = Run("""
+            FakeEl.prototype.querySelector = function (sel) { const part = /data-part="([^"]+)"/.exec(sel)[1]; return find(this, e => e.attrs['data-part'] === part)[0] || null; };
+            const opened = { n: 0 };
+            const editor = new FakeEl('button');
+            editor.attrs['data-part'] = 'description-edit';
+            editor.click = () => { opened.n++; };
+            const taskTab = new FakeEl('div');
+            taskTab.append(editor);
+            const hashes = [];
+            const tasksPanel = detailPanel('k', items['needs-human'], { ...card(), status: null }, { tab: 'task' }, () => {}, [], async () => {}, null, (id, tab) => { hashes.push(tab); return `#/x/${id}/${tab}`; },
+              { from: 'tasks', taskTab });
+            const bar = bars(tasksPanel)[0];
+            const barButtons = find(bar, e => e.tag === 'button' && !has(e, 'i') && e.attrs['data-part'] !== 'next-more' && !(e.attrs.role === 'menuitem')).map(text);
+            const pencil = find(tasksPanel, e => e.attrs['data-part'] === 'head-edit')[0];
+            await click(pencil);
+            const pipelinePanel = panel(items['needs-human'], 'progress');
+            console.log(JSON.stringify({ barButtons, editAnywhereInBar: find(bar, e => e.attrs['data-action'] === 'edit' || text(e) === 'Edit task').length, opened: opened.n,
+              pencilOnPipeline: find(pipelinePanel, e => e.attrs['data-part'] === 'head-edit').length }));
+            """);
+        if (r is not { } v) return;
+        Assert.Empty(v.GetProperty("barButtons").EnumerateArray());
+        Assert.Equal(0, v.GetProperty("editAnywhereInBar").GetInt32());
+        Assert.Equal(1, v.GetProperty("opened").GetInt32());
+        Assert.Equal(1, v.GetProperty("pencilOnPipeline").GetInt32());
     }
 
     [Fact]

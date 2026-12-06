@@ -44,7 +44,7 @@ allowlist. A needs-a-person state has no Edit button in the bar: the pencil is t
 | Not triaged | Not triaged yet | Triage | |
 | Agent-ready | Ready for an agent | Start | Queue |
 | Triage is stale | The text changed after triage | Re-triage | |
-| Needs a person | Waits on you, and what is missing | Edit task | |
+| Needs a person | Waits on you, and what is missing | none; the pencil next to the title opens the edit form | |
 | Queued, pool stopped or paused | Queued, the pool is stopped; the place in the queue | Run pool | |
 | Running | The step and how long it runs, with the step dots | none; Stop as `.bt.dz` | |
 | Merged | Merged in PR #n | Close task | |

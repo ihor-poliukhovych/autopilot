@@ -37,8 +37,8 @@ export function barModel(next, item = {}) {
       m.sentence = 'The text changed after triage'; m.line = 'Re-triage before an agent takes it.';
       m.primary = { action: 'triage', label: 'Re-triage', kind: 'p' }; break;
     case 'needs-human':
-      m.sentence = 'Waits on you'; m.line = next.why ? `Missing: ${next.why}` : 'Triage found something missing: open the task to see what.';
-      m.primary = { action: 'edit', label: 'Edit task', kind: 'p' }; break;
+      // No button: the pencil next to the title is the way into the text (D-087 rule 4).
+      m.sentence = 'Waits on you'; m.line = next.why ? `Missing: ${next.why}` : 'Triage found something missing: open the task to see what.'; break;
     case 'pool-stopped':
       m.sentence = `Queued, the pool is ${/paused/.test(next.text) ? 'paused' : 'stopped'}`; m.line = 'The task starts when the pool runs.';
       m.primary = { action: 'run-pool', label: 'Run pool', kind: 'p' }; break;
@@ -69,8 +69,8 @@ export function barModel(next, item = {}) {
 export const CLOSE_QUESTION = { title: 'Close this task?', body: 'The task leaves the open list. You can reopen it at any time.', confirm: 'Close task' };
 
 /**
- * The bar element. `next` is what nextState returned (null draws a quiet bar). ctx: reload(), edit() (opens the text),
- * stopJob(button, job) (the confirm and the stop of one job).
+ * The bar element. `next` is what nextState returned (null draws a quiet bar). ctx: reload(), stopJob(button, job) (the confirm and
+ * the stop of one job).
  */
 export function nextBar(key, item, next, ctx = {}) {
   const m = barModel(next, item);
@@ -85,7 +85,6 @@ export function nextBar(key, item, next, ctx = {}) {
     triage: ev => tasks().then(t => t.startTriage(ev.currentTarget, key, item.id, reload)),
     start: ev => tasks().then(t => t.startImplement(ev.currentTarget, key, item.id, reload)),
     queue: ev => tasks().then(t => t.addToPool(ev.currentTarget, key, item.id, reload)),
-    edit: () => ctx.edit && ctx.edit(),
     reopen: ev => call(ev.currentTarget, 'reopen', 'Task reopened.'),
     close: ev => call(ev.currentTarget, 'close', 'Task closed.'),
     stop: async ev => {

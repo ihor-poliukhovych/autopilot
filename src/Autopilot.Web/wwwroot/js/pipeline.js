@@ -803,7 +803,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
         h('span', { class: 'title pdetail-title', title: item.title }, item.title), headEdit)),
     meta.length ? h('div', { class: 'meta pdetail-meta' }, meta) : null,
     // The one next-step bar (D-087): the same under the title on every tab, outside the tab content.
-    nextBar(key, item, next, { reload, edit: () => choose('task'), stopJob: (button, job) => stop(button, key, job, reload) }),
+    nextBar(key, item, next, { reload, stopJob: (button, job) => stop(button, key, job, reload) }),
     body || h('div', { class: 'pdetail-pipeline' },
       signInBannerFor(panelLog(steps, d.log), note),
       stepper(stages, steps && steps.models, (next || {}).reason),
