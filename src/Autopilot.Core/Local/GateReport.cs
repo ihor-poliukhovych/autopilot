@@ -90,6 +90,10 @@ public sealed record GateReport(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool TestsCutOff { get; init; }
 
+    /// <summary>How each new or changed test class does on the base commit. Information only; left out when null or empty.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<BaseTestResult>? NewTestsOnBase { get; init; }
+
     public static GateReport Create(GateInput input, GateDecision decision, AutopilotConfig config)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -137,6 +141,7 @@ public sealed record GateReport(
         {
             NotBuiltOrTested = tests?.NotRun,
             TestsCutOff = tests?.TestsCutOff ?? false,
+            NewTestsOnBase = tests?.NewTestsOnBase is { Count: > 0 } onBase ? onBase : null,
         };
     }
 
@@ -242,8 +247,29 @@ public sealed record GateReport(
             text.AppendLine();
         }
 
+        if (NewTestsOnBase is { Count: > 0 })
+        {
+            text.AppendLine("### New tests on the base commit");
+            text.AppendLine();
+            text.AppendLine("| Test class | File | On the base |");
+            text.AppendLine("|---|---|---|");
+            foreach (var result in NewTestsOnBase)
+            {
+                text.AppendLine($"| `{result.ClassName}` | `{result.File}` | {BaseLabel(result.Outcome)} |");
+            }
+
+            text.AppendLine();
+        }
+
         return text.ToString();
     }
+
+    private static string BaseLabel(BaseTestOutcome outcome) => outcome switch
+    {
+        BaseTestOutcome.FailsOnBase => "fails on base (proves the fix)",
+        BaseTestOutcome.PassesOnBase => "passes on base (proves nothing)",
+        _ => "does not build on base",
+    };
 
     private string BinaryNote()
     {
