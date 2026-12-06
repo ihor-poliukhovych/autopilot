@@ -8,6 +8,7 @@ using Ws = Autopilot.Core.Workspace.Workspace;
 namespace Autopilot.Cli.Tests;
 
 /// <summary>The final merge is bound to the head commit the person reviewed; a commit after the review blocks it.</summary>
+[Trait("Category", "E2E")]
 public sealed class IntegrationMergeGuardTests : IDisposable
 {
     private readonly TempFolder _temp = new();

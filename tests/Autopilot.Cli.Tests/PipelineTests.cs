@@ -7,6 +7,7 @@ using Autopilot.Core.Pipeline;
 
 namespace Autopilot.Cli.Tests;
 
+[Trait("Category", "E2E")]
 public sealed class PipelineTests
 {
     /// <summary>A well-formed blocking reviewer finding: file and line, a failing scenario, a fix.</summary>

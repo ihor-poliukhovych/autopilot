@@ -292,6 +292,8 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
     - `autopilot task check clear`: Remove the goal check of a task
   - `autopilot task close-merged`: Close the open tasks whose work is already in the base branch (gate passed; never a parked, queued or running task)
   - `autopilot task import-files`: Load task files (.autopilot/tasks/*.md) into the project's tasks
+  - `autopilot task upsert`: Create the task with this external id, or update it. Safe to repeat: the same call changes nothing.
+  - `autopilot task find`: Find the task with an external id. Prints its number and state; exits non-zero when none matches.
 - `autopilot ui`: Start the local web UI at http://localhost:<port>
   - `autopilot ui restart`: Stop the running UI (found by its pid file), wait until it has exited, and start it again
   - `autopilot ui install`: Start the UI automatically when you sign in to this computer (no administrator rights)

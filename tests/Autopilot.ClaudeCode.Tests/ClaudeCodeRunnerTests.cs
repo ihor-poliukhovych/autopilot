@@ -66,6 +66,14 @@ public class HookRanCheckTests : IDisposable
 
         Assert.False(checkedResult.Succeeded);
         Assert.Contains("the policy hook did not run", checkedResult.Error);
+        Assert.Equal(Autopilot.Core.AgentFailureKind.Policy, checkedResult.Kind);
+    }
+
+    [Fact]
+    public void Failure_defaults_to_Other_and_can_carry_Timeout()
+    {
+        Assert.Equal(Autopilot.Core.AgentFailureKind.Other, ClaudeResultParser.Failure("x", TimeSpan.Zero).Kind);
+        Assert.Equal(Autopilot.Core.AgentFailureKind.Timeout, ClaudeResultParser.Failure("x", TimeSpan.Zero, Autopilot.Core.AgentFailureKind.Timeout).Kind);
     }
 
     [Fact]

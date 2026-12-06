@@ -8,6 +8,7 @@ using Autopilot.Core.Pipeline;
 namespace Autopilot.Cli.Tests;
 
 /// <summary>Task 641: a failed gate gets one fix round on the same branch instead of a whole new attempt.</summary>
+[Trait("Category", "E2E")]
 public sealed class PipelineGateFixTests
 {
     private sealed class World
@@ -31,7 +32,15 @@ public sealed class PipelineGateFixTests
         public int ImplementerRuns { get; set; }
         public int ReviewerRuns { get; set; }
         public bool FixChangesNothing { get; set; }
+        public int MaxFixRounds { get; set; } = FixRoundCap.Default;
+        public StringWriter Log { get; } = new();
+
+        /// <summary>The task has one acceptance test; the reviewer reports it passed from this reviewer run on, else not covered.</summary>
+        public int AcceptanceCoveredFromReviewerRun { get; set; }
     }
+
+    private const string AcceptanceTest = "Add(2, 3) returns 5";
+    private const string AcceptanceTestName = "Adds_two_and_three";
 
     private sealed class Facts(World world) : IGateFactsCollector
     {
@@ -67,6 +76,11 @@ public sealed class PipelineGateFixTests
     private static async Task<(TestRepo Repo, AutopilotPipeline Pipeline, World World, Autopilot.Core.Runs.AgentRunStore Store)> SetupAsync(World world)
     {
         var repo = await PipelineTests.CreateProjectAsync();
+        if (world.AcceptanceCoveredFromReviewerRun > 0)
+        {
+            repo.Write(".autopilot/tasks/001-add.md", $"# Add numbers\nCalc.Add(a, b) should return a + b.\n\n## Acceptance tests\n\n- {AcceptanceTest}\n");
+        }
+
         var runner = new FakeAgentRunner((request, _) =>
         {
             switch (request.Role)
@@ -82,12 +96,24 @@ public sealed class PipelineGateFixTests
                         Directory.CreateDirectory(Path.Combine(request.WorkingDirectory, "tests"));
                         File.AppendAllText(Path.Combine(request.WorkingDirectory, "tests", "CalcTests.cs"), $"// run {world.ImplementerRuns}\n");
                         File.WriteAllText(Path.Combine(request.WorkingDirectory, "src", "Calc.cs"), $"public static class Calc {{ /* {world.ImplementerRuns} */ }}\n");
+                        if (world.AcceptanceCoveredFromReviewerRun > 0 && world.ImplementerRuns > 1)
+                        {
+                            // The fix round adds the test that proves the acceptance test.
+                            File.AppendAllText(Path.Combine(request.WorkingDirectory, "tests", "CalcTests.cs"), $"// {AcceptanceTestName}\n");
+                        }
                     }
 
                     return FakeAgentRunner.Answer(new { summary = "Done.", testsThatProveIt = new[] { "CalcTests.Add" }, doubts = Array.Empty<string>() });
                 default:
                     world.ReviewerRuns++;
                     world.Events.Add("reviewer " + world.ReviewerRuns);
+                    if (world.AcceptanceCoveredFromReviewerRun > 0)
+                    {
+                        var covered = world.ReviewerRuns >= world.AcceptanceCoveredFromReviewerRun;
+                        var results = new[] { new { acceptanceTest = AcceptanceTest, status = covered ? "passed" : "not-covered", detail = covered ? $"CalcTests.{AcceptanceTestName}" : "no test for it" } };
+                        return FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>(), notes = world.Notes, acceptanceTestResults = results });
+                    }
+
                     return world.ReviewerRuns <= world.ReviewerRequestsChanges
                         ? FakeAgentRunner.Answer(new { verdict = "request-changes", findings = world.Findings, notes = world.Notes })
                         : FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>(), notes = world.Notes });
@@ -106,6 +132,8 @@ public sealed class PipelineGateFixTests
             Facts = new Facts(world),
             WorktreeRoot = repo.WorktreeRoot,
             EvaluateGate = (input, _) => Decide(world, input),
+            MaxFixRounds = world.MaxFixRounds,
+            Log = world.Log,
         })
         {
             AgentRunRecorder = new Autopilot.Core.Runs.AgentRunRecorder(store),
@@ -184,6 +212,66 @@ public sealed class PipelineGateFixTests
     }
 
     [Fact]
+    public async Task A_reviewer_that_keeps_asking_for_changes_stops_at_the_round_cap_across_review_and_gate()
+    {
+        var (repo, pipeline, world, _) = await SetupAsync(new World { ReviewerRequestsChanges = 10, MaxFixRounds = 1 });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        // One implementer run plus exactly one fix round (the review step's); the gate starts none.
+        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2", "gate"], world.Events);
+        Assert.Contains("round cap (1)", world.Log.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_cap_of_two_allows_one_review_fix_round_and_one_gate_fix_round()
+    {
+        var (repo, pipeline, world, _) = await SetupAsync(new World { ReviewerRequestsChanges = 10, MaxFixRounds = 2 });
+        using var _ = repo;
+
+        await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(3, world.ImplementerRuns);
+    }
+
+    [Fact]
+    public async Task The_default_cap_keeps_the_fix_rounds_of_the_shipped_pipelines()
+    {
+        Assert.Equal(3, FixRoundCap.Default);
+        var (repo, pipeline, world, _) = await SetupAsync(new World { ReviewerRequestsChanges = 10 });
+        using var _ = repo;
+
+        await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(3, world.ImplementerRuns);
+        Assert.DoesNotContain("round cap", world.Log.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_round_cap_reason_goes_to_the_last_record_of_review_rounds_json_only_when_the_file_exists()
+    {
+        var folder = Directory.CreateTempSubdirectory("round-cap").FullName;
+        try
+        {
+            await FixRoundCap.WriteReasonAsync(folder, 3, CancellationToken.None);
+            Assert.False(File.Exists(Path.Combine(folder, "review-rounds.json")));
+
+            File.WriteAllText(Path.Combine(folder, "review-rounds.json"), "[{\"round\":1},{\"round\":2}]");
+            await FixRoundCap.WriteReasonAsync(folder, 3, CancellationToken.None);
+
+            var records = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(folder, "review-rounds.json")))!.AsArray();
+            Assert.Null(records[0]!["stopReason"]);
+            Assert.Equal("round cap (3)", (string?)records[1]!["stopReason"]);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
+    [Fact]
     public async Task A_fix_round_that_changes_nothing_does_not_run_the_gate_again()
     {
         var (repo, pipeline, world, _) = await SetupAsync(new World { ReviewerRequestsChanges = 2, FixChangesNothing = true });
@@ -239,6 +327,51 @@ public sealed class PipelineGateFixTests
         Assert.True(await repo.Git.IsAncestorAsync(green, branch));
         // The kept branch still has the broken commit.
         Assert.Contains("src/Broken.cs", await repo.GitAsync("ls-tree", "-r", "--name-only", branch + "-attempt-1"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_acceptance_test_not_covered_after_a_passed_gate_gets_a_fix_round_instead_of_a_refused_publish()
+    {
+        // Task 768: the gate passed, then publishing refused two "not covered" acceptance tests and the task started over.
+        var (repo, pipeline, world, store) = await SetupAsync(new World { AcceptanceCoveredFromReviewerRun = 2 });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(["implementer 1", "reviewer 1", "gate", "implementer 2", "reviewer 2", "gate"], world.Events);
+        Assert.Contains($"Acceptance test not-covered: {AcceptanceTest}", world.ImplementerPrompts[1], StringComparison.Ordinal);
+        var gate = Assert.Single(store.ForTask("001"), r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate);
+        Assert.Equal("fixed-after-acceptance", gate.Outcome);
+    }
+
+    [Fact]
+    public async Task An_acceptance_test_still_not_covered_after_its_round_is_refused_at_publishing_as_before()
+    {
+        var (repo, pipeline, world, _) = await SetupAsync(new World { AcceptanceCoveredFromReviewerRun = 100 });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Failed, result.Outcome);
+        Assert.Contains("not-covered: " + AcceptanceTest, result.Message, StringComparison.Ordinal);
+        // One fix round only, then the gate decides and publishing refuses as before.
+        Assert.Equal(["implementer 1", "reviewer 1", "gate", "implementer 2", "reviewer 2", "gate"], world.Events);
+    }
+
+    [Fact]
+    public void Classify_gives_a_passed_gate_a_round_only_for_acceptance_gaps()
+    {
+        var passed = new GateDecision(GateOutcome.Passed, []);
+
+        var fix = GateFix.Classify(passed, null, ["Acceptance test not-covered: a"]);
+
+        Assert.NotNull(fix);
+        Assert.True(fix.HasAcceptanceGaps);
+        Assert.Null(fix.FailedCheck);
+        Assert.Null(GateFix.Classify(passed, null, []));
+        Assert.Equal(["Acceptance test not-covered: b (no test)", "Acceptance test failed: c"],
+            GateFix.GapsOf([new AtResult("a", AtStatus.Passed, "T"), new AtResult("b", AtStatus.NotCovered, "no test"), new AtResult("c", AtStatus.Failed, null), new AtResult("d", AtStatus.Manual, "by hand")]));
     }
 
     [Fact]
