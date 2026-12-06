@@ -34,11 +34,22 @@ public static class TrxTestCounts
         }
 
         var command = testCommand.Trim();
-        var isDotnetTest = command.Equals("dotnet test", StringComparison.OrdinalIgnoreCase)
-            || command.StartsWith("dotnet test ", StringComparison.OrdinalIgnoreCase);
-        return isDotnetTest
+        return IsPlainDotnetTest(command)
             ? $"{command} --logger trx --results-directory \"{resultsDirectory}\""
             : null;
+    }
+
+    /// <summary>
+    /// True for one <c>dotnet test</c> command. A line chained with <c>&amp;&amp;</c> (or another shell operator that
+    /// joins commands) is not one: options added at its end would reach the last part, not the .NET part.
+    /// </summary>
+    public static bool IsPlainDotnetTest(string testCommand)
+    {
+        var command = testCommand.Trim();
+        var isDotnetTest = command.Equals("dotnet test", StringComparison.OrdinalIgnoreCase)
+            || command.StartsWith("dotnet test ", StringComparison.OrdinalIgnoreCase);
+        return isDotnetTest && !command.Contains("&&", StringComparison.Ordinal)
+            && !command.Contains("||", StringComparison.Ordinal);
     }
 
     /// <summary>

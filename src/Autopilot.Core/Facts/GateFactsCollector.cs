@@ -517,9 +517,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 
     private static bool IsDotnetTest(string command)
     {
-        var trimmed = command.Trim();
-        return trimmed.Equals("dotnet test", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("dotnet test ", StringComparison.OrdinalIgnoreCase);
+        return TrxTestCounts.IsPlainDotnetTest(command);
     }
 
     /// <summary>

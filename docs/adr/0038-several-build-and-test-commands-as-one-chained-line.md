@@ -36,6 +36,9 @@ every detected stack with `&&` into one build and one test line, and `autopilot 
 (`ProjectProposal.DetectAsync` and `AnalysisApplier.ToConfig`), so it proposes the chained line itself. Each part names
 its own folder (a path, `--prefix`, `-C`, ...) instead of `cd`, so the line runs from the project root. A root
 `package.json` whose scripts already run the other stacks still leads alone and is not chained a second time.
+A chained line that starts with `dotnet test` is not a harness `dotnet test` command either
+(`TrxTestCounts.IsPlainDotnetTest`): the gate adds no TRX options to it, since they would reach the last part, and
+treats it like any other non-dotnet line (no affected tests, no rerun of failed tests, counts from report files).
 
 ## Alternatives considered
 
