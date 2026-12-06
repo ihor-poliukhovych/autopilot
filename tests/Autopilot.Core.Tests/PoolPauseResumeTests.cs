@@ -260,6 +260,12 @@ public sealed class PoolPauseResumeTests : IDisposable
         await Wait.UntilAsync(() => _state.Slots().Any(s => s.WorkItemId == "3" && s.State == "waiting" && s.Detail == text), "task 3 to say it is paused");
         Assert.DoesNotContain(_state.Slots(), s => s.State == "waiting" && (s.Detail ?? string.Empty).Contains("slot(s) are busy", StringComparison.Ordinal));
 
+        for (var i = 0; i < 15; i++)
+        {
+            await Task.Delay(20);
+            Assert.Equal(text, _state.Slots().Single(s => s.WorkItemId == "3").Detail);
+        }
+
         release.SetResult();
         await Wait.ForAsync(run, "the run to end");
     }
@@ -307,6 +313,16 @@ public sealed class PoolPauseResumeTests : IDisposable
         var text = PoolWaiting.PauseText(_state.CurrentPause()!, _clock.LocalTimeZone);
         await Wait.UntilAsync(() => new[] { "2", "3" }.All(id => _state.Slots().Any(s => s.WorkItemId == id && s.State == "waiting" && s.Detail == text)), "waiting tasks to say they are paused");
         Assert.DoesNotContain(_state.Slots(), s => s.State == "waiting" && (s.Detail ?? string.Empty).Contains("slot(s) are busy", StringComparison.Ordinal));
+
+        // Several poll intervals later the pause text is still the stored detail, never the "takes no new tasks" text.
+        for (var i = 0; i < 15; i++)
+        {
+            await Task.Delay(20);
+            foreach (var id in new[] { "2", "3" })
+            {
+                Assert.Equal(text, _state.Slots().Single(s => s.WorkItemId == id).Detail);
+            }
+        }
 
         _state.Resume();
         release.SetResult();

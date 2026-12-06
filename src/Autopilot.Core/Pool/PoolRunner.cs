@@ -906,7 +906,8 @@ public sealed class PoolRunner(
             var holdReason = stopped is not null
                 ? $"starts after the current tasks: the run takes no new tasks ({stopped.TrimEnd('.')})"
                 : limit is { } cap && tried >= cap ? $"starts after the current tasks: the run's limit of {cap} task(s) is reached" : null;
-            if (holdReason is not null)
+            // While a pause record exists, the pause text stays on every slot (set by HoldForPause); it is not overwritten.
+            if (holdReason is not null && state?.CurrentPause() is null)
             {
                 foreach (var queued in pending)
                 {
