@@ -333,6 +333,93 @@ public sealed class PipelineLiveStepsTests
         Assert.Null(second["Implement"].State);
     }
 
+    [Fact]
+    // Task 762: the pool resumed the task after a reboot in a new pool run that kept attempt 1. A new run id starts a new attempt.
+    public void A_new_pool_run_starts_a_new_attempt_even_when_the_attempt_field_stays_1()
+    {
+        AgentRunRecord R(long id, string run, string role, int minute, int? round = null, int? attempt = 1, bool? ok = true, string? error = null) =>
+            new(id, "7", run, role, round, attempt, T0.AddMinutes(minute), ok is null && error is null ? null : T0.AddMinutes(minute + 2), ok, TokenUsage.Zero, 0m, null, error);
+        var timeout = Autopilot.Core.Facts.GateTimeout.Message(TimeSpan.FromMinutes(60), "the task branch");
+
+        var stages = ByStep(PipelineRunView.StagesOf([
+            R(1, "run-a", AgentRunRoles.Triage, 0, attempt: null),
+            R(2, "run-b", AgentRunRoles.Implementer, 10, 1),
+            R(3, "run-b", AgentRunRoles.Reviewer, 20, 1),
+            R(4, "run-b", AgentRunRoles.Implementer, 22, 2),
+            R(5, "run-b", AgentRunRoles.Reviewer, 30, 2),
+            R(6, "run-b", AgentRunRoles.Conflicts, 32),
+            R(7, "run-b", AgentRunRoles.Gate, 40, ok: false, error: timeout),
+            R(8, "run-c", AgentRunRoles.Conflicts, 120),
+            R(9, "run-c", AgentRunRoles.Implementer, 150, 1, ok: null),
+        ], null));
+
+        var implement = stages["Implement"].SubSteps;
+        Assert.Equal(["Implementer 1:done", "Review 1:done", "Implementer 2:done", "Review 2:done", "Conflicts:done", "Gate:paused", "Conflicts:done", "Implementer 1:current", "Review 1:pending", "Gate:pending", "Publish:pending"],
+            Chips(stages["Implement"]));
+        Assert.Equal([1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2], implement.Select(c => c.Attempt ?? 0));
+        Assert.All(stages["Qualify"].SubSteps, c => Assert.Null(c.Attempt));
+        Assert.Equal("current", stages["Implement"].State);
+
+        // Several pool runs, each with attempts 1 and 2 (task 769): a group per (run, attempt) pair, in the order they ran.
+        var many = ByStep(PipelineRunView.StagesOf([
+            R(1, "run-a", AgentRunRoles.Implementer, 0, 1),
+            R(2, "run-a", AgentRunRoles.Implementer, 5, 2, ok: false),
+            R(3, "run-b", AgentRunRoles.Implementer, 10, 1),
+            R(4, "run-b", AgentRunRoles.Publish, 15, ok: false, error: "not published"),
+            R(5, "run-b", AgentRunRoles.Implementer, 20, 1, attempt: 2),
+            R(6, "run-b", AgentRunRoles.Publish, 25, attempt: 2, ok: false, error: "not published"),
+            R(7, "run-c", AgentRunRoles.Implementer, 30, 1),
+            R(8, "run-c", AgentRunRoles.Gate, 35, ok: null),
+        ], null));
+        Assert.Equal([1, 1, 2, 2, 3, 3, 4, 4, 4], many["Implement"].SubSteps.Select(c => c.Attempt ?? 0));
+        Assert.Equal(["Implementer 1:done", "Gate:current", "Publish:pending"], Chips(many["Implement"])[^3..]);
+    }
+
+    [Fact]
+    // Owner, 6 Dec, on the live page: groups only in Implement, the order the chips ran in with pending last, a header that
+    // wraps instead of overflowing, and a chevron that points down when open and right when folded.
+    public void Only_Implement_is_grouped_chips_keep_their_order_and_the_chevron_turns()
+    {
+        var r = RunNode("""
+            const { detailPanel } = await import('./pipeline.js');
+            const card = { detail: { meta: [], result: '-', note: '-' }, dots: [], stages: [{ step: 'Qualify', state: 'done', subSteps: [] }, { step: 'Implement', state: 'pending', subSteps: [] }] };
+            const steps = { live: true, log: [], cost: { total: 'n/a', rows: [] }, stages: [
+              { step: 'Qualify', state: null, subSteps: [{ name: 'Triage', state: 'done' }, { name: 'spec (attempt 2)', state: 'off' }, { name: 'Triage', state: 'done' }] },
+              { step: 'Implement', state: 'current', subSteps: [
+                { name: 'Implementer 1', state: 'done', attempt: 1 }, { name: 'Publish', state: 'problem', attempt: 1 },
+                { name: 'Implementer 1', state: 'done', attempt: 2 }, { name: 'Review 1', state: 'done', attempt: 2 }, { name: 'Implementer 2', state: 'done', attempt: 2 },
+                { name: 'Gate', state: 'current', attempt: 2 }, { name: 'Publish', state: 'pending', attempt: 2 }] }] };
+            const panel = detailPanel('k', { id: 7, title: 't' }, card, { tab: 'progress' }, () => {}, [], async () => {}, steps);
+            const stage = n => find(panel, e => e.tag === 'li' && e.attrs['data-stage'] === n)[0];
+            const heads = find(panel, e => has(e, 'attempt-head'));
+            const chev = () => heads.map(e => text(find(e, x => has(x, 'attempt-chevron'))[0]));
+            const before = chev();
+            heads[0].listeners.click();
+            const after = chev();
+            console.log(JSON.stringify({
+              qualifyHeads: find(stage('Qualify'), e => has(e, 'attempt-head')).length,
+              qualifyChips: find(stage('Qualify'), e => has(e, 'sub')).map(e => text(find(e, x => has(x, 'sname'))[0])),
+              heads: heads.map(e => text(find(e, x => has(x, 'attempt-text'))[0])),
+              second: find(stage('Implement'), e => has(e, 'sub') && e.attrs['data-attempt'] === '2').map(e => text(find(e, x => has(x, 'sname'))[0])),
+              before, after,
+            }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(0, v.GetProperty("qualifyHeads").GetInt32());
+        Assert.Equal(["Triage", "spec", "Triage"], v.GetProperty("qualifyChips").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Attempt 1 · publish failed", "Attempt 2"], v.GetProperty("heads").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Implementer 1", "Review 1", "Implementer 2", "Gate", "Publish"], v.GetProperty("second").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["▸", "▾"], v.GetProperty("before").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["▾", "▾"], v.GetProperty("after").EnumerateArray().Select(x => x.GetString()));
+
+        // The header wraps in the narrow column instead of running over it, without cutting words.
+        var css = File.ReadAllText(WwwrootFiles.FullPath("app.css"));
+        var rule = css[css.IndexOf(".substeps .attempt-head {", StringComparison.Ordinal)..];
+        rule = rule[..rule.IndexOf('}', StringComparison.Ordinal)];
+        Assert.Contains("white-space: normal", rule, StringComparison.Ordinal);
+        Assert.DoesNotContain("anywhere", css[css.IndexOf(".substeps .attempt-text", StringComparison.Ordinal)..].Split('\n')[0], StringComparison.Ordinal);
+    }
+
     internal static JsonElement? RunNode(string body, string? api = null)
     {
         var work = Path.Combine(Path.GetTempPath(), "autopilot-live-" + Guid.NewGuid().ToString("N"));

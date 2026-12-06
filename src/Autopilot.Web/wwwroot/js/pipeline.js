@@ -328,7 +328,8 @@ export function nextBanner(key, item, jobs, reload, ctx = {}) {
 function stepper(stages, models, reason = null) {
   const first = reason ? stages.findIndex(s => s.state !== 'done' && s.state !== 'current' && s.state !== 'problem') : -1;
   return h('ol', { class: 'stepper', 'aria-label': 'Pipeline stages' }, stages.map((s, n) => {
-    const groups = attemptGroups(s.subSteps);
+    // Only Implement is grouped by attempt (owner, 6 Dec); the other stages keep one plain list.
+    const groups = s.step === IMPLEMENT_STEP ? attemptGroups(s.subSteps) : [{ attempt: 1, chips: (s.subSteps || []).map(x => ({ ...x, base: baseName(x.name) })) }];
     const chip = (x, folded) => {
       const state = x.state || 'pending';
       const time = x.time || (state === 'current' && x.since ? elapsed(x.since) : '');
@@ -341,13 +342,16 @@ function stepper(stages, models, reason = null) {
     const items = groups.length > 1 ? groups.flatMap((g, i) => {
       const folded = i < groups.length - 1;
       const pills = g.chips.map(x => chip(x, folded));
+      // The chevron points down on the open attempt and right on a folded one.
+      const chevron = h('span', { class: 'attempt-chevron', 'aria-hidden': 'true' }, folded ? '▸' : '▾');
       const head = h('button', { type: 'button', class: 'attempt-head', 'aria-expanded': String(!folded),
         onclick: () => {
           const open = head.getAttribute('aria-expanded') !== 'true';
           head.setAttribute('aria-expanded', String(open));
+          chevron.textContent = open ? '▾' : '▸';
           for (const p of pills) { if (open) p.removeAttribute('hidden'); else p.setAttribute('hidden', ''); }
         } },
-        h('span', { class: 'attempt-chevron', 'aria-hidden': 'true' }, '▸'), ` Attempt ${g.attempt}${g.reason ? ` · ${g.reason}` : ''}`);
+        chevron, h('span', { class: 'attempt-text' }, `Attempt ${g.attempt}${g.reason ? ` · ${g.reason}` : ''}`));
       return [h('li', { class: 'attempt', 'data-part': 'attempt', 'data-attempt': g.attempt }, head), ...pills];
     }) : (groups[0] ? groups[0].chips.map(x => chip(x, false)) : []);
     const list = items.length ? h('ul', { class: 'substeps', 'data-part': 'sub-steps' }, items) : null;
@@ -360,28 +364,36 @@ function stepper(stages, models, reason = null) {
   }));
 }
 
+const ATTEMPT_SUFFIX = /^(.*?)\s*\(attempt (\d+)\)$/;
+/** A chip name without its attempt suffix: "Gate" for "Gate (attempt 2)". */
+const baseName = name => { const m = ATTEMPT_SUFFIX.exec(name || ''); return m ? m[1] : name; };
+
 /**
- * The sub-steps of a stage by attempt (owner, 6 Dec): one group per attempt, in order. A chip named "Gate (attempt 2)" is of
- * attempt 2; a chip without the suffix belongs to the attempt before it (attempt 1 at the start; the live and pending chips
- * after an attempt-2 chip are attempt 2's). Within an attempt each sub-step is one chip in the place of the first, with the
- * state and time of the latest, so a retry that passed turns the red chip green. A group that is not the last says in a few
- * words why it ended: the note of its last failed or paused chip (a gate timeout), or which chip failed or paused.
+ * The sub-steps of Implement by attempt (owner, 6 Dec): one group per attempt, in order. The server numbers each Implement
+ * chip's attempt (`attempt`: a new pool run or a new attempt within one, task 762); without it the name says ("Gate
+ * (attempt 2)"), and a chip with neither belongs to the attempt before it. Within an attempt the chips keep the order
+ * they ran in and each sub-step is one chip in the place of the first, with the state and time of the latest, so a
+ * retry that passed turns the red chip green; pending chips come last. A group that is not the last says in a few words
+ * why it ended: the note of its last failed or paused chip (a gate timeout), or which chip failed or paused.
  */
 export function attemptGroups(subSteps) {
   const groups = [];
   let current = 1;
   for (const x of subSteps || []) {
-    const m = /^(.*?)\s*\(attempt (\d+)\)$/.exec(x.name || '');
+    const m = ATTEMPT_SUFFIX.exec(x.name || '');
     const base = m ? m[1] : x.name;
-    if (m) current = Math.max(current, Number(m[2]));
+    const at = Number.isInteger(x.attempt) ? x.attempt : m ? Number(m[2]) : null;
+    if (at !== null) current = Math.max(current, at);
     let g = groups[groups.length - 1];
     if (!g || g.attempt !== current) groups.push(g = { attempt: current, byBase: new Map() });
     g.byBase.set(base, { ...x, base, attempt: current });
   }
   return groups.map((g, i) => {
-    const chips = [...g.byBase.values()];
+    const all = [...g.byBase.values()];
+    const chips = [...all.filter(x => x.state !== 'pending'), ...all.filter(x => x.state === 'pending')];
     const stop = i < groups.length - 1 ? [...chips].reverse().find(x => x.state === 'problem' || x.state === 'paused') : null;
-    const reason = !stop ? null : stop.note || (stop.state === 'paused' ? `${stop.base} stopped by a usage limit` : `${stop.base} failed`);
+    const what = stop ? stop.base.toLowerCase() : '';
+    const reason = !stop ? null : stop.note || (stop.state === 'paused' ? `${what} paused by a usage limit` : `${what} failed`);
     return { attempt: g.attempt, chips, reason };
   });
 }

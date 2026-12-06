@@ -932,12 +932,10 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .substeps .sub.pulse .sdot { animation: dot-pulse 1.6s ease-out infinite; }
 /* A stage that ran several attempts: a small grey header per attempt; the pills of a folded attempt are hidden. */
 .substeps .attempt { list-style: none; }
-.substeps .attempt-head { display: flex; align-items: baseline; gap: 4px; width: 100%; min-height: 0; padding: 4px 2px 0; border: 0; background: none; color: var(--muted); font-size: 11px; font-weight: 400; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
-.substeps .attempt-head:hover { color: var(--text); }
-.substeps .attempt-chevron { flex: none; transition: transform .12s; }
-.substeps .attempt-head[aria-expanded="true"] .attempt-chevron { transform: rotate(90deg); }
-.substeps .stime { font-size: 10.5px; white-space: nowrap; }
-@media (prefers-reduced-motion: reduce) { .substeps .sub.pulse .sdot, .stepper .stage.current .node { animation: none; } }
+.substeps .attempt-head { display: flex; align-items: flex-start; gap: 4px; width: 100%; min-height: 0; height: auto; padding: 4px 2px 0; border: 0; border-radius: 0; background: none; color: var(--muted); font-size: 11px; font-weight: 400; line-height: 1.35; text-align: left; white-space: normal; cursor: pointer; }
+.substeps .attempt-head:hover:not(:disabled) { color: var(--text); border-color: transparent; }
+.substeps .attempt-chevron { flex: none; width: 10px; }
+.substeps .attempt-text { min-width: 0; overflow-wrap: break-word; }
 /* questions: one line per answered question, the open one expanded in amber */
 .qa { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .qa li { display: grid; grid-template-columns: 16px minmax(0, 1.1fr) minmax(0, 1fr) 92px; gap: 10px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--line-soft); font-size: 13px; }

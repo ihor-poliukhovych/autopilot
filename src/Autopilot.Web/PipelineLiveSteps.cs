@@ -39,11 +39,27 @@ public static class PipelineLiveSteps
         var live = slot is { State: "running", Stage: { Length: > 0 } s } ? s : null;
         var slice = SliceOf(live);
         string? previous = null;
+
+        // The attempts of Implement (task 762): a new pool run (another pipeline run id) or a new attempt within one starts the
+        // next group. A run the pool resumed after a reboot keeps attempt 1 but has a new run id, so the attempt alone is not enough.
+        var attempt = 0;
+        (string? Run, int Attempt)? key = null;
         foreach (var run in ordered)
         {
             var stage = StageOf(run.Role) ?? previous ?? "Qualify";
             previous = stage;
             var chip = Chip(run);
+            if (stage == "Implement")
+            {
+                var next = (run.PipelineRunId, run.Attempt ?? 1);
+                if (key is null || key.Value != next)
+                {
+                    attempt++;
+                    key = next;
+                }
+
+                chip = chip with { Attempt = attempt };
+            }
 
             // Task 565: the running implementer round of a slice plan names its slice.
             chips[stage].Add(slice is not null && run.Running && run.Role == AgentRunRoles.Implementer ? chip with { Name = $"{chip.Name} ({slice})" } : chip);
@@ -63,14 +79,14 @@ public static class PipelineLiveSteps
                 var defaults = DefaultChips[liveStage];
                 var at = Array.IndexOf(defaults, name.StartsWith("Implementer (", StringComparison.Ordinal) ? "Implementer 1" : name);
                 var before = at >= 0 ? defaults[..at] : defaults.TakeWhile(d => d != "Gate").ToArray(); // a later review round
-                list.AddRange(before.Select(n => new PipelineSubStep(n, DotState.Done)));
+                list.AddRange(before.Select(n => new PipelineSubStep(n, DotState.Done) { Attempt = liveStage == "Implement" ? Math.Max(1, attempt) : null }));
             }
             else if (name == MergeIntoPoolBranch && !list.Any(c => c.Name == WaitingToMerge))
             {
                 list.Insert(0, new PipelineSubStep(WaitingToMerge, DotState.Done));
             }
 
-            list.Add(new PipelineSubStep(name, DotState.Current, null, slot!.StageSince ?? slot.Since));
+            list.Add(new PipelineSubStep(name, DotState.Current, null, slot!.StageSince ?? slot.Since) { Attempt = liveStage == "Implement" ? Math.Max(1, attempt) : null });
         }
 
         // A merge waited for the lock first.
@@ -87,7 +103,8 @@ public static class PipelineLiveSteps
             var list = LastAttempt(chips[stage]);
             var names = list.Select(c => Base(c.Name)).ToHashSet(StringComparer.Ordinal);
             var reached = list.Count == 0 ? -1 : list.Max(c => Array.IndexOf(defaults, Slot(Base(c.Name))));
-            chips[stage].AddRange(defaults.Skip(reached + 1).Where(n => !names.Contains(n)).Select(n => new PipelineSubStep(n, DotState.Pending)));
+            chips[stage].AddRange(defaults.Skip(reached + 1).Where(n => !names.Contains(n))
+                .Select(n => new PipelineSubStep(n, DotState.Pending) { Attempt = stage == "Implement" ? Math.Max(1, attempt) : null }));
         }
 
         if (ordered.Count > 0 || live is not null)
@@ -172,11 +189,15 @@ public static class PipelineLiveSteps
         return at >= 0 && int.TryParse(name.AsSpan(at + 10).TrimEnd(')'), out var n) ? n : 1;
     }
 
-    /// <summary>The chips of the last attempt: from its first chip on (chips with no suffix after it, such as the live one, belong to it).</summary>
+    /// <summary>
+    /// The chips of the last attempt: from its first chip on. An Implement chip knows its attempt; elsewhere it is read from
+    /// the name, and chips with no suffix after the first of the last attempt (such as the live one) belong to it.
+    /// </summary>
     private static List<PipelineSubStep> LastAttempt(List<PipelineSubStep> list)
     {
-        var last = list.Count == 0 ? 1 : list.Max(c => AttemptOf(c.Name));
-        var from = last > 1 ? list.FindIndex(c => AttemptOf(c.Name) == last) : 0;
+        static int Of(PipelineSubStep c) => c.Attempt ?? AttemptOf(c.Name);
+        var last = list.Count == 0 ? 1 : list.Max(Of);
+        var from = last > 1 ? list.FindIndex(c => Of(c) == last) : 0;
         return list.GetRange(from, list.Count - from);
     }
 
