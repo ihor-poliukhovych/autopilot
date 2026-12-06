@@ -32,4 +32,4 @@ same commit. Four rules came out of it.
 
 Not done yet: the pipeline page does not show `gate-wait`, and its Gate chip still spans the wait.
 
-Decision: ADR 0052 (D-105). See also `testing/a-gate-timeout-is-not-a-task-failure.md`. Reference: `docs/GATE.md`.
+Decision: ADR 0052 (D-106). See also `testing/a-gate-timeout-is-not-a-task-failure.md`. Reference: `docs/GATE.md`.
