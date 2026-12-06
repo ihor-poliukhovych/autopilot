@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<!--
+  Mockup for task #675: Ctrl+K command palette.
+  Decisions this mockup fixes:
+  - Ctrl+K opens the palette. Projects are one result group inside it. Alt+P stays the plain project switcher
+    (wwwroot/js/projectswitchkeys.js; Ctrl+K no longer opens the switcher).
+  - Actions: go to a page (Inbox, Tasks, Pipeline, Pool, Automations, Knowledge, Decisions, Settings); open a task by #id or title in
+    the current project; switch project; pause/resume pool; start triage of a task; add a task.
+  - Task search covers the current project only. The Projects group covers all projects.
+-->
+<title>Task 675: Ctrl+K command palette</title>
+<style>
+:root[data-theme="dark"] { --page:#1e1e1e; --surface:#252423; --raised:#2d2c2b; --log:#1b1a19; --line:#3b3a39; --line-soft:#323130; --text:#f3f2f1; --muted:#c8c6c4; --faint:#a19f9d; --blue:#4fa3e3; --blue-hover:#72b6ea; --link:#4fa3e3; --green:#54b054; --amber:#f1a940; --red:#e05a52; --violet:#b4a0e5; --sel:rgba(79,163,227,.10); --pop:0 10px 28px rgba(0,0,0,.45); }
+:root[data-theme="light"] { --page:#faf9f8; --surface:#fff; --raised:#f3f2f1; --log:#f3f2f1; --line:#e1dfdd; --line-soft:#edebe9; --text:#201f1e; --muted:#605e5c; --faint:#6f6d6b; --blue:#0078d4; --blue-hover:#106ebe; --link:#0062ad; --green:#107c10; --amber:#c87d0a; --red:#c4314b; --violet:#8764b8; --sel:rgba(0,120,212,.08); --pop:0 10px 28px rgba(0,0,0,.18); }
+:root { --blue-soft:color-mix(in srgb,var(--blue) 14%,transparent); --green-soft:color-mix(in srgb,var(--green) 14%,transparent); --amber-soft:color-mix(in srgb,var(--amber) 16%,transparent); --red-soft:color-mix(in srgb,var(--red) 12%,transparent); --sans:"Segoe UI",system-ui,sans-serif; --mono:Consolas,"Cascadia Mono",ui-monospace,monospace; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--page); color:var(--text); font:13px/1.45 var(--sans); padding:24px 24px 80px; max-width:1100px; }
+h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:15px; margin:34px 0 8px; }
+p.lead { color:var(--muted); margin:0 0 6px; max-width:860px; }
+.theme { position:fixed; top:16px; right:24px; z-index:50; }
+.bt { font:600 12px/1 var(--sans); height:28px; padding:0 10px; border-radius:6px; display:inline-flex; align-items:center; gap:6px; cursor:pointer; border:1px solid var(--line); background:var(--surface); color:var(--text); white-space:nowrap; }
+.bt:hover { background:var(--raised); } .bt.p { background:var(--blue); border-color:var(--blue); color:var(--surface); } .bt.q { border-color:transparent; background:transparent; color:var(--muted); }
+.lbl { font:600 10.5px/1 var(--sans); letter-spacing:.06em; text-transform:uppercase; color:var(--faint); margin:16px 0 6px; }
+.panel { background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:14px 16px; }
+a { color:var(--link); text-decoration:none; } a:hover { text-decoration:underline; }
+kbd { font:600 11px var(--mono); border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:1px 5px; background:var(--raised); color:var(--muted); }
+code { font:12px var(--mono); }
+.note { color:var(--muted); font-size:12px; max-width:860px; } .note b { color:var(--text); }
+table.dec { border-collapse:collapse; width:100%; max-width:860px; font-size:12px; } table.dec th,table.dec td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line-soft); vertical-align:top; } table.dec th { color:var(--faint); font:600 10.5px var(--sans); letter-spacing:.06em; text-transform:uppercase; }
+.states { display:grid; gap:14px; }
+.state > .lbl { margin-top:0; }
+.stage { background:color-mix(in srgb,var(--page) 70%,#000); border:1px solid var(--line); border-radius:8px; padding:40px 20px 24px; display:flex; justify-content:center; }
+.pal { width:560px; max-width:100%; background:var(--surface); border:1px solid var(--line); border-radius:10px; box-shadow:var(--pop); overflow:hidden; }
+.pal .in { display:flex; align-items:center; gap:8px; padding:10px 14px; border-bottom:1px solid var(--line); } .pal .in input { flex:1; background:none; border:0; color:var(--text); font:14px var(--sans); outline:none; } .pal .in .sc { color:var(--faint); font-size:11px; }
+.grp { padding:6px 0; } .grp + .grp { border-top:1px solid var(--line-soft); } .grp h4 { margin:0; padding:4px 14px; font:600 10.5px var(--sans); letter-spacing:.06em; text-transform:uppercase; color:var(--faint); display:flex; justify-content:space-between; }
+.it { display:flex; align-items:center; gap:10px; padding:6px 14px; cursor:pointer; } .it.sel { background:var(--sel); box-shadow:inset 2px 0 var(--blue); } .it .n { color:var(--link); font-weight:600; width:44px; flex:none; } .it .ic { width:44px; flex:none; color:var(--faint); font-size:11px; } .it .t { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .it .t small { color:var(--faint); margin-left:6px; } .it .r { color:var(--faint); font-size:11px; }
+.pill { font:600 10px var(--sans); border-radius:999px; padding:2px 7px; background:var(--raised); color:var(--muted); } .pill.g { background:var(--green-soft); color:var(--green); } .pill.a { background:var(--amber-soft); color:var(--amber); }
+.pal .ft { display:flex; gap:14px; padding:7px 14px; border-top:1px solid var(--line); color:var(--faint); font-size:11px; background:var(--raised); }
+.empty { padding:22px 14px; color:var(--muted); text-align:center; }
+.two { display:grid; grid-template-columns:1fr 1fr; gap:16px; } @media (max-width:1000px){ .two{grid-template-columns:1fr;} }
+</style>
+</head>
+<body>
+<button class="bt theme" onclick="var r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'">Light / dark</button>
+<h1>Task 675: Ctrl+K command palette</h1>
+<p class="lead">One box for pages, tasks, projects and actions. <kbd>Ctrl</kbd>+<kbd>K</kbd> opens it from anywhere (<kbd>⌘</kbd>+<kbd>K</kbd> on Mac). <kbd>Alt</kbd>+<kbd>P</kbd> stays the plain project switcher, as now.</p>
+
+<div class="lbl">1 · Open, nothing typed: pages, actions, recent</div>
+<div class="stage"><div class="pal"><div class="in"><span>⌕</span><input placeholder="Search tasks, jump to a page, run an action…"><span class="sc">project: dev-autopilot</span></div>
+<div class="grp"><h4>Go to</h4>
+<div class="it sel"><span class="ic">Page</span><span class="t">Inbox</span><span class="r">G I</span></div><div class="it"><span class="ic">Page</span><span class="t">Tasks</span></div><div class="it"><span class="ic">Page</span><span class="t">Pipeline</span></div><div class="it"><span class="ic">Page</span><span class="t">Pool</span></div><div class="it"><span class="ic">Page</span><span class="t">Automations</span></div><div class="it"><span class="ic">Page</span><span class="t">Knowledge</span></div><div class="it"><span class="ic">Page</span><span class="t">Decisions</span></div><div class="it"><span class="ic">Page</span><span class="t">Settings</span></div></div>
+<div class="grp"><h4>Actions</h4>
+<div class="it"><span class="ic">Pool</span><span class="t">Pause pool <small>shows "Resume pool" while paused</small></span></div>
+<div class="it"><span class="ic">Task</span><span class="t">Add a task…</span></div>
+<div class="it"><span class="ic">Task</span><span class="t">Start triage of a task…</span></div>
+<div class="it"><span class="ic">Project</span><span class="t">Switch project…</span><span class="r">Alt P</span></div></div>
+<div class="ft"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> run</span><span><kbd>Esc</kbd> close</span></div></div></div>
+
+<div class="lbl">2 · Typing: task search (current project) and projects (all)</div>
+<div class="stage"><div class="pal"><div class="in"><span>⌕</span><input value="gate"><span class="sc">project: dev-autopilot</span></div>
+<div class="grp"><h4><span>Tasks · this project</span><span>3 of 7</span></h4>
+<div class="it sel"><span class="n">#246</span><span class="t">Documentation does not count as code in the test rule</span><span class="pill g">merged</span></div>
+<div class="it"><span class="n">#242</span><span class="t">Per-task allowed paths enforced by the merge gate <small>claude/task-scope-gate</small></span><span class="pill g">merged</span></div>
+<div class="it"><span class="n">#610</span><span class="t">Gate builds on a clean checkout <small>PR 233</small></span><span class="pill a">in review</span></div></div>
+<div class="grp"><h4>Projects · all</h4><div class="it"><span class="ic">Project</span><span class="t">gate-keeper</span><span class="r">switch</span></div></div>
+<div class="grp"><h4>Actions</h4><div class="it"><span class="ic">Task</span><span class="t">Add a task "gate"…</span></div></div>
+<div class="ft"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Tab</kbd> actions for the task</span><span><kbd>Esc</kbd> close</span></div></div></div>
+
+<div class="two"><div><div class="lbl">3 · By number: #id (exact match first)</div>
+<div class="stage" style="padding:20px 10px"><div class="pal"><div class="in"><span>⌕</span><input value="#242"></div><div class="grp"><h4>Tasks · this project</h4><div class="it sel"><span class="n">#242</span><span class="t">Per-task allowed paths enforced by the merge gate</span><span class="pill g">merged</span></div></div><div class="ft"><span><kbd>Enter</kbd> open</span><span><kbd>Tab</kbd> actions</span></div></div></div></div>
+<div><div class="lbl">4 · Task actions (Tab on a task, or "triage …")</div>
+<div class="stage" style="padding:20px 10px"><div class="pal"><div class="in"><span>⌕</span><input value="triage 610"></div><div class="grp"><h4>Actions</h4><div class="it sel"><span class="ic">Task</span><span class="t">Start triage of #610 <small>Gate builds on a clean checkout</small></span></div><div class="it"><span class="ic">Task</span><span class="t">Open #610</span></div></div><div class="ft"><span><kbd>Enter</kbd> run</span><span><kbd>Esc</kbd> back</span></div></div></div></div></div>
+
+<div class="lbl">5 · Switch project (the Projects group, all projects)</div>
+<div class="stage"><div class="pal"><div class="in"><span>⌕</span><input value="auto"></div><div class="grp"><h4>Projects · all</h4><div class="it sel"><span class="ic">Project</span><span class="t">dev-autopilot <small>current</small></span></div><div class="it"><span class="ic">Project</span><span class="t">autopilot-docs</span><span class="r">switch</span></div></div><div class="ft"><span><kbd>Enter</kbd> switch and stay on this page</span></div></div></div>
+
+<div class="lbl">6 · Nothing found</div>
+<div class="stage"><div class="pal"><div class="in"><span>⌕</span><input value="zzzq"></div><div class="empty">Nothing matches "zzzq" in dev-autopilot.<br><span style="color:var(--faint)">Enter adds it as a new task.</span></div></div></div>
+
+<h2>Decisions</h2>
+<table class="dec"><tr><th>Topic</th><th>Decision</th></tr>
+<tr><td>Keys</td><td>Ctrl+K (⌘K) opens and closes the palette. Alt+P stays the plain project switcher; Ctrl+K stops opening it.</td></tr>
+<tr><td>Actions</td><td>Go to Inbox, Tasks, Pipeline, Pool, Automations, Knowledge, Decisions, Settings · open task by #id or title · switch project · pause/resume pool · start triage of a task · add a task. Destructive actions (close, drop, delete) are not in the palette.</td></tr>
+<tr><td>Search scope</td><td>Tasks: current project only, matching number, title, branch, PR number and label. Projects group: all projects.</td></tr>
+<tr><td>Order</td><td>Empty input: pages, actions. With text: tasks, projects, actions; exact #id match is first. At most 5 tasks, "N of M" shows the rest.</td></tr>
+<tr><td>Running</td><td>Enter runs the highlighted row and closes the palette. Pause/resume shows an Undo toast (see task 674).</td></tr></table>
+</body></html>
