@@ -1761,6 +1761,15 @@ unmerged `autopilot/<id>` branch. One `weekly-check` decision per task; undo reo
 
 Consequences: a wrong confirmation closes a task until undone; the open-PR guard is a branch check.
 
+## D-120 The pool moves itself to a newer green build of main, off by default (proposed, 2026-12-06)
+
+Context: fixes in `main` never reach the running pool without a person. Record: ADR 0067.
+
+Decision: `pool.selfUpdate` (off) enables `autopilot pool self-update`: green commit, publish into a new `app-<sha>`
+folder, stop between tasks, start from the new folder, health check, re-point schedules; roll back to the old build when
+unhealthy, unless the commit has a database migration, then stop and leave one Inbox item.
+
+Consequences: the pool is stopped while it waits for the running tasks; a migrating bad build needs a person.
 ## D-119 Documentation does not count as code in the test-change rule (accepted, 2026-12-06)
 
 Context: task 685 (docs-only audit) was approved by the reviewer and rejected by `evidence.test-change`, because every

@@ -145,6 +145,9 @@ public static class InboxKinds
     /// <summary>The sync command is failing: one item for the project, not one per event (#588).</summary>
     public const string SyncFailing = "sync";
 
+    /// <summary>The pool's self-update was rolled back or is blocked after a migration: one item for the workspace (ADR 0067).</summary>
+    public const string SelfUpdate = "self-update";
+
     public const string SyncId = "sync";
 }
 
@@ -614,6 +617,9 @@ public sealed class TaskOperations(WebUiOptions options)
         var sync = new Autopilot.Core.Sync.SyncWarningStore(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(scope.Project.RepositoryFolder, scope.DataFolder)).Current() is { } warning
             ? new[] { new InboxItem(InboxKinds.SyncFailing, InboxKinds.SyncId, "The sync command is failing", warning.Since, warning.Message, null) }
             : [];
+        var selfUpdate = new Autopilot.Core.SelfUpdate.SelfUpdateStore(scope.Workspace.Root, null) is { Alert: { } selfAlert } updateStore
+            ? new[] { new InboxItem(InboxKinds.SelfUpdate, InboxKinds.SelfUpdate, "The pool's self-update needs a look", updateStore.AlertAt ?? DateTimeOffset.UtcNow, selfAlert, null) }
+            : [];
         // The selection hides the items of other releases only here, after the parked list was pruned against every task.
         // The pause and a schedule belong to no task: they stay.
         var releaseById = items.ToDictionary(i => i.Id, i => i.Release, StringComparer.Ordinal);
@@ -621,7 +627,7 @@ public sealed class TaskOperations(WebUiOptions options)
         // A schedule whose latest run failed or stopped is one item, linked to the schedule (not a task).
         var schedules = ScheduleInbox.Entries(new PromptScheduleStore(scope.Workspace, scope.Project.Key))
             .Select(e => new InboxItem(InboxKinds.Schedule, e.ScheduleId, e.Title, e.At, e.Detail, null));
-        return [.. pause.Concat(sync).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))];
+        return [.. pause.Concat(sync).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))];
     }
 
     /// <summary>
