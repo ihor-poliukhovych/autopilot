@@ -166,7 +166,7 @@ public sealed class TaskEditTabsTests : IClassFixture<NodeRunner>
         var r = Run($"const sh = await import('{NodeRunner.Wwwroot("js/taskedit.js")}');"
             + " const page = sh.renderShell(5, { history: [{ summary: 'Task created.', createdAt: '2026-11-28T12:18:00Z' }], comments: [{ author: 'me', body: 'first', createdAt: '2026-11-28T12:20:00Z' }] });"
             + " const strip = all(page).find(e => e.attrs['data-part'] === 'te-strip');"
-            + " console.log(JSON.stringify([cls(strip, 'te-tab').map(t => t.textContent.replace(/[^A-Za-z]/g, '')), cls(strip, 'te-hist-time').length, texts(strip, 'te-hist-summary').length]));");
+            + " console.log(JSON.stringify([cls(strip, 'te-tab').map(t => t.textContent.replace(/[^A-Za-z]/g, '')), cls(strip, 'te-hist-time').length, texts(strip, 'te-hist-text').length]));");
         if (r is not null) Assert.Equal("""[["History","Comments"],1,1]""", Json(r));
 
         var css = CssSheet.Load();

@@ -15,6 +15,7 @@ public sealed class TaskEditHeaderTests : IClassFixture<NodeRunner>
           getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
           addEventListener(t, f) { (this.listeners[t] ||= []).push(f); }
           append(...c) { this.children.push(...c); }
+          replaceChildren(...c) { this.children = []; this.append(...c); }
           async click() { if (this.disabled) return; for (const f of this.listeners.click || []) await f({}); }
           fire(t) { for (const f of this.listeners[t] || []) f({}); }
           find(part) { if (this.attrs['data-part'] === part) return this; for (const c of this.children) { const r = c.find?.(part); if (r) return r; } return null; }

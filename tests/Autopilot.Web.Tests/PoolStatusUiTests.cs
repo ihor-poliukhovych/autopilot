@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Autopilot.Web.Tests;
 
 /// <summary>Reads files of the web project from the repository, found by walking up from the test folder.</summary>
@@ -33,265 +35,707 @@ internal static class WwwrootFiles
     }
 }
 
-/// <summary>What the Pool page is made of: the source of the page, checked for the parts the design asks for.</summary>
-public sealed class PoolStatusUiTests
+/// <summary>
+/// What the Pool page is made of. The real page modules (pool.js, poolstatus.js, poolintegration.js, poolunattended.js,
+/// pipeline.js ...) run in the shared Node process against the fake browser of js/page-env.mjs; a test asserts on what the
+/// page draws, on the requests it sends and on the values the modules return. Style rules are read from the parsed sheet.
+/// </summary>
+public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
 {
-    private static string Wwwroot(string relative) => WwwrootFiles.Read(relative);
+    private readonly NodeRunner node;
+
+    public PoolStatusUiTests(NodeRunner node) => this.node = node;
+
+    private const string Settings = "{ concurrency: 2, maxConcurrency: 4, overlap: 'off', serialPaths: [], unattended: false, masterEnabled: false, maxAgentRuns: 0, stopAtUsagePercent: 80, integrationEnabled: true, selfCheckMinutes: 20, taskSignalNoCommitHours: 4, alwaysAsk: ['secrets'], defaults: {}, retries: 1 }";
+
+    /// <summary>Renders the Pool page with a fake API and runs the body on it (view, e, st, pool, text, out are in scope).</summary>
+    private JsonElement? Page(string body, string options = "{}", bool rows = false)
+    {
+        var script = $$"""
+            const env = await import('{{NodeRunner.TestFile("js/page-env.mjs")}}');
+            const settings = {{Settings}};
+            const e = env.install({ routes: env.poolRoutes({{options}}), rowLayout: {{(rows ? "true" : "false")}} });
+            const st = await import('{{NodeRunner.Wwwroot("js/poolstatus.js")}}');
+            const pool = await import('{{NodeRunner.Wwwroot("js/pool.js")}}');
+            const view = e.element('div');
+            const stop = await pool.render({ view, key: 'demo', rest: [] });
+            await e.settle();
+            const text = el => el.textContent.replace(/\s+/g, ' ').trim();
+            const part = name => view.querySelector(`[data-part="${name}"]`);
+            const out = {};
+            {{body}}
+            stop();
+            console.log(JSON.stringify(out));
+            """;
+        return node.RunJson(script);
+    }
+
+    /// <summary>Runs a body in the fake browser without the page (a module is imported by the body).</summary>
+    private JsonElement? Modules(string body)
+    {
+        var script = $$"""
+            const env = await import('{{NodeRunner.TestFile("js/page-env.mjs")}}');
+            const e = env.install({ routes: env.poolRoutes() });
+            const text = el => el.textContent.replace(/\s+/g, ' ').trim();
+            const out = {};
+            {{body}}
+            console.log(JSON.stringify(out));
+            """;
+        return node.RunJson(script);
+    }
 
     // Owner, 30 Nov: the five-step stepper (Planned, Running, Waiting for you, Final PR, Done) is gone; the progress
     // starts with the percent done and the time left.
     [Fact]
     public void The_progress_has_no_five_step_stepper_and_leads_with_percent_and_time_left()
     {
-        var js = Wwwroot("js/poolstatus.js");
-        Assert.DoesNotContain("export const STEPS", js);
-        Assert.DoesNotContain("export function stepper(", js);
-        var pool = Wwwroot("js/pool.js");
-        Assert.DoesNotContain("pool-steps", pool);
-        Assert.DoesNotContain("pool-eta", pool);
-        Assert.Contains("est.main", pool);
-        Assert.DoesNotContain(".pool-step", Wwwroot("app.css"));
+        var r = Page("""
+            out.exports = [typeof st.STEPS, typeof st.stepper];
+            out.steps = view.querySelectorAll('.pool-steps, .pool-step').length;
+            out.eta = view.querySelectorAll('.pool-eta').length;
+            out.first = view.querySelector('[data-part="pool-progress"] .ptop').children.map(c => c.className);
+            out.big = text(view.querySelector('.ptop .big'));
+            out.left = text(view.querySelector('.ptop .eta'));
+            """, $$"""{ status: { settings, waitCounts: { slot: 2, you: 0, otherTask: 0, pool: 0 }, progress: { done: 2, total: 4, inRun: 0 }, estimate: { state: 'estimate', minutes: 90, lowMinutes: 90, highMinutes: 90, finishAt: new Date(Date.now() + 5400000).toISOString(), percent: 50 } } }""");
+        if (r is null) return;
+        var o = r.Value;
+        Assert.Equal("""["undefined","undefined"]""", o.GetProperty("exports").GetRawText());
+        Assert.Equal(0, o.GetProperty("steps").GetInt32());
+        Assert.Equal(0, o.GetProperty("eta").GetInt32());
+        Assert.Equal("""["big","of","eta"]""", o.GetProperty("first").GetRawText());
+        Assert.Equal("50%", o.GetProperty("big").GetString());
+        Assert.StartsWith("about 1 h 30 min left, around ", o.GetProperty("left").GetString());
+        Assert.False(CssSheet.Load().Where(s => s.Contains(".pool-step", StringComparison.Ordinal)).Any());
     }
 
     [Fact]
     public void Strip_queue_and_events_use_the_status_fields()
     {
-        var status = Wwwroot("js/poolstatus.js");
-        var js = Wwwroot("js/pool.js");
-        Assert.Contains("status?.progress?.done", status);
-        Assert.Contains("status?.queue", status);
-        Assert.Contains("status?.timeline", status);
-        Assert.Contains("status?.agentRunsToday", status);
-        Assert.Contains("entry?.taskId", status);
-        Assert.Contains("queueRowView(row, slot, waitOf(status, row.id))", js);
-        Assert.Contains("queueWindow(rows, showAllRows)", js);
-        Assert.Contains("eventWindow(status?.timeline, showAllEvents)", js);
-        Assert.Contains("/pool/status", js);
-        Assert.Contains("Nothing has run yet", js);
+        var r = Page("""
+            out.requests = e.calls.filter(c => c === 'GET /projects/demo/pool/status').length;
+            const tile = k => text(view.querySelectorAll('.tile').find(t => text(t.querySelector('.k')) === k).querySelector('.v'));
+            out.runsToday = tile('Agent runs today');
+            out.queueRows = view.querySelectorAll('.pool-q').map(r => text(r.querySelector('.pool-q-title')) + '|' + text(r.querySelector('.pool-q-chip')));
+            out.showAll = text(view.querySelector('.pool-queue .pool-more button'));
+            out.events = view.querySelectorAll('.pool-ev').length;
+            out.firstEvent = text(view.querySelector('.pool-ev'));
+            out.allEvents = text(view.querySelector('.pool-events .w-head button'));
+            view.querySelector('.pool-events .w-head button').click();
+            out.eventsAfter = view.querySelectorAll('.pool-ev').length;
+            out.fewer = text(view.querySelector('.pool-events .w-head button'));
+            view.querySelector('.pool-queue .pool-more button').click();
+            out.queueAfter = view.querySelectorAll('.pool-q').length;
+            out.fewerRows = text(view.querySelector('.pool-queue .pool-more button'));
+            // The same functions, called directly.
+            out.window = [st.queueWindow([1, 2, 3, 4, 5, 6, 7], false), st.queueWindow([1, 2, 3], false)].map(w => [w.visible.length, w.hidden]);
+            out.eventWindow = st.eventWindow([{ event: 'A' }, { event: 'B' }], false).rows.map(r => r.event);
+            """, $$"""
+            {
+              queue: [['11', 'First'], ['12', 'Second'], ['13', 'Third'], ['14', 'Fourth'], ['15', 'Fifth'], ['16', 'Sixth'], ['17', 'Seventh']],
+              status: {
+                settings, agentRunsToday: 7,
+                queue: ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh'].map((title, i) => ({ id: String(11 + i), title, readiness: i === 0 ? 'not triaged' : 'ready' })),
+                timeline: Array.from({ length: 8 }, (_, i) => ({ time: new Date(2026, 11, 6, 12, i).toISOString(), event: i === 7 ? 'TaskMerged' : 'Start', taskId: i === 7 ? '7' : undefined, detail: i === 7 ? 'merged' : undefined })),
+              },
+            }
+            """);
+        if (r is null) return;
+        var o = r.Value;
+        Assert.Equal(1, o.GetProperty("requests").GetInt32());
+        Assert.Equal("7", o.GetProperty("runsToday").GetString());
+        var rows = o.GetProperty("queueRows").EnumerateArray().Select(x => x.GetString()).ToArray();
+        Assert.Equal(5, rows.Length);
+        Assert.Equal("#11First|Not triaged", rows[0]);
+        Assert.Equal("#12Second|", rows[1]);
+        Assert.Equal("Show all 7", o.GetProperty("showAll").GetString());
+        Assert.Equal(6, o.GetProperty("events").GetInt32());
+        Assert.Contains("#7 merged into the integration branch", o.GetProperty("firstEvent").GetString());
+        Assert.Equal("All events (8)", o.GetProperty("allEvents").GetString());
+        Assert.Equal(8, o.GetProperty("eventsAfter").GetInt32());
+        Assert.Equal("Fewer events", o.GetProperty("fewer").GetString());
+        Assert.Equal(7, o.GetProperty("queueAfter").GetInt32());
+        Assert.Equal("Show fewer", o.GetProperty("fewerRows").GetString());
+        Assert.Equal("[[5,2],[3,0]]", o.GetProperty("window").GetRawText());
+        Assert.Equal("""["B","A"]""", o.GetProperty("eventWindow").GetRawText());
+    }
+
+    [Fact]
+    public void An_event_list_with_nothing_in_it_says_Nothing_has_run_yet()
+    {
+        var r = Page("out.events = text(view.querySelector('.pool-events'));", "{ status: { settings, timeline: [] } }");
+        if (r is null) return;
+        Assert.Contains("Nothing has run yet", r.Value.GetProperty("events").GetString());
     }
 
     [Fact]
     public void Status_is_read_again_by_the_existing_poll_and_an_open_menu_is_not_redrawn()
     {
-        var js = Wwwroot("js/pool.js");
-        // #574: the live indicator reads again every 10 s (D-047), like the other self-refreshing pages.
-        Assert.Contains("EVERY_S = 10", js);
-        Assert.Contains("liveIndicator({ every: EVERY_S", js);
-        var refresh = js[js.IndexOf("async function refresh", StringComparison.Ordinal)..];
-        refresh = refresh[..refresh.IndexOf("// ----- the run confirmation", StringComparison.Ordinal)];
-        Assert.Contains("/pool/status", refresh);
-        Assert.DoesNotContain("menuOpen", refresh); // #648: no menus, nothing to keep open
+        var r = Page("""
+            const list = view.querySelector('.pool-q-list');
+            const before = e.count('GET /projects/demo/pool/status');
+            // #574: the live indicator reads again every 10 s (D-047), like the other self-refreshing pages.
+            out.intervals = e.intervals.filter(t => t.live).map(t => t.ms);
+            await e.tick();
+            out.reads = e.count('GET /projects/demo/pool/status') - before;
+            // Nothing changed on the server, so nothing is drawn again: a focused button keeps its focus.
+            out.sameList = view.querySelector('.pool-q-list') === list;
+            out.menus = view.querySelectorAll('[aria-haspopup="menu"], .pool-menu').length; // #648: no menus, nothing to keep open
+            """, "{ status: { settings, timeline: [{ time: '2026-12-06T10:00:00Z', event: 'Enqueue' }] } }");
+        if (r is null) return;
+        var o = r.Value;
+        Assert.Equal("[10000]", o.GetProperty("intervals").GetRawText());
+        Assert.Equal(1, o.GetProperty("reads").GetInt32());
+        Assert.True(o.GetProperty("sameList").GetBoolean());
+        Assert.Equal(0, o.GetProperty("menus").GetInt32());
     }
 
     [Fact]
     public void Queue_rows_are_34px_drag_rows_with_a_keyboard_way_and_no_menu()
     {
-        var js = Wwwroot("js/pool.js");
-        var css = Wwwroot("app.css");
-        // #648: no ⋮ menu with Move up/down/top; the order is saved through the existing move endpoint.
-        foreach (var gone in new[] { "kebab(", "'Move to top'", "'Move up'", "'Move down'", "pool-menu", "'aria-haspopup': 'menu'" })
+        var r = Page("""
+            const rowOf = id => view.querySelector(`.pool-q[data-id="${id}"]`);
+            out.rows = view.querySelectorAll('.pool-q').length;
+            out.handles = view.querySelectorAll('.pool-q-handle').length;
+            out.buttons = view.querySelectorAll('button').map(b => text(b));
+            out.menu = view.querySelectorAll('.pool-kebab, .pool-menu, [aria-haspopup="menu"]').length;
+            out.keys = rowOf('11').getAttribute('aria-keyshortcuts');
+            out.drag = rowOf('11').getAttribute('data-drag');
+            const ev = rowOf('11').fire('keydown', { key: 'ArrowDown', altKey: true, target: rowOf('11') });
+            await e.settle();
+            out.prevented = ev.prevented;
+            out.sent = e.sent;
+            out.order = view.querySelectorAll('.pool-q').map(r => r.getAttribute('data-id'));
+            """, rows: true);
+        if (r is null) return;
+        var o = r.Value;
+        Assert.Equal(4, o.GetProperty("rows").GetInt32());
+        Assert.Equal(4, o.GetProperty("handles").GetInt32());
+        Assert.Equal(0, o.GetProperty("menu").GetInt32());
+        foreach (var gone in new[] { "Move to top", "Move up", "Move down" })
         {
-            Assert.DoesNotContain(gone, js);
+            Assert.DoesNotContain(o.GetProperty("buttons").EnumerateArray().Select(b => b.GetString()), t => t == gone);
         }
 
-        Assert.Contains("/pool/${encodeURIComponent(id)}/move", js);
-        Assert.Contains("attachDrag(list", js);
-        Assert.Contains("keyTarget(ev.key", js);
-        Assert.Contains("'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown Alt+Home'", js);
-        Assert.Matches(@"\.pool-q\s*\{[^}]*height: 34px", css);
-        Assert.Matches(@"\.pool-slot\s*\{[^}]*height: 34px", css);
-        Assert.DoesNotContain("pool-kebab", css);
+        Assert.Equal("Alt+ArrowUp Alt+ArrowDown Alt+Home", o.GetProperty("keys").GetString());
+        Assert.Equal("on", o.GetProperty("drag").GetString());
+        Assert.True(o.GetProperty("prevented").GetBoolean());
+        var sent = o.GetProperty("sent").EnumerateArray().Where(s => s.GetProperty("path").GetString()!.EndsWith("/move")).ToArray();
+        var move = Assert.Single(sent);
+        Assert.Equal("/projects/demo/pool/11/move", move.GetProperty("path").GetString());
+        Assert.Equal(2, move.GetProperty("body").GetProperty("position").GetInt32());
+        Assert.Equal("""["12","11","13","14"]""", o.GetProperty("order").GetRawText());
+
+        var css = CssSheet.Load();
+        Assert.Equal("34px", css.Value(".pool-q", "height"));
+        Assert.Equal("34px", css.Value(".pool-slot", "height"));
+        Assert.False(css.Where(s => s.Contains("pool-kebab", StringComparison.Ordinal)).Any());
     }
+
     [Fact]
     public void Run_dialog_uses_the_existing_start_request_with_a_trapped_focus()
     {
-        var js = Wwwroot("js/pool.js");
-        Assert.Contains("'Confirm and run'", js);
-        Assert.Contains("/pool/run", js);
-        Assert.Contains("Nothing starts until you confirm.", js);
-        var dom = Wwwroot("js/dom.js");
-        Assert.Contains("trapTab(dialog, ev)", dom);
-        Assert.Contains("dialog.showModal()", dom);
-        Assert.Contains("'cancel'", dom);
+        var r = Page("""
+            const run = view.querySelector('.pool-actions button');
+            out.label = text(run);
+            const pending = run.click();
+            await e.settle();
+            const dialog = e.dialog;
+            const buttons = dialog.querySelectorAll('button');
+            out.open = dialog.open;
+            out.title = text(dialog.querySelector('h2'));
+            out.note = text(dialog);
+            out.buttons = buttons.map(b => text(b));
+            out.beforeConfirm = e.sent.length;
+            // Tab on the last control goes back to the first; Shift+Tab on the first goes to the last.
+            const inputs = dialog.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
+            inputs[inputs.length - 1].focus();
+            const tab = { key: 'Tab', shiftKey: false, prevented: false, preventDefault() { this.prevented = true; } };
+            dialog.onkeydown(tab);
+            out.trapped = tab.prevented && document.activeElement === inputs[0];
+            const back = { key: 'Tab', shiftKey: true, prevented: false, preventDefault() { this.prevented = true; } };
+            dialog.onkeydown(back);
+            out.trappedBack = back.prevented && document.activeElement === inputs[inputs.length - 1];
+            out.cancelListener = (dialog.listeners.cancel ?? []).length;
+            buttons.find(b => text(b) === 'Confirm and run').click();
+            await pending;
+            await e.settle();
+            out.sent = e.sent.filter(s => s.path.endsWith('/pool/run'));
+            out.closed = dialog.open === false;
+            """);
+        if (r is null) return;
+        var o = r.Value;
+        Assert.Equal("Run pool", o.GetProperty("label").GetString());
+        Assert.True(o.GetProperty("open").GetBoolean());
+        Assert.Equal("Run this pool?", o.GetProperty("title").GetString());
+        Assert.Contains("Nothing starts until you confirm.", o.GetProperty("note").GetString());
+        Assert.Equal("""["Cancel","Confirm and run"]""", o.GetProperty("buttons").GetRawText());
+        Assert.Equal(0, o.GetProperty("beforeConfirm").GetInt32());
+        Assert.True(o.GetProperty("trapped").GetBoolean());
+        Assert.True(o.GetProperty("trappedBack").GetBoolean());
+        Assert.True(o.GetProperty("cancelListener").GetInt32() >= 1);
+        var run = Assert.Single(o.GetProperty("sent").EnumerateArray());
+        Assert.Equal("/projects/demo/pool/run", run.GetProperty("path").GetString());
+        Assert.True(o.GetProperty("closed").GetBoolean());
+    }
+
+    [Fact]
+    public void Cancelling_the_run_dialog_starts_nothing()
+    {
+        var r = Page("""
+            const pending = view.querySelector('.pool-actions button').click();
+            await e.settle();
+            e.dialog.querySelectorAll('button').find(b => text(b) === 'Cancel').click();
+            await pending;
+            await e.settle();
+            out.runs = e.sent.filter(s => s.path.endsWith('/pool/run')).length;
+            """);
+        if (r is null) return;
+        Assert.Equal(0, r.Value.GetProperty("runs").GetInt32());
     }
 
     [Fact]
     public void Settings_open_in_a_modal_dialog_from_Settings_in_effect_and_the_columns_follow_the_board()
     {
-        var js = Wwwroot("js/pool.js");
-        var unattended = Wwwroot("js/poolunattended.js");
-        // #574: running now and the queue on the left, events and the settings in effect on the right. #618: Change opens
-        // the settings (the same panel as before) in a modal dialog instead of inside the Settings in effect panel.
-        Assert.Contains("h('div', { class: 'pool-col' }, slotsPanel, queue)", js);
-        Assert.Contains("h('div', { class: 'pool-col' }, events, facts)", js);
-        Assert.Contains("'data-part': 'pool-change', 'aria-haspopup': 'dialog', onclick: openEditor", js);
-        Assert.DoesNotContain("'aria-controls': 'pool-editor'", js);
-        Assert.DoesNotContain("put(editor, extra.element)", js);
-        Assert.Contains("openSettingsDialog({", js);
-        Assert.Contains("h('details', { class: 'card pool-panel', open: true", unattended);
-        Assert.Contains("return { element: holder, collect:", unattended);
-        Assert.Contains("extra.element", js);
+        var r = Page("""
+            // #574: running now and the queue on the left, events and the settings in effect on the right.
+            out.columns = view.querySelectorAll('.pool-col').map(c => c.children.map(x => x.getAttribute('data-part')));
+            const change = part('pool-change');
+            out.inFacts = !!part('pool-facts').querySelector('[data-part="pool-change"]');
+            out.haspopup = change.getAttribute('aria-haspopup');
+            out.controls = change.getAttribute('aria-controls');
+            await change.click();
+            await e.settle();
+            // #618: Change opens the settings in a modal dialog instead of inside the Settings in effect panel.
+            const dialog = e.document.querySelector('#pool-settings-dialog');
+            out.dialogOpen = dialog.open;
+            out.inPage = view.querySelectorAll('#pool-editor, #pool-settings-dialog').length;
+            out.title = text(dialog.querySelector('#pool-dlg-title'));
+            const panel = dialog.querySelector('[data-part="pool-settings"]');
+            out.panelOpen = panel.tagName.toLowerCase() + ':' + panel.className;
+            out.panelOpenAttr = panel.open;
+            out.factsKeepSettings = text(part('pool-facts').querySelector('dl')).includes('Slots');
+            // Typing in a field and pressing Save sends the change through the settings endpoint.
+            const stopAt = dialog.querySelector('#set-stop-at');
+            stopAt.value = '90'; stopAt.fire('input');
+            await dialog.querySelector('[data-part="pool-dlg-save"]').click();
+            await e.settle();
+            out.saved = e.sent.filter(s => s.path.endsWith('/settings')).map(s => [s.method, s.body]);
+            out.closed = !e.document.querySelector('#pool-settings-dialog');
+            """);
+        if (r is null) return;
+        var o = r.Value;
+        Assert.Equal("""[["pool-slots","pool-queue"],["pool-events","pool-facts"]]""", o.GetProperty("columns").GetRawText());
+        Assert.True(o.GetProperty("inFacts").GetBoolean());
+        Assert.Equal("dialog", o.GetProperty("haspopup").GetString());
+        Assert.Equal(JsonValueKind.Null, o.GetProperty("controls").ValueKind);
+        Assert.True(o.GetProperty("dialogOpen").GetBoolean());
+        Assert.Equal(0, o.GetProperty("inPage").GetInt32());
+        Assert.Equal("Pool settings", o.GetProperty("title").GetString());
+        Assert.StartsWith("details:", o.GetProperty("panelOpen").GetString());
+        Assert.True(o.GetProperty("panelOpenAttr").GetBoolean());
+        Assert.True(o.GetProperty("factsKeepSettings").GetBoolean());
+        var saved = Assert.Single(o.GetProperty("saved").EnumerateArray());
+        Assert.Equal("PUT", saved[0].GetString());
+        Assert.Equal(90, saved[1].GetProperty("stopAtUsagePercent").GetInt32());
+        Assert.True(o.GetProperty("closed").GetBoolean());
     }
 
     [Fact]
     public void The_parked_answered_and_master_decision_tables_are_gone_and_no_text_names_them()
     {
         // #613: the Pool page has no tables under its columns. Their actions are in the Inbox and on the Needs you page.
-        var files = new[] { "js/pool.js", "js/poolunattended.js", "js/settingsautopilot.js" }.ToDictionary(f => f, Wwwroot);
-        foreach (var (file, js) in files)
+        var r = Page("""
+            const parked = [{ id: '21', title: 'Parked task', reason: 'needs a person' }];
+            const dialogText = async () => { await part('pool-change').click(); await e.settle(); return text(e.document.querySelector('#pool-settings-dialog')); };
+            out.page = text(view);
+            out.dialog = await dialogText();
+            out.parts = view.querySelectorAll('[data-part="self-answered"], [data-part="parked"], [data-part="decisions"]').length;
+            const auto = await import('{{AUTO}}');
+            const pending = auto.confirmAutopilot();
+            await e.settle();
+            out.confirm = text(e.dialog);
+            e.dialog.querySelectorAll('button').find(b => text(b) === 'Cancel').click();
+            out.answer = await pending;
+            """.Replace("{{AUTO}}", NodeRunner.Wwwroot("js/settingsautopilot.js")),
+            "{ status: { settings, parked: [{ id: '21', title: 'Parked task' }] } }");
+        if (r is null) return;
+        var o = r.Value;
+        foreach (var old in new[] { "Parked for you", "Answered in Autopilot mode", "Decisions of the pool master" })
         {
-            foreach (var old in new[] { "Parked for you", "Answered in Autopilot mode", "Decisions of the pool master", "parkedCard", "selfAnsweredCard", "decisionsCard", "extraRight", "refreshLive", "data-part': 'self-answered'" })
-            {
-                Assert.False(js.Contains(old, StringComparison.Ordinal), $"{file} still names '{old}'");
-            }
+            Assert.DoesNotContain(old, o.GetProperty("page").GetString());
+            Assert.DoesNotContain(old, o.GetProperty("dialog").GetString());
         }
 
+        Assert.Equal(0, o.GetProperty("parts").GetInt32());
         // The Autopilot mode confirmation points to where the answers (and Undo) now are.
-        Assert.Contains("listed in the Inbox under \"Answered by the master\" with an Undo button", files["js/settingsautopilot.js"], StringComparison.Ordinal);
+        Assert.Contains("Each one is listed in the Inbox under \"Answered by the master\" with an Undo button.", o.GetProperty("confirm").GetString(), StringComparison.Ordinal);
+        Assert.False(o.GetProperty("answer").GetBoolean());
     }
 
     [Fact]
     public void Phone_and_tablet_stack_the_columns_and_wrap_the_tiles()
     {
-        var css = Wwwroot("app.css");
-        var phone = css[css.IndexOf("/* Pool page on a tablet and a phone", StringComparison.Ordinal)..];
-        Assert.Contains("@media (max-width: 1180px) { .pool-cols { grid-template-columns: minmax(0, 1fr); } }", phone);
-        Assert.Contains(".pool-dash .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }", phone);
-        Assert.Contains(".pool-slot .k, .pool-subs .lab { display: none; }", phone);
+        var css = CssSheet.Load();
+        Assert.Equal("minmax(0, 1fr)", css.Value(".pool-cols", "grid-template-columns", "(max-width: 1180px)"));
+        Assert.Equal("repeat(2, minmax(0, 1fr))", css.Value(".pool-dash .tiles", "grid-template-columns", "(max-width: 640px)"));
+        Assert.Equal("none", css.Value(".pool-slot .k", "display", "(max-width: 640px)"));
+        Assert.Equal("none", css.Value(".pool-subs .lab", "display", "(max-width: 640px)"));
     }
+
+    private const string Merges = """
+        const day = n => new Date(Date.now() - n * 86400000).toISOString();
+        const merges = [3, 0, 1, 0, 2, 0, 4].map((d, i) => ({ workItemId: String(100 + i), taskBranch: `autopilot/${100 + i}`, mergedAt: new Date(Date.now() - d * 86400000 - i * 60000).toISOString() }));
+        """;
 
     [Fact]
     public void Integration_block_shows_five_newest_collapsed_and_all_when_toggled()
     {
-        var js = Wwwroot("js/poolintegration.js");
-        Assert.Contains("COLLAPSED_COUNT = 5", js);
-        Assert.Contains("sorted.slice(0, COLLAPSED_COUNT)", js);
-        Assert.Contains("new Date(b.mergedAt) - new Date(a.mergedAt)", js);
-        Assert.Contains("sorted.length > COLLAPSED_COUNT", js);
-        Assert.Contains("`Show all ${sorted.length}`", js);
-        Assert.Contains("'Show fewer'", js);
-        Assert.Contains("tasks'} merged", js);
-        Assert.Contains("#${m.workItemId} (${m.taskBranch})", js);
-        Assert.Contains("mergesList(merges)", js);
-        var css = Wwwroot("app.css");
-        var block = css[css.IndexOf("/* Integration branch block", StringComparison.Ordinal)..css.IndexOf("/* Pool page on a tablet and a phone", StringComparison.Ordinal)];
-        Assert.DoesNotContain("max-height", block);
-        Assert.DoesNotContain("overflow", block);
+        var r = Modules($$"""
+            {{Merges}}
+            const m = await import('{{NodeRunner.Wwwroot("js/poolintegration.js")}}');
+            const rows = el => el.querySelectorAll('.integration-row').map(x => text(x));
+            const list = m.mergesList(merges);
+            out.count = text(list.querySelector('[data-part="integration-count"]'));
+            out.collapsed = rows(list);
+            out.toggle = text(list.querySelector('[data-part="integration-toggle"]'));
+            list.querySelector('[data-part="integration-toggle"]').click();
+            out.expanded = rows(list).length;
+            out.toggleAfter = text(list.querySelector('[data-part="integration-toggle"]'));
+            out.headings = list.querySelectorAll('.integration-day-heading').map(x => text(x));
+            out.newest = m.newestFirst(merges).map(x => x.workItemId);
+            out.few = text(m.mergesList(merges.slice(0, 1)).querySelector('[data-part="integration-count"]'));
+            out.noToggle = m.mergesList(merges.slice(0, 5)).querySelector('[data-part="integration-toggle"]') === null;
+            """);
+        if (r is null) return;
+        var o = r.Value;
+        Assert.Equal("7 tasks merged", o.GetProperty("count").GetString());
+        var collapsed = o.GetProperty("collapsed").EnumerateArray().Select(x => x.GetString()!).ToArray();
+        Assert.Equal(5, collapsed.Length);
+        Assert.StartsWith("#101 (autopilot/101)", collapsed[0]);
+        Assert.Equal("Show all 7", o.GetProperty("toggle").GetString());
+        Assert.Equal(7, o.GetProperty("expanded").GetInt32());
+        Assert.Equal("Show fewer", o.GetProperty("toggleAfter").GetString());
+        Assert.Equal("""["101","103","105","102","104","100","106"]""", o.GetProperty("newest").GetRawText());
+        Assert.Equal("1 task merged", o.GetProperty("few").GetString());
+        Assert.True(o.GetProperty("noToggle").GetBoolean());
+
+        // The block grows with its rows: nothing in its rules limits the height or scrolls inside it.
+        var block = CssSheet.Load().Where(s => System.Text.RegularExpressions.Regex.IsMatch(s, @"\.pool-merged|\.pool-final-pr|\.integration-")).ToList();
+        Assert.NotEmpty(block);
+        Assert.DoesNotContain(block, rule => rule.Declarations.Any(d => d.Property == "max-height" || d.Property.StartsWith("overflow", StringComparison.Ordinal)));
     }
 
     [Fact]
     public void Integration_branch_card_is_gone_and_the_final_pr_and_merged_tasks_are_in_the_header()
     {
-        var unattended = Wwwroot("js/poolunattended.js");
-        Assert.DoesNotContain("finalPrCard", unattended);
-        Assert.DoesNotContain("data-part': 'final-pr'", unattended);
-        Assert.DoesNotContain("mergesList", unattended);
-        var pool = Wwwroot("js/pool.js");
-        Assert.Contains("finalPrControl(key, i,", pool);
-        Assert.Contains("mergedTasks(i)", pool);
-        Assert.Contains("h('code', { class: 'pool-branch' }, branch)", pool);
-        var js = Wwwroot("js/poolintegration.js");
-        // Open PR: the link. Otherwise the way to prepare it (needs merged tasks) stays.
-        Assert.Contains("if (i.finalPrUrl) return h('a'", js);
-        Assert.Contains("if (!(i.merges || []).length) return null;", js);
-        Assert.Contains("'Open the final PR (draft)…'", js);
-        Assert.Contains("/pool/integration/pr", js);
-        Assert.Contains("'data-part': 'pool-merged'", js);
+        var integration = "integration: { enabled: true, baseBranch: 'main', branch: 'integration/x', merges: [{ workItemId: '7', taskBranch: 'autopilot/7', mergedAt: new Date().toISOString() }, { workItemId: '8', taskBranch: 'autopilot/8', mergedAt: new Date().toISOString() }] }";
+        var r = Page("""
+            const meta = part('pool-meta');
+            out.branch = text(meta.querySelector('code.pool-branch'));
+            out.merged = text(meta.querySelector('[data-part="pool-merged"] summary'));
+            out.finalPr = text(meta.querySelector('[data-part="final-pr"]'));
+            out.card = view.querySelectorAll('[data-part="integration-card"]').length;
+            await part('pool-change').click();
+            await e.settle();
+            const dialog = e.document.querySelector('#pool-settings-dialog');
+            out.inDialog = dialog.querySelectorAll('[data-part="final-pr"], [data-part="integration-merges"], [data-part="pool-merged"]').length;
+            e.document.querySelector('[data-part="pool-dlg-close"]').click();
+            await e.settle();
+            const pending = meta.querySelector('[data-part="final-pr"]').click();
+            await e.settle();
+            out.ask = text(e.dialog.querySelector('h2'));
+            e.dialog.querySelectorAll('button').find(b => text(b) === 'Open as draft').click();
+            await pending; await e.settle();
+            out.sent = e.sent.filter(s => s.path.endsWith('/integration/pr')).map(s => s.method);
+            """, $$"""{ status: { settings, {{integration}} } }""");
+        if (r is null) return;
+        var o = r.Value;
+        Assert.Equal("integration/x", o.GetProperty("branch").GetString());
+        Assert.Equal("2 tasks merged", o.GetProperty("merged").GetString());
+        Assert.Equal("Open the final PR (draft)…", o.GetProperty("finalPr").GetString());
+        Assert.Equal(0, o.GetProperty("card").GetInt32());
+        Assert.Equal(0, o.GetProperty("inDialog").GetInt32());
+        Assert.Equal("Open the final PR?", o.GetProperty("ask").GetString());
+        Assert.Equal("""["POST"]""", o.GetProperty("sent").GetRawText());
+
+        var m = Modules($$"""
+            const m = await import('{{NodeRunner.Wwwroot("js/poolintegration.js")}}');
+            const i = { enabled: true, baseBranch: 'main', branch: 'integration/x', merges: [{ workItemId: '7', taskBranch: 'b', mergedAt: new Date().toISOString() }] };
+            // Open PR: the link. Otherwise the way to prepare it (needs merged tasks) stays.
+            const link = m.finalPrControl('demo', { ...i, finalPrUrl: 'https://example.test/pr/9' }, () => {});
+            out.link = [link.tagName.toLowerCase(), link.getAttribute('href'), text(link)];
+            out.noMerges = m.finalPrControl('demo', { ...i, merges: [] }, () => {});
+            out.off = m.finalPrControl('demo', { ...i, enabled: false }, () => {});
+            out.none = m.mergedTasks({ ...i, merges: [] });
+            """);
+        if (m is null) return;
+        Assert.Equal("""["a","https://example.test/pr/9","Final PR (draft) ↗"]""", m.Value.GetProperty("link").GetRawText());
+        Assert.Equal(JsonValueKind.Null, m.Value.GetProperty("noMerges").ValueKind);
+        Assert.Equal(JsonValueKind.Null, m.Value.GetProperty("off").ValueKind);
+        Assert.Equal(JsonValueKind.Null, m.Value.GetProperty("none").ValueKind);
     }
 
     [Fact]
     public void The_task_branch_is_in_the_detail_panel_on_every_tab()
     {
-        var js = Wwwroot("js/pipeline.js");
-        Assert.Contains("item.lastRun && item.lastRun.branch", js);
-        Assert.Contains("'data-row': 'task-branch'", js);
-        // The meta line sits above the tab body, so the Task and the Pipeline tab both show it.
-        Assert.True(js.IndexOf("meta.length ? h('div', { class: 'meta pdetail-meta' }, meta)", StringComparison.Ordinal)
-            < js.IndexOf("body || h('div', { class: 'pdetail-pipeline' }", StringComparison.Ordinal));
+        var r = Modules($$"""
+            const p = await import('{{NodeRunner.Wwwroot("js/pipeline.js")}}');
+            const item = { id: '5', title: 'A task', lastRun: { id: 'r1', branch: 'autopilot/5' } };
+            const panel = (tab, it = item) => p.detailPanel('demo', it, { dots: [], stages: [], detail: { meta: [{ text: 'Meta one' }], result: '-', note: '-' } },
+              { tab }, () => {}, [], () => {}, null, null, { from: 'tasks', taskTab: e.element('div') });
+            out.tabs = ['task', 'progress', 'diff'].map(tab => {
+              const root = panel(tab);
+              const meta = root.querySelector('.pdetail-meta');
+              const branch = root.querySelector('[data-row="task-branch"]');
+              // The meta line sits above the tab body, so every tab shows it.
+              const kids = root.children;
+              return [!!branch, branch ? text(branch) : null, meta && branch ? meta.contains(branch) : false, kids.indexOf(meta) > 0 && kids.indexOf(meta) < kids.length - 1];
+            });
+            out.without = panel('task', { id: '6', title: 'No run', lastRun: null }).querySelectorAll('[data-row="task-branch"]').length;
+            """);
+        if (r is null) return;
+        var o = r.Value;
+        foreach (var tab in o.GetProperty("tabs").EnumerateArray())
+        {
+            Assert.True(tab[0].GetBoolean());
+            Assert.Equal("Branch autopilot/5", tab[1].GetString());
+            Assert.True(tab[2].GetBoolean());
+            Assert.True(tab[3].GetBoolean());
+        }
+
+        Assert.Equal(0, o.GetProperty("without").GetInt32());
     }
 
     [Fact]
     public void Integration_block_groups_the_expanded_list_by_day()
     {
-        var js = Wwwroot("js/poolintegration.js");
-        Assert.Contains("'Today'", js);
-        Assert.Contains("'Yesterday'", js);
-        Assert.Contains("toLocaleDateString", js);
-        Assert.Contains("groupByDay(sorted)", js);
-        Assert.Contains("getFullYear(), d.getMonth(), d.getDate()", js);
+        var r = Modules($$"""
+            const m = await import('{{NodeRunner.Wwwroot("js/poolintegration.js")}}');
+            const now = new Date(2026, 11, 6, 15, 0, 0);
+            const at = (days, hour) => new Date(2026, 11, 6 - days, hour).toISOString();
+            out.labels = [m.dayLabel(at(0, 9), now), m.dayLabel(at(1, 23), now), m.dayLabel(at(5, 9), now) === new Date(at(5, 9)).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })];
+            const groups = m.groupByDay(m.newestFirst([
+              { workItemId: '1', taskBranch: 'a', mergedAt: at(0, 9) }, { workItemId: '2', taskBranch: 'b', mergedAt: at(0, 12) },
+              { workItemId: '3', taskBranch: 'c', mergedAt: at(1, 10) }, { workItemId: '4', taskBranch: 'd', mergedAt: at(3, 10) }]), now);
+            out.groups = groups.map(g => [g.label === m.dayLabel(g.merges[0].mergedAt, now) ? 'ok' : g.label, g.merges.map(x => x.workItemId)]);
+            out.today = groups[0].label;
+            out.yesterday = groups[1].label;
+            """);
+        if (r is null) return;
+        var o = r.Value;
+        Assert.Equal("""["Today","Yesterday",true]""", o.GetProperty("labels").GetRawText());
+        Assert.Equal("""[["ok",["2","1"]],["ok",["3"]],["ok",["4"]]]""", o.GetProperty("groups").GetRawText());
+        Assert.Equal("Today", o.GetProperty("today").GetString());
+        Assert.Equal("Yesterday", o.GetProperty("yesterday").GetString());
+
+        // The expanded list shows one heading per day.
+        var page = Modules($$"""
+            {{Merges}}
+            const m = await import('{{NodeRunner.Wwwroot("js/poolintegration.js")}}');
+            localStorage.setItem(m.EXPANDED_KEY, 'true');
+            const list = m.mergesList(merges);
+            out.headings = list.querySelectorAll('.integration-day-heading').map(x => text(x));
+            out.today = out.headings[0];
+            """);
+        if (page is null) return;
+        Assert.Equal("Today", page.Value.GetProperty("today").GetString());
+        Assert.True(page.Value.GetProperty("headings").GetArrayLength() >= 3);
     }
 
     [Fact]
     public void Integration_block_remembers_the_choice_and_defaults_to_collapsed()
     {
-        var js = Wwwroot("js/poolintegration.js");
-        Assert.Contains("localStorage.getItem(EXPANDED_KEY) === 'true'", js);
-        Assert.Contains("localStorage.setItem(EXPANDED_KEY", js);
-        Assert.Contains("catch { return false; }", js);
+        var r = Modules($$"""
+            {{Merges}}
+            const m = await import('{{NodeRunner.Wwwroot("js/poolintegration.js")}}');
+            out.default = [m.readExpanded(), m.mergesList(merges).querySelectorAll('.integration-row').length];
+            const list = m.mergesList(merges);
+            list.querySelector('[data-part="integration-toggle"]').click();
+            out.stored = localStorage.getItem(m.EXPANDED_KEY);
+            out.again = [m.readExpanded(), m.mergesList(merges).querySelectorAll('.integration-row').length];
+            list.querySelector('[data-part="integration-toggle"]').click();
+            out.storedOff = localStorage.getItem(m.EXPANDED_KEY);
+            // A browser that refuses storage still works: the block is collapsed and a toggle does not throw.
+            const real = globalThis.localStorage;
+            globalThis.localStorage = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
+            const blocked = m.mergesList(merges);
+            out.blocked = [m.readExpanded(), blocked.querySelectorAll('.integration-row').length];
+            blocked.querySelector('[data-part="integration-toggle"]').click();
+            out.blockedAfter = blocked.querySelectorAll('.integration-row').length;
+            globalThis.localStorage = real;
+            """);
+        if (r is null) return;
+        var o = r.Value;
+        Assert.Equal("[false,5]", o.GetProperty("default").GetRawText());
+        Assert.Equal("true", o.GetProperty("stored").GetString());
+        Assert.Equal("[true,7]", o.GetProperty("again").GetRawText());
+        Assert.Equal("false", o.GetProperty("storedOff").GetString());
+        Assert.Equal("[false,5]", o.GetProperty("blocked").GetRawText());
+        Assert.Equal(7, o.GetProperty("blockedAfter").GetInt32());
     }
 
     [Fact]
     public void A_unit_is_a_suffix_inside_the_number_field_wrapper()
     {
-        var js = Wwwroot("js/poolunattended.js");
-        Assert.Contains("h('span', { class: 'pool-numbox' }, input, unit ? h('span', { class: 'pool-unit'", js);
-        // #618: a number field keeps its text in the dialog's draft; Save checks it (the unit is still the '%' suffix).
-        Assert.Contains("number('set-stop-at', 'stopAtUsagePercent', 1, 100, '80', '%')", js);
-        Assert.DoesNotContain("pool-with-unit", js);
+        var r = Page("""
+            await part('pool-change').click();
+            await e.settle();
+            const dialog = e.document.querySelector('#pool-settings-dialog');
+            const input = dialog.querySelector('#set-stop-at');
+            const box = input.parentNode;
+            out.box = [box.tagName.toLowerCase(), box.className, box.children.map(c => c.className)];
+            out.unit = text(box.querySelector('.pool-unit'));
+            out.unitHidden = box.querySelector('.pool-unit').getAttribute('aria-hidden');
+            out.maxRunsUnit = dialog.querySelector('#set-max-runs').parentNode.querySelectorAll('.pool-unit').length;
+            out.withUnit = dialog.querySelectorAll('.pool-with-unit').length;
+            // #618: a number field keeps its text in the dialog's draft; Save checks it.
+            input.value = '0'; input.fire('input');
+            await dialog.querySelector('[data-part="pool-dlg-save"]').click();
+            await e.settle();
+            out.error = text(dialog.querySelector('#pool-dlg-errors'));
+            out.puts = e.sent.filter(s => s.method === 'PUT' && s.path.endsWith('/settings')).length;
+            """);
+        if (r is null) return;
+        var o = r.Value;
+        Assert.Equal("""["span","pool-numbox",["pool-num","pool-unit"]]""", o.GetProperty("box").GetRawText());
+        Assert.Equal("%", o.GetProperty("unit").GetString());
+        Assert.Equal("true", o.GetProperty("unitHidden").GetString());
+        Assert.Equal(0, o.GetProperty("maxRunsUnit").GetInt32());
+        Assert.Equal(0, o.GetProperty("withUnit").GetInt32());
+        Assert.NotEmpty(o.GetProperty("error").GetString()!);
+        Assert.Equal(0, o.GetProperty("puts").GetInt32());
     }
 
     [Fact]
     public void Number_fields_share_one_box_and_the_unit_is_right_aligned()
     {
-        var css = Wwwroot("app.css");
-        Assert.Contains(".pool-numbox { display: inline-flex; align-items: center; box-sizing: border-box; width: 6rem; height: var(--h-control);", css);
-        Assert.Contains("text-align: right", css[css.IndexOf(".pool-numbox input.pool-num", StringComparison.Ordinal)..]);
-        Assert.Contains(".pool-unit {", css);
-        Assert.Contains(".pool-set { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 48px;", css);
+        var css = CssSheet.Load();
+        var box = css.For(".pool-numbox").First();
+        Assert.Equal("inline-flex", box.Get("display"));
+        Assert.Equal("center", box.Get("align-items"));
+        Assert.Equal("border-box", box.Get("box-sizing"));
+        Assert.Equal("6rem", box.Get("width"));
+        Assert.Equal("var(--h-control)", box.Get("height"));
+        Assert.Equal("right", css.Value(".pool-numbox input.pool-num", "text-align"));
+        Assert.True(css.Has(".pool-unit"));
+        var row = css.For(".pool-set").First();
+        Assert.Equal("flex", row.Get("display"));
+        Assert.Equal("center", row.Get("align-items"));
+        Assert.Equal("space-between", row.Get("justify-content"));
+        Assert.Equal("var(--s3)", row.Get("gap"));
+        Assert.Equal("48px", row.Get("min-height"));
     }
 
     [Fact]
     public void The_schedule_form_is_a_two_column_grid_that_becomes_one_column_on_a_phone()
     {
-        var css = Wwwroot("app.css");
-        Assert.Contains(".pool-sched-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));", css);
-        var phone = css[css.IndexOf("@media (max-width: 640px)", css.IndexOf(".pool-sched-grid", StringComparison.Ordinal), StringComparison.Ordinal)..];
-        Assert.Contains(".pool-sched-grid { grid-template-columns: minmax(0, 1fr); }", phone);
-        Assert.Contains(".pool-sched .field select { box-sizing: border-box; width: 100%; height: var(--h-control);", css.Replace(".pool-sched .field input:not([type=\"checkbox\"]), ", ""));
+        var css = CssSheet.Load();
+        Assert.Equal("grid", css.Value(".pool-sched-grid", "display"));
+        Assert.Equal("repeat(2, minmax(0, 1fr))", css.Value(".pool-sched-grid", "grid-template-columns"));
+        Assert.Equal("minmax(0, 1fr)", css.Value(".pool-sched-grid", "grid-template-columns", "(max-width: 640px)"));
+        Assert.Equal("border-box", css.Value(".pool-sched .field select", "box-sizing"));
+        Assert.Equal("100%", css.Value(".pool-sched .field select", "width"));
+        Assert.Equal("var(--h-control)", css.Value(".pool-sched .field select", "height"));
+
+        var r = Page("""
+            await part('pool-change').click();
+            await e.settle();
+            const form = e.document.querySelector('#pool-schedule-form');
+            out.grid = form.querySelectorAll('.pool-sched-grid .field').length;
+            out.selects = form.querySelectorAll('.field select').length;
+            """);
+        if (r is null) return;
+        Assert.Equal(6, r.Value.GetProperty("grid").GetInt32());
+        Assert.Equal(1, r.Value.GetProperty("selects").GetInt32());
     }
 
     [Fact]
     public void The_schedule_form_has_one_help_line_a_primary_and_a_secondary_button_and_marks_optional_once()
     {
-        var js = Wwwroot("js/poolunattended.js");
-        Assert.DoesNotContain("Nothing is scheduled.", js);
-        Assert.Contains("'Review and schedule')", js);
-        Assert.Contains("class: 'primary'", js);
-        Assert.Contains("class: 'secondary', onclick: () => closeForm() }, 'Cancel')", js);
-        Assert.Contains("'Stop starting tasks at (optional)'", js);
-        Assert.Contains("'Most tasks (optional)'", js);
-        Assert.DoesNotContain("'Optional.'", js);
-        Assert.Equal(1, js.Split("It runs on this computer, as your user. Results are drafts").Length - 1);
+        var r = Page("""
+            await part('pool-change').click();
+            await e.settle();
+            const form = e.document.querySelector('#pool-schedule-form');
+            const all = text(form);
+            out.nothingScheduled = all.includes('Nothing is scheduled.');
+            out.labels = form.querySelectorAll('.field .lbl').map(l => text(l)).filter(t => t.includes('optional'));
+            out.plainOptional = form.querySelectorAll('.hint, .lbl').filter(x => text(x) === 'Optional.').length;
+            out.help = all.split('It runs on this computer, as your user. Results are drafts').length - 1;
+            const buttons = form.querySelectorAll('.pool-sched-actions button');
+            out.buttons = buttons.map(b => [text(b), b.className]);
+            // "Review and schedule" asks the server for the plan first, then asks a person to install it.
+            form.querySelector('input[type="date"]').value = '2026-12-07';
+            const pending = buttons[0].click();
+            await e.settle();
+            out.plan = e.sent.filter(s => s.path.endsWith('/schedule/plan')).length;
+            out.installs = e.sent.filter(s => s.path.endsWith('/schedule') && s.method === 'POST').length;
+            // Cancel closes the form.
+            form.hidden = false;
+            buttons[1].click();
+            out.formHidden = form.hidden;
+            """);
+        if (r is null) return;
+        var o = r.Value;
+        Assert.False(o.GetProperty("nothingScheduled").GetBoolean());
+        Assert.Equal("""["Stop starting tasks at (optional)","Most tasks (optional)"]""", o.GetProperty("labels").GetRawText());
+        Assert.Equal(0, o.GetProperty("plainOptional").GetInt32());
+        Assert.Equal(1, o.GetProperty("help").GetInt32());
+        Assert.Equal("""[["Review and schedule","primary"],["Cancel","secondary"]]""", o.GetProperty("buttons").GetRawText());
+        Assert.Equal(1, o.GetProperty("plan").GetInt32());
+        Assert.Equal(0, o.GetProperty("installs").GetInt32());
+        Assert.True(o.GetProperty("formHidden").GetBoolean());
     }
 
     [Fact]
     public void The_schedule_row_says_Not_scheduled_when_unset_and_the_plan_when_set()
     {
-        var js = Wwwroot("js/poolunattended.js");
-        Assert.Contains("export function scheduleSummaryText(schedule)", js);
-        Assert.Contains("if (!schedule.set) return 'Not scheduled';", js);
-        // 'every day 02:00' with an until of 06:00 reads 'Every day 02:00, stops starting at 06:00'.
-        Assert.Contains("when.charAt(0).toUpperCase()}${when.slice(1)}${p.until ? `, stops starting at ${p.until}` : ''}", js);
-        Assert.Contains("scheduleSummaryText(schedule)", js);
+        var r = Modules($$"""
+            const m = await import('{{NodeRunner.Wwwroot("js/poolunattended.js")}}');
+            out.unset = m.scheduleSummaryText({ set: false });
+            // 'every day 02:00' with an until of 06:00 reads 'Every day 02:00, stops starting at 06:00'.
+            out.set = m.scheduleSummaryText({ set: true, plan: { when: 'every day 02:00', until: '06:00' } });
+            out.noUntil = m.scheduleSummaryText({ set: true, plan: { when: 'once 2026-12-07 02:00' } });
+            const row = (s) => text(m.scheduleBlock('demo', { unattended: false }, s, () => {}).row.querySelector('#set-schedule-hint'));
+            out.rowUnset = row({ set: false });
+            out.rowSet = row({ set: true, plan: { when: 'every day 02:00', until: '06:00' } });
+            const opener = s => text(m.scheduleBlock('demo', { unattended: false }, s, () => {}).row.querySelector('button'));
+            out.buttons = [opener({ set: false }), opener({ set: true, plan: { when: 'x' } })];
+            """);
+        if (r is null) return;
+        var o = r.Value;
+        Assert.Equal("Not scheduled", o.GetProperty("unset").GetString());
+        Assert.Equal("Every day 02:00, stops starting at 06:00", o.GetProperty("set").GetString());
+        Assert.Equal("Once 2026-12-07 02:00", o.GetProperty("noUntil").GetString());
+        Assert.Equal("Not scheduled", o.GetProperty("rowUnset").GetString());
+        Assert.Equal("Every day 02:00, stops starting at 06:00", o.GetProperty("rowSet").GetString());
+        Assert.Equal("""["Set…","Change…"]""", o.GetProperty("buttons").GetRawText());
     }
 
     [Fact]
     public void An_override_marker_is_drawn_only_where_the_api_sends_the_project_default()
     {
-        var unattended = Wwwroot("js/poolunattended.js");
-        Assert.Contains("overrides(s)", unattended);
-        Assert.Contains("Project default:", unattended);
         // The backend stores no project default for a pool setting, so it sends no `defaults` and nothing is marked.
-        Assert.DoesNotContain("Defaults", WwwrootFiles.ReadSource("Operations.cs"));
+        var r = Page("""
+            const open = async () => { await part('pool-change').click(); await e.settle(); return e.document.querySelector('#pool-settings-dialog'); };
+            const dialog = await open();
+            out.marks = dialog.querySelectorAll('.pool-ov').length;
+            out.hints = text(dialog).includes('Project default:');
+            out.overrides = [st.overrides({ concurrency: 2 }), st.overrides({ concurrency: 2, defaults: {} }), st.overrides({ concurrency: 2, defaults: { concurrency: 3 } }), st.overrides({ concurrency: 3, defaults: { concurrency: 3 } })];
+            """);
+        if (r is null) return;
+        Assert.Equal(0, r.Value.GetProperty("marks").GetInt32());
+        Assert.False(r.Value.GetProperty("hints").GetBoolean());
+        Assert.Equal("""[{},{},{"concurrency":3},{}]""", r.Value.GetProperty("overrides").GetRawText());
+
+        var marked = Page("""
+            await part('pool-change').click();
+            await e.settle();
+            const dialog = e.document.querySelector('#pool-settings-dialog');
+            out.marks = dialog.querySelectorAll('.pool-ov').length;
+            out.text = text(dialog);
+            """, "{ status: { settings: { ...settings, defaults: { concurrency: 3 } } } }");
+        if (marked is null) return;
+        Assert.True(marked.Value.GetProperty("marks").GetInt32() >= 1);
+        Assert.Contains("Project default: 3", marked.Value.GetProperty("text").GetString());
     }
 }
