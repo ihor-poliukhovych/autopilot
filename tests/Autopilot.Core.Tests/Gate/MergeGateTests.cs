@@ -229,6 +229,83 @@ public class MergeGateTests
         Assert.False(decision.HighRisk);
     }
 
+    // ---------- paths.needs-person ----------
+
+    private static readonly AutopilotConfig AllWritable = Config with { WritablePaths = ["**"] };
+
+    private static GateDecision RunWith(params FileChange[] extra) =>
+        Run(Clean([Source(), Test(), .. extra]), AllWritable);
+
+    [Fact]
+    public void Needs_person_list_has_the_built_in_patterns()
+    {
+        string[] expected =
+            ["CLAUDE.md", "AGENTS.md", ".claude/**", ".github/workflows/**", ".gitattributes", "src/Autopilot.Core/Prompts/*.md"];
+        Assert.Equal(expected, MergeGate.NeedsPersonPaths);
+    }
+
+    [Theory]
+    [InlineData("CLAUDE.md")]
+    [InlineData("AGENTS.md")]
+    [InlineData(".claude/settings.json")]
+    [InlineData(".claude/agents/deep/x.md")]
+    [InlineData(".github/workflows/ci.yml")]
+    [InlineData(".gitattributes")]
+    [InlineData("src/Autopilot.Core/Prompts/implementer.md")]
+    [InlineData("claude.MD")]
+    public void Needs_person_path_gets_a_high_risk_finding(string path)
+    {
+        var decision = RunWith(new FileChange(path, FileChangeKind.Modified, 1, 0));
+
+        var finding = Single(decision, "paths.needs-person");
+        Assert.True(finding.HighRisk);
+        Assert.True(decision.HighRisk);
+        Assert.Contains(path, finding.Message);
+    }
+
+    [Fact]
+    public void Needs_person_path_with_backslashes_matches()
+    {
+        var decision = RunWith(new FileChange(@".github\workflows\ci.yml", FileChangeKind.Modified, 1, 0));
+
+        Assert.Contains(".github/workflows/ci.yml", Single(decision, "paths.needs-person").Message);
+    }
+
+    [Fact]
+    public void Rename_where_only_the_old_path_matches_gets_the_finding()
+    {
+        var rename = new FileChange("docs/Agents-old.md", FileChangeKind.Renamed, 0, 0, OldPath: "AGENTS.md");
+
+        var finding = Single(RunWith(rename), "paths.needs-person");
+        Assert.Contains("AGENTS.md", finding.Message);
+        Assert.DoesNotContain("docs/Agents-old.md", finding.Message);
+    }
+
+    [Theory]
+    [InlineData("docs/CLAUDE.md.bak")]
+    [InlineData("src/Other/prompts.md")]
+    [InlineData("src/Autopilot.Core/Prompts/sub/x.md")]
+    [InlineData("src/Autopilot.Core/Prompts/x.txt")]
+    [InlineData("docs/AGENTS.md")]
+    public void Other_paths_do_not_get_the_needs_person_finding(string path)
+    {
+        var decision = RunWith(new FileChange(path, FileChangeKind.Modified, 1, 0));
+
+        Assert.DoesNotContain("paths.needs-person", Rules(decision));
+    }
+
+    [Fact]
+    public void Needs_person_finding_names_every_matching_file()
+    {
+        var decision = RunWith(
+            new FileChange("CLAUDE.md", FileChangeKind.Modified, 1, 0),
+            new FileChange(".gitattributes", FileChangeKind.Modified, 1, 0));
+
+        var message = Single(decision, "paths.needs-person").Message;
+        Assert.Contains("CLAUDE.md", message);
+        Assert.Contains(".gitattributes", message);
+    }
+
     // ---------- tests.* ----------
 
     [Fact]
