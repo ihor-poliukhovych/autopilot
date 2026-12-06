@@ -93,6 +93,9 @@ public sealed class ScheduledPromptRunner(
 
     public const int MaxToolCalls = 200;
 
+    /// <summary>The most tasks one scheduled run may add with <c>task add</c>; the hook denies the next one.</summary>
+    public const int MaxTaskAdds = 3;
+
     /// <summary>How long after its start a "running" row is believed dead: the time limit plus this.</summary>
     public static readonly TimeSpan StaleGrace = TimeSpan.FromMinutes(10);
 
@@ -268,7 +271,8 @@ public sealed class ScheduledPromptRunner(
             Model: schedule.Model,
             ExtraFolders: schedule.ExtraWriteFolders.Count == 0 ? null : schedule.ExtraWriteFolders,
             ReadOnlyFolders: hasCli && readOnlyFolders is { Count: > 0 } ? readOnlyFolders : null,
-            Environment: hasCli ? new AgentEnvironment(buildFolder, Path.Combine(buildFolder!, OperatingSystem.IsWindows() ? "autopilot.exe" : "autopilot"), workspaceRoot) : null);
+            Environment: hasCli ? new AgentEnvironment(buildFolder, Path.Combine(buildFolder!, OperatingSystem.IsWindows() ? "autopilot.exe" : "autopilot"), workspaceRoot) : null,
+            CommandLimits: hasCli ? Policy.CommandLimits.For(projectKey!, MaxTaskAdds) : null);
     }
 
     /// <summary>

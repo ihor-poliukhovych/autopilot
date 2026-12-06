@@ -318,6 +318,35 @@ public sealed class PromptScheduleTests : IDisposable
     }
 
     [Fact]
+    public async Task A_scheduled_run_may_add_three_tasks_and_the_fourth_task_add_is_denied()
+    {
+        var request = await CliRequestAsync();
+        var role = request.RoleConfig;
+        var policy = new Autopilot.Core.Policy.ToolPolicy(AgentRole.Implementer, Path.GetFullPath(request.WorkingDirectory), role.AllowedTools, ["**"], [], role.AllowedCommands, 100,
+            Path.Combine(_temp, "limit-" + Guid.NewGuid().ToString("N"), "tool-calls.count"), CommandLimits: request.CommandLimits);
+        Assert.NotNull(request.CommandLimits);
+
+        Autopilot.Core.Policy.ToolCall Call(string command) => new("Bash", System.Text.Json.JsonSerializer.SerializeToElement(new { command }));
+        const string add = "autopilot task add --project demo --label process-improvement Fix the merge abort";
+
+        // Other commands are not counted, and the cap applies to allowed adds only.
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Null(Autopilot.Core.Policy.CommandLimits.Check(Call("autopilot task list --project demo"), policy));
+        }
+
+        for (var i = 1; i <= 3; i++)
+        {
+            Assert.True(Autopilot.Core.Policy.ToolPolicyEvaluator.Evaluate(Call(add), policy, i).Allowed);
+            Assert.Null(Autopilot.Core.Policy.CommandLimits.Check(Call(add), policy));
+        }
+
+        Assert.True(Autopilot.Core.Policy.ToolPolicyEvaluator.Evaluate(Call(add), policy, 4).Allowed);
+        Assert.Contains("at most 3", Autopilot.Core.Policy.CommandLimits.Check(Call(add), policy));
+        Assert.Null(Autopilot.Core.Policy.CommandLimits.Check(Call("autopilot task comment --project demo 5 hi"), policy));
+    }
+
+    [Fact]
     public async Task A_scheduled_request_carries_its_own_out_folder_as_read_only()
     {
         var store = Store();

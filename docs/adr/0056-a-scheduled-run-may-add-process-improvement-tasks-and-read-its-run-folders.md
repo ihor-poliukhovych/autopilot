@@ -24,6 +24,9 @@ with the label `process-improvement`.
   `pool move --require-label process-improvement`. The fixed option is part of the allowed prefix, so it cannot be left
   out, and the tool policy refuses a second `--label` or `--require-label` (also `--label=x`), on top of the rules of
   ADR 0055 against another `--project` or any `--workspace`.
+- At most 3 `task add` calls per run (`ScheduledPromptRunner.MaxTaskAdds`). The policy file carries `CommandLimits` (an
+  allowed line mapped to its cap); the PreToolUse hook counts each allowed call of a capped line in a file next to the
+  tool-call counter (`CommandLimits.Check`) and denies the fourth with exit code 2.
 - `pool add` and `pool move` have a new option `--require-label <label>`: when it is given, the command checks every task
   first and, if one does not exist or lacks the label, prints a message and exits 1 with the pool unchanged.
 - `pool remove`, `pool pause`, `pool resume`, `pool unpark`, `pool clear` and `pool run` stay off the list, so the policy
