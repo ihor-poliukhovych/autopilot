@@ -268,7 +268,11 @@ public static class OutputParser
             return false;
         }
 
-        result = new SelfReview(summary.Trim(), ReadList(json, "testsThatProveIt"), ReadList(json, "doubts"), ReadAtResults(json));
+        var notFixed = ReadList(json, "notFixed").Where(f => !string.IsNullOrWhiteSpace(f)).ToList();
+        result = new SelfReview(summary.Trim(), ReadList(json, "testsThatProveIt"), ReadList(json, "doubts"), ReadAtResults(json))
+        {
+            NotFixed = notFixed.Count > 0 ? notFixed : null,
+        };
         return true;
     }
 

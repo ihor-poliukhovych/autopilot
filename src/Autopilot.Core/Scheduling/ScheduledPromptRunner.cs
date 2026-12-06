@@ -29,8 +29,62 @@ public sealed class ScheduledPromptRunner(
     IReadOnlyList<string>? allowedCommands = null,
     TimeProvider? clock = null,
     Func<PromptSchedule, TimeSpan>? timeLimit = null,
-    PromptScheduleJobs? jobs = null)
+    PromptScheduleJobs? jobs = null,
+    string? buildFolder = null,
+    string? projectKey = null,
+    string? workspaceRoot = null,
+    IReadOnlyList<string>? readOnlyFolders = null)
 {
+    /// <summary>
+    /// The Autopilot commands a scheduled run may use (D-073, extended): reads, a task comment, closing merged tasks and the
+    /// GitHub intake. Nothing that starts a pool, merges, deletes or changes settings. <c>--project</c> is added per run.
+    /// </summary>
+    public static IReadOnlyList<string> CliCommands { get; } =
+    [
+        "autopilot task list",
+        "autopilot task show",
+        "autopilot task comment",
+        "autopilot task close-merged",
+        "autopilot list",
+        "autopilot pool status",
+        "autopilot runs",
+        "autopilot intake github",
+        "autopilot stats",
+        "autopilot pool decisions",
+        "autopilot pool parked",
+    ];
+
+    /// <summary>The label of the tasks the process review writes, and the only label a scheduled run may add or move.</summary>
+    public const string ProcessImprovementLabel = "process-improvement";
+
+    /// <summary>
+    /// Commands with an option fixed in the allowed line (ADR 0057): <c>task add</c> always carries the label, and
+    /// <c>pool add</c> and <c>pool move</c> refuse a task without it (<c>--require-label</c>).
+    /// </summary>
+    public static IReadOnlyList<string> LabelledCliCommands { get; } =
+    [
+        $"autopilot task add --label {ProcessImprovementLabel}",
+        $"autopilot pool add --require-label {ProcessImprovementLabel}",
+        $"autopilot pool move --require-label {ProcessImprovementLabel}",
+    ];
+
+    /// <summary>
+    /// The allowed lines for one project: each command with <c>--project &lt;key&gt;</c> fixed, and the labelled commands with
+    /// the project and then their fixed label option.
+    /// </summary>
+    public static IReadOnlyList<string> CliCommandsFor(string projectKey) =>
+    [
+        .. CliCommands.Select(c => $"{c} --project {projectKey}"),
+        .. LabelledCliCommands.Select(c => InsertProject(c, projectKey)),
+    ];
+
+    // "autopilot task add --label x" becomes "autopilot task add --project <key> --label x".
+    private static string InsertProject(string line, string projectKey)
+    {
+        var at = line.IndexOf(" --", StringComparison.Ordinal);
+        return $"{line[..at]} --project {projectKey}{line[at..]}";
+    }
+
     /// <summary>The tools of a scheduled run. The path guard keeps the file tools inside the repository folder.</summary>
     public static IReadOnlyList<string> Tools { get; } = ["Read", "Grep", "Glob", "Bash", "Write", "Edit", "Skill"];
 
@@ -38,6 +92,9 @@ public sealed class ScheduledPromptRunner(
     public static IReadOnlyList<string> BaseCommands { get; } = ["git status", "git diff", "git log"];
 
     public const int MaxToolCalls = 200;
+
+    /// <summary>The most tasks one scheduled run may add with <c>task add</c>; the hook denies the next one.</summary>
+    public const int MaxTaskAdds = 3;
 
     /// <summary>How long after its start a "running" row is believed dead: the time limit plus this.</summary>
     public static readonly TimeSpan StaleGrace = TimeSpan.FromMinutes(10);
@@ -185,10 +242,18 @@ public sealed class ScheduledPromptRunner(
 
     private AgentRunRequest Request(PromptSchedule schedule, string folder, string preface)
     {
-        var commands = BaseCommands.Concat(allowedCommands ?? []).Distinct(StringComparer.Ordinal).ToList();
+        var hasCli = !string.IsNullOrWhiteSpace(buildFolder) && !string.IsNullOrWhiteSpace(projectKey) && !string.IsNullOrWhiteSpace(workspaceRoot);
+        var commands = BaseCommands.Concat(allowedCommands ?? []).Concat(hasCli ? CliCommandsFor(projectKey!) : []).Distinct(StringComparer.Ordinal).ToList();
         var servers = McpServersOf(repositoryFolder, schedule.McpServers);
         var tools = Tools.Concat(servers.Keys.Select(name => $"mcp__{name}")).ToList();
         var role = new RoleConfig { MaxToolCalls = MaxToolCalls, AllowedTools = tools, AllowedCommands = commands };
+
+        // The path guard takes a read-only folder only as a full path, so the run is told those paths here.
+        if (hasCli && readOnlyFolders is { Count: > 0 })
+        {
+            preface = "Read-only folders you may Read, Grep and Glob (use these full paths; you cannot write there):\n"
+                + string.Join("\n", readOnlyFolders.Select(f => $"- {f}")) + "\n\n---\n\n" + preface;
+        }
 
         // The run folder is in the workspace, outside the repository, so the agent cannot change its own policy.
         // The path guard allows the repository folder ("**" is all of it) and the schedule's extra write folders; the picked
@@ -204,7 +269,10 @@ public sealed class ScheduledPromptRunner(
             Path.Combine(folder, "agent"),
             McpServers: servers.Count == 0 ? null : servers,
             Model: schedule.Model,
-            ExtraFolders: schedule.ExtraWriteFolders.Count == 0 ? null : schedule.ExtraWriteFolders);
+            ExtraFolders: schedule.ExtraWriteFolders.Count == 0 ? null : schedule.ExtraWriteFolders,
+            ReadOnlyFolders: hasCli && readOnlyFolders is { Count: > 0 } ? readOnlyFolders : null,
+            Environment: hasCli ? new AgentEnvironment(buildFolder, Path.Combine(buildFolder!, OperatingSystem.IsWindows() ? "autopilot.exe" : "autopilot"), workspaceRoot) : null,
+            CommandLimits: hasCli ? Policy.CommandLimits.For(projectKey!, MaxTaskAdds) : null);
     }
 
     /// <summary>
