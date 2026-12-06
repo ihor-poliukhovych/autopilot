@@ -417,6 +417,7 @@ public sealed class PipelineLiveStepsTests
         var rule = css[css.IndexOf(".substeps .attempt-head {", StringComparison.Ordinal)..];
         rule = rule[..rule.IndexOf('}', StringComparison.Ordinal)];
         Assert.Contains("white-space: normal", rule, StringComparison.Ordinal);
+        Assert.Contains("justify-content: flex-start", rule, StringComparison.Ordinal); // a short header starts on the left, not centred like a button
         Assert.DoesNotContain("anywhere", css[css.IndexOf(".substeps .attempt-text", StringComparison.Ordinal)..].Split('\n')[0], StringComparison.Ordinal);
     }
 
