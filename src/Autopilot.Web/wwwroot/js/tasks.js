@@ -749,12 +749,9 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
         t.closed ? null : h('button', { type: 'button', class: 'link', onclick: async ev => { await busy(ev.currentTarget, async () => { try { await post(`${base(key)}/pool`, { id: t.id }); toast('Added to the pool.'); } catch (e) { toast(e.message, true); } }); } }, 'Add to pool'),
         h('span', { class: 'task-acts-end' },
           h('button', { type: 'button', class: 'sm', 'data-action': 'edit-task', 'aria-expanded': String(editing), onclick: () => { editing = !editing; load(); } }, 'Edit'),
-          t.closed ? null : h('button', { type: 'button', class: tr ? 'sm' : 'sm primary', 'data-action': tr ? 'triage-task' : 'run-triage', disabled: job?.isActive, onclick: ev => startTriage(ev.currentTarget, key, t.id, load) }, tr ? 'Triage again' : 'Run triage'),
+          t.closed ? null : h('button', { type: 'button', class: 'sm', 'data-action': 'triage-task', disabled: job?.isActive, onclick: ev => startTriage(ev.currentTarget, key, t.id, load) }, tr ? 'Triage again' : 'Triage'),
           h('button', { type: 'button', class: t.closed ? 'sm' : 'sm danger', 'data-action': t.closed ? 'reopen-task' : 'close-task',
             onclick: ev => act(ev.currentTarget, t.closed ? 'reopen' : 'close', t.closed ? 'Task reopened.' : 'Task closed.') }, t.closed ? 'Reopen' : 'Close task'))),
-      !t.closed && !tr
-        ? h('p', { class: 'muted task-next-hint', 'data-part': 'next-hint' }, 'Not triaged yet. Next: press Run triage to check the task, then add it to the pool or start it.')
-        : null,
       h('dl', { class: 'tfacts', 'data-part': 'task-facts' },
         fact('State', t.state, ' · ', h('span', { class: `tt-tri ${pill.cls}` }, h('i', { 'aria-hidden': 'true' }), pill.text),
           tr && tr.stale ? h('span', { class: 'tt-stale-inline' }, tr.rulesChanged ? ' stale: the triage rules changed since triage' : ' stale: the text changed since triage') : null),

@@ -1798,7 +1798,7 @@ public sealed class PoolRunner(
 
                 switch (result.Outcome)
                 {
-                    case var made when DraftOutcomes.Contains(made):
+                    case ImplementOutcome.Published:
                         _options.State?.ClearNotes(id);
                         // All merges share one lock: until it is free the slot shows that it waits, not that it merges.
                         Stage(PoolStages.MergeWait, attempts + 1);

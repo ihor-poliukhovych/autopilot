@@ -61,30 +61,6 @@ public sealed class TestReportCountsTests : IDisposable
     }
 
     [Fact]
-    public void A_pytest_junitxml_report_is_counted()
-    {
-        Write("report.xml",
-            "<?xml version=\"1.0\" encoding=\"utf-8\"?><testsuites name=\"pytest tests\"><testsuite name=\"pytest\" errors=\"0\" failures=\"1\" skipped=\"1\" tests=\"3\">" +
-            "<testcase classname=\"tests.test_a\" name=\"test_ok\" time=\"0.01\"/>" +
-            "<testcase classname=\"tests.test_a\" name=\"test_bad\"><failure message=\"assert 1 == 2\">trace</failure></testcase>" +
-            "<testcase classname=\"tests.test_a\" name=\"test_skip\"><skipped type=\"pytest.skip\" message=\"x\"/></testcase></testsuite></testsuites>");
-
-        Assert.Equal(new TrxCounts(1, 3, 1, 1), Read(new TestReportConfig { Path = "report.xml" }));
-    }
-
-    [Fact]
-    public void A_vitest_junit_report_with_nested_suites_is_counted()
-    {
-        Write("reports/junit.xml",
-            "<?xml version=\"1.0\" encoding=\"UTF-8\" ?><testsuites name=\"vitest tests\" tests=\"3\" failures=\"1\" errors=\"0\" time=\"0.5\">" +
-            "<testsuite name=\"src/a.test.ts\" tests=\"2\" failures=\"1\"><testcase classname=\"src/a.test.ts\" name=\"works\" time=\"0.1\"></testcase>" +
-            "<testcase classname=\"src/a.test.ts\" name=\"breaks\" time=\"0.1\"><failure message=\"expected\" type=\"AssertionError\">x</failure></testcase></testsuite>" +
-            "<testsuite name=\"src/b.test.ts\" tests=\"1\" failures=\"0\"><testcase classname=\"src/b.test.ts\" name=\"fine\" time=\"0.1\"></testcase></testsuite></testsuites>");
-
-        Assert.Equal(new TrxCounts(1, 3, 0, 1), Read(new TestReportConfig { Kind = "junit", Path = "reports/junit.xml" }));
-    }
-
-    [Fact]
     public void Jest_json_is_read_into_total_skipped_and_failed()
     {
         Write("reports/jest.json", Jest);

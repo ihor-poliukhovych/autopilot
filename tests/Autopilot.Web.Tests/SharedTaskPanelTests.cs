@@ -9,10 +9,7 @@ namespace Autopilot.Web.Tests;
 /// </summary>
 public sealed class SharedTaskPanelTests
 {
-    private static JsonElement? RunPanel(string body, string? api = null) => PipelineLiveStepsTests.RunNode(body, api);
-
-    // An api.js that records the posts and has every export the page modules import (tasks.js reaches attachments.js).
-    private const string TriageApi = "export const calls = []; export const get = async () => ({}); export const post = async (url, body) => { calls.push({ url, body }); return {}; }; export const put = async () => ({}); export const del = async () => ({}); export const upload = async () => ({}); export class ApiError extends Error {}";
+    private static JsonElement? RunPanel(string body) => PipelineLiveStepsTests.RunNode(body);
 
     private const string Setup = """
         const { detailPanel, panelTabs, resolveTab, tabFromRest, taskHash } = await import('./pipeline.js');
@@ -48,7 +45,7 @@ public sealed class SharedTaskPanelTests
     public void The_tabs_come_first_then_the_head_with_its_actions_only_outside_the_Task_tab()
     {
         var r = RunPanel(Setup + """
-            const item = { id: 7, title: 'Seven', lastRun: { id: 'r1' }, triage: { verdict: 'agent-ready' } };
+            const item = { id: 7, title: 'Seven', lastRun: { id: 'r1' } };
             let closed = 0;
             const onClose = () => { closed++; };
             const p = detailPanel('k', item, card(), { tab: null }, () => {}, [], async () => {}, { questions: [
@@ -77,33 +74,6 @@ public sealed class SharedTaskPanelTests
         Assert.Equal(0, v.GetProperty("noClose").GetInt32());
         Assert.All(v.GetProperty("sections").EnumerateArray(), x => Assert.Equal("sec", x.GetString()));
         Assert.True(v.GetProperty("sections").GetArrayLength() >= 2);
-    }
-
-    // #597: a task that was never triaged shows a visible Run triage button that calls the triage endpoint.
-    [Fact]
-    public void A_not_triaged_task_shows_Run_triage_which_posts_to_the_triage_endpoint_and_a_triaged_task_does_not()
-    {
-        var r = RunPanel(Setup + """
-            const { calls } = await import('./api.js');
-            const make = item => detailPanel('k', item, card(), { tab: null }, () => {}, [], async () => {}, null, null, { from: 'pipeline', taskTab: taskBody() });
-            const runs = p => find(p, e => e.attrs['data-action'] === 'run-triage');
-            const untriaged = make({ id: 7, title: 'Seven', lastRun: { id: 'r1' } });
-            const triaged = make({ id: 8, title: 'Eight', lastRun: { id: 'r1' }, triage: { verdict: 'agent-ready' } });
-            const btn = runs(untriaged)[0];
-            await btn.listeners.click({ currentTarget: btn });
-            await new Promise(r => setTimeout(r, 50));
-            console.log(JSON.stringify({
-              untriaged: runs(untriaged).map(text),
-              triaged: runs(triaged).length,
-              triagedAgain: find(triaged, e => e.attrs['data-action'] === 'triage-again').length,
-              urls: calls.map(c => c.url),
-            }));
-            """, TriageApi);
-        if (r is not { } v) return;
-        Assert.Equal(["Run triage"], v.GetProperty("untriaged").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal(0, v.GetProperty("triaged").GetInt32());
-        Assert.Equal(1, v.GetProperty("triagedAgain").GetInt32());
-        Assert.Contains("/tasks/7/triage", v.GetProperty("urls").EnumerateArray().Select(x => x.GetString()).Single(u => u!.Contains("triage")));
     }
 
     [Fact]

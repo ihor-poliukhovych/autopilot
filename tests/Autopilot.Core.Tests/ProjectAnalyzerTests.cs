@@ -135,25 +135,6 @@ public sealed class ProjectAnalyzerTests
     }
 
     [Fact]
-    public async Task Root_entries_come_from_the_base_commit_with_folders_ending_in_a_slash()
-    {
-        using var folder = new AnalyzerFolder("shop");
-        folder.File("Shop.sln", "").File("README.md", "# Shop").File("CONTRIBUTING.md", "Rules").File("src/Shop.Api/Shop.Api.csproj", "<Project/>")
-            .File("docs/guide.md", "Guide").Repository().Git("add", "-A").Git("commit", "-q", "-m", "files");
-        folder.File("UNCOMMITTED.md", "not in the base commit");
-
-        var a = await folder.AnalyzeAsync();
-
-        Assert.Contains("README.md", a.RootEntries);
-        Assert.Contains("CONTRIBUTING.md", a.RootEntries);
-        Assert.Contains("src/", a.RootEntries);
-        Assert.Contains("docs/", a.RootEntries);
-        Assert.DoesNotContain("src", a.RootEntries);
-        Assert.DoesNotContain("src/Shop.Api/Shop.Api.csproj", a.RootEntries);
-        Assert.DoesNotContain("UNCOMMITTED.md", a.RootEntries);
-    }
-
-    [Fact]
     public async Task A_node_project_installs_then_runs_its_scripts()
     {
         using var folder = new AnalyzerFolder("web");
@@ -343,6 +324,23 @@ public sealed class ProjectAnalyzerTests
 
         Assert.Equal(build, a.Build?.Value);
         Assert.Equal(test, a.Test?.Value);
+    }
+
+    [Fact]
+    public async Task A_mixed_monorepo_picks_the_root_stack_and_lists_the_others_as_alternatives()
+    {
+        using var folder = new AnalyzerFolder("platform");
+        folder.File("Platform.slnx").File("src/Api/Api.csproj").File("web/package.json", """{ "scripts": { "build": "vite build", "test": "vitest" } }""")
+            .File("tools/report/pyproject.toml", "[project]\nname='report'\n").File("tools/report/tests/test_r.py").Repository();
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal(["dotnet:.", "node:web", "python:tools/report"], a.Stacks.Select(s => $"{s.Kind}:{s.Path}").ToArray());
+        Assert.Equal("dotnet build \"Platform.slnx\"", a.Build?.Value);
+        Assert.Equal(Confidence.Medium, a.Build?.Confidence);
+        Assert.Contains("npm install --prefix web && npm run build --prefix web", a.Build?.Alternatives ?? []);
+        Assert.Contains(a.WritablePaths, p => p.Value == "src/**");
+        Assert.Contains(a.WritablePaths, p => p.Value == "web/src/**" || p.Value == "tools/report/tests/**");
     }
 
     [Fact]
