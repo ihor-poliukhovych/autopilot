@@ -227,8 +227,17 @@ public sealed class PipelinePoolTasks(
         return Task.FromResult<IReadOnlyList<string>?>(ids);
     }
 
-    public Task<bool> RewriteAsync(string workItemId, string title, string body, CancellationToken ct) =>
-        Task.FromResult(WorkspaceTask(workItemId) is { } task && tasks!.Update(task.Number, title, body, "pool master"));
+    public Task<bool> RewriteAsync(string workItemId, string title, string body, CancellationToken ct)
+    {
+        var rewritten = WorkspaceTask(workItemId) is { } task && tasks!.Update(task.Number, title, body, "pool master");
+        if (rewritten)
+        {
+            // ADR 0059: the new text starts from the base branch; the kept attempts of the old text stay as a reference.
+            FreshStart.Mark(RunFolder(workItemId), "The pool master rewrote the task as a simpler one (budget end).");
+        }
+
+        return Task.FromResult(rewritten);
+    }
 
     public Task<bool> CloseAsync(string workItemId, string reason, CancellationToken ct)
     {

@@ -835,6 +835,18 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     }
 
     /// <summary>
+    /// Gives back the newest run of a task that <see cref="CountAgentRun"/> reserved for <paramref name="kind"/>, when the
+    /// agent never got to work (a usage limit, ADR 0059). True when a run was removed.
+    /// </summary>
+    public bool ReleaseAgentRun(string workItemId, string kind)
+    {
+        using var connection = workspace.Open();
+        return Db.Execute(connection,
+            "DELETE FROM pool_agent_runs WHERE rowid = (SELECT rowid FROM pool_agent_runs WHERE project_key = $k AND work_item_id = $i AND kind = $kind ORDER BY started_at DESC, rowid DESC LIMIT 1)",
+            ("$k", projectKey), ("$i", workItemId), ("$kind", kind)) > 0;
+    }
+
+    /// <summary>
     /// When the budget of <paramref name="max"/> agent runs in 24 hours has room again: the moment the oldest run
     /// that still counts leaves the window. Null while there is room now.
     /// </summary>

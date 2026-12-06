@@ -358,10 +358,19 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         Directory.CreateDirectory(runFolder);
         // How far an earlier run that did not finish got. It counts only for the same task text, and only when a retry continues.
         var textHash = TriageStore.TextHash(item);
-        var saved = _config.Pool.Retry.Continue ? await RunCheckpoint.LoadAsync(runFolder, ct).ConfigureAwait(false) : null;
+        var stored = await RunCheckpoint.LoadAsync(runFolder, ct).ConfigureAwait(false);
+        var saved = _config.Pool.Retry.Continue ? stored : null;
         if (saved?.TextHash != textHash)
         {
             saved = null;
+        }
+
+        // ADR 0059: the pool master rewrote the task as a simpler one with a fresh budget, and the text differs from the one
+        // the last attempt worked on (or no checkpoint is left): the new attempt starts from the base branch.
+        var freshStart = FreshStart.IsMarked(runFolder) && stored?.TextHash != textHash;
+        if (!freshStart)
+        {
+            FreshStart.Clear(runFolder);
         }
 
         var previousFindings = ReadPreviousFindings(Path.Combine(runFolder, "REJECTED.md"));
@@ -384,6 +393,12 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             saved = new RunCheckpoint(textHash) { ImplementedHead = delta.Record.GatedHead, SelfReview = delta.Record.SelfReview, ReviewRound = delta.Record.ReviewRound + 1 };
         }
 
+        if (freshStart && delta is null)
+        {
+            // The findings of the old text's attempts do not belong to the rewritten task.
+            previousFindings = [];
+        }
+
         var worktree = Path.Combine(options.WorktreeRoot, id);
         await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
         CreatedWorktree created;
@@ -398,7 +413,12 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
         else
         {
-            created = await CreateWorktreeAsync(run, branch, baseCommit, worktree, runFolder, context, previousFindings, saved, ct, delta).ConfigureAwait(false);
+            // A delta attempt (ADR 0056) keeps its kept branch: the gated head is on it.
+            created = await CreateWorktreeAsync(run, branch, baseCommit, worktree, runFolder, context, previousFindings, saved, ct, delta, freshStart && delta is null).ConfigureAwait(false);
+            if (created.Failure is null)
+            {
+                FreshStart.Clear(runFolder);
+            }
         }
 
         if (delta is not null && created.Retry is null)
@@ -416,7 +436,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         if (created.Failure is not null)
         {
-            return new ImplementResult(id, ImplementOutcome.Failed, created.Failure, branch, runFolder);
+            return new ImplementResult(id, ImplementOutcome.Failed, created.Failure, branch, runFolder) { BaseRedReason = created.BaseRed ? created.Failure : null };
         }
 
         DeleteIfExists(Path.Combine(runFolder, "REJECTED.md"));
@@ -655,7 +675,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     // Resolved: an agent resolved a conflict with the base; CheckFailed: build or tests failed after that.
     // Failure: the agent could not run, so the run ends and the kept branch waits for the next one.
     private sealed record CreatedWorktree(
-        PromptLibrary.RetryContinuation? Retry, RunCheckpoint? Saved, bool Resolved = false, bool CheckFailed = false, string? Failure = null, bool FromGreen = false);
+        PromptLibrary.RetryContinuation? Retry, RunCheckpoint? Saved, bool Resolved = false, bool CheckFailed = false, string? Failure = null, bool FromGreen = false, bool BaseRed = false);
 
     /// <summary>
     /// Creates the worktree and the attempt branch. A retry (pool.retry.continue, a kept attempt branch)
@@ -665,13 +685,29 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// </summary>
     private async Task<CreatedWorktree> CreateWorktreeAsync(
         StepRun run, string branch, string baseCommit, string worktree, string runFolder, ProjectContext context,
-        IReadOnlyList<string> findings, RunCheckpoint? saved, CancellationToken ct, DeltaRun? delta = null)
+        IReadOnlyList<string> findings, RunCheckpoint? saved, CancellationToken ct, DeltaRun? delta = null, bool freshStart = false)
     {
         var id = run.Id;
         if (saved is { RedTestUnfinished: true })
         {
             // Half-written red tests must not pass for the red tests: the red-test step runs again on a clean start.
             saved = null;
+        }
+        else if (freshStart)
+        {
+            // ADR 0059: the task was rewritten with a fresh budget. The kept attempt branches belong to the old text; they stay
+            // unchanged as a reference and the new attempt starts from the base branch.
+            saved = null;
+            DeleteIfExists(Path.Combine(runFolder, GreenCommitFileName));
+            var latest = 0;
+            while (await _git.BranchExistsAsync($"{branch}-attempt-{latest + 1}", ct).ConfigureAwait(false))
+            {
+                latest++;
+            }
+
+            Write(latest > 0
+                ? $"{id}: the task was rewritten as a simpler one with a fresh budget: the attempt starts from {_config.BaseBranch}, not from {branch}-attempt-{latest}; the attempt branches of the old text stay unchanged as a reference"
+                : $"{id}: the task was rewritten as a simpler one with a fresh budget: the attempt starts from {_config.BaseBranch}");
         }
         else if (_config.Pool.Retry.Continue || delta is not null)
         {
@@ -695,6 +731,13 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                     start = green;
                     fromGreen = true;
                     Write($"{id}: starting from the last green commit {green[..Math.Min(12, green.Length)]} of {kept}; the later commits stay on {kept}");
+                }
+
+                // ADR 0059: a kept branch that changed files outside the task's paths is not merged with the base: it is rebuilt.
+                if (delta is null
+                    && await RebuildWithoutOutsideFilesAsync(run, branch, kept, start, attempt, baseCommit, worktree, runFolder, findings, ct).ConfigureAwait(false) is { } rebuilt)
+                {
+                    return rebuilt;
                 }
 
                 await _git.AddWorktreeAsync(worktree, branch, start, ct).ConfigureAwait(false);
@@ -733,7 +776,16 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                         return new CreatedWorktree(null, saved, Failure: setupFailure);
                     }
 
-                    var failed = resolved ? await CheckAfterMergeAsync(id, worktree, runFolder, ct).ConfigureAwait(false) : null;
+                    var mergeCheck = resolved ? await CheckAfterMergeAsync(id, worktree, runFolder, branch, baseCommit, ct).ConfigureAwait(false) : new MergeCheck(null);
+                    if (mergeCheck.BaseRed is { } baseRed)
+                    {
+                        // No attempt is used: the kept branch stays as it was, and the new branch is dropped.
+                        await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
+                        await _git.DeleteBranchAsync(branch, ct).ConfigureAwait(false);
+                        return new CreatedWorktree(null, saved, Failure: baseRed, BaseRed: true);
+                    }
+
+                    var failed = mergeCheck.Finding;
                     IReadOnlyList<string> open = failed is null ? findings : [.. findings, failed];
                     return new CreatedWorktree(new PromptLibrary.RetryContinuation(attempt, open, Interrupted: saved is not null), saved, resolved, failed is not null, FromGreen: fromGreen);
                 }
@@ -757,6 +809,82 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         return new CreatedWorktree(null, saved);
+    }
+
+    // The paths the task may change: the Paths a person declared in the text, else what triage expects. Empty when neither is known.
+    private static IReadOnlyList<string> AllowedPaths(StepRun run)
+    {
+        var declared = Pool.PoolTaskHints.PathsFrom(run.Item.Body);
+        return declared.Count > 0 ? declared : run.Triage?.WritePaths ?? [];
+    }
+
+    /// <summary>
+    /// ADR 0059. When the kept branch's diff against its merge base with the base touches files outside the task's paths,
+    /// the base is not merged into it (the old code of the 13-file attempt kept conflicting, task 685). The branch is
+    /// rebuilt: a worktree from the base commit with only the changes to allowed files taken over from the kept branch.
+    /// Null when nothing is outside the paths, the paths are unknown, or the rebuild could not be done (the normal merge then runs).
+    /// </summary>
+    private async Task<CreatedWorktree?> RebuildWithoutOutsideFilesAsync(
+        StepRun run, string branch, string kept, string start, int attempt, string baseCommit, string worktree, string runFolder,
+        IReadOnlyList<string> findings, CancellationToken ct)
+    {
+        var id = run.Id;
+        var allowed = AllowedPaths(run);
+        if (allowed.Count == 0 || await _git.MergeBaseAsync(start, baseCommit, ct).ConfigureAwait(false) is not { } mergeBase)
+        {
+            return null;
+        }
+
+        var changes = await _git.GetChangesAsync(mergeBase, start, ct).ConfigureAwait(false);
+        bool Allowed(string path) => Autopilot.Core.Paths.GlobMatcher.IsMatch(path, allowed);
+        var dropped = changes
+            .SelectMany(c => c.OldPath is { Length: > 0 } old ? new[] { c.Path, old } : [c.Path])
+            .Where(p => !Allowed(p)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        if (dropped.Count == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            await _git.AddWorktreeAsync(worktree, branch, baseCommit, ct).ConfigureAwait(false);
+            foreach (var change in changes.Where(c => Allowed(c.Path)))
+            {
+                var args = change.Kind == Gate.FileChangeKind.Deleted
+                    ? new[] { "rm", "-q", "--ignore-unmatch", "--", change.Path }
+                    : ["checkout", start, "--", change.Path];
+                if (!(await GitClient.RunAsync(worktree, args, ct).ConfigureAwait(false)).Succeeded)
+                {
+                    throw new GitException($"git {args[0]} of {change.Path} failed while rebuilding {branch}");
+                }
+
+                if (change.Kind == Gate.FileChangeKind.Renamed && change.OldPath is { Length: > 0 } old && Allowed(old))
+                {
+                    await GitClient.RunAsync(worktree, ["rm", "-q", "--ignore-unmatch", "--", old], ct).ConfigureAwait(false);
+                }
+            }
+
+            await _git.CommitAllOrEmptyAsync(worktree, $"Rebuild {branch} from {_config.BaseBranch}: only the changes to the task's paths of {kept}", ct, dropRunOutput: true).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is GitException or IOException)
+        {
+            Write($"{id}: the rebuild of {branch} without the files outside the task's paths failed ({ex.Message}); the base is merged as usual");
+            await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
+            await _git.DeleteBranchAsync(branch, ct).ConfigureAwait(false);
+            return null;
+        }
+
+        var list = string.Join(", ", dropped);
+        Write($"{id}: {kept} changed files outside the task's paths, so {_config.BaseBranch} is not merged into it: {branch} is rebuilt from {_config.BaseBranch} with only the changes to allowed files. Dropped: {list}. {kept} keeps the earlier work unchanged");
+        if (await RunWorktreeSetupAsync(id, worktree, runFolder, ct).ConfigureAwait(false) is { } setupFailure)
+        {
+            await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
+            await _git.DeleteBranchAsync(branch, ct).ConfigureAwait(false);
+            return new CreatedWorktree(null, null, Failure: setupFailure);
+        }
+
+        IReadOnlyList<string> open = [.. findings, $"The earlier attempt changed files outside this task's paths; they were dropped and only the changes to allowed files were kept: {list}. Do not change those files."];
+        return new CreatedWorktree(new PromptLibrary.RetryContinuation(attempt, open), null);
     }
 
     /// <summary>File in the run folder with the output of <c>commands.setup</c> run in the worktree.</summary>
@@ -838,7 +966,11 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     // Build and tests after a resolved conflict. Null when they pass, else the finding for the next implementer round:
     // the work may have been unfinished before the merge, so a red result is no reason to throw it away.
-    private async Task<string?> CheckAfterMergeAsync(string id, string worktree, string runFolder, CancellationToken ct)
+    // ADR 0059: when the tests fail only in files the task did not touch, the same tests are run once on a clean base worktree.
+    // BaseRed is set when base fails the same way: no attempt is used and the task is parked.
+    private sealed record MergeCheck(string? Finding, string? BaseRed = null);
+
+    private async Task<MergeCheck> CheckAfterMergeAsync(string id, string worktree, string runFolder, string branch, string baseCommit, CancellationToken ct)
     {
         foreach (var (name, command) in new[] { ("build", _config.Commands?.Build), ("test", _config.Commands?.Test) })
         {
@@ -853,13 +985,78 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             {
                 var file = Path.Combine(runFolder, $"merge-{name}.txt");
                 await File.WriteAllTextAsync(file, result.Output, ct).ConfigureAwait(false);
+                if (name == "test" && await BaseFailsTheSameAsync(id, branch, baseCommit, command.Trim(), result.Output, runFolder, ct).ConfigureAwait(false) is { } red)
+                {
+                    return new MergeCheck(null, red);
+                }
+
                 var finding = $"After a merge conflict with {_config.BaseBranch} was resolved, the {name} command failed. Fix it (output in {file}).";
                 Write($"{id}: {finding}");
-                return finding;
+                return new MergeCheck(finding);
             }
         }
 
-        return null;
+        return new MergeCheck(null);
+    }
+
+    // The tests of a failed run after the merge are all in files the task did not touch: run them once on a clean base
+    // worktree. Returns the park reason when base fails the same way, else null (the failure counts as before).
+    private async Task<string?> BaseFailsTheSameAsync(string id, string branch, string baseCommit, string testCommand, string output, string runFolder, CancellationToken ct)
+    {
+        var failed = FailedTestNames.Parse(output);
+        if (failed.Count == 0)
+        {
+            return null;
+        }
+
+        var touched = (await _git.GetChangesAsync(baseCommit, branch, ct).ConfigureAwait(false))
+            .SelectMany(c => c.OldPath is { Length: > 0 } old ? new[] { c.Path, old } : [c.Path]).ToList();
+        if (failed.Any(t => FailedTestNames.InTouchedFile(t, touched)))
+        {
+            return null;
+        }
+
+        Write($"{id}: the failed tests are in files the task did not touch ({string.Join(", ", failed.Take(5))}{(failed.Count > 5 ? ", ..." : string.Empty)}); running them once on a clean {_config.BaseBranch} worktree. This uses no attempt");
+        var baseTree = Path.Combine(options.WorktreeRoot, id + "-base-check");
+        await RemoveWorktreeIfPresentAsync(baseTree).ConfigureAwait(false);
+        try
+        {
+            await _git.AddDetachedWorktreeAsync(baseTree, baseCommit, ct).ConfigureAwait(false);
+            if (await RunWorktreeSetupAsync(id, baseTree, runFolder, ct).ConfigureAwait(false) is not null)
+            {
+                return null;
+            }
+
+            var command = _config.Commands?.Build is { Length: > 0 } build && !string.IsNullOrWhiteSpace(build) ? build.Trim() : null;
+            if (command is not null && !(await RunCommandAsync(command, baseTree, ct).ConfigureAwait(false)).Succeeded)
+            {
+                // Base does not even build: that is red as well, but not "the same way".
+                return null;
+            }
+
+            var rerun = (Facts.TrxTestCounts.RetryCommand(testCommand, failed) is { } filtered
+                ? await RunCommandAsync(filtered, baseTree, ct).ConfigureAwait(false)
+                : null) ?? await RunCommandAsync(testCommand, baseTree, ct).ConfigureAwait(false);
+            var baseFailed = FailedTestNames.Parse(rerun.Output);
+            if (rerun.Succeeded || !failed.All(t => baseFailed.Contains(t, StringComparer.Ordinal)))
+            {
+                Write($"{id}: {_config.BaseBranch} does not fail the same way, so the failure counts as before");
+                return null;
+            }
+
+            var reason = $"The base is red: after {_config.BaseBranch} was merged, {failed.Count} test(s) failed in files this task did not touch ({string.Join(", ", failed.Take(5))}{(failed.Count > 5 ? ", ..." : string.Empty)}), and they fail the same way on a clean {_config.BaseBranch} worktree. No attempt was used. Fix {_config.BaseBranch}, then put the task back.";
+            Write($"{id}: {reason}");
+            return reason;
+        }
+        catch (Exception ex) when (ex is GitException or IOException)
+        {
+            Write($"{id}: the clean {_config.BaseBranch} worktree could not be checked ({ex.Message}); the failure counts as before");
+            return null;
+        }
+        finally
+        {
+            await RemoveWorktreeIfPresentAsync(baseTree).ConfigureAwait(false);
+        }
     }
 
     // The bullet lines under "## Findings" and "## Reviewer findings" of a rejected run's REJECTED.md.
