@@ -93,6 +93,10 @@ export async function renderTaskTab(ctx, id, changed, { tree = null, open = null
   return renderDetail(ctx, id, changed, { inPanel: true, titles: treeTitles(t), open });
 }
 
+/** Closes the open ⋯ menu of the group panel; a click anywhere else on the page calls it. */
+let closeGroupMenu = null;
+globalThis.document?.addEventListener?.('click', () => closeGroupMenu?.());
+
 /** A group's Task tab: description, progress, direct children and the group buttons (the panel shows number and title). */
 async function renderGroupPanel(ctx, group, tree, select, changed) {
   const { view, key } = ctx;
@@ -183,28 +187,58 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
     } catch (e) { toast(e.message, true); }
   };
 
+  // D-087: the bar says the progress and offers one next step; the rest of the actions sit under ⋯ (docs/knowledge/ui/panel-actions.md).
+  const ready = c.ready ?? 0;
+  const open = c.open ?? 0;
+  const parts = [`${ready} of ${total} ready`];
+  if (c.done > 0) parts.push(`${c.done} merged`);
+  if (c.needsYou > 0) parts.push(`${c.needsYou} waits on you`);
+  const pct = n => `${total ? (100 * n / total).toFixed(1) : 0}%`;
+  const seg = (n, name) => h('i', { class: `group-seg ${name}`, style: `width:${pct(n)}` });
+  const progressBar = h('div', { class: 'group-bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(c.done + ready + c.needsYou) },
+    seg(c.done, 'is-merged'), seg(ready, 'is-ready'), seg(c.needsYou, 'is-waits'));
+
+  const menuItems = [];
+  const menuBox = h('div', { class: 'group-menu', role: 'menu', 'aria-label': 'More actions for this group', hidden: true });
+  menuBox.hidden = true;
+  const moreButton = h('button', { type: 'button', class: 'bt i', 'data-action': 'group-more', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: 'More actions', 'aria-label': 'More actions' }, '⋯');
+  const setMenu = on => { menuBox.hidden = !on; moreButton.setAttribute('aria-expanded', String(on)); closeGroupMenu = on ? () => setMenu(false) : null; };
+  moreButton.addEventListener('click', ev => { ev?.stopPropagation?.(); setMenu(menuBox.hidden); });
+  for (const [label, action, run] of [
+    ['New sub-group', 'new-sub-group', () => openForm('New sub-group', false, (t) => createIn(t, ''))],
+    ['Move group…', 'move-group', openMove]]) {
+    const item = h('button', { type: 'button', role: 'menuitem', class: 'bt g group-menu-item', 'data-action': action, onclick: () => { setMenu(false); run(); } }, label);
+    menuItems.push(item);
+    menuBox.append(item);
+  }
+
+  const stateOf = ch => (ch.closed || ch.status === 'done') ? ['merged', 'is-merged']
+    : ch.ready ? ['ready', 'is-ready']
+    : ch.status === 'needs you' ? ['waits on you', 'is-waits']
+    : ch.status === 'in progress' ? ['running', 'is-running']
+    : ['not triaged', 'is-idle'];
+
   holder.append(
     h('div', { class: 'row' }, h('span', { class: 'chip tree-kind' }, group.kind || 'group')),
     h('div', { class: 'card stack' },
-      h('p', { class: 'prewrap group-description' }, description ? descriptionNodes(description, key) : 'No description.'),
-      h('div', { class: 'row' },
-        h('span', { class: 'tree-progress group-progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(c.done) },
-          h('span', { class: 'tree-progress-fill', style: `width:${total ? Math.round(100 * c.done / total) : 0}%` })),
-        h('span', { class: 'muted small' }, `${c.done} of ${total}`))),
-    h('div', { class: 'row group-actions' },
-      h('button', { type: 'button', class: 'bt p', onclick: () => openForm('New task in this group', true, createIn) }, '+ New task in this group'),
-      h('button', { type: 'button', class: 'bt', onclick: () => openForm('New sub-group', false, (t) => createIn(t, '')) }, '+ New sub-group'),
-      h('button', { type: 'button', class: 'bt', onclick: openMove }, 'Move group...'),
-      h('button', { type: 'button', class: 'bt', 'data-action': 'run-pool-group', onclick: openRunSummary }, 'Run pool for this group')),
+      h('p', { class: 'prewrap group-description' }, description ? descriptionNodes(description, key) : 'No description.')),
+    h('div', { class: 'nb group-bar-row', 'data-part': 'group-bar' },
+      h('div', { class: 'group-bar-text' }, h('b', { 'data-part': 'group-progress-line' }, parts.join(' · ')), progressBar),
+      h('div', { class: 'group-bar-acts group-actions' },
+        h('button', { type: 'button', class: 'bt p', 'data-action': 'run-pool-group', disabled: open === 0, title: 'Add every open task of this group to the pool and run it', onclick: openRunSummary }, `Run ${open} open`),
+        h('span', { class: 'group-more' }, moreButton, menuBox))),
     form,
     h('section', { class: 'card stack', 'data-part': 'group-children' },
       h('h2', {}, 'Inside this group'),
-      group.children.length
-        ? group.children.map(ch => h('button', { type: 'button', class: 'group-child', 'data-id': String(ch.id), onclick: () => select(ch.id) },
+      group.children.length ? null : h('p', { class: 'muted' }, 'Nothing in this group yet.'),
+      group.children.map(ch => {
+        const [word, cls] = stateOf(ch);
+        return h('button', { type: 'button', class: 'group-child', 'data-id': String(ch.id), onclick: () => select(ch.id) },
           h('span', { class: 'inbox-id' }, `#${ch.id}`),
           h('span', { class: 'tree-title' }, ch.title),
-          h('span', { class: `tree-status status-${ch.status.replace(/ /g, '-')}` }, ch.status)))
-        : h('p', { class: 'muted' }, 'Nothing in this group yet.')));
+          h('span', { class: `group-state ${cls}`, 'data-part': 'group-child-state' }, word));
+      }),
+      h('button', { type: 'button', class: 'bt g group-child group-add', 'data-action': 'add-task-to-group', onclick: () => openForm('New task in this group', true, createIn) }, '+ Add a task to this group')));
 }
 
 // The segmented triage filter (task 646): plain words; a verdict from older rules is the small refresh mark of the row, not a segment.

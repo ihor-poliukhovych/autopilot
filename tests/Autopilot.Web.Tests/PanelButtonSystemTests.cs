@@ -39,7 +39,7 @@ public sealed class PanelButtonSystemTests
         // The items of the next-step bar's ⋯ menu (.mi, nextbar.js, D-087) are menu rows, not buttons of the .bt system.
         const notBt = root => find(root, e => e.tag === 'button' && e.attrs.role !== 'tab' && !classes(e).includes('bt') && !classes(e).includes('mi')).map(e => `button.${classes(e).join('.')} "${text(e)}"`);
         const parentOf = (root, el) => find(root, e => (e.kids || []).includes(el))[0];
-        const taskTab = async id => { const view = h('div', {}); await renderTaskTab({ view, key: 'k' }, id, null, { tree: [{ id: 5, title: 'A group', counts: { done: 1, inProgress: 0, needsYou: 1, notStarted: 1 }, children: [] }] }); return view; };
+        const taskTab = async id => { const view = h('div', {}); await renderTaskTab({ view, key: 'k' }, id, null, { tree: [{ id: 5, title: 'A group', counts: { done: 1, inProgress: 0, needsYou: 1, notStarted: 1, ready: 1, open: 2 }, children: [] }] }); return view; };
         const panel = async (item, tab, view, extra = {}) => detailPanel('k', item, card(), { tab }, () => {}, [], async () => {}, null, null, { from: 'tasks', taskTab: view, hash: null, onClose: () => {}, ...extra });
         const items = [
           { id: 7, title: 'Seven', lastRun: { id: 'r', branch: 'autopilot/7' }, triage: { label: 'agent-ready' } },
@@ -130,6 +130,68 @@ public sealed class PanelButtonSystemTests
             Assert.True(v.GetProperty(step).GetProperty("plain").GetArrayLength() == 0, step + ": " + v.GetProperty(step).GetProperty("plain"));
         }
         Assert.Equal(["bt p"], v.GetProperty("run").GetProperty("confirm").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    private const string GroupView = """
+        const tree = [{ id: 5, title: 'A group', counts: { done: 1, inProgress: 0, needsYou: 1, notStarted: 2, ready: 2, open: 3 }, children: [
+          { id: 6, title: 'Merged one', status: 'done', closed: true, children: [] },
+          { id: 7, title: 'Ready one', status: 'not started', ready: true, children: [] },
+          { id: 8, title: 'Asks you', status: 'needs you', children: [] }] }];
+        const view = h('div', {});
+        await renderTaskTab({ view, key: 'k' }, 5, null, { tree });
+        const hasClass = (e, c) => classes(e).includes(c);
+        const inside = (root, e) => find(root, x => x === e).length > 0;
+        """;
+
+    [Fact]
+    public void Run_N_open_is_the_only_primary_button_of_the_group_panel_and_opens_the_run_summary()
+    {
+        var r = Run(GroupView + """
+            const primaries = buttonsOf(view).filter(e => hasClass(e, 'bt') && hasClass(e, 'p'));
+            const run = primaries[0];
+            const before = find(view, e => e.attrs['data-part'] === 'group-run-summary').length;
+            run.listeners.click({ currentTarget: run });
+            await new Promise(r => setTimeout(r, 50));
+            const after = find(view, e => e.attrs['data-part'] === 'group-run-summary').length;
+            const addRow = find(view, e => e.attrs['data-part'] === 'group-children')[0];
+            console.log(JSON.stringify({ count: primaries.length, label: text(run), action: run.attrs['data-action'], before, after,
+              line: text(find(view, e => e.attrs['data-part'] === 'group-progress-line')[0]),
+              states: find(view, e => e.attrs['data-part'] === 'group-child-state').map(text),
+              lastRow: text(find(addRow, e => e.tag === 'button').at(-1)),
+              segments: find(view, e => hasClass(e, 'group-seg')).map(e => classes(e).join(' ')) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(1, v.GetProperty("count").GetInt32());
+        Assert.Equal("Run 3 open", v.GetProperty("label").GetString());
+        Assert.Equal("run-pool-group", v.GetProperty("action").GetString());
+        Assert.Equal(0, v.GetProperty("before").GetInt32());
+        Assert.Equal(1, v.GetProperty("after").GetInt32());
+        Assert.Equal("2 of 4 ready · 1 merged · 1 waits on you", v.GetProperty("line").GetString());
+        Assert.Equal(["merged", "ready", "waits on you"], v.GetProperty("states").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal("+ Add a task to this group", v.GetProperty("lastRow").GetString());
+        Assert.Equal(["group-seg is-merged", "group-seg is-ready", "group-seg is-waits"], v.GetProperty("segments").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
+    public void New_sub_group_and_Move_group_are_reachable_only_from_the_more_menu()
+    {
+        var r = Run(GroupView + """
+            const menu = find(view, e => hasClass(e, 'group-menu'))[0];
+            const named = label => buttonsOf(view).filter(e => text(e) === label);
+            const outside = buttonsOf(view).filter(e => !inside(menu, e)).map(text);
+            console.log(JSON.stringify({ menuItems: buttonsOf(menu).map(text), outside,
+              sub: named('New sub-group').length, move: named('Move group…').length,
+              oldButtons: buttonsOf(view).map(text).filter(t => /New task in this group|^\+ New sub-group|Move group\.\.\.|Run pool for this group/.test(t)),
+              more: find(view, e => e.attrs['data-action'] === 'group-more').map(text) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(["New sub-group", "Move group…"], v.GetProperty("menuItems").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(1, v.GetProperty("sub").GetInt32());
+        Assert.Equal(1, v.GetProperty("move").GetInt32());
+        Assert.DoesNotContain("New sub-group", v.GetProperty("outside").EnumerateArray().Select(x => x.GetString()));
+        Assert.DoesNotContain("Move group…", v.GetProperty("outside").EnumerateArray().Select(x => x.GetString()));
+        Assert.Empty(v.GetProperty("oldButtons").EnumerateArray());
+        Assert.Equal(["⋯"], v.GetProperty("more").EnumerateArray().Select(x => x.GetString()));
     }
 
     [Fact]
