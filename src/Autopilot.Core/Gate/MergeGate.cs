@@ -8,6 +8,20 @@ public static class MergeGate
     /// <summary>Paths no agent may change, whatever the config says.</summary>
     public static IReadOnlyList<string> ProtectedPaths { get; } = [".autopilot/**"];
 
+    /// <summary>
+    /// Built-in paths that always need a person to review (ADR 0058). Agents may still change them;
+    /// the gate only adds a high-risk finding. This is the one place to change the list.
+    /// </summary>
+    public static IReadOnlyList<string> NeedsPersonPaths { get; } =
+    [
+        "CLAUDE.md",
+        "AGENTS.md",
+        ".claude/**",
+        ".github/workflows/**",
+        ".gitattributes",
+        "src/Autopilot.Core/Prompts/*.md",
+    ];
+
     private const int MaxNamesInMessage = 10;
 
     public static GateDecision Evaluate(GateInput input, AutopilotConfig config)
@@ -77,6 +91,13 @@ public static class MergeGate
         {
             findings.Add(new("paths.risk",
                 $"Changed high-risk files; a person must review: {Names(riskHits)}.", HighRisk: true));
+        }
+
+        var needsPersonHits = touched.Where(p => GlobMatcher.IsMatch(p, NeedsPersonPaths)).ToList();
+        if (needsPersonHits.Count > 0)
+        {
+            findings.Add(new("paths.needs-person",
+                $"Changed files that always need a person to review: {Names(needsPersonHits)}.", HighRisk: true));
         }
 
         var symlinks = changes.Where(c => c.IsSymlink).Select(c => GlobMatcher.Normalize(c.Path)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
