@@ -940,6 +940,39 @@ public sealed class PoolUnattendedTests : IDisposable
     }
 
     [Fact]
+    public async Task An_answered_question_put_back_in_the_pool_stops_counting_for_you_and_the_held_task_starts()
+    {
+        _config = new PoolConfig { Unattended = false, Concurrency = 2, MaxWaitingForYou = 1 };
+        Add("1", "2", "3");
+        var gate = new TaskCompletionSource();
+        var calls1 = 0;
+        var run = RunAsync(async id =>
+        {
+            switch (id)
+            {
+                case "1" when Interlocked.Increment(ref calls1) == 1:
+                    return Result(id, ImplementOutcome.NotReady, "needs-human");
+                case "2":
+                    // Task 2 keeps the run going while task 1 waits for an answer and task 3 is held.
+                    await gate.Task;
+                    break;
+            }
+
+            return Result(id, ImplementOutcome.Published);
+        });
+
+        await WaitForSlotAsync("3", d => d.StartsWith(PoolWaiting.ReviewLimitPrefix, StringComparison.Ordinal), run);
+
+        // The person answers task 1, so it is back in the pool: it no longer waits for them and task 3 starts.
+        Add("1");
+        gate.SetResult();
+        var result = await run;
+
+        Assert.Equal(["1", "2", "3"], result.Done.Select(d => d.WorkItemId).Order(StringComparer.Ordinal));
+        Assert.Empty(result.NeedsHuman);
+    }
+
+    [Fact]
     public void A_slot_with_the_review_limit_wait_text_is_a_pool_wait_that_does_not_count_for_you()
     {
         var slot = new PoolSlot("1", "waiting", PoolWaiting.ReviewLimitText(3, 3), _clock.GetUtcNow());
