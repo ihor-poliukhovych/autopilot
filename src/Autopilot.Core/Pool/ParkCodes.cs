@@ -112,6 +112,12 @@ public enum ParkCode
 
     /// <summary>The task's budget is used up and the master split it into subtasks, which are in the pool. The task waits for them.</summary>
     BudgetSplit,
+
+    /// <summary>
+    /// The gate passed and the change is published, but the integration branch is checked out in a person's folder
+    /// (ADR 0051). Not the task's fault: the re-check puts it back after each such park, and the next pass only merges.
+    /// </summary>
+    MergeWaiting,
 }
 
 /// <summary>
@@ -163,6 +169,8 @@ public static class ParkCodes
         [ParkCode.Budget] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
         [ParkCode.BudgetPending] = new(null, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false),
         [ParkCode.BudgetSplit] = new(null, PoolWaitGroup.OtherTask, PoolWaitCodes.DependsOn, false),
+        // ADR 0051: like a held lock, the pool waits and the re-check puts it back; nothing of the task's budget is used.
+        [ParkCode.MergeWaiting] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false, EveryPark: true),
     };
 
     public static ParkCodeProperties Of(ParkCode code) => Table[code];

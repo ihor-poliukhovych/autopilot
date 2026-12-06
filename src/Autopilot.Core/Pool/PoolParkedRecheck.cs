@@ -199,7 +199,9 @@ public sealed partial class PoolParkedRecheck(
                 // Task 748: a task whose budget is used up is never put back as it is; the master chooses its final outcome once.
                 var classified = Classify(parked, stayHuman, settings.AlwaysAsk);
                 var use = TaskBudget.Of(state, settings.Budget, parked.WorkItemId, clock.GetUtcNow());
-                if (ParkCodes.CodeOf(parked) == ParkCode.BudgetPending || (classified is { } putsBack && putsBack != Cause.AlreadyDone && use.UsedUp))
+                // ADR 0051: a task that only waits for its merge runs no agent again, so a used-up budget does not end it.
+                var mergeWaits = ParkCodes.CodeOf(parked) == ParkCode.MergeWaiting;
+                if (ParkCodes.CodeOf(parked) == ParkCode.BudgetPending || (classified is { } putsBack && putsBack != Cause.AlreadyDone && use.UsedUp && !mergeWaits))
                 {
                     var end = new TaskBudgetEnd(state, pool, tasks, master, config, clock);
                     var ended = await end.DecideAsync(parked.WorkItemId, use, parked.Category, MayAskMaster, Asked, ct).ConfigureAwait(false);

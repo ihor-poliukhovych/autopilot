@@ -1554,3 +1554,21 @@ that does not start with the type; the default stays `conventional`.
 
 Consequences: a project switches by setting `"commitStyle": "id-conventional"`. The ids are local Autopilot ids,
 not GitHub issue numbers, so on GitHub a `#784` in a title may link to an unrelated issue or pull request.
+
+## D-105 A merge that finds the integration branch checked out is not a failure of the task (accepted, 2026-12-06)
+
+Context: a person had the integration branch of group run 767 checked out in a worktree of their own. Task 762
+passed review and the gate and was published; its merge then stopped with "The integration branch ... is checked
+out in ...". The pool recorded the run as failed, left the task for a person, and the next start ran implement,
+review and gate again on one more of the task's 8 budgeted runs. The cause showed only at the merge step.
+
+Decision: `autopilot pool run` checks at its start, and `autopilot doctor` in an `integration branch` line, whether
+the integration branch is checked out in a folder that is not the pool's own; if so they name the branch and the
+folder and no task starts. When the merge step finds it, the task is parked with the park code `MergeWaiting`: no
+failure is counted, the run stays published and the checkpoint keeps the gated head. The re-check or a person puts
+the task back, and that pass only merges, as long as the task text is the same and the task branch still points at
+the gated head; no agent runs and no run of the task's budget is used. Full record: ADR 0051. Rejected: waiting
+inside the merge step, moving the branch under the person's folder, and reusing the held-lock park code.
+
+Consequences: `CONTRIBUTING.md` tells people to use `git worktree add --detach <folder> <branch>` and
+`git push . HEAD:<branch>` for a manual merge. A detached checkout left behind is not detected.

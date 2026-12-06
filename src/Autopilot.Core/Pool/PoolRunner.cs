@@ -1717,8 +1717,12 @@ public sealed class PoolRunner(
                 return new Processed(BucketDone, finishedEarlier, null, false);
             }
 
+            // ADR 0051: a run whose change passed the gate and was published, but whose merge found the integration branch
+            // checked out in a person's folder. Only the merge is left: its branch is kept, and no agent and no budget is used.
+            var gatedEarlier = _options.Tasks is { } waitingTasks ? await waitingTasks.GatedEarlierAsync(id, ct).ConfigureAwait(false) : null;
+
             // We hold the task's lock, so no live run owns it: what a dead run left (its branch, its worktree) goes.
-            if (_options.Tasks is { } cleaning && await cleaning.ReleaseLeftoversAsync(id, ct).ConfigureAwait(false) is { } cleaned)
+            if (gatedEarlier is null && _options.Tasks is { } cleaning && await cleaning.ReleaseLeftoversAsync(id, ct).ConfigureAwait(false) is { } cleaned)
             {
                 lock (cleanedUp) { cleanedUp.Add($"{id}: {cleaned}"); }
             }
@@ -1750,13 +1754,13 @@ public sealed class PoolRunner(
             var firstAttempt = true;
 
             // Task 748: a task whose budget is used up does not run again; the master chooses its final outcome once.
-            if (await BudgetEndAsync().ConfigureAwait(false) is { } ended)
+            if (gatedEarlier is null && await BudgetEndAsync().ConfigureAwait(false) is { } ended)
             {
                 return ended;
             }
 
             // A research task is done by the research agent: no triage, worktree, gate or merge. It ends with a report for a person.
-            if (_options.Research is { } research && await research.IsResearchAsync(id, ct).ConfigureAwait(false))
+            if (gatedEarlier is null && _options.Research is { } research && await research.IsResearchAsync(id, ct).ConfigureAwait(false))
             {
                 if (reserve(id, "research") is { } researchBudget)
                 {
@@ -1789,7 +1793,7 @@ public sealed class PoolRunner(
             }
 
             // Triage comes first: implementing a task that has no triage only wastes an agent run.
-            if (master is not null && _options.Tasks is { } preparing)
+            if (gatedEarlier is null && master is not null && _options.Tasks is { } preparing)
             {
                 Stage(PoolStages.Triage);
                 if (await PrepareAsync(master, config, preparing).ConfigureAwait(false) is { } unready)
@@ -1800,26 +1804,36 @@ public sealed class PoolRunner(
 
             while (true)
             {
-                if (!firstAttempt && await BudgetEndAsync().ConfigureAwait(false) is { } budgetEnded)
-                {
-                    return budgetEnded;
-                }
-
-                if (reserve(id, firstAttempt ? "implement" : "retry") is { } budget)
-                {
-                    return new Processed(BucketStopped, null, budget, true);
-                }
-
-                firstAttempt = false;
                 ImplementResult result;
-                Stage(PoolStages.Implementer, attempts + 1);
-                try
+                if (gatedEarlier is { } gated)
                 {
-                    result = await implement(id, ct).ConfigureAwait(false);
+                    // Straight to the merge step below: implement, review and gate are not run again and no run is reserved.
+                    result = gated;
+                    gatedEarlier = null;
+                    firstAttempt = false;
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                else
                 {
-                    result = new ImplementResult(id, ImplementOutcome.Failed, ex.Message);
+                    if (!firstAttempt && await BudgetEndAsync().ConfigureAwait(false) is { } budgetEnded)
+                    {
+                        return budgetEnded;
+                    }
+
+                    if (reserve(id, firstAttempt ? "implement" : "retry") is { } budget)
+                    {
+                        return new Processed(BucketStopped, null, budget, true);
+                    }
+
+                    firstAttempt = false;
+                    Stage(PoolStages.Implementer, attempts + 1);
+                    try
+                    {
+                        result = await implement(id, ct).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        result = new ImplementResult(id, ImplementOutcome.Failed, ex.Message);
+                    }
                 }
 
                 // A NotReady whose message is an infrastructure error is the agent failing (triage inside the run), not a question for a person.
@@ -1860,6 +1874,14 @@ public sealed class PoolRunner(
                                     mergeStep = _options.AgentRuns?.Begin(id, AgentRunRoles.Merge);
                                 }).ConfigureAwait(false)
                                 : null;
+                        }
+                        catch (IntegrationBranchBusyException ex)
+                        {
+                            // ADR 0051: a person has the integration branch open in a folder of their own. Nothing is wrong with
+                            // the task: no failure is counted and the run stays "published". The gated head is kept, and the
+                            // re-check (or a person) puts the task back; that pass only merges.
+                            mergeStep?.End(false, ex.Message);
+                            return Parked(result, null, $"The gate passed and the change is published; only the merge waits. {ex.Message} No agent runs again and no run of the task's budget is used.", ParkCode.MergeWaiting);
                         }
                         catch (Exception ex)
                         {
