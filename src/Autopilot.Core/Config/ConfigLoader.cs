@@ -493,6 +493,11 @@ public static class ConfigLoader
             problems.Add($"pool.maxWaitingForYou is {pool.MaxWaitingForYou}. Use 0 (off) or a positive number.");
         }
 
+        if (pool.TaskSignalNoCommitHours < PoolConfig.MinTaskSignalNoCommitHours)
+        {
+            problems.Add($"pool.taskSignalNoCommitHours is {pool.TaskSignalNoCommitHours}. Use a number of {PoolConfig.MinTaskSignalNoCommitHours} or more.");
+        }
+
         if (!PoolOverlapModes.All.Contains(pool.Overlap ?? string.Empty, StringComparer.OrdinalIgnoreCase))
         {
             problems.Add($"pool.overlap is \"{pool.Overlap}\". Use one of: {string.Join(", ", PoolOverlapModes.All)}.");

@@ -63,6 +63,18 @@ internal sealed class FakeMaster : IPoolMaster
         lock (BudgetAsked) { BudgetAsked.Add(question); }
         return Task.FromResult(BudgetEnd(question));
     }
+
+    /// <summary>What the master does about a task signal (task 791); it leaves the task as it is by default.</summary>
+    public Func<SignalQuestion, SignalAnswer> Signal { get; set; } =
+        _ => new SignalAnswer(SignalOutcomes.Leave, "The task is making progress, so it is left as it is.");
+
+    public List<SignalQuestion> SignalAsked { get; } = [];
+
+    public Task<SignalAnswer> DecideSignalAsync(SignalQuestion question, CancellationToken ct)
+    {
+        lock (SignalAsked) { SignalAsked.Add(question); }
+        return Task.FromResult(Signal(question));
+    }
 }
 
 /// <summary>The tasks and the repository as a script.</summary>
@@ -238,10 +250,17 @@ internal sealed class FakeTasks : IPoolTasks
         return Task.FromResult(true);
     }
 
+    /// <summary>Published results whose merge still waits (the gated head is kept), by task id.</summary>
+    public Dictionary<string, ImplementResult> Gated { get; } = [];
+
+    public Task<ImplementResult?> GatedEarlierAsync(string id, CancellationToken ct) => Task.FromResult(Gated.GetValueOrDefault(id));
+
     public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null)
     {
         merging?.Invoke();
-        return Task.FromResult(Integrate(result));
+        var merged = Integrate(result);
+        Gated.Remove(result.WorkItemId);
+        return Task.FromResult(merged);
     }
 }
 
@@ -1149,6 +1168,33 @@ public sealed class PoolUnattendedTests : IDisposable
 
         Assert.NotNull(result.StoppedBecause);
         AssertPausedForTheLimitWithTheQueueKept("1", "2");
+    }
+
+    [Fact]
+    public async Task A_finding_the_agents_could_not_fix_parks_the_task_for_a_person_without_a_new_attempt()
+    {
+        // Task 762: the implementer could not delete a file, said so, and the pool started the same round three times.
+        Add("1");
+        var asked = 0;
+        _master.Classify = _ => { asked++; return new FailureVerdict(FailureKind.Task, "Try again.", "task failure", null); };
+        var attempts = 0;
+        const string reason = "The reviewer's finding is still open and the fix round did not change the branch. Another round would repeat it, so a person decides.";
+
+        var result = await RunAsync(id =>
+        {
+            attempts++;
+            return Task.FromResult(Result(id, ImplementOutcome.Rejected, reason + "\nThe reviewer asked for:\n- delete the duplicate record") with { PersonReason = reason });
+        });
+
+        Assert.Equal(1, attempts);
+        Assert.Equal(0, asked);
+        Assert.Empty(_tasks.Retried);
+        Assert.Empty(result.Done);
+        var parked = Assert.Single(_state.Parked());
+        Assert.Equal(ParkCodes.Name(ParkCode.FindingStands), parked.Code);
+        Assert.Equal(reason, parked.Reason);
+        Assert.False(ParkCodes.Of(ParkCode.FindingStands).RecheckPutsBack);
+        Assert.True(ParkCodes.Of(ParkCode.FindingStands).NeedsPerson);
     }
 
     [Fact]

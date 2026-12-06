@@ -828,6 +828,9 @@ public sealed record PoolSettingsBody(bool? Unattended, int? Concurrency, bool? 
     /// <summary>pool.selfCheckMinutes: how often Autopilot mode checks the pool, 5 or more. Null leaves it as it is.</summary>
     public int? SelfCheckMinutes { get; init; }
 
+    /// <summary>pool.taskSignalNoCommitHours: after how many hours without a commit a running task gets a task signal, 1 or more. Null leaves it as it is.</summary>
+    public int? TaskSignalNoCommitHours { get; init; }
+
     /// <summary>off, serial-list or strict. Null leaves it as it is.</summary>
     public string? Overlap { get; init; }
 
@@ -845,6 +848,9 @@ public sealed record PoolSettingsView(
 
     /// <summary>pool.selfCheckMinutes: how often Autopilot mode checks the pool.</summary>
     public int SelfCheckMinutes { get; init; } = Autopilot.Core.Config.PoolConfig.DefaultSelfCheckMinutes;
+
+    /// <summary>pool.taskSignalNoCommitHours: hours without a commit before a running task gets a task signal.</summary>
+    public int TaskSignalNoCommitHours { get; init; } = Autopilot.Core.Config.PoolConfig.DefaultTaskSignalNoCommitHours;
 
     /// <summary>Effective value and source ("pool" or "project") of the five settings a pool override can change.</summary>
     public EffectivePoolSettings? Effective { get; init; }
@@ -866,6 +872,16 @@ public sealed record AutopilotModeBody(bool? Enabled);
 /// The self-check of Autopilot mode on the Pool page: the latest check (null before the first), when the next is due,
 /// and Stale when no check came for two intervals (the pool is probably not running).
 /// </summary>
+/// <summary>One task signal of the self-check (ADR 0054): the task, what code saw and where the evidence is.</summary>
+public sealed record PoolTaskSignalView(string TaskId, string Kind, string Verdict, string? Head, DateTimeOffset At, IReadOnlyList<string> Facts, IReadOnlyList<string> Evidence)
+{
+    public static PoolTaskSignalView Of(TaskSignal s)
+    {
+        ArgumentNullException.ThrowIfNull(s);
+        return new(s.TaskId, s.Kind, s.Verdict, s.Head, s.At, s.Facts, s.Evidence);
+    }
+}
+
 public sealed record PoolSelfCheckView(int IntervalMinutes, PoolSelfCheckEntryView? Last, DateTimeOffset? NextAt, bool Stale);
 
 public sealed record PoolSelfCheckEntryView(DateTimeOffset At, string Verdict, string Summary, string? Reason, string? Action);
@@ -959,6 +975,9 @@ public sealed record PoolStatusView(
 
     /// <summary>The self-check of Autopilot mode; null while the mode is off.</summary>
     public PoolSelfCheckView? SelfCheck { get; init; }
+
+    /// <summary>The task signals of the last 24 hours, newest first. They are written and shown in both modes.</summary>
+    public IReadOnlyList<PoolTaskSignalView> TaskSignals { get; init; } = [];
 
     /// <summary>True while a pool run is alive (a fresh heartbeat from a live process, or a live run lock holder).</summary>
     public bool PoolAlive { get; init; } = true;
@@ -1466,13 +1485,14 @@ public sealed class PoolOperations(WebUiOptions options)
             Status = personPause?.Status ?? snapshot.State.Status.ToString(),
             SubStatus = personPause?.SubStatus ?? snapshot.State.Sub.ToString(),
             Progress = new PoolRunProgressView(snapshot.Progress.Done, snapshot.Progress.Total, snapshot.Progress.Parked),
-            Timeline = [.. runEvents.Select(e => new PoolTimelineEntryView(e.At, e.Event.ToString(), e.Detail) { TaskId = e.TaskId })],
+            Timeline = [.. runEvents.Select(e => new PoolTimelineEntryView(e.At, e.Event.ToString(), e.Event == PoolRunEvent.TaskSignal ? TaskSignal.Parse(e)?.Line ?? e.Detail : e.Detail) { TaskId = e.TaskId })],
             Queue = queue,
             AgentRunsToday = state.AgentRunsInLastDay(DateTimeOffset.UtcNow),
             MergedTaskIds = integration.Branch is null ? events.MergedTaskIds() : [],
             Finished = PoolFinishedView.From(runEvents, slotList.Where(s => s.State == "running").Select(s => s.WorkItemId).ToHashSet(StringComparer.Ordinal), titles, now),
             Warning = RunWarning(runEvents),
             SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow, alive, start),
+            TaskSignals = TaskSignalViews(events, DateTimeOffset.UtcNow),
             Waiting = [.. waiting.Select(PoolWaitView.Of)],
             WaitCounts = waitCounts,
             Estimate = estimate,
@@ -1590,6 +1610,10 @@ public sealed class PoolOperations(WebUiOptions options)
         return new PoolTasksView(which, runId, tasks, counts);
     }
 
+    /// <summary>The task signals the Pool page shows: those of the last 24 hours, newest first.</summary>
+    public static IReadOnlyList<PoolTaskSignalView> TaskSignalViews(PoolRunEventStore events, DateTimeOffset now) =>
+        [.. TaskSignal.Since(events, now.AddHours(-24)).Reverse().Select(PoolTaskSignalView.Of)];
+
     /// <summary>The self-check part of the status: null while Autopilot mode is off.</summary>
     public static PoolSelfCheckView? SelfCheckView(Autopilot.Core.Config.PoolConfig pool, bool? workspaceMode, PoolRunEventStore events, DateTimeOffset now, bool poolAlive = false, DateTimeOffset? runStartedAt = null)
     {
@@ -1676,6 +1700,16 @@ public sealed class PoolOperations(WebUiOptions options)
             pool["selfCheckMinutes"] = minutes;
         }
 
+        if (body.TaskSignalNoCommitHours is { } quietHours)
+        {
+            if (quietHours < Autopilot.Core.Config.PoolConfig.MinTaskSignalNoCommitHours)
+            {
+                throw new ArgumentException($"A task signal for no new commit needs {Autopilot.Core.Config.PoolConfig.MinTaskSignalNoCommitHours} hour or more.");
+            }
+
+            pool["taskSignalNoCommitHours"] = quietHours;
+        }
+
         if (body.SerialPaths is { } serial)
         {
             var array = new System.Text.Json.Nodes.JsonArray();
@@ -1733,6 +1767,7 @@ public sealed class PoolOperations(WebUiOptions options)
             Overlap = p.Overlap,
             SerialPaths = p.SerialPaths,
             SelfCheckMinutes = p.SelfCheckMinutes,
+            TaskSignalNoCommitHours = p.TaskSignalNoCommitHours,
             Effective = effective,
             Override = overrides,
         };
