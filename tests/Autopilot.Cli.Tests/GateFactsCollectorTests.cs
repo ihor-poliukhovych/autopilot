@@ -685,6 +685,8 @@ public sealed class TrxTestCountsTests
     [InlineData("dotnet testx", false)]
     [InlineData("npm test", false)]
     [InlineData("make test", false)]
+    [InlineData("dotnet test \"Platform.slnx\" && npm test --prefix web && .venv\\Scripts\\python -m pytest tools/report", false)]
+    [InlineData("dotnet test || npm test", false)]
     public void Trx_logger_is_added_only_to_dotnet_test(string command, bool added)
     {
         var result = TrxTestCounts.WithTrxLogger(command, @"C:\r\@trx");

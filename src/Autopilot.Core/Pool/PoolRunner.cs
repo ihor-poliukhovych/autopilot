@@ -425,6 +425,8 @@ public sealed class PoolRunner(
         var decisionLimit = new PoolDecisionLimit(() => _options.Config().Master, state, clock);
         // Tasks the decision limit holds in the queue; each starts again when the window has a free place.
         var decisionHeld = new HashSet<string>(StringComparer.Ordinal);
+        // Tasks pool.maxWaitingForYou holds in the queue; they stay queued when the run has nothing else to do.
+        var reviewHeld = new HashSet<string>(StringComparer.Ordinal);
         string? stopped = null;
         // True while the stop comes from an infrastructure or budget pause: the run leaves it when the pause ends or is removed.
         var pauseResumable = false;
@@ -688,6 +690,7 @@ public sealed class PoolRunner(
                 finished.Remove(back);
                 infos.Remove(back);
                 parked.RemoveAll(p => p.WorkItemId == back);
+                needsHuman.RemoveAll(r => r.WorkItemId == back);
             }
 
             // Read the queue again: a task added, unparked or moved by a person takes effect at once, and a task
@@ -716,6 +719,7 @@ public sealed class PoolRunner(
                     finished.Remove(h);
                     infos.Remove(h);
                     parked.RemoveAll(p => p.WorkItemId == h);
+                    needsHuman.RemoveAll(r => r.WorkItemId == h);
                     lastWait.Remove(h);
                 }
             }
@@ -733,6 +737,7 @@ public sealed class PoolRunner(
             if (stopped is null)
             {
                 var slots = Math.Clamp(_options.Config().Concurrency, 1, PoolConfig.MaxConcurrency);
+                reviewHeld.Clear();
 
                 // A task whose paths are only the project's writable paths may have been triaged since (by its own
                 // run, which holds a slot while it triages): look again, so tasks with disjoint paths start together.
@@ -825,6 +830,20 @@ public sealed class PoolRunner(
                         continue;
                     }
 
+                    // pool.maxWaitingForYou: too many tasks wait for a person, so no new task starts. The task stays queued
+                    // (never parked) with a wait text; running tasks go on. 0 is off and reads nothing.
+                    if (_options.Config().MaxWaitingForYou is > 0 and var youLimit)
+                    {
+                        var youNow = WaitingForYou();
+                        if (youNow >= youLimit)
+                        {
+                            reviewHeld.Add(id);
+                            SetWait(id, PoolWaiting.ReviewLimitText(youNow, youLimit));
+                            i++;
+                            continue;
+                        }
+                    }
+
                     if (running.Count >= slots)
                     {
                         SetWait(id, $"all {slots} slot(s) are busy");
@@ -897,7 +916,9 @@ public sealed class PoolRunner(
                 }
 
                 // Tasks the decision limit holds (task 747), and their dependents, stay queued.
-                bool StaysQueued(string p) => waitingForRoot.Contains(p) || waitingForLimit.Contains(p);
+                // Tasks pool.maxWaitingForYou holds, and their dependents, stay queued the same way.
+                var waitingForReview = Waiters(reviewHeld);
+                bool StaysQueued(string p) => waitingForRoot.Contains(p) || waitingForLimit.Contains(p) || waitingForReview.Contains(p);
                 var limitReached = limit is { } m && tried >= m;
 
                 // Unattended, a run with nothing else to do waits for the master's decision window, as for a slot: the
@@ -1525,6 +1546,29 @@ public sealed class PoolRunner(
             return load.MemoryPercent is { } memory && limits.MaxMemoryPercent < 100 && memory > limits.MaxMemoryPercent
                 ? $"machine busy: memory is over {limits.MaxMemoryPercent}%"
                 : null;
+        }
+
+        // pool.maxWaitingForYou: the number of tasks the Pool page counts under "Waiting for you", worked out from what the
+        // run has (parked records, agent failures, tasks that need an answer) with the one classifier the page uses.
+        int WaitingForYou()
+        {
+            var parkedNow = (state?.Parked() ?? []).ToList();
+            foreach (var p in parked.Where(p => parkedNow.TrueForAll(k => k.WorkItemId != p.WorkItemId)))
+            {
+                parkedNow.Add(p);
+            }
+
+            var failures = new Dictionary<string, string>(state?.AgentFailures() ?? new Dictionary<string, string>(), StringComparer.Ordinal);
+            foreach (var (failedId, why) in agentFailed)
+            {
+                failures.TryAdd(failedId, why);
+            }
+
+            var answers = needsHuman.Select(r => r.WorkItemId).ToHashSet(StringComparer.Ordinal);
+            var ids = pending.Concat(parkedNow.Select(p => p.WorkItemId)).Concat(failures.Keys).Concat(answers).Distinct(StringComparer.Ordinal);
+            var queue = ids.Select(id => (id, (string?)(answers.Contains(id) ? "needs an answer" : null)));
+            var reasons = PoolWaiting.ClassifyQueue(queue, parkedNow, state?.Slots() ?? [], state?.CurrentPause(), unattended && _options.Config().Master.Enabled, failures);
+            return PoolWaiting.Count(reasons).You;
         }
 
         void SetWait(string id, string reason)
