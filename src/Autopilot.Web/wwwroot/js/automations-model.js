@@ -100,12 +100,20 @@ export const TEMPLATES = [
     prompt: 'Write a short report of the last 7 days of the Autopilot pool in this project: tasks merged, parked or failed, the cost of the runs, and the usage. Read the pool report files and the workspace logs. Put the report in the final answer.' },
   { key: 'stale-tasks', label: 'Stale task reminder', name: 'Stale task reminder', repeat: 'weekdays', at: '09:00',
     prompt: 'List the open tasks of this project that were not updated in 14 days: number, title, last change. Say for each whether it looks still wanted. Do not change any task.' },
+  // The same text as docs/schedules/pool-run-report.md. An event template names no repeat or time.
+  { key: 'pool-run-report', label: 'Pool run report', name: 'Pool run report', eventKind: 'pool-run-finished', model: 'claude-sonnet-5-5', timeLimitMinutes: 15,
+    prompt: 'Write a short report of the Autopilot pool run that just finished in the project dev-autopilot. Read it with these three commands only, exactly as written: autopilot pool status --project dev-autopilot, then autopilot runs --project dev-autopilot, then autopilot task list --project dev-autopilot. Use no pipes, no chaining and no other command. The report lists the tasks merged, the tasks parked and the tasks failed in that run, each with its number and title, then the cost of the run, then what waits for a person. If something waits for a person, the first line of your answer must start with the word blocked and say what waits. Otherwise start with a plain summary line. Keep the report short.' },
 ];
 
 /** The body of the form when a template is picked: only fields the template names. */
 export function templateFill(key) {
   const t = TEMPLATES.find(x => x.key === key);
-  return t ? { name: t.name, prompt: t.prompt, repeat: t.repeat, at: t.at } : null;
+  if (!t) return null;
+  const fill = { name: t.name, prompt: t.prompt };
+  for (const k of ['repeat', 'at', 'eventKind', 'model', 'timeLimitMinutes']) {
+    if (t[k] !== undefined) fill[k] = t[k];
+  }
+  return fill;
 }
 
 /** The repeat the form chose: daily, weekdays, days such as "mon,wed", or none. */

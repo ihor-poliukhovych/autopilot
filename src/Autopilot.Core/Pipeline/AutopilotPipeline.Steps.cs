@@ -29,6 +29,9 @@ internal sealed class StepRun(WorkItem item)
     /// <summary>Set when an interrupted run had finished the implementer's change, and that change is on the branch.</summary>
     public RunCheckpoint? Resumed { get; set; }
 
+    /// <summary>Set when this run is a delta attempt on a head that passed the gate (ADR 0056).</summary>
+    public DeltaRun? Delta { get; set; }
+
     /// <summary>True when the reviewer gave no verdict, so a rejection says nothing about the change.</summary>
     public bool ReviewerFailed { get; set; }
 
@@ -140,6 +143,57 @@ public sealed partial class AutopilotPipeline
 
         run.FixRoundsUsed++;
         return true;
+    }
+
+    /// <summary>
+    /// Ends the fix rounds before the cap (ADR 0052): the reviewer's finding is still open after a fix round in which the
+    /// implementer changed nothing, or said itself that it did not fix it (<paramref name="notFixed"/>). Another round, or a
+    /// new attempt, would repeat the same thing, so the run is rejected with a reason for a person
+    /// (<see cref="ImplementResult.PersonReason"/>) and the pool parks the task.
+    /// </summary>
+    private async Task<ImplementResult> FindingStandsAsync(StepRun run, IReadOnlyList<string> findings, IReadOnlyList<string>? notFixed, CancellationToken ct)
+    {
+        var why = notFixed is { Count: > 0 }
+            ? "The implementer says it did not fix what the reviewer asked for (" + string.Join("; ", notFixed) + "), and the reviewer still asks for changes."
+            : "The reviewer's finding is still open and the fix round did not change the branch.";
+        var reason = why + " Another round would repeat it, so a person decides.";
+        Write($"{run.Id}: no more fix rounds: {FixRoundCap.FindingStands}");
+        await FixRoundCap.WriteReasonAsync(run.RunFolder, FixRoundCap.FindingStands, ct).ConfigureAwait(false);
+        await WriteRejectedAsync(run.RunFolder, run.Item, run.Branch, reason, [], null, reviewerFindings: findings).ConfigureAwait(false);
+        var message = new System.Text.StringBuilder(reason);
+        if (findings.Count > 0)
+        {
+            message.Append("\nThe reviewer asked for:");
+            foreach (var finding in findings)
+            {
+                message.Append("\n- ").Append(finding);
+            }
+        }
+
+        return new ImplementResult(run.Id, ImplementOutcome.Rejected, message.ToString(), run.Branch, run.RunFolder) { PersonReason = reason };
+    }
+
+    /// <summary>
+    /// Says in the run log, and stores as a step of its own, how long the gate waited for another task's build and test of
+    /// the same base (ADR 0052). That time is not the gate's work and does not count against the task's hours.
+    /// </summary>
+    private void RecordGateWait(string id, TestFacts tests)
+    {
+        if (tests.Waited <= TimeSpan.Zero || tests.WaitStarted is not { } started)
+        {
+            return;
+        }
+
+        Write($"{id}: the gate waited {GateFactsCollector.WaitText(tests.Waited)} for another task's build and test of the same base; that is waiting, not the gate's own time");
+        AgentRunRecorder?.RecordWait(id, Runs.AgentRunRoles.GateWait, started, started + tests.Waited);
+        try
+        {
+            GateWaited?.Invoke(id, started, tests.Waited);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Write($"{id}: the gate's waiting time could not be stored: {ex.Message}");
+        }
     }
 
     private static int IntParameter(PipelineStep step, string name, int fallback) =>
@@ -641,7 +695,8 @@ public sealed partial class AutopilotPipeline
             run.ReviewerDepth = depth;
             var writable = p._config.WritablePaths;
             var reviewRound = run.ReviewRound;
-            if (run.Resumed?.Review is { } finished)
+            // A delta attempt reviews its part again after a stop: what the review read is evidence, and it is not in the checkpoint.
+            if (run.Delta is null && run.Resumed?.Review is { } finished)
             {
                 p.Write($"{id}: reviewer skipped: the interrupted run had finished the review of this change");
                 run.Review = finished;
@@ -649,7 +704,7 @@ public sealed partial class AutopilotPipeline
             }
 
             // The reviewer reads the whole change once, after the last slice.
-            var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth).ConfigureAwait(false);
+            var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta).ConfigureAwait(false);
             await RecordRoundAsync(run, reviewRound, review, ct).ConfigureAwait(false);
             for (var done = 1; done < rounds && review is { Verdict: ReviewVerdict.RequestChanges }; done++)
             {
@@ -680,10 +735,26 @@ public sealed partial class AutopilotPipeline
 
                 var reviewFix = await p._git.CommitAllAsync(run.Worktree, CommitMessages.Build(p._config.CommitStyle, run.Item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
                 await DiffScopes.RecordAsync(run.RunFolder, DiffScopes.SelfReview, reviewFix, ct).ConfigureAwait(false);
+                if (reviewFix is null)
+                {
+                    // The head is the one the reviewer already read, so its finding is still open: reading it again, the
+                    // gate and another round would only repeat that. A person decides (ADR 0052).
+                    p.Write($"{id}: the fix round changed nothing");
+                    run.Review = review;
+                    return await p.FindingStandsAsync(run, review.Findings, null, ct).ConfigureAwait(false);
+                }
+
                 reviewRound++;
                 await p.MarkImplementedAsync(run.Branch, run.RunFolder, run.SelfReview, reviewRound, ct).ConfigureAwait(false);
-                review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth).ConfigureAwait(false);
+                var asked = review.Findings;
+                review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta).ConfigureAwait(false);
                 await RecordRoundAsync(run, reviewRound, review, ct).ConfigureAwait(false);
+                if (review is { Verdict: ReviewVerdict.RequestChanges } && secondSelfReview is { SaysNotFixed: true })
+                {
+                    // The implementer said it could not fix the finding and the reviewer still asks for changes.
+                    run.Review = review;
+                    return await p.FindingStandsAsync(run, review.Findings.Count > 0 ? review.Findings : asked, secondSelfReview.NotFixed, ct).ConfigureAwait(false);
+                }
             }
 
             run.Review = review;
@@ -735,13 +806,21 @@ public sealed partial class AutopilotPipeline
 
             // The base branch (in a pool, the integration branch) may have moved while the agents worked. Its new head is
             // merged in now, so the gate checks the very files that will be merged and nothing is left to build after it.
+            var beforeCatchUp = await p._git.GetCommitAsync(branch, ct).ConfigureAwait(false);
             var baseCommit = run.BaseCommit = await p.CatchUpAsync(run.Item, run.Triage, branch, run.BaseCommit, run.Worktree, run.Context, ct).ConfigureAwait(false);
+
+            // Another task may have taken the number of an ADR this task added: code gives the task's record the next free one (ADR 0053).
+            await p.RepairAdrNumbersAsync(id, run.Worktree, beforeCatchUp, baseCommit, ct).ConfigureAwait(false);
 
             // The gate collects its own facts on clean checkouts.
             p.ReportStage(id, "gate");
             p.Write($"{id}: merge gate (build and tests on clean checkouts)");
             var gateStep = p.AgentRunRecorder?.Begin(id, Runs.AgentRunRoles.Gate);
             var rounds = 0;
+            // Fix rounds after a gate that built and tested, and after one that did not (ADR 0052): each kind gets
+            // GateFix.MaxRounds, and all of them count against the run's one cap (FixRoundCap).
+            var testedRounds = 0;
+            var knownRounds = 0;
             GateFix? fixedBy = null;
             GateInput input;
             GateDecision decision;
@@ -762,12 +841,36 @@ public sealed partial class AutopilotPipeline
                     atResults = Autopilot.Core.Tasks.AtVerifier.Resolve(acceptanceTests, run.SelfReview, run.Review, atDiff, Autopilot.Core.Tasks.AtVerifier.RepoLookup(run.Worktree));
                 }
 
-                evidence = new Evidence(id, run.Triage, run.SelfReview, run.Review, atResults, run.SecondOpinion);
+                evidence = new Evidence(id, run.Triage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { Delta = run.Delta?.Evidence };
                 try
                 {
-                    input = await p.Options.Facts.CollectAsync(id, baseCommit, headCommit, evidence, ct).ConfigureAwait(false);
-                    await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), input.Tests.Log, ct).ConfigureAwait(false);
-                    decision = p.Options.EvaluateGate(input, p._config);
+                    // The reviewer's verdict is evidence the gate already has. When it alone rejects the change, the build
+                    // and the tests (40 to 60 minutes on a large suite) cannot change the answer and are not run (ADR 0052).
+                    var notRun = MergeGate.ReviewFinding(run.Review) is null
+                        ? null
+                        : KnownRejection.Input(await p._git.GetChangesAsync(baseCommit, headCommit, ct).ConfigureAwait(false), evidence, headCommit);
+                    if (notRun is not null && KnownRejection.Decide(notRun, p._config, p.Options.EvaluateGate) is { } known)
+                    {
+                        p.Write($"{id}: merge gate: {KnownRejection.NotBuilt}");
+                        input = notRun;
+                        decision = known;
+                        await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), input.Tests.Log, ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        input = await p.Options.Facts.CollectAsync(id, baseCommit, headCommit, evidence, ct).ConfigureAwait(false);
+                        await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), input.Tests.Log, ct).ConfigureAwait(false);
+                        p.RecordGateWait(id, input.Tests);
+                        if (input.Tests.TestsCutOff && (await RunCheckpoint.LoadAsync(run.RunFolder, ct).ConfigureAwait(false))?.GateCutOffs is 0)
+                        {
+                            // The first cut-off test run of this run judged nothing: the gate stops like on a timeout and runs
+                            // again on the same commit. A second one is a finding (MergeGate), so this cannot go on for ever.
+                            await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { GateCutOffs = c.GateCutOffs + 1 }, ct).ConfigureAwait(false);
+                            throw Facts.GateTimedOutException.CutOff(input.Tests.Log);
+                        }
+
+                        decision = p.Options.EvaluateGate(input, p._config);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -788,16 +891,18 @@ public sealed partial class AutopilotPipeline
 
                 // An acceptance test that is failed or not covered would stop publishing after a passed gate and send the
                 // task to a whole new attempt (task 768): it is fixed in this round on the same branch instead (D-097).
-                var fix = rounds < GateFix.MaxRounds ? GateFix.Classify(decision, run.Review, GateFix.GapsOf(atResults)) : null;
+                var untested = input.Tests.NotRun is not null;
+                var fix = (untested ? knownRounds : testedRounds) < GateFix.MaxRounds ? GateFix.Classify(decision, run.Review, GateFix.GapsOf(atResults)) : null;
                 if (fix is null || !await p.TryTakeFixRoundAsync(run, ct).ConfigureAwait(false))
                 {
                     break;
                 }
 
+                _ = untested ? ++knownRounds : ++testedRounds;
                 var fixResult = await FixRoundAsync(run, fix, input, ++rounds, ct).ConfigureAwait(false);
                 if (fixResult.Failure is not null)
                 {
-                    gateStep?.End(false, "The fix round failed: " + fixResult.Failure.Message);
+                    gateStep?.End(false, fixResult.Failure.PersonReason ?? "The fix round failed: " + fixResult.Failure.Message);
                     return fixResult.Failure;
                 }
 
@@ -838,7 +943,34 @@ public sealed partial class AutopilotPipeline
             }
 
             await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { GatedHead = headCommit }, ct).ConfigureAwait(false);
+            await SaveGatedAsync(run, headCommit, ct).ConfigureAwait(false);
             return null;
+        }
+
+        // ADR 0056: the passed gate is kept as gated.json, with the review rounds it stands on, so a small change after
+        // it (a conflict at the merge, a small edit of the text) can go on top of this head. Without an approval, no record.
+        private static async Task SaveGatedAsync(StepRun run, string head, CancellationToken ct)
+        {
+            if (run.Review is not { Verdict: ReviewVerdict.Approve } review)
+            {
+                GatedRecord.Delete(run.RunFolder);
+                return;
+            }
+
+            IReadOnlyList<ApprovedRound> approved = run.Delta switch
+            {
+                { Read: { FullReview: false, Files.Count: 0 } } delta => delta.Record.Approved,
+                { Read: { FullReview: false } read } delta => [.. delta.Record.Approved, new ApprovedRound(head, run.ReviewRound, review, delta.Record.GatedHead, read.Files)],
+                _ => [new ApprovedRound(head, run.ReviewRound, review)],
+            };
+            await new GatedRecord(TriageStore.TextHash(run.Item), head)
+            {
+                Title = run.Item.Title,
+                Body = run.Item.Body ?? string.Empty,
+                SelfReview = run.SelfReview,
+                ReviewRound = run.ReviewRound,
+                Approved = approved,
+            }.SaveAsync(run.RunFolder, ct).ConfigureAwait(false);
         }
 
         // Changed: the fix round committed a change, so the gate runs again. Failure: the agent could not run.
@@ -897,22 +1029,39 @@ public sealed partial class AutopilotPipeline
             if (commit is null)
             {
                 p.Write($"{id}: the fix round changed nothing");
-                return new FixRound(false);
+                // The reviewer's finding is still open on the very head it was made for: a person decides (ADR 0052).
+                return fix.Review
+                    ? new FixRound(false, await p.FindingStandsAsync(run, run.Review!.Findings, null, ct).ConfigureAwait(false))
+                    : new FixRound(false);
             }
 
             run.ReviewRound = reviewRound;
             await p.MarkImplementedAsync(run.Branch, run.RunFolder, run.SelfReview, run.ReviewRound, ct).ConfigureAwait(false);
+            if (!fix.Review && !fix.HasAcceptanceGaps && selfReview is { SaysNotFixed: true })
+            {
+                // No reviewer reads this round, and the implementer says the failing check is still open: the gate would
+                // build and test for the same answer, so it decides now on the facts it has (ADR 0052).
+                p.Write($"{id}: the implementer says it did not fix the failed {fix.FailedCheck}: {string.Join("; ", selfReview.NotFixed!)}; the gate does not run again");
+                return new FixRound(false);
+            }
+
             // The reviewer reads the change again after its own findings, and after acceptance gaps: its status of each
             // acceptance test wins, so without a new review the old "not covered" would stay.
             if (fix.Review || fix.HasAcceptanceGaps)
             {
-                var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, run.ReviewRound, ct, run.ReviewerDepth).ConfigureAwait(false);
+                var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, run.ReviewRound, ct, run.ReviewerDepth, run.Delta).ConfigureAwait(false);
                 run.Review = review;
                 run.ReviewerFailed = review is null;
                 await RecordRoundAsync(run, run.ReviewRound, review, ct).ConfigureAwait(false);
                 if (review is not null)
                 {
                     await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { Review = review, SelfReview = run.SelfReview }, ct).ConfigureAwait(false);
+                }
+
+                if (fix.Review && review is { Verdict: ReviewVerdict.RequestChanges } && selfReview is { SaysNotFixed: true })
+                {
+                    // The implementer said it could not fix the finding and the reviewer still asks for changes: a person decides.
+                    return new FixRound(false, await p.FindingStandsAsync(run, review.Findings, selfReview.NotFixed, ct).ConfigureAwait(false));
                 }
             }
 

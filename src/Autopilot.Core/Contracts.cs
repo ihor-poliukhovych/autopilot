@@ -59,6 +59,13 @@ public sealed record TriageResult(
 {
     /// <summary>How many slices the plan has; 1 for a task without a plan.</summary>
     public int SliceCount => Slices is { Count: > 1 } s ? s.Count : 1;
+
+    /// <summary>
+    /// Set by code, never read from the model as is (ADR 0056): the hash of the task text that had passed the gate, when
+    /// triage was shown that text and answered that this one asks for the same scope. Null in every other case.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? SameScopeAs { get; init; }
 }
 
 /// <summary>One vertical slice of a slice plan: a thin end-to-end change that builds, passes its tests and adds behaviour a test proves.</summary>
@@ -134,7 +141,19 @@ public sealed record AgentRunRequest(
     /// </summary>
     IReadOnlyList<string>? ReadableFiles = null,
     /// <summary>Absolute folders outside the worktree the file tools may read and write (a scheduled prompt's extra write folders).</summary>
-    IReadOnlyList<string>? ExtraFolders = null);
+    IReadOnlyList<string>? ExtraFolders = null,
+    /// <summary>Extra environment for the child process, added after the allow-list. Null: none.</summary>
+    AgentEnvironment? Environment = null,
+    /// <summary>Absolute folders outside the worktree the file tools may only read (a scheduled run's own project run folders).</summary>
+    IReadOnlyList<string>? ReadOnlyFolders = null,
+    /// <summary>Most uses of a shell command line in this run (see <see cref="Policy.ToolPolicy.CommandLimits"/>). Null: no cap.</summary>
+    IReadOnlyDictionary<string, int>? CommandLimits = null);
+
+/// <summary>
+/// What a run adds to its child's environment: a folder put first on PATH and the full path of the Autopilot program in
+/// the variable <c>AUTOPILOT</c> (a scheduled run calls the CLI of the build that runs it).
+/// </summary>
+public sealed record AgentEnvironment(string? PathPrefix, string? AutopilotPath, string? WorkspaceRoot = null);
 
 /// <summary>A stdio MCP server: the program and its arguments, one argv entry each.</summary>
 public sealed record McpServerSpec(string Command, IReadOnlyList<string> Args);
@@ -238,7 +257,19 @@ public sealed record ReviewResult(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? PreExisting = null);
 
 /// <summary>The implementer's self-review. <paramref name="AcceptanceTestResults"/> is its status per acceptance test (null: none given).</summary>
-public sealed record SelfReview(string Summary, IReadOnlyList<string> TestsThatProveIt, IReadOnlyList<string> Doubts, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null);
+public sealed record SelfReview(string Summary, IReadOnlyList<string> TestsThatProveIt, IReadOnlyList<string> Doubts, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null)
+{
+    /// <summary>
+    /// The findings or failing checks the implementer was given in a fix round and says it did not fix, each with why
+    /// (ADR 0052). Null or empty: it fixed what it was given, or this was no fix round.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? NotFixed { get; init; }
+
+    /// <summary>True when the implementer itself says a finding it was given is still open.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool SaysNotFixed => NotFixed is { Count: > 0 };
+}
 
 /// <summary>Result of one acceptance test (AT): covered by a passing test, covered by a failing test, to be checked by a person, or not addressed.</summary>
 public enum AtStatus
@@ -284,7 +315,15 @@ public sealed record Evidence(
     IReadOnlyList<AtResult>? AcceptanceTestResults = null,
     /// <summary>The advisory second opinion. Null when none ran. Never read by the gate.</summary>
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    SecondOpinion? SecondOpinion = null);
+    SecondOpinion? SecondOpinion = null)
+{
+    /// <summary>
+    /// Set for a delta attempt (ADR 0056): <see cref="Review"/> then read only the part since a head that had passed the
+    /// gate, and this names that head and the rounds approved before. Null for a run whose review read the whole change.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Pipeline.DeltaEvidence? Delta { get; init; }
+}
 
 // ---------- Diagnostics ----------
 

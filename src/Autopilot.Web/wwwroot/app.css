@@ -1278,6 +1278,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .autopilot-off { margin: 0; font-size: 12.5px; color: var(--muted); }
 .pool-selfcheck[data-verdict="warning"] { color: var(--amber-text); }
 .pool-selfcheck[data-verdict="problem"] { color: var(--red); }
+.pool-signals { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 12.5px; }
 .pool-selfcheck-problem { padding: .45rem .6rem; border: 1px solid var(--red); border-radius: var(--radius-panel); background: var(--red-soft); color: var(--text); }
 .pool-selfcheck-problem p { margin: 0; }
 .pool-selfcheck-problem p + p { margin-top: .2rem; }

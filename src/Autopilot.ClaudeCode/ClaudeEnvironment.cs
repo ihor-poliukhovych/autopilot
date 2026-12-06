@@ -1,3 +1,4 @@
+using Autopilot.Core;
 using Autopilot.Core.Process;
 
 namespace Autopilot.ClaudeCode;
@@ -25,4 +26,34 @@ public static class ClaudeEnvironment
     /// </summary>
     public static void Apply(IDictionary<string, string?> environment, IEnumerable<string>? passEnvironment = null) =>
         ChildEnvironment.Apply(environment, [.. AccountVariables, .. passEnvironment ?? []]);
+
+    /// <summary>
+    /// Adds a run's own environment after <see cref="Apply"/>: the folder first on PATH and the <c>AUTOPILOT</c> variable.
+    /// </summary>
+    public static void AddRunEnvironment(IDictionary<string, string?> environment, AgentEnvironment? extra)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        if (extra is null)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(extra.PathPrefix))
+        {
+            var key = environment.Keys.FirstOrDefault(k => k.Equals("PATH", StringComparison.OrdinalIgnoreCase)) ?? "PATH";
+            environment[key] = environment.TryGetValue(key, out var path) && !string.IsNullOrEmpty(path)
+                ? extra.PathPrefix + Path.PathSeparator + path
+                : extra.PathPrefix;
+        }
+
+        if (!string.IsNullOrWhiteSpace(extra.AutopilotPath))
+        {
+            environment["AUTOPILOT"] = extra.AutopilotPath;
+        }
+
+        if (!string.IsNullOrWhiteSpace(extra.WorkspaceRoot))
+        {
+            environment["AUTOPILOT_WORKSPACE"] = extra.WorkspaceRoot;
+        }
+    }
 }

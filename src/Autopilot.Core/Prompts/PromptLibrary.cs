@@ -23,7 +23,8 @@ public static class PromptLibrary
         IReadOnlyList<TriageDependency>? dependencies = null,
         IReadOnlyList<TaskQuestion>? earlierAnswers = null,
         GateConfig? gate = null,
-        TaskBranchWork? branchWork = null)
+        TaskBranchWork? branchWork = null,
+        GatedText? gated = null)
     {
         var text = new StringBuilder();
         text.AppendLine("Triage this work item.");
@@ -42,7 +43,43 @@ public static class PromptLibrary
             text.AppendLine(BranchWorkSection(branchWork));
         }
 
+        if (gated is not null)
+        {
+            text.AppendLine(GatedTextSection(gated));
+        }
+
         text.Append(context?.Render(AgentRole.Triage));
+        return text.ToString();
+    }
+
+    /// <summary>The title and text of the work item as they were when its change passed the merge gate (ADR 0056).</summary>
+    public sealed record GatedText(string Title, string Body);
+
+    /// <summary>Heading of the section that asks triage whether an edited text has the scope of the gated one.</summary>
+    public const string GatedTextHeading = "The text that already passed the gate";
+
+    /// <summary>
+    /// Shows triage the text a finished and approved change was made for, and asks for <c>sameScope</c>: whether the
+    /// edited text asks for the same thing, so that only the difference is implemented and reviewed (ADR 0056).
+    /// </summary>
+    public static string GatedTextSection(GatedText gated)
+    {
+        ArgumentNullException.ThrowIfNull(gated);
+        var text = new StringBuilder();
+        text.AppendLine($"## {GatedTextHeading}");
+        text.AppendLine();
+        text.AppendLine("A change for this work item was implemented, reviewed and approved, and it passed the merge gate, for the earlier text below. A person edited the text after that. Compare the two texts and set `sameScope`:");
+        text.AppendLine("- true when the edit is small and asks for the same thing: a clarification, a corrected detail, a renamed thing, one more small requirement inside the same behaviour and the same files. The approved change then stays, and only the difference is implemented and reviewed.");
+        text.AppendLine("- false when the edit adds or removes a requirement of its own, changes the approach, changes an acceptance test in substance, or reaches into another area. The whole flow then runs again.");
+        text.AppendLine("When you are not sure, answer false. Judge the item itself (label, reason, criteria) on the text as it is now.");
+        text.AppendLine();
+        text.AppendLine("### Earlier title");
+        text.AppendLine();
+        text.AppendLine(gated.Title);
+        text.AppendLine();
+        text.AppendLine("### Earlier text");
+        text.AppendLine();
+        text.AppendLine(string.IsNullOrWhiteSpace(gated.Body) ? "(no description)" : gated.Body.TrimEnd());
         return text.ToString();
     }
 
@@ -210,7 +247,11 @@ public static class PromptLibrary
     /// </summary>
     public sealed record CheckFailure(string Name, string Output);
 
-    public sealed record RetryContinuation(int Attempt, IReadOnlyList<string> Findings, bool Interrupted = false);
+    public sealed record RetryContinuation(int Attempt, IReadOnlyList<string> Findings, bool Interrupted = false)
+    {
+        /// <summary>Set in a delta attempt (ADR 0056): the head, shortened, at which the change passed review and the gate.</summary>
+        public string? ApprovedHead { get; init; }
+    }
 
     /// <summary>
     /// The prompt of a resumed session: that it was interrupted and may find other files than it remembers, then the
@@ -223,7 +264,19 @@ public static class PromptLibrary
         "## The step as it stands now\n\n" + prompt;
 
     /// <summary>A merge of the moved base branch into the task branch that stopped on conflicts in these files.</summary>
-    public sealed record MergeConflicts(string BaseBranch, IReadOnlyList<string> Files);
+    public sealed record MergeConflicts(string BaseBranch, IReadOnlyList<string> Files)
+    {
+        /// <summary>Set in a delta attempt (ADR 0056): the head, shortened, at which the change passed review and the gate.</summary>
+        public string? ApprovedHead { get; init; }
+    }
+
+    /// <summary>
+    /// The point the implementer of a delta attempt gets when a person edited the task text after the change passed the
+    /// gate and triage found the scope unchanged (ADR 0056).
+    /// </summary>
+    public static string TextEditedNote(string gatedHead) =>
+        $"The text of this work item was edited after the change passed review and the gate at commit {gatedHead[..Math.Min(12, gatedHead.Length)]}. " +
+        "That part is approved and committed here. Read the work item as it is now and change only what the edit asks for; do not rewrite the rest. A reviewer will read only what you change now.";
 
     /// <summary>The slice of a slice plan this implementer round works on (1-based), with the whole plan.</summary>
     public sealed record SliceStep(int Number, IReadOnlyList<TriageSlice> Plan)
@@ -333,6 +386,10 @@ public static class PromptLibrary
         {
             text.AppendLine($"Your change for this item is committed in this worktree. Other tasks have changed `{conflicts.BaseBranch}` since you started, and a merge of its head into this branch is in progress. It conflicts in the files below.");
             text.AppendLine("Resolve every conflict: keep what the other tasks changed and what your change needs, and remove every conflict marker. Do not abort the merge, do not commit, and change nothing else. Run the build and the tests, then answer with a new self-review of the whole change.");
+            if (conflicts.ApprovedHead is { Length: > 0 } approved)
+            {
+                text.AppendLine($"Your change passed review and the merge gate at commit `{approved}`. That part is approved and stays as it is: only this merge is new, and a reviewer will read only what you change in these files now.");
+            }
             text.AppendLine();
             text.AppendLine("## Files with conflicts");
             text.AppendLine();
@@ -350,9 +407,11 @@ public static class PromptLibrary
         }
         else if (retry is not null)
         {
-            text.AppendLine($"An earlier attempt (attempt {retry.Attempt}) at this item was not accepted. Its change is already committed in this worktree (merged with the current base). Continue the existing change: fix exactly the points below and do not rewrite what works. Then answer with a new self-review of the whole change.");
+            text.AppendLine(retry.ApprovedHead is { Length: > 0 } approvedHead
+                ? $"The change for this item passed review and the merge gate at commit `{approvedHead}`. It is committed in this worktree (merged with the current base), and that part is approved: keep it. Do exactly the points below and nothing else; a reviewer will read only what you change now. Then answer with a new self-review of the whole change."
+                : $"An earlier attempt (attempt {retry.Attempt}) at this item was not accepted. Its change is already committed in this worktree (merged with the current base). Continue the existing change: fix exactly the points below and do not rewrite what works. Then answer with a new self-review of the whole change.");
             text.AppendLine();
-            text.AppendLine("## Findings of the previous attempt");
+            text.AppendLine(retry.ApprovedHead is { Length: > 0 } ? "## What is left after the approval" : "## Findings of the previous attempt");
             text.AppendLine();
             if (retry.Findings.Count == 0)
             {
@@ -561,6 +620,56 @@ public static class PromptLibrary
         text.AppendLine();
         var shown = diff.Length > MaxDiffChars
             ? diff[..MaxDiffChars] + "\n... (diff cut here; run `git diff HEAD~1` to see the rest)\n"
+            : diff;
+        text.AppendLine("```diff");
+        text.AppendLine(shown.TrimEnd());
+        text.AppendLine("```");
+        var rules = context?.Render(AgentRole.Reviewer);
+        if (!string.IsNullOrEmpty(rules))
+        {
+            text.AppendLine();
+            text.Append(rules);
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>
+    /// The reviewer's prompt of a delta attempt (ADR 0056): the change was approved at <paramref name="gatedHead"/> and
+    /// passed the gate there; <paramref name="diff"/> is only what changed since, in <paramref name="files"/>.
+    /// </summary>
+    public static string DeltaReviewerPrompt(
+        WorkItem item, TriageResult triage, string diff, string gatedHead, Pipeline.DeltaReason reason, IReadOnlyList<string> files,
+        ProjectContext? context = null, string depth = "standard")
+    {
+        var text = new StringBuilder();
+        text.AppendLine("Review the new part of this change.");
+        text.AppendLine();
+        text.AppendLine($"The change for this work item was reviewed and approved at commit `{gatedHead}`, and it passed the merge gate there. After that, {reason.Sentence}. The diff below is only the new part: what changed since `{gatedHead}` in the files that part touched. The earlier approval stays valid: do not review the approved part again and do not ask for changes to it.");
+        text.AppendLine();
+        text.AppendLine(reason.Kind == Pipeline.DeltaReason.MergeConflict
+            ? "Check that the new part keeps both what the other tasks changed and what this change needs, that it leaves no conflict marker, and that it changes nothing else."
+            : "Check that the new part does what the edited text of the work item asks for, and nothing else.");
+        if (string.Equals(depth, "deep", StringComparison.OrdinalIgnoreCase))
+        {
+            text.AppendLine("Review this part in depth: check edge cases and error handling.");
+        }
+
+        text.AppendLine("Do not judge the acceptance tests against this diff alone: their statuses stay as the earlier review gave them. Leave `acceptanceTestResults` empty unless this part changes the status of an acceptance test.");
+        text.AppendLine();
+        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
+        text.AppendLine("## Files of the new part");
+        text.AppendLine();
+        foreach (var file in files)
+        {
+            text.AppendLine($"- `{file}`");
+        }
+
+        text.AppendLine();
+        text.AppendLine($"## Diff since `{gatedHead}`");
+        text.AppendLine();
+        var shown = diff.Length > MaxDiffChars
+            ? diff[..MaxDiffChars] + $"\n... (diff cut here; run `git diff {gatedHead} HEAD` on the files above to see the rest)\n"
             : diff;
         text.AppendLine("```diff");
         text.AppendLine(shown.TrimEnd());
