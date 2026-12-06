@@ -190,6 +190,13 @@ public static class ParkTexts
         $"{MasterStoppedPrefix}{answers} times and triage still says {label}, so it {MasterStoppedMarker}: only a person can take the next step. Triage says: {triage}";
 
     /// <summary>
+    /// The park when triage asks the same question again after the master answered it (ADR 0059). It starts like
+    /// <see cref="MasterStopped"/>, so the re-check and the diagnosis read it the same way.
+    /// </summary>
+    public static string TriageAskedAgain(int answers, string triage) =>
+        $"{MasterStoppedPrefix}{answers} {(answers == 1 ? "time" : "times")} and triage asked again after the answer: {triage} So it {MasterStoppedMarker}: only a person can take the next step.";
+
+    /// <summary>
     /// The park of a dependent whose root was left for a person (task 746). It names the root first, which
     /// <see cref="ParkCodes.DependencyOf"/> reads back as the link, and the task in between when the root is not the
     /// task's own dependency.

@@ -1689,3 +1689,15 @@ scheduled run gets its own project's `out` folder, so another project's runs sta
 `docs/schedules/process-review.md`. `task add` and `task comment` accept several unquoted words.
 
 Consequences: a schedule's prompt can create labelled tasks and queue them; the label is the only guard.
+
+## D-113 Triage does not ask the pool master again what it answered, and a person's step after the merge is not a blocker (accepted, 2026-12-06)
+
+Context: tasks 763 and 766 looped needs-human, master answer, put-back, needs-human (pool decisions 627 to 630) because
+triage asked for a person's step after the merge and the put-back cleared the answer counter. Record: ADR 0059.
+
+Decision: the triage prompt answers `agent-ready` for a step only a person can do after the merge when the text names who
+does it, and keeps it as a criterion "After the merge, a person ...". The pool parks (code `MasterStopped`, "triage asked
+again after the answer") instead of asking the master when an earlier, not undone master answer of the task was for a
+question that shares at least half of its words with the one asked now.
+
+Consequences: no third round; a word match can miss a reworded repeat, which the cap of two answers still ends.

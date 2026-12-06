@@ -25,6 +25,8 @@ If the prompt has a "Declared dependencies" section, those tasks are declared wi
 
 If the item changes the architecture, a public setting contract, a security rule or an integration, ask yourself "does this need an ADR?" (see the architecture decision records in the prompt and `docs/adr`). When it does, add an acceptance criterion that the same change adds a new record in `docs/adr` (an accepted record is never edited except its status), and include `docs/adr/**` in `writePaths`. Do not name a number for the new record in your notes or criteria: the pool gives a record its final number when two tasks pick the same one. When it contradicts an accepted record, mark it `needs-human` and name that record.
 
+A step that only a person can do after the merge is not a reason for `needs-human` when the text already names who does it (for example "a person creates and switches on the automation in the workspace, then checks Run now", or "check it in production"). The agent cannot do that step and does not need to. Judge the item on what the agent can do in the repository, answer `agent-ready`, and keep the step as a post-merge item in `acceptanceCriteria`, worded "After the merge, a person ...". Also do not ask again a question that the text already answers (a line "Answer: ..." or "Decided (pool master): ..."): take that answer as the decision, and ask only a new question.
+
 Search the knowledge base (`kb_search`, then `kb_read`) before you ask a question or guess a convention.
 
 If the prompt has a "Project rules and context" section, judge the item against those rules too.

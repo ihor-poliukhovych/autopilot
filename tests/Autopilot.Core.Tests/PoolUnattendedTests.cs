@@ -649,7 +649,7 @@ public sealed class PoolUnattendedTests : IDisposable
     }
 
     [Fact]
-    public async Task After_two_answers_that_leave_the_task_needs_human_the_master_does_not_answer_a_third_time()
+    public async Task After_one_answer_that_leaves_the_task_needs_human_the_master_is_not_asked_the_same_question_again()
     {
         Add("1");
         _tasks.Questions["1"] = "A person already decided. Should it stay parked?";
@@ -671,12 +671,13 @@ public sealed class PoolUnattendedTests : IDisposable
         var second = await Round();
         var third = await Round();
 
-        Assert.Equal(["1", "1"], _master.Asked);
+        Assert.Equal(["1"], _master.Asked);
         Assert.StartsWith(ParkTexts.StillNotReadyPrefix, first.Reason, StringComparison.Ordinal);
-        Assert.StartsWith(ParkTexts.MasterStoppedPrefix + "2 times", second.Reason, StringComparison.Ordinal);
+        Assert.StartsWith(ParkTexts.MasterStoppedPrefix + "1 time", second.Reason, StringComparison.Ordinal);
+        Assert.Contains("triage asked again after the answer", second.Reason, StringComparison.Ordinal);
         Assert.Contains("Should it stay parked?", second.Reason, StringComparison.Ordinal);
-        Assert.StartsWith(ParkTexts.MasterStoppedPrefix + "2 times", third.Reason, StringComparison.Ordinal);
-        Assert.Equal(2, _state.Decisions().Count(d => d.Kind == DecisionKinds.Answer));
+        Assert.StartsWith(ParkTexts.MasterStoppedPrefix + "1 time", third.Reason, StringComparison.Ordinal);
+        Assert.Equal(1, _state.Decisions().Count(d => d.Kind == DecisionKinds.Answer));
         // The re-check leaves this park for a person.
         Assert.Null(PoolParkedRecheck.Classify(third, [], []));
     }
@@ -701,6 +702,45 @@ public sealed class PoolUnattendedTests : IDisposable
 
         Assert.Equal(["1"], _master.Asked);
         Assert.Equal(1, _state.MasterAnswersLeftOpen("1"));
+    }
+
+    [Fact]
+    public async Task Triage_asking_again_what_the_master_answered_parks_the_task_without_a_new_answer()
+    {
+        Add("1");
+        const string question = "Who creates and switches on the automation in the workspace after the merge? Option 1: the agent. Option 2: a person.";
+        _tasks.Questions["1"] = question;
+        _master.Answer = _ => new MasterAnswer(true, 2, "A person does it after the merge.", "Fine.", PoolCategories.Other, true);
+        _state.AddDecision("1", DecisionKinds.Answer, "Who creates and switches on the automation in the workspace after the merge?", "option 2 — a person", "Fine.", PoolCategories.Other, DateTimeOffset.UtcNow);
+
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Empty(_master.Asked);
+        var park = Assert.Single(_state.Parked());
+        Assert.StartsWith(ParkTexts.MasterStoppedPrefix, park.Reason, StringComparison.Ordinal);
+        Assert.Contains("triage asked again after the answer", park.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_different_question_after_an_answer_is_still_put_to_the_master()
+    {
+        Add("1");
+        _tasks.Questions["1"] = "Which retry limit should the scheduler use?";
+        _master.Answer = _ => new MasterAnswer(true, 1, "Three.", "Fine.", PoolCategories.Other, true);
+        _state.AddDecision("1", DecisionKinds.Answer, "Who creates and switches on the automation in the workspace after the merge?", "option 2 — a person", "Fine.", PoolCategories.Other, DateTimeOffset.UtcNow);
+
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal(["1"], _master.Asked);
+    }
+
+    [Fact]
+    public void A_reverted_or_other_task_answer_does_not_count_as_an_earlier_answer()
+    {
+        var at = DateTimeOffset.UtcNow;
+        var other = new PoolDecision(1, "2", DecisionKinds.Answer, "Who creates the automation after the merge?", "a", "r", null, at, null);
+        var undone = new PoolDecision(2, "1", DecisionKinds.Answer, "Who creates the automation after the merge?", "a", "r", null, at, at);
+        Assert.Equal(0, TriageRepeat.Answered("1", "Who creates the automation after the merge?", [other, undone]));
     }
 
     [Fact]
