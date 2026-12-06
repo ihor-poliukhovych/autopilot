@@ -57,7 +57,7 @@ export function TriageCard({ triage = null, textChangedAt, text, dirty = false, 
     el.append(h('button', { type: 'button', class: 'sm te-triage-again',
       onclick: () => requestTriage({ dirty: state.dirty, onSave, onTriage, prompt }) }, t ? 'Triage again' : 'Triage'));
     const pool = h('div', { class: 'te-pool-actions' },
-      h('button', { type: 'button', class: 'primary sm te-add-pool', disabled: stale, onclick: () => onAddToPool && onAddToPool() }, 'Add to pool'));
+      h('button', { type: 'button', class: 'bt p te-add-pool', disabled: stale, onclick: () => onAddToPool && onAddToPool() }, 'Add to pool'));
     if (stale) {
       pool.append(h('span', { class: 'te-pool-warn', role: 'alert' }, 'Triage is stale: run it again before adding to the pool.'),
         h('button', { type: 'button', class: 'sm te-add-anyway', onclick: () => onAddAnyway && onAddAnyway() }, 'Add anyway'));

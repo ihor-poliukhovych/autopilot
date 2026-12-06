@@ -125,7 +125,7 @@ public sealed class PipelineNextBannerTests
             banner: find(p, e => e.attrs['data-part'] === 'next-banner').map(e => text(e)),
             kind: find(p, e => e.attrs['data-part'] === 'next-banner').map(e => e.attrs['data-state']),
             runPool: find(p, e => e.attrs['data-action'] === 'run-pool').map(e => ({ text: text(e), href: e.attrs.href })),
-            edit: find(p, e => e.attrs['data-action'] === 'edit-task' && String(e.attrs.class || '').includes('primary')).map(text),
+            edit: find(p, e => e.attrs['data-action'] === 'edit-task' && find(p, b => b.attrs['data-part'] === 'next-banner').some(b => find(b, x => x === e).length)).map(e => e.attrs.title),
             starts: find(p, e => ['implement-now', 'add-to-pool', 'triage-this'].includes(e.attrs['data-action'])).length,
             reasons: find(p, e => e.attrs['data-part'] === 'stage-reason').map(text),
           };
@@ -151,14 +151,14 @@ public sealed class PipelineNextBannerTests
     }
 
     [Fact]
-    public void A_needs_human_task_says_what_is_missing_and_offers_Edit_task()
+    public void A_needs_human_task_says_what_is_missing_and_has_no_Edit_among_the_run_actions()
     {
         var r = PipelineLiveStepsTests.RunNode(Setup + StateInfo + """
             console.log(JSON.stringify(state({ id: 1, title: 'One', lastRun: { id: 'r' }, triage: { label: 'needs-human', reason: 'which database to use' } })));
             """);
         if (r is not { } v) return;
         Assert.Contains("Missing: which database to use", v.GetProperty("banner")[0].GetString());
-        Assert.Equal(["Edit task"], v.GetProperty("edit").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, v.GetProperty("edit").GetArrayLength()); // D-087 rule 4: the pencil sits next to the title, not in the bar
         Assert.Equal(0, v.GetProperty("starts").GetInt32());
     }
 

@@ -63,12 +63,12 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
     try { await work(); showError(null); return true; } catch (e) { showError(e); return false; }
   };
 
-  const triage = h('button', { type: 'button', class: 'te-triage-btn', 'data-part': 'te-triage', onclick: () => { if (onTriage) act(() => onTriage()); } }, 'Triage');
-  const pool = h('button', { type: 'button', class: 'te-pool-btn', 'data-part': 'te-add-pool', onclick: () => { if (onAddToPool) act(() => onAddToPool()); } }, 'Add to pool');
+  const triage = h('button', { type: 'button', class: 'bt te-triage-btn', 'data-part': 'te-triage', onclick: () => { if (onTriage) act(() => onTriage()); } }, 'Triage');
+  const pool = h('button', { type: 'button', class: 'bt te-pool-btn', 'data-part': 'te-add-pool', onclick: () => { if (onAddToPool) act(() => onAddToPool()); } }, 'Add to pool');
   // Triage and Add to pool are hidden when the caller gives no handler, so no button does nothing.
   triage.hidden = !onTriage;
   pool.hidden = !onAddToPool;
-  const close = h('button', { type: 'button', class: 'te-close', 'data-part': 'te-close', onclick: async () => {
+  const close = h('button', { type: 'button', class: 'bt te-close', 'data-part': 'te-close', onclick: async () => {
     if (mode.isNew) return;
     // Tracker projects close in the tracker: open its link, no confirm and no request of ours.
     if (readOnly) { if (trackerUrl) openTracker(trackerUrl); return; }
@@ -81,7 +81,7 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
     if (!(await confirm(CLOSE_QUESTION))) return;
     if (await act(() => onClose(mode.number))) el.setState('closed');
   } }, 'Close');
-  const discard = h('button', { type: 'button', class: 'te-discard', 'data-part': 'te-discard', onclick: () => store.discard() }, 'Discard');
+  const discard = h('button', { type: 'button', class: 'bt te-discard', 'data-part': 'te-discard', onclick: () => store.discard() }, 'Discard');
   let pending = false;
   const requestSave = async () => {
     // One save at a time: a click or Ctrl+S while a save runs sends nothing.
@@ -102,9 +102,9 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
     store.markSaved();
     if (creating) { el.setState('open'); onCreated?.(result); }
   };
-  const save = h('button', { type: 'button', class: 'primary te-save', 'data-part': 'te-save', onclick: requestSave }, 'Save');
+  const save = h('button', { type: 'button', class: 'bt p te-save', 'data-part': 'te-save', onclick: requestSave }, 'Save');
   // Tracker projects: the primary action is a link to the tracker, and there is nothing to save or discard.
-  const tracker = h('a', { class: 'primary te-tracker-link', 'data-part': 'te-open-tracker', href: trackerUrl || undefined,
+  const tracker = h('a', { class: 'bt p te-tracker-link', 'data-part': 'te-open-tracker', href: trackerUrl || undefined,
     target: '_blank', rel: 'noopener noreferrer' }, 'Open in tracker');
   if (!trackerUrl) tracker.setAttribute('aria-disabled', 'true');
   tracker.hidden = !readOnly;
@@ -152,8 +152,8 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
     pool.disabled = mode.isNew || !onAddToPool;
     close.disabled = mode.isNew || (readOnly ? !trackerUrl : !(closed ? onReopen : onClose));
     close.textContent = readOnly ? 'Close in tracker' : closed ? 'Reopen' : 'Close';
-    close.className = closed && !readOnly ? 'primary te-close' : 'te-close';
-    save.className = closed ? 'te-save' : 'primary te-save';
+    close.className = closed && !readOnly ? 'bt p te-close' : 'bt te-close';
+    save.className = closed ? 'bt te-save' : 'bt p te-save';
     numberEl.textContent = mode.isNew ? 'New' : (mode.number === undefined || mode.number === null ? '' : `#${mode.number}`);
     title.setAttribute('placeholder', mode.isNew ? 'Title of the new task' : 'Title');
     note.textContent = failed ? 'Not saved' : indicatorText(store);

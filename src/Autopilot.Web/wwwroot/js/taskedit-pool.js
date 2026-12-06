@@ -38,7 +38,7 @@ export function PoolCard({ state = {}, dirty = false, projectKey, onAdd, onRemov
       el.append(h('button', { type: 'button', class: 'sm te-remove', onclick: () => onRemove && onRemove() }, 'Remove'));
     } else {
       el.append(h('p', { class: 'te-pool-empty' }, 'Not in the pool'));
-      el.append(h('button', { type: 'button', class: 'primary sm te-add',
+      el.append(h('button', { type: 'button', class: 'bt p te-add',
         onclick: () => requestAdd({ dirty: cur.dirty, onSave, onAdd, prompt }) }, 'Add'));
     }
     if (s.lastRunId !== undefined && s.lastRunId !== null && s.lastRunId !== '') {

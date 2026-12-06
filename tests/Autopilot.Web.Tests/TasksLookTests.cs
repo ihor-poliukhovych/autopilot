@@ -52,7 +52,8 @@ public sealed class TasksLookTests
         Assert.Equal("#1 Feedback form", dds[3]);
         Assert.StartsWith("ipoli · 28 Nov", dds[4]);
         Assert.Contains("updated 29 Nov", dds[4]);
-        Assert.Equal(["Edit", "Triage again", "Close task"], Strings(r.GetProperty("buttons")).Where(b => b is "Edit" or "Triage again" or "Close task"));
+        Assert.Equal(["Triage again", "Close task"], Strings(r.GetProperty("buttons")).Where(b => b is "Edit" or "Triage again" or "Close task"));
+        Assert.Equal(0, r.GetProperty("editInActions").GetInt32());
         Assert.Equal("Split of 178, part 3.", r.GetProperty("body").GetString());
         Assert.Contains("Comments · 1", Strings(r.GetProperty("comments")));
         Assert.Equal(0, r.GetProperty("formBefore").GetInt32());

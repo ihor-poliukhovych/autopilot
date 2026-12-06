@@ -32,7 +32,7 @@ function comment(c, { you, when }) {
   const text = String(c.body || '').replace(ANSWER, '');
   const long = text.length > LONG || text.split('\n').length > 3;
   const body = h('div', { class: `body md${long ? ' clamp' : ''}` }, renderMarkdownNodes(text));
-  const more = long ? h('button', { type: 'button', class: 'link more', 'data-action': 'show-more', 'aria-expanded': 'false', onclick: () => {
+  const more = long ? h('button', { type: 'button', class: 'bt g more', 'data-action': 'show-more', 'aria-expanded': 'false', onclick: () => {
     const open = body.classList.contains('clamp');
     body.classList.toggle('clamp', !open);
     more.setAttribute('aria-expanded', String(open));

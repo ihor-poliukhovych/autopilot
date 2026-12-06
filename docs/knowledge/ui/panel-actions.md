@@ -29,6 +29,14 @@ A panel does not show every action at once. It shows where the task is and the o
    (red outline, never filled), icon-only `.bt.i` with a title. No `class: 'link'` buttons for actions: a link only
    goes somewhere (Open in a new tab is an icon button ↗ next to ✕).
 
+Built (task 786): `editButton` in `pipeline.js` is the pencil (`.bt.i`, `data-action="edit-task"`); the head one
+(`data-part="head-edit"`) opens the Task tab from another tab, or presses the Description one
+(`data-part="description-edit"`) on the Task tab. Open in a new tab is `a.bt.i` next to the close `button.bt.i`. The
+buttons of the panels and of the files they draw (`tasks.js`, `pipeline.js`, `taskedit-*.js`, `acceptance.js`,
+`linecomments.js`, `logviewer.js`, `modelpanel.js`, `taskcomments.js`, `taskquestions.js`) use no old class;
+`PanelButtonSystemTests` renders both panels and fails on one, and `OldButtonClassGuardTests` keeps the files off its
+allowlist. A needs-a-person state has no Edit button in the bar: the pencil is the way in.
+
 ## The bar per state
 
 | State | Sentence | Primary | Second |
