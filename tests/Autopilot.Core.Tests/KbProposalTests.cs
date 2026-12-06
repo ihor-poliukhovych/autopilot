@@ -131,7 +131,7 @@ public sealed class KbProposalTests : IDisposable
     [Fact]
     public void Migration_17_applies_to_a_fresh_workspace_and_to_a_version_16_one_keeping_data()
     {
-        Assert.Equal(25, Ws.LatestVersion);
+        Assert.Equal(26, Ws.LatestVersion);
 
         var path = Path.Combine(_temp, "old");
         var old = new Ws(path);
@@ -144,12 +144,12 @@ public sealed class KbProposalTests : IDisposable
         SqliteConnection.ClearAllPools();
         using var reopened = new Ws(path).Open();
         Assert.Equal(1L, Scalar(reopened, "SELECT COUNT(*) FROM pool_status WHERE work_item_id = '9'"));
-        Assert.Equal(25L, Scalar(reopened, "SELECT MAX(version) FROM schema_version"));
+        Assert.Equal(26L, Scalar(reopened, "SELECT MAX(version) FROM schema_version"));
         Assert.Equal(0L, Scalar(reopened, "SELECT COUNT(*) FROM kb_proposals"));
         Assert.Equal(0L, Scalar(reopened, "SELECT COUNT(*) FROM kb_rejected_proposals"));
 
         using var fresh = _workspace.Open();
-        Assert.Equal(25L, Scalar(fresh, "SELECT MAX(version) FROM schema_version"));
+        Assert.Equal(26L, Scalar(fresh, "SELECT MAX(version) FROM schema_version"));
     }
 
     private static void Run(SqliteConnection connection, string sql)
