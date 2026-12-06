@@ -380,6 +380,50 @@ public sealed class AutomationsPageTests
         Assert.Contains("Event", v.GetProperty("shown").EnumerateArray().Select(x => x.GetString()));
     }
 
+    // Task 765: the template "Stale task triage" replaces "Stale task reminder"; its prompt is the one in the docs file.
+    [Fact]
+    public void The_Stale_task_triage_template_runs_on_Mondays_at_nine_and_matches_its_doc()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const m = await import('./automations-model.js');
+            console.log(JSON.stringify({
+              fill: m.templateFill('stale-tasks'),
+              labels: m.TEMPLATES.map(t => t.label), names: m.TEMPLATES.map(t => t.name),
+            }));
+            """);
+        if (r is not { } v) return;
+        var fill = v.GetProperty("fill");
+        Assert.Equal("Stale task triage", fill.GetProperty("name").GetString());
+        Assert.Equal("mon", fill.GetProperty("repeat").GetString());
+        Assert.Equal("09:00", fill.GetProperty("at").GetString());
+        Assert.Equal("claude-sonnet-5-5", fill.GetProperty("model").GetString());
+        Assert.Equal(20, fill.GetProperty("timeLimitMinutes").GetInt32());
+        Assert.DoesNotContain("Stale task reminder", v.GetProperty("labels").EnumerateArray().Select(x => x.GetString()));
+        Assert.DoesNotContain("Stale task reminder", v.GetProperty("names").EnumerateArray().Select(x => x.GetString()));
+
+        var prompt = fill.GetProperty("prompt").GetString()!;
+        var doc = File.ReadAllText(DocPath("docs/schedules/stale-task-triage.md")).Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.Equal(prompt, doc[(doc.IndexOf("\n---\n", StringComparison.Ordinal) + 5)..].Trim());
+        Assert.Contains("14 days", prompt, StringComparison.Ordinal);
+        Assert.Contains("not in the pool", prompt, StringComparison.Ordinal);
+        Assert.Contains("keep, close or split", prompt, StringComparison.Ordinal);
+        Assert.Contains("You may not change any task", prompt, StringComparison.Ordinal);
+        foreach (var command in new[] { "autopilot task list --project dev-autopilot", "autopilot task show <number> --project dev-autopilot", "autopilot pool status --project dev-autopilot" })
+        {
+            Assert.Contains(command, prompt, StringComparison.Ordinal);
+        }
+
+        foreach (var write in new[] { "task comment", "task add", "task close", "pool add", "pool move", "task move" })
+        {
+            Assert.DoesNotContain(write, prompt, StringComparison.Ordinal);
+        }
+
+        var header = doc[..doc.IndexOf("\n---\n", StringComparison.Ordinal)];
+        Assert.Contains("autopilot schedule on stale-task-triage --project dev-autopilot", header, StringComparison.Ordinal);
+        Assert.Contains("Monday at 09:00", header, StringComparison.Ordinal);
+        Assert.Contains("$0.3-0.6 a week", header, StringComparison.Ordinal);
+    }
+
     private static string DocPath(string relative)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
