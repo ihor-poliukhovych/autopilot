@@ -246,6 +246,32 @@ public sealed class PoolRunner(
 
     /// <param name="limit">At most this many items are tried; the rest are listed as not reached.</param>
     /// <param name="reportFolder">Where <c>POOL-REPORT.md</c> is written (the project's workspace folder).</param>
+    internal static bool IsDatabaseBusy(Exception ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException!)
+        {
+            if (e is Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: 5 or 6 })
+            {
+                return true;
+            }
+
+            if (e.InnerException is null)
+            {
+                break;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The store (or service) class that was running when the database was busy, from the stack trace.</summary>
+    internal static string StoreNameOf(Exception ex)
+    {
+        var trace = ex.ToString();
+        var match = System.Text.RegularExpressions.Regex.Match(trace, @"Autopilot\.Core\.(?:\w+\.)*(\w*(?:Store|Service|Index)|LocalTaskService)\b[^\s(]*\.");
+        return match.Success ? match.Groups[1].Value : "the workspace database";
+    }
+
     public async Task<PoolRunResult> RunAsync(int? limit, string reportFolder, CancellationToken ct)
     {
         if (limit is <= 0)
@@ -1158,7 +1184,9 @@ public sealed class PoolRunner(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Whatever went wrong, the report is still written and the exit code follows the result.
-            stopped ??= $"The pool stopped on an unexpected error: {ex.GetType().Name}: {ex.Message}";
+            stopped ??= IsDatabaseBusy(ex)
+                ? $"Infrastructure stop: database busy in {StoreNameOf(ex)}. Another process held the workspace database longer than the wait ({ex.Message}). Start the pool again."
+                : $"The pool stopped on an unexpected error: {ex.GetType().Name}: {ex.Message}";
             crashed = true;
         }
         finally
@@ -1183,7 +1211,15 @@ public sealed class PoolRunner(
         await aheadCts.CancelAsync().ConfigureAwait(false);
         await aheadTask.ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        state?.ClearSlots();
+        try
+        {
+            state?.ClearSlots();
+        }
+        catch (Exception ex) when (stopped is not null && IsDatabaseBusy(ex))
+        {
+            // The stop is already an infrastructure stop for a busy database; the slots go stale and the next run clears them.
+        }
+
         // "All tasks were worked" only when tasks were worked (done, parked or sent to a person). A run whose agent
         // failed and that worked nothing ends as failed, with the reason.
         var worked = done.Count(r => !agentFailed.ContainsKey(r.WorkItemId))
@@ -2742,7 +2778,17 @@ public sealed class PoolRunner(
 
         public void Touch() => _state?.Beat(_pid, _clock.GetUtcNow());
 
-        public void Dispose() => _state?.EndBeat(_pid);
+        public void Dispose()
+        {
+            try
+            {
+                _state?.EndBeat(_pid);
+            }
+            catch (Microsoft.Data.Sqlite.SqliteException e) when (e.SqliteErrorCode is 5 or 6)
+            {
+                // Busy past the wait: the run has already reported it. The beat goes stale and is recovered by the next run.
+            }
+        }
     }
 
     private static string Excerpt(string text) => text.Length <= 2000 ? text : text[..2000] + "...";
