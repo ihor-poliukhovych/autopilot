@@ -1690,6 +1690,18 @@ scheduled run gets its own project's `out` folder, so another project's runs sta
 
 Consequences: a schedule's prompt can create labelled tasks and queue them; the label is the only guard.
 
+## D-118 ADR and decision numbers come from a counter in the workspace database (accepted, 2026-12-06)
+
+Extends D-109 (the implementer's commands). Context: parallel agents and sessions took the same ADR and `D-` number
+(ADR 0058 and D-112 twice); the after-the-fact repair (ADR 0053) covers only ADR files. Record: ADR 0064.
+
+Decision: a table `number_counters` in the workspace database; `NumberAllocator.NextAsync` raises it in one IMMEDIATE
+transaction and always returns a number above the highest one in `docs/adr` and `DECISIONS.md` on the base branch, the
+integration branches, the `autopilot/*` branches and the checkout. `autopilot adr next --project <key> [--kind
+adr|decision]` prints it (four digits for an ADR). The pool implementer may run exactly that command for its own project;
+scheduled runs may not. CONTRIBUTING.md and AGENTS.md tell Claude sessions to use it.
+
+Consequences: a number is handed out once, an abandoned record leaves a gap, and `AdrNumberRepair` stays as the safety net.
 ## D-114 A changed task text starts the next attempt clean from the base (accepted, 2026-12-06)
 
 Context: task 685 (docs-only audit) looped for 7 attempts. The pool master rewrote the task narrower, but each next
@@ -1712,3 +1724,17 @@ continued attempt starts from the green commit only when the red commit lies aft
 continues from the kept head. No green file: unchanged.
 
 Consequences: a resolved merge survives restarts; an unchecked broken head is carried on until the next check.
+
+## D-113 In Autopilot mode the master decides the process-improvement Inbox question (accepted, 2026-12-06)
+
+Extends D-111. Context: the Inbox asked a person "Should this process improvement go into the pool?" even in Autopilot
+mode, and also for tasks a person builds. Record: ADR 0059.
+
+Decision: the rule skips a task with the label `person` or a text "do not add this task to the pool". In Autopilot mode
+the pool runs `ProcessImprovementReview` after each re-check: one master run per task (add or leave out), checked by
+`MasterGuard`, `stayHuman` and the safety net, counted in the decision window and the budget. The answer is a
+`process-improvement` decision with a reason that a person can undo; "add" puts the task in the pool, undo takes it out.
+Approvals on risk or protected paths, secrets, paid work and anything the master does not decide stay for the person.
+
+Consequences: the master may queue a task the owner would have left out. Follow-ups: closing parked tasks whose parent
+was split or whose done-proof passed, and other mechanical Inbox kinds.

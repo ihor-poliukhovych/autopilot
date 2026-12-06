@@ -16,6 +16,9 @@ public static class DecisionKinds
 
     /// <summary>What the master did about a task signal of the self-check (see <see cref="TaskSignalActor"/>).</summary>
     public const string Signal = "task-signal";
+
+    /// <summary>The master's answer to "Should this process improvement go into the pool?" (see <see cref="ProcessImprovementReview"/>).</summary>
+    public const string ProcessImprovement = "process-improvement";
 }
 
 /// <summary>One thing the pool master decided: the task, the question, the answer and why.</summary>
@@ -122,6 +125,9 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     // A decision about a task signal (ADR 0054) is stored the same way.
     private const string SignalMarker = "@task-signal";
 
+    // A process-improvement decision is stored the same way.
+    private const string ProcessImprovementMarker = "@process-improvement";
+
     public PoolDecision AddDecision(string workItemId, string kind, string question, string answer, string reason, string? category, DateTimeOffset at, bool selfAnsweredForHuman = false)
     {
         var marker = kind switch
@@ -129,6 +135,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             DecisionKinds.PutBack => PutBackMarker,
             DecisionKinds.BudgetEnd => BudgetEndMarker,
             DecisionKinds.Signal => SignalMarker,
+            DecisionKinds.ProcessImprovement => ProcessImprovementMarker,
             _ => null,
         };
         using var connection = workspace.Open();
@@ -186,6 +193,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             PutBackMarker => DecisionKinds.PutBack,
             BudgetEndMarker => DecisionKinds.BudgetEnd,
             SignalMarker => DecisionKinds.Signal,
+            ProcessImprovementMarker => DecisionKinds.ProcessImprovement,
             _ => null,
         };
         return new(r.GetInt64(0), r.GetString(1), kind ?? r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), kind is not null ? null : category,
