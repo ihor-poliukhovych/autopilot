@@ -1,0 +1,28 @@
+{
+  "structured_output": {
+    "summary": "I made no change in this round. The leftover duplicate ADR file is still in the worktree, so the branch is not fixed. I could not delete it: the Bash hook refused `rm` and `git rm`, and the Write and Edit tools can't delete files. The 0048 record and its README row (docs/adr/README.md:76) already exist, and the README links to the right 0047 file. I did not build, run the tests or read the merge-test log.",
+    "testsThatProveIt": [],
+    "doubts": [
+      "Blocked: docs/adr/0047-a-scheduled-run-may-call-the-autopilot-cli-of-its-own-project.md still exists next to 0047-unreached-task-merges-are-carried-into-a-new-integration-branch.md. A person or the harness must delete it with `git rm`. Until then AdrStructureTests.Every_adr_in_the_repository_has_the_required_structure fails with 'number 0047 is used by more than one ADR'.",
+      "The Bash hook allows only a short list of commands, so I could not run `dotnet build` or `dotnet test`. I also could not read the merge-test.txt log, which is outside the worktree. Any other failure from the merge with integration/20261205-group-767 is unchecked.",
+      "I did not re-review the rest of the change, so none of the acceptance tests are verified in this round. After the file is deleted, someone needs to run the full suite on a clean checkout."
+    ],
+    "acceptanceTestResults": [
+      {
+        "acceptanceTest": "A scheduled run whose prompt is \"Run autopilot task list and print the first line\" prints the first task of its own project, using the same build as the UI.",
+        "status": "not-covered",
+        "detail": "Not re-checked in this round."
+      },
+      {
+        "acceptanceTest": "A scheduled run cannot run \"autopilot pool run\", \"autopilot task close <id>\" or any autopilot command with another --project: the command is denied.",
+        "status": "not-covered",
+        "detail": "Not re-checked in this round."
+      },
+      {
+        "acceptanceTest": "The implementer role's allowed commands are unchanged.",
+        "status": "not-covered",
+        "detail": "Not re-checked in this round."
+      }
+    ]
+  }
+}

@@ -200,6 +200,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot pool resume` | Lift the pause of the pool (after an infrastructure failure or a used-up budget). |
 | `autopilot pool decisions` | What the pool master decided, newest first. |
 | `autopilot pool decisions revert` | Undo a decision of the master: its answer is taken out of the task and the task goes back into the pool. |
+| `autopilot pool signals` | Task signals the pool self-check wrote: tasks that look stuck, with the facts and where the evidence is. The default is the last 24 hours. `--hours N`, or `--since` and `--until` with a time, set the range; `--json` prints task id, kind, verdict, head, time, facts and evidence paths. |
 | `autopilot pool parked` | Tasks the pool left for a person, with the reason. |
 | `autopilot pool unpark` | Take a task off the parked list and put it back at the end of the pool. |
 | `autopilot pool integration` | The integration branch: where task PRs go. Shows the branch and what the pool merged into it. |

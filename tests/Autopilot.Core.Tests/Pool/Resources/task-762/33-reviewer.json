@@ -1,0 +1,55 @@
+{
+  "structured_output": {
+    "verdict": "approve",
+    "findings": [
+      {
+        "severity": "minor",
+        "file": "src/Autopilot.Core/Policy/ToolPolicyEvaluator.cs",
+        "line": 472,
+        "text": "AutopilotProjectProblem checks only literal --project and --workspace tokens, so an @response-file argument (System.CommandLine expands these by default, and CliApp.cs:72 parses with the default configuration) is not checked.",
+        "scenario": "The run writes a.rsp in the repository holding '--workspace' and a path, then runs 'autopilot task comment --project demo @a.rsp': the policy allows it, although D-105 and ADR 0050 say any --workspace is denied. Not run here: the hook blocked starting the CLI, so the expansion in System.CommandLine 3.0.0 is unconfirmed.",
+        "fix": "Deny any argument token that starts with '@' on an autopilot line (or turn response files off in the CLI parser) and add a test row for it."
+      },
+      {
+        "severity": "minor",
+        "file": "tests/Autopilot.Core.Tests/PromptScheduleTests.cs",
+        "line": 265,
+        "text": "The_implementer_commands_hold_no_autopilot_command checks only the default config and BaseCommands, not the pipeline's implementer request that the criterion also names.",
+        "ruleId": "Acceptance criterion: roles.implementer.allowedCommands and the pipeline's implementer request get no autopilot command (a test checks this)",
+        "fix": "Add an assertion in a pipeline test that the implementer AgentRunRequest's RoleConfig.AllowedCommands holds no command starting with 'autopilot'."
+      },
+      {
+        "severity": "minor",
+        "file": "src/Autopilot.Core/Scheduling/ScheduledPromptRunner.cs",
+        "line": 45,
+        "text": "'autopilot task comment' takes one text argument (TaskCommand.cs:481) and the policy denies quotes, so a scheduled run can only post a one-word comment.",
+        "scenario": "'autopilot task comment --project demo 5 stale since November' passes the policy but the CLI rejects the extra arguments; the quoted form is denied by the policy. The only test row is the one-word 'autopilot task comment 5 done'.",
+        "fix": "Let 'task comment' join the remaining arguments into the text (or accept a --file inside the repository) so the stale-triage automation can write a sentence."
+      }
+    ],
+    "acceptanceTestResults": [
+      {
+        "acceptanceTest": "A scheduled run whose prompt is \"Run autopilot task list and print the first line\" prints the first task of its own project, using the same build as the UI.",
+        "status": "passed",
+        "detail": "PromptScheduleTests.A_scheduled_request_puts_the_build_folder_first_on_path_and_allows_task_list_of_its_own_project and RunEnvironmentTests.The_build_folder_goes_first_on_path_and_autopilot_holds_the_full_path (both passed here). The fake-agent test uses the Hello schedule, not the literal prompt, and no test starts a real agent and CLI end to end."
+      },
+      {
+        "acceptanceTest": "A scheduled run cannot run \"autopilot pool run\", \"autopilot task close <id>\" or any autopilot command with another --project: the command is denied.",
+        "status": "passed",
+        "detail": "PromptScheduleTests.The_pool_run_and_task_close_and_shell_metacharacters_are_denied, A_scheduled_run_cannot_use_another_project_or_chain_commands and The_full_list_is_allowed_with_the_own_project_fixed (all passed here)."
+      },
+      {
+        "acceptanceTest": "The implementer role's allowed commands are unchanged.",
+        "status": "passed",
+        "detail": "PromptScheduleTests.The_implementer_commands_hold_no_autopilot_command (passed here); the diff touches no implementer or pipeline code. The pipeline's implementer request itself is not asserted."
+      }
+    ],
+    "notes": [
+      "Tests run here: PromptScheduleTests (62 passed), AdrStructureTests (40 passed), RunEnvironmentTests (3 passed); the full suite was not run in this review.",
+      "docs/adr: the record is 0050, not 0048 as the criterion and the person's note say, because 0048 and 0049 were taken on main after the merge; this follows the knowledge base rule that a taken number gets the next free one, and docs/adr has one file per number with README, DECISIONS.md and how-schedules-run.md all pointing to 0050.",
+      "src/Autopilot.Core/Scheduling/ScheduledPromptRunner.cs: AUTOPILOT is always <build folder>/autopilot(.exe); when the running build is a dotnet global tool that folder has only autopilot.dll, so the variable names a missing file and PATH falls through to the tool shim (the same build in that case).",
+      "src/Autopilot.Core/Policy/ToolPolicyEvaluator.cs: the denials are tested through PromptScheduleTests only; ToolPolicyEvaluatorTests has no row for the new AutopilotProjectProblem, which the criterion permits ('and/or').",
+      "src/Autopilot.Core/Policy/ToolPolicyEvaluator.cs: a second --project hidden in a response file would rely on the CLI's own single-value check, not on the policy; I could not run the CLI to confirm it rejects a repeated --project."
+    ]
+  }
+}

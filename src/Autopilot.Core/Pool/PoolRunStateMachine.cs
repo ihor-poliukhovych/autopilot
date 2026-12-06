@@ -116,6 +116,12 @@ public enum PoolRunEvent
 
     /// <summary>The fetch of the base branch before the run failed; the run goes on. The detail is the warning.</summary>
     FetchWarning,
+
+    /// <summary>
+    /// The self-check noticed that one running task looks stuck (ADR 0054). The detail is a JSON object with the kind,
+    /// the verdict, the head, the facts and the evidence paths (see <see cref="TaskSignal"/>). No state change.
+    /// </summary>
+    TaskSignal,
 }
 
 /// <summary>The result of a transition: allowed with the new state, or refused with a reason.</summary>

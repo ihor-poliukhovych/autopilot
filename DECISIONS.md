@@ -1554,3 +1554,23 @@ that does not start with the type; the default stays `conventional`.
 
 Consequences: a project switches by setting `"commitStyle": "id-conventional"`. The ids are local Autopilot ids,
 not GitHub issue numbers, so on GitHub a `#784` in a title may link to an unrelated issue or pull request.
+
+## D-105 The self-check writes task signals, and the master decides once per problem (accepted, 2026-12-06)
+
+Context: the self-check (D-039) looks at the pool as a whole, so a task that goes in circles is not seen while
+other tasks merge: task 762 got the same reviewer finding in round after round on an unchanged head. D-039 also
+left the automatic actions for later. This extends D-039; the full record is ADR 0054.
+
+Decision: at each self-check `TaskSignalSensor` reads the stored run data of every running task and appends a
+`TaskSignal` pool event (task, kind, verdict, head, facts, evidence paths) for: the same reviewer or gate finding
+twice on an unchanged head (`same-finding`, problem); the gate next or started without an Approve for the head
+(`gate-without-approve`, warning); no new commit for `pool.taskSignalNoCommitHours` (default 3; `no-commit`,
+warning); more than half of the budget used and no gate passed (`budget-half`, warning). One signal per task,
+kind and head. No model call, no change, in both modes. While Autopilot mode is on, a problem signal gets one
+decision of the pool master from a closed list (park, one more attempt with a note, leave), checked by code,
+stored as a `task-signal` decision with Undo; person topics, security and risk paths are parked without the
+model. `autopilot pool signals` and the Pool page show the signals.
+
+Consequences: a stuck task is seen with its facts within one self-check after the second round, and in Autopilot
+mode it stops spending runs. The strongest action is a park. The head of a review round is not stored, so after a
+restart the sensor sees a repeated finding one round later.

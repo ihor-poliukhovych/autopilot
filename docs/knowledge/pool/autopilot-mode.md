@@ -3,8 +3,8 @@ title: Autopilot mode, the agent answers questions for a person
 kind: feature
 tags: [pool, pool-master, autopilot-mode, ui]
 status: current
-updated: 2026-12-01
-sources: [359, 360, 361, 431]
+updated: 2026-12-06
+sources: [359, 360, 361, 431, 791]
 roles: [triage, implementer, reviewer]
 ---
 # Autopilot mode
@@ -58,5 +58,8 @@ While the mode is on, the pool checks itself every `pool.selfCheckMinutes` (defa
 in the Pool settings, per project). `PoolSelfCheck` is plain code with no model: running or paused, idle
 slots and why, time since the last merge, tasks parked in a row since the last merge, tasks parked since the
 last check, and the budget. Each check writes one `SelfCheck` pool event. The Pool page shows the last one in
-the live block, and a banner only for a problem. The check never changes anything (D-039); automatic
-re-queue and pause are not built yet.
+the live block, and a banner only for a problem. The pool-wide check never changes anything (D-039).
+
+The same check also looks at every running task and writes task signals, and in this mode the pool master
+decides once about a task signal with the verdict problem: see [task signals](task-signals.md).
+Automatic re-queue and pause of the whole pool are not built.

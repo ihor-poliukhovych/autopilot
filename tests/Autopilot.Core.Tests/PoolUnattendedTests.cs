@@ -63,6 +63,18 @@ internal sealed class FakeMaster : IPoolMaster
         lock (BudgetAsked) { BudgetAsked.Add(question); }
         return Task.FromResult(BudgetEnd(question));
     }
+
+    /// <summary>What the master does about a task signal (task 791); it leaves the task as it is by default.</summary>
+    public Func<SignalQuestion, SignalAnswer> Signal { get; set; } =
+        _ => new SignalAnswer(SignalOutcomes.Leave, "The task is making progress, so it is left as it is.");
+
+    public List<SignalQuestion> SignalAsked { get; } = [];
+
+    public Task<SignalAnswer> DecideSignalAsync(SignalQuestion question, CancellationToken ct)
+    {
+        lock (SignalAsked) { SignalAsked.Add(question); }
+        return Task.FromResult(Signal(question));
+    }
 }
 
 /// <summary>The tasks and the repository as a script.</summary>

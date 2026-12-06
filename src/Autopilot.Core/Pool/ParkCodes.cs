@@ -99,6 +99,12 @@ public enum ParkCode
     HelperFailed,
 
     /// <summary>
+    /// The self-check wrote a task signal with the verdict "problem" and the pool master stopped the task's run for a
+    /// person (ADR 0054). The re-check never puts it back: a person does, or undoes the master's decision.
+    /// </summary>
+    SignalParked,
+
+    /// <summary>
     /// The task's budget is used up (task 748) and its final outcome is to leave it to a person: the master chose so, or
     /// could not choose, or had chosen once before. The re-check never puts it back.
     /// </summary>
@@ -159,6 +165,8 @@ public static class ParkCodes
         [ParkCode.MergeUndoneInfrastructure] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.You, PoolWaitCodes.GateFinding, true),
         [ParkCode.MergeUndoneNotReady] = new(PoolParkedRecheck.Cause.NotReady, PoolWaitGroup.You, PoolWaitCodes.GateFinding, true),
         [ParkCode.HelperFailed] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false, EveryPark: true),
+        // ADR 0054: parked by the master after a task signal. A person decides; the re-check leaves it.
+        [ParkCode.SignalParked] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
         // Task 748: the final outcome of a used-up budget. None of them is put back by the re-check as it is.
         [ParkCode.Budget] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
         [ParkCode.BudgetPending] = new(null, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false),
