@@ -364,6 +364,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             saved = null;
         }
 
+        // The text the kept attempt was made for (ADR 0060); unknown for runs from before it.
+        var attemptTextHash = ReadAttemptTextHash(runFolder);
         var previousFindings = ReadPreviousFindings(Path.Combine(runFolder, "REJECTED.md"));
         if (previousFindings.Count == 0 && saved is not null)
         {
@@ -398,7 +400,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
         else
         {
-            created = await CreateWorktreeAsync(run, branch, baseCommit, worktree, runFolder, context, previousFindings, saved, ct, delta).ConfigureAwait(false);
+            created = await CreateWorktreeAsync(run, branch, baseCommit, worktree, runFolder, context, previousFindings, saved, ct, delta, attemptTextHash is not null && attemptTextHash != textHash).ConfigureAwait(false);
         }
 
         if (delta is not null && created.Retry is null)
@@ -442,6 +444,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         await checkpoint.SaveAsync(runFolder, ct).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(runFolder, AttemptTextFileName), textHash, ct).ConfigureAwait(false);
         run.Branch = branch;
         run.BaseCommit = baseCommit;
         run.Worktree = worktree;
@@ -541,6 +544,16 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             await SaveGreenCommitAsync(runFolder, await _git.GetCommitAsync(branch, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
         }
     }
+
+    public const string AttemptTextFileName = "attempt-text.txt";
+
+    private static string? ReadAttemptTextHash(string runFolder)
+    {
+        var path = Path.Combine(runFolder, AttemptTextFileName);
+        return File.Exists(path) ? File.ReadAllText(path).Trim() is { Length: > 0 } hash ? hash : null : null;
+    }
+
+    private Task<bool> KeptAttemptExistsAsync(string branch, CancellationToken ct) => _git.BranchExistsAsync($"{branch}-attempt-1", ct);
 
     private static string? ReadGreenCommit(string runFolder)
     {
@@ -665,7 +678,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// </summary>
     private async Task<CreatedWorktree> CreateWorktreeAsync(
         StepRun run, string branch, string baseCommit, string worktree, string runFolder, ProjectContext context,
-        IReadOnlyList<string> findings, RunCheckpoint? saved, CancellationToken ct, DeltaRun? delta = null)
+        IReadOnlyList<string> findings, RunCheckpoint? saved, CancellationToken ct, DeltaRun? delta = null, bool textChanged = false)
     {
         var id = run.Id;
         if (saved is { RedTestUnfinished: true })
@@ -673,7 +686,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             // Half-written red tests must not pass for the red tests: the red-test step runs again on a clean start.
             saved = null;
         }
-        else if (_config.Pool.Retry.Continue || delta is not null)
+        else if ((_config.Pool.Retry.Continue || delta is not null) && !(textChanged && delta is null && await KeptAttemptExistsAsync(branch, ct).ConfigureAwait(false)))
         {
             // A delta attempt always continues the kept branch: the gated head is on it (ADR 0056).
             var attempt = 0;
@@ -744,6 +757,19 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 await _git.DeleteBranchAsync(branch, ct).ConfigureAwait(false);
                 saved = null;
             }
+        }
+
+        if (textChanged && delta is null && _config.Pool.Retry.Continue && await KeptAttemptExistsAsync(branch, ct).ConfigureAwait(false))
+        {
+            // The kept work was made for another text: it can hold what the new text rules out (ADR 0060).
+            var number = 0;
+            while (await _git.BranchExistsAsync($"{branch}-attempt-{number + 1}", ct).ConfigureAwait(false))
+            {
+                number++;
+            }
+
+            Write($"{id}: the task text changed since attempt {number}; starting clean from {_config.BaseBranch}; {branch}-attempt-{number} keeps the earlier work.");
+            saved = null;
         }
 
         // Without a kept branch the unfinished run had committed nothing; its conversation can still be resumed.
