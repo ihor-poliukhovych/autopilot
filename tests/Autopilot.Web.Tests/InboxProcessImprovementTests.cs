@@ -66,4 +66,35 @@ public sealed class InboxProcessImprovementTests
 
         Assert.Empty(items.EnumerateArray());
     }
+
+    [Fact]
+    public async Task A_person_led_process_improvement_task_is_not_a_pool_question()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        tasks.Add("Labelled", Body, ["process-improvement", "person"]);
+        tasks.Add("Said so", "Being built now in a person-led session.\n\nDo not add this task to the pool.\n\nShould this go in?", ["process-improvement"]);
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        Assert.Empty(items.EnumerateArray());
+    }
+
+    [Fact]
+    public async Task A_question_the_master_decided_is_not_in_the_inbox_until_a_person_undoes_it()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var task = new LocalTaskService(ui.Workspace, "demo").Add("Share the gate cache", Body, ["process-improvement"]);
+        var state = new Autopilot.Core.Pool.PoolStateStore(ui.Workspace, "demo");
+        var decision = state.AddDecision(task.Number.ToString(), Autopilot.Core.Pool.DecisionKinds.ProcessImprovement, "Should it go in?", "Leave the task out of the pool.", "Not now.", null, DateTimeOffset.UtcNow);
+
+        var (_, hidden) = await ui.GetAsync(Inbox);
+        Assert.Empty(hidden.EnumerateArray());
+
+        state.Revert(decision.Id, DateTimeOffset.UtcNow);
+        var (_, back) = await ui.GetAsync(Inbox);
+        Assert.Equal("question", Assert.Single(back.EnumerateArray()).GetProperty("kind").GetString());
+    }
 }

@@ -583,6 +583,7 @@ public sealed class TaskOperations(WebUiOptions options)
         var parkedIds = parkedEntries.Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal);
         questions.AddRange(items
             .Where(i => i.Triage is not { Label: "needs-human" } && !i.InPool && i.LastRun is null && !parkedIds.Contains(i.Id) && !WaitsForOpenTask(i)
+                && !ProcessImprovementReview.Decided(decisions, i.Id, includeUndone: false)
                 && (i.Labels ?? []).Contains(Autopilot.Core.Scheduling.ScheduledPromptRunner.ProcessImprovementLabel, StringComparer.OrdinalIgnoreCase))
             .Select(i => ProcessImprovementQuestion(scope, i))
             .OfType<InboxItem>());
@@ -630,7 +631,7 @@ public sealed class TaskOperations(WebUiOptions options)
     private static InboxItem? ProcessImprovementQuestion(ProjectScope scope, WorkItemListEntry i)
     {
         if (scope.LocalTasks is not { } tasks || !LocalTaskService.TryParseNumber(i.Id, out var number) || tasks.Get(number) is not { } task
-            || task.Body.Contains(AnswerHeading, StringComparison.Ordinal))
+            || task.Body.Contains(AnswerHeading, StringComparison.Ordinal) || IsPersonLed(i.Labels, task.Body))
         {
             return null;
         }
@@ -640,6 +641,9 @@ public sealed class TaskOperations(WebUiOptions options)
         var needs = new NeedsHumanItem(i.Id, i.Title, text, false, true);
         return new InboxItem(InboxKinds.Question, i.Id, i.Title, task.CreatedAt, null, needs);
     }
+
+    /// <summary>A task a person builds: it has the <c>person</c> label, or a line of its text says not to add it to the pool.</summary>
+    public static bool IsPersonLed(IReadOnlyList<string>? labels, string body) => ProcessImprovementReview.IsPersonLed(labels, body);
 
     private static string? ApprovalAdvice(ProjectScope scope, string workItemId) =>
         ProjectPaths.IsValidId(workItemId)

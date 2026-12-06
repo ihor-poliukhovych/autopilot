@@ -88,6 +88,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0059](0059-triage-does-not-ask-the-pool-master-again-what-it-answered.md) | Triage does not ask the pool master again what it answered, and a person's step after the merge is not a blocker | accepted | 2026-12-06 |
 | [0060](0060-a-changed-task-text-starts-the-next-attempt-clean.md) | A changed task text starts the next attempt clean from the base | accepted | 2026-12-06 |
 | [0058](0058-a-continued-attempt-starts-from-green-only-when-a-check-failed-after-it.md) | A continued attempt starts from the green commit only when a check failed after it | accepted | 2026-12-06 |
+| [0059](0059-in-autopilot-mode-the-master-decides-the-process-improvement-inbox-question.md) | In Autopilot mode the master decides the process-improvement Inbox question | accepted | 2026-12-06 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

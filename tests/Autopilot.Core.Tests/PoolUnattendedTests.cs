@@ -84,6 +84,11 @@ internal sealed class FakeTasks : IPoolTasks
 
     public Dictionary<string, string> Questions { get; } = [];
 
+    /// <summary>The open process-improvement tasks a person has not answered (ADR 0059).</summary>
+    public List<ProcessImprovementItem> ProcessImprovements { get; } = [];
+
+    public Task<IReadOnlyList<ProcessImprovementItem>> ProcessImprovementsAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<ProcessImprovementItem>>([.. ProcessImprovements]);
+
     /// <summary>A whole stored triage, when the question text alone is not enough.</summary>
     public Dictionary<string, PoolTriage> State { get; } = [];
 

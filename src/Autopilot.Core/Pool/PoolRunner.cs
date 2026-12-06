@@ -1391,6 +1391,14 @@ public sealed class PoolRunner(
                             lock (decisions) { decisions.Add(decision); }
                             putBack.Enqueue((decision.WorkItemId, Interlocked.Increment(ref seq)));
                         }).ConfigureAwait(false);
+
+                    // Autopilot mode: the master also decides the process-improvement questions of the Inbox (ADR 0059).
+                    if (_options.Master is { } inboxMaster && state is not null && _options.Tasks is { } inboxTasks)
+                    {
+                        var made = await new ProcessImprovementReview(state, pool, inboxTasks, _options.Config, clock, inboxMaster)
+                            .RunAsync((w, k) => Reserve(w, k, pause: false), decisionLimit, token).ConfigureAwait(false);
+                        lock (decisions) { decisions.AddRange(made); }
+                    }
                 }
                 catch (Exception)
                 {
