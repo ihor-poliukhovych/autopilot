@@ -62,7 +62,7 @@ public sealed class PipelineJobPanelTests
         const other = { job: { id: 'job-9', workItemId: 6, isActive: true, status: 'running', step: 'Test' }, logTail: '' };
         const all = [active, other, second];
         const card = { detail: { meta: [], result: '-', note: '-' }, stages: [], dots: [] };
-        const panelFor = id => detailPanel('p', { id, title: 't' }, card, { tab: 'progress' }, () => {}, all, () => {});
+        const panelFor = id => detailPanel('proj one',{ id, title: 't' }, card, { tab: 'progress' }, () => {}, all, () => {});
         const ids = p => find(p, e => e.attrs['data-row'] === 'job-id').map(text);
         const stopsIn = p => find(p, e => e.attrs['data-action'] === 'stop-job').length;
         const p5 = panelFor(5), p6 = panelFor(6), p7 = panelFor(7);
@@ -200,6 +200,7 @@ public sealed class PipelineJobPanelTests
     {
         var pipeline = File.ReadAllText(Wwwroot("js/pipeline.js"));
         Assert.Contains("export async function stop(", pipeline);
-        Assert.Contains("stop(ev.currentTarget, key, job, reload)", pipeline);
+        // D-087: the panel's Stop is on the next-step bar and calls the same helper.
+        Assert.Contains("stop(button, key, job, reload)", pipeline);
     }
 }
