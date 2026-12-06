@@ -419,7 +419,9 @@ public sealed class DeltaAttemptTests : IDisposable
         Assert.Contains(Prompts.PromptLibrary.GatedTextHeading, runs[0].Prompt, StringComparison.Ordinal);
         Assert.DoesNotContain("passed review and the merge gate", runs[1].Prompt, StringComparison.Ordinal);
         Assert.StartsWith("Review this change.", runs[2].Prompt, StringComparison.Ordinal);
-        Assert.Contains("src/own.txt", runs[2].Prompt, StringComparison.Ordinal);
+        // ADR 0060: a text that changed scope starts clean, so the kept attempt's file is not on the branch.
+        Assert.Contains("src/edit.txt", runs[2].Prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("src/own.txt", runs[2].Prompt, StringComparison.Ordinal);
         using var evidence = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(RunFolder, "evidence.json")));
         Assert.False(evidence.RootElement.TryGetProperty("delta", out _));
     }

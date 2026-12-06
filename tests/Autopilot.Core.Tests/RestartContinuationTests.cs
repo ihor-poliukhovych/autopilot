@@ -407,6 +407,67 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.False(_requests[1].ResumeSession);
     }
 
+    // ADR 0060: a kept attempt was made for another text.
+    private async Task<(AutopilotPipeline Pipeline, StringWriter Log)> RejectedAttemptThenAsync(bool editText)
+    {
+        await InitAsync();
+        var log = new StringWriter();
+        var pipeline = await PipelineAsync(
+            r =>
+            {
+                Edit(r.WorkingDirectory, "old.txt", "old work");
+                return Implemented();
+            },
+            gate: (_, _) => new GateDecision(GateOutcome.Rejected, [new GateFinding("tests.failed", "A test fails.")]),
+            log: log);
+        Assert.Equal(ImplementOutcome.Rejected, (await pipeline.ImplementAsync("001", CancellationToken.None)).Outcome);
+        await ReleaseAsync();
+        Assert.True(await _git.BranchExistsAsync($"{Branch}-attempt-1"));
+        if (editText)
+        {
+            File.AppendAllText(Path.Combine(Root, ".autopilot", "tasks", "001-a.md"), "Only the docs.\n");
+            await pipeline.TriageAsync("001", CancellationToken.None);
+        }
+
+        _requests.Clear();
+        return (pipeline, log);
+    }
+
+    [Fact]
+    public async Task A_changed_task_text_starts_the_next_attempt_clean_from_the_base()
+    {
+        var (pipeline, log) = await RejectedAttemptThenAsync(editText: true);
+
+        await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Contains("001: the task text changed since attempt 1; starting clean from main;", log.ToString(), StringComparison.Ordinal);
+        Assert.False(await _git.IsAncestorAsync($"{Branch}-attempt-1", Branch));
+        Assert.Equal("old work", await GitAsync("show", $"{Branch}-attempt-1:src/old.txt"));
+    }
+
+    [Fact]
+    public async Task The_same_task_text_continues_the_kept_attempt()
+    {
+        var (pipeline, log) = await RejectedAttemptThenAsync(editText: false);
+
+        await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Contains("001: continued from attempt 1", log.ToString(), StringComparison.Ordinal);
+        Assert.True(await _git.IsAncestorAsync($"{Branch}-attempt-1", Branch));
+    }
+
+    [Fact]
+    public async Task An_attempt_from_before_the_text_was_recorded_still_continues()
+    {
+        var (pipeline, log) = await RejectedAttemptThenAsync(editText: true);
+        File.Delete(Path.Combine(RunFolder, AutopilotPipeline.AttemptTextFileName));
+
+        await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Contains("001: continued from attempt 1", log.ToString(), StringComparison.Ordinal);
+        Assert.True(await _git.IsAncestorAsync($"{Branch}-attempt-1", Branch));
+    }
+
     [Fact]
     public async Task An_interrupted_slice_resumes_its_own_session_and_is_marked_done_without_new_edits()
     {
