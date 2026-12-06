@@ -1477,6 +1477,23 @@ Consequences: about one `git` process fewer per commit and per worktree add afte
 `core.longpaths` off while a client lives is not corrected until the next client; worktree adds still pass
 `-c core.longpaths=true`.
 
+## D-099 Test databases keep their journal in memory, and the tasks page harness builds its folder once (accepted, 2026-12-06)
+
+Context: a two-minute Microsoft Defender recording on 6 Dec 2026, with pool gate runs going, showed 57,605
+real-time scans and 263 s of scan time, mostly files closed by test hosts: 15,325 scans of `.js` files (124 s), from
+the Web tests that copy the page modules into a new folder per test, and 26,511 scans of `.db-journal` files (81 s),
+from SQLite test workspaces. `git.exe` hardly appeared. Human chose a fix in the tests over antivirus exclusions.
+
+Decision: `SqliteJournal.InMemory` (internal to Autopilot.Core) makes every connection that Autopilot opens use
+`PRAGMA journal_mode=MEMORY`. Only the Core, Web and CLI test projects turn it on, in a module initializer; product
+defaults do not change, because a journal in memory can leave a database broken after a crash. `TasksHarness` copies
+the page modules, the fake DOM and the harness scripts into one folder per test host and runs every scenario there;
+the folder is read only after it is built and deleted when the host ends.
+
+Consequences: a test workspace writes no journal file, and the tasks page tests copy about 115 files once per host
+instead of per test. Other Web test classes still copy a few modules per test. A test that needs the real journal
+behaviour must turn the switch off in the `ProcessState` collection and restore it.
+
 ## D-101 Git reads run in-process with libgit2; git.exe keeps every write (accepted, 2026-12-06)
 
 Context: `GitClient` started one `git.exe` per operation, 80 to 600 ms each on the Windows computer that runs the pool;

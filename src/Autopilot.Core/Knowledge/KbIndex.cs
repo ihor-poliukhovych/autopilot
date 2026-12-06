@@ -188,6 +188,7 @@ public static class KbIndex
     {
         var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ToString());
         db.Open();
+        Autopilot.Core.Workspace.SqliteJournal.Apply(db);
         using var cmd = db.CreateCommand();
         cmd.CommandText = """
             CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, hash TEXT NOT NULL);
