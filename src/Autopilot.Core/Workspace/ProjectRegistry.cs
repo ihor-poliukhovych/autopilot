@@ -149,7 +149,7 @@ public sealed partial class ProjectRegistry(Workspace workspace)
         return reader.Read() ? Read(reader) : null;
     }
 
-    /// <summary>SQL that creates the alias table. It is created on first use, with no numbered migration, so an older running pool keeps working (ADR 0059).</summary>
+    /// <summary>SQL that creates the alias table. It is created on first use, with no numbered migration, so an older running pool keeps working (ADR 0060).</summary>
     public const string AliasTableSql = "CREATE TABLE IF NOT EXISTS project_aliases (alias TEXT NOT NULL PRIMARY KEY, key TEXT NOT NULL, created_at TEXT NOT NULL)";
 
     /// <summary>The project an old key now points to, or null when the key is not an alias.</summary>

@@ -126,7 +126,7 @@ async function route() {
     if (r.name === 'project') {
       if (!state.projects.some(p => p.key === r.key)) await refreshState();
       if (!state.projects.some(p => p.key === r.key)) {
-        // A renamed project (ADR 0059): the server answers the old key with the project under its new key.
+        // A renamed project (ADR 0060): the server answers the old key with the project under its new key.
         const renamed = await get(`/projects/${encodeURIComponent(r.key)}`).catch(() => null);
         if (renamed && renamed.key && renamed.key !== r.key) {
           if (mine === generation) location.replace(withProjectKey(location.hash, renamed.key));

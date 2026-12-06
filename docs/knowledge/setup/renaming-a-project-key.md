@@ -9,7 +9,7 @@ roles: [implementer, reviewer, pool-master]
 ---
 # Renaming a project key
 
-`autopilot project rename <old> <new> [--yes]` changes the key of a registered project (ADR 0059, task 640). The product
+`autopilot project rename <old> <new> [--yes]` changes the key of a registered project (ADR 0060, task 640). The product
 and this project are called Autopilot; the key `dev-autopilot` was the last place that still said otherwise.
 
 ## What it does

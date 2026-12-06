@@ -83,7 +83,7 @@ public static class WebUi
         guard.Use(app);
         app.Use(ErrorsToJson);
         EmbeddedSite.Use(app);
-        // An old project key (ADR 0059) is rewritten to the new one before routing, so every handler sees the real key.
+        // An old project key (ADR 0060) is rewritten to the new one before routing, so every handler sees the real key.
         app.Use(ProjectAliasRewrite(options));
         app.UseRouting();
         Endpoints.Map(app);

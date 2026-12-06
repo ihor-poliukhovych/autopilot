@@ -5,7 +5,7 @@ using Autopilot.Core.Workspace;
 
 namespace Autopilot.Web.Tests;
 
-/// <summary>Task 640 (ADR 0059): after a project key rename the old key still opens the project, in the API and in the UI router.</summary>
+/// <summary>Task 640 (ADR 0060): after a project key rename the old key still opens the project, in the API and in the UI router.</summary>
 public sealed class ProjectRenameAliasTests
 {
     private static string Wwwroot(string relative)
