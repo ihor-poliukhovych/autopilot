@@ -28,7 +28,8 @@ public sealed record AutopilotConfig
 
     /// <summary>
     /// How the agent's commits and draft pull request titles are worded: "conventional" (a Conventional
-    /// Commits subject, accepted by the usual commit-msg hooks) or "plain" (<c>&lt;id&gt;: &lt;title&gt;</c>).
+    /// Commits subject, accepted by the usual commit-msg hooks), "id-conventional" (the same with the task id
+    /// first, <c>#784 fix(gate): subject</c>) or "plain" (<c>&lt;id&gt;: &lt;title&gt;</c>).
     /// </summary>
     public string CommitStyle { get; init; } = CommitStyles.Conventional;
 
@@ -215,7 +216,10 @@ public static class CommitStyles
     public const string Conventional = "conventional";
     public const string Plain = "plain";
 
-    public static IReadOnlyList<string> All { get; } = [Conventional, Plain];
+    /// <summary>The task id first, then a Conventional Commits header: <c>#784 fix(gate): subject</c>, with no <c>Refs:</c> footer.</summary>
+    public const string IdConventional = "id-conventional";
+
+    public static IReadOnlyList<string> All { get; } = [Conventional, Plain, IdConventional];
 }
 
 public static class TrustLevels
