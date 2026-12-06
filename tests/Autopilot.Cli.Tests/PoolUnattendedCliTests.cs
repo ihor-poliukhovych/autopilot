@@ -633,6 +633,52 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.Contains("No scheduled run was missed", (await Cli("schedule", "catch-up", "--project", "demo")).Out, StringComparison.Ordinal);
     }
 
+    // ---------- ADR 0051: the integration branch is checked out in a person's folder ----------
+
+    private async Task<(string Branch, string Folder)> CheckOutIntegrationBranchAsync(TestRepo repo)
+    {
+        var config = ConfigLoader.Load(repo.Root, new Ws(WorkspacePath).ProjectFolder("demo"));
+        var branch = (await Service(repo, config).EnsureBranchAsync(DateTimeOffset.UtcNow, default))!;
+        var folder = _temp.Combine("integ-merge2");
+        await repo.GitAsync("worktree", "add", "--quiet", folder, branch);
+        return (branch, folder);
+    }
+
+    [Fact]
+    public async Task Pool_run_stops_at_once_when_the_integration_branch_is_checked_out_in_another_folder()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await Cli("pool", "add", "1", "--project", "demo")).Exit);
+        var (branch, _) = await CheckOutIntegrationBranchAsync(repo);
+
+        var result = await Cli("pool", "run", "--project", "demo");
+
+        Assert.Equal(ExitCodes.Failure, result.Exit);
+        Assert.Contains($"The integration branch {branch} is checked out in ", result.Err, StringComparison.Ordinal);
+        Assert.Contains("integ-merge2", result.Err, StringComparison.Ordinal);
+        Assert.Contains("Switch that folder to another branch, then try again.", result.Err, StringComparison.Ordinal);
+        Assert.Equal(["1"], new PoolService(new Ws(WorkspacePath), "demo").List().Select(t => t.WorkItemId)); // no task was started
+    }
+
+    [Fact]
+    public async Task Doctor_fails_when_the_integration_branch_is_checked_out_in_another_folder_and_passes_for_a_detached_one()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Contains("SKIP  integration branch: none yet", (await Cli("doctor", "--skip-build", "--project", "demo")).Out, StringComparison.Ordinal);
+        var (branch, folder) = await CheckOutIntegrationBranchAsync(repo);
+
+        var busy = await Cli("doctor", "--skip-build", "--project", "demo");
+
+        Assert.Equal(ExitCodes.Failure, busy.Exit);
+        Assert.Contains($"FAIL  integration branch: The integration branch {branch} is checked out in ", busy.Out, StringComparison.Ordinal);
+        Assert.Contains("integ-merge2", busy.Out, StringComparison.Ordinal);
+
+        // What the rule for people asks for: a detached checkout does not hold the branch.
+        await repo.GitAsync("worktree", "remove", "--force", folder);
+        await repo.GitAsync("worktree", "add", "--quiet", "--detach", folder, branch);
+        Assert.Contains($"OK    integration branch: {branch}", (await Cli("doctor", "--skip-build", "--project", "demo")).Out, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_one_time_run_does_nothing_on_another_date()
     {

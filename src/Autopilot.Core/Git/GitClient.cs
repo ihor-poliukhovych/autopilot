@@ -1014,4 +1014,4 @@ public sealed record BaseResolution(ResolvedBranch Branch, int Behind, int Ahead
 }
 
 /// <summary>A git command failed. The message includes git's own error text.</summary>
-public sealed class GitException(string message) : Exception(message);
+public class GitException(string message) : Exception(message);

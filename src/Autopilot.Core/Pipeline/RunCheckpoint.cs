@@ -51,6 +51,12 @@ public sealed record RunCheckpoint(string TextHash)
     /// <summary>The head that passed the gate. When the integration branch holds it, the task was merged.</summary>
     public string? GatedHead { get; init; }
 
+    /// <summary>
+    /// The task branch whose merge still waits: <see cref="GatedHead"/> passed the gate and was published, but the
+    /// integration branch was checked out in a person's folder (ADR 0051). The next pass only merges. Null otherwise.
+    /// </summary>
+    public string? MergeWaiting { get; init; }
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     /// <summary>The stored checkpoint, or null when there is none or it cannot be read (the run then starts the step over).</summary>

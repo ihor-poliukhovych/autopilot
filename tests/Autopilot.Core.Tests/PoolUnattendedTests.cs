@@ -238,10 +238,17 @@ internal sealed class FakeTasks : IPoolTasks
         return Task.FromResult(true);
     }
 
+    /// <summary>Published results whose merge still waits (the gated head is kept), by task id.</summary>
+    public Dictionary<string, ImplementResult> Gated { get; } = [];
+
+    public Task<ImplementResult?> GatedEarlierAsync(string id, CancellationToken ct) => Task.FromResult(Gated.GetValueOrDefault(id));
+
     public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null)
     {
         merging?.Invoke();
-        return Task.FromResult(Integrate(result));
+        var merged = Integrate(result);
+        Gated.Remove(result.WorkItemId);
+        return Task.FromResult(merged);
     }
 }
 

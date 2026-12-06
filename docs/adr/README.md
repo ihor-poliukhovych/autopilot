@@ -79,6 +79,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0049](0049-the-implementer-may-git-rm-files-inside-its-writable-paths.md) | The implementer may git rm files inside its writable paths | accepted | 2026-12-06 |
 | [0050](0050-the-pool-takes-no-new-task-while-too-many-wait-for-you.md) | The pool takes no new task while too many tasks wait for you | accepted | 2026-12-06 |
 | [0053](0053-the-pool-renumbers-a-task-adr-when-its-number-is-taken.md) | The pool renumbers a task's ADR when its number is taken | accepted | 2026-12-06 |
+| [0051](0051-a-merge-that-finds-the-integration-branch-checked-out-is-not-a-failure-of-the-task.md) | A merge that finds the integration branch checked out is not a failure of the task | accepted | 2026-12-06 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number
