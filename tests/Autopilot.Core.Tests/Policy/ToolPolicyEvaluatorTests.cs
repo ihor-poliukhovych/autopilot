@@ -514,6 +514,48 @@ public class ToolPolicyEvaluatorTests
             LinkHelper.DeleteTree(root);
         }
     }
+
+    [Theory]
+    [InlineData("git rm src/Old.cs")]
+    [InlineData("git rm -q src/Old.cs tests/OldTests.cs")]
+    [InlineData("git rm --quiet -- src/Old.cs")]
+    public void The_implementer_may_git_rm_files_inside_its_writable_paths(string command)
+    {
+        // The implementer can write or empty these files with Write, so removing them is the same right (a reviewer asked to
+        // delete a leftover file and the run looped because no tool could do it).
+        var decision = Eval(Call("Bash", new { command }));
+
+        Assert.True(decision.Allowed, decision.Reason);
+    }
+
+    [Theory]
+    [InlineData("git rm docs/Old.md", "outside the writable paths")]
+    [InlineData("git rm .autopilot/autopilot.json", "protected")]
+    [InlineData("git rm -r src", "-r")]
+    [InlineData("git rm --cached src/Old.cs", "--cached")]
+    [InlineData("git rm -f src/Old.cs", "-f")]
+    [InlineData("git rm src/*.cs", "pattern")]
+    [InlineData("git rm src", "needs files")]
+    [InlineData("git rm ../outside/Old.cs", "..")]
+    [InlineData("git rm src/sub/../Old.cs", "..")]
+    [InlineData("git rm", "needs files")]
+    [InlineData("git rm src/Old.cs; git push", "")]
+    public void A_git_rm_outside_the_writable_files_or_with_other_options_is_denied(string command, string because)
+    {
+        Directory.CreateDirectory(Path.Combine(Root, "src"));
+        var decision = Eval(Call("Bash", new { command }));
+
+        Assert.False(decision.Allowed);
+        Assert.Contains(because, decision.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_role_that_cannot_write_may_not_git_rm()
+    {
+        var reviewer = Policy(tools: ["Read", "Grep", "Glob", "Bash"], writable: []);
+
+        Assert.False(Eval(Call("Bash", new { command = "git rm src/Old.cs" }), reviewer).Allowed);
+    }
 }
 
 internal static class LinkHelper
