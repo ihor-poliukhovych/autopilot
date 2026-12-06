@@ -51,6 +51,10 @@ host, and it restores the value.
 A fake that stands in for a program writes new files. On Windows `copy` keeps the source file's time stamp, and code
 that reads only files written during a run then ignores the copy: write with `type source > target`.
 
+The Core, Web and CLI test projects keep SQLite journals in memory (`SqliteJournal.InMemory`, set in
+`TestDatabases.cs`): on Windows the antivirus scans every journal file a write leaves behind (D-099). Product code
+never sets it.
+
 SQLite keeps connections in a pool, which keeps `autopilot.db` open. Call `SqliteConnection.ClearAllPools()` before
 a test deletes a folder that holds a database.
 
