@@ -1635,6 +1635,21 @@ file name rule, the validator, the Decisions page and the knowledge keeper.
 Consequences: a number an agent wrote outside the repository (a summary, an earlier pull request body) can differ
 from the final one. The `D-NNN` numbers of this file are picked the same way and are not repaired.
 
+## D-109 A scheduled run may call the Autopilot CLI of its own project (accepted, 2026-12-06)
+
+Extends D-073. Context: a scheduled run could not call `autopilot`, and the `autopilot` on PATH may be an older global
+tool. The automations that close merged tasks, report on the pool, triage stale tasks and run the GitHub intake need the
+CLI of the build that runs them. Record: ADR 0055.
+
+Decision: the child gets the running build's folder first on PATH, `AUTOPILOT` and `AUTOPILOT_WORKSPACE`. For scheduled
+runs only, nine commands are allowed, each with `--project <own key>` fixed: `task list`, `task show`, `task comment`,
+`task close-merged`, `list`, `pool status`, `runs`, `intake github`, `stats`. The tool policy denies a second
+`--project`, the `--project=other` form, any `--workspace`, a command without the fixed project, `pool run`,
+`task close <id>` and the shell metacharacters. The implementer's commands are unchanged.
+
+Consequences: a run can comment on and close merged tasks of its own project, never start a pool, merge, delete or
+change settings, and never reach another project.
+
 ## D-110 A small change after a passed gate is a delta attempt on the gated head (accepted, 2026-12-06)
 
 Context: task 703 passed review and the gate, and its merge then conflicted in one file because the integration
@@ -1660,3 +1675,17 @@ merge mechanism; keeping the gated result in the checkpoint.
 
 Consequences: `gated.json` is one more file of a run folder and `evidence.json` can hold a review history. Files the
 delta did not touch rest on the earlier approval and on the gate's build and tests. The triage schema has `sameScope`.
+
+## D-111 A scheduled run may add process-improvement tasks, move them in the pool and read its run folders (accepted, 2026-12-06)
+
+Extends D-109. Context: the daily process review (schedule `process-review`) must read the project's run folders, add
+tasks and put a critical one first in the pool. Owner's answer (6 Dec): option A. Record: ADR 0057.
+
+Decision: `pool decisions` and `pool parked` are allowed; `task add` only with the fixed `--label process-improvement`;
+`pool add` and `pool move` only with the fixed `--require-label process-improvement`, which makes the CLI refuse, and
+change nothing, for a task without the label. A second `--label` or `--require-label` is denied. `pool remove`, `pause`,
+`resume`, `unpark`, `clear` and `run` stay denied. The policy gets `ReadOnlyFolders` (Read, Grep, Glob, never writes): a
+scheduled run gets its own project's `out` folder, so another project's runs stay unreachable. The prompt is
+`docs/schedules/process-review.md`. `task add` and `task comment` accept several unquoted words.
+
+Consequences: a schedule's prompt can create labelled tasks and queue them; the label is the only guard.

@@ -2154,6 +2154,13 @@ public sealed class PoolRunner(
                 }
             }
         }
+        catch (Autopilot.Core.Git.BranchKeepException ex) when (!TransientLocks.Is(ex))
+        {
+            // Saving the earlier attempt's branch failed: a problem of the repository, not of the task. The re-check puts it back.
+            // A held git lock is not parked: it goes to WorkAsync, which tries the task again after a pause (ADR 0037).
+            var reason = $"Infrastructure problem: {ex.Message}";
+            return Parked(new ImplementResult(id, ImplementOutcome.Failed, reason), null, reason, ParkCode.TransientLock);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException && !TransientLocks.Is(ex))
         {
             // Any other error of one task never ends the pool: the task is parked as interrupted and the pool goes on with
@@ -2753,6 +2760,8 @@ public sealed class PoolRunner(
             text.AppendLine($"**{result.StoppedBecause}**");
         }
 
+        text.AppendLine();
+        text.AppendLine($"Merges without review: {MergesWithoutVerdict(result).ToString(CultureInfo.InvariantCulture)} (target 0)");
         Section(text, "Done (drafts waiting for a person)", result.Done.Select(r => $"{r.WorkItemId}: {r.Message}{Where(r)}"));
         Section(text, "Rejected", result.Rejected.Select(r => $"{r.WorkItemId}: {r.Message}{Where(r)}"));
         Section(text, "Needs a person", result.NeedsHuman.Select(r => $"{r.WorkItemId}: {r.Message}"));
@@ -2767,6 +2776,18 @@ public sealed class PoolRunner(
         text.AppendLine($"Agent runs used: {result.AgentRuns.ToString(CultureInfo.InvariantCulture)}.");
         return text.ToString();
     }
+
+    /// <summary>
+    /// Done results with no gate decision (null) or a decision that is not an approval. The gate rejects a change
+    /// without a reviewer verdict, so an approving decision proves both verdicts exist. The target is 0.
+    /// </summary>
+    public static int MergesWithoutVerdict(PoolRunResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return result.Done.Count(NoApprovingVerdict);
+    }
+
+    private static bool NoApprovingVerdict(ImplementResult r) => r.Decision is null || r.Decision.Outcome != Gate.GateOutcome.Passed;
 
     private static string Where(ImplementResult r) =>
         r.Location is not null ? $" (files: {r.Location})" : r.BranchName is not null ? $" (branch: {r.BranchName})" : string.Empty;

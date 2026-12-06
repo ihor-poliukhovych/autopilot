@@ -111,10 +111,18 @@ public static class BackendCommands
         var command = new Command("pool", "The queue of work items for the agent. 'pool run' works through it one item at a time.");
 
         var ids = new Argument<string[]>("id") { Description = "Work item ids.", Arity = ArgumentArity.OneOrMore };
-        var add = new Command("add", "Add work items to the end of the pool.") { ids };
+        var requireLabel = new Option<string?>("--require-label") { Description = "Refuse, and change nothing, unless every task has this label. A scheduled run is allowed to add and move only tasks with its label." };
+        var add = new Command("add", "Add work items to the end of the pool.") { ids, requireLabel };
         add.SetAction(async (parse, _) =>
         {
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
+            var refusal = LabelRefusal(workspace, project.Key, parse.GetRequiredValue(ids), parse.GetValue(requireLabel));
+            if (refusal is not null)
+            {
+                await context.Error.WriteLineAsync(refusal).ConfigureAwait(false);
+                return ExitCodes.Failure;
+            }
+
             var pool = new PoolService(workspace, project.Key);
             foreach (var id in parse.GetRequiredValue(ids))
             {
@@ -165,11 +173,19 @@ public static class BackendCommands
 
         var moveId = new Argument<string>("id") { Description = "Work item id." };
         var position = new Argument<int>("position") { Description = "New 1-based position." };
-        var move = new Command("move", "Move a work item to a position in the pool.") { moveId, position };
+        var moveRequireLabel = new Option<string?>("--require-label") { Description = "Refuse, and change nothing, unless the task has this label." };
+        var move = new Command("move", "Move a work item to a position in the pool.") { moveId, position, moveRequireLabel };
         move.SetAction(async (parse, _) =>
         {
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
             var id = parse.GetRequiredValue(moveId);
+            var refusal = LabelRefusal(workspace, project.Key, [id], parse.GetValue(moveRequireLabel));
+            if (refusal is not null)
+            {
+                await context.Error.WriteLineAsync(refusal).ConfigureAwait(false);
+                return ExitCodes.Failure;
+            }
+
             var moved = new PoolService(workspace, project.Key).Move(id, parse.GetRequiredValue(position));
             await context.Out.WriteLineAsync(moved ? $"Moved {id}." : $"{id} is not in the pool.").ConfigureAwait(false);
             return moved ? ExitCodes.Ok : ExitCodes.Failure;
@@ -207,6 +223,35 @@ public static class BackendCommands
         command.Subcommands.Add(run);
         PoolUnattendedCommands.AddTo(command, options, context);
         return command;
+    }
+
+    /// <summary>
+    /// Why <c>pool add</c> or <c>pool move</c> with <c>--require-label</c> must refuse: the first task that does not exist or
+    /// lacks the label. Null when no label is required or every task has it.
+    /// </summary>
+    private static string? LabelRefusal(Workspace workspace, string projectKey, IEnumerable<string> taskIds, string? label)
+    {
+        if (string.IsNullOrWhiteSpace(label))
+        {
+            return null;
+        }
+
+        var tasks = new LocalTaskService(workspace, projectKey);
+        foreach (var id in taskIds)
+        {
+            var task = LocalTaskService.TryParseNumber(id, out var number) ? tasks.Get(number) : null;
+            if (task is null)
+            {
+                return $"Refused: there is no task \"{id}\" in project {projectKey}, so it cannot be checked for the label \"{label}\". The pool is unchanged.";
+            }
+
+            if (!task.Labels.Contains(label.Trim(), StringComparer.OrdinalIgnoreCase))
+            {
+                return $"Refused: task {task.Number} does not have the label \"{label}\". The pool is unchanged.";
+            }
+        }
+
+        return null;
     }
 
     private static async Task<Autopilot.Core.Pipeline.AutopilotPipeline?> TryCreatePipelineAsync(ProjectTarget target, CliContext context, CancellationToken ct)

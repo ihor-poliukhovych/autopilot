@@ -199,7 +199,7 @@ public sealed class PipelinePoolTasks(
             var kept = $"{branch}-attempt-{attempt.ToString(CultureInfo.InvariantCulture)}";
             if (!await git.BranchExistsAsync(kept, ct).ConfigureAwait(false))
             {
-                await git.RenameBranchAsync(branch, kept, ct).ConfigureAwait(false);
+                await git.KeepBranchAsync(branch, kept, ct).ConfigureAwait(false);
                 return;
             }
         }
@@ -316,7 +316,9 @@ public sealed class PipelinePoolTasks(
         await integration.RecordEarlierMergeAsync(workItemId, branch, ct).ConfigureAwait(false);
         RunCheckpoint.Delete(runFolder);
         GatedRecord.Delete(runFolder);
-        return new ImplementResult(workItemId, ImplementOutcome.Published, $"Merged into {target} before the pool stopped.", branch, runFolder);
+        // The gate decision was not kept with the checkpoint; gate.json in the run folder is what shows it passed with an approving review.
+        var decision = Local.GateReport.ReadPassedAndApproved(runFolder) ? new Gate.GateDecision(Gate.GateOutcome.Passed, []) : null;
+        return new ImplementResult(workItemId, ImplementOutcome.Published, $"Merged into {target} before the pool stopped.", branch, runFolder, decision);
     }
 
     public async Task<ImplementResult?> GatedEarlierAsync(string workItemId, CancellationToken ct)

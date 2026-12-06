@@ -539,9 +539,23 @@ public sealed class GitClient
     public Task MoveBranchAsync(string branch, string to, string expected, CancellationToken ct = default) =>
         RunCheckedAsync(RepositoryPath, ["update-ref", $"refs/heads/{branch}", to, expected], ct);
 
-    /// <summary>Renames a local branch (used to keep a failed attempt before the next one).</summary>
-    public Task RenameBranchAsync(string from, string to, CancellationToken ct = default) =>
-        RunCheckedAsync(RepositoryPath, ["branch", "-m", from, to], ct);
+    /// <summary>
+    /// Keeps a failed attempt's branch under another name before the next attempt: creates <paramref name="to"/> at the
+    /// commit of <paramref name="from"/>, then deletes <paramref name="from"/>. Unlike <c>git branch -m</c> it does not
+    /// need the branch to have a reflog. A failure is a <see cref="BranchKeepException"/> naming the branch and git's error.
+    /// </summary>
+    public async Task KeepBranchAsync(string from, string to, CancellationToken ct = default)
+    {
+        try
+        {
+            await RunCheckedAsync(RepositoryPath, ["branch", to, from], ct).ConfigureAwait(false);
+            await RunCheckedAsync(RepositoryPath, ["branch", "-D", from], ct).ConfigureAwait(false);
+        }
+        catch (GitException ex)
+        {
+            throw new BranchKeepException(from, to, ex.Message);
+        }
+    }
 
     /// <summary>Force-deletes a local branch. The branch must not be checked out in a worktree.</summary>
     public Task DeleteBranchAsync(string branch, CancellationToken ct = default) =>
@@ -813,12 +827,60 @@ public sealed class GitClient
     {
         var numstat = await RunCheckedAsync(RepositoryPath, ["diff", "--no-color", "--no-ext-diff", "--numstat", "-M", "-z", baseRevision, headRevision], ct).ConfigureAwait(false);
         var nameStatus = await RunCheckedAsync(RepositoryPath, ["diff", "--no-color", "--no-ext-diff", "--name-status", "-M", "-z", baseRevision, headRevision], ct).ConfigureAwait(false);
-        return ParseChanges(numstat, nameStatus);
+        var raw = await RunCheckedAsync(RepositoryPath, ["diff", "--no-color", "--no-ext-diff", "--raw", "-M", "-z", baseRevision, headRevision], ct).ConfigureAwait(false);
+        return ParseChanges(numstat, nameStatus, raw);
+    }
+
+    /// <summary>Paths whose old or new mode is a symlink (120000) or a submodule (160000), read from <c>--raw -z</c> output.</summary>
+    private static (HashSet<string> Symlinks, HashSet<string> Submodules) ParseModes(string rawZ)
+    {
+        var symlinks = new HashSet<string>(StringComparer.Ordinal);
+        var submodules = new HashSet<string>(StringComparer.Ordinal);
+        var items = rawZ.Split('\0');
+        for (var i = 0; i < items.Length; i++)
+        {
+            var meta = items[i].Trim('\n', '\r');
+            if (!meta.StartsWith(':'))
+            {
+                continue;
+            }
+
+            var fields = meta.Split(' ');
+            if (fields.Length < 5 || fields[4].Length == 0)
+            {
+                continue;
+            }
+
+            var count = fields[4][0] is 'R' or 'C' ? 2 : 1;
+            if (i + count >= items.Length)
+            {
+                break;
+            }
+
+            var path = items[i + count];
+            i += count;
+            var oldMode = fields[0].TrimStart(':');
+            var newMode = fields[1];
+            if (oldMode == "120000" || newMode == "120000")
+            {
+                symlinks.Add(path);
+            }
+
+            if (oldMode == "160000" || newMode == "160000")
+            {
+                submodules.Add(path);
+            }
+        }
+
+        return (symlinks, submodules);
     }
 
     /// <summary>Joins <c>--numstat -z</c> and <c>--name-status -z</c> output into file changes.</summary>
-    public static IReadOnlyList<FileChange> ParseChanges(string numstatZ, string nameStatusZ)
+    public static IReadOnlyList<FileChange> ParseChanges(string numstatZ, string nameStatusZ, string? rawZ = null)
     {
+        var (symlinkPaths, submodulePaths) = rawZ is null
+            ? (new HashSet<string>(), new HashSet<string>())
+            : ParseModes(rawZ);
         var lines = new Dictionary<string, (int Added, int Removed, bool Binary)>(StringComparer.Ordinal);
         var tokens = numstatZ.Split('\0');
         for (var i = 0; i < tokens.Length; i++)
@@ -902,7 +964,8 @@ public sealed class GitClient
             }
 
             lines.TryGetValue(path, out var counts);
-            changes.Add(new FileChange(path, kind, counts.Added, counts.Removed, oldPath, counts.Binary));
+            changes.Add(new FileChange(path, kind, counts.Added, counts.Removed, oldPath, counts.Binary,
+                symlinkPaths.Contains(path), submodulePaths.Contains(path)));
         }
 
         return changes;
@@ -1020,3 +1083,7 @@ public sealed record BaseResolution(ResolvedBranch Branch, int Behind, int Ahead
 
 /// <summary>A git command failed. The message includes git's own error text.</summary>
 public class GitException(string message) : Exception(message);
+
+/// <summary>Keeping an earlier attempt's branch under another name failed: an infrastructure problem, not the task's.</summary>
+public sealed class BranchKeepException(string branch, string kept, string gitError)
+    : Exception($"Could not keep the branch {branch} as {kept}: {gitError}");

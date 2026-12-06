@@ -55,6 +55,24 @@ public class PreToolUseHookTests : IDisposable
     private string[] LogLines() => File.ReadAllLines(Path.Combine(_dir, PreToolUseHook.LogFileName));
 
     [Fact]
+    public async Task The_fourth_call_of_a_capped_command_is_denied_with_exit_two_and_the_first_three_pass()
+    {
+        const string prefix = "autopilot task add --project demo --label process-improvement";
+        var policy = _policy with { AllowedTools = ["Bash"], AllowedCommands = [prefix], CommandLimits = new Dictionary<string, int> { [prefix] = 3 } };
+        File.WriteAllText(_policyFile, PolicyJson.Serialize(policy));
+        var call = JsonSerializer.Serialize(new { hook_event_name = "PreToolUse", tool_name = "Bash", tool_input = new { command = prefix + " Fix it" } });
+
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(0, (await Run(call, (_, _, _) => PolicyDecision.Allow())).ExitCode);
+        }
+
+        var fourth = await Run(call, (_, _, _) => PolicyDecision.Allow());
+        Assert.Equal(2, fourth.ExitCode);
+        Assert.Contains("at most 3", fourth.Stderr);
+    }
+
+    [Fact]
     public async Task Allow_writes_nothing_and_returns_zero()
     {
         var outcome = await Run(ReadCall, (_, _, _) => PolicyDecision.Allow());

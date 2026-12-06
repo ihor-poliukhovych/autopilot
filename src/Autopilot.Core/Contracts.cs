@@ -141,7 +141,19 @@ public sealed record AgentRunRequest(
     /// </summary>
     IReadOnlyList<string>? ReadableFiles = null,
     /// <summary>Absolute folders outside the worktree the file tools may read and write (a scheduled prompt's extra write folders).</summary>
-    IReadOnlyList<string>? ExtraFolders = null);
+    IReadOnlyList<string>? ExtraFolders = null,
+    /// <summary>Extra environment for the child process, added after the allow-list. Null: none.</summary>
+    AgentEnvironment? Environment = null,
+    /// <summary>Absolute folders outside the worktree the file tools may only read (a scheduled run's own project run folders).</summary>
+    IReadOnlyList<string>? ReadOnlyFolders = null,
+    /// <summary>Most uses of a shell command line in this run (see <see cref="Policy.ToolPolicy.CommandLimits"/>). Null: no cap.</summary>
+    IReadOnlyDictionary<string, int>? CommandLimits = null);
+
+/// <summary>
+/// What a run adds to its child's environment: a folder put first on PATH and the full path of the Autopilot program in
+/// the variable <c>AUTOPILOT</c> (a scheduled run calls the CLI of the build that runs it).
+/// </summary>
+public sealed record AgentEnvironment(string? PathPrefix, string? AutopilotPath, string? WorkspaceRoot = null);
 
 /// <summary>A stdio MCP server: the program and its arguments, one argv entry each.</summary>
 public sealed record McpServerSpec(string Command, IReadOnlyList<string> Args);
