@@ -123,6 +123,26 @@ public sealed class PipelinePoolTasks(
     private ParkEvidenceCollector Evidence() =>
         new(git, config, () => integration?.CurrentBranch() ?? config.BaseBranch, worktreeRoot ?? GitClient.DefaultWorktreeRoot(git.RepositoryPath));
 
+    public Task<IReadOnlyList<ProcessImprovementItem>> ProcessImprovementsAsync(CancellationToken ct)
+    {
+        if (tasks is null || items is not LocalTaskWorkItemSource)
+        {
+            return Task.FromResult<IReadOnlyList<ProcessImprovementItem>>([]);
+        }
+
+        IReadOnlyList<ProcessImprovementItem> open =
+        [
+            .. tasks.List(label: Scheduling.ScheduledPromptRunner.ProcessImprovementLabel)
+                .Where(t => !t.Closed && !t.Body.Contains(PersonAnswerHeading, StringComparison.Ordinal) && !ProcessImprovementReview.IsPersonLed(t.Labels, t.Body))
+                .Select(t => new ProcessImprovementItem(t.Id, t.Title, t.Body,
+                    t.Body.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.EndsWith('?')) ?? "Should this process improvement go into the pool?")),
+        ];
+        return Task.FromResult(open);
+    }
+
+    /// <summary>The heading of a person's answer in a task text (the Inbox writes it).</summary>
+    private const string PersonAnswerHeading = "## Answer from a person";
+
     public Task AnswerAsync(string workItemId, string text, CancellationToken ct)
     {
         // A tracker's ids can look like workspace task numbers, so the source decides, not the number.
