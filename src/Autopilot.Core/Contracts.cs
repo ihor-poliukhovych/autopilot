@@ -59,6 +59,13 @@ public sealed record TriageResult(
 {
     /// <summary>How many slices the plan has; 1 for a task without a plan.</summary>
     public int SliceCount => Slices is { Count: > 1 } s ? s.Count : 1;
+
+    /// <summary>
+    /// Set by code, never read from the model as is (ADR 0056): the hash of the task text that had passed the gate, when
+    /// triage was shown that text and answered that this one asks for the same scope. Null in every other case.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? SameScopeAs { get; init; }
 }
 
 /// <summary>One vertical slice of a slice plan: a thin end-to-end change that builds, passes its tests and adds behaviour a test proves.</summary>
@@ -308,7 +315,15 @@ public sealed record Evidence(
     IReadOnlyList<AtResult>? AcceptanceTestResults = null,
     /// <summary>The advisory second opinion. Null when none ran. Never read by the gate.</summary>
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    SecondOpinion? SecondOpinion = null);
+    SecondOpinion? SecondOpinion = null)
+{
+    /// <summary>
+    /// Set for a delta attempt (ADR 0056): <see cref="Review"/> then read only the part since a head that had passed the
+    /// gate, and this names that head and the rounds approved before. Null for a run whose review read the whole change.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Pipeline.DeltaEvidence? Delta { get; init; }
+}
 
 // ---------- Diagnostics ----------
 

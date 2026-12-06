@@ -58,7 +58,7 @@ public sealed class ScheduledPromptRunner(
     public const string ProcessImprovementLabel = "process-improvement";
 
     /// <summary>
-    /// Commands with an option fixed in the allowed line (ADR 0056): <c>task add</c> always carries the label, and
+    /// Commands with an option fixed in the allowed line (ADR 0057): <c>task add</c> always carries the label, and
     /// <c>pool add</c> and <c>pool move</c> refuse a task without it (<c>--require-label</c>).
     /// </summary>
     public static IReadOnlyList<string> LabelledCliCommands { get; } =

@@ -2040,11 +2040,13 @@ public sealed class PoolRunner(
                         if (merged is { Merged: false, ConflictFiles: { } conflictFiles } && _options.Tasks is { } requeue
                             && (conflictRequeues++ == 0 || CountRetry()))
                         {
-                            // The merge conflicts with what other tasks put in the integration branch: the task goes back to the
-                            // queue with the files named and runs again on the new head. The first conflict is free; a second one uses a retry.
+                            // The merge conflicts with what other tasks put in the integration branch: the task runs again on top
+                            // of its kept branch, merged with the new head. The first conflict is free; a second one uses a retry.
+                            // ADR 0056: a conflict is not a change of the task. Nothing is written into its text, so its hash and
+                            // its triage stay; the note is the run folder's gated record and this event.
                             var files = conflictFiles.Count > 0 ? string.Join(", ", conflictFiles) : "unknown files";
                             await requeue.PrepareRetryAsync(id, ct).ConfigureAwait(false);
-                            await requeue.AnswerAsync(id, $"The earlier attempt conflicted with the integration branch in: {files}. Start again on the current head of the integration branch and keep what other tasks changed there.", ct).ConfigureAwait(false);
+                            record(PoolRunEvent.DeltaAttempt, id, $"The merge conflicted with the integration branch in: {files}. The task text and its triage are unchanged; the next attempt resolves the conflict on top of the earlier work and keeps what other tasks changed.");
                             continue;
                         }
 

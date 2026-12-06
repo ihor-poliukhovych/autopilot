@@ -2,7 +2,7 @@ using Autopilot.Core.Tasks;
 
 namespace Autopilot.Web.Tests;
 
-/// <summary>A process-improvement task left outside the pool by the process review shows in the Inbox with its question (ADR 0056).</summary>
+/// <summary>A process-improvement task left outside the pool by the process review shows in the Inbox with its question (ADR 0057).</summary>
 public sealed class InboxProcessImprovementTests
 {
     private const string Inbox = "/api/projects/demo/inbox";

@@ -1650,10 +1650,36 @@ runs only, nine commands are allowed, each with `--project <own key>` fixed: `ta
 Consequences: a run can comment on and close merged tasks of its own project, never start a pool, merge, delete or
 change settings, and never reach another project.
 
-## D-110 A scheduled run may add process-improvement tasks, move them in the pool and read its run folders (accepted, 2026-12-06)
+## D-110 A small change after a passed gate is a delta attempt on the gated head (accepted, 2026-12-06)
+
+Context: task 703 passed review and the gate, and its merge then conflicted in one file because the integration
+branch had moved a minute earlier. The pool wrote the conflict into the task text. The stored triage and the run
+checkpoint count only for the hash of that text, and the merge step deleted the checkpoint, so the task was triaged
+again, implemented in full, reviewed as a whole and gated again, with unchanged requirements and approved code.
+
+Decision (ADR 0056, [the record](docs/adr/0056-a-small-change-after-a-passed-gate-is-a-delta-attempt-on-the-gated-head.md)):
+a passed gate with an approving review is kept as `gated.json` in the run folder (`GatedRecord`: the task text and its
+hash, the gated head, the approved review rounds). A merge conflict is no longer written into the task text: the merge
+step notes it in `gated.json` and the pool writes a `DeltaAttempt` event, so no triage runs. The next attempt is a
+delta attempt: the existing continued attempt on the kept branch, merged with the integration branch by the existing
+conflicts step, without a new implementer run when nothing else is open. Its reviewer reads `git diff <gated head>
+<head>` limited to the files that conflicted or differ from both the gated head and the base. The gate runs as before;
+`Evidence.Delta` carries the earlier approved rounds, `evidence.review` needs them and the current verdict to be
+approvals, and `PULL_REQUEST.md` lists the rounds. Limits in code: only a head that passed the gate and is on the kept
+branch; a delta on a risk path or a protected path, or a conflict resolved by keeping only the task's version, gets
+the review of the whole change; the attempt is one run of the task's budget. A person's edit of the task text after a
+passed gate takes the same path when triage, shown the gated text, answers `sameScope` (stored by code as
+`TriageResult.SameScopeAs`, the hash of the gated text); otherwise the full flow runs. Rejected: leaving the note in
+the text but out of the hash; an unlimited diff since the gated head; no review of a conflict resolution; a second
+merge mechanism; keeping the gated result in the checkpoint.
+
+Consequences: `gated.json` is one more file of a run folder and `evidence.json` can hold a review history. Files the
+delta did not touch rest on the earlier approval and on the gate's build and tests. The triage schema has `sameScope`.
+
+## D-111 A scheduled run may add process-improvement tasks, move them in the pool and read its run folders (accepted, 2026-12-06)
 
 Extends D-109. Context: the daily process review (schedule `process-review`) must read the project's run folders, add
-tasks and put a critical one first in the pool. Owner's answer (6 Dec): option A. Record: ADR 0056.
+tasks and put a critical one first in the pool. Owner's answer (6 Dec): option A. Record: ADR 0057.
 
 Decision: `pool decisions` and `pool parked` are allowed; `task add` only with the fixed `--label process-improvement`;
 `pool add` and `pool move` only with the fixed `--require-label process-improvement`, which makes the CLI refuse, and

@@ -577,7 +577,7 @@ public sealed class TaskOperations(WebUiOptions options)
             .Select(item => Checked(store, item))
             .Select(item => item with { Master = MasterAnswerDiagnoses.For(item.Id, decisions, item.ParkReason, item.Question?.Question) })
             .ToList();
-        // A process-improvement task the scheduled review left outside the pool carries one question for a person (ADR 0056).
+        // A process-improvement task the scheduled review left outside the pool carries one question for a person (ADR 0057).
         // It has no triage verdict, so it is listed here until it is answered, closed or put in the pool. A task the pool
         // already ran (parked, or merged and not closed) is not a question: its parked card or its run says what happened.
         var parkedIds = parkedEntries.Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal);

@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace Autopilot.Core.Policy;
 
 /// <summary>
-/// A cap on how often one shell command may run in a single agent run (ADR 0056): a scheduled run may add at most a few
+/// A cap on how often one shell command may run in a single agent run (ADR 0057): a scheduled run may add at most a few
 /// tasks. The evaluator is stateless, so the hook counts here, in a file next to the tool-call counter.
 /// </summary>
 public static class CommandLimits

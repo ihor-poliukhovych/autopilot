@@ -817,6 +817,11 @@ public sealed class GitClient
     public Task<string> GetDiffAsync(string baseRevision, string headRevision, CancellationToken ct = default) =>
         RunCheckedAsync(RepositoryPath, ["-c", "core.quotepath=false", "diff", "--no-color", "--no-ext-diff", "-M", baseRevision, headRevision], ct);
 
+    /// <summary>The diff between two revisions, limited to <paramref name="paths"/> (exact paths, not patterns).</summary>
+    public Task<string> GetDiffAsync(string baseRevision, string headRevision, IReadOnlyList<string> paths, CancellationToken ct = default) =>
+        RunCheckedAsync(RepositoryPath,
+            ["-c", "core.quotepath=false", "--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", baseRevision, headRevision, "--", .. paths], ct);
+
     /// <summary>Every changed file between two revisions with added and removed line counts.</summary>
     public async Task<IReadOnlyList<FileChange>> GetChangesAsync(string baseRevision, string headRevision, CancellationToken ct = default)
     {

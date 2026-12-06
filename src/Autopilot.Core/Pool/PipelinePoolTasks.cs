@@ -265,9 +265,35 @@ public sealed class PipelinePoolTasks(
             }
         }
 
+        // ADR 0056: a conflict is the note of the next attempt, written next to the gated result; the task text stays.
+        // Merged, or refused by the check after the merge: the gated result is used up. No integration branch: it stays.
+        if (merged is { Merged: false, ConflictFiles: { } files } && result.BranchName is { } conflicting)
+        {
+            await NoteConflictAsync(runFolder, conflicting, files, ct).ConfigureAwait(false);
+        }
+        else if (merged is not null)
+        {
+            GatedRecord.Delete(runFolder);
+        }
+
         // The run is over, merged or not. A merge that was interrupted threw instead, and keeps the checkpoint.
         RunCheckpoint.Delete(runFolder);
         return merged;
+    }
+
+    // The gated result gets its reason only when the branch that conflicted is the head the gate passed. Any other
+    // branch never passed the gate as it is, so its next attempt goes the full way.
+    private async Task NoteConflictAsync(string runFolder, string branch, IReadOnlyList<string> files, CancellationToken ct)
+    {
+        if (await GatedRecord.LoadAsync(runFolder, ct).ConfigureAwait(false) is { } gated
+            && await git.ResolveBranchAsync(branch, ct).ConfigureAwait(false) is { } head
+            && string.Equals(head.Commit, gated.GatedHead, StringComparison.OrdinalIgnoreCase))
+        {
+            await (gated with { Reason = new DeltaReason(DeltaReason.MergeConflict, files, integration?.CurrentBranch()) }).SaveAsync(runFolder, ct).ConfigureAwait(false);
+            return;
+        }
+
+        GatedRecord.Delete(runFolder);
     }
 
     public async Task<ImplementResult?> FinishedEarlierAsync(string workItemId, CancellationToken ct)
@@ -289,6 +315,7 @@ public sealed class PipelinePoolTasks(
         var branch = config.BranchPrefix + workItemId;
         await integration.RecordEarlierMergeAsync(workItemId, branch, ct).ConfigureAwait(false);
         RunCheckpoint.Delete(runFolder);
+        GatedRecord.Delete(runFolder);
         // The gate decision was not kept with the checkpoint; gate.json in the run folder is what shows it passed with an approving review.
         var decision = Local.GateReport.ReadPassedAndApproved(runFolder) ? new Gate.GateDecision(Gate.GateOutcome.Passed, []) : null;
         return new ImplementResult(workItemId, ImplementOutcome.Published, $"Merged into {target} before the pool stopped.", branch, runFolder, decision);

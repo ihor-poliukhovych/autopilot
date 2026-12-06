@@ -122,6 +122,12 @@ public enum PoolRunEvent
     /// the verdict, the head, the facts and the evidence paths (see <see cref="TaskSignal"/>). No state change.
     /// </summary>
     TaskSignal,
+
+    /// <summary>
+    /// A task whose merge conflicted with the integration branch goes on with an attempt on top of its earlier work
+    /// (ADR 0056). The detail names the files. The task text is not changed.
+    /// </summary>
+    DeltaAttempt,
 }
 
 /// <summary>The result of a transition: allowed with the new state, or refused with a reason.</summary>

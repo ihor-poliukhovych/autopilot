@@ -72,7 +72,7 @@ public sealed class PromptScheduleCliTests : IDisposable
         Assert.Equal(0, ran.Exit);
         Assert.Equal("hello done in 1 min, $0.42: Hello!", ran.Out.Trim());
         var request = Assert.Single(_agent!.Requests);
-        // The run is told the read-only run folders of its project (ADR 0056), then the prompt follows unchanged.
+        // The run is told the read-only run folders of its project (ADR 0057), then the prompt follows unchanged.
         Assert.StartsWith("Read-only folders you may Read, Grep and Glob", request.Prompt);
         Assert.EndsWith("\n\n---\n\nSay hello in one line.", request.Prompt);
         Assert.Equal(Path.GetFullPath(repo.Root), Path.GetFullPath(request.WorkingDirectory));
