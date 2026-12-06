@@ -372,6 +372,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
 - `autopilot decide`: Record whether a person merged or rejected a run's draft, so agreement with the gate can be counted
 - `autopilot mcp`: MCP servers that Claude Code starts during an agent run
   - `autopilot mcp diagnostics`: Serve the project's diagnostics source (modules.diagnostics) as a read-only MCP server over stdio
+  - `autopilot mcp kb`: Serve the project's knowledge base (kb_search and kb_read only) as a read-only MCP server over stdio, for the Ask box.
 
 </details>
 
