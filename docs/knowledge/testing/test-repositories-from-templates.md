@@ -4,7 +4,7 @@ kind: feature
 tags: [testing, git, performance, windows]
 status: current
 updated: 2026-12-06
-sources: [D-098, D-101]
+sources: [D-098, D-103]
 roles: [implementer, reviewer]
 ---
 # Test repositories are copied from templates
@@ -43,7 +43,7 @@ between the two runs, so this pair is rough.
 The whole project gains least: pipeline, eval and pool tests spend most of their `git` calls in the product, and the
 computer was saturated by the pool during the runs.
 
-## End-to-end classes left out of a local run (D-101)
+## End-to-end classes left out of a local run (D-103)
 
 The 19 classes that run the whole pipeline, a pool run or an eval run have `[Trait("Category", "E2E")]`. A local run
 while working may use `dotnet test --filter "Category!=E2E"`; CI and the run before a push take every test
