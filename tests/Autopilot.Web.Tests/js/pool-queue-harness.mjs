@@ -24,6 +24,14 @@ const problem = scenarioName === 'dash' || scenarioName === 'dashWarn'
   ? { selfCheck: { intervalMinutes: 20, stale: false, nextAt: new Date(Date.now() + 600000).toISOString(), last: { verdict: scenarioName === 'dash' ? 'problem' : 'warning', reason: '3 of 4 slots idle', action: 'start the pool', at: new Date(Date.now() - 600000).toISOString() } } }
   : {};
 let failMoves = false;
+// #664: a run in a paused sub-status with or without a pause record.
+const pausedStatus = {
+  resumeSub: { busy: true, status: 'Running', subStatus: 'PausedInfrastructure', pause: null },
+  resumeSubBudget: { busy: true, status: 'Running', subStatus: 'PausedBudget', pause: null },
+  resumeWorking: { busy: true, status: 'Running', subStatus: 'Working', pause: null },
+  resumeAccount: { busy: true, status: 'Running', subStatus: 'PausedInfrastructure', pause: { reason: 'Signed out', accountProblem: true, retryAt: null } },
+  resumeRecord: { busy: true, status: 'Running', subStatus: 'PausedInfrastructure', pause: { reason: 'A tool failed.', accountProblem: false, retryAt: null } },
+}[scenarioName] ?? {};
 const statusBody = () => ({
   status: 'Idle', subStatus: '', busy: false, pause: null, queue: order.map(([id, title]) => ({ id, title, readiness: 'ready' })), slots: [], parked: [], settings,
   integration: { enabled: true, baseBranch: 'main', branch: 'integration/x', merges: [] }, agentRunsToday: 0, waitCounts: { slot: 4, you: 0, other: 0, pool: 0 }, progress: { done: 0, total: 4, inRun: 0 },
@@ -33,6 +41,7 @@ const statusBody = () => ({
     waiting: [{ id: '11', group: 'you', code: 'owner-only', waitsFor: null, text: 'parked' }, { id: '12', group: 'you', code: 'owner-only', waitsFor: null, text: 'parked' }, { id: '13', group: 'otherTask', code: 'depends-on', waitsFor: '99', text: 'waits for #99' }],
   } : {}),
   ...problem,
+  ...pausedStatus,
 });
 const json = (body, status = 200) => ({ ok: status < 400, status, headers: { get: () => null }, text: async () => JSON.stringify(body) });
 globalThis.fetch = async (url, options = {}) => {
@@ -47,6 +56,7 @@ globalThis.fetch = async (url, options = {}) => {
     order.splice(body.position - 1, 0, row);
     return json({});
   }
+  if (options.method === 'POST' && path.endsWith('/pool/resume')) { posts.push({ resume: path }); return json({ resumed: false }); }
   if (path.endsWith('/pool/status')) return json(statusBody());
   if (path.endsWith('/pool/tasks')) return json({ counts: null });
   if (path.endsWith('/pool/models')) return json({ model: '', effort: '', knownModels: [], efforts: [], roles: [], problems: [] });
@@ -141,6 +151,13 @@ if (scenario === 'error') {
   out.posts = posts; out.ids = ids(); out.toast = toasts.textContent;
   await key('12', 'ArrowDown');
   out.idsAfterKey = ids(); out.toastAfterKey = toasts.textContent;
+}
+if (scenario.startsWith('resume')) {
+  const sub = view.querySelector('[data-part="pool-resume-sub"]');
+  out.sub = !!sub;
+  out.buttons = view.querySelectorAll('button').map(b => b.textContent).filter(t => t === 'Resume now').length;
+  if (sub) { sub.querySelector('button').click(); await tick(); }
+  out.posts = posts;
 }
 console.log(JSON.stringify(out));
 stop();
