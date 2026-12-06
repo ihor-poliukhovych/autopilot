@@ -1,4 +1,4 @@
-import { h, ask } from './dom.js';
+import { h } from './dom.js';
 import { lockIcon } from './taskedit-lock.js';
 
 const STATES = { open: 'Open', closed: 'Closed', draft: 'Draft' };
@@ -19,23 +19,13 @@ export function oneLineTitle(value) {
   return typeof value === 'string' ? value.replace(/[\r\n]+/g, ' ') : value;
 }
 
-/** The question asked before a task is closed. There is no reason field. */
-export const CLOSE_QUESTION = {
-  title: 'Close this task?',
-  body: 'The task leaves the open list. You can reopen it at any time.',
-  confirm: 'Close task',
-  cancel: 'Cancel',
-};
-
 /**
- * Header of the task edit page: number, title input, state pill, unsaved indicator, Triage, Add to pool,
- * Close (or Reopen), Discard and Save. The work is done by callbacks the caller supplies (no network here).
+ * Header of the task edit page: number, title input, state pill, unsaved indicator, Discard and Save. The run
+ * actions (Triage, Add to pool, Close, Reopen) are not here: they are the next-step bar of the task panel (D-087,
+ * nextbar.js). The work is done by callbacks the caller supplies (no network here).
  * New-task mode (`isNew`): the number shows 'New', the pill 'Draft', Save waits for a title and calls
- * `onCreate`; Triage, Add to pool and Close stay disabled until the first save succeeds. `onCreate` returns
- * the saved task ({ number }); the header then shows that number and the pill Open, and calls `onCreated`.
- * A failed save keeps the values and shows the error. Close asks `confirm` first; Reopen does not.
- * Without a handler a button never changes state: Save (new mode) and Close / Reopen are disabled, and
- * Triage / Add to pool are hidden.
+ * `onCreate`, which returns the saved task ({ number }); the header then shows that number and the pill Open, and
+ * calls `onCreated`. A failed save keeps the values and shows the error.
  * With a `saver` (taskedit-save.js) Save of an existing task runs `saver.run()`: while it runs the button shows a
  * spinner and 'Saving...' and the title is read only; after a failure the indicator says 'Not saved' and Save
  * reads 'Try again'. A save request while one is running is ignored.
@@ -45,7 +35,7 @@ export const CLOSE_QUESTION = {
  * `parts` (the number, pill, unsaved note, title, error and button elements, so the phone layout can place them).
  */
 export function editHeader({ store, number, state = 'open', readOnly = false, onSave, isNew = false, onCreate,
-  onCreated, onTriage, onAddToPool, onClose, onReopen, confirm = ask, saver = null, multiline = false,
+  onCreated, saver = null, multiline = false,
   trackerUrl = null, issue = null, openTracker = url => globalThis.open?.(url, '_blank', 'noopener,noreferrer') } = {}) {
   const mode = { isNew: !!isNew, number, state: isNew ? 'draft' : state };
   const pill = h('span', { class: 'te-pill', 'data-part': 'te-state' });
@@ -59,28 +49,7 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
   const error = h('span', { class: 'te-error', 'data-part': 'te-error', role: 'alert' });
   const showError = e => { error.textContent = e ? (e.message || String(e)) : ''; error.hidden = !e; };
   error.hidden = true;
-  const act = async work => {
-    try { await work(); showError(null); return true; } catch (e) { showError(e); return false; }
-  };
 
-  const triage = h('button', { type: 'button', class: 'te-triage-btn', 'data-part': 'te-triage', onclick: () => { if (onTriage) act(() => onTriage()); } }, 'Triage');
-  const pool = h('button', { type: 'button', class: 'te-pool-btn', 'data-part': 'te-add-pool', onclick: () => { if (onAddToPool) act(() => onAddToPool()); } }, 'Add to pool');
-  // Triage and Add to pool are hidden when the caller gives no handler, so no button does nothing.
-  triage.hidden = !onTriage;
-  pool.hidden = !onAddToPool;
-  const close = h('button', { type: 'button', class: 'te-close', 'data-part': 'te-close', onclick: async () => {
-    if (mode.isNew) return;
-    // Tracker projects close in the tracker: open its link, no confirm and no request of ours.
-    if (readOnly) { if (trackerUrl) openTracker(trackerUrl); return; }
-    if (mode.state === 'closed') {
-      if (!onReopen) return;
-      if (await act(() => onReopen(mode.number))) el.setState('open');
-      return;
-    }
-    if (!onClose) return;
-    if (!(await confirm(CLOSE_QUESTION))) return;
-    if (await act(() => onClose(mode.number))) el.setState('closed');
-  } }, 'Close');
   const discard = h('button', { type: 'button', class: 'te-discard', 'data-part': 'te-discard', onclick: () => store.discard() }, 'Discard');
   let pending = false;
   const requestSave = async () => {
@@ -123,10 +92,10 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
   const issueLink = issue ? h('a', { class: 'chip te-issue-link', 'data-part': 'te-github', href: issue.url, target: '_blank', rel: 'noopener noreferrer' }, issue.text + ' ↗') : null;
   const el = h('div', { class: 'te-head-row' },
     numberEl, title, lock, pill, note, issueLink,
-    h('span', { class: 'te-actions' }, triage, pool, close, discard, save, tracker), error);
+    h('span', { class: 'te-actions' }, discard, save, tracker), error);
 
   el.mode = mode;
-  el.parts = { number: numberEl, pill, note, title, error, triage, pool, close, discard, save, tracker };
+  el.parts = { number: numberEl, pill, note, title, error, discard, save, tracker };
   el.setState = s => {
     const key = String(s || 'open').toLowerCase();
     mode.state = STATES[key] ? key : 'open';
@@ -148,11 +117,6 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
     save.setAttribute('aria-busy', String(busy));
     // Tracker projects keep the title read only; while saving every field is read only.
     title.readOnly = readOnly || busy;
-    triage.disabled = mode.isNew || !onTriage;
-    pool.disabled = mode.isNew || !onAddToPool;
-    close.disabled = mode.isNew || (readOnly ? !trackerUrl : !(closed ? onReopen : onClose));
-    close.textContent = readOnly ? 'Close in tracker' : closed ? 'Reopen' : 'Close';
-    close.className = closed && !readOnly ? 'primary te-close' : 'te-close';
     save.className = closed ? 'te-save' : 'primary te-save';
     numberEl.textContent = mode.isNew ? 'New' : (mode.number === undefined || mode.number === null ? '' : `#${mode.number}`);
     title.setAttribute('placeholder', mode.isNew ? 'Title of the new task' : 'Title');

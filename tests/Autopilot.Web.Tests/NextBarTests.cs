@@ -255,7 +255,17 @@ public sealed class NextBarTests
         foreach (var gone in new[] { "nextBanner", "next-banner", "'triage-again'", "'Triage again'", "'Edit task'", "implement-now", "add-to-pool", "triage-this" })
             Assert.DoesNotContain(gone, pipeline, StringComparison.Ordinal);
         Assert.Contains("nextBar(", pipeline, StringComparison.Ordinal);
-        var bar = WwwrootFiles.Read("js/nextbar.js");
+        // The taskedit-*.js files have no run action either: no Triage, Add to pool or Close button, no sheet item for them.
+        var header = WwwrootFiles.Read("js/taskedit-header.js");
+        foreach (var gone in new[] { "'te-triage'", "'te-add-pool'", "'te-close'", "'Triage'", "'Add to pool'", "CLOSE_QUESTION", "'Close task'", "'Reopen'" })
+            Assert.DoesNotContain(gone, header, StringComparison.Ordinal);
+        var triageCard = WwwrootFiles.Read("js/taskedit-triage.js");
+        foreach (var gone in new[] { "te-triage-again", "te-add-pool", "te-add-anyway", "'Triage again'", "'Add to pool'", "'Add anyway'", "requestTriage" })
+            Assert.DoesNotContain(gone, triageCard, StringComparison.Ordinal);
+        var phone = WwwrootFiles.Read("js/taskedit-phone.js");
+        foreach (var gone in new[] { "Add to pool", "Triage again", "Close task", "Reopen task", "te-bar-triage", "'Triage'" })
+            Assert.DoesNotContain(gone, phone, StringComparison.Ordinal);
+        var bar =WwwrootFiles.Read("js/nextbar.js");
         Assert.DoesNotContain("class: 'link'", bar, StringComparison.Ordinal);
         Assert.DoesNotContain("class: 'primary'", bar, StringComparison.Ordinal);
         Assert.Contains("/pool/run", bar, StringComparison.Ordinal);

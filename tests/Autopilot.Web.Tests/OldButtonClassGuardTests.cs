@@ -19,7 +19,7 @@ public sealed class OldButtonClassGuardTests
         "needs.js", "notifypanel.js", "pausebanner.js", "pipeline.js", "pooleditor.js", "poolintegration.js",
         "poolrun.js", "poolunattended.js", "projectchecklist.js", "projects.js", "releasessettings.js", "settings.js",
         "settingsautopilot.js", "setupform.js", "taskcomments.js", "taskedit-header.js", "taskedit-pool.js",
-        "taskedit-spec.js", "taskedit-tabs.js", "taskedit-triage.js", "taskquestions.js", "tasks.js", "update.js",
+        "taskedit-spec.js", "taskedit-tabs.js","taskquestions.js", "tasks.js", "update.js",
         "wizard.js",
     ];
 
