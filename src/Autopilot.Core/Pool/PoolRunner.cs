@@ -2358,6 +2358,14 @@ public sealed class PoolRunner(
                 return NotReadyPark(null, ParkTexts.MasterStopped(answered, triage.Label, Excerpt(triage.Detail)), ParkCode.MasterStopped);
             }
 
+            // Triage asks again what the master already answered for this task (a put-back clears the counter above, the
+            // stored decisions stay): do not ask the master in a loop, a person decides (ADR 0062).
+            if (_options.State is { } known
+                && TriageRepeat.Answered(id, triage.Detail, known.Decisions()) is var earlier && earlier > 0)
+            {
+                return NotReadyPark(null, ParkTexts.TriageAskedAgain(earlier, Excerpt(triage.Detail)), ParkCode.MasterStopped);
+            }
+
             var info = await tasks.DescribeAsync(id, ct).ConfigureAwait(false);
             AnswerVerdict verdict;
             IReadOnlyList<string> askedOptions;
