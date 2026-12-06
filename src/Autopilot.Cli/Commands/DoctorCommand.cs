@@ -61,6 +61,9 @@ public sealed record DoctorOptions
 
     /// <summary>How often the build and test step prints an elapsed-time line. Null means 30 seconds.</summary>
     public TimeSpan? ProgressInterval { get; init; }
+
+    /// <summary>The stored integration branch of the project (the one the pool merges into). Null when there is none yet.</summary>
+    public string? IntegrationBranch { get; init; }
 }
 
 /// <summary><c>autopilot doctor [--skip-build] [--in-place]</c>: checks every part of the setup.</summary>
@@ -95,6 +98,9 @@ public static partial class DoctorCommand
                 WorktreeRoot = context.WorktreeRoot,
                 DataFolder = target.DataFolder,
                 AppContainerDetector = context.AppContainerDetector,
+                IntegrationBranch = target.Project is { } registered && target.Workspace is { } workspace
+                    ? Autopilot.Core.Pool.IntegrationService.StoredBranch(workspace, registered.Key)
+                    : null,
             };
             var results = await RunChecksAsync(project, options, context.Out, ct).ConfigureAwait(false);
             var failed = results.Count(r => r.Status == CheckStatus.Fail);
@@ -237,7 +243,7 @@ public static partial class DoctorCommand
         }
         else
         {
-            resolution = await git.ResolveBaseAsync(config.BaseBranch, ct).ConfigureAwait(false);
+            resolution = await git.ResolveBaseAsync(config.BaseBranch, config.Remote, ct).ConfigureAwait(false);
             baseBranch = resolution?.Branch;
             if (baseBranch is null)
             {
@@ -250,21 +256,24 @@ public static partial class DoctorCommand
             }
             else
             {
-                await Report(new CheckResult(CheckStatus.Ok, "base branch", $"{config.BaseBranch} ({Short(baseBranch.Commit)}{(resolution!.UsesOrigin ? $", from origin/{config.BaseBranch}" : string.Empty)})")).ConfigureAwait(false);
+                await Report(new CheckResult(CheckStatus.Ok, "base branch", $"{config.BaseBranch} ({Short(baseBranch.Commit)}{(resolution!.UsesOrigin ? $", from {config.Remote}/{config.BaseBranch}" : string.Empty)})")).ConfigureAwait(false);
                 if (resolution.UsesOrigin)
                 {
                     await Report(new CheckResult(CheckStatus.Warn, "base freshness",
-                        $"{config.BaseBranch} is {resolution.Behind} commits behind origin/{config.BaseBranch}; the checks and runs use origin/{config.BaseBranch} ({Short(baseBranch.Commit)}) because the local branch has no commit of its own",
+                        $"{config.BaseBranch} is {resolution.Behind} commits behind {config.Remote}/{config.BaseBranch}; the checks and runs use {config.Remote}/{config.BaseBranch} ({Short(baseBranch.Commit)}) because the local branch has no commit of its own",
                         "Nothing is needed: runs use origin until the local branch catches up. Run 'git fetch' now and then to see newer commits.")).ConfigureAwait(false);
                 }
                 else if (resolution.StaleLocal)
                 {
                     await Report(new CheckResult(CheckStatus.Warn, "base freshness",
-                        $"{config.BaseBranch} is {resolution.Behind} commits behind origin/{config.BaseBranch} and has {resolution.Ahead} commit(s) of its own; runs use the local {config.BaseBranch} ({Short(baseBranch.Commit)})",
-                        $"Push the local commits or merge origin/{config.BaseBranch} into {config.BaseBranch}, so the base contains the newer code.")).ConfigureAwait(false);
+                        $"{config.BaseBranch} is {resolution.Behind} commits behind {config.Remote}/{config.BaseBranch} and has {resolution.Ahead} commit(s) of its own; runs use the local {config.BaseBranch} ({Short(baseBranch.Commit)})",
+                        $"Push the local commits or merge {config.Remote}/{config.BaseBranch} into {config.BaseBranch}, so the base contains the newer code.")).ConfigureAwait(false);
                 }
             }
         }
+
+        await Report(await IntegrationBranchCheckAsync(config, git, options.IntegrationBranch,
+            options.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(projectRoot), ct).ConfigureAwait(false)).ConfigureAwait(false);
 
         // Writable paths point at something that exists.
         if (config is not null)
@@ -382,6 +391,37 @@ public static partial class DoctorCommand
     public static CheckResult AppContainerCheck(bool redirected) => redirected
         ? new CheckResult(CheckStatus.Warn, AppContainer.CheckName, AppContainer.WarningDetail, AppContainer.WarningFix)
         : new CheckResult(CheckStatus.Ok, AppContainer.CheckName, "not inside a packaged app; %LOCALAPPDATA% is not redirected");
+
+    /// <summary>Name of the doctor line about the pool's integration branch.</summary>
+    public const string IntegrationBranchCheckName = "integration branch";
+
+    /// <summary>
+    /// FAIL when the integration branch the pool merges into is checked out in a folder that is not the pool's own
+    /// (ADR 0051): the merge step would refuse it after implement, review and gate. Reads git only.
+    /// </summary>
+    public static async Task<CheckResult> IntegrationBranchCheckAsync(AutopilotConfig? config, GitClient? git, string? branch, string worktreeRoot, CancellationToken ct)
+    {
+        const string Name = IntegrationBranchCheckName;
+        if (config is null || git is null)
+        {
+            return new CheckResult(CheckStatus.Skip, Name, "needs a valid config and a git repository");
+        }
+
+        if (!config.Pool.Integration.Enabled)
+        {
+            return new CheckResult(CheckStatus.Skip, Name, "pool.integration is off");
+        }
+
+        if (branch is null || !await git.BranchExistsAsync(branch, ct).ConfigureAwait(false))
+        {
+            return new CheckResult(CheckStatus.Skip, Name, "none yet; the next pool run creates it");
+        }
+
+        return await Autopilot.Core.Pool.IntegrationService.BusyFolderAsync(git, branch, worktreeRoot, ct).ConfigureAwait(false) is { } folder
+            ? new CheckResult(CheckStatus.Fail, Name, Autopilot.Core.Pool.IntegrationBranchBusyException.Text(branch, folder),
+                $"git -C \"{folder}\" switch --detach (or 'git worktree remove \"{folder}\"'). For a manual merge use a detached worktree; CONTRIBUTING.md, \"Integration and pool branches\", has the commands.")
+            : new CheckResult(CheckStatus.Ok, Name, $"{branch} is not checked out in a folder of your own");
+    }
 
     /// <summary>Name of the doctor line about core.longpaths.</summary>
     public const string LongPathsCheckName = "git longpaths";
@@ -591,7 +631,7 @@ public static partial class DoctorCommand
                 return [new(CheckStatus.Skip, "build command", Reason), new(CheckStatus.Skip, "test command", Reason)];
             }
 
-            where = $"on a clean checkout of {(resolution?.UsesOrigin == true ? "origin/" : string.Empty)}{config.BaseBranch} ({Short(baseBranch.Commit)}), like the gate";
+            where = $"on a clean checkout of {(resolution?.UsesOrigin == true ? config.Remote + "/" : string.Empty)}{config.BaseBranch} ({Short(baseBranch.Commit)}), like the gate";
             var worktreeRoot = options.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(projectRoot);
             var collector = new GateFactsCollector(git, config, worktreeRoot)
             {
@@ -614,7 +654,7 @@ public static partial class DoctorCommand
         // On a local base that is behind origin, the old code is the first suspect of a failure.
         var stale = !options.InPlace && resolution is { StaleLocal: true } ? resolution : null;
         string Cause(string detail) => stale is null ? detail : $"Likely cause: {stale.Note}; the check ran on that old code.{Environment.NewLine}        {detail}";
-        string StaleFix(string fix) => stale is null ? fix : $"Push the local commits or merge origin/{config.BaseBranch} into {config.BaseBranch} first, then run the checks again. Otherwise: {fix}";
+        string StaleFix(string fix) => stale is null ? fix : $"Push the local commits or merge {config.Remote}/{config.BaseBranch} into {config.BaseBranch} first, then run the checks again. Otherwise: {fix}";
 
         var checks = new List<CheckResult>();
         await File.WriteAllTextAsync(buildLog, build.Output, ct).ConfigureAwait(false);
@@ -802,12 +842,12 @@ public static partial class DoctorCommand
         var module = forPublisher ? config.Modules.Publisher : config.Modules.WorkItems;
         try
         {
-            using var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, config.BranchPrefix, requireRepository: forPublisher);
+            using var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, config.BranchPrefix, requireRepository: forPublisher, projectRemote: config.Remote);
             var results = new List<CheckResult>();
             if (forItems)
             {
                 // The work item source reads its own block; recordTriage lives there.
-                var itemSettings = AzureDevOpsSettings.FromModule(config.Modules.WorkItems, requireRepository: false);
+                var itemSettings = AzureDevOpsSettings.FromModule(config.Modules.WorkItems, requireRepository: false, projectRemote: config.Remote);
                 results.Add(new CheckResult(CheckStatus.Ok, $"{Name}: triage results", itemSettings.RecordTriageDescription));
             }
 

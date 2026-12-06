@@ -67,7 +67,8 @@ function icon(name) {
 
 /**
  * Draws the groups into `box`.
- * opts: groups, selected (path or null), expanded ({ get(kind), set(kind, open) }), onSelect(path).
+ * opts: groups, selected (path or null), expanded ({ get(kind), set(kind, open) }), onSelect(path),
+ * pendingPaths (Set of paths that wait in the pull request) and pendingLabel (the dot's tooltip).
  */
 export function renderKbTree(box, opts) {
   const { groups, expanded, onSelect } = opts;
@@ -112,8 +113,10 @@ export function renderKbTree(box, opts) {
           h('span', { class: 'tree-title' }, e.title),
           h('span', { class: 'kb-entry-summary' }, summary))
         : h('span', { class: 'tree-title' }, e.title),
-      opts.pendingPaths?.has(e.path) ? h('span', { class: 'tree-tag', 'data-part': 'kb-pending-tag' }, opts.pendingLabel || 'Pending') : null,
-      e.tags.slice(0, 2).map(t => h('span', { class: 'tree-tag' }, t))));
+      // The whole title gets the row; tags are on the entry. A file that waits in the pull request gets a dot.
+      opts.pendingPaths?.has(e.path)
+        ? h('span', { class: 'kb-pdot', 'data-part': 'kb-pending-tag', role: 'img', title: opts.pendingLabel || 'Pending', 'aria-label': opts.pendingLabel || 'Pending' })
+        : null));
     }
   }
 }

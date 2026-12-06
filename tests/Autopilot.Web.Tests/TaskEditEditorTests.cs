@@ -72,6 +72,19 @@ public sealed class TaskEditEditorTests
     }
 
     [Fact]
+    public void Renderer_draws_a_table_with_a_separator_row_and_leaves_other_pipes_as_text()
+    {
+        var r = Run("""
+            console.log(JSON.stringify([
+              m.renderMarkdown('| A | **B** |\n|---|:-:|\n| 1 | `2` |\n| a \\| b |\n\nafter'),
+              m.renderMarkdown('x | y\n---'),
+              m.renderMarkdown('| <i>h</i> |\n|---|\n| c |')]));
+            """);
+        if (r is null) return;
+        Assert.Equal("""["<table><thead><tr><th>A</th><th><strong>B</strong></th></tr></thead><tbody><tr><td>1</td><td><code>2</code></td></tr><tr><td>a | b</td><td></td></tr></tbody></table>\n<p>after</p>","<p>x | y\n---</p>","<table><thead><tr><th>&lt;i&gt;h&lt;/i&gt;</th></tr></thead><tbody><tr><td>c</td></tr></tbody></table>"]""", Json(r));
+    }
+
+    [Fact]
     public void Renderer_escapes_html_characters_first_and_markdown_inside_code_stays_literal()
     {
         var r = Run("""

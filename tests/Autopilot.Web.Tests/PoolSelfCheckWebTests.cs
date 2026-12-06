@@ -135,6 +135,10 @@ public sealed class PoolSelfCheckWebTests
           hiddenNone: s.selfCheckHidden(st(sc('problem')), null),
           stored: (() => { const m = new Map(); const store = { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) };
             s.hideCheck(store, 'demo', '2026-11-29T11:55:00Z'); return [s.hiddenCheckAt(store, 'demo'), s.hiddenCheckAt(store, 'other')]; })(),
+          signals: s.taskSignalLines({ taskSignals: [
+            { taskId: '762', kind: 'same-finding', verdict: 'problem', at: '2026-11-29T11:40:00Z', facts: ['The reviewer named docs/adr/0047.md in 2 rounds'], evidence: ['runs/762/review-rounds.json'] },
+            { taskId: '700', kind: 'no-commit', verdict: 'warning', at: '2026-11-29T08:00:00Z', facts: [], evidence: [] }] }, now),
+          signalsNone: s.taskSignalLines(st(null), now),
           storageOff: s.hiddenCheckAt({ getItem: () => { throw new Error('off'); } }, 'demo'),
         }));
         """;
@@ -202,6 +206,59 @@ public sealed class PoolSelfCheckWebTests
         Assert.Equal("2026-11-29T11:55:00Z", stored[0].GetString());
         Assert.Equal(JsonValueKind.Null, stored[1].ValueKind);
         Assert.Equal(JsonValueKind.Null, r.GetProperty("storageOff").ValueKind);
+    }
+
+    [Fact]
+    public void A_task_signal_is_one_line_with_the_task_what_was_seen_and_the_evidence_in_the_title()
+    {
+        if (RunHarness() is not { } r) return;
+        Assert.Equal(0, r.GetProperty("signalsNone").GetArrayLength());
+        var signals = r.GetProperty("signals");
+        Assert.Equal("Task #762: the same finding is open again on an unchanged head (problem, 20 min ago).", signals[0].GetProperty("text").GetString());
+        Assert.Equal("The reviewer named docs/adr/0047.md in 2 rounds\nEvidence: runs/762/review-rounds.json", signals[0].GetProperty("title").GetString());
+        Assert.Equal("Task #700: no new commit for hours (warning, 4 h ago).", signals[1].GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task With_autopilot_mode_off_the_status_still_has_the_task_signals_of_the_last_24_hours_and_the_task_is_not_changed()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var events = new PoolRunEventStore(ui.Workspace, "demo");
+        var now = DateTimeOffset.UtcNow;
+        TaskSignal Signal(string task, DateTimeOffset at) => new(task, TaskSignalKinds.SameFinding, TaskSignalKinds.VerdictOf(TaskSignalKinds.SameFinding), "abc123",
+            ["The reviewer named docs/adr/0047.md in 2 rounds on one head"], ["runs/" + task + "/review-rounds.json"], at);
+        foreach (var signal in new[] { Signal("700", now.AddHours(-30)), Signal("762", now.AddMinutes(-10)) })
+        {
+            events.Append("run1", PoolRunEvent.TaskSignal, signal.At, signal.TaskId, signal.ToDetail());
+        }
+
+        var (_, body) = await ui.GetAsync(Status);
+
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("selfCheck").ValueKind);
+        var shown = Assert.Single(body.GetProperty("taskSignals").EnumerateArray());
+        Assert.Equal("762", shown.GetProperty("taskId").GetString());
+        Assert.Equal("same-finding", shown.GetProperty("kind").GetString());
+        Assert.Equal("runs/762/review-rounds.json", Assert.Single(shown.GetProperty("evidence").EnumerateArray()).GetString());
+        var state = new PoolStateStore(ui.Workspace, "demo");
+        Assert.Empty(state.Decisions());
+        Assert.Empty(state.Parked());
+        Assert.Contains("taskSignalLines(status", WwwrootFiles.Read("js/pool.js"));
+    }
+
+    [Fact]
+    public async Task The_hours_without_a_commit_are_saved_in_the_pool_settings_and_less_than_1_is_refused()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+
+        var (ok, saved) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/pool/settings", new { taskSignalNoCommitHours = 5 });
+        var (refused, _) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/pool/settings", new { taskSignalNoCommitHours = 0 });
+
+        Assert.Equal(HttpStatusCode.OK, ok);
+        Assert.Equal(5, saved.GetProperty("taskSignalNoCommitHours").GetInt32());
+        Assert.Equal(HttpStatusCode.BadRequest, refused);
+        Assert.Equal(5, (await ui.GetAsync(Status)).Body.GetProperty("settings").GetProperty("taskSignalNoCommitHours").GetInt32());
     }
 
     [Fact]

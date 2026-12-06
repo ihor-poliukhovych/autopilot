@@ -49,6 +49,12 @@ public sealed class AzureDevOpsPullRequests(AzureDevOpsClient client, AzureDevOp
         return ToResult(updated, repository, created: false);
     }
 
+    public async Task<string?> GetStatusAsync(int pullRequestId, CancellationToken ct)
+    {
+        var repository = await GetRepositoryAsync(ct).ConfigureAwait(false);
+        return (await client.GetPullRequestAsync(repository.Id, pullRequestId, ct).ConfigureAwait(false)).Status;
+    }
+
     /// <summary>Marker that identifies a line thread of Autopilot; the key is the comment id.</summary>
     internal static string LineThreadMarker(string key) => $"<!-- autopilot:line-comment:{key} -->";
 

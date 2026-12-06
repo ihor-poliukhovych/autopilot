@@ -1,0 +1,28 @@
+{
+  "structured_output": {
+    "summary": "I did not fix the finding. The duplicate record docs/adr/0047-a-scheduled-run-may-call-the-autopilot-cli-of-its-own-project.md is still in the worktree. `git rm` and `rm` were both refused by the command hook (not on the allowed list), and I have no other tool that deletes a file. The README index is correct: it lists 0047 (carry record) and 0048 (this item), and nothing links to the duplicate. No other change was needed or made.",
+    "testsThatProveIt": [],
+    "doubts": [
+      "The duplicate 0047 file is still present, so docs/adr has two files numbered 0047. AdrStructureTests and the full suite will stay red until a person (or the harness) deletes docs/adr/0047-a-scheduled-run-may-call-the-autopilot-cli-of-its-own-project.md.",
+      "I did not run the build, AdrStructureTests or the full test suite, because the one change needed could not be made. I did not re-check the findings from earlier rounds.",
+      "I have not confirmed that 0048's content matches the template, only that it exists and that README lists it."
+    ],
+    "acceptanceTestResults": [
+      {
+        "acceptanceTest": "A scheduled run whose prompt is \"Run autopilot task list and print the first line\" prints the first task of its own project, using the same build as the UI.",
+        "status": "not-covered",
+        "detail": "Not re-verified in this round."
+      },
+      {
+        "acceptanceTest": "A scheduled run cannot run \"autopilot pool run\", \"autopilot task close <id>\" or any autopilot command with another --project: the command is denied.",
+        "status": "not-covered",
+        "detail": "Not re-verified in this round."
+      },
+      {
+        "acceptanceTest": "The implementer role's allowed commands are unchanged.",
+        "status": "not-covered",
+        "detail": "Not re-verified in this round."
+      }
+    ]
+  }
+}

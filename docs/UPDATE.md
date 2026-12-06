@@ -7,7 +7,7 @@ runs by itself: nothing is installed until you press **Update** or run `autopilo
 ## The version and the commit
 
 The footer of every page and the Settings group **Autopilot version** show
-`Autopilot 0.1.0 (abc1234)`: the version number and the short commit the build came from.
+`Autopilot 1.0.0 (abc1234)`: the version number and the short commit the build came from.
 The commit is embedded at build time. `autopilot update --check` prints the same.
 
 A build made without git (a source archive) has no commit; it cannot compare itself with

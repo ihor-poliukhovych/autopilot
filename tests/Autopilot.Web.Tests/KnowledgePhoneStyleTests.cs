@@ -78,8 +78,8 @@ public sealed class KnowledgePhoneStyleTests
         Assert.Null(Effective(phone, new El("div", ["app-right"], [Layout], "entry"), "display"));
         Assert.Equal("inline-flex", Effective(phone, new El("button", ["kb-back"], [Layout]), "display"));
         // Outside the phone block Back stays hidden.
-        Assert.Contains("\n.kb-back { display: none; }", css);
-        Assert.True(css.IndexOf("\n.kb-back { display: none; }", StringComparison.Ordinal) < css.IndexOf(PhoneStart, StringComparison.Ordinal));
+        Assert.Contains("\n.kb-layout .kb-back { display: none; }", css);
+        Assert.True(css.IndexOf("\n.kb-layout .kb-back { display: none; }", StringComparison.Ordinal) < css.IndexOf(PhoneStart, StringComparison.Ordinal));
     }
 
     [Fact]

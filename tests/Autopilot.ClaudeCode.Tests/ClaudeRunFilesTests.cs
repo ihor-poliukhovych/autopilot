@@ -116,6 +116,18 @@ public class ClaudeRunFilesTests : IDisposable
     }
 
     [Fact]
+    public void Read_only_folders_reach_the_policy_and_survive_the_json()
+    {
+        var folder = Path.GetFullPath(Path.Combine(_dir, "ro"));
+        var request = TestData.Request() with { ReadOnlyFolders = [folder] };
+
+        var policy = ClaudeRunFileWriter.BuildPolicy(request, ClaudeRunFiles.For(_dir));
+
+        Assert.Equal([folder], policy.ReadOnlyFolders);
+        Assert.Equal([folder], PolicyJson.Deserialize(PolicyJson.Serialize(policy)).ReadOnlyFolders);
+    }
+
+    [Fact]
     public void Configured_commands_reach_the_policy_and_survive_the_json()
     {
         const string build = "dotnet build \"App.sln\" -p:Deterministic=true";

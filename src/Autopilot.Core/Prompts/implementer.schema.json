@@ -4,6 +4,11 @@
     "summary": { "type": "string" },
     "testsThatProveIt": { "type": "array", "items": { "type": "string" } },
     "doubts": { "type": "array", "items": { "type": "string" } },
+    "notFixed": {
+      "description": "Only when you were given reviewer findings or a failing build or test to fix and you did not fix one of them: one entry per finding or check that is still open, with why (for example a command you may not run). Leave out when you fixed everything you were given.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
     "replan": {
       "description": "Only when the slice you were given is too big to finish in one round: do not fail it. Split it. 'slices' replace the current slice and every later slice of the plan (at least two, thin end-to-end slices, each with a title and a description). Leave out when the slice fits.",
       "type": "object",

@@ -116,6 +116,11 @@ public static class ConfigLoader
     {
         var problems = new List<string>();
 
+        if (string.IsNullOrWhiteSpace(config.Remote) || config.Remote.StartsWith('-'))
+        {
+            problems.Add("remote must be the name of a git remote, for example \"origin\".");
+        }
+
         if (string.IsNullOrWhiteSpace(config.BaseBranch))
         {
             problems.Add("baseBranch is empty. Set it to the branch agent work starts from, for example \"main\".");
@@ -483,6 +488,16 @@ public static class ConfigLoader
             problems.Add($"pool.selfCheckMinutes is {pool.SelfCheckMinutes}. Use a number of {PoolConfig.MinSelfCheckMinutes} or more.");
         }
 
+        if (pool.MaxWaitingForYou < 0)
+        {
+            problems.Add($"pool.maxWaitingForYou is {pool.MaxWaitingForYou}. Use 0 (off) or a positive number.");
+        }
+
+        if (pool.TaskSignalNoCommitHours < PoolConfig.MinTaskSignalNoCommitHours)
+        {
+            problems.Add($"pool.taskSignalNoCommitHours is {pool.TaskSignalNoCommitHours}. Use a number of {PoolConfig.MinTaskSignalNoCommitHours} or more.");
+        }
+
         if (!PoolOverlapModes.All.Contains(pool.Overlap ?? string.Empty, StringComparer.OrdinalIgnoreCase))
         {
             problems.Add($"pool.overlap is \"{pool.Overlap}\". Use one of: {string.Join(", ", PoolOverlapModes.All)}.");
@@ -523,9 +538,22 @@ public static class ConfigLoader
         {
             problems.Add("pool.master is missing. Remove it to use the defaults.");
         }
-        else if (pool.Master.MaxDecisionsPerRun < 0)
+        else
         {
-            problems.Add("pool.master.maxDecisionsPerRun cannot be negative.");
+            if (pool.Master.MaxDecisions < 0)
+            {
+                problems.Add("pool.master.maxDecisions cannot be negative.");
+            }
+
+            if (pool.Master.MaxDecisionsPerRun < 0)
+            {
+                problems.Add("pool.master.maxDecisionsPerRun cannot be negative. It is the old name of maxDecisions: remove it and set maxDecisions.");
+            }
+
+            if (pool.Master.DecisionWindowHours is < 1 or > 168)
+            {
+                problems.Add($"pool.master.decisionWindowHours is {pool.Master.DecisionWindowHours}. Use a number of hours from 1 to 168.");
+            }
         }
 
         foreach (var category in pool.Master?.StayHuman ?? [])
@@ -614,6 +642,16 @@ public static class ConfigLoader
             if (pool.Budget.StopAtUsagePercent is < 1 or > 100)
             {
                 problems.Add("pool.budget.stopAtUsagePercent must be from 1 to 100.");
+            }
+
+            if (pool.Budget.TaskRuns is <= 0)
+            {
+                problems.Add("pool.budget.taskRuns must be greater than 0, or null for no run limit per task.");
+            }
+
+            if (pool.Budget.TaskHours is <= 0)
+            {
+                problems.Add("pool.budget.taskHours must be greater than 0, or null for no time limit per task.");
             }
         }
 

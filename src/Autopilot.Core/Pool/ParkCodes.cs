@@ -8,7 +8,10 @@ public enum ParkCode
     /// <summary>The research agent failed: no worktree, gate or merge happened, a person looks at it.</summary>
     ResearchFailed,
 
-    /// <summary>It depends on a task that did not finish.</summary>
+    /// <summary>
+    /// It depends on a task that did not finish and is left for a person (task 746). The reason names that root task
+    /// first (<see cref="ParkCodes.DependencyOf"/>); the re-check puts the task back by code when the root merges.
+    /// </summary>
     DependencyParked,
 
     /// <summary>The tasks wait for each other and none can start.</summary>
@@ -32,7 +35,10 @@ public enum ParkCode
     /// <summary>A person decides: a category that is always left to a person, a safety-net hit, or a master that did not decide.</summary>
     AlwaysHuman,
 
-    /// <summary>The master reached its decision limit for the run.</summary>
+    /// <summary>
+    /// The master reached its decision limit for the run. Only an older build wrote it: the limit now holds the task in
+    /// the queue (task 747), and the pool puts such a park back at its start.
+    /// </summary>
     DecisionLimit,
 
     /// <summary>Another process triages the task right now.</summary>
@@ -91,6 +97,39 @@ public enum ParkCode
     /// for one task (task 745). Not the task's fault: the re-check puts it back after each such park.
     /// </summary>
     HelperFailed,
+
+    /// <summary>
+    /// The self-check wrote a task signal with the verdict "problem" and the pool master stopped the task's run for a
+    /// person (ADR 0054). The re-check never puts it back: a person does, or undoes the master's decision.
+    /// </summary>
+    SignalParked,
+
+    /// <summary>
+    /// The task's budget is used up (task 748) and its final outcome is to leave it to a person: the master chose so, or
+    /// could not choose, or had chosen once before. The re-check never puts it back.
+    /// </summary>
+    Budget,
+
+    /// <summary>
+    /// The task's budget is used up and the master could not be asked yet (its decision window or the run budget is
+    /// full). The re-check asks the master for the final outcome when there is room; it never puts the task back as it is.
+    /// </summary>
+    BudgetPending,
+
+    /// <summary>The task's budget is used up and the master split it into subtasks, which are in the pool. The task waits for them.</summary>
+    BudgetSplit,
+
+    /// <summary>
+    /// The gate passed and the change is published, but the integration branch is checked out in a person's folder
+    /// (ADR 0051). Not the task's fault: the re-check puts it back after each such park, and the next pass only merges.
+    /// </summary>
+    MergeWaiting,
+
+    /// <summary>
+    /// The reviewer's finding was still open after a fix round in which the implementer changed nothing or said it could
+    /// not fix it (ADR 0052). Another agent round would repeat it, so a person decides; the re-check never puts it back.
+    /// </summary>
+    FindingStands,
 }
 
 /// <summary>
@@ -138,6 +177,16 @@ public static class ParkCodes
         [ParkCode.MergeUndoneInfrastructure] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.You, PoolWaitCodes.GateFinding, true),
         [ParkCode.MergeUndoneNotReady] = new(PoolParkedRecheck.Cause.NotReady, PoolWaitGroup.You, PoolWaitCodes.GateFinding, true),
         [ParkCode.HelperFailed] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false, EveryPark: true),
+        // ADR 0054: parked by the master after a task signal. A person decides; the re-check leaves it.
+        [ParkCode.SignalParked] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
+        // Task 748: the final outcome of a used-up budget. None of them is put back by the re-check as it is.
+        [ParkCode.Budget] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
+        [ParkCode.BudgetPending] = new(null, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false),
+        [ParkCode.BudgetSplit] = new(null, PoolWaitGroup.OtherTask, PoolWaitCodes.DependsOn, false),
+        // ADR 0051: like a held lock, the pool waits and the re-check puts it back; nothing of the task's budget is used.
+        [ParkCode.MergeWaiting] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false, EveryPark: true),
+        // ADR 0052: the agents cannot close this finding, so no re-check and no retry: a person decides.
+        [ParkCode.FindingStands] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
     };
 
     public static ParkCodeProperties Of(ParkCode code) => Table[code];

@@ -1,3 +1,4 @@
+using Autopilot.Core.Git;
 using Autopilot.Core.Pool;
 
 namespace Autopilot.Cli.Tests;
@@ -41,6 +42,64 @@ public sealed class RunLeftoversTests
         await repo.Git.CommitAllAsync(worktree, "7: again");
         await new RunLeftovers(repo.Git, "autopilot/", () => ["main"]).ReleaseAsync("7", default);
         Assert.True(await repo.Git.BranchExistsAsync("autopilot/7-attempt-2"));
+    }
+
+    // A branch git cannot rename: its reflog file is gone (the machine stopped while it was written).
+    private static async Task<string> BranchWithWorkAndNoReflogAsync(TestRepo repo, string branch, string id)
+    {
+        var worktree = Path.Combine(repo.WorktreeRoot, id);
+        await repo.Git.AddWorktreeAsync(worktree, branch, "main");
+        File.WriteAllText(Path.Combine(worktree, "work.txt"), "half done\n");
+        await repo.Git.CommitAllAsync(worktree, id + ": half done");
+        await repo.Git.RemoveWorktreeAsync(worktree);
+        var reflog = Path.Combine([repo.Root, ".git", "logs", "refs", "heads", .. branch.Split('/')]);
+        Assert.True(File.Exists(reflog));
+        File.Delete(reflog);
+        return await repo.Git.GetCommitAsync(branch) ?? throw new InvalidOperationException("no commit");
+    }
+
+    [Fact]
+    public async Task A_branch_without_a_reflog_is_kept_as_the_attempt_branch_at_the_same_commit()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var head = await BranchWithWorkAndNoReflogAsync(repo, "autopilot/7", "7");
+
+        var said = await new RunLeftovers(repo.Git, "autopilot/", () => ["main"]).ReleaseAsync("7", default);
+
+        Assert.StartsWith("Kept the branch autopilot/7", said, StringComparison.Ordinal);
+        Assert.False(await repo.Git.BranchExistsAsync("autopilot/7"));
+        Assert.Equal(head, await repo.Git.GetCommitAsync("autopilot/7-attempt-1"));
+    }
+
+    [Fact]
+    public async Task Keeping_a_branch_without_a_reflog_for_a_retry_works_and_the_next_attempt_can_start()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var head = await BranchWithWorkAndNoReflogAsync(repo, "autopilot/8", "8");
+
+        await repo.Git.KeepBranchAsync("autopilot/8", "autopilot/8-attempt-1");
+
+        Assert.False(await repo.Git.BranchExistsAsync("autopilot/8"));
+        Assert.Equal(head, await repo.Git.GetCommitAsync("autopilot/8-attempt-1"));
+        // The run goes on: the new task branch and its worktree can be made.
+        var worktree = Path.Combine(repo.WorktreeRoot, "8-next");
+        await repo.Git.AddWorktreeAsync(worktree, "autopilot/8", "main");
+        Assert.True(Directory.Exists(worktree));
+        Assert.True(await repo.Git.BranchExistsAsync("autopilot/8-attempt-1"));
+    }
+
+    [Fact]
+    public async Task A_failure_to_keep_the_branch_names_the_branch_and_the_git_error()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        await BranchWithWorkAndNoReflogAsync(repo, "autopilot/9", "9");
+
+        // The target name is taken by a branch git cannot replace: git branch fails.
+        var ex = await Assert.ThrowsAsync<BranchKeepException>(() => repo.Git.KeepBranchAsync("autopilot/9", "main"));
+
+        Assert.Contains("autopilot/9", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("already exists", ex.Message, StringComparison.Ordinal);
+        Assert.True(await repo.Git.BranchExistsAsync("autopilot/9"));
     }
 
     [Fact]

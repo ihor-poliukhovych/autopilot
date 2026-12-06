@@ -47,4 +47,16 @@ public sealed class GhKbPullRequests(string repositoryFolder, Func<IReadOnlyList
             ? new KbPullRequest(n, created, true)
             : throw new InvalidOperationException($"gh pr create gave no pull request address: {created}");
     }
+
+    public async Task<bool> IsOpenAsync(int number, CancellationToken ct)
+    {
+        var view = await _run(["pr", "view", number.ToString(CultureInfo.InvariantCulture), "--json", "state"], ct).ConfigureAwait(false);
+        if (!view.Succeeded)
+        {
+            throw new InvalidOperationException($"gh pr view failed: {view.StandardError.Trim()}");
+        }
+
+        using var doc = JsonDocument.Parse(view.StandardOutput);
+        return string.Equals(doc.RootElement.GetProperty("state").GetString(), "OPEN", StringComparison.OrdinalIgnoreCase);
+    }
 }

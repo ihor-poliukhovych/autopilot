@@ -1,5 +1,6 @@
 import { get, post } from './api.js';
 import { h, clear, toast, ask } from './dom.js';
+import { btn } from './buttons.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}/onboarding`;
 
@@ -10,17 +11,17 @@ export function estimateText(e) {
 }
 
 /**
- * The explicit analysis action of the Knowledge page. The button reads the estimate, shows the cost and asks;
- * the start endpoint is called only after the person confirms. Progress comes from the state endpoint and the
- * finished line links to the proposals (onProposals).
+ * The explicit analysis action of the Knowledge page: { button, status }. The button (a text button in the page bar)
+ * reads the estimate, shows the cost and asks; the start endpoint is called only after the person confirms. Progress
+ * goes to `status` (a line under the bar, hidden while empty) and the finished line links to the proposals (onProposals).
  */
 export function analysisAction({ key, onProposals, poll = 3000 }) {
-  const status = h('p', { class: 'muted small', role: 'status', 'aria-live': 'polite', 'data-part': 'kb-analysis-status' });
-  const button = h('button', { type: 'button', class: 'sm', 'data-part': 'kb-analysis-btn', onclick: () => begin() }, 'Analyze the repository');
-  const box = h('div', { class: 'kb-analysis stack', 'data-part': 'kb-analysis' }, button, status);
+  const status = h('p', { class: 'kb-analysis-status', role: 'status', 'aria-live': 'polite', 'data-part': 'kb-analysis-status' });
+  const button = btn({ label: 'Analyze the repository…', kind: 'text', title: 'An agent reads the repository and proposes entries. It asks first and shows the cost.',
+    attrs: { 'data-part': 'kb-analysis-btn' }, onclick: () => begin() });
 
-  const link = text => h('button', { type: 'button', class: 'link', 'data-part': 'kb-analysis-proposals', onclick: () => onProposals?.() }, text);
-  const say = (...items) => { clear(status); status.append(...items); };
+  const link = text => btn({ label: text, kind: 'text', attrs: { 'data-part': 'kb-analysis-proposals' }, onclick: () => onProposals?.() });
+  const say = (...items) => { clear(status); status.append(...items); status.hidden = !status.textContent; };
   let watching = false;
 
   function paint(s) {
@@ -76,7 +77,13 @@ export function analysisAction({ key, onProposals, poll = 3000 }) {
   }
 
   // Shows a run that is already going (started earlier or from another tab) without asking anything.
-  get(`${base(key)}/state`).then(s => { paint(s); if (s.state === 'running') watch(); }, () => {});
+  // A build without the analysis hides the button instead of leaving a line under the bar that nobody can act on.
+  get(`${base(key)}/state`).then(s => {
+    if (s.state === 'not-available') { button.hidden = true; return; }
+    paint(s);
+    if (s.state === 'running') watch();
+  }, () => {});
 
-  return box;
+  status.hidden = true;
+  return { button, status };
 }

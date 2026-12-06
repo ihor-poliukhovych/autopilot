@@ -36,6 +36,16 @@ public static class SelfAnsweredAudit
             return UndoPutBack(state, pool, tasks, decision, author, at);
         }
 
+        if (decision.Kind == DecisionKinds.BudgetEnd)
+        {
+            return TaskBudgetEnd.Undo(state, pool, tasks, decision, author, at);
+        }
+
+        if (decision.Kind == DecisionKinds.Signal)
+        {
+            return TaskSignalActor.Undo(state, pool, decision, at);
+        }
+
         if (decision.Kind == DecisionKinds.Answer && tasks is not null && LocalTaskService.TryParseNumber(decision.WorkItemId, out var number) && tasks.Get(number) is { } task)
         {
             tasks.Update(number, null, MasterGuard.RetractAnswers(task.Body), author);

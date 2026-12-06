@@ -113,6 +113,21 @@ public enum PoolRunEvent
 
     /// <summary>A queued task was dropped from the pool because it is closed or missing; no state change.</summary>
     TaskDropped,
+
+    /// <summary>The fetch of the base branch before the run failed; the run goes on. The detail is the warning.</summary>
+    FetchWarning,
+
+    /// <summary>
+    /// The self-check noticed that one running task looks stuck (ADR 0054). The detail is a JSON object with the kind,
+    /// the verdict, the head, the facts and the evidence paths (see <see cref="TaskSignal"/>). No state change.
+    /// </summary>
+    TaskSignal,
+
+    /// <summary>
+    /// A task whose merge conflicted with the integration branch goes on with an attempt on top of its earlier work
+    /// (ADR 0056). The detail names the files. The task text is not changed.
+    /// </summary>
+    DeltaAttempt,
 }
 
 /// <summary>The result of a transition: allowed with the new state, or refused with a reason.</summary>

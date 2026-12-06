@@ -86,6 +86,9 @@ internal static class PoolUnattendedCommands
         var git = new GitClient(repoRoot, config.Identity is { } id ? new GitIdentity(id.Name, id.Email) : null) { StripAgentTrailers = config.StripAgentTrailers };
         var worktreeRoot = context.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(repoRoot);
         var integration = new IntegrationService(workspace, project.Key, git, config, worktreeRoot);
+        // Fetch the project's own base (its remote and base branch) before the integration branch is cut from it. The tasks
+        // inside the pool do not fetch again: their base is the integration branch.
+        var baseFetchWarning = await Autopilot.Core.Git.BaseFetch.RunAsync(config, git, null, ct).ConfigureAwait(false);
         string? branch;
         try
         {
@@ -97,12 +100,22 @@ internal static class PoolUnattendedCommands
             return ExitCodes.Failure;
         }
 
+        if (integration.LastCarry.Carried.Count > 0)
+        {
+            await context.Out.WriteLineAsync($"Carried into {branch}: task {string.Join(", task ", integration.LastCarry.Carried)} (merged earlier into an integration branch that never reached the base branch).").ConfigureAwait(false);
+        }
+
+        foreach (var (carryId, carryReason) in integration.LastCarry.PutBack)
+        {
+            await context.Out.WriteLineAsync($"Put back in the pool: task {carryId}. The carry into {branch} failed: {carryReason}").ConfigureAwait(false);
+        }
+
         var state = new PoolStateStore(workspace, project.Key);
         Autopilot.Core.Pipeline.AutopilotPipeline pipeline;
         try
         {
             pipeline = await ProjectServices.CreatePipelineAsync(target.RepoRoot, context, ct, null, target.DataFolder, target.LocalTasks,
-                c => branch is null ? c : c with { BaseBranch = branch },
+                c => (branch is null ? c : c with { BaseBranch = branch }) with { FetchBeforeRun = false },
                 PipelineCommands.TriageLockFor(target, context),
                 w => w is LocalTaskWorkItemSource ? w : new PoolNotesWorkItemSource(w, state)).ConfigureAwait(false);
         }
@@ -170,6 +183,7 @@ internal static class PoolUnattendedCommands
             {
                 Config = ReadPool,
                 RiskPaths = () => current.RiskPaths,
+                RunFolder = id => ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder),
                 MachineLoad = new SystemMachineLoad(),
                 // Task 644: a project added without a passing build and test starts only its setup task until the warning is off.
                 SetupTask = () => Autopilot.Core.Workspace.SetupWarning.ActiveTask(workspace, new Autopilot.Core.Workspace.ProjectRegistry(workspace).Get(project.Key) ?? project)?.ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -191,6 +205,7 @@ internal static class PoolUnattendedCommands
                 IntegrationBranch = () => branch,
                 FinalPrUrl = () => integration.Info().FinalPrUrl,
                 AppContainerDetector = () => inAppContainer,
+                FetchBase = _ => Task.FromResult(baseFetchWarning),
                 ReleaseCheck = target.LocalTasks is { } releaseTasks
                     ? token => new Autopilot.Core.Tasks.MergedTaskCloser(releaseTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
                         new PoolService(workspace, project.Key), git, config.BaseBranch).CloseReleasedAsync(token)
@@ -263,6 +278,8 @@ internal static class PoolUnattendedCommands
 
         pipeline.StageReporter = runner.ReportStage;
         pipeline.AgentRunRecorder = agentRuns;
+        // ADR 0052: the time a gate waits for another task's build and test does not count against the task's hours.
+        pipeline.GateWaited = (id, started, waited) => state.AddTaskWait(id, started, waited);
 
         if (branch is not null)
         {
@@ -339,6 +356,7 @@ internal static class PoolUnattendedCommands
         pool.Subcommands.Add(Pause(options, context));
         pool.Subcommands.Add(Resume(options, context));
         pool.Subcommands.Add(Decisions(options, context));
+        pool.Subcommands.Add(PoolSignalsCommand.Create(options, context));
         pool.Subcommands.Add(Parked(options, context));
         pool.Subcommands.Add(Unpark(options, context));
         pool.Subcommands.Add(IntegrationCommand(options, context));
@@ -522,6 +540,10 @@ internal static class PoolUnattendedCommands
 
             await context.Out.WriteLineAsync(decision.Kind == DecisionKinds.PutBack
                 ? $"Undone. Task {decision.WorkItemId} is parked again."
+                : decision.Kind == DecisionKinds.BudgetEnd
+                    ? $"Undone. Task {decision.WorkItemId} is back in the pool with a fresh budget."
+                : decision.Kind == DecisionKinds.Signal
+                    ? $"Undone. What the master did about the task signal of task {decision.WorkItemId} is taken back."
                 : decision.SelfAnsweredForHuman
                     ? $"Undone. Task {decision.WorkItemId} is parked for your answer."
                     : $"Undone. Task {decision.WorkItemId} is back in the pool; triage it again before the next run.").ConfigureAwait(false);

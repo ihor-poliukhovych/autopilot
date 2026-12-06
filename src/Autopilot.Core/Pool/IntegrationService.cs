@@ -14,6 +14,27 @@ public sealed record IntegrationMerge(string WorkItemId, string TaskBranch, stri
 /// <summary>The outcome of the person-triggered final merge; <see cref="Message"/> says why it was refused.</summary>
 public sealed record FinalMergeResult(bool Merged, string Message);
 
+/// <summary>The task ids carried into a new integration branch and the ones put back in the pool (with why).</summary>
+public sealed record IntegrationCarryReport(IReadOnlyList<string> Carried, IReadOnlyList<(string WorkItemId, string Reason)> PutBack)
+{
+    public static IntegrationCarryReport Empty { get; } = new([], []);
+}
+
+/// <summary>
+/// The integration branch is checked out in a folder that is not the pool's (a person opened it in a worktree of their
+/// own), so git will not let the pool move it (ADR 0051). It says nothing about the task: the pool keeps the gated
+/// head and only merges again once the folder is on another branch.
+/// </summary>
+public sealed class IntegrationBranchBusyException(string branch, string folder) : GitException(Text(branch, folder))
+{
+    public string Branch { get; } = branch;
+
+    public string Folder { get; } = folder;
+
+    public static string Text(string branch, string folder) =>
+        $"The integration branch {branch} is checked out in {folder}. Switch that folder to another branch, then try again.";
+}
+
 public sealed record IntegrationInfo(bool Enabled, string? Branch, string BaseBranch, IReadOnlyList<IntegrationMerge> Merges, string? FinalPrUrl);
 
 /// <summary>
@@ -55,6 +76,34 @@ public sealed class IntegrationService(
         return template.Replace("{date}", now.ToLocalTime().ToString("yyyyMMdd", CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The preflight of ADR 0051: null when the pool can move the integration branch, else the sentence that names the
+    /// branch and the folder that has it checked out. Null too when integration is off or there is no branch yet.
+    /// </summary>
+    public async Task<string?> CheckedOutElsewhereAsync(CancellationToken ct)
+    {
+        if (!Enabled || CurrentBranch() is not { } branch)
+        {
+            return null;
+        }
+
+        return await BusyFolderAsync(branch, ct).ConfigureAwait(false) is { } folder ? IntegrationBranchBusyException.Text(branch, folder) : null;
+    }
+
+    private Task<string?> BusyFolderAsync(string branch, CancellationToken ct) => BusyFolderAsync(git, branch, worktreeRoot, ct);
+
+    /// <summary>
+    /// The first folder that has the branch checked out and is not one of the pool's own merge checkouts under
+    /// <paramref name="worktreeRoot"/> (those are detached anyway), or null. Read only; doctor uses it too.
+    /// </summary>
+    public static async Task<string?> BusyFolderAsync(GitClient git, string branch, string worktreeRoot, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(git);
+        string[] own = [Path.Combine(worktreeRoot, WorktreeName), Path.Combine(worktreeRoot, WorktreeName + "-check")];
+        return (await git.WorktreesOfBranchAsync(branch, ct).ConfigureAwait(false))
+            .FirstOrDefault(folder => !own.Any(o => Paths.SamePathComparer.Same(o, folder)));
+    }
+
     /// <summary>The stored branch of this project, or null before the first pool run.</summary>
     public string? CurrentBranch() => StoredBranch(workspace, projectKey);
 
@@ -78,18 +127,142 @@ public sealed class IntegrationService(
 
         var branch = CurrentBranch() ?? (string.IsNullOrWhiteSpace(newBranchName) ? NewBranchName(now) : newBranchName.Trim());
         Guard(branch);
-        if (!await git.BranchExistsAsync(branch, ct).ConfigureAwait(false))
+        LastCarry = IntegrationCarryReport.Empty;
+        var created = false;
+        var exists = await git.BranchExistsAsync(branch, ct).ConfigureAwait(false);
+        if (exists && await BusyFolderAsync(branch, ct).ConfigureAwait(false) is { } busy)
         {
-            var baseRef = await git.ResolveBranchAsync(BaseBranch, ct).ConfigureAwait(false)
+            // ADR 0051: said at the start, not after an hour of implement, review and gate, when the merge would find it.
+            throw new IntegrationBranchBusyException(branch, busy);
+        }
+
+        if (!exists)
+        {
+            // <remote>/<base> when the local base branch is only behind it, so the branch never starts from old code.
+            var baseRef = (await git.ResolveBaseAsync(BaseBranch, config.Remote, ct).ConfigureAwait(false))?.Branch
                 ?? throw new GitException($"The base branch \"{BaseBranch}\" does not exist, so the integration branch cannot be created from it.");
             await git.CreateBranchAsync(branch, baseRef.Commit, ct).ConfigureAwait(false);
             await PushNewBranchAsync(branch, ct).ConfigureAwait(false);
+            created = true;
         }
 
-        using var connection = workspace.Open();
-        Db.Execute(connection, "INSERT OR IGNORE INTO pool_integration (project_key, branch, base_branch, created_at) VALUES ($k, $b, $base, $t)",
-            ("$k", projectKey), ("$b", branch), ("$base", BaseBranch), ("$t", Db.Stamp(now)));
+        using (var connection = workspace.Open())
+        {
+            EnsureCarryTable(connection);
+            Db.Execute(connection, "INSERT OR IGNORE INTO pool_integration (project_key, branch, base_branch, created_at) VALUES ($k, $b, $base, $t)",
+                ("$k", projectKey), ("$b", branch), ("$base", BaseBranch), ("$t", Db.Stamp(now)));
+            if (created)
+            {
+                // Set in the same step as the branch row: a carry that stops partway is finished by the next run.
+                Db.Execute(connection, "INSERT OR IGNORE INTO pool_integration_carry_pending (project_key, branch) VALUES ($k, $b)", ("$k", projectKey), ("$b", branch));
+            }
+        }
+
+        if (created || CarryPending(branch))
+        {
+            var baseCommit = (await git.ResolveBaseAsync(BaseBranch, config.Remote, ct).ConfigureAwait(false))?.Branch?.Commit
+                ?? throw new GitException($"The base branch \"{BaseBranch}\" does not exist, so the tasks of an earlier integration branch cannot be carried.");
+            LastCarry = await CarryUnreachedAsync(branch, baseCommit, now, ct).ConfigureAwait(false);
+            using var connection = workspace.Open();
+            Db.Execute(connection, "DELETE FROM pool_integration_carry_pending WHERE project_key = $k AND branch = $b", ("$k", projectKey), ("$b", branch));
+        }
+
         return branch;
+    }
+
+    // Created here, like the run log table, so no numbered migration is needed. A row means: the carry of this branch has not finished.
+    private static void EnsureCarryTable(Microsoft.Data.Sqlite.SqliteConnection connection) =>
+        Db.Execute(connection, "CREATE TABLE IF NOT EXISTS pool_integration_carry_pending (project_key TEXT NOT NULL, branch TEXT NOT NULL, PRIMARY KEY (project_key, branch))");
+
+    private bool CarryPending(string branch)
+    {
+        using var connection = workspace.Open();
+        EnsureCarryTable(connection);
+        return Db.Query(connection, r => r.GetInt32(0), "SELECT 1 FROM pool_integration_carry_pending WHERE project_key = $k AND branch = $b", ("$k", projectKey), ("$b", branch)).Count > 0;
+    }
+
+    /// <summary>What the last <see cref="EnsureBranchAsync"/> carried into a new branch and what it put back in the pool (ADR 0048).</summary>
+    public IntegrationCarryReport LastCarry { get; private set; } = IntegrationCarryReport.Empty;
+
+    /// <summary>
+    /// Task branches merged into an earlier integration branch of this project that never reached the base branch are merged into
+    /// the new one, oldest first, through <see cref="MergeAsync"/>. A task whose carry conflicts, fails the check or whose branch
+    /// is gone goes back to the pool with a note: it is never forgotten silently.
+    /// </summary>
+    private async Task<IntegrationCarryReport> CarryUnreachedAsync(string newBranch, string baseCommit, DateTimeOffset now, CancellationToken ct)
+    {
+        List<(string Id, string TaskBranch, string Commit)> rows;
+        using (var connection = workspace.Open())
+        {
+            rows = Db.Query(connection, r => (r.GetString(0), r.GetString(1), r.GetString(2)),
+                "SELECT work_item_id, task_branch, commit_sha FROM pool_integration_merges WHERE project_key = $k AND branch <> $b ORDER BY id",
+                ("$k", projectKey), ("$b", newBranch));
+        }
+
+        var carried = new List<string>();
+        var putBack = new List<(string Id, string Reason)>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var state = new PoolStateStore(workspace, projectKey);
+        var pool = new PoolService(workspace, projectKey);
+        foreach (var (id, taskBranch, _) in rows)
+        {
+            if (!seen.Add(taskBranch))
+            {
+                continue;
+            }
+
+            // The latest record of this task branch decides: an earlier one may be an older head.
+            var commit = rows.Last(r => r.TaskBranch == taskBranch).Commit;
+            if (await git.IsAncestorAsync(commit, baseCommit, ct).ConfigureAwait(false))
+            {
+                continue; // it reached the base branch
+            }
+
+            string? reason = null;
+            if (!await git.BranchExistsAsync(taskBranch, ct).ConfigureAwait(false))
+            {
+                reason = $"the task branch {taskBranch} no longer exists in git";
+            }
+            else if (await git.IsAncestorAsync($"refs/heads/{taskBranch}", $"refs/heads/{newBranch}", ct).ConfigureAwait(false))
+            {
+                continue; // the new branch already holds it
+            }
+            else
+            {
+                IntegrationResult result;
+                try
+                {
+                    result = await MergeAsync(id, taskBranch, ct).ConfigureAwait(false);
+                }
+                catch (GitException ex)
+                {
+                    result = new IntegrationResult(false, ex.Message);
+                }
+
+                if (result.Merged)
+                {
+                    carried.Add(id);
+                    continue;
+                }
+
+                reason = result.Message;
+            }
+
+            var note = $"Carrying task {id} (merged earlier into an integration branch that never reached {BaseBranch}) into {newBranch} failed: {reason}. The task is back in the pool.";
+            state.AddNote(id, note, now);
+            try
+            {
+                pool.Add(id);
+            }
+            catch (WorkspaceException)
+            {
+                // An id the pool cannot hold: the note and the report still show it.
+            }
+
+            putBack.Add((id, reason));
+        }
+
+        return new IntegrationCarryReport(carried, putBack);
     }
 
     /// <summary>
@@ -137,9 +310,9 @@ public sealed class IntegrationService(
     {
         var worktree = Path.Combine(worktreeRoot, WorktreeName);
         await RemoveAsync(worktree).ConfigureAwait(false);
-        if (await git.WorktreesOfBranchAsync(branch, ct).ConfigureAwait(false) is [var checkout, ..])
+        if (await BusyFolderAsync(branch, ct).ConfigureAwait(false) is { } checkout)
         {
-            throw new GitException($"The integration branch {branch} is checked out in {checkout}. Switch that folder to another branch, then try again.");
+            throw new IntegrationBranchBusyException(branch, checkout);
         }
 
         // The merge is made and checked on a detached checkout, and the branch moves only after the check passed:
@@ -153,6 +326,21 @@ public sealed class IntegrationService(
             {
                 var named = conflicts.Count > 0 ? $" Conflicting files: {string.Join(", ", conflicts)}." : string.Empty;
                 return new IntegrationResult(false, $"Task {workItemId} conflicts with what is already in {branch}.{named} A person has to resolve it.") { ConflictFiles = conflicts };
+            }
+
+            // The branch may have got an ADR with the number of one the task adds, after the task's own gate: the task's
+            // record gets the next free number here, in a commit on top of the merge (ADR 0053).
+            try
+            {
+                if ((await Pipeline.AdrNumberRepair.RunAsync(git, worktree, config.Adr.Path, taskBranch, before, ct).ConfigureAwait(false)).Count > 0)
+                {
+                    var renumbered = await GitClient.RunAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false);
+                    head = renumbered.Succeeded ? renumbered.StandardOutput.Trim() : head;
+                }
+            }
+            catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
+            {
+                // Not repaired: the merge commit is checked as it is, and the project's own tests show the clash.
             }
 
             var (ok, message) = await ShouldSkipVerifyAsync(worktree, head, taskBranch, ct).ConfigureAwait(false)
@@ -176,7 +364,7 @@ public sealed class IntegrationService(
                 {
                     SaveCheckLog(checkLogPath, message, retry.Message);
                     var errors = FirstErrorLines(message);
-                    return new IntegrationResult(false, $"Build or tests failed after merging task {workItemId} into {branch}; the merge was undone. {(errors.Length > 0 ? errors : message)}");
+                    return new IntegrationResult(false, $"Build or tests failed after merging task {workItemId} into {branch}; the merge was undone. {Facts.GateTimeout.Reason(message) ?? (errors.Length > 0 ? errors : message)}");
                 }
             }
 
@@ -295,6 +483,8 @@ public sealed class IntegrationService(
     public bool StartNew()
     {
         using var connection = workspace.Open();
+        EnsureCarryTable(connection);
+        Db.Execute(connection, "DELETE FROM pool_integration_carry_pending WHERE project_key = $k", ("$k", projectKey));
         return Db.Execute(connection, "DELETE FROM pool_integration WHERE project_key = $k", ("$k", projectKey)) > 0;
     }
 
@@ -308,9 +498,9 @@ public sealed class IntegrationService(
     public (string Title, string Body) FinalPrText(IReadOnlyList<string>? changedPaths = null)
     {
         var info = Info();
-        var title = info.Merges.Count == 1
+        var title = FinalPrIdPrefix(info) + (info.Merges.Count == 1
             ? $"feat(pool): merge task {info.Merges[0].WorkItemId} from {info.Branch}"
-            : $"feat(pool): merge {info.Merges.Count} tasks from {info.Branch}";
+            : $"feat(pool): merge {info.Merges.Count} tasks from {info.Branch}");
         var body = new StringBuilder()
             .AppendLine("## What and why")
             .AppendLine()
@@ -334,10 +524,31 @@ public sealed class IntegrationService(
         return (title, body.ToString());
     }
 
+    /// <summary>
+    /// In the <c>id-conventional</c> commit style, the id that starts the final PR title: the group's id when the branch
+    /// was made for one task group (<c>...-group-767</c>), else the task's id when only one was merged; otherwise empty.
+    /// </summary>
+    private string FinalPrIdPrefix(IntegrationInfo info)
+    {
+        const string GroupMark = "-group-";
+        var branch = info.Branch ?? string.Empty;
+        var mark = branch.LastIndexOf(GroupMark, StringComparison.Ordinal);
+        if (mark >= 0)
+        {
+            var group = branch[(mark + GroupMark.Length)..];
+            if (group.Length > 0 && group.All(char.IsAsciiDigit))
+            {
+                return CommitMessages.IdPrefix(config.CommitStyle, group);
+            }
+        }
+
+        return info.Merges.Count == 1 ? CommitMessages.IdPrefix(config.CommitStyle, info.Merges[0].WorkItemId) : string.Empty;
+    }
+
     /// <summary>The files the final PR changes against the base branch, or null when git cannot say (the tier is then left out).</summary>
     private async Task<IReadOnlyList<string>?> ChangedPathsAsync(IntegrationInfo info, CancellationToken ct)
     {
-        var baseRef = await git.ResolveBranchAsync(info.BaseBranch, ct).ConfigureAwait(false);
+        var baseRef = (await git.ResolveBaseAsync(info.BaseBranch, config.Remote, ct).ConfigureAwait(false))?.Branch;
         if (baseRef is null)
         {
             return null;
@@ -519,7 +730,13 @@ public sealed class IntegrationService(
 
         foreach (var (name, command) in new[] { ("build", config.Commands.Build), ("test", config.Commands.Test) })
         {
-            var result = await ShellRunner.RunAsync(command, path, TimeSpan.FromMinutes(30), null, ct, config.PassEnvironment).ConfigureAwait(false);
+            var timeout = config.Gate.CommandTimeout();
+            var result = await ShellRunner.RunAsync(command, path, timeout, null, ct, config.PassEnvironment).ConfigureAwait(false);
+            if (result.TimedOut)
+            {
+                return (false, $"{Facts.GateTimeout.Message(timeout, $"the merged branch ({name})")}\n{result.StandardOutput}\n{result.StandardError}".Trim());
+            }
+
             if (!result.Succeeded)
             {
                 return (false, $"The {name} command failed (exit code {result.ExitCode}).\n{result.StandardOutput}\n{result.StandardError}".Trim());

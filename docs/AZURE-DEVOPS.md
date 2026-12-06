@@ -150,7 +150,7 @@ The work item source and the publisher read the same settings block. Copy it int
 | `organizationUrl` | yes | | `https://dev.azure.com/<organisation>` |
 | `project` | yes | | Project name or id |
 | `repository` | for the publisher | | Repository name or id |
-| `remote` | no | `origin` | The git remote that points to that repository |
+| `remote` | no | the project's top-level `remote` in `autopilot.json` (default `origin`) | The git remote that points to that repository. The project-level `remote` is also the remote that base resolution and doctor's freshness check compare the base branch with; a value set here wins for this module |
 | `query` | no | see below | WIQL query that lists the items the agent may look at |
 | `queryTag` | no | `autopilot` | Tag the default query selects. Ignored when `query` is set. A project registered before the rename may store `dev-autopilot` here to keep its items |
 | `tagPrefix` | no | `autopilot:` | Prefix of the triage tag |
@@ -197,7 +197,9 @@ refused.
 - **Publish** (only after the merge gate passed): pushes the agent branch
   (`autopilot/<id>`, never forced, no other branch) and opens a **draft** pull request
   `[autopilot] <title>` into the base branch, linked to the work item, with the same
-  description as the local `PULL_REQUEST.md`. It never sets auto-complete, never votes
+  description as the local `PULL_REQUEST.md`. That includes the "Review guide" section (files to look at first,
+  decisions, tests), which sits before the long detail sections, so it stays when the description is cut to the
+  4000-character limit. It never sets auto-complete, never votes
   and never completes the pull request.
 
 ### Write-back in detail

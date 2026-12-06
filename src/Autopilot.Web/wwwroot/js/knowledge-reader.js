@@ -1,4 +1,4 @@
-import { h, badge } from './dom.js';
+import { h } from './dom.js';
 import { renderMarkdown } from './taskedit-editor.js';
 import { kindLabel } from './knowledge-tree.js';
 
@@ -50,19 +50,38 @@ function linkList(title, part, items, key, onOpen) {
       : h('p', { class: 'muted small' }, 'None.'));
 }
 
+/** A next-step bar above an entry (the D-087 style): a dot, a bold sentence, a muted line and one button. */
+function entryBar(state, part, sentence, why, action) {
+  return h('div', { class: `kb-nb ${state}`, 'data-part': part },
+    h('div', { class: 'kb-nb-txt' }, h('b', {}, h('span', { class: 'kb-dot', 'aria-hidden': 'true' }), sentence), h('span', { class: 'kb-nb-why' }, why)),
+    action ? h('div', { class: 'kb-nb-acts' }, action) : null);
+}
+
 /**
- * Read-only view of one entry (GET /kb/entry): title, kind, tags, the facts of the front matter, the rendered
- * markdown and the links to and from other entries. `known` is the set of entry paths; `onOpen(path)` opens one.
- * `actions` are extra buttons for the header (the editor adds Edit).
+ * Read-only view of one entry (GET /kb/entry): kind and tags, the title with the actions, one line of facts, the
+ * rendered markdown and the links to and from other entries. `known` is the set of entry paths; `onOpen(path)` opens
+ * one. `actions` are the buttons next to the title (Edit and Delete). `pending` ({ label, url }) says a change to this
+ * file waits in the knowledge pull request. A generated page and a pending one get a bar; a plain entry has none.
  */
-export function renderEntry({ entry, key, known, onOpen, actions = [] }) {
+export function renderEntry({ entry, key, known, onOpen, actions = [], pending = null }) {
+  const taskLink = id => h('a', { href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(id)}` }, `#${id}`);
   const facts = [
-    entry.status ? ['Status', entry.status] : null,
-    entry.updated ? ['Updated', entry.updated] : null,
-    entry.reviewed ? ['Reviewed', entry.reviewed] : null,
-    entry.always ? ['Context', 'added to every task'] : null,
-    entry.roles?.length ? ['Roles', entry.roles.join(', ')] : null,
+    entry.status ? ['Status', h('b', {}, entry.status)] : null,
+    entry.updated ? ['Updated', `updated ${entry.updated}`] : null,
+    entry.reviewed ? ['Reviewed', `reviewed ${entry.reviewed}`] : null,
+    entry.always ? ['Context', 'in the context of every task'] : null,
+    entry.roles?.length ? ['Roles', `for ${entry.roles.join(', ')}`] : null,
+    entry.sources?.length ? ['Sources', h('span', { class: 'kb-sources' }, 'from ', entry.sources.flatMap((id, i) => [i ? ' ' : '', taskLink(id)]))] : null,
   ].filter(Boolean);
+  const source = entry.generated && entry.source
+    ? h('a', { class: 'bt', 'data-part': 'kb-source', href: `#/p/${encodeURIComponent(key)}/${entry.source.route}` }, `Open ${entry.source.label}`)
+    : null;
+  const bar = entry.generated
+    ? entryBar('info', 'kb-generated-bar', 'Generated, read only', 'Built from the project every time it is opened; change it at its source.', source)
+    : pending
+      ? entryBar('chg', 'kb-pending-bar', `A change waits: ${pending.label}`, 'Agents read the merged version until it is merged.',
+        pending.url ? h('a', { class: 'bt', href: pending.url, target: '_blank', rel: 'noopener' }, 'Open the pull request ↗') : null)
+      : null;
 
   const body = h('div', { class: 'kb-body md', 'data-part': 'kb-body' });
   body.innerHTML = renderMarkdown(linkEntries(entry.markdown, entry.path, known, key));
@@ -76,19 +95,17 @@ export function renderEntry({ entry, key, known, onOpen, actions = [] }) {
 
   return h('article', { class: 'card kb-entry', 'data-part': 'kb-reader', 'data-path': entry.path, 'aria-label': `Entry: ${entry.title || entry.path}` },
     h('header', { class: 'kb-entry-head' },
+      h('div', { class: 'kb-entry-meta' },
+        h('span', { class: 'kb-kind', 'data-part': 'kb-kind' }, kindLabel(entry.kind)),
+        entry.generated ? h('span', { class: 'kb-generated', 'data-part': 'kb-generated', title: 'Built from the project settings and files every time it is opened. It cannot be edited here.' }, 'generated') : null,
+        (entry.tags || []).filter(t => !(entry.generated && t === 'generated')).map(t => h('span', { class: 'kb-tag', 'data-part': 'kb-tag' }, t))),
       h('div', { class: 'kb-entry-title' },
         h('h1', {}, entry.title),
         actions.length ? h('span', { class: 'kb-entry-actions' }, actions) : null),
-      h('div', { class: 'kb-entry-meta' },
-        badge(kindLabel(entry.kind), 'info'),
-        entry.generated ? h('span', { class: 'kb-generated', 'data-part': 'kb-generated', title: 'Built from the project settings and files every time it is opened. It cannot be edited here.' }, 'generated') : null,
-        entry.generated && entry.source ? h('a', { class: 'kb-source', 'data-part': 'kb-source', href: `#/p/${encodeURIComponent(key)}/${entry.source.route}` }, 'Open source: ' + entry.source.label) : null,
-        (entry.tags || []).map(t => h('span', { class: 'kb-tag', 'data-part': 'kb-tag' }, t)),
-        h('code', { class: 'kb-path' }, entry.path))),
-    facts.length ? h('dl', { class: 'kb-facts' }, facts.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])) : null,
-    entry.sources?.length ? h('p', { class: 'small kb-sources' }, 'From tasks ',
-      entry.sources.flatMap((id, i) => [i ? ', ' : '', h('a', { href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(id)}` }, `#${id}`)])) : null,
-    entry.hasFrontMatter === false ? h('p', { class: 'muted small' }, 'This file has no front matter; the title comes from its first heading.') : null,
+      facts.length ? h('p', { class: 'kb-facts', 'data-part': 'kb-facts' }, facts.flatMap(([k, v], i) => [i ? h('span', { class: 'kb-sep', 'aria-hidden': 'true' }, ' · ') : null, h('span', { 'data-fact': k }, v)])) : null,
+      h('code', { class: 'kb-path' }, entry.path)),
+    bar,
+    entry.hasFrontMatter === false ? h('p', { class: 'kb-note' }, 'This file has no front matter; the title comes from its first heading.') : null,
     body,
     h('footer', { class: 'kb-entry-links' },
       linkList('Links to', 'kb-links-to', entry.linksTo || [], key, onOpen),

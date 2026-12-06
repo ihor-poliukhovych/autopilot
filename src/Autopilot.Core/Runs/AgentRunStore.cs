@@ -19,6 +19,15 @@ public static class AgentRunRoles
     /// <summary>The implementer run that resolves a merge conflict with the moved base branch.</summary>
     public const string Conflicts = "conflicts";
     public const string Gate = "gate";
+
+    /// <summary>
+    /// The time a gate waited for another task's build and test of the same base (ADR 0052). A step of its own, so the
+    /// waiting is seen apart from the gate's work; no agent, no tokens.
+    /// </summary>
+    public const string GateWait = "gate-wait";
+
+    /// <summary>commands.setup run in the implementer's worktree before the first agent turn (no agent, no tokens).</summary>
+    public const string Setup = "setup";
     public const string Publish = "publish";
     public const string Merge = "merge";
     public const string Master = "master";
@@ -32,8 +41,11 @@ public static class AgentRunRoles
     /// <summary>The goal check (D-071): Autopilot runs the command a person stored on the task; one step per round, no agent.</summary>
     public const string GoalCheck = "goal-check";
 
+    /// <summary>The optional model step that words the review guide, before publish.</summary>
+    public const string ReviewGuide = "review-guide";
+
     /// <summary>True for a step that runs no agent and so has no tokens and no cost.</summary>
-    public static bool IsHarnessStep(string role) => role is Gate or Publish or Merge or GoalCheck;
+    public static bool IsHarnessStep(string role) => role is Gate or GateWait or Publish or Merge or GoalCheck or Setup;
 }
 
 /// <summary>One stored step of a task's run. <see cref="EndedAt"/> is null while it runs.</summary>
@@ -319,6 +331,19 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
         try
         {
             store.SetOutcome(taskId, role, outcome, details);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+        }
+    }
+
+    /// <summary>Stores a harness step that is already over, such as a wait: its own start and end, no tokens. A failing write never stops a run.</summary>
+    public void RecordWait(string taskId, string role, DateTimeOffset from, DateTimeOffset to)
+    {
+        try
+        {
+            var id = store.Start(taskId, role, null, Attempt?.Invoke(taskId), PipelineRunId?.Invoke(), from);
+            store.Finish(id, to, true, TokenUsage.Zero, 0m, null, null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

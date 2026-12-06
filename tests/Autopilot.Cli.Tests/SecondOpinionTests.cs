@@ -8,6 +8,7 @@ using Autopilot.Core.Pipeline;
 namespace Autopilot.Cli.Tests;
 
 /// <summary>The optional second opinion: advisory, read-only, on another model, only above the configured risk. Fake runners only.</summary>
+[Trait("Category", "E2E")]
 public sealed class SecondOpinionTests
 {
     private const string SecondModel = "second-model";

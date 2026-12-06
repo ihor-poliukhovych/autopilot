@@ -109,6 +109,13 @@ public interface IPoolTasks
     /// </summary>
     Task<Pipeline.ImplementResult?> FinishedEarlierAsync(string workItemId, CancellationToken ct) => Task.FromResult<Pipeline.ImplementResult?>(null);
 
+    /// <summary>
+    /// Asked right after <see cref="FinishedEarlierAsync"/>, under the task's lock: the published result of a run whose
+    /// change passed the gate but could not be merged because the integration branch was busy (ADR 0051). The pool
+    /// then only merges: no agent runs and no run of the task's budget is used. Null when there is none.
+    /// </summary>
+    Task<Pipeline.ImplementResult?> GatedEarlierAsync(string workItemId, CancellationToken ct) => Task.FromResult<Pipeline.ImplementResult?>(null);
+
     /// <summary>Why the task failed, as code reads it from the run folder and git. Null when it cannot be told.</summary>
     Task<ParkEvidence?> ParkEvidenceAsync(string workItemId, CancellationToken ct) => Task.FromResult<ParkEvidence?>(null);
 
@@ -120,6 +127,19 @@ public interface IPoolTasks
 
     /// <summary>Creates a bug task and returns its id.</summary>
     Task<string> CreateBugAsync(string title, string body, CancellationToken ct);
+
+    /// <summary>
+    /// Task 748: creates the subtasks of a task whose budget is used up, under it, and returns their ids. Null when the
+    /// source cannot (a tracker's tasks): the task is then left to a person.
+    /// </summary>
+    Task<IReadOnlyList<string>?> SplitAsync(string workItemId, IReadOnlyList<BudgetSubtask> subtasks, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<string>?>(null);
+
+    /// <summary>Task 748: replaces the title and text of a task. False when the source cannot write the task.</summary>
+    Task<bool> RewriteAsync(string workItemId, string title, string body, CancellationToken ct) => Task.FromResult(false);
+
+    /// <summary>Task 748: closes a task as won't-do, with the reason as a comment. False when the source cannot.</summary>
+    Task<bool> CloseAsync(string workItemId, string reason, CancellationToken ct) => Task.FromResult(false);
 
     /// <summary>
     /// Merges a published task branch into the integration branch after build and tests pass.

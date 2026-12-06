@@ -1,0 +1,341 @@
+using Autopilot.Core.Config;
+using Autopilot.Core.Pipeline;
+using Autopilot.Core.Pool;
+using Autopilot.Core.Runs;
+using Autopilot.TestSupport;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
+using Ws = Autopilot.Core.Workspace.Workspace;
+
+namespace Autopilot.Core.Tests;
+
+/// <summary>Task 748: a total budget per task and a final outcome without a person.</summary>
+public sealed class TaskBudgetTests : IDisposable
+{
+    private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+    private readonly Ws _workspace;
+    private readonly PoolService _pool;
+    private readonly PoolStateStore _state;
+    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 12, 5, 9, 0, 0, TimeSpan.Zero));
+    private readonly FakeMaster _master = new();
+    private readonly FakeTasks _tasks = new();
+
+    // Three retries, so the budget of three runs ends the task before its retries do.
+    private PoolConfig _config = new()
+    {
+        Unattended = true,
+        OnFailure = new PoolFailureConfig { Retries = 3 },
+        Budget = new PoolBudgetConfig { TaskRuns = 3, TaskHours = null },
+    };
+
+    public TaskBudgetTests()
+    {
+        _workspace = new Ws(Path.Combine(_temp, "ws"));
+        _pool = new PoolService(_workspace, "demo");
+        _state = new PoolStateStore(_workspace, "demo");
+    }
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_temp))
+        {
+            Directory.Delete(_temp, recursive: true);
+        }
+    }
+
+    private static ImplementResult Failed(string id) => new(id, ImplementOutcome.Failed, "Tests failed: Foo.Bar expected 1, got 2.", "autopilot/" + id);
+
+    private static ImplementResult Done(string id) => new(id, ImplementOutcome.Published, "ok", "autopilot/" + id);
+
+    private Task<PoolRunResult> RunAsync(Func<string, ImplementResult> implement, List<string> implemented) =>
+        new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, _ => false), "demo",
+            (id, _) =>
+            {
+                lock (implemented) { implemented.Add(id); }
+                return Task.FromResult(implement(id));
+            },
+            new PoolRunOptions
+            {
+                Config = () => _config,
+                Master = _master,
+                Tasks = _tasks,
+                State = _state,
+                TaskLock = new TaskRunLock(_workspace, _ => false),
+                Clock = _clock,
+                PollInterval = TimeSpan.FromMilliseconds(20),
+                Wait = (_, _) => Task.CompletedTask,
+                Jitter = () => 0,
+            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None).NotCrashedAsync();
+
+    private PoolDecisionLimit Limit() => new(() => _config.Master, _state, _clock);
+
+    private PoolParkedRecheck Recheck() => new(_state, _pool, _tasks, () => _config, _clock, _master);
+
+    private void CountRuns(string id, int runs)
+    {
+        for (var i = 0; i < runs; i++)
+        {
+            _state.CountAgentRun(id, i == 0 ? "implement" : "retry", _clock.GetUtcNow().AddMinutes(-60 + i));
+        }
+    }
+
+    private bool InPool(string id) => _pool.List().Any(e => e.WorkItemId == id);
+
+    // ---------- the acceptance test ----------
+
+    [Fact]
+    public async Task A_task_with_a_budget_of_three_runs_fails_three_times_gets_one_final_master_call_and_undo_gives_a_fresh_budget()
+    {
+        _pool.Add("1");
+        var implemented = new List<string>();
+
+        await RunAsync(Failed, implemented);
+
+        Assert.Equal(3, implemented.Count);
+        Assert.Single(_master.BudgetAsked);
+        Assert.Contains("3 of 3 runs", _master.BudgetAsked[0].Budget, StringComparison.Ordinal);
+        var decision = Assert.Single(_state.Decisions(), d => d.Kind == DecisionKinds.BudgetEnd);
+        Assert.Equal("Left to a person.", decision.Answer);
+        var parked = Assert.Single(_state.Parked());
+        Assert.Equal(ParkCodes.Name(ParkCode.Budget), parked.Code);
+        Assert.False(InPool("1"));
+        Assert.Contains("used up", parked.Reason, StringComparison.Ordinal);
+        Assert.True(TaskBudget.Of(_state, _config.Budget, "1", _clock.GetUtcNow()).UsedUp);
+
+        // It does not enter the pool again: the re-check leaves it, and a run that finds it in the queue does not implement it.
+        _config = _config with { Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
+        Assert.Empty(await Recheck().RunAsync((_, _) => true, (_, _) => null, Limit(), CancellationToken.None));
+        Assert.False(InPool("1"));
+        _pool.Add("1");
+        implemented.Clear();
+        await RunAsync(Failed, implemented);
+        Assert.Empty(implemented);
+        Assert.Single(_master.BudgetAsked); // the master chose once; the second time goes to a person without a master run
+
+        // Undo puts it back in the pool with a fresh budget.
+        var first = _state.Decisions().Last(d => d.Kind == DecisionKinds.BudgetEnd);
+        Assert.True(SelfAnsweredAudit.Undo(_state, _pool, null, first.Id, "person", _clock.GetUtcNow()));
+        Assert.True(InPool("1"));
+        Assert.Empty(_state.Parked());
+        Assert.Equal(0, TaskBudget.Of(_state, _config.Budget, "1", _clock.GetUtcNow()).Runs);
+        Assert.NotNull(_state.Decision(first.Id)!.RevertedAt);
+
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        implemented.Clear();
+        await RunAsync(Done, implemented);
+        Assert.Equal(["1"], implemented);
+    }
+
+    // ---------- the re-check ----------
+
+    [Fact]
+    public async Task The_recheck_does_not_put_back_a_used_up_task_and_asks_the_master_for_its_final_outcome_instead()
+    {
+        _config = _config with { Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
+        CountRuns("2", 3);
+        // An infrastructure park the re-check would put back at once.
+        _state.Park("2", null, "Unable to create 'x/.git/index.lock': File exists.", _clock.GetUtcNow().AddHours(-2), ParkCode.TransientLock);
+        _master.BudgetEnd = _ => new BudgetEndAnswer(BudgetOutcomes.Close, "The behaviour already exists in the search command since task 12.");
+
+        var made = await Recheck().RunAsync((_, _) => true, (_, _) => null, Limit(), CancellationToken.None);
+
+        var decision = Assert.Single(made);
+        Assert.Equal(DecisionKinds.BudgetEnd, decision.Kind);
+        Assert.Equal("Closed as won't-do.", decision.Answer);
+        Assert.Equal(["2"], _tasks.Closed);
+        Assert.Contains("2", _tasks.LeftoversAsked); // the work branch is cleaned up
+        Assert.Empty(_state.Parked());
+        Assert.False(InPool("2"));
+    }
+
+    [Fact]
+    public async Task At_the_decision_limit_a_used_up_task_waits_parked_and_the_next_recheck_decides()
+    {
+        _config = _config with { Master = new PoolMasterConfig { AnswerHumanQuestions = true, MaxDecisions = 1 } };
+        CountRuns("3", 3);
+        _state.Park("3", null, "It failed 3 time(s) and the retries are used up: boom", _clock.GetUtcNow().AddHours(-1), ParkCode.RetriesUsedUp);
+        var full = Limit();
+        Assert.True(full.TryReserve());
+        full.Made("other");
+
+        Assert.Empty(await Recheck().RunAsync((_, _) => true, (_, _) => null, full, CancellationToken.None));
+        Assert.Equal(ParkCodes.Name(ParkCode.BudgetPending), Assert.Single(_state.Parked()).Code);
+        Assert.Empty(_master.BudgetAsked);
+
+        _clock.Advance(TimeSpan.FromHours(7));
+        var made = await Recheck().RunAsync((_, _) => true, (_, _) => null, Limit(), CancellationToken.None);
+        Assert.Single(made);
+        Assert.Single(_master.BudgetAsked);
+        Assert.Equal(ParkCodes.Name(ParkCode.Budget), Assert.Single(_state.Parked()).Code);
+    }
+
+    // ---------- outcomes ----------
+
+    [Fact]
+    public async Task A_split_puts_the_subtasks_in_the_pool_and_undo_takes_them_out_again()
+    {
+        _pool.Add("4");
+        _master.BudgetEnd = _ => new BudgetEndAnswer(BudgetOutcomes.Split, "The task mixes the parser and the command line, which fail separately.",
+            Subtasks: [new BudgetSubtask("Parse the new syntax", "Add the parser for the new syntax with tests for each form."), new BudgetSubtask("Wire the command", "Call the new parser from the command line and cover it with a test.")]);
+
+        await RunAsync(Failed, []);
+
+        Assert.Equal(2, _tasks.Subtasks.Count);
+        // The subtasks failed too: each was left to a person when its own budget was used up, never split again.
+        var parked = _state.Parked().ToDictionary(p => p.WorkItemId);
+        Assert.Equal(ParkCodes.Name(ParkCode.BudgetSplit), parked["4"].Code);
+        Assert.Equal(ParkCodes.Name(ParkCode.Budget), parked["s1"].Code);
+        Assert.Contains("itself a subtask of a split", parked["s1"].Reason, StringComparison.Ordinal);
+        var decision = Assert.Single(_state.Decisions(), d => d.Kind == DecisionKinds.BudgetEnd && d.WorkItemId == "4");
+        Assert.Equal("Split into #s1, #s2.", decision.Answer);
+        Assert.Equal(3, _master.BudgetAsked.Count);
+
+        _pool.Add("s1");
+        Assert.True(SelfAnsweredAudit.Undo(_state, _pool, null, decision.Id, "person", _clock.GetUtcNow()));
+        Assert.False(InPool("s1"));
+        Assert.True(InPool("4"));
+    }
+
+    [Fact]
+    public async Task A_rewrite_changes_the_task_text_and_gives_it_a_fresh_budget_in_the_pool()
+    {
+        _pool.Add("5");
+        _master.BudgetEnd = _ => new BudgetEndAnswer(BudgetOutcomes.Rewrite, "The text asks for three features; only the first is needed now.",
+            "Add the export button", "Add an Export button to the report page that downloads the table as CSV. Nothing else.");
+
+        await RunAsync(Failed, []);
+
+        Assert.Equal("Add the export button", _tasks.Infos["5"].Title);
+        Assert.True(InPool("5"));
+        Assert.Empty(_state.Parked());
+        Assert.Equal(0, TaskBudget.Of(_state, _config.Budget, "5", _clock.GetUtcNow().AddMinutes(1)).Runs);
+        Assert.Equal(0, _state.Failures("5"));
+        var undo = _state.BudgetEndUndoOf(Assert.Single(_state.Decisions(), d => d.Kind == DecisionKinds.BudgetEnd).Id);
+        Assert.Equal("Body of 5", undo!.Body); // the old text is kept for undo
+    }
+
+    [Fact]
+    public async Task An_answer_code_refuses_leaves_the_task_to_a_person()
+    {
+        _pool.Add("6");
+        _master.BudgetEnd = _ => new BudgetEndAnswer(BudgetOutcomes.Split, "Too big for one go, so it is split into parts.",
+            Subtasks: [new BudgetSubtask("Only one part", "A single subtask is not a split of the task at all.")]);
+
+        await RunAsync(Failed, []);
+
+        var parked = Assert.Single(_state.Parked());
+        Assert.Equal(ParkCodes.Name(ParkCode.Budget), parked.Code);
+        Assert.Contains("1 subtask(s)", parked.Reason, StringComparison.Ordinal);
+        Assert.Empty(_tasks.Subtasks);
+    }
+
+    [Fact]
+    public void The_time_a_gate_waited_for_another_task_does_not_count_against_the_hours()
+    {
+        // Task 762: its gate started at 11:02 but waited until 11:29 for the gate of task 779, and that counted as its own time.
+        var budget = new PoolBudgetConfig { TaskRuns = null, TaskHours = 24 };
+        var now = _clock.GetUtcNow();
+        _state.CountAgentRun("762", "implement", now.AddHours(-24).AddMinutes(-10));
+
+        Assert.True(TaskBudget.Of(_state, budget, "762", now).HoursUsedUp);
+
+        _state.AddTaskWait("762", now.AddHours(-2), TimeSpan.FromMinutes(27));
+
+        var use = TaskBudget.Of(_state, budget, "762", now);
+        Assert.Equal(TimeSpan.FromMinutes(27), use.Waited);
+        Assert.False(use.HoursUsedUp);
+        Assert.Equal("23 of 24 hours", use.Text);
+        Assert.False(TaskBudget.All(_state, budget, now)["762"].UsedUp);
+        // The clock goes on: 18 minutes later the task's own time is 24 hours and one minute.
+        Assert.True(TaskBudget.Of(_state, budget, "762", now.AddMinutes(18)).HoursUsedUp);
+    }
+
+    [Fact]
+    public void A_wait_of_another_task_or_from_before_a_fresh_budget_is_not_taken_off()
+    {
+        var budget = new PoolBudgetConfig { TaskRuns = null, TaskHours = 24 };
+        var now = _clock.GetUtcNow();
+        _state.AddTaskWait("7", now.AddHours(-30), TimeSpan.FromHours(3));
+        _state.AddTaskWait("8", now.AddHours(-2), TimeSpan.FromHours(3));
+        _state.AddTaskWait("7", now.AddHours(-1), TimeSpan.Zero);
+        _state.ResetTaskBudget("7", now.AddHours(-26));
+        _state.CountAgentRun("7", "implement", now.AddHours(-25));
+
+        var use = TaskBudget.Of(_state, budget, "7", now);
+
+        Assert.Equal(TimeSpan.Zero, use.Waited);
+        Assert.True(use.HoursUsedUp);
+    }
+
+    [Fact]
+    public async Task The_hours_budget_ends_a_task_whose_first_run_is_too_long_ago()
+    {
+        _config = _config with { Budget = new PoolBudgetConfig { TaskRuns = null, TaskHours = 24 } };
+        _state.CountAgentRun("7", "implement", _clock.GetUtcNow().AddHours(-25));
+        _pool.Add("7");
+        var implemented = new List<string>();
+
+        await RunAsync(Done, implemented);
+
+        Assert.Empty(implemented);
+        Assert.Single(_master.BudgetAsked);
+        Assert.Contains("24 of 24 hours", _master.BudgetAsked[0].Budget, StringComparison.Ordinal);
+    }
+
+    // ---------- the guard ----------
+
+    public static TheoryData<BudgetEndAnswer, string> Refused() => new()
+    {
+        { new BudgetEndAnswer("retry", "Just try once more, it may work this time."), BudgetOutcomes.Person },
+        { new BudgetEndAnswer(BudgetOutcomes.Close, "no"), BudgetOutcomes.Person },
+        { new BudgetEndAnswer(BudgetOutcomes.Rewrite, "Simpler text helps the agent finish it.", null, "Body"), BudgetOutcomes.Person },
+        { new BudgetEndAnswer(BudgetOutcomes.Rewrite, "Simpler text helps the agent finish it.", null, "Same body, the text of the task as it is today."), BudgetOutcomes.Person },
+        { new BudgetEndAnswer(BudgetOutcomes.Split, "Two parts that fail separately in the runs.", Subtasks: [new BudgetSubtask("A", "x"), new BudgetSubtask("B", "y")]), BudgetOutcomes.Person },
+        { new BudgetEndAnswer(BudgetOutcomes.Close, "The command exists already since task 12 merged.", Failure: "timeout"), BudgetOutcomes.Person },
+        { new BudgetEndAnswer(BudgetOutcomes.Close, "The command exists already since task 12 merged."), BudgetOutcomes.Close },
+    };
+
+    [Theory]
+    [MemberData(nameof(Refused))]
+    public void Code_checks_the_masters_final_outcome(BudgetEndAnswer answer, string expected)
+    {
+        var task = new PoolTaskInfo("Task", "Same body, the text of the task as it is today.", [], []);
+        Assert.Equal(expected, BudgetEndGuard.Check(answer, task, PoolCategories.All).Kind);
+    }
+
+    // ---------- settings and use ----------
+
+    [Fact]
+    public void The_budget_defaults_to_eight_runs_and_twenty_four_hours_and_is_checked()
+    {
+        var budget = new PoolBudgetConfig();
+        Assert.Equal(8, budget.TaskRuns);
+        Assert.Equal(24, budget.TaskHours);
+        var config = ConfigLoader.Parse("""{ "pool": { "budget": { "taskRuns": 5, "taskHours": null } } }""");
+        Assert.Equal(5, config.Pool.Budget.TaskRuns);
+        Assert.Null(config.Pool.Budget.TaskHours);
+        Assert.Contains(ConfigLoader.Validate(config with { Pool = config.Pool with { Budget = new PoolBudgetConfig { TaskRuns = 0 } } }), p => p.Contains("taskRuns", StringComparison.Ordinal));
+        Assert.Contains(ConfigLoader.Validate(config with { Pool = config.Pool with { Budget = new PoolBudgetConfig { TaskHours = 0 } } }), p => p.Contains("taskHours", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Only_work_runs_count_and_a_reset_starts_a_fresh_budget()
+    {
+        var now = _clock.GetUtcNow();
+        _state.CountAgentRun("8", "triage", now.AddHours(-3));
+        _state.CountAgentRun("8", "implement", now.AddHours(-2));
+        _state.CountAgentRun("8", "master", now.AddHours(-2));
+        _state.CountAgentRun("8", "retry", now.AddHours(-1));
+
+        var use = TaskBudget.Of(_state, new PoolBudgetConfig(), "8", now);
+        Assert.Equal(2, use.Runs);
+        Assert.Equal(2, use.Hours);
+        Assert.Equal("2 of 8 runs, 2 of 24 hours", use.Text);
+        Assert.Equal("2 of 8 runs, 2 of 24 hours", TaskBudget.All(_state, new PoolBudgetConfig(), now)["8"].Text);
+
+        _state.ResetTaskBudget("8", now);
+        Assert.Equal(0, TaskBudget.Of(_state, new PoolBudgetConfig(), "8", now).Runs);
+        Assert.Equal("0 of 8 runs, 24 hours from the first run", TaskBudget.Of(_state, new PoolBudgetConfig(), "8", now).Text);
+    }
+}

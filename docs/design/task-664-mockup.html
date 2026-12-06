@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 664 – Pool page: Resume now in a paused sub-status</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (docs/ui-tokens.md). */
+.light {
+  --page:#faf9f8; --surface:#ffffff; --raised:#f3f2f1; --line:#e1dfdd; --line-soft:#edebe9;
+  --text:#201f1e; --muted:#605e5c; --faint:#6f6d6b; --blue:#0078d4; --blue-hover:#106ebe; --link:#0062ad;
+  --green:#107c10; --amber:#c87d0a; --amber-text:#8a5300; --red:#c4314b;
+}
+.dark {
+  --page:#1e1e1e; --surface:#252423; --raised:#2d2c2b; --line:#3b3a39; --line-soft:#323130;
+  --text:#f3f2f1; --muted:#c8c6c4; --faint:#a19f9d; --blue:#4fa3e3; --blue-hover:#72b6ea; --link:#4fa3e3;
+  --green:#54b054; --amber:#f1a940; --amber-text:#f1a940; --red:#e05a52;
+}
+.light, .dark {
+  --blue-soft: color-mix(in srgb, var(--blue) 14%, transparent); --green-soft: color-mix(in srgb, var(--green) 14%, transparent);
+  --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent); --red-soft: color-mix(in srgb, var(--red) 12%, transparent);
+  --sans: "Segoe UI", system-ui, sans-serif; --s3:12px; --radius-panel:8px; --radius-pill:999px;
+  --fs-sm:12px; --h-control:32px; --h-row-control:24px; --h-hit:32px;
+  background: var(--page); color: var(--text); font: 14px/1.4 var(--sans);
+}
+.phone { --h-control:44px; --h-row-control:44px; --h-hit:44px; }
+body { margin:0; background:#888; font-family: system-ui, sans-serif; }
+.frames { display:flex; flex-wrap:wrap; gap:20px; padding:20px; align-items:flex-start; }
+.frame { border-radius:10px; overflow:hidden; box-shadow:0 2px 8px rgba(0,0,0,.3); }
+.frame > .cap { font:600 12px/1 system-ui; padding:8px 12px; background:#333; color:#fff; }
+.frame .page { padding:16px; display:flex; flex-direction:column; gap:10px; }
+.w-desk { width:900px; } .w-phone { width:375px; }
+
+/* app.css: chips, buttons, pool header and notices */
+.chip { min-height:26px; display:inline-flex; align-items:center; gap:7px; padding:0 10px; border-radius:var(--radius-pill); font-size:var(--fs-sm); font-weight:600; background:var(--raised); color:var(--muted); white-space:nowrap; }
+.chip .dot { width:7px; height:7px; border-radius:50%; background:currentColor; }
+.chip.run { background:var(--green-soft); color:var(--text); }
+.chip.run .dot { background:var(--green); }
+button { font:600 13px/1 var(--sans); padding:0 14px; border-radius:6px; border:1px solid var(--line); background:var(--raised); color:var(--text); cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:var(--h-control); white-space:nowrap; }
+button:hover { border-color:var(--blue); }
+button:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+button.sm { min-height:var(--h-row-control); padding:0 10px; font-size:var(--fs-sm); position:relative; }
+button.sm::after { content:""; position:absolute; left:0; right:0; top:50%; height:var(--h-hit); transform:translateY(-50%); }
+.pool-top { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; font-size:12.5px; color:var(--muted); }
+.pool-state { display:flex; align-items:center; gap:12px; flex-wrap:wrap; min-width:0; }
+.pool-state h1 { margin:0; font-size:18px; font-weight:800; color:var(--text); }
+.pool-state .chip { min-height:24px; font-size:12px; }
+.pool-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:flex-end; }
+.pool-notices { display:flex; flex-direction:column; gap:8px; }
+.pool-pause { display:flex; gap:var(--s3); align-items:center; justify-content:space-between; flex-wrap:wrap; border:1px solid var(--amber); border-radius:var(--radius-panel); padding:8px 8px 8px 12px; background:var(--amber-soft); font-size:13px; }
+.pool-pause p { margin:0; }
+.phone .pool-top { align-items:flex-start; } .phone .pool-actions { width:100%; justify-content:flex-start; }
+.note { font-size:12px; color:var(--muted); border-top:1px dashed var(--line); padding-top:8px; }
+.ghost { height:70px; border:1px solid var(--line); border-radius:var(--radius-panel); background:var(--surface); display:flex; align-items:center; justify-content:center; color:var(--faint); font-size:12px; }
+</style>
+</head>
+<body>
+<div class="frames">
+
+  <!-- 1. Light, desktop: run in PausedInfrastructure, pause record gone -->
+  <div class="frame w-desk light">
+    <div class="cap">Light · desktop · run paused (sub-status), no pause record left</div>
+    <div class="page">
+      <div class="pool-top" data-part="pool-status">
+        <div class="pool-state">
+          <h1>Pool</h1>
+          <span class="chip run" title="Running, paused: a tool or the network failed"><span class="dot" aria-hidden="true"></span>Running · paused: a tool or the network failed</span>
+        </div>
+        <div class="pool-actions">
+          <button type="button">Pause pool</button>
+          <button type="button" title="Stops the running agents at once. Their work is saved and the next run goes on from it.">Pause now</button>
+        </div>
+      </div>
+      <div class="pool-notices">
+        <div class="pool-pause" role="status" data-part="pool-resume-sub">
+          <p><b>Paused. </b>A tool or the network failed.</p>
+          <button type="button" class="sm">Resume now</button>
+        </div>
+      </div>
+      <div class="ghost">Dashboard card, Running now, Queue (unchanged)</div>
+      <div class="note">The block shows while subStatus is PausedInfrastructure or PausedBudget and no pause record exists. The run leaves the pause by itself on its next look; Resume now is offered all the same.</div>
+    </div>
+  </div>
+
+  <!-- 2. Dark, desktop: timed pause record still there (existing block, unchanged) -->
+  <div class="frame w-desk dark">
+    <div class="cap">Dark · desktop · pause record exists (existing block, unchanged)</div>
+    <div class="page">
+      <div class="pool-top">
+        <div class="pool-state">
+          <h1>Pool</h1>
+          <span class="chip run"><span class="dot" aria-hidden="true"></span>Running · paused: usage limit reached</span>
+        </div>
+        <div class="pool-actions">
+          <button type="button" title="Stops the running agents at once. Their work is saved and the next run goes on from it.">Pause now</button>
+        </div>
+      </div>
+      <div class="pool-notices">
+        <div class="pool-pause" role="status">
+          <p><b>Paused. </b>The usage limit was reached. It can start again after 12/2/2026, 6:32:00 PM.</p>
+          <button type="button" class="sm">Resume now</button>
+        </div>
+      </div>
+      <div class="ghost">Dashboard card, Running now, Queue (unchanged)</div>
+      <div class="note">Only one pause block at a time: the record block wins over the sub-status block.</div>
+    </div>
+  </div>
+
+  <!-- 3. Light, 375px phone -->
+  <div class="frame w-phone light phone">
+    <div class="cap">Light · 375px phone · sub-status block</div>
+    <div class="page">
+      <div class="pool-top">
+        <div class="pool-state">
+          <h1>Pool</h1>
+          <span class="chip run"><span class="dot" aria-hidden="true"></span>Running · paused: a tool or the network failed</span>
+        </div>
+        <div class="pool-actions">
+          <button type="button">Pause pool</button>
+          <button type="button">Pause now</button>
+        </div>
+      </div>
+      <div class="pool-notices">
+        <div class="pool-pause" role="status" data-part="pool-resume-sub">
+          <p><b>Paused. </b>A tool or the network failed.</p>
+          <button type="button" class="sm">Resume now</button>
+        </div>
+      </div>
+      <div class="note">Touch: buttons reach 44px; the block wraps, Resume now goes under the sentence.</div>
+    </div>
+  </div>
+
+  <!-- 4. Dark, 375px phone: budget sub-status -->
+  <div class="frame w-phone dark phone">
+    <div class="cap">Dark · 375px phone · PausedBudget sub-status</div>
+    <div class="page">
+      <div class="pool-top">
+        <div class="pool-state">
+          <h1>Pool</h1>
+          <span class="chip run"><span class="dot" aria-hidden="true"></span>Running · paused: usage limit reached</span>
+        </div>
+        <div class="pool-actions">
+          <button type="button">Pause pool</button>
+          <button type="button">Pause now</button>
+        </div>
+      </div>
+      <div class="pool-notices">
+        <div class="pool-pause" role="status" data-part="pool-resume-sub">
+          <p><b>Paused. </b>The usage limit was reached.</p>
+          <button type="button" class="sm">Resume now</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. After resume: Working, no block -->
+  <div class="frame w-phone light phone">
+    <div class="cap">Light · 375px · after Resume (back to Working)</div>
+    <div class="page">
+      <div class="pool-top">
+        <div class="pool-state">
+          <h1>Pool</h1>
+          <span class="chip run"><span class="dot" aria-hidden="true"></span>Running</span>
+        </div>
+        <div class="pool-actions">
+          <button type="button">Pause pool</button>
+          <button type="button">Pause now</button>
+        </div>
+      </div>
+      <div class="note">No pause block; the notices area is hidden. New slots start.</div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

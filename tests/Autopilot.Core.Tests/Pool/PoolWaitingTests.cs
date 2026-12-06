@@ -1,3 +1,4 @@
+using Autopilot.Core.Config;
 using Autopilot.Core.Pool;
 
 namespace Autopilot.Core.Tests;
@@ -62,11 +63,86 @@ public sealed class PoolWaitingTests
     }
 
     [Fact]
-    public void The_master_decision_limit_is_held_by_the_pool()
+    public void A_park_of_the_old_per_run_decision_limit_is_held_by_the_pool_until_the_next_run_puts_it_back()
     {
         var r = PoolWaiting.Classify("7", "parked", Parked("The master already made 100 decisions in this run."), null, null, true);
         Assert.Equal(PoolWaitGroup.Pool, r.Group);
         Assert.Equal(PoolWaitCodes.DecisionLimit, r.Code);
+        Assert.Contains("next pool run puts it back", r.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_queued_task_the_decision_window_holds_waits_for_the_pool_not_for_you()
+    {
+        // Task 747: the run holds it in the queue with this slot text.
+        var text = PoolDecisionLimit.Text(new PoolMasterConfig(), new DateTimeOffset(2026, 12, 5, 14, 5, 0, TimeSpan.Zero), TimeZoneInfo.Utc);
+        var slot = new PoolSlot("7", "waiting", text, DateTimeOffset.UnixEpoch);
+        var held = PoolWaiting.Classify("7", "ready", null, slot, null, true);
+        Assert.Equal(PoolWaitGroup.Pool, held.Group);
+        Assert.Equal(PoolWaitCodes.DecisionLimit, held.Code);
+        Assert.Equal("waits for the pool master's decision window: its limit of 100 decisions in 6 h is reached; it answers again after 14:05", held.Text);
+
+        // Between runs: a question the master answers waits for the window while it is full.
+        var question = PoolWaiting.Classify("8", "needs an answer", null, null, null, true, decisionWindow: text);
+        Assert.Equal(PoolWaitGroup.Pool, question.Group);
+        Assert.Equal(PoolWaitCodes.DecisionLimit, question.Code);
+        Assert.Equal(PoolWaitGroup.Slot, PoolWaiting.Classify("8", "needs an answer", null, null, null, true).Group);
+        Assert.Equal(PoolWaitGroup.You, PoolWaiting.Classify("8", "needs an answer", null, null, null, false, decisionWindow: text).Group);
+    }
+
+    [Fact]
+    public void The_decision_window_is_a_sliding_window_and_a_reserved_place_counts_until_it_is_used()
+    {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 12, 5, 8, 0, 0, TimeSpan.Zero));
+        var limit = new PoolDecisionLimit(() => new PoolMasterConfig { MaxDecisions = 2, DecisionWindowHours = 6 }, null, clock);
+
+        Assert.True(limit.TryReserve());
+        limit.Made("1");
+        clock.Advance(TimeSpan.FromHours(1));
+        Assert.True(limit.TryReserve());
+        Assert.False(limit.TryReserve());
+        limit.Unused();
+        Assert.True(limit.TryReserve());
+        limit.Made("2");
+        Assert.False(limit.HasRoom());
+        Assert.Equal(new DateTimeOffset(2026, 12, 5, 14, 0, 0, TimeSpan.Zero), limit.FreeAt());
+
+        clock.Advance(TimeSpan.FromHours(5));
+        Assert.True(limit.HasRoom());
+        Assert.Null(limit.FreeAt());
+    }
+
+    /// <summary>A fake clock that moves by <see cref="Step"/> right after each look at it.</summary>
+    private sealed class MovingClock(DateTimeOffset start) : Microsoft.Extensions.Time.Testing.FakeTimeProvider(start)
+    {
+        public TimeSpan Step { get; set; }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            var now = base.GetUtcNow();
+            Advance(Step);
+            return now;
+        }
+    }
+
+    [Fact]
+    public void Whether_a_run_may_wait_for_the_window_is_answered_with_one_look_at_the_clock()
+    {
+        // The oldest decision leaves the window between two looks. Asked as HasRoom() then FreeAt(), the first look
+        // says full and the second says there is nothing to wait for: the run ended with the held task still queued.
+        var clock = new MovingClock(new DateTimeOffset(2026, 12, 5, 8, 0, 0, TimeSpan.Zero));
+        var limit = new PoolDecisionLimit(() => new PoolMasterConfig { MaxDecisions = 1, DecisionWindowHours = 6 }, null, clock);
+        Assert.True(limit.TryReserve());
+        limit.Made("1");
+
+        clock.Step = TimeSpan.FromHours(6) + TimeSpan.FromMinutes(1);
+        Assert.False(limit.HasRoom() || limit.FreeAt() is not null);
+
+        clock.Step = TimeSpan.Zero;
+        Assert.True(limit.TryReserve());
+        limit.Made("2");
+        clock.Step = TimeSpan.FromHours(6) + TimeSpan.FromMinutes(1);
+        Assert.True(limit.HasRoomBy(null));
     }
 
     [Fact]

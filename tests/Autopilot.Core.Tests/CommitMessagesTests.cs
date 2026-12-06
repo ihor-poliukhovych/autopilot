@@ -139,18 +139,113 @@ public sealed class CommitMessagesTests
         }
     }
 
-    private static string HookPattern()
+    [Fact]
+    public void Id_conventional_puts_the_task_id_first_and_drops_the_refs_footer()
+    {
+        var item = Item("Keep the last green run", "bug", "scope:gate");
+
+        Assert.Equal("#185 fix(gate): keep the last green run", CommitMessages.Build(CommitStyles.IdConventional, item, 1));
+        Assert.Equal("#185 fix(gate): address review findings", CommitMessages.Build(CommitStyles.IdConventional, item, 2));
+        Assert.Equal("#185 chore: save unfinished work", CommitMessages.Unfinished(CommitStyles.IdConventional, "185"));
+        Assert.Equal("#185 fix(gate): keep the last green run", CommitMessages.PullRequestTitle(CommitStyles.IdConventional, item));
+        Assert.Equal("#185 docs(design): add the mockup for task 185", CommitMessages.Mockup(CommitStyles.IdConventional, item));
+        Assert.Equal("#185 test: failing tests for Keep the last green run", CommitMessages.FailingTests(CommitStyles.IdConventional, item));
+    }
+
+    [Fact]
+    public void Conventional_and_plain_keep_their_spec_red_test_and_unfinished_messages()
+    {
+        var item = Item("Keep the last green run", "bug");
+
+        Assert.Equal("docs(design): add the mockup for task 185\n\nRefs: #185", CommitMessages.Mockup(CommitStyles.Conventional, item));
+        Assert.Equal("test: failing tests for Keep the last green run\n\nRefs: #185", CommitMessages.FailingTests(CommitStyles.Conventional, item));
+        Assert.Equal("chore: save unfinished work\n\nRefs: #185", CommitMessages.Unfinished(CommitStyles.Conventional, "185"));
+        Assert.Equal("185: mockup for Keep the last green run", CommitMessages.Mockup(CommitStyles.Plain, item));
+        Assert.Equal("185: failing tests for Keep the last green run", CommitMessages.FailingTests(CommitStyles.Plain, item));
+    }
+
+    [Fact]
+    public void Id_conventional_cuts_a_long_title_so_the_whole_first_line_fits()
+    {
+        var item = new WorkItem("12345", "Make the pool master report every parked task with the reason and the category in the summary file", "body", ["scope:workspace"]);
+
+        foreach (var first in new[]
+        {
+            CommitMessages.Build(CommitStyles.IdConventional, item, 1),
+            CommitMessages.PullRequestTitle(CommitStyles.IdConventional, item)!,
+            CommitMessages.FailingTests(CommitStyles.IdConventional, item),
+        })
+        {
+            Assert.True(first.Length <= CommitMessages.MaxFirstLine, first);
+            Assert.StartsWith("#12345 ", first, StringComparison.Ordinal);
+            Assert.DoesNotContain('\n', first);
+            Assert.False(first.EndsWith(' '));
+        }
+    }
+
+    [Fact]
+    public void An_id_that_is_not_a_task_id_gets_no_prefix()
+    {
+        Assert.Equal(string.Empty, CommitMessages.IdPrefix(CommitStyles.IdConventional, "kb/updates"));
+        Assert.Equal(string.Empty, CommitMessages.IdPrefix(CommitStyles.Conventional, "185"));
+        Assert.Equal("#185 ", CommitMessages.IdPrefix(CommitStyles.IdConventional, "185"));
+    }
+
+    [Fact]
+    public void Id_conventional_is_a_valid_style()
+    {
+        Assert.Equal(CommitStyles.IdConventional, ConfigLoader.Parse("""{ "commitStyle": "id-conventional" }""").CommitStyle);
+        Assert.Empty(ConfigLoader.Validate(new AutopilotConfig { CommitStyle = CommitStyles.IdConventional }));
+    }
+
+    [Theory]
+    [InlineData("Triage and implement silently use a stale local base branch", "bug")]
+    [InlineData("Add a SQLite project registry with a very long explanation that goes on and on", "enhancement")]
+    [InlineData("Ünïcode first letter and `backticks`", "chore")]
+    [InlineData("", "bug")]
+    public void Id_conventional_messages_pass_the_hook_and_the_pull_request_title_check(string title, string label)
+    {
+        var hook = new Regex(HookPattern());
+        var prTitle = new Regex(PrTitlePattern());
+        var item = new WorkItem("784", title, "body", [label, "scope:core"]);
+        var firstLines = new[]
+        {
+            CommitMessages.Build(CommitStyles.IdConventional, item, 1),
+            CommitMessages.Build(CommitStyles.IdConventional, item, 2),
+            CommitMessages.Unfinished(CommitStyles.IdConventional, "784"),
+            CommitMessages.Mockup(CommitStyles.IdConventional, item),
+            CommitMessages.FailingTests(CommitStyles.IdConventional, item),
+        }.Select(m => m.Split('\n')[0]);
+
+        foreach (var first in firstLines)
+        {
+            Assert.Matches(hook, first);
+            Assert.False(first.EndsWith('.'));
+        }
+
+        Assert.Matches(prTitle, CommitMessages.PullRequestTitle(CommitStyles.IdConventional, item)!);
+        Assert.Matches(prTitle, CommitMessages.PullRequestTitle(CommitStyles.Conventional, item)!);
+    }
+
+    /// <summary>The pattern the repository's pull request title check uses, read from <c>.github/workflows/pr-title.yml</c>.</summary>
+    internal static string PrTitlePattern() =>
+        ReadPattern(Path.Combine(".github", "workflows", "pr-title.yml"));
+
+    private static string HookPattern() =>
+        ReadPattern(Path.Combine(".githooks", "commit-msg"));
+
+    private static string ReadPattern(string relativePath)
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
         {
-            var hook = Path.Combine(dir.FullName, ".githooks", "commit-msg");
-            if (File.Exists(hook))
+            var file = Path.Combine(dir.FullName, relativePath);
+            if (File.Exists(file))
             {
-                var line = File.ReadAllLines(hook).First(l => l.StartsWith("pattern='", StringComparison.Ordinal));
+                var line = File.ReadAllLines(file).Select(l => l.Trim()).First(l => l.StartsWith("pattern='", StringComparison.Ordinal));
                 return line["pattern='".Length..^1];
             }
         }
 
-        throw new FileNotFoundException("The repository's .githooks/commit-msg was not found above the test folder.");
+        throw new FileNotFoundException($"The repository's {relativePath} was not found above the test folder.");
     }
 }

@@ -11,6 +11,7 @@ using Autopilot.Core.Prompts;
 namespace Autopilot.Cli.Tests;
 
 /// <summary>Task 565: a task with a slice plan runs its slices in order on one branch, with one review, gate and publish.</summary>
+[Trait("Category", "E2E")]
 public sealed partial class PipelineSliceTests
 {
     private static readonly string[] Titles = ["Tracer: add numbers in the API, page and test", "Subtract, with its test", "Multiply, with its test", "Divide, with its test"];

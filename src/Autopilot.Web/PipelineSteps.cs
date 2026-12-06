@@ -11,7 +11,7 @@ public static class DotState
     public const string Current = "current";
     public const string Problem = "problem";
 
-    /// <summary>Stopped by a usage limit: shown in the amber pause style, not as a problem.</summary>
+    /// <summary>Stopped by a usage limit or a gate timeout (the machine, not the task): shown in the amber pause style, not as a problem.</summary>
     public const string Paused = "paused";
 }
 
@@ -69,7 +69,11 @@ public sealed record PipelineLogGroup(string Stage, string? From, string? To, IR
 /// it started while it runs (the page counts the time from there). <paramref name="Seconds"/> is the length of a finished
 /// step in seconds, for the total of the collapsed Implement line.
 /// </summary>
-public sealed record PipelineSubStep(string Name, string State, string? Time = null, DateTimeOffset? Since = null, int? Seconds = null);
+/// <param name="Note">A short reason in plain words for a chip that did not pass on its merits, for example "gate timed out, not judged" or "fixed after review".</param>
+/// <param name="Hint">A longer explanation of the note, shown in the chip's title.</param>
+/// <param name="Attempt">For an Implement chip: the number of the attempt it belongs to, counted 1, 2... in the order the task's
+/// pipeline runs happened (a new pool run, or a new attempt within one). Null for the chips of other stages.</param>
+public sealed record PipelineSubStep(string Name, string State, string? Time = null, DateTimeOffset? Since = null, int? Seconds = null, string? Note = null, string? Hint = null, int? Attempt = null);
 
 /// <summary>One stage node of the detail stepper: its state follows the dot (null in a live overlay: keep the dot), plus its sub-steps.</summary>
 public sealed record PipelineStage(string Step, string? State, IReadOnlyList<PipelineSubStep> SubSteps);
@@ -94,7 +98,8 @@ public static class PipelineSteps
     public const string VerifiedProd = "verified:prod";
 
     /// <summary>The card of one list entry; <paramref name="jobActive"/> says whether an implement job is running for it.</summary>
-    public static PipelineCard CardOf(WorkItemListEntry item, bool jobActive, int eventCount = 0, bool hasSystemDiff = false, bool byPool = false, decimal? costUsd = null, string? parkReason = null, string? mergedInto = null)
+    /// <param name="budget">Task 748: how much of its budget the task used ("3 of 8 runs, 5 of 24 hours"); shown in the meta line when given.</param>
+    public static PipelineCard CardOf(WorkItemListEntry item, bool jobActive, int eventCount = 0, bool hasSystemDiff = false, bool byPool = false, decimal? costUsd = null, string? parkReason = null, string? mergedInto = null, string? budget = null)
     {
         var run = item.LastRun;
         var input = new PipelineInput(
@@ -103,14 +108,14 @@ public static class PipelineSteps
             parkReason, mergedInto, run?.Message);
         var dots = Dots(input);
         var (due, label) = ActionDue(dots);
-        return new PipelineCard(dots, IsOutsideAutopilot(input), ReleaseOf(item.Labels), due, label, item.Labels ?? [], Stages(dots), DetailOf(item, eventCount), hasSystemDiff && run is not null, byPool || item.InPool, costUsd is { } cost ? PipelineRunView.FormatCost(cost) : null, StatusOf(input, dots));
+        return new PipelineCard(dots, IsOutsideAutopilot(input), ReleaseOf(item.Labels), due, label, item.Labels ?? [], Stages(dots), DetailOf(item, eventCount, budget), hasSystemDiff && run is not null, byPool || item.InPool, costUsd is { } cost ? PipelineRunView.FormatCost(cost) : null, StatusOf(input, dots));
     }
 
     /// <summary>
     /// The meta line, Result and Note from data the app has. A field with no data is left out. The tracker name and a
     /// pull request link are not in the list data, so the link is the task's own URL.
     /// </summary>
-    public static PipelineDetail DetailOf(WorkItemListEntry item, int eventCount)
+    public static PipelineDetail DetailOf(WorkItemListEntry item, int eventCount, string? budget = null)
     {
         var run = item.LastRun;
         var meta = new List<PipelineMetaPart>();
@@ -119,6 +124,7 @@ public static class PipelineSteps
         if (!string.IsNullOrWhiteSpace(item.Url)) meta.Add(new PipelineMetaPart("Open task", item.Url));
         if (eventCount > 0) meta.Add(new PipelineMetaPart($"{eventCount} event{(eventCount == 1 ? "" : "s")}"));
         if (run is not null) meta.Add(new PipelineMetaPart($"last activity {run.FinishedAt.UtcDateTime:yyyy-MM-dd HH:mm} UTC"));
+        if (!string.IsNullOrWhiteSpace(budget)) meta.Add(new PipelineMetaPart($"budget {budget}"));
 
         var result = run is null ? "" : string.Join(" · ", new[]
         {
