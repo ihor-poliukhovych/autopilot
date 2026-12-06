@@ -45,7 +45,10 @@ public static class AgentRunRoles
     public const string ReviewGuide = "review-guide";
 
     /// <summary>True for a step that runs no agent and so has no tokens and no cost.</summary>
-    public static bool IsHarnessStep(string role) => role is Gate or GateWait or Publish or Merge or GoalCheck or Setup;
+    public static bool IsHarnessStep(string role) => role is Gate or GateWait or Publish or Merge or GoalCheck or Setup or GreenTest;
+
+    /// <summary>The green-test step: build and tests only, no agent (so never "unknown").</summary>
+    public const string GreenTest = "green-test";
 }
 
 /// <summary>One stored step of a task's run. <see cref="EndedAt"/> is null while it runs.</summary>

@@ -138,6 +138,22 @@ public sealed class AgentRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void A_green_test_step_uses_no_agent_and_does_not_make_the_total_incomplete()
+    {
+        var recorder = new AgentRunRecorder(_store);
+        recorder.Begin("13", AgentRunRoles.Implementer, 1, slice: 1)
+            .End(new AgentRunResult(true, "ok", null, 1, new TokenUsage(100, 50, 10, 5), TimeSpan.Zero, "m", null));
+        recorder.Begin("13", AgentRunRoles.GreenTest).End(true, null);
+
+        var runs = _store.ForTask("13");
+
+        Assert.False(runs[1].UsageUnknown);
+        var totals = AgentRunStore.Total(runs);
+        Assert.Equal(0, totals.RunsWithUnknownUsage);
+        Assert.True(totals.UsageComplete);
+    }
+
+    [Fact]
     public void A_table_without_the_new_columns_keeps_working_and_gets_them_added_without_a_migration()
     {
         using (var connection = _workspace.Open())
