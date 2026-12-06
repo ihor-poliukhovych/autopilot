@@ -12,7 +12,7 @@ public enum FileChangeKind
 /// One file in the diff between the base commit and the agent branch. <paramref name="Binary"/> is true
 /// when git counts no lines for it (numstat shows "-"), so the line limits cannot see its size.
 /// </summary>
-public sealed record FileChange(string Path, FileChangeKind Kind, int AddedLines, int RemovedLines, string? OldPath = null, bool Binary = false);
+public sealed record FileChange(string Path, FileChangeKind Kind, int AddedLines, int RemovedLines, string? OldPath = null, bool Binary = false, bool IsSymlink = false, bool IsSubmodule = false);
 
 /// <summary>Facts the gate collected itself by running build and tests on a clean checkout.</summary>
 public sealed record TestFacts(

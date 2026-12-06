@@ -100,6 +100,20 @@ public static class MergeGate
                 $"Changed files that always need a person to review: {Names(needsPersonHits)}.", HighRisk: true));
         }
 
+        var symlinks = changes.Where(c => c.IsSymlink).Select(c => GlobMatcher.Normalize(c.Path)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (symlinks.Count > 0)
+        {
+            findings.Add(new("paths.symlink",
+                $"Symbolic links changed; a link can point outside the repository, so a person must review: {Names(symlinks)}.", HighRisk: true));
+        }
+
+        var submodules = changes.Where(c => c.IsSubmodule).Select(c => GlobMatcher.Normalize(c.Path)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (submodules.Count > 0)
+        {
+            findings.Add(new("paths.submodule",
+                $"Submodule pointers changed; a person must review: {Names(submodules)}.", HighRisk: true));
+        }
+
         // ---------- Tests ----------
 
         var tests = input.Tests;
