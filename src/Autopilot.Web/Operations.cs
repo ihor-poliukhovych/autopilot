@@ -1422,8 +1422,6 @@ public sealed class PoolOperations(WebUiOptions options)
             .Concat(integration.Branch is null ? events.MergedTaskIds() : [])
             .Concat(runEvents.Where(e => e.Event == PoolRunEvent.TaskMerged && e.TaskId is not null).Select(e => e.TaskId!))
             .ToHashSet(StringComparer.Ordinal);
-        var parkedById = parked.GroupBy(p => p.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
-        var slotById = slotList.GroupBy(s => s.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
         var left = queue.Where(q => !merged.Contains(q.Id)).ToList();
         var masterAnswers = pool.Unattended && pool.Master.Enabled;
         var agentFailures = state.AgentFailures();
@@ -1431,10 +1429,7 @@ public sealed class PoolOperations(WebUiOptions options)
         var decisionWindow = masterAnswers && !PoolDecisionLimit.HasRoom(state, pool.Master, now)
             ? PoolDecisionLimit.Text(pool.Master, PoolDecisionLimit.FreeAt(state, pool.Master, now), TimeZoneInfo.Local)
             : null;
-        var waiting = left
-            .Where(q => slotById.GetValueOrDefault(q.Id)?.State != "running" || parkedById.ContainsKey(q.Id))
-            .Select(q => PoolWaiting.Classify(q.Id, q.Readiness, parkedById.GetValueOrDefault(q.Id), slotById.GetValueOrDefault(q.Id), currentPause, masterAnswers, agentFailures.GetValueOrDefault(q.Id), decisionWindow: decisionWindow))
-            .ToList();
+        var waiting = PoolWaiting.ClassifyQueue(left.Select(q => (q.Id, (string?)q.Readiness)), parked, slotList, currentPause, masterAnswers, agentFailures, decisionWindow);
         var waitCounts = PoolWaiting.Count(waiting);
 
         // #525: percent done (merged of planned, the bar's numbers) and the finish estimate from the merge rate of this run.
