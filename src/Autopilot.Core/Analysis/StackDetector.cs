@@ -113,17 +113,49 @@ internal static class StackDetector
 
         var primary = all[0];
         var mixed = all.Count > 1;
+        var rootLeads = mixed && primary.Stack.Kind == "node" && primary.Stack.Path == "." && RootScriptsCoverOtherStacks(index, stacks);
         Detected? Finish(Detected? chosen, Func<StackCommands, Detected?> pick)
         {
-            if (chosen is null)
+            if (!mixed)
+            {
+                return chosen;
+            }
+
+            if (rootLeads)
+            {
+                // A root package.json whose scripts already run the others leads unchanged; they are not chained a second time.
+                if (chosen is null)
+                {
+                    return null;
+                }
+
+                var others = all.Skip(1).Select(a => pick(a.Commands)).Where(d => d is not null).Select(d => d!.Value).Distinct().ToList();
+                var rootConfidence = chosen.Confidence == Confidence.High ? Confidence.Medium : chosen.Confidence;
+                return chosen with { Confidence = rootConfidence, Alternatives = [.. (chosen.Alternatives ?? []).Concat(others).Distinct()] };
+            }
+
+            // Several stacks: one line, "a && b && c". Each command already names its own folder (a path, --prefix,
+            // -C, ...). The shell that runs the line (cmd or /bin/sh, see ADR 0038) supports && and stops at the first failure.
+            var parts = all.Select(a => (a.Stack, Command: pick(a.Commands))).Where(p => p.Command is not null).ToList();
+            if (parts.Count == 0)
             {
                 return null;
             }
 
-            var others = all.Skip(1).Select(a => pick(a.Commands)).Where(d => d is not null).Select(d => d!.Value).Distinct().ToList();
-            var confidence = mixed && chosen.Confidence == Confidence.High ? Confidence.Medium : chosen.Confidence;
-            var evidence = mixed ? $"{chosen.Evidence}. This folder has more than one stack, so this is the {primary.Stack.Kind} one in {Display(primary.Stack.Path)}" : chosen.Evidence;
-            return chosen with { Evidence = evidence, Confidence = confidence, Alternatives = [.. (chosen.Alternatives ?? []).Concat(others).Distinct()] };
+            if (parts.Count == 1)
+            {
+                return parts[0].Command;
+            }
+
+            var value = string.Join(" && ", parts.Select(p => p.Command!.Value));
+            var confidence = parts.Min(p => p.Command!.Confidence);
+            if (confidence == Confidence.High)
+            {
+                confidence = Confidence.Medium;
+            }
+
+            var evidence = "More than one stack, chained with && in this order: " + string.Join("; ", parts.Select(p => $"{p.Stack.Kind} in {Display(p.Stack.Path)}: {p.Command!.Evidence}"));
+            return new Detected(value, evidence, confidence);
         }
 
         return (Finish(primary.Commands.Build, c => c.Build), Finish(primary.Commands.Test, c => c.Test), primary.Commands.Checks ?? []);
