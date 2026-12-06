@@ -48,6 +48,12 @@ public sealed record AutopilotPipelineOptions
     public TextWriter? Log { get; init; }
 
     /// <summary>
+    /// The cap on Fixing → ReVerify → review rounds in one run, counted across the review step and the gate fix round.
+    /// The default (<see cref="FixRoundCap.Default"/>) is what the shipped pipelines used before the cap existed.
+    /// </summary>
+    public int MaxFixRounds { get; init; } = FixRoundCap.Default;
+
+    /// <summary>
     /// The read-only diagnostics MCP server, or null when diagnostics is off. When set, triage and
     /// implementer runs get it as the <c>diagnostics</c> server plus its four tools; the reviewer never does.
     /// </summary>

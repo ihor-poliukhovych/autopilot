@@ -39,6 +39,9 @@ internal sealed class StepRun(WorkItem item)
     public SecondOpinion? SecondOpinion { get; set; }
     public int ReviewRound { get; set; } = 1;
 
+    /// <summary>Fix rounds started so far in this run, by the review step and the gate together (see <see cref="FixRoundCap"/>).</summary>
+    public int FixRoundsUsed { get; set; }
+
     /// <summary>The depth the review step asked the reviewer for; a review after a fix round at the gate uses the same.</summary>
     public string ReviewerDepth { get; set; } = "standard";
     public Evidence? Evidence { get; set; }
@@ -119,6 +122,24 @@ public sealed partial class AutopilotPipeline
     {
         ValidateDefinition(definition);
         return [.. definition.Steps.Select(s => (StepClasses.First(c => c.Id == s.Id).Create(this), s))];
+    }
+
+    /// <summary>
+    /// Counts one fix round against the run's cap. False (after logging "round cap (N)" and writing it to the last record of
+    /// review-rounds.json, when that file exists) when the cap is reached: no more fix rounds start.
+    /// </summary>
+    private async Task<bool> TryTakeFixRoundAsync(StepRun run, CancellationToken ct)
+    {
+        var cap = Math.Max(0, options.MaxFixRounds);
+        if (run.FixRoundsUsed >= cap)
+        {
+            Write($"{run.Id}: no more fix rounds: {FixRoundCap.Reason(cap)}");
+            await FixRoundCap.WriteReasonAsync(run.RunFolder, cap, ct).ConfigureAwait(false);
+            return false;
+        }
+
+        run.FixRoundsUsed++;
+        return true;
     }
 
     private static int IntParameter(PipelineStep step, string name, int fallback) =>
@@ -481,6 +502,11 @@ public sealed partial class AutopilotPipeline
             var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth).ConfigureAwait(false);
             for (var done = 1; done < rounds && review is { Verdict: ReviewVerdict.RequestChanges }; done++)
             {
+                if (!await p.TryTakeFixRoundAsync(run, ct).ConfigureAwait(false))
+                {
+                    break;
+                }
+
                 p.Write($"{id}: reviewer asked for changes, implementer round {reviewRound + 1}");
                 var fix = await p.RunAgentAsync(id, AgentRole.Implementer, run.Worktree,
                     PromptLibrary.ImplementerPrompt(run.Item, run.Triage, writable, p._config.Commands, review.Findings, run.Context, blockedPaths: p.BlockedPaths()), writable, ct, round: reviewRound + 1, images: run.Item.Images).ConfigureAwait(false);
@@ -591,7 +617,7 @@ public sealed partial class AutopilotPipeline
                 }
 
                 var fix = rounds < GateFix.MaxRounds ? GateFix.Classify(decision, run.Review) : null;
-                if (fix is null)
+                if (fix is null || !await p.TryTakeFixRoundAsync(run, ct).ConfigureAwait(false))
                 {
                     break;
                 }

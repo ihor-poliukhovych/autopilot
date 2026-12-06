@@ -31,6 +31,8 @@ public sealed class PipelineGateFixTests
         public int ImplementerRuns { get; set; }
         public int ReviewerRuns { get; set; }
         public bool FixChangesNothing { get; set; }
+        public int MaxFixRounds { get; set; } = FixRoundCap.Default;
+        public StringWriter Log { get; } = new();
     }
 
     private sealed class Facts(World world) : IGateFactsCollector
@@ -106,6 +108,8 @@ public sealed class PipelineGateFixTests
             Facts = new Facts(world),
             WorktreeRoot = repo.WorktreeRoot,
             EvaluateGate = (input, _) => Decide(world, input),
+            MaxFixRounds = world.MaxFixRounds,
+            Log = world.Log,
         })
         {
             AgentRunRecorder = new Autopilot.Core.Runs.AgentRunRecorder(store),
@@ -181,6 +185,66 @@ public sealed class PipelineGateFixTests
         Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
         Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2", "gate", "implementer 3", "reviewer 3", "gate"], world.Events);
         Assert.Equal("rejected-after-fix", store.ForTask("001").Single(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate).Outcome);
+    }
+
+    [Fact]
+    public async Task A_reviewer_that_keeps_asking_for_changes_stops_at_the_round_cap_across_review_and_gate()
+    {
+        var (repo, pipeline, world, _) = await SetupAsync(new World { ReviewerRequestsChanges = 10, MaxFixRounds = 1 });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        // One implementer run plus exactly one fix round (the review step's); the gate starts none.
+        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2", "gate"], world.Events);
+        Assert.Contains("round cap (1)", world.Log.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_cap_of_two_allows_one_review_fix_round_and_one_gate_fix_round()
+    {
+        var (repo, pipeline, world, _) = await SetupAsync(new World { ReviewerRequestsChanges = 10, MaxFixRounds = 2 });
+        using var _ = repo;
+
+        await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(3, world.ImplementerRuns);
+    }
+
+    [Fact]
+    public async Task The_default_cap_keeps_the_fix_rounds_of_the_shipped_pipelines()
+    {
+        Assert.Equal(3, FixRoundCap.Default);
+        var (repo, pipeline, world, _) = await SetupAsync(new World { ReviewerRequestsChanges = 10 });
+        using var _ = repo;
+
+        await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(3, world.ImplementerRuns);
+        Assert.DoesNotContain("round cap", world.Log.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_round_cap_reason_goes_to_the_last_record_of_review_rounds_json_only_when_the_file_exists()
+    {
+        var folder = Directory.CreateTempSubdirectory("round-cap").FullName;
+        try
+        {
+            await FixRoundCap.WriteReasonAsync(folder, 3, CancellationToken.None);
+            Assert.False(File.Exists(Path.Combine(folder, "review-rounds.json")));
+
+            File.WriteAllText(Path.Combine(folder, "review-rounds.json"), "[{\"round\":1},{\"round\":2}]");
+            await FixRoundCap.WriteReasonAsync(folder, 3, CancellationToken.None);
+
+            var records = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(folder, "review-rounds.json")))!.AsArray();
+            Assert.Null(records[0]!["stopReason"]);
+            Assert.Equal("round cap (3)", (string?)records[1]!["stopReason"]);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
     }
 
     [Fact]
