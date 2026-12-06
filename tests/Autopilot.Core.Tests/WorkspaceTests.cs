@@ -37,6 +37,19 @@ public sealed class WorkspaceTests : IDisposable
     }
 
     [Fact]
+    public void A_test_workspace_keeps_its_journal_in_memory_and_leaves_no_journal_file()
+    {
+        using (var connection = NewWorkspace().Open())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "PRAGMA journal_mode";
+            Assert.Equal("memory", command.ExecuteScalar() as string);
+        }
+
+        Assert.Empty(Directory.GetFiles(Path.Combine(_temp, "ws"), "*-journal"));
+    }
+
+    [Fact]
     public void Open_applies_migrations_once_and_records_the_version()
     {
         var workspace = NewWorkspace();
