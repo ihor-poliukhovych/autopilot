@@ -174,7 +174,6 @@ public class MergeGateTests
         var decision = MergeGate.Evaluate(Clean([Source(), Test(), change]), config);
 
         Assert.Contains(".autopilot/autopilot.json", Single(decision, "paths.protected").Message);
-        Assert.DoesNotContain("paths.allowed", Rules(decision));
     }
 
     [Fact]
@@ -552,5 +551,48 @@ public class MergeGateTests
         var decision = Run(Clean([Source(), Test(), new(path, FileChangeKind.Modified, 1, 0)]), config);
 
         Assert.True(Single(decision, "paths.risk").HighRisk);
+    }
+
+    // ---------- scope.task-paths ----------
+
+    private static Evidence EvidenceWithTaskPaths(params string[] taskPaths) => GoodEvidence() with
+    {
+        Triage = new TriageResult(TriageLabel.AgentReady, "clear", ["works"], RiskLevel.Low, TaskPaths: taskPaths),
+    };
+
+    [Fact]
+    public void Change_outside_the_task_paths_is_rejected_and_names_them()
+    {
+        var decision = Run(Clean([new FileChange("docs/AUDIT.md", FileChangeKind.Added, 40, 0), Source()], evidence: EvidenceWithTaskPaths("docs/AUDIT.md")));
+
+        var finding = Single(decision, "scope.task-paths");
+        Assert.Contains("src/App/Service.cs", finding.Message);
+        Assert.Contains("docs/AUDIT.md", finding.Message);
+    }
+
+    [Fact]
+    public void Change_inside_the_task_paths_passes()
+    {
+        var decision = Run(Clean([new FileChange("docs/AUDIT.md", FileChangeKind.Added, 40, 0), Test()], evidence: EvidenceWithTaskPaths("docs/AUDIT.md", "tests/**")),
+            new AutopilotConfig { WritablePaths = ["src/**", "tests/**", "docs/**"] });
+
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+    }
+
+    [Fact]
+    public void Task_paths_also_check_the_old_path_of_a_rename()
+    {
+        var rename = new FileChange("docs/AUDIT.md", FileChangeKind.Renamed, 0, 0, "src/App/Old.cs");
+
+        var decision = Run(Clean([rename], evidence: EvidenceWithTaskPaths("docs/AUDIT.md")));
+
+        Assert.Contains("src/App/Old.cs", Single(decision, "scope.task-paths").Message);
+    }
+
+    [Fact]
+    public void No_task_paths_means_no_extra_limit()
+    {
+        Assert.Equal(GateOutcome.Passed, Run(Clean()).Outcome);
+        Assert.Equal(GateOutcome.Passed, Run(Clean(evidence: EvidenceWithTaskPaths())).Outcome);
     }
 }

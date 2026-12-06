@@ -85,6 +85,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0055](0055-a-scheduled-run-may-call-the-autopilot-cli-of-its-own-project.md) | A scheduled run may call the Autopilot CLI of its own project | accepted | 2026-12-06 |
 | [0056](0056-a-small-change-after-a-passed-gate-is-a-delta-attempt-on-the-gated-head.md) | A small change after a passed gate is a delta attempt on the gated head | accepted | 2026-12-06 |
 | [0057](0057-a-scheduled-run-may-add-process-improvement-tasks-and-read-its-run-folders.md) | A scheduled run may add process-improvement tasks, move them in the pool and read its run folders | accepted | 2026-12-06 |
+| [0061](0061-a-task-may-limit-its-own-paths-and-the-merge-gate-enforces-them.md) | A task may limit its own paths and the merge gate enforces them | accepted | 2026-12-06 |
 | [0062](0062-triage-does-not-ask-the-pool-master-again-what-it-answered.md) | Triage does not ask the pool master again what it answered, and a person's step after the merge is not a blocker | accepted | 2026-12-06 |
 | [0064](0064-adr-and-decision-numbers-come-from-a-counter-in-the-workspace-database.md) | ADR and decision numbers come from a counter in the workspace database | accepted | 2026-12-06 |
 | [0060](0060-a-changed-task-text-starts-the-next-attempt-clean.md) | A changed task text starts the next attempt clean from the base | accepted | 2026-12-06 |
