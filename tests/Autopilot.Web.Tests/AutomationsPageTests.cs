@@ -316,7 +316,7 @@ public sealed class AutomationsPageTests
 
         // The doc's text below the line is the template's prompt, and it keeps to the three allowed commands.
         var prompt = pool.GetProperty("prompt").GetString()!;
-        var doc = File.ReadAllText(DocPath("docs/schedules/pool-run-report.md"));
+        var doc = File.ReadAllText(DocPath("docs/schedules/pool-run-report.md")).Replace("\r\n", "\n", StringComparison.Ordinal);
         Assert.Equal(prompt, doc[(doc.IndexOf("\n---\n", StringComparison.Ordinal) + 5)..].Trim());
         foreach (var command in new[] { "autopilot pool status --project dev-autopilot", "autopilot runs --project dev-autopilot", "autopilot task list --project dev-autopilot" })
         {
