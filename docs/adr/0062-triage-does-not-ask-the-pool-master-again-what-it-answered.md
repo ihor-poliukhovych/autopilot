@@ -1,4 +1,4 @@
-# 0059. Triage does not ask the pool master again what it answered, and a person's step after the merge is not a blocker
+# 0062. Triage does not ask the pool master again what it answered, and a person's step after the merge is not a blocker
 
 ## Status
 

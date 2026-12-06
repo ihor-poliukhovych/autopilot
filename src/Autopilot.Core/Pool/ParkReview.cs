@@ -190,7 +190,7 @@ public static class ParkTexts
         $"{MasterStoppedPrefix}{answers} times and triage still says {label}, so it {MasterStoppedMarker}: only a person can take the next step. Triage says: {triage}";
 
     /// <summary>
-    /// The park when triage asks the same question again after the master answered it (ADR 0059). It starts like
+    /// The park when triage asks the same question again after the master answered it (ADR 0062). It starts like
     /// <see cref="MasterStopped"/>, so the re-check and the diagnosis read it the same way.
     /// </summary>
     public static string TriageAskedAgain(int answers, string triage) =>

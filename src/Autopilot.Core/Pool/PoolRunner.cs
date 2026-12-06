@@ -1392,7 +1392,7 @@ public sealed class PoolRunner(
                             putBack.Enqueue((decision.WorkItemId, Interlocked.Increment(ref seq)));
                         }).ConfigureAwait(false);
 
-                    // Autopilot mode: the master also decides the process-improvement questions of the Inbox (ADR 0059).
+                    // Autopilot mode: the master also decides the process-improvement questions of the Inbox (ADR 0062).
                     if (_options.Master is { } inboxMaster && state is not null && _options.Tasks is { } inboxTasks)
                     {
                         var made = await new ProcessImprovementReview(state, pool, inboxTasks, _options.Config, clock, inboxMaster)
@@ -2359,7 +2359,7 @@ public sealed class PoolRunner(
             }
 
             // Triage asks again what the master already answered for this task (a put-back clears the counter above, the
-            // stored decisions stay): do not ask the master in a loop, a person decides (ADR 0059).
+            // stored decisions stay): do not ask the master in a loop, a person decides (ADR 0062).
             if (_options.State is { } known
                 && TriageRepeat.Answered(id, triage.Detail, known.Decisions()) is var earlier && earlier > 0)
             {

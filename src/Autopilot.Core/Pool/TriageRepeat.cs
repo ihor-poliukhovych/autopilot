@@ -1,7 +1,7 @@
 namespace Autopilot.Core.Pool;
 
 /// <summary>
-/// Finds out whether triage asks again a question the pool master already answered for the same task (ADR 0059).
+/// Finds out whether triage asks again a question the pool master already answered for the same task (ADR 0062).
 /// Code only. The match is simple on purpose: the same words, mostly. An un-park by the master clears the answer
 /// counter, so the stored answer decisions are the memory.
 /// </summary>
