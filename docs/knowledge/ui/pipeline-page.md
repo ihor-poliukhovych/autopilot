@@ -48,14 +48,15 @@ full time in the tooltip).
 Each stage shows its models short and once ("Opus 5.5", or "Sonnet 5.5 · Opus 5.5"), the roles with full ids in the
 tooltip. Sub-steps are left-aligned chips at the width of the column. Within one attempt a sub-step is shown once
 (owner, 30 Nov): its repeats merge into the chip of the first, with the state and time of the latest, so a retry that
-passed turns the red chip green. A stage that ran several attempts (owner, 6 Dec, task 762) groups its chips under a
-small grey header per attempt ("Attempt 1", "Attempt 2", with a chevron); only the last attempt is open, and the header
-of an earlier one says why it ended ("Attempt 1 · gate timed out, not judged"). A chip named "Gate (attempt 2)" is of
-attempt 2; one without the suffix belongs to the attempt before it, so the live and pending chips belong to the last
-attempt. One attempt has no header and looks as before (`attemptGroups` in `js/pipeline.js`). The server adds the
-pending default chips after the last attempt's chips only, and a gate that ran out of `gate.commandTimeoutMinutes`
-is amber (paused, like a usage limit) with that note, not red: it judged nothing (`PipelineLiveSteps`). Only the last
-attempt can make Implement the failed step.
+passed turns the red chip green. Implement, when it ran several attempts (owner, 6 Dec, task 762), groups its chips
+under a small grey header per attempt ("▸ Attempt 1 · gate timed out, not judged", "▾ Attempt 2"; the text wraps in
+the narrow column); only the last attempt is open, and the header of an earlier one says why it ended. Other stages are
+never grouped. The server numbers the attempt of each Implement chip (`PipelineSubStep.Attempt`): a new pool run (another
+pipeline run id) or a new attempt within one starts the next group, because a run resumed after a reboot keeps attempt 1.
+Within a group the chips keep the order they ran in and pending chips come last; one attempt has no header and looks as
+before (`attemptGroups` in `js/pipeline.js`). The server adds the pending default chips after the last attempt's chips
+only, and a gate that ran out of `gate.commandTimeoutMinutes` is amber (paused, like a usage limit) with that note, not
+red: it judged nothing (`PipelineLiveSteps`). Only the last attempt can make Implement the failed step.
 
 ## No Runs pages (D-056)
 

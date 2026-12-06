@@ -70,7 +70,9 @@ public sealed record PipelineLogGroup(string Stage, string? From, string? To, IR
 /// step in seconds, for the total of the collapsed Implement line.
 /// </summary>
 /// <param name="Note">A short reason in plain words for a chip that did not pass on its merits, for example "gate timed out, not judged".</param>
-public sealed record PipelineSubStep(string Name, string State, string? Time = null, DateTimeOffset? Since = null, int? Seconds = null, string? Note = null);
+/// <param name="Attempt">For an Implement chip: the number of the attempt it belongs to, counted 1, 2... in the order the task's
+/// pipeline runs happened (a new pool run, or a new attempt within one). Null for the chips of other stages.</param>
+public sealed record PipelineSubStep(string Name, string State, string? Time = null, DateTimeOffset? Since = null, int? Seconds = null, string? Note = null, int? Attempt = null);
 
 /// <summary>One stage node of the detail stepper: its state follows the dot (null in a live overlay: keep the dot), plus its sub-steps.</summary>
 public sealed record PipelineStage(string Step, string? State, IReadOnlyList<PipelineSubStep> SubSteps);
