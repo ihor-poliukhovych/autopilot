@@ -327,7 +327,7 @@ public sealed class ProjectAnalyzerTests
     }
 
     [Fact]
-    public async Task A_mixed_monorepo_picks_the_root_stack_and_lists_the_others_as_alternatives()
+    public async Task A_mixed_monorepo_chains_the_commands_of_every_stack_into_one_line()
     {
         using var folder = new AnalyzerFolder("platform");
         folder.File("Platform.slnx").File("src/Api/Api.csproj").File("web/package.json", """{ "scripts": { "build": "vite build", "test": "vitest" } }""")
@@ -336,9 +336,12 @@ public sealed class ProjectAnalyzerTests
         var a = await folder.AnalyzeAsync();
 
         Assert.Equal(["dotnet:.", "node:web", "python:tools/report"], a.Stacks.Select(s => $"{s.Kind}:{s.Path}").ToArray());
-        Assert.Equal("dotnet build \"Platform.slnx\"", a.Build?.Value);
-        Assert.Equal(Confidence.Medium, a.Build?.Confidence);
-        Assert.Contains("npm install --prefix web && npm run build --prefix web", a.Build?.Alternatives ?? []);
+        Assert.StartsWith("dotnet build \"Platform.slnx\" && npm install --prefix web && npm run build --prefix web && ", a.Build?.Value);
+        Assert.Contains("tools/report", a.Build?.Value);
+        Assert.StartsWith("dotnet test \"Platform.slnx\" && ", a.Test?.Value);
+        Assert.Contains("npm test --prefix web", a.Test?.Value);
+        Assert.EndsWith(" tools/report", a.Test?.Value);
+        Assert.NotEqual(Confidence.High, a.Build?.Confidence);
         Assert.Contains(a.WritablePaths, p => p.Value == "src/**");
         Assert.Contains(a.WritablePaths, p => p.Value == "web/src/**" || p.Value == "tools/report/tests/**");
     }
