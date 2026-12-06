@@ -107,6 +107,78 @@ public sealed class AgentRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void A_step_with_no_usage_is_stored_as_unknown_and_adds_nothing_to_the_totals_which_say_they_are_incomplete()
+    {
+        var recorder = new AgentRunRecorder(_store);
+        var known = recorder.Begin("12", AgentRunRoles.Implementer, 1, slice: 1);
+        known.End(new AgentRunResult(true, "ok", null, 1, new TokenUsage(100, 50, 10, 5), TimeSpan.Zero, "m", null, 0.5m, ContextTokens: 42_000));
+        var unknown = recorder.Begin("12", AgentRunRoles.Implementer, 2, slice: 1);
+        unknown.End(new AgentRunResult(true, "ok", null, 1, TokenUsage.Zero, TimeSpan.Zero, "m", null));
+        recorder.Begin("12", AgentRunRoles.Gate).End(true, null);
+
+        var runs = _store.ForTask("12");
+
+        Assert.True(runs[0].UsageKnown);
+        Assert.Equal(new TokenUsage(100, 50, 10, 5), runs[0].Usage);
+        Assert.Equal(42_000, runs[0].ContextTokens);
+        Assert.False(runs[1].UsageKnown);
+        Assert.True(runs[1].UsageUnknown);
+        Assert.Null(runs[1].ContextTokens);
+        Assert.False(runs[2].UsageUnknown); // a harness step uses no agent: nothing is missing
+        var totals = AgentRunStore.Total(runs);
+        Assert.Equal(new TokenUsage(100, 50, 10, 5), totals.Usage);
+        Assert.Equal(1, totals.RunsWithUnknownUsage);
+        Assert.False(totals.UsageComplete);
+
+        var slice = Assert.Single(AgentRunStore.SliceTotals(runs));
+        Assert.Equal(1, slice.Slice);
+        Assert.Equal(new TokenUsage(100, 50, 10, 5), slice.Totals.Usage);
+        Assert.Equal(1, slice.Totals.RunsWithUnknownUsage);
+        Assert.Equal(42_000, slice.MaxContextTokens);
+    }
+
+    [Fact]
+    public void A_table_without_the_new_columns_keeps_working_and_gets_them_added_without_a_migration()
+    {
+        using (var connection = _workspace.Open())
+        {
+            using var create = connection.CreateCommand();
+            create.CommandText = """
+                CREATE TABLE agent_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, project_key TEXT NOT NULL, task_id TEXT NOT NULL, pipeline_run_id TEXT NULL,
+                    role TEXT NOT NULL, round INTEGER NULL, attempt INTEGER NULL, started_at TEXT NOT NULL, ended_at TEXT NULL,
+                    succeeded INTEGER NULL, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+                    cache_read_tokens INTEGER NOT NULL DEFAULT 0, cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+                    cost_usd REAL NULL, model TEXT NULL, error TEXT NULL);
+                INSERT INTO agent_runs (project_key, task_id, role, started_at, ended_at, succeeded, input_tokens, output_tokens)
+                    VALUES ('demo', '12', 'implementer', '2026-11-29T10:00:00.0000000+00:00', '2026-11-29T10:05:00.0000000+00:00', 1, 70, 30);
+                INSERT INTO agent_runs (project_key, task_id, role, started_at, ended_at, succeeded)
+                    VALUES ('demo', '12', 'reviewer', '2026-11-29T10:06:00.0000000+00:00', '2026-11-29T10:07:00.0000000+00:00', 1);
+                INSERT INTO agent_runs (project_key, task_id, role, started_at, ended_at, succeeded)
+                    VALUES ('demo', '12', 'gate', '2026-11-29T10:08:00.0000000+00:00', '2026-11-29T10:09:00.0000000+00:00', 1);
+                """;
+            create.ExecuteNonQuery();
+        }
+
+        var runs = _store.ForTask("12");
+
+        Assert.Equal(3, runs.Count);
+        Assert.Equal(new TokenUsage(70, 30, 0, 0), runs[0].Usage);
+        Assert.True(runs[0].UsageKnown);
+        Assert.Null(runs[0].ContextTokens);
+        Assert.Null(runs[0].Slice);
+        Assert.True(runs[1].UsageUnknown); // an old agent step with no tokens at all is unknown, not zero
+        Assert.False(runs[2].UsageUnknown);
+        Assert.Equal(25, Ws.LatestVersion);
+
+        var id = _store.Start("12", AgentRunRoles.Implementer, 1, null, null, T0, slice: 3);
+        _store.Finish(id, T0.AddMinutes(1), true, new TokenUsage(1, 2, 3, 4), null, null, null, contextTokens: 9);
+        var added = _store.ForTask("12").Single(r => r.Id == id);
+        Assert.Equal(3, added.Slice);
+        Assert.Equal(9, added.ContextTokens);
+    }
+
+    [Fact]
     public void The_recorder_never_throws_and_writes_start_and_end()
     {
         var recorder = new AgentRunRecorder(_store) { PipelineRunId = () => "run-x", Attempt = _ => 2 };

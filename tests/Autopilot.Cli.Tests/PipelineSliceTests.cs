@@ -297,6 +297,37 @@ public sealed partial class PipelineSliceTests
         (await repo.GitAsync("log", "--format=%B%x00", "main.." + branch)).Split('\0', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Reverse().ToList();
 
     [Fact]
+    public async Task Each_implementer_step_of_a_slice_plan_is_stored_with_its_slice_number_and_the_slice_totals_add_its_tokens()
+    {
+        using var repo = await ProjectAsync();
+        var workspaceFolder = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        try
+        {
+            var store = new Autopilot.Core.Runs.AgentRunStore(new Autopilot.Core.Workspace.Workspace(workspaceFolder), "demo");
+            var world = new World();
+            var pipeline = Pipeline(repo, world, new StringWriter());
+            pipeline.AgentRunRecorder = new Autopilot.Core.Runs.AgentRunRecorder(store);
+            Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+            var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+            Assert.Equal(ImplementOutcome.Published, result.Outcome);
+            var runs = store.ForTask("001");
+            var implementers = runs.Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Implementer).ToList();
+            Assert.Equal([1, 2, 3, 4], implementers.Select(r => r.Slice));
+            Assert.All(runs.Where(r => r.Role != Autopilot.Core.Runs.AgentRunRoles.Implementer), r => Assert.Null(r.Slice));
+            var slices = Autopilot.Core.Runs.AgentRunStore.SliceTotals(runs);
+            Assert.Equal([1, 2, 3, 4], slices.Select(s => s.Slice));
+            Assert.All(slices, s => Assert.Equal(new TokenUsage(100, 50, 10, 5), s.Totals.Usage));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(workspaceFolder, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
     public async Task The_slices_run_in_order_on_one_branch_with_build_and_tests_after_each_and_one_gate()
     {
         using var repo = await ProjectAsync();
