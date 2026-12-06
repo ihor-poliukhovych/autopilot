@@ -770,6 +770,17 @@ public sealed class PoolUnattendedCliTests : IDisposable
     private static AgentRunResult MasterAnswer() =>
         FakeAgentRunner.Answer(new { decide = true, option = 1, answer = "Sort by name.", reason = "It is the recommended option.", category = "other", reversible = true });
 
+    /// <summary>
+    /// Tells the two tasks apart by the task's own "Paths: src/ONE/**" line, never by a substring of the whole prompt: a prompt
+    /// carries project context (for example the files merged so far), so after task ONE merged, task TWO's prompt could contain
+    /// "ONE". TWO then wrote the same file as ONE, made no change and was parked, and the run printed "Done 1".
+    /// </summary>
+    private static string TaskMarker(AgentRunRequest request)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(request.Prompt, @"^Paths: src/(ONE|TWO)/\*\*\s*$", System.Text.RegularExpressions.RegexOptions.Multiline);
+        return match.Success ? match.Groups[1].Value : throw new InvalidOperationException("The prompt has no Paths line of the test's tasks:\n" + request.Prompt);
+    }
+
     /// <summary>Writes a file of its own per task, so two tasks never touch the same file.</summary>
     private static AgentRunResult ImplementingTask(AgentRunRequest request, string marker)
     {
@@ -919,12 +930,11 @@ public sealed class PoolUnattendedCliTests : IDisposable
                 return KeeperAnswer();
             }
 
-            var marker = request.Prompt.Contains("ONE", StringComparison.Ordinal) ? "ONE" : "TWO";
             return request.Role switch
             {
-                AgentRole.Triage when marker == "ONE" && Interlocked.Increment(ref triagedOne) == 1 => FakeAgentRunner.Answer(new { label = "needs-human", reason = "Which order? Option 1: by name (recommended). Option 2: by date.", acceptanceCriteria = Array.Empty<string>(), risk = "low" }),
+                AgentRole.Triage when TaskMarker(request) == "ONE" && Interlocked.Increment(ref triagedOne) == 1 => FakeAgentRunner.Answer(new { label = "needs-human", reason = "Which order? Option 1: by name (recommended). Option 2: by date.", acceptanceCriteria = Array.Empty<string>(), risk = "low" }),
                 AgentRole.Triage => FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "Works" }, risk = "low" }),
-                AgentRole.Implementer => ImplementingTask(request, marker),
+                AgentRole.Implementer => ImplementingTask(request, TaskMarker(request)),
                 _ => FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() }),
             };
         });
