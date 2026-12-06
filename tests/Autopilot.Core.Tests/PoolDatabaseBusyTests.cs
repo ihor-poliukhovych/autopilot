@@ -85,6 +85,21 @@ public sealed class PoolDatabaseBusyTests : IDisposable
     [Fact]
     public void The_workspace_database_runs_in_wal_mode_with_a_busy_timeout()
     {
+        // The test projects keep journals in memory (D-099); this test checks what production uses.
+        var was = Autopilot.Core.Workspace.SqliteJournal.InMemory;
+        Autopilot.Core.Workspace.SqliteJournal.InMemory = false;
+        try
+        {
+            AssertWalAndBusyTimeout();
+        }
+        finally
+        {
+            Autopilot.Core.Workspace.SqliteJournal.InMemory = was;
+        }
+    }
+
+    private void AssertWalAndBusyTimeout()
+    {
         var workspace = new Ws(Path.Combine(_temp, "ws"));
         using var connection = workspace.Open();
         using var mode = connection.CreateCommand();

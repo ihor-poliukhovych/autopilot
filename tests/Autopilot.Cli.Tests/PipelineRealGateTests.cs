@@ -7,6 +7,7 @@ using Autopilot.TestSupport;
 namespace Autopilot.Cli.Tests;
 
 /// <summary>The pipeline with the real facts collector and a fake dotnet on PATH, apart from <see cref="PipelineTests"/>: only this test changes PATH.</summary>
+[Trait("Category", "E2E")]
 [Collection(ProcessStateCollection.Name)]
 public sealed class PipelineRealGateTests
 {

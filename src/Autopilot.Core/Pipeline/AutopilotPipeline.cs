@@ -48,6 +48,12 @@ public sealed record AutopilotPipelineOptions
     public TextWriter? Log { get; init; }
 
     /// <summary>
+    /// The cap on Fixing → ReVerify → review rounds in one run, counted across the review step and the gate fix round.
+    /// The default (<see cref="FixRoundCap.Default"/>) is what the shipped pipelines used before the cap existed.
+    /// </summary>
+    public int MaxFixRounds { get; init; } = FixRoundCap.Default;
+
+    /// <summary>
     /// The read-only diagnostics MCP server, or null when diagnostics is off. When set, triage and
     /// implementer runs get it as the <c>diagnostics</c> server plus its four tools; the reviewer never does.
     /// </summary>
@@ -122,6 +128,12 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     private readonly GitClient _git = options.Git;
     private readonly TriageStore _triageStore = new(options.ProjectRoot, options.DataFolder);
     private readonly string _projectRoot = Path.GetFullPath(options.ProjectRoot);
+
+    /// <summary>
+    /// Told when a gate waited for another task's build and test of the same base: the task, when the waiting began and
+    /// how long it took. The pool sets it to store the time, which does not count against the task's hours (ADR 0052).
+    /// </summary>
+    public Action<string, DateTimeOffset, TimeSpan>? GateWaited { get; set; }
 
     /// <summary>Told (work item id, stage word) when an implement run enters the reviewer or the gate. The pool runner sets it to write the slot's stage.</summary>
     public Action<string, string>? StageReporter { get; set; }
@@ -227,17 +239,19 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             return;
         }
 
-        // Triage reads the code at the base branch, in a worktree outside the project.
+        // Triage reads the code at the base branch, in a worktree outside the project. One item whose task branch already
+        // has commits of its own is read at that branch instead, so triage sees the work an earlier run did.
         // One item gets its own folder, so two triages of different items (a pool with several agents, a person
         // in the web UI) do not remove each other's worktree.
+        var branchWork = workItemId is null ? null : await TaskBranchWorkAsync(workItemId, baseCommit, ct).ConfigureAwait(false);
         var worktree = Path.Combine(options.WorktreeRoot, workItemId is null ? TriageWorktreeName : $"{TriageWorktreeName}-{ProjectPaths.SafeId(workItemId)}");
         await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
-        await _git.AddDetachedWorktreeAsync(worktree, baseCommit, ct).ConfigureAwait(false);
+        await _git.AddDetachedWorktreeAsync(worktree, branchWork?.Commit ?? baseCommit, ct).ConfigureAwait(false);
         try
         {
             foreach (var item in items)
             {
-                results.Add(await TriageOneAsync(item, worktree, baseCommit, context, ct).ConfigureAwait(false));
+                results.Add(await TriageOneAsync(item, worktree, baseCommit, context, ct, branchWork).ConfigureAwait(false));
             }
         }
         finally
@@ -358,6 +372,18 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         await File.WriteAllTextAsync(Path.Combine(runFolder, BaseFileName), $"{_config.BaseBranch} {baseCommit}", ct).ConfigureAwait(false);
 
+        // ADR 0056: a head that passed the gate and now gets a small new part (a merge conflict, a small edit of the text).
+        var delta = rework ? null : await DeltaOfAsync(run, branch, runFolder, textHash, ct).ConfigureAwait(false);
+        if (delta is { Reason.Kind: DeltaReason.TextEdit })
+        {
+            previousFindings = [.. previousFindings, PromptLibrary.TextEditedNote(delta.Record.GatedHead)];
+        }
+        else if (delta is { AtGatedHead: true } && saved is null && previousFindings.Count == 0)
+        {
+            // Nothing came after the gate: the change on the kept branch is the finished one, so only the merge is new.
+            saved = new RunCheckpoint(textHash) { ImplementedHead = delta.Record.GatedHead, SelfReview = delta.Record.SelfReview, ReviewRound = delta.Record.ReviewRound + 1 };
+        }
+
         var worktree = Path.Combine(options.WorktreeRoot, id);
         await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
         CreatedWorktree created;
@@ -372,7 +398,20 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
         else
         {
-            created = await CreateWorktreeAsync(run, branch, baseCommit, worktree, runFolder, context, previousFindings, saved, ct).ConfigureAwait(false);
+            created = await CreateWorktreeAsync(run, branch, baseCommit, worktree, runFolder, context, previousFindings, saved, ct, delta).ConfigureAwait(false);
+        }
+
+        if (delta is not null && created.Retry is null)
+        {
+            // The run did not continue the kept branch (a failed run, or a conflict nobody resolved): without the gated
+            // head under it there is no delta. A run that starts clean also loses the gated result.
+            if (created.Failure is null)
+            {
+                Write($"{id}: the attempt could not start on the gated head, so it goes the full way");
+                GatedRecord.Delete(runFolder);
+            }
+
+            delta = null;
         }
 
         if (created.Failure is not null)
@@ -382,9 +421,10 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         DeleteIfExists(Path.Combine(runFolder, "REJECTED.md"));
         DeleteIfExists(Path.Combine(runFolder, "PULL_REQUEST.md"));
-        var retry = created.Retry;
+        var retry = delta is null ? created.Retry : created.Retry! with { ApprovedHead = Short(delta.Record.GatedHead) };
         saved = created.Saved;
-        var checkpoint = new RunCheckpoint(textHash) { Findings = retry?.Findings ?? previousFindings, Session = saved?.Session, SliceReview = saved?.SliceReview };
+        // The count of cut-off gate runs is kept: the run that follows one must not get a second free stop (ADR 0052).
+        var checkpoint = new RunCheckpoint(textHash) { Findings = retry?.Findings ?? previousFindings, Session = saved?.Session, SliceReview = saved?.SliceReview, GateCutOffs = saved?.GateCutOffs ?? 0 };
         if (retry is not null && !created.CheckFailed && !created.FromGreen && saved?.ImplementedHead is { } finished
             && await _git.GetCommitAsync($"{branch}-attempt-{retry.Attempt}", ct).ConfigureAwait(false) == finished)
         {
@@ -408,6 +448,12 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         run.RunFolder = runFolder;
         run.Context = context;
         run.Retry = retry;
+        run.Delta = delta;
+        if (delta is not null)
+        {
+            Write($"{id}: delta attempt on the gated head {Short(delta.Record.GatedHead)}: {delta.Reason.Sentence}. The earlier approval stays, the reviewer reads only the new part");
+        }
+
         var keepWorktree = false;
         try
         {
@@ -510,6 +556,94 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
     }
 
+    private static string Short(string commit) => commit[..Math.Min(12, commit.Length)];
+
+    /// <summary>
+    /// The delta attempt this run is (ADR 0056), or null for the full flow. It needs all of: a gated record with a reason
+    /// (a merge conflict noted by the pool, or a text that triage tied to the gated one), earlier review rounds that are
+    /// all approvals, and a kept attempt branch that holds the gated head. A record that cannot be used is removed.
+    /// </summary>
+    private async Task<DeltaRun?> DeltaOfAsync(StepRun run, string branch, string runFolder, string textHash, CancellationToken ct)
+    {
+        if (await GatedRecord.LoadAsync(runFolder, ct).ConfigureAwait(false) is not { } record)
+        {
+            return null;
+        }
+
+        var reason = record.TextHash == textHash ? record.Reason
+            : string.Equals(run.Triage?.SameScopeAs, record.TextHash, StringComparison.Ordinal) ? new DeltaReason(DeltaReason.TextEdit, [])
+            : null;
+        var attempt = 0;
+        while (await _git.BranchExistsAsync($"{branch}-attempt-{attempt + 1}", ct).ConfigureAwait(false))
+        {
+            attempt++;
+        }
+
+        var keptHead = attempt > 0 ? await _git.TryGetCommitAsync($"{branch}-attempt-{attempt}", ct).ConfigureAwait(false) : null;
+        if (reason is null || !record.AllApproved || keptHead is null
+            || await _git.TryGetCommitAsync(record.GatedHead, ct).ConfigureAwait(false) is null
+            || !await _git.IsAncestorAsync(record.GatedHead, keptHead, ct).ConfigureAwait(false))
+        {
+            if (reason is not null)
+            {
+                Write($"{run.Id}: the gated head {Short(record.GatedHead)} cannot carry a delta attempt (no kept branch holds it, or its review is not an approval), so the task goes the full way");
+            }
+
+            GatedRecord.Delete(runFolder);
+            return null;
+        }
+
+        return new DeltaRun(record, reason, string.Equals(keptHead, record.GatedHead, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// What the review of a delta attempt reads (ADR 0056): the files that conflicted and changed since the gated head,
+    /// and every file that differs both from the gated head and from the merged base (a file other tasks changed and this
+    /// task never touched equals the base, and is left out). One of them on a risk path or a protected path, or a
+    /// conflict resolved by keeping only this task's version: the whole change.
+    /// </summary>
+    private async Task<DeltaRead> DeltaScopeAsync(DeltaRun delta, string baseCommit, string head, CancellationToken ct)
+    {
+        static HashSet<string> Paths(IReadOnlyList<FileChange> changes) =>
+            new(changes.SelectMany(c => c.OldPath is { Length: > 0 } old ? new[] { c.Path, old } : [c.Path]), StringComparer.Ordinal);
+
+        var sinceGated = Paths(await _git.GetChangesAsync(delta.Record.GatedHead, head, ct).ConfigureAwait(false));
+        var againstBase = Paths(await _git.GetChangesAsync(baseCommit, head, ct).ConfigureAwait(false));
+        var files = sinceGated
+            .Where(f => againstBase.Contains(f) || delta.ConflictFiles.Contains(f))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        // A conflicting file that is as it was at the gated head, and differs from the base, was resolved by dropping
+        // what the other tasks changed in it. The part since the gated head would not show that, so the whole change is read.
+        if (delta.ConflictFiles.FirstOrDefault(f => !sinceGated.Contains(f) && againstBase.Contains(f)) is { } ours)
+        {
+            return new DeltaRead(true, files, $"the conflict in {ours} was resolved by keeping only this task's version");
+        }
+
+        var guarded = _config.RiskPaths.Concat(BlockedPaths()).ToList();
+        return files.FirstOrDefault(f => Autopilot.Core.Paths.GlobMatcher.IsMatch(f, guarded)) is { } risky
+            ? new DeltaRead(true, files, $"the new part touches {risky}, a risk path or a protected path")
+            : new DeltaRead(false, files);
+    }
+
+    // The acceptance test statuses of a delta review: the earlier review's, with what the delta review itself gave on top.
+    private static IReadOnlyList<AtResult>? MergeAcceptance(IReadOnlyList<AtResult>? earlier, IReadOnlyList<AtResult>? now)
+    {
+        if (earlier is not { Count: > 0 })
+        {
+            return now;
+        }
+
+        if (now is not { Count: > 0 })
+        {
+            return earlier;
+        }
+
+        var merged = earlier.Select(e => now.FirstOrDefault(n => string.Equals(n.AcceptanceTest, e.AcceptanceTest, StringComparison.Ordinal)) ?? e).ToList();
+        merged.AddRange(now.Where(n => !earlier.Any(e => string.Equals(e.AcceptanceTest, n.AcceptanceTest, StringComparison.Ordinal))));
+        return merged;
+    }
+
     private async Task MarkImplementedAsync(string branch, string runFolder, SelfReview? selfReview, int reviewRound, CancellationToken ct)
     {
         var head = await _git.GetCommitAsync(branch, ct).ConfigureAwait(false);
@@ -531,7 +665,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// </summary>
     private async Task<CreatedWorktree> CreateWorktreeAsync(
         StepRun run, string branch, string baseCommit, string worktree, string runFolder, ProjectContext context,
-        IReadOnlyList<string> findings, RunCheckpoint? saved, CancellationToken ct)
+        IReadOnlyList<string> findings, RunCheckpoint? saved, CancellationToken ct, DeltaRun? delta = null)
     {
         var id = run.Id;
         if (saved is { RedTestUnfinished: true })
@@ -539,8 +673,9 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             // Half-written red tests must not pass for the red tests: the red-test step runs again on a clean start.
             saved = null;
         }
-        else if (_config.Pool.Retry.Continue)
+        else if (_config.Pool.Retry.Continue || delta is not null)
         {
+            // A delta attempt always continues the kept branch: the gated head is on it (ADR 0056).
             var attempt = 0;
             while (await _git.BranchExistsAsync($"{branch}-attempt-{attempt + 1}", ct).ConfigureAwait(false))
             {
@@ -568,8 +703,9 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 var resolved = false;
                 if (head is null && conflicts.Count > 0)
                 {
-                    var resolve = await ResolveConflictsAsync(run.Item, run.Triage, worktree, conflicts, context, ct).ConfigureAwait(false);
-                    if (!resolve.Succeeded && Evals.InfrastructureErrors.Classify(resolve.Error) is not null)
+                    delta?.ConflictFiles.UnionWith(conflicts);
+                    var resolve = await ResolveConflictsAsync(run.Item, run.Triage, worktree, conflicts, context, ct, delta?.Record.GatedHead).ConfigureAwait(false);
+                    if (!resolve.Succeeded && Evals.InfrastructureErrors.ClassifyRun(resolve) is not null)
                     {
                         // The agent could not run, which says nothing about the conflict. The branch holds nothing new.
                         await _git.AbortMergeAsync(worktree, ct).ConfigureAwait(false);
@@ -588,6 +724,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 if (head is not null || resolved)
                 {
                     Write($"{id}: continued from attempt {attempt} ({kept}), merged with {_config.BaseBranch}");
+                    await RepairAdrNumbersAsync(id, worktree, start, baseCommit, ct).ConfigureAwait(false);
                     // Setup runs on the merged tree, so the cache key and the installed packages match what the agent works on.
                     if (await RunWorktreeSetupAsync(id, worktree, runFolder, ct).ConfigureAwait(false) is { } setupFailure)
                     {
@@ -690,13 +827,13 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     /// <summary>One implementer run that resolves, in place, the conflicts of a merge of the base branch.</summary>
     private Task<AgentRunResult> ResolveConflictsAsync(
-        WorkItem item, TriageResult triage, string worktree, IReadOnlyList<string> conflicts, ProjectContext context, CancellationToken ct)
+        WorkItem item, TriageResult triage, string worktree, IReadOnlyList<string> conflicts, ProjectContext context, CancellationToken ct, string? approvedHead = null)
     {
         Write($"{item.Id}: the merge conflicts in {(conflicts.Count > 0 ? string.Join(", ", conflicts) : "unknown files")}; the implementer resolves them");
         var writable = _config.WritablePaths;
         return RunAgentAsync(item.Id, AgentRole.Implementer, worktree,
             PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, blockedPaths: BlockedPaths(), context: context,
-                conflicts: new PromptLibrary.MergeConflicts(_config.BaseBranch, conflicts)), writable, ct, Runs.AgentRunRoles.Conflicts, images: item.Images);
+                conflicts: new PromptLibrary.MergeConflicts(_config.BaseBranch, conflicts) { ApprovedHead = approvedHead is null ? null : Short(approvedHead) }), writable, ct, Runs.AgentRunRoles.Conflicts, images: item.Images);
     }
 
     // Build and tests after a resolved conflict. Null when they pass, else the finding for the next implementer round:
@@ -813,7 +950,24 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         catch (Exception ex) when (ex is not OperationCanceledException) { return []; }
     }
 
-    private async Task<TriageItemResult> TriageOneAsync(WorkItem item, string worktree, string baseCommit, ProjectContext context, CancellationToken ct)
+    // The task branch's own work: null when there is no branch, or it has no commit that the base lacks.
+    private async Task<PromptLibrary.TaskBranchWork?> TaskBranchWorkAsync(string workItemId, string baseCommit, CancellationToken ct)
+    {
+        var branch = _config.BranchPrefix + workItemId;
+        if (!await _git.BranchExistsAsync(branch, ct).ConfigureAwait(false)
+            || await _git.ResolveBranchAsync(branch, ct).ConfigureAwait(false) is not { } resolved
+            || await _git.IsAncestorAsync(resolved.Commit, baseCommit, ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        // Against the merge base, so base commits the branch has not merged yet do not show as the branch's work.
+        var since = await _git.MergeBaseAsync(baseCommit, resolved.Commit, ct).ConfigureAwait(false) ?? baseCommit;
+        var files = (await _git.GetChangesAsync(since, resolved.Commit, ct).ConfigureAwait(false)).Select(c => c.Path).ToList();
+        return files.Count == 0 ? null : new PromptLibrary.TaskBranchWork(branch, resolved.Commit, files);
+    }
+
+    private async Task<TriageItemResult> TriageOneAsync(WorkItem item, string worktree, string baseCommit, ProjectContext context, CancellationToken ct, PromptLibrary.TaskBranchWork? branchWork = null)
     {
         Write($"{item.Id}: triage");
         var tests = Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body).Items;
@@ -828,7 +982,16 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         var answered = EarlierAnswers.Answered(ReadEarlierQuestions(item.Id));
-        var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, BlockedPaths(), context, dependencies, answered);
+        // ADR 0056: a change for an earlier text of this item passed the gate. Triage is shown that text and says whether
+        // this one asks for the same scope; only then the next attempt is a delta attempt on the gated head.
+        var gated = await GatedRecord.LoadAsync(ProjectPaths.RunFolder(_projectRoot, item.Id, options.DataFolder), ct).ConfigureAwait(false);
+        if (gated is not null && gated.TextHash == TriageStore.TextHash(item))
+        {
+            gated = null;
+        }
+
+        var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, BlockedPaths(), context, dependencies, answered, _config.Gate, branchWork,
+            gated is null ? null : new PromptLibrary.GatedText(gated.Title, gated.Body));
         var images = (item.Images ?? []).Concat(dependencies.SelectMany(d => d.Images ?? [])).ToList();
         var run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt, [], ct, images: images).ConfigureAwait(false);
         if (!run.Succeeded)
@@ -860,12 +1023,23 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             if (again.Succeeded && OutputParser.TryParseTriage(again, out var applied, out _, tests) && applied is not null)
             {
                 triage = applied;
+                run = again;
             }
         }
 
         if (!parsed || triage is null)
         {
             return new TriageItemResult(item.Id, item.Title, null, $"Could not read the triage answer: {error}");
+        }
+
+        // Code ties the answer to the text it was asked about: the hash of the gated text, never a value from the model.
+        var sameScope = gated is not null && triage.Label == TriageLabel.AgentReady
+            && run.StructuredOutput is { ValueKind: System.Text.Json.JsonValueKind.Object } answer
+            && answer.TryGetProperty("sameScope", out var same) && same.ValueKind == System.Text.Json.JsonValueKind.True;
+        triage = triage with { SameScopeAs = sameScope ? gated!.TextHash : null };
+        if (gated is not null)
+        {
+            Write($"{item.Id}: triage says the edited text has {(sameScope ? "the same scope as the text that passed the gate: a delta attempt" : "another scope than the text that passed the gate: the full flow")}");
         }
 
         await _triageStore.SaveAsync(item, triage, ct).ConfigureAwait(false);
@@ -951,7 +1125,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             {
                 await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct, dropRunOutput: true).ConfigureAwait(false);
                 await KeepTimedOutWorkAsync(run.Error, branch, runFolder, ct).ConfigureAwait(false);
-                return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Failed, $"the implementer run failed: {run.Error}", carried).ConfigureAwait(false), null, 0);
+                return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Failed, $"the implementer run failed: {run.Error}", carried, run.Kind).ConfigureAwait(false), null, 0);
             }
 
             if (OutputParser.TryParseSelfReview(run, out var sliceReview, out _))
@@ -1000,7 +1174,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 if (!again.Succeeded)
                 {
                     await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct, dropRunOutput: true).ConfigureAwait(false);
-                    return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Failed, $"the implementer run failed: {again.Error}", carried).ConfigureAwait(false), null, 0);
+                    return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Failed, $"the implementer run failed: {again.Error}", carried, again.Kind).ConfigureAwait(false), null, 0);
                 }
 
                 if (OutputParser.TryParseSelfReview(again, out var fixedReview, out _))
@@ -1158,10 +1332,10 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         var writable = _config.WritablePaths;
         var fix = await RunAgentAsync(id, AgentRole.Implementer, worktree,
             PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, review.Findings, context, slice: step, blockedPaths: BlockedPaths()), writable, ct, round: step.Number, images: item.Images).ConfigureAwait(false);
-        if (!fix.Succeeded && Evals.InfrastructureErrors.Classify(fix.Error) is not null)
+        if (!fix.Succeeded && Evals.InfrastructureErrors.ClassifyRun(fix) is not null)
         {
             await TrySaveUnfinishedAsync(id, worktree).ConfigureAwait(false);
-            return new SliceReviewDone(Failure: await RejectAsync(item, branch, runFolder, ImplementOutcome.Failed, $"The implementer run failed: {fix.Error}").ConfigureAwait(false));
+            return new SliceReviewDone(Failure: await RejectAsync(item, branch, runFolder, ImplementOutcome.Failed, $"The implementer run failed: {fix.Error}", fix.Kind).ConfigureAwait(false));
         }
 
         if (fix.Succeeded && await RunSliceChecksAsync(id, step, worktree, runFolder, ct).ConfigureAwait(false) is null)
@@ -1222,7 +1396,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     // One build or test command of the checks after a slice or a fix. The test command gets the gate's rule for flaky
     // tests (D-029): few failed tests are run once more alone. What was flaky is logged and kept in <outputBase>-flaky.txt.
-    private async Task<SliceCommandResult> RunCheckAsync(string id, string label, string name, string command, string worktree, string outputBase, CancellationToken ct)
+    private async Task<SliceCommandResult> RunCheckAsync(string id, string label, string name, string command, string worktree, string outputBase, CancellationToken ct, string? testCommand = null)
     {
         if (name != "test")
         {
@@ -1236,7 +1410,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 var ran = await RunCommandAsync(line, worktree, token).ConfigureAwait(false);
                 return new Process.ProcessResult(ran.Succeeded ? 0 : 1, ran.Output, string.Empty, ran.Output, false, TimeSpan.Zero);
             };
-        var tests = await new GateFactsCollector(_git, _config, options.WorktreeRoot).RunTestsAsync(id, label, worktree, shell, ct).ConfigureAwait(false);
+        var tests = await new GateFactsCollector(_git, _config, options.WorktreeRoot).RunTestsAsync(id, label, worktree, shell, ct, testCommand).ConfigureAwait(false);
         if (tests.FlakyTests.Count > 0)
         {
             Write($"{id}: {label}: flaky, passed when run again alone: {string.Join(", ", tests.FlakyTests)}");
@@ -1264,19 +1438,19 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     private async Task<SliceCommandResult> RunShellAsync(string command, string worktree, CancellationToken ct)
     {
-        var result = await Process.ShellRunner.RunAsync(command, worktree, TimeSpan.FromMinutes(30), GateFactsCollector.CommandEnvironment, ct, _config.PassEnvironment).ConfigureAwait(false);
+        var result = await Process.ShellRunner.RunAsync(command, worktree, _config.Gate.CommandTimeout(), GateFactsCollector.CommandEnvironment, ct, _config.PassEnvironment).ConfigureAwait(false);
         return new SliceCommandResult(result.Succeeded, result.Output);
     }
 
     private async Task<ImplementResult> RejectSliceAsync(
-        WorkItem item, string branch, string runFolder, PromptLibrary.SliceStep step, ImplementOutcome outcome, string what, IReadOnlyList<string>? openReviewFindings)
+        WorkItem item, string branch, string runFolder, PromptLibrary.SliceStep step, ImplementOutcome outcome, string what, IReadOnlyList<string>? openReviewFindings, AgentFailureKind? kind = null)
     {
         var kept = step.Number > 1 ? $" Slices 1 to {step.Number - 1} are done and stay committed on {branch}; the retry starts at slice {step.Number}." : string.Empty;
         var reason = $"The slice plan stopped at {step.Label}: {what}.{kept}";
         Write($"{item.Id}: {reason}");
         // A rejection drops the checkpoint, so open review findings travel in the file the next attempt reads.
         await WriteRejectedAsync(runFolder, item, branch, reason, [new GateFinding("slice.failed", $"{step.Label}: {what}")], null, reviewerFindings: openReviewFindings).ConfigureAwait(false);
-        return new ImplementResult(item.Id, outcome, reason, branch, runFolder);
+        return new ImplementResult(item.Id, outcome, reason, branch, runFolder, Kind: kind);
     }
 
     /// <summary>
@@ -1342,6 +1516,26 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     }
 
     /// <summary>
+    /// After the base branch was merged into the task branch: when a record the task added in <c>adr.path</c> has a
+    /// number that a record of the base branch also has, the task's record gets the next free number, in code and
+    /// in its own commit (ADR 0053). A failure is written to the log and the run goes on; the gate then shows the clash.
+    /// </summary>
+    private async Task RepairAdrNumbersAsync(string id, string worktree, string taskRevision, string baseCommit, CancellationToken ct)
+    {
+        try
+        {
+            foreach (var moved in await AdrNumberRepair.RunAsync(_git, worktree, _config.Adr.Path, taskRevision, baseCommit, ct).ConfigureAwait(false))
+            {
+                Write($"{id}: {_config.BaseBranch} already has an ADR numbered {moved.OldNumber}; this task's record is now {moved.To}");
+            }
+        }
+        catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
+        {
+            Write($"{id}: the ADR numbers could not be repaired after the merge: {ex.Message}");
+        }
+    }
+
+    /// <summary>
     /// The gate's findings and, when the reviewer asked for changes, what it asked for: the pool master reads this
     /// message to classify the failure and write the notes for the next attempt (D-037).
     /// </summary>
@@ -1385,17 +1579,53 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 line.StartsWith("<<<<<<< ", StringComparison.Ordinal) || line.StartsWith(">>>>>>> ", StringComparison.Ordinal) || line == "=======");
         });
 
-    private async Task<ReviewResult?> ReviewAsync(WorkItem item, TriageResult triage, string baseCommit, string branch, string worktree, ProjectContext context, int round, CancellationToken ct, string depth = "standard")
+    /// <summary>
+    /// One review round. For a delta attempt (<paramref name="delta"/>, ADR 0056) the reviewer gets only the part since
+    /// the gated head, unless that part touches a risk path or a protected path; what it read is left in
+    /// <see cref="DeltaRun.Read"/>. With nothing new since the gated head no reviewer runs and the earlier approval is the verdict.
+    /// </summary>
+    private async Task<ReviewResult?> ReviewAsync(WorkItem item, TriageResult triage, string baseCommit, string branch, string worktree, ProjectContext context, int round, CancellationToken ct, string depth = "standard", DeltaRun? delta = null)
     {
         ReportStage(item.Id, Pool.PoolStages.Reviewer(round));
-        Write($"{item.Id}: reviewer");
-        var diff = await _git.GetDiffAsync(baseCommit, branch, ct).ConfigureAwait(false);
-        var prompt = PromptLibrary.ReviewerPrompt(item, triage, diff, context, depth);
+        string? prompt = null;
+        if (delta is not null)
+        {
+            var head = await _git.GetCommitAsync(branch, ct).ConfigureAwait(false);
+            var read = delta.Read = await DeltaScopeAsync(delta, baseCommit, head, ct).ConfigureAwait(false);
+            if (read.FullReview)
+            {
+                Write($"{item.Id}: {read.Why}, so the reviewer reads the whole change");
+            }
+            else if (read.Files.Count == 0)
+            {
+                Write($"{item.Id}: reviewer not needed: nothing of this task changed since the gated head {Short(delta.Record.GatedHead)}");
+                return delta.Record.Approved[^1].Review;
+            }
+            else
+            {
+                Write($"{item.Id}: reviewer (only the part since the gated head {Short(delta.Record.GatedHead)}: {string.Join(", ", read.Files)})");
+                var part = await _git.GetDiffAsync(delta.Record.GatedHead, head, read.Files, ct).ConfigureAwait(false);
+                prompt = PromptLibrary.DeltaReviewerPrompt(item, triage, part, Short(delta.Record.GatedHead), delta.Reason, read.Files, context, depth);
+            }
+        }
+
+        var partOnly = prompt is not null;
+        if (prompt is null)
+        {
+            Write($"{item.Id}: reviewer");
+            var diff = await _git.GetDiffAsync(baseCommit, branch, ct).ConfigureAwait(false);
+            prompt = PromptLibrary.ReviewerPrompt(item, triage, diff, context, depth);
+        }
+
         var seen = _reviewKeys.GetOrAdd(item.Id, _ => new HashSet<string>(StringComparer.Ordinal));
         var run = await RunAgentAsync(item.Id, AgentRole.Reviewer, worktree, prompt, [], ct, round: round, images: item.Images).ConfigureAwait(false);
+        // A delta review does not judge the acceptance tests again: their statuses are the earlier review's, unless it gave its own.
+        ReviewResult? Whole(ReviewResult? given) => partOnly && given is not null
+            ? given with { AcceptanceTestResults = MergeAcceptance(delta!.Record.Approved[^1].Review.AcceptanceTestResults, given.AcceptanceTestResults) }
+            : given;
         if (OutputParser.TryParseReview(run, out var review, out var error, seen))
         {
-            return review;
+            return Whole(review);
         }
 
         // The answer did not match the schema (a finding as plain text, an unknown severity): ask once more, then give up.
@@ -1409,7 +1639,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         var again = await RunAgentAsync(item.Id, AgentRole.Reviewer, worktree,
             $"{prompt}\n\nYour previous answer was rejected: {error}. Answer again with the JSON object the schema asks for, every finding with severity, file, line, text, scenario or ruleId, and fix.",
             [], ct, round: round, images: item.Images).ConfigureAwait(false);
-        return OutputParser.TryParseReview(again, out review, out _, seen) ? review : null;
+        return OutputParser.TryParseReview(again, out review, out _, seen) ? Whole(review) : null;
     }
 
     // Keys of the findings kept in earlier review rounds of a task, so a finding that comes again is merged (ReviewFindingFilter).
@@ -1503,7 +1733,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         // A conversation that cannot be resumed (never written, deleted) fails before its first turn: start a new one.
         // A usage limit or a lost sign-in fails that way too, and then the conversation is kept for later.
-        if (resume && !result.Succeeded && result.Turns == 0 && Evals.InfrastructureErrors.Classify(result.Error) is null)
+        if (resume && !result.Succeeded && result.Turns == 0 && Evals.InfrastructureErrors.ClassifyRun(result) is null)
         {
             Write($"{id}: the session could not be resumed, starting a new one: {result.Error}");
             sessionId = Guid.NewGuid().ToString();
@@ -1570,6 +1800,12 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             var resolved = Models.ModelResolver.Resolve(_config, Models.ModelRole.Implementer, await LabelsAsync(id, ct).ConfigureAwait(false), cli: options.ModelSelection);
             model = resolved.Model;
             effort = resolved.Effort;
+        }
+        else if (role == AgentRole.ReviewGuide)
+        {
+            var guideDefault = Models.KnownModels.Default.ReviewGuideDefault;
+            model = roleConfig.Model ?? _config.Model ?? guideDefault?.Model;
+            effort = _config.Effort ?? guideDefault?.Effort;
         }
 
         if (overrides is not null)
@@ -1835,10 +2071,10 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    private async Task<ImplementResult> RejectAsync(WorkItem item, string branch, string runFolder, ImplementOutcome outcome, string reason)
+    private async Task<ImplementResult> RejectAsync(WorkItem item, string branch, string runFolder, ImplementOutcome outcome, string reason, AgentFailureKind? kind = null)
     {
         await WriteRejectedAsync(runFolder, item, branch, reason, [], null).ConfigureAwait(false);
-        return new ImplementResult(item.Id, outcome, reason, branch, runFolder);
+        return new ImplementResult(item.Id, outcome, reason, branch, runFolder, Kind: kind);
     }
 
     private static async Task WriteRejectedAsync(

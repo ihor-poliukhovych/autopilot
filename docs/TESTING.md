@@ -51,6 +51,10 @@ host, and it restores the value.
 A fake that stands in for a program writes new files. On Windows `copy` keeps the source file's time stamp, and code
 that reads only files written during a run then ignores the copy: write with `type source > target`.
 
+The Core, Web and CLI test projects keep SQLite journals in memory (`SqliteJournal.InMemory`, set in
+`TestDatabases.cs`): on Windows the antivirus scans every journal file a write leaves behind (D-099). Product code
+never sets it.
+
 SQLite keeps connections in a pool, which keeps `autopilot.db` open. Call `SqliteConnection.ClearAllPools()` before
 a test deletes a folder that holds a database.
 
@@ -65,14 +69,35 @@ slow it down.
 
 ## Parallel runs
 
-`tests/xunit.runner.json`, copied into every test project, limits each test host to eight threads
+`tests/xunit.runner.json`, copied into every test project, limits each test host to four threads
 (`maxParallelThreads`). `dotnet test` of the solution can still run several test hosts at once. On a busy computer
 `dotnet test Autopilot.slnx -m:1` runs the projects one at a time.
+
+## End-to-end tests
+
+A test class that runs the whole pipeline, a pool run or an eval run against a real repository has
+`[Trait("Category", "E2E")]`. These classes start dozens of `git` processes per test and take about three quarters
+of the CLI test time.
+
+| Run | Command |
+|---|---|
+| Local, while you work | `dotnet test Autopilot.slnx --filter "Category!=E2E"` |
+| Before you push | `dotnet test Autopilot.slnx` |
+
+The filter only chooses what a local run includes: no test is skipped. GitHub CI builds every pull request on Windows,
+Linux and macOS but runs the tests only when the workflow is started by hand (D-028), so the full run before a push is
+what runs the end-to-end classes. A new class of this kind gets the trait; a fast class does not.
 
 ## Real processes
 
 Prefer an in-memory fake to starting `git`, `dotnet` or `claude`. Tests of the git client, of the gate and of the
 command line do start real programs, because the program is what they test; each uses its own temporary folder.
+
+A test that needs a git repository takes it from `TestRepo.CreateAsync`. The first request for a set of files builds
+the repository with git in a template folder of the test host; every request copies that folder, so getting a
+repository starts no process. Do not run `git init` and a first commit in a test class. Why: starting a process on a
+loaded Windows computer takes a quarter of a second or more, and the CLI tests started about 11,000 `git` processes per
+run ([test repositories from templates](knowledge/testing/test-repositories-from-templates.md)).
 
 ## Repeats
 

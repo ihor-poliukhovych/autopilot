@@ -17,6 +17,7 @@ using Ws = Autopilot.Core.Workspace.Workspace;
 namespace Autopilot.Cli.Tests;
 
 /// <summary>The integration branch against a real temporary git repository, and the unattended pool through the command line with a fake agent.</summary>
+[Trait("Category", "E2E")]
 public sealed class PoolUnattendedCliTests : IDisposable
 {
     private readonly TempFolder _temp = new();
@@ -460,6 +461,70 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.Contains("`autopilot/8`", many.Body, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task With_the_id_conventional_style_the_final_pr_title_starts_with_the_task_id()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var service = Service(repo, Config(c => c with { CommitStyle = CommitStyles.IdConventional, Pool = c.Pool with { Integration = new IntegrationConfig { Branch = "integration/night" } } }));
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default);
+        var pattern = new System.Text.RegularExpressions.Regex(PrTitlePattern());
+
+        await TaskBranchAsync(repo, "autopilot/7", "src/seven.cs", "class Seven {}\n");
+        await service.MergeAsync("7", "autopilot/7", default);
+        Assert.Equal("#7 feat(pool): merge task 7 from integration/night", service.FinalPrText().Title);
+        Assert.Matches(pattern, service.FinalPrText().Title);
+
+        await TaskBranchAsync(repo, "autopilot/8", "src/eight.cs", "class Eight {}\n");
+        await service.MergeAsync("8", "autopilot/8", default);
+        Assert.Equal("feat(pool): merge 2 tasks from integration/night", service.FinalPrText().Title);
+    }
+
+    [Fact]
+    public async Task With_the_id_conventional_style_a_group_branch_puts_the_group_id_first()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var service = Service(repo, Config(c => c with { CommitStyle = CommitStyles.IdConventional }));
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default, "integration/20261205-group-767");
+
+        await TaskBranchAsync(repo, "autopilot/7", "src/seven.cs", "class Seven {}\n");
+        await service.MergeAsync("7", "autopilot/7", default);
+        await TaskBranchAsync(repo, "autopilot/8", "src/eight.cs", "class Eight {}\n");
+        await service.MergeAsync("8", "autopilot/8", default);
+
+        var title = service.FinalPrText().Title;
+        Assert.Equal("#767 feat(pool): merge 2 tasks from integration/20261205-group-767", title);
+        Assert.Matches(new System.Text.RegularExpressions.Regex(PrTitlePattern()), title);
+    }
+
+    [Fact]
+    public async Task With_the_conventional_style_a_group_branch_title_has_no_id()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var service = Service(repo, Config());
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default, "integration/20261205-group-767");
+
+        await TaskBranchAsync(repo, "autopilot/7", "src/seven.cs", "class Seven {}\n");
+        await service.MergeAsync("7", "autopilot/7", default);
+
+        Assert.Equal("feat(pool): merge task 7 from integration/20261205-group-767", service.FinalPrText().Title);
+    }
+
+    /// <summary>The pattern of the repository's pull request title check, read from <c>.github/workflows/pr-title.yml</c>.</summary>
+    private static string PrTitlePattern()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var file = Path.Combine(dir.FullName, ".github", "workflows", "pr-title.yml");
+            if (File.Exists(file))
+            {
+                var line = File.ReadAllLines(file).Select(l => l.Trim()).First(l => l.StartsWith("pattern='", StringComparison.Ordinal));
+                return line["pattern='".Length..^1];
+            }
+        }
+
+        throw new FileNotFoundException("The repository's .github/workflows/pr-title.yml was not found above the test folder.");
+    }
+
     // ---------- command line ----------
 
     private async Task<TestRepo> AddProjectAsync()
@@ -516,6 +581,37 @@ public sealed class PoolUnattendedCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_signals_prints_the_task_signals_of_the_last_24_hours_with_facts_and_evidence_paths()
+    {
+        using var repo = await AddProjectAsync();
+        var events = new PoolRunEventStore(new Ws(WorkspacePath), "demo");
+        var now = DateTimeOffset.UtcNow;
+        TaskSignal Signal(string task, string kind, DateTimeOffset at) =>
+            new(task, kind, TaskSignalKinds.VerdictOf(kind), "abc123", ["The reviewer named docs/adr/0047.md in 2 rounds on one head"], ["runs/" + task + "/review-rounds.json"], at);
+        var recent = Signal("762", TaskSignalKinds.SameFinding, now.AddHours(-1));
+        var old = Signal("700", TaskSignalKinds.NoCommit, now.AddHours(-30));
+        events.Append("run-1", PoolRunEvent.TaskSignal, old.At, old.TaskId, old.ToDetail());
+        events.Append("run-1", PoolRunEvent.TaskSignal, recent.At, recent.TaskId, recent.ToDetail());
+
+        var json = JsonDocument.Parse((await Cli("pool", "signals", "--json", "--project", "demo")).Out).RootElement;
+        var text = (await Cli("pool", "signals", "--project", "demo")).Out;
+        var wide = JsonDocument.Parse((await Cli("pool", "signals", "--json", "--hours", "48", "--project", "demo")).Out).RootElement;
+        var bad = await Cli("pool", "signals", "--hours", "0", "--project", "demo");
+
+        var row = Assert.Single(json.EnumerateArray());
+        Assert.Equal("762", row.GetProperty("taskId").GetString());
+        Assert.Equal("same-finding", row.GetProperty("kind").GetString());
+        Assert.Equal("problem", row.GetProperty("verdict").GetString());
+        Assert.Contains("docs/adr/0047.md", Assert.Single(row.GetProperty("facts").EnumerateArray()).GetString(), StringComparison.Ordinal);
+        Assert.Equal("runs/762/review-rounds.json", Assert.Single(row.GetProperty("evidence").EnumerateArray()).GetString());
+        Assert.Contains("task 762", text, StringComparison.Ordinal);
+        Assert.Contains("evidence: runs/762/review-rounds.json", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("task 700", text, StringComparison.Ordinal);
+        Assert.Equal(2, wide.GetArrayLength());
+        Assert.Equal(1, bad.Exit);
+    }
+
+    [Fact]
     public async Task Pool_pause_sets_a_person_pause_says_so_when_already_paused_and_resume_lifts_it()
     {
         using var repo = await AddProjectAsync();
@@ -566,6 +662,52 @@ public sealed class PoolUnattendedCliTests : IDisposable
         // so the catch-up check uses a plan whose only start is in the future.
         Assert.Equal(0, (await Cli("schedule", "set", "--at", "2099-01-05 02:00", "--yes", "--project", "demo")).Exit);
         Assert.Contains("No scheduled run was missed", (await Cli("schedule", "catch-up", "--project", "demo")).Out, StringComparison.Ordinal);
+    }
+
+    // ---------- ADR 0051: the integration branch is checked out in a person's folder ----------
+
+    private async Task<(string Branch, string Folder)> CheckOutIntegrationBranchAsync(TestRepo repo)
+    {
+        var config = ConfigLoader.Load(repo.Root, new Ws(WorkspacePath).ProjectFolder("demo"));
+        var branch = (await Service(repo, config).EnsureBranchAsync(DateTimeOffset.UtcNow, default))!;
+        var folder = _temp.Combine("integ-merge2");
+        await repo.GitAsync("worktree", "add", "--quiet", folder, branch);
+        return (branch, folder);
+    }
+
+    [Fact]
+    public async Task Pool_run_stops_at_once_when_the_integration_branch_is_checked_out_in_another_folder()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await Cli("pool", "add", "1", "--project", "demo")).Exit);
+        var (branch, _) = await CheckOutIntegrationBranchAsync(repo);
+
+        var result = await Cli("pool", "run", "--project", "demo");
+
+        Assert.Equal(ExitCodes.Failure, result.Exit);
+        Assert.Contains($"The integration branch {branch} is checked out in ", result.Err, StringComparison.Ordinal);
+        Assert.Contains("integ-merge2", result.Err, StringComparison.Ordinal);
+        Assert.Contains("Switch that folder to another branch, then try again.", result.Err, StringComparison.Ordinal);
+        Assert.Equal(["1"], new PoolService(new Ws(WorkspacePath), "demo").List().Select(t => t.WorkItemId)); // no task was started
+    }
+
+    [Fact]
+    public async Task Doctor_fails_when_the_integration_branch_is_checked_out_in_another_folder_and_passes_for_a_detached_one()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Contains("SKIP  integration branch: none yet", (await Cli("doctor", "--skip-build", "--project", "demo")).Out, StringComparison.Ordinal);
+        var (branch, folder) = await CheckOutIntegrationBranchAsync(repo);
+
+        var busy = await Cli("doctor", "--skip-build", "--project", "demo");
+
+        Assert.Equal(ExitCodes.Failure, busy.Exit);
+        Assert.Contains($"FAIL  integration branch: The integration branch {branch} is checked out in ", busy.Out, StringComparison.Ordinal);
+        Assert.Contains("integ-merge2", busy.Out, StringComparison.Ordinal);
+
+        // What the rule for people asks for: a detached checkout does not hold the branch.
+        await repo.GitAsync("worktree", "remove", "--force", folder);
+        await repo.GitAsync("worktree", "add", "--quiet", "--detach", folder, branch);
+        Assert.Contains($"OK    integration branch: {branch}", (await Cli("doctor", "--skip-build", "--project", "demo")).Out, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -770,6 +912,17 @@ public sealed class PoolUnattendedCliTests : IDisposable
     private static AgentRunResult MasterAnswer() =>
         FakeAgentRunner.Answer(new { decide = true, option = 1, answer = "Sort by name.", reason = "It is the recommended option.", category = "other", reversible = true });
 
+    /// <summary>
+    /// Tells the two tasks apart by the task's own "Paths: src/ONE/**" line, never by a substring of the whole prompt: a prompt
+    /// carries project context (for example the files merged so far), so after task ONE merged, task TWO's prompt could contain
+    /// "ONE". TWO then wrote the same file as ONE, made no change and was parked, and the run printed "Done 1".
+    /// </summary>
+    private static string TaskMarker(AgentRunRequest request)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(request.Prompt, @"^Paths: src/(ONE|TWO)/\*\*\s*$", System.Text.RegularExpressions.RegexOptions.Multiline);
+        return match.Success ? match.Groups[1].Value : throw new InvalidOperationException("The prompt has no Paths line of the test's tasks:\n" + request.Prompt);
+    }
+
     /// <summary>Writes a file of its own per task, so two tasks never touch the same file.</summary>
     private static AgentRunResult ImplementingTask(AgentRunRequest request, string marker)
     {
@@ -919,12 +1072,11 @@ public sealed class PoolUnattendedCliTests : IDisposable
                 return KeeperAnswer();
             }
 
-            var marker = request.Prompt.Contains("ONE", StringComparison.Ordinal) ? "ONE" : "TWO";
             return request.Role switch
             {
-                AgentRole.Triage when marker == "ONE" && Interlocked.Increment(ref triagedOne) == 1 => FakeAgentRunner.Answer(new { label = "needs-human", reason = "Which order? Option 1: by name (recommended). Option 2: by date.", acceptanceCriteria = Array.Empty<string>(), risk = "low" }),
+                AgentRole.Triage when TaskMarker(request) == "ONE" && Interlocked.Increment(ref triagedOne) == 1 => FakeAgentRunner.Answer(new { label = "needs-human", reason = "Which order? Option 1: by name (recommended). Option 2: by date.", acceptanceCriteria = Array.Empty<string>(), risk = "low" }),
                 AgentRole.Triage => FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "Works" }, risk = "low" }),
-                AgentRole.Implementer => ImplementingTask(request, marker),
+                AgentRole.Implementer => ImplementingTask(request, TaskMarker(request)),
                 _ => FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() }),
             };
         });

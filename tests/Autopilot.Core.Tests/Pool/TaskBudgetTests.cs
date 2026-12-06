@@ -231,6 +231,44 @@ public sealed class TaskBudgetTests : IDisposable
     }
 
     [Fact]
+    public void The_time_a_gate_waited_for_another_task_does_not_count_against_the_hours()
+    {
+        // Task 762: its gate started at 11:02 but waited until 11:29 for the gate of task 779, and that counted as its own time.
+        var budget = new PoolBudgetConfig { TaskRuns = null, TaskHours = 24 };
+        var now = _clock.GetUtcNow();
+        _state.CountAgentRun("762", "implement", now.AddHours(-24).AddMinutes(-10));
+
+        Assert.True(TaskBudget.Of(_state, budget, "762", now).HoursUsedUp);
+
+        _state.AddTaskWait("762", now.AddHours(-2), TimeSpan.FromMinutes(27));
+
+        var use = TaskBudget.Of(_state, budget, "762", now);
+        Assert.Equal(TimeSpan.FromMinutes(27), use.Waited);
+        Assert.False(use.HoursUsedUp);
+        Assert.Equal("23 of 24 hours", use.Text);
+        Assert.False(TaskBudget.All(_state, budget, now)["762"].UsedUp);
+        // The clock goes on: 18 minutes later the task's own time is 24 hours and one minute.
+        Assert.True(TaskBudget.Of(_state, budget, "762", now.AddMinutes(18)).HoursUsedUp);
+    }
+
+    [Fact]
+    public void A_wait_of_another_task_or_from_before_a_fresh_budget_is_not_taken_off()
+    {
+        var budget = new PoolBudgetConfig { TaskRuns = null, TaskHours = 24 };
+        var now = _clock.GetUtcNow();
+        _state.AddTaskWait("7", now.AddHours(-30), TimeSpan.FromHours(3));
+        _state.AddTaskWait("8", now.AddHours(-2), TimeSpan.FromHours(3));
+        _state.AddTaskWait("7", now.AddHours(-1), TimeSpan.Zero);
+        _state.ResetTaskBudget("7", now.AddHours(-26));
+        _state.CountAgentRun("7", "implement", now.AddHours(-25));
+
+        var use = TaskBudget.Of(_state, budget, "7", now);
+
+        Assert.Equal(TimeSpan.Zero, use.Waited);
+        Assert.True(use.HoursUsedUp);
+    }
+
+    [Fact]
     public async Task The_hours_budget_ends_a_task_whose_first_run_is_too_long_ago()
     {
         _config = _config with { Budget = new PoolBudgetConfig { TaskRuns = null, TaskHours = 24 } };

@@ -547,6 +547,39 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         return (Get(existing.Number)!, ImportOutcome.Updated);
     }
 
+    private static readonly System.Text.RegularExpressions.Regex ExternalPattern =
+        new("^[a-z0-9][a-z0-9-]*:.+$", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Singleline, TimeSpan.FromSeconds(1));
+
+    /// <summary>Checks that an external id is "system:id" (lowercase slug, non-empty id) and throws otherwise.</summary>
+    public static string RequireExternalId(string? externalId)
+    {
+        var value = externalId?.Trim() ?? string.Empty;
+        if (!ExternalPattern.IsMatch(value) || value[(value.IndexOf(':', StringComparison.Ordinal) + 1)..].Trim().Length == 0)
+        {
+            throw new WorkspaceException($"\"{externalId}\" is not a valid external id. Use <system>:<id>, such as jira:ABC-12 (system: lowercase letters, digits and dashes).");
+        }
+
+        return value;
+    }
+
+    /// <summary>
+    /// Creates the task with this external id, or updates the one that has it. A null body, labels or state keeps
+    /// what the task has (an open task on create). The same call twice changes nothing and adds no history.
+    /// </summary>
+    public (LocalTask Task, ImportOutcome Outcome) Upsert(string externalId, string title, string? body = null, IEnumerable<string>? labels = null, bool? closed = null)
+    {
+        var external = RequireExternalId(externalId);
+        RequireTitle(title);
+        var existing = FindByExternalId(external);
+        return Import(new TaskImport(
+            external,
+            title,
+            body ?? existing?.Body ?? string.Empty,
+            labels is null ? existing?.Labels ?? [] : NormalizeLabels(labels),
+            closed ?? existing?.Closed ?? false,
+            existing?.ExternalUrl));
+    }
+
     /// <summary>Comments and history entries not yet sent to the tracker.</summary>
     public (IReadOnlyList<TaskComment> Comments, IReadOnlyList<TaskHistoryEntry> History) Unsynced(int number)
     {

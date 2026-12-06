@@ -97,6 +97,13 @@ public sealed class Workspace
             timeout.ExecuteNonQuery();
         }
 
+        // The test projects keep the journal in memory (D-099); that mode replaces WAL there.
+        if (SqliteJournal.InMemory)
+        {
+            SqliteJournal.Apply(connection);
+            return;
+        }
+
         string? mode;
         using (var read = connection.CreateCommand())
         {

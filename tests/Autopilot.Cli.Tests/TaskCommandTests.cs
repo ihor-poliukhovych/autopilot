@@ -23,6 +23,66 @@ public sealed class TaskCommandTests : IDisposable
         return (exit, output.ToString(), error.ToString());
     }
 
+    private async Task<(int Exit, string Out, string Err)> RunWithInputAsync(string input, params string[] args)
+    {
+        var output = new StringWriter();
+        var error = new StringWriter();
+        var context = new CliContext(new StringReader(input), output, error) { DoctorChecksTools = false };
+        var exit = await CliApp.RunAsync([.. args, "--workspace", _temp.Combine("ws")], context);
+        return (exit, output.ToString(), error.ToString());
+    }
+
+    [Fact]
+    public async Task Upsert_from_json_file_creates_then_updates_the_same_task()
+    {
+        using var repo = await AddProjectAsync();
+        var file = _temp.Combine("task.json");
+        await File.WriteAllTextAsync(file, """{"external":"acme:7","title":"From file","body":"Body","labels":["a","b"],"state":"closed"}""");
+
+        var created = await RunAsync("task", "upsert", "--from-json", file, "--project", "demo");
+        Assert.Equal(0, created.Exit);
+        Assert.Contains("Created task 1", created.Out);
+        var task = Tasks().FindByExternalId("acme:7")!;
+        Assert.Equal("From file", task.Title);
+        Assert.Equal("Body", task.Body);
+        Assert.Equal(["a", "b"], task.Labels);
+        Assert.True(task.Closed);
+
+        var repeat = await RunAsync("task", "upsert", "--from-json", file, "--project", "demo");
+        Assert.Contains("Unchanged task 1", repeat.Out);
+        Assert.Single(Tasks().List(true));
+    }
+
+    [Fact]
+    public async Task Upsert_from_json_stdin_reads_the_task()
+    {
+        using var repo = await AddProjectAsync();
+        var result = await RunWithInputAsync("""{"external":"acme:8","title":"From stdin"}""", "task", "upsert", "--from-json", "-", "--project", "demo");
+        Assert.Equal(0, result.Exit);
+        Assert.Equal("From stdin", Tasks().FindByExternalId("acme:8")!.Title);
+    }
+
+    [Theory]
+    [InlineData("{not json")]
+    [InlineData("[]")]
+    [InlineData("""{"title":"No external"}""")]
+    [InlineData("""{"external":"acme:1"}""")]
+    [InlineData("""{"external":"BAD","title":"T"}""")]
+    [InlineData("""{"external":"acme:1","title":"T","state":"done"}""")]
+    [InlineData("""{"external":"acme:1","title":"T","labels":"x"}""")]
+    public async Task Upsert_from_json_rejects_invalid_json_and_missing_fields_and_creates_nothing(string json)
+    {
+        using var repo = await AddProjectAsync();
+        var result = await RunWithInputAsync(json, "task", "upsert", "--from-json", "-", "--project", "demo");
+        Assert.NotEqual(0, result.Exit);
+        Assert.NotEmpty(result.Err);
+        Assert.Empty(Tasks().List(true));
+
+        var missing = await RunAsync("task", "upsert", "--from-json", _temp.Combine("none.json"), "--project", "demo");
+        Assert.NotEqual(0, missing.Exit);
+        Assert.Contains("does not exist", missing.Err);
+    }
+
     private async Task<TestRepo> AddProjectAsync()
     {
         var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}" });
@@ -52,6 +112,114 @@ public sealed class TaskCommandTests : IDisposable
 
         Assert.Contains("reopened", (await RunAsync("task", "reopen", "2", "--project", "demo")).Out);
         Assert.Contains("2", (await RunAsync("task", "list", "--project", "demo")).Out);
+    }
+
+    [Fact]
+    public async Task Upsert_creates_then_updates_the_same_task_and_a_repeat_changes_nothing()
+    {
+        using var repo = await AddProjectAsync();
+        var bodyFile = _temp.Combine("body.md");
+        await File.WriteAllTextAsync(bodyFile, "First body");
+
+        var created = await RunAsync("task", "upsert", "--external", "acme:42", "--title", "One", "--body-file", bodyFile, "--label", "a,b", "--project", "demo");
+        Assert.Equal(0, created.Exit);
+        Assert.Contains("Created task 1", created.Out);
+        var task = Tasks().FindByExternalId("acme:42")!;
+        Assert.Equal("First body", task.Body);
+        Assert.Equal(["a", "b"], task.Labels);
+
+        var repeat = await RunAsync("task", "upsert", "--external", "acme:42", "--title", "One", "--body-file", bodyFile, "--label", "a,b", "--project", "demo");
+        Assert.Equal(0, repeat.Exit);
+        Assert.Contains("Unchanged task 1", repeat.Out);
+        Assert.Single(Tasks().List(true));
+        var historyBefore = Tasks().Show(1)!.History.Count;
+
+        await File.WriteAllTextAsync(bodyFile, "Second body");
+        var updated = await RunAsync("task", "upsert", "--external", "acme:42", "--title", "Two", "--body-file", bodyFile, "--label", "c", "--state", "closed", "--project", "demo");
+        Assert.Equal(0, updated.Exit);
+        Assert.Contains("Updated task 1", updated.Out);
+        var after = Tasks().Get(1)!;
+        Assert.Equal("Two", after.Title);
+        Assert.Equal("Second body", after.Body);
+        Assert.Equal(["c"], after.Labels);
+        Assert.True(after.Closed);
+        Assert.Single(Tasks().List(true));
+        Assert.Equal(historyBefore + 1, Tasks().Show(1)!.History.Count);
+
+        Assert.Equal(0, (await RunAsync("task", "upsert", "--external", "acme:42", "--title", "Two", "--state", "closed", "--project", "demo")).Exit);
+        Assert.Equal(historyBefore + 1, Tasks().Show(1)!.History.Count);
+        Assert.Equal(0, (await RunAsync("task", "upsert", "--external", "acme:42", "--title", "Two", "--state", "open", "--project", "demo")).Exit);
+        Assert.False(Tasks().Get(1)!.Closed);
+        Assert.Contains("acme:42", (await RunAsync("task", "show", "1", "--project", "demo")).Out);
+    }
+
+    [Theory]
+    [InlineData("nocolon")]
+    [InlineData("ACME:1")]
+    [InlineData(":1")]
+    [InlineData("acme:")]
+    [InlineData("-acme:1")]
+    public async Task Upsert_rejects_a_malformed_external_id_and_creates_nothing(string external)
+    {
+        using var repo = await AddProjectAsync();
+        var result = await RunAsync("task", "upsert", "--external", external, "--title", "T", "--project", "demo");
+        Assert.NotEqual(0, result.Exit);
+        Assert.Empty(Tasks().List(true));
+    }
+
+    [Fact]
+    public async Task Upsert_rejects_a_bad_state_and_a_missing_body_file()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.NotEqual(0, (await RunAsync("task", "upsert", "--external", "acme:1", "--title", "T", "--state", "done", "--project", "demo")).Exit);
+        var missing = await RunAsync("task", "upsert", "--external", "acme:1", "--title", "T", "--body-file", _temp.Combine("none.md"), "--project", "demo");
+        Assert.NotEqual(0, missing.Exit);
+        Assert.Contains("does not exist", missing.Err);
+        Assert.Empty(Tasks().List(true));
+    }
+
+    [Fact]
+    public async Task Find_prints_number_and_state_on_a_hit_and_fails_on_a_miss()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "upsert", "--external", "acme:42", "--title", "One", "--project", "demo")).Exit);
+        Assert.Equal(0, (await RunAsync("task", "upsert", "--external", "acme:43", "--title", "Two", "--state", "closed", "--project", "demo")).Exit);
+
+        var hit = await RunAsync("task", "find", "--external", "acme:43", "--project", "demo");
+        Assert.Equal(0, hit.Exit);
+        Assert.Equal("2 closed", hit.Out.Trim());
+
+        var miss = await RunAsync("task", "find", "--external", "acme:99", "--project", "demo");
+        Assert.NotEqual(0, miss.Exit);
+        Assert.Contains("acme:99", miss.Err);
+        Assert.NotEqual(0, (await RunAsync("task", "find", "--external", "BAD", "--project", "demo")).Exit);
+    }
+
+    [Fact]
+    public async Task Show_and_list_json_have_the_stable_shape()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "upsert", "--external", "acme:42", "--title", "One", "--label", "x", "--project", "demo")).Exit);
+        string[] keys = ["number", "externalIds", "state", "labels", "poolState", "branch", "pullRequest"];
+
+        using var list = JsonDocument.Parse((await RunAsync("task", "list", "--json", "--project", "demo")).Out);
+        var item = Assert.Single(list.RootElement.EnumerateArray());
+        using var show = JsonDocument.Parse((await RunAsync("task", "show", "1", "--json", "--project", "demo")).Out);
+        foreach (var element in new[] { item, show.RootElement.GetProperty("task") })
+        {
+            foreach (var key in keys)
+            {
+                Assert.True(element.TryGetProperty(key, out _), $"missing {key}");
+            }
+
+            Assert.Equal(1, element.GetProperty("number").GetInt32());
+            Assert.Equal("acme:42", Assert.Single(element.GetProperty("externalIds").EnumerateArray()).GetString());
+            Assert.Equal("open", element.GetProperty("state").GetString());
+            Assert.Equal("x", element.GetProperty("labels")[0].GetString());
+            Assert.Equal("none", element.GetProperty("poolState").GetString());
+            Assert.Equal(JsonValueKind.Null, element.GetProperty("branch").ValueKind);
+            Assert.Equal(JsonValueKind.Null, element.GetProperty("pullRequest").ValueKind);
+        }
     }
 
     [Fact]

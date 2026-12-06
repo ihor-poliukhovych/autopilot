@@ -5,8 +5,10 @@ namespace Autopilot.Core.Git;
 
 /// <summary>
 /// Words the commits the agent makes and the title of its draft pull request. The default is a
-/// Conventional Commits subject (<c>type(scope): subject</c>) so a project's commit-msg hook accepts it;
-/// the work item id goes in a <c>Refs:</c> footer, never in the first line. No tool trailer is ever added.
+/// Conventional Commits subject (<c>type(scope): subject</c>) so a project's commit-msg hook accepts it,
+/// with the work item id in a <c>Refs:</c> footer. The <c>id-conventional</c> style puts the id first
+/// instead (<c>#784 fix(gate): subject</c>) and drops the footer; <c>plain</c> writes <c>&lt;id&gt;: &lt;title&gt;</c>.
+/// The first line is never longer than <see cref="MaxFirstLine"/>. No tool trailer is ever added.
 /// </summary>
 public static class CommitMessages
 {
@@ -25,23 +27,52 @@ public static class CommitMessages
             return round == 1 ? $"{item.Id}: {item.Title}" : $"{item.Id}: {ReviewSubject}";
         }
 
-        var first = round == 1 ? Subject(item) : Header(item, ReviewSubject);
-        return first + "\n\nRefs: #" + item.Id;
+        var title = round == 1 ? item.Title : ReviewSubject;
+        return Message(style, item.Id, TypeFor(item.Labels), ScopeFor(item.Labels), title, fit: true);
     }
 
     /// <summary>The message of the commit that keeps what an agent had not committed when its run stopped.</summary>
     public static string Unfinished(string? style, string workItemId) =>
-        IsPlain(style) ? $"{workItemId}: save unfinished work" : $"chore: save unfinished work\n\nRefs: #{workItemId}";
+        IsPlain(style) ? $"{workItemId}: save unfinished work" : Message(style, workItemId, "chore", null, "save unfinished work", fit: false);
 
-    /// <summary>The first line of the conventional commit, also used as the pull request title.</summary>
+    /// <summary>The message of the Spec step's mockup commit, the first commit of the branch.</summary>
+    public static string Mockup(string? style, WorkItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        return IsPlain(style)
+            ? $"{item.Id}: mockup for {item.Title}"
+            : Message(style, item.Id, "docs", "design", $"add the mockup for task {item.Id}", fit: true);
+    }
+
+    /// <summary>The message of the red-test step's commit: the failing tests, before any production change.</summary>
+    public static string FailingTests(string? style, WorkItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        return IsPlain(style)
+            ? $"{item.Id}: failing tests for {item.Title}"
+            : Message(style, item.Id, "test", null, $"failing tests for {item.Title}", fit: true);
+    }
+
+    /// <summary>The first line of the conventional commit, without the id: the pull request title of the <c>conventional</c> style.</summary>
     public static string Subject(WorkItem item)
     {
         ArgumentNullException.ThrowIfNull(item);
-        return Header(item, item.Title);
+        return Header(TypeFor(item.Labels), ScopeFor(item.Labels), item.Title, string.Empty);
     }
 
     /// <summary>The pull request title, or null for the plain style (the publisher keeps its own wording).</summary>
-    public static string? PullRequestTitle(string? style, WorkItem item) => IsPlain(style) ? null : Subject(item);
+    public static string? PullRequestTitle(string? style, WorkItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        return IsPlain(style) ? null : Header(TypeFor(item.Labels), ScopeFor(item.Labels), item.Title, IdPrefix(style, item.Id));
+    }
+
+    /// <summary>
+    /// The <c>#&lt;id&gt; </c> that starts a first line in the <c>id-conventional</c> style, else empty. An id that is not
+    /// a task number or key (the knowledge base branch's <c>kb/updates</c>, say) gets no prefix.
+    /// </summary>
+    public static string IdPrefix(string? style, string? id) =>
+        IsIdFirst(style) && IsTaskId(id) ? $"#{id} " : string.Empty;
 
     /// <summary>The commit type for the labels: fix, docs, test, refactor, perf, ci, build, chore, else feat.</summary>
     public static string TypeFor(IEnumerable<string>? labels)
@@ -92,10 +123,17 @@ public static class CommitMessages
         return null;
     }
 
-    private static string Header(WorkItem item, string title)
+    /// <summary>The first line, then the <c>Refs:</c> footer unless the id already starts the first line.</summary>
+    private static string Message(string? style, string id, string type, string? scope, string title, bool fit)
     {
-        var scope = ScopeFor(item.Labels);
-        var prefix = TypeFor(item.Labels) + (scope is null ? string.Empty : $"({scope})") + ": ";
+        var prefix = IdPrefix(style, id);
+        var first = fit ? Header(type, scope, title, prefix) : prefix + type + (scope is null ? string.Empty : $"({scope})") + ": " + title;
+        return prefix.Length > 0 ? first : first + "\n\nRefs: #" + id;
+    }
+
+    private static string Header(string type, string? scope, string title, string idPrefix)
+    {
+        var prefix = idPrefix + type + (scope is null ? string.Empty : $"({scope})") + ": ";
         return prefix + Fit(title, MaxFirstLine - prefix.Length);
     }
 
@@ -123,4 +161,9 @@ public static class CommitMessages
     private static bool IsAsciiAlnum(char c) => c is >= 'a' and <= 'z' or >= '0' and <= '9';
 
     private static bool IsPlain(string? style) => string.Equals(style, CommitStyles.Plain, StringComparison.Ordinal);
+
+    private static bool IsIdFirst(string? style) => string.Equals(style, CommitStyles.IdConventional, StringComparison.Ordinal);
+
+    private static bool IsTaskId(string? id) =>
+        !string.IsNullOrEmpty(id) && id.Length <= 30 && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
 }

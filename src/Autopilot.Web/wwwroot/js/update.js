@@ -9,7 +9,7 @@ const RESTART_WAIT_MS = 3 * 60 * 1000;
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-/** The text for the footer: "Autopilot 0.1.0 (abc1234)". */
+/** The text for the footer: "Autopilot 1.0.0 (abc1234)". */
 export const versionLabel = status => `Autopilot ${status.current.display}`;
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;

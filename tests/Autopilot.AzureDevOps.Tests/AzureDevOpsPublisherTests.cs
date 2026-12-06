@@ -15,6 +15,21 @@ public class AzureDevOpsPublisherTests
         new(Ado.Client(handler), Ado.Settings(), "C:/work/shop", "main", "autopilot/", pusher);
 
     [Fact]
+    public void Description_has_the_review_guide_and_keeps_it_when_the_text_is_cut()
+    {
+        var request = Ado.Request();
+        var longBody = new string('x', 10_000);
+        request = request with { WorkItem = request.WorkItem with { Body = longBody }, Diff = "diff --git a/src/A.cs b/src/A.cs\n@@ -1 +1 @@\n+a\n" };
+
+        var description = AzureDevOpsPublisher.Cut(AzureDevOpsPublisher.DefaultDescription(request));
+
+        Assert.True(description.Length <= AzureDevOpsPublisher.MaxDescriptionLength);
+        Assert.Contains("## Review guide", description);
+        Assert.Contains("`src/A.cs`", description);
+        Assert.Contains("Cut to fit", description);
+    }
+
+    [Fact]
     public async Task Pushes_the_branch_then_opens_a_draft_pull_request()
     {
         var handler = Handler();

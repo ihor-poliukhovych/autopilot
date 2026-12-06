@@ -69,7 +69,15 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             ThrowIfTimedOut(after, "the branch", log);
         }
 
-        await StoreHeadAsync(headCommit, after, log, ct).ConfigureAwait(false);
+        var cutOff = IsCutOff(after);
+        if (cutOff)
+        {
+            log.AppendLine("== gate-head: the test command failed, but its result files name no failed test: the run was cut off (stopped, killed or crashed). Its test count is not compared with the base.");
+        }
+        else
+        {
+            await StoreHeadAsync(headCommit, after, log, ct).ConfigureAwait(false);
+        }
 
         var tests = new TestFacts(
             BuildSucceeded: after.BuildSucceeded,
@@ -78,8 +86,30 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             TestCountAfter: after.Counts.Total,
             SkipsAdded: Math.Max(0, after.Counts.Skipped - before.Counts.Skipped),
             Log: log.ToString(),
-            TestCountsKnown: before.Counts.Found && after.Counts.Found);
+            TestCountsKnown: before.Counts.Found && after.Counts.Found)
+        {
+            TestsCutOff = cutOff,
+            Waited = before.Waited,
+            WaitStarted = before.WaitStarted,
+        };
         return new GateInput(changes, tests, evidence);
+    }
+
+    /// <summary>
+    /// Whether the branch's test run ended without complete results (ADR 0052): the test command failed, yet the result
+    /// files it left name no failed test. A run that fails without a failed test did not finish: it was stopped, killed or
+    /// its test process crashed. Only result files that were found are trusted for this; a test command that left no
+    /// report at all fails as before.
+    /// </summary>
+    public static bool IsCutOff(CheckoutRun after)
+    {
+        ArgumentNullException.ThrowIfNull(after);
+        if (!after.BuildSucceeded || after.TestsSucceeded || after.Test is null || after.Test.TimedOut || after.SetupFailed)
+        {
+            return false;
+        }
+
+        return after.Counts.Found && after.Counts.Failed == 0;
     }
 
     /// <summary>
@@ -158,9 +188,24 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         if (running != mine.Task)
         {
             log.AppendLine($"== gate-base ({Short(baseCommit)}): another task is building and testing the same base; waiting for its result");
+            // The time spent here is another task's work, not this gate's: it is measured so that it is shown as waiting
+            // and left out of the task's hour budget (ADR 0052).
+            var waitStarted = Clock.GetUtcNow();
+            var waited = TimeSpan.Zero;
             try
             {
-                var shared = await running.WaitAsync(ct).ConfigureAwait(false);
+                CheckoutRun shared;
+                try
+                {
+                    shared = await running.WaitAsync(ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    waited = Clock.GetUtcNow() - waitStarted;
+                    log.AppendLine($"-> waited {WaitText(waited)} for the other task (not this gate's own time)");
+                }
+
+                shared = shared with { Waited = waited, WaitStarted = waitStarted };
                 if (shared.Build is { TimedOut: true } || shared.Test is { TimedOut: true })
                 {
                     // The same base timed out for the other task: running it again here would use up another timeout for nothing.
@@ -178,7 +223,8 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
                 // The other run failed or was stopped: this task runs the base itself below.
             }
 
-            return await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct, fixedPlan: affected ? plan : null).ConfigureAwait(false);
+            var own = await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct, fixedPlan: affected ? plan : null).ConfigureAwait(false);
+            return own with { Waited = waited, WaitStarted = waitStarted };
         }
 
         try
@@ -290,6 +336,15 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     private static readonly JsonSerializerOptions CacheJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     private static string Short(string commit) => commit[..Math.Min(12, commit.Length)];
+
+    /// <summary>The clock the waiting time is measured with.</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>"27 min" or "40 s": how long a gate waited, for the logs.</summary>
+    public static string WaitText(TimeSpan waited) =>
+        waited.TotalMinutes >= 1
+            ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{(int)Math.Round(waited.TotalMinutes)} min")
+            : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{Math.Max(0, (int)Math.Round(waited.TotalSeconds))} s");
 
     /// <summary>What the cache file holds.</summary>
     public sealed record BaseCacheEntry(
@@ -424,7 +479,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     /// machine runs several tasks at once), not on the change: returns their names. Otherwise returns none.
     /// </summary>
     private async Task<IReadOnlyList<string>> RetryFailedAsync(string label, string results, DateTime started, TrxCounts counts,
-        StringBuilder log, Func<string, CancellationToken, Task<ProcessResult>> shell, CancellationToken ct)
+        StringBuilder log, Func<string, CancellationToken, Task<ProcessResult>> shell, CancellationToken ct, string? testCommand = null)
     {
         var failed = TrxTestCounts.FailedTests(results, started);
         if (failed.Count == 0 || failed.Count > MaxRetriedTests || counts.Failed != failed.Count)
@@ -437,7 +492,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         Directory.CreateDirectory(retryResults);
         try
         {
-            var retry = TrxTestCounts.RetryCommand(config.Commands.Test, failed);
+            var retry = TrxTestCounts.RetryCommand(testCommand ?? config.Commands.Test, failed);
             var command = retry is null ? null : TrxTestCounts.WithTrxLogger(retry, retryResults);
             if (command is null)
             {
@@ -471,7 +526,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     /// line there; null runs it in the shell.
     /// </summary>
     public async Task<TestCommandRun> RunTestsAsync(string workItemId, string label, string path,
-        Func<string, CancellationToken, Task<ProcessResult>>? shell, CancellationToken ct)
+        Func<string, CancellationToken, Task<ProcessResult>>? shell, CancellationToken ct, string? testCommand = null)
     {
         shell ??= InCheckout(path);
         var log = new StringBuilder();
@@ -479,16 +534,16 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         Directory.CreateDirectory(results);
         try
         {
-            var plain = config.Commands.Test.Trim();
-            var command = (UsesHarnessTrx() ? TrxTestCounts.WithTrxLogger(plain, results) : null) ?? plain;
+            var plain = (testCommand ?? config.Commands.Test).Trim();
+            var command = (UsesHarnessTrx(plain) ? TrxTestCounts.WithTrxLogger(plain, results) : null) ?? plain;
             log.AppendLine($"== {label}: {command}");
             var started = DateTime.UtcNow.AddSeconds(-2);
             var run = await shell(command, ct).ConfigureAwait(false);
             AppendLog(log, run);
             IReadOnlyList<string> flaky = [];
-            if (!run.Succeeded && !run.TimedOut && UsesHarnessTrx())
+            if (!run.Succeeded && !run.TimedOut && UsesHarnessTrx(plain))
             {
-                flaky = await RetryFailedAsync(label, results, started, ReadCounts(results, started, log), log, shell, ct).ConfigureAwait(false);
+                flaky = await RetryFailedAsync(label, results, started, ReadCounts(results, started, log), log, shell, ct, plain).ConfigureAwait(false);
             }
 
             return new TestCommandRun(run.Succeeded || flaky.Count > 0, log.ToString(), flaky);
@@ -517,9 +572,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 
     private static bool IsDotnetTest(string command)
     {
-        var trimmed = command.Trim();
-        return trimmed.Equals("dotnet test", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("dotnet test ", StringComparison.OrdinalIgnoreCase);
+        return TrxTestCounts.IsPlainDotnetTest(command);
     }
 
     /// <summary>
@@ -600,10 +653,10 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     }
 
     /// <summary>True for <c>dotnet test</c> with the default report setting: the harness' own TRX folder is counted.</summary>
-    private bool UsesHarnessTrx()
+    private bool UsesHarnessTrx(string? testCommand = null)
     {
         var report = config.Gate.TestReport ?? new TestReportConfig();
-        return IsDotnetTest(config.Commands.Test)
+        return IsDotnetTest(testCommand ?? config.Commands.Test)
             && string.IsNullOrWhiteSpace(report.Path)
             && report.Kind is TestReportKinds.Auto or TestReportKinds.Trx;
     }
@@ -690,4 +743,11 @@ public sealed record CheckoutRun(
     bool FromCache = false,
     TestPlan? Plan = null,
     IReadOnlyList<string>? FlakyTests = null,
-    bool SetupFailed = false);
+    bool SetupFailed = false)
+{
+    /// <summary>How long this run waited for another task's run of the same commit before it had a result. Zero for none.</summary>
+    public TimeSpan Waited { get; init; }
+
+    /// <summary>When that waiting began; null when there was none.</summary>
+    public DateTimeOffset? WaitStarted { get; init; }
+}
