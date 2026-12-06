@@ -1317,7 +1317,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             Write($"{id}: implementer, {step.Label}");
             var run = await RunAgentAsync(id, AgentRole.Implementer, worktree,
                 PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, carried, context, number == first ? retry : null, slice: step, blockedPaths: BlockedPaths()),
-                writable, ct, round: number, session: $"slice {number}/{plan.Count}", images: item.Images).ConfigureAwait(false);
+                writable, ct, round: number, session: $"slice {number}/{plan.Count}", images: item.Images, slice: number).ConfigureAwait(false);
             if (!run.Succeeded)
             {
                 await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct, dropRunOutput: true).ConfigureAwait(false);
@@ -1367,7 +1367,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 var again = await RunAgentAsync(id, AgentRole.Implementer, worktree,
                     PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, carried, context, slice: step, blockedPaths: BlockedPaths(),
                         checkFailure: new PromptLibrary.CheckFailure(checks.Name, TailOf(checks.Output))),
-                    writable, ct, round: number, images: item.Images).ConfigureAwait(false);
+                    writable, ct, round: number, images: item.Images, slice: number).ConfigureAwait(false);
                 if (!again.Succeeded)
                 {
                     await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct, dropRunOutput: true).ConfigureAwait(false);
@@ -1528,7 +1528,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         var head = await _git.GetCommitAsync(branch, ct).ConfigureAwait(false);
         var writable = _config.WritablePaths;
         var fix = await RunAgentAsync(id, AgentRole.Implementer, worktree,
-            PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, review.Findings, context, slice: step, blockedPaths: BlockedPaths()), writable, ct, round: step.Number, images: item.Images).ConfigureAwait(false);
+            PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, review.Findings, context, slice: step, blockedPaths: BlockedPaths()), writable, ct, round: step.Number, images: item.Images, slice: step.Number).ConfigureAwait(false);
         if (!fix.Succeeded && Evals.InfrastructureErrors.ClassifyRun(fix) is not null)
         {
             await TrySaveUnfinishedAsync(id, worktree).ConfigureAwait(false);
@@ -1907,12 +1907,13 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     private async Task<AgentRunResult> RunAgentAsync(
         string id, AgentRole role, string workingDirectory, string prompt, IReadOnlyList<string> writablePaths, CancellationToken ct,
-        string? recordAs = null, int? round = null, Func<Task<string?>>? postCheck = null, string? session = null, IReadOnlyList<WorkItemImage>? images = null)
+        string? recordAs = null, int? round = null, Func<Task<string?>>? postCheck = null, string? session = null, IReadOnlyList<WorkItemImage>? images = null,
+        int? slice = null)
     {
         var runFolder = ProjectPaths.RunFolder(_projectRoot, id, options.DataFolder);
         if (session is null || _config.Pool.Retry is not { Continue: true, ResumeSession: true } || !options.Runner.Capabilities.HasFlag(AgentCapabilities.Resume))
         {
-            return await RunAgentOnceAsync(id, role, workingDirectory, prompt, writablePaths, ct, recordAs, round, postCheck, null, false, images).ConfigureAwait(false);
+            return await RunAgentOnceAsync(id, role, workingDirectory, prompt, writablePaths, ct, recordAs, round, postCheck, null, false, images, slice: slice).ConfigureAwait(false);
         }
 
         // The id is stored before the agent starts, so it is known however the run ends.
@@ -1926,7 +1927,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         var result = await RunAgentOnceAsync(id, role, workingDirectory, resume ? PromptLibrary.ResumedPrompt(prompt) : prompt,
-            writablePaths, ct, recordAs, round, postCheck, sessionId, resume, images).ConfigureAwait(false);
+            writablePaths, ct, recordAs, round, postCheck, sessionId, resume, images, slice: slice).ConfigureAwait(false);
 
         // A conversation that cannot be resumed (never written, deleted) fails before its first turn: start a new one.
         // A usage limit or a lost sign-in fails that way too, and then the conversation is kept for later.
@@ -1935,7 +1936,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             Write($"{id}: the session could not be resumed, starting a new one: {result.Error}");
             sessionId = Guid.NewGuid().ToString();
             await RunCheckpoint.UpdateAsync(runFolder, c => c with { Session = new AgentSession(session, sessionId) }, ct).ConfigureAwait(false);
-            result = await RunAgentOnceAsync(id, role, workingDirectory, prompt, writablePaths, ct, recordAs, round, postCheck, sessionId, false, images).ConfigureAwait(false);
+            result = await RunAgentOnceAsync(id, role, workingDirectory, prompt, writablePaths, ct, recordAs, round, postCheck, sessionId, false, images, slice: slice).ConfigureAwait(false);
         }
 
         if (result.Succeeded)
@@ -1952,7 +1953,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     private async Task<AgentRunResult> RunAgentOnceAsync(
         string id, AgentRole role, string workingDirectory, string prompt, IReadOnlyList<string> writablePaths, CancellationToken ct,
         string? recordAs, int? round, Func<Task<string?>>? postCheck, string? sessionId, bool resumeSession, IReadOnlyList<WorkItemImage>? images,
-        AgentOverrides? overrides = null)
+        AgentOverrides? overrides = null, int? slice = null)
     {
         var runFolder = ProjectPaths.RunFolder(_projectRoot, id, options.DataFolder);
         var number = NextRunNumber(runFolder);
@@ -2029,7 +2030,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             images?.Select(i => i.Path).Distinct(StringComparer.Ordinal).ToList());
 
         AgentRunResult result;
-        var step = AgentRunRecorder?.Begin(id, recordAs ?? roleName, round);
+        var step = AgentRunRecorder?.Begin(id, recordAs ?? roleName, round, slice);
         try
         {
             result = await options.Runner.RunAsync(request, ct).ConfigureAwait(false);

@@ -287,6 +287,9 @@ internal static class Endpoints
         project.MapGet("/kb/entry", (string key, string? path, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => KnowledgeReader.Entry(v.Scope, path)));
         project.MapGet("/kb/search", (string key, string? q, string? kind, int? limit, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => KnowledgeSearch.Search(v.Scope, q, kind, limit)));
 
+        // Ask: one read-only Sonnet run (kb_search and kb_read only). Saves nothing; the browser's abort cancels it.
+        project.MapPost("/kb/ask", (string key, KbAskBody? b, ProjectScopes p, WebUiOptions o, CancellationToken ct) => KbAskEndpoint.HandleAsync(key, b, p, o, ct));
+
         // ----- knowledge base: writes go to the kb/updates branch and its draft pull request, or stay uncommitted without a remote -----
         // Starter entries: written once per project, never over a file that exists (see KnowledgeStarters).
         project.MapPost("/kb/starters", (string key, ProjectScopes p) => new { created = KnowledgeStarters.EnsureCreated(p.Get(key)) });

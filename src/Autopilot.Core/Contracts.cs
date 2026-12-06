@@ -180,7 +180,16 @@ public sealed record AgentRunResult(
     string? Error,
     decimal? CostUsd = null,
     /// <summary>Why a run failed, when the runner knows. Null: only <see cref="Error"/> says, and the text checks apply.</summary>
-    AgentFailureKind? Kind = null);
+    AgentFailureKind? Kind = null,
+    /// <summary>The size of the context the agent CLI reported for the run, in tokens. Null: not reported (never read it as 0).</summary>
+    long? ContextTokens = null)
+{
+    /// <summary>
+    /// True when the agent output carried token numbers. A result with all four counts at zero and no context size
+    /// reported nothing (a real run always reads some input), so its usage is unknown, not zero.
+    /// </summary>
+    public bool UsageReported => ContextTokens is not null || Usage is not { InputTokens: 0, OutputTokens: 0, CacheReadInputTokens: 0, CacheCreationInputTokens: 0 };
+}
 
 /// <summary>The typed reason of a failed agent run. Not the pool's <c>Autopilot.Core.Pool.FailureKind</c>.</summary>
 public enum AgentFailureKind

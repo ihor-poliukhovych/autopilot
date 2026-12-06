@@ -72,8 +72,23 @@ public static class ClaudeResultParser
                 model,
                 error,
                 ParseCost(root),
-                kind);
+                kind,
+                ParseContext(root));
         }
+    }
+
+    /// <summary>
+    /// The context size when the CLI names it (<c>usage.context_tokens</c> or a top-level <c>context_tokens</c>). Null when
+    /// it does not: the size of the model's context window (<c>contextWindow</c>) is a limit, not what the run used.
+    /// </summary>
+    private static long? ParseContext(JsonElement root)
+    {
+        if (root.TryGetProperty("usage", out JsonElement usage) && usage.ValueKind == JsonValueKind.Object && GetLong(usage, "context_tokens") is { } inUsage)
+        {
+            return inUsage;
+        }
+
+        return GetLong(root, "context_tokens");
     }
 
     /// <summary>The CLI's own figure (<c>total_cost_usd</c>): an API-price equivalent, not a bill. Null when not reported.</summary>

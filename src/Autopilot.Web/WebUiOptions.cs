@@ -50,6 +50,12 @@ public sealed class WebUiOptions
     /// <summary>The clock and local time zone of the Automations page (next runs, the zone shown). Tests set a fake one.</summary>
     public TimeProvider Clock { get; init; } = TimeProvider.System;
 
+    /// <summary>
+    /// The read-only run that answers a question on the Knowledge page (task 728), made for one project. Null means the build has
+    /// none: the endpoint then says so with 503. A test gives one over a fake runner.
+    /// </summary>
+    public Func<Autopilot.Core.Workspace.ProjectRecord, Autopilot.Core.Knowledge.KbAsk?>? KbAsk { get; init; }
+
     public Func<int, bool>? IsProcessAlive { get; init; }
 
     /// <summary>Looks up an environment variable (the wizard only reports whether a named variable is set).</summary>
