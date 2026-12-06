@@ -697,6 +697,9 @@ public sealed class PoolRunner(
                 }
             }
 
+            // Task 663: while a pause record exists, every waiting task says so instead of "all N slot(s) are busy".
+            HoldForPause();
+
             // A task this run already handled that is back in the queue with a newer time was put back by a person
             // ("pool unpark", "pool add"): it is taken like a put-back of the master. One still parked stays for a person.
             var readded = new List<string>();
@@ -892,7 +895,7 @@ public sealed class PoolRunner(
 
                     if (running.Count >= slots)
                     {
-                        SetWait(id, $"all {slots} slot(s) are busy");
+                        SetWait(id, state?.CurrentPause() is { } slotPause ? PoolWaiting.PauseText(slotPause, clock.LocalTimeZone) : $"all {slots} slot(s) are busy");
                         i++;
                         continue;
                     }
@@ -929,7 +932,8 @@ public sealed class PoolRunner(
             var holdReason = stopped is not null
                 ? $"starts after the current tasks: the run takes no new tasks ({stopped.TrimEnd('.')})"
                 : limit is { } cap && tried >= cap ? $"starts after the current tasks: the run's limit of {cap} task(s) is reached" : null;
-            if (holdReason is not null)
+            // While a pause record exists, the pause text stays on every slot (set by HoldForPause); it is not overwritten.
+            if (holdReason is not null && state?.CurrentPause() is null)
             {
                 foreach (var queued in pending)
                 {
@@ -1729,6 +1733,32 @@ public sealed class PoolRunner(
             return load.MemoryPercent is { } memory && limits.MaxMemoryPercent < 100 && memory > limits.MaxMemoryPercent
                 ? $"machine busy: memory is over {limits.MaxMemoryPercent}%"
                 : null;
+        }
+
+        // Task 663: the pause text for every task still pending and every stored waiting slot. Depends-on and decision
+        // limit reasons are classified before the pause by PoolWaiting, so they keep their own text there.
+        void HoldForPause()
+        {
+            if (state?.CurrentPause() is not { } paused)
+            {
+                return;
+            }
+
+            var text = PoolWaiting.PauseText(paused, clock.LocalTimeZone);
+            var keep = state.Slots()
+                .Where(s => s.State == "waiting" && s.Detail is { } d
+                    && (d.StartsWith("waits for task ", StringComparison.Ordinal) || d.StartsWith(PoolDecisionLimit.WaitPrefix, StringComparison.Ordinal)))
+                .Select(s => s.WorkItemId)
+                .ToHashSet(StringComparer.Ordinal);
+            foreach (var waiting in pending.Where(p => !keep.Contains(p)).ToList())
+            {
+                SetWait(waiting, text);
+            }
+
+            foreach (var slot in state.Slots().Where(s => s.State == "waiting" && !keep.Contains(s.WorkItemId)))
+            {
+                SetWait(slot.WorkItemId, text);
+            }
         }
 
         // pool.maxWaitingForYou: the number of tasks the Pool page counts under "Waiting for you", worked out from what the
