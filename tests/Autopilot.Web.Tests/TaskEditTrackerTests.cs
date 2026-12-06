@@ -170,7 +170,7 @@ public sealed class TaskEditTrackerTests
     public void Tracker_header_has_no_Save_or_Discard_and_the_primary_action_is_a_safe_link()
     {
         var r = Run(Mk + "const e = T.renderShell(7, { store: mk(), ...opts() }); const link = e.find('te-open-tracker');"
-            + " console.log(JSON.stringify([e.find('te-save').hidden, e.find('te-discard').hidden, link.tagName, link.textContent, link.getAttribute('href'), link.getAttribute('target'), link.getAttribute('rel'), link.hidden, link.className.includes('primary')]));");
+            + " console.log(JSON.stringify([e.find('te-save').hidden, e.find('te-discard').hidden, link.tagName, link.textContent, link.getAttribute('href'), link.getAttribute('target'), link.getAttribute('rel'), link.hidden, link.className.split(' ').includes('p')]));");
         if (r is null) return;
         Assert.Equal("[true,true,\"a\",\"Open in tracker\",\"https://tracker.example/7\",\"_blank\",\"noopener noreferrer\",false,true]", r.Value.GetRawText());
     }

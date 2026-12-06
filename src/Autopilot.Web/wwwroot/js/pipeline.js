@@ -3,6 +3,15 @@ import { releaseUrl } from './release.js';
 import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, mountLive, svgIcon } from './dom.js';
 import { filterChip, sortHeader } from './ui.js';
 
+/**
+ * The Edit button of the task panel (D-087 rule 4): a `.bt.i` pencil icon with a title, next to the title and on the
+ * Description section, never among the run actions. Written by hand (the .bt classes of buttons.js) so that this module
+ * stays free of other imports.
+ */
+export const editButton = ({ title = 'Edit task', onclick = null, attrs = {} } = {}) =>
+  h('button', { type: 'button', class: 'bt i', 'data-action': 'edit-task', title, 'aria-label': title, ...attrs, onclick },
+    svgIcon('M11 2.5l2.5 2.5L5.5 13H3v-2.5L11 2.5zM9.5 4l2.5 2.5', 14, 16));
+
 // The sign-in helpers load on demand: only a task whose run failed with "Not logged in" needs them.
 // The one test for "not signed in" text lives in claudeaccount.js; the slot fills once it has loaded.
 export function signInBannerFor(groups, note) {
@@ -299,20 +308,21 @@ export function nextBanner(key, item, jobs, reload, ctx = {}) {
   if (next.state === 'running') {
     acts = [];
   } else if (next.state === 'needs-human') {
-    acts = [h('button', { type: 'button', class: 'primary', 'data-action': 'edit-task', onclick: () => ctx.edit && ctx.edit() }, 'Edit task')];
+    // Edit is never a run action (D-087 rule 4): the pencil next to the title and on the Description is the way in.
+    acts = [];
   } else if (next.state === 'pool-stopped') {
     // "Run pool" opens the confirm dialog of the Pool page (pool.js reads the /run address).
-    lead = [`${next.text} `, h('a', { class: 'btn primary', 'data-action': 'run-pool', href: link(key, 'pool/run') }, 'Run pool')];
+    lead = [`${next.text} `, h('a', { class: 'bt p', 'data-action': 'run-pool', href: link(key, 'pool/run') }, 'Run pool')];
     acts = [];
   } else if (next.state === 'agent-ready') {
     acts = [
-      h('button', { type: 'button', class: 'primary', 'data-action': 'implement-now', disabled: !!next.disabled, title: next.disabled || '',
+      h('button', { type: 'button', class: 'bt p', 'data-action': 'implement-now', disabled: !!next.disabled, title: next.disabled || '',
         onclick: ev => import('./tasks.js').then(m => m.startImplement(ev.currentTarget, key, item.id, reload)) }, next.failed ? 'Retry' : 'Implement now'),
-      h('button', { type: 'button', class: 'link', 'data-action': 'add-to-pool',
+      h('button', { type: 'button', class: 'bt', 'data-action': 'add-to-pool',
         onclick: ev => import('./tasks.js').then(m => m.addToPool(ev.currentTarget, key, item.id, reload)) }, 'Add to the pool')];
     if (next.disabled) acts.push(h('span', { class: 'next-why muted small', 'data-part': 'disabled-reason' }, next.disabled));
   } else {
-    acts = [h('button', { type: 'button', class: 'primary', 'data-action': 'triage-this',
+    acts = [h('button', { type: 'button', class: 'bt p', 'data-action': 'triage-this',
       onclick: ev => import('./tasks.js').then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }, 'Triage this task')];
   }
   return h('div', { class: `next-banner ${next.state}`, 'data-part': 'next-banner', 'data-state': next.state, role: 'status' },
@@ -415,8 +425,8 @@ export function attemptGroups(subSteps) {
 export function openLogLink(line, ctx, row) {
   if (!line || !line.logDir || !ctx || !ctx.key) return null;
   let viewer = null;
-  // A failed or stopped step gets a visible outline button next to its reason; the others a quiet link.
-  const button = h('button', { type: 'button', class: line.problem ? 'outline sm open-log prominent' : 'link sm open-log', 'data-action': 'open-log', 'aria-expanded': 'false',
+  // A failed or stopped step gets a visible button next to its reason; the others a quiet text button.
+  const button = h('button', { type: 'button', class: line.problem ? 'bt open-log prominent' : 'bt g open-log', 'data-action': 'open-log', 'aria-expanded': 'false',
     onclick: async () => {
       if (viewer) { viewer.remove(); viewer = null; button.setAttribute('aria-expanded', 'false'); return; }
       const { logViewer } = await import('./logviewer.js');
@@ -518,7 +528,7 @@ export function jobSection(key, entry, reload) {
   return h('section', { class: 'pdetail-job', 'data-part': 'job', 'aria-label': 'Background job' },
     h('div', { class: 'row between' },
       h('h3', {}, 'Background job ', h('span', { class: 'mono small', 'data-row': 'job-id' }, String(job.id))),
-      job.isActive ? h('button', { type: 'button', class: 'danger', 'data-action': 'stop-job', onclick: ev => stop(ev.currentTarget, key, job, reload) }, 'Stop') : null),
+      job.isActive ? h('button', { type: 'button', class: 'bt dz', 'data-action': 'stop-job', onclick: ev => stop(ev.currentTarget, key, job, reload) }, 'Stop') : null),
     status,
     entry.logTail ? h('pre', { class: 'logtail', 'data-row': 'job-log' }, entry.logTail) : h('p', { class: 'muted small' }, 'No output yet.'));
 }
@@ -562,8 +572,8 @@ export function runSection(key, item, reload, byPool = false) {
     h('div', { 'data-part': 'decision' },
       decided ? h('p', { 'data-row': 'decision' }, decided === 'merged' ? 'Decision: merged by a person' : 'Decision: rejected by a person') : null,
       h('div', { class: 'row' },
-        h('button', { type: 'button', class: decided ? '' : 'primary', 'data-action': 'decide-merged', onclick: () => decide(key, r, 'merged', reload) }, 'I merged it'),
-        h('button', { type: 'button', 'data-action': 'decide-rejected', onclick: () => decide(key, r, 'rejected', reload) }, 'I rejected it'))));
+        h('button', { type: 'button', class: decided ? 'bt' : 'bt p', 'data-action': 'decide-merged', onclick: () => decide(key, r, 'merged', reload) }, 'I merged it'),
+        h('button', { type: 'button', class: 'bt', 'data-action': 'decide-rejected', onclick: () => decide(key, r, 'rejected', reload) }, 'I rejected it'))));
 }
 
 /** "main <full commit>" as "main (0123456789ab)". */
@@ -592,7 +602,7 @@ export function gateReport(detail, ctx = null) {
     (g.files || []).length ? fold(`Files (${g.files.length})`, h('ul', { class: 'gate-files mono' },
       g.files.map(f => h('li', {}, `${f.path} (+${f.added} -${f.removed}${f.test ? ', test' : ''})`)))) : null,
     detail.gateLog ? fold('Build and test log (end)', h('pre', {}, detail.gateLog)) : null,
-    ctx && ctx.key && r.id !== undefined ? h('div', { class: 'row' }, h('a', { class: 'lnk', href: diffUrl(ctx.key, r.id), target: '_blank', rel: 'noopener', 'data-action': 'open-gate-diff' }, 'Open the diff')) : null);
+    ctx && ctx.key && r.id !== undefined ? h('div', { class: 'row' }, h('a', { class: 'bt', href: diffUrl(ctx.key, r.id), target: '_blank', rel: 'noopener', 'data-action': 'open-gate-diff' }, 'Open the diff')) : null);
 }
 
 /** The gate report of the last run as one row (taskquestions.js); it is read from the server when the row is drawn. */
@@ -798,24 +808,32 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   const tab = id => h('button', { type: 'button', role: 'tab', class: `ptab${active === id ? ' active on' : ''}`, 'aria-selected': String(active === id), 'data-tab': id,
     onclick: () => choose(id) }, TAB_LABELS[id]);
   const stages = liveStages(c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, state: d.state, subSteps: [] })), steps);
-  const triageAgain = h('button', { type: 'button', class: 'sm', 'data-action': 'triage-again',
+  const triageAgain = h('button', { type: 'button', class: 'bt', 'data-action': 'triage-again',
     onclick: ev => import('./tasks.js').then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }, 'Triage again');
+  // The pencil next to the title (D-087 rule 4). On another tab it opens the Task tab; on the Task tab it presses the pencil
+  // of the Description section, which owns the editor.
+  let root = null;
+  const headEdit = editButton({ attrs: { 'data-part': 'head-edit' }, onclick: () => {
+    if (active !== 'task') { choose('task'); return; }
+    const own = root && root.querySelector && root.querySelector('[data-part="description-edit"]');
+    if (own && own.click) own.click();
+  } });
   let body;
   if (active === 'diff') body = diffTab(key, item.lastRun, hasDiffPage(item, c));
   else if (active === 'task') body = h('div', { class: 'pdetail-task', 'data-part': 'task-tab' }, opts.taskTab || h('p', { class: 'muted' }, 'Loading the task…'));
   // The tabs come first, then the head (D-055): the big task number, the title, and the actions on the right.
-  return h('section', { class: 'panel rp pdetail', 'aria-label': `Task ${item.id}`, 'data-from': from },
+  root = h('section', { class: 'panel rp pdetail', 'aria-label': `Task ${item.id}`, 'data-from': from },
     h('div', { class: 'tabs ptabs', role: 'tablist', 'aria-label': 'Task panel' }, tabs.map(tab),
       h('div', { class: 'end' },
-        h('a', { href: hashOf ? hashOf(item.id, active) : taskHash(key, item.id, active), target: '_blank', rel: 'noopener', 'data-action': 'open-new-tab' }, 'Open in a new tab ↗'),
-        opts.onClose ? h('button', { type: 'button', class: 'xbtn', 'aria-label': 'Close the panel', 'data-action': 'close-panel', onclick: opts.onClose },
+        h('a', { class: 'bt i', href: hashOf ? hashOf(item.id, active) : taskHash(key, item.id, active), target: '_blank', rel: 'noopener', 'data-action': 'open-new-tab',
+          title: 'Open in a new tab', 'aria-label': 'Open in a new tab' }, '↗'),
+        opts.onClose ? h('button', { type: 'button', class: 'bt i', title: 'Close the panel', 'aria-label': 'Close the panel', 'data-action': 'close-panel', onclick: opts.onClose },
           svgIcon('M3 3l6 6M9 3l-6 6', 14, 12)) : null)),
     h('div', { class: 'rp-head pdetail-head' },
       h('h2', {}, h('a', { class: 'train pdetail-id', href: taskHash(key, item.id, null) }, `#${item.id}`),
-        h('span', { class: 'title pdetail-title', title: item.title }, item.title)),
-      // The Task tab has its own Edit and Triage again (D-053), so the head offers them only on the other tabs.
-      active !== 'task' ? h('div', { class: 'acts' },
-        h('button', { type: 'button', class: 'link', 'data-action': 'edit-task', onclick: () => choose('task') }, 'Edit task'), triageAgain) : null),
+        h('span', { class: 'title pdetail-title', title: item.title }, item.title), headEdit),
+      // The Task tab has its own Triage again (D-053), so the head offers it only on the other tabs.
+      active !== 'task' ? h('div', { class: 'acts' }, triageAgain) : null),
     meta.length ? h('div', { class: 'meta pdetail-meta' }, meta) : null,
     body || h('div', { class: 'pdetail-pipeline' },
       signInBannerFor(panelLog(steps, d.log), note),
@@ -829,6 +847,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
       resultRows({ result, note, next: resultNext(key, item, jobs, reload, { pool: opts.pool, running: opts.running, failure: implementFailure(steps), status: c.status }) }),
       costBlock(steps && steps.cost),
       (() => { const log = logBlock(panelLog(steps, d.log), { key, taskId: item.id }); return log ? [secHead('Log'), log] : null; })()));
+  return root;
 }
 
 export async function render({ view, key, rest, go }) {
@@ -1067,7 +1086,7 @@ async function renderJob({ view, key }, id) {
       h('p', { class: 'crumbs' }, h('a', { href: link(key, 'pipeline') }, 'Pipeline'), ' / task #', job.workItemId),
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, `Task #${job.workItemId}`),
         h('p', {}, `Job ${job.id}, ${job.isActive ? 'running for ' + duration(Date.now() - new Date(job.startedAt || job.createdAt)) : String(job.status).toLowerCase()}`)),
-      job.isActive ? h('button', { type: 'button', class: 'danger', onclick: ev => stop(ev.currentTarget, key, job, load) }, 'Stop') : null),
+      job.isActive ? h('button', { type: 'button', class: 'bt dz', onclick: ev => stop(ev.currentTarget, key, job, load) }, 'Stop') : null),
       h('div', { class: 'split' },
         h('section', { class: 'card' }, h('h2', {}, 'Steps'), timeline(steps)),
         h('section', { class: 'card' }, h('h2', {}, 'Latest output'), data.logTail ? h('pre', { class: 'logtail' }, data.logTail) : h('p', { class: 'muted' }, 'No output yet.'))));

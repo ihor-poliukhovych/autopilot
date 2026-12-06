@@ -76,7 +76,7 @@ export function PathChips(paths, onChange) {
       else if (ev.key === 'Escape') { if (ev.preventDefault) ev.preventDefault(); input.value = ''; }
     });
     el.append(h('div', { class: 'te-label-row' }, input,
-      h('button', { type: 'button', class: 'te-path-add', onclick: submit }, 'Add')));
+      h('button', { type: 'button', class: 'bt te-path-add', onclick: submit }, 'Add')));
   }
 
   el.getPaths = () => current.slice();

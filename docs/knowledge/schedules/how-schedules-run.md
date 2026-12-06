@@ -81,6 +81,21 @@ writes tasks with the label `process-improvement`. Its prompt is `docs/schedules
   of `docs/schedules/process-review.md` as the prompt, set model Opus 5.5, repeat every day, at 07:00, time limit 30 minutes,
   and switch it on (`autopilot schedule on process-review --project dev-autopilot`). Check with Run now.
 
+## The pool run report (task 764)
+
+The automation "Pool run report" writes a short report when a pool run finishes: tasks merged, parked and failed (number
+and title), the cost of the run, and what waits for a person. It reads only `pool status`, `runs` and `task list` of its
+own project, which the tool policy already allows. Its prompt is `docs/schedules/pool-run-report.md`, and the same text is
+the template "Pool run report" on the Automations page (`TEMPLATES`; `templateFill` also returns its event, model and time
+limit).
+
+- When something waits for a person the first line starts with `blocked`. That matches the existing needs-a-look rule, so
+  `ScheduleInbox` shows one Inbox item; no Inbox code was added.
+- How to turn it on: on the Automations tab of dev-autopilot, pick the template "Pool run report" (or create
+  "Pool run report") with trigger "On an event", the event "a pool run finishes", model Sonnet 5.5 and 15 minutes. Save,
+  switch it on and check it with Run now.
+- Expected cost: $0.2-0.4 a run.
+
 ## Why imports start off
 
 Importing from the Claude app is a one-time copy. The Claude app task keeps running until the person turns it

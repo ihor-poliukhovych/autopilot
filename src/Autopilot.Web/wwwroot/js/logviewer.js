@@ -7,7 +7,7 @@ const base = key => `/projects/${encodeURIComponent(key)}`;
 export function logViewer({ key, taskId, dir, title, time }) {
   const pre = h('pre', { class: 'logview-text', tabindex: '0', 'data-part': 'log-text' }, 'Loading…');
   const note = h('span', { class: 'logview-note muted small', role: 'status' });
-  const more = h('button', { type: 'button', class: 'link sm', 'data-action': 'log-more', hidden: true }, 'Load earlier');
+  const more = h('button', { type: 'button', class: 'bt g', 'data-action': 'log-more', hidden: true }, 'Load earlier');
   let path = null, text = '', start = 0, name = 'log.txt';
 
   const show = () => { pre.textContent = text || '(empty)'; more.hidden = !(start > 0); };
