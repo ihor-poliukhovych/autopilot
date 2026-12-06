@@ -11,6 +11,7 @@ namespace Autopilot.Cli.Tests;
 /// The base branch moves while the agents work (in a pool, other tasks merge into the integration branch). Before the
 /// gate the task branch takes in the new head, so the gate checks the files that will be merged.
 /// </summary>
+[Trait("Category", "E2E")]
 public sealed class PipelineCatchUpTests
 {
     private const string Original = "public static class Calc { }\n";

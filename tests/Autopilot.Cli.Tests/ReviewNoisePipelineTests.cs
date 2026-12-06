@@ -8,6 +8,7 @@ using Autopilot.Core.Pipeline;
 namespace Autopilot.Cli.Tests;
 
 /// <summary>Task 203 in the pipeline: a reviewer answer is checked against the schema and asked for once more; a rejection shows what code dropped. Fake runners only.</summary>
+[Trait("Category", "E2E")]
 public sealed class ReviewNoisePipelineTests
 {
     private sealed class Facts : IGateFactsCollector
