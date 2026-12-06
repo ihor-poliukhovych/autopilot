@@ -1650,9 +1650,9 @@ runs only, nine commands are allowed, each with `--project <own key>` fixed: `ta
 Consequences: a run can comment on and close merged tasks of its own project, never start a pool, merge, delete or
 change settings, and never reach another project.
 
-## D-106 A scheduled run may add process-improvement tasks, move them in the pool and read its run folders (accepted, 2026-12-06)
+## D-110 A scheduled run may add process-improvement tasks, move them in the pool and read its run folders (accepted, 2026-12-06)
 
-Extends D-105. Context: the daily process review (schedule `process-review`) must read the project's run folders, add
+Extends D-109. Context: the daily process review (schedule `process-review`) must read the project's run folders, add
 tasks and put a critical one first in the pool. Owner's answer (6 Dec): option A. Record: ADR 0056.
 
 Decision: `pool decisions` and `pool parked` are allowed; `task add` only with the fixed `--label process-improvement`;

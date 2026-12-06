@@ -10,7 +10,7 @@ accepted
 
 ## Context
 
-Task 788. It extends ADR 0055 (D-105). The automation "Daily process review" reads how the pool and its tasks went and
+Task 788. It extends ADR 0055 (D-109). The automation "Daily process review" reads how the pool and its tasks went and
 turns problems of Autopilot into tasks. For that a scheduled run must read the project's run folders (`out/runs/<task>`,
 the pool run log), which can lie in the workspace, outside the repository the path guard allows; it must add tasks; and it
 must put a critical one at the front of the pool. The owner chose (6 Dec) to allow `pool add` and `pool move` for tasks

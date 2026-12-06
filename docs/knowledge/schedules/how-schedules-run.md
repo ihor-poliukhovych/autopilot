@@ -63,7 +63,7 @@ and the path guard keeps file tools in the repository (the workspace files are r
   Without a build folder, project key and workspace the run has no autopilot command.
 - Code: `ScheduledPromptRunner.CliCommandsFor`; tests in `PromptScheduleTests`. Tasks 763-766 are the automations that use it.
 
-## The process review (task 788, D-106, ADR 0056)
+## The process review (task 788, D-110, ADR 0056)
 
 The automation `process-review` ("Daily process review") reads how the pool and its tasks went in the last 24 hours and
 writes tasks with the label `process-improvement`. Its prompt is `docs/schedules/process-review.md`.
