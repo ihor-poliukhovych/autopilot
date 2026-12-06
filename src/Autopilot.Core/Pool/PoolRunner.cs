@@ -716,7 +716,9 @@ public sealed class PoolRunner(
                     if (BudgetProblem() is { } problem)
                     {
                         stopped = problem;
-                        pauseResumable = unattended && state?.CurrentPause() is { } budgetPause && !PoolStateStore.IsPersonPause(budgetPause);
+                        // BudgetStop wrote the pause just now (unattended). Do not read it back: a person may already have
+                        // removed it, and the run must still leave this stop when it does.
+                        pauseResumable = unattended;
                         break;
                     }
 
