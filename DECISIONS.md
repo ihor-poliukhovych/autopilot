@@ -1509,3 +1509,16 @@ Consequences: the CLI tests start 7,356 git processes instead of 11,917 and a pi
 41; reads are the cheap calls, so the time saved is smaller than the count. Autopilot ships libgit2's native library
 (GPLv2 with the linking exception). `worktree prune` after each remove stays: it also clears worktrees deleted outside
 git, and the pool reuses worktree paths.
+
+## D-103 End-to-end test classes carry a trait, and a local run may leave them out (accepted, 2026-12-06)
+
+Context: after D-098 the CLI test project still spent about three quarters of its time in 19 classes that run the
+whole pipeline, a pool run or an eval run against a real repository, each test starting dozens of `git` processes.
+A person waited for them on every local run.
+
+Decision: these classes have `[Trait("Category", "E2E")]`. A local run while working may use
+`dotnet test --filter "Category!=E2E"`; before a push and in CI on all three systems, `dotnet test` runs everything.
+No test is skipped, removed or made conditional. A new class of this kind gets the trait.
+
+Consequences: a local run without the end-to-end classes finds most mistakes in minutes; a mistake that only those
+classes catch shows in the full run before the push or in CI.

@@ -11,6 +11,7 @@ using Autopilot.Core.Runs;
 namespace Autopilot.Cli.Tests;
 
 /// <summary>commands.setup runs in the implementer's worktree before the first agent turn (task 692). No real process starts here.</summary>
+[Trait("Category", "E2E")]
 public sealed class PipelineWorktreeSetupTests
 {
     private sealed class Facts : IGateFactsCollector

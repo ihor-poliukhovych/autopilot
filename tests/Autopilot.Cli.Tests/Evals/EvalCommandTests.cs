@@ -4,6 +4,7 @@ using Autopilot.Core.Config;
 
 namespace Autopilot.Cli.Tests.Evals;
 
+[Trait("Category", "E2E")]
 public sealed class EvalCommandTests
 {
     private static CliContext Context(TestRepo repo, IAgentRunner runner) => new(TextReader.Null, new StringWriter(), new StringWriter())

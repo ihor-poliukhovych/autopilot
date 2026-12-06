@@ -17,6 +17,7 @@ using Ws = Autopilot.Core.Workspace.Workspace;
 namespace Autopilot.Cli.Tests;
 
 /// <summary>The integration branch against a real temporary git repository, and the unattended pool through the command line with a fake agent.</summary>
+[Trait("Category", "E2E")]
 public sealed class PoolUnattendedCliTests : IDisposable
 {
     private readonly TempFolder _temp = new();
