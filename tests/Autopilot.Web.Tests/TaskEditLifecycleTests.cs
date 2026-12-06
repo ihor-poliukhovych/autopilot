@@ -7,7 +7,7 @@ namespace Autopilot.Web.Tests;
 /// New-task mode, the first save, Close and Reopen of the task edit page (js/taskedit-header.js, js/taskedit.js,
 /// js/taskedit-panel.js, js/taskedit-actions.js), run in Node on a tiny fake DOM. Does nothing without Node.
 /// </summary>
-public sealed class TaskEditLifecycleTests
+public sealed class TaskEditLifecycleTests : IClassFixture<NodeRunner>
 {
     private const string FakeDom = """
         class Node {}
@@ -32,24 +32,16 @@ public sealed class TaskEditLifecycleTests
         const secState = s => [s.children[0].disabled, s.children[0].getAttribute('aria-expanded'), s.children[0].children[1].textContent];
         """;
 
-    private static JsonElement? Run(string body)
+    private readonly NodeRunner node;
+
+    public TaskEditLifecycleTests(NodeRunner node) => this.node = node;
+
+    private JsonElement? Run(string body)
     {
-        string Uri(string f) => new Uri(WwwrootFiles.FullPath("js/" + f)).AbsoluteUri;
+        string Uri(string f) => NodeRunner.Wwwroot("js/" + f);
         var script = FakeDom + $"\nconst S = await import('{Uri("taskedit-store.js")}'); const H = await import('{Uri("taskedit-header.js")}');"
             + $" const T = await import('{Uri("taskedit.js")}'); const A = await import('{Uri("taskedit-actions.js")}');\n{body}";
-        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        info.ArgumentList.Add("--input-type=module");
-        info.ArgumentList.Add("-e");
-        info.ArgumentList.Add(script);
-        Process? started;
-        try { started = Process.Start(info); }
-        catch (System.ComponentModel.Win32Exception) { return null; }
-        using var process = started ?? throw new InvalidOperationException("node did not start");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, error);
-        return JsonDocument.Parse(output).RootElement.Clone();
+        return node.RunJson(script);
     }
 
     [Fact]
@@ -136,31 +128,46 @@ public sealed class TaskEditLifecycleTests
     [Fact]
     public void Live_tasks_page_passes_the_task_actions_to_the_edit_shell()
     {
-        var js = File.ReadAllText(WwwrootFiles.FullPath("js/tasks.js"));
-        Assert.Contains("import { taskActions } from './taskedit-actions.js';", js);
-        // The phone task bar's back button returns to the task list.
-        Assert.Contains("{ actions: taskActions(ctx.key), imageProject: ctx.key, onBack: () => select(null) }", js);
-        Assert.Contains("renderShell(sel.id, opts)", js);
+        // The Tasks page (js/tasks.js) is rendered with a fake API on the edit route of task 2: it draws the edit shell of
+        // that task in the detail column, and on a phone the task bar's back button returns to the task list (the page
+        // hands the shell its onBack). The shell reaches the API only through the actions the page gives it.
+        var script = $$"""
+            const env = await import('{{NodeRunner.TestFile("js/page-env.mjs")}}');
+            const e = env.install({ routes: env.tasksRoutes() });
+            globalThis.matchMedia = q => ({ matches: true, media: q });
+            const tasks = await import('{{NodeRunner.Wwwroot("js/tasks.js")}}');
+            const view = e.element('div');
+            await tasks.render({ view, key: 'k', rest: ['2', 'edit'], project: {}, state: {}, go() {}, refreshState() {} });
+            await e.settle();
+            const detail = view.querySelector('[data-part="task-detail"]');
+            const shell = detail.querySelector('.te-page');
+            const before = [detail.querySelectorAll('.te-page').length, shell.getAttribute('data-task'), shell.className];
+            await view.querySelector('[data-part="te-back"]').click();
+            await e.settle();
+            console.log(JSON.stringify([before, detail.querySelectorAll('.te-page').length, e.sent.length]));
+            """;
+        var r = node.RunJson(script);
+        if (r is null) return;
+        Assert.Equal("""[[1,"2","te-page is-phone"],0,0]""", r.Value.GetRawText());
     }
 
     [Fact]
     public void Header_and_shell_stay_free_of_network_and_new_css_uses_tokens()
     {
-        foreach (var f in new[] { "taskedit-header.js", "taskedit.js", "taskedit-panel.js", "taskedit-section.js" })
-        {
-            var js = File.ReadAllText(WwwrootFiles.FullPath("js/" + f));
-            Assert.DoesNotContain("fetch(", js);
-            Assert.DoesNotContain("api.js", js);
-        }
-        var css = File.ReadAllText(WwwrootFiles.FullPath("app.css"));
-        Assert.Matches(@"\.te-error\s*\{[^}]*color: var\(--red\)", css);
-        Assert.Matches(@"\.te-title::placeholder\s*\{[^}]*color: var\(--muted\)", css);
-        Assert.Matches(@"\.te-section\.is-disabled \.te-head\s*\{[^}]*cursor: default", css);
-        foreach (var rule in new[] { ".te-error", ".te-title::placeholder", ".te-section.is-disabled" })
-        {
-            var start = css.IndexOf(rule, StringComparison.Ordinal);
-            var block = css[start..css.IndexOf('}', start)];
-            Assert.DoesNotMatch("#[0-9a-fA-F]{3,6}", block);
-        }
+        // A new task is created, its sections opened and a failed first save shown without one request of the shell's own:
+        // a fetch that counts its calls stays at zero (the page hands in the actions).
+        var r = Run("let fetched = 0; globalThis.fetch = async () => { fetched++; throw new Error('network'); };"
+            + "let n = 0; const p = T.renderShell(null, { isNew: true, actions: { create: async () => { if (n++ === 0) throw new Error('Title is too long.'); return { number: 3 }; } } });"
+            + "type(p.header, 'First'); await p.header.find('te-save').click(); const failed = p.header.find('te-error').textContent;"
+            + "await p.header.find('te-save').click(); await sec(p, 'Labels').children[0].click();"
+            + "console.log(JSON.stringify([fetched, failed, p.header.find('te-number').textContent]));");
+        if (r is not null) Assert.Equal("""[0,"Title is too long.","#3"]""", r.Value.GetRawText());
+
+        var css = CssSheet.Load();
+        Assert.Equal("var(--red)", css.Value(".te-error", "color"));
+        Assert.Equal("var(--muted)", css.Value(".te-title::placeholder", "color"));
+        Assert.Equal("default", css.Value(".te-section.is-disabled .te-head", "cursor"));
+        foreach (var selector in new[] { ".te-error", ".te-title::placeholder", ".te-section.is-disabled" })
+            Assert.Empty(css.RawColours("^" + System.Text.RegularExpressions.Regex.Escape(selector)));
     }
 }

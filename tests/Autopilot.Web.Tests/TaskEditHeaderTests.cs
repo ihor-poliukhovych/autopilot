@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace Autopilot.Web.Tests;
 
 /// <summary>Runs the change store, header and leave guard (js/taskedit-*.js) in Node on a tiny fake DOM.</summary>
-public sealed class TaskEditHeaderTests
+public sealed class TaskEditHeaderTests : IClassFixture<NodeRunner>
 {
     private const string FakeDom = """
         class Node {}
@@ -33,24 +33,16 @@ public sealed class TaskEditHeaderTests
         };
         """;
 
-    private static JsonElement? Run(string body)
+    private readonly NodeRunner node;
+
+    public TaskEditHeaderTests(NodeRunner node) => this.node = node;
+
+    private JsonElement? Run(string body)
     {
-        string Uri(string f) => new Uri(WwwrootFiles.FullPath("js/" + f)).AbsoluteUri;
+        string Uri(string f) => NodeRunner.Wwwroot("js/" + f);
         var script = FakeDom + $"\nconst S = await import('{Uri("taskedit-store.js")}'); const H = await import('{Uri("taskedit-header.js")}');"
             + $" const G = await import('{Uri("taskedit-guard.js")}'); const T = await import('{Uri("taskedit.js")}');\n{body}";
-        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        info.ArgumentList.Add("--input-type=module");
-        info.ArgumentList.Add("-e");
-        info.ArgumentList.Add(script);
-        Process? started;
-        try { started = Process.Start(info); }
-        catch (System.ComponentModel.Win32Exception) { return null; }
-        using var process = started ?? throw new InvalidOperationException("node did not start");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, error);
-        return JsonDocument.Parse(output).RootElement.Clone();
+        return node.RunJson(script);
     }
 
     private const string Mk = "const mk = () => S.createChangeStore({ title: { label: 'Title', value: 'A' }, text: { label: 'Text', value: 'x' } });\n";
@@ -146,15 +138,19 @@ public sealed class TaskEditHeaderTests
     [Fact]
     public void New_code_has_no_network_and_css_is_sticky_tokened_and_44px_on_phones()
     {
-        foreach (var f in new[] { "taskedit-store.js", "taskedit-header.js", "taskedit-guard.js" })
-        {
-            var js = File.ReadAllText(WwwrootFiles.FullPath("js/" + f));
-            Assert.DoesNotContain("fetch(", js);
-            Assert.DoesNotContain("api.js", js);
-        }
-        var css = File.ReadAllText(WwwrootFiles.FullPath("app.css"));
-        Assert.Matches(@"\.te-header\s*\{[^}]*position: sticky", css);
-        Assert.Matches(@"\.te-header\s*\{[^}]*background: var\(--surface\)", css);
-        Assert.Matches(@"@media \(max-width: 600px\)\s*\{[\s\S]*?\.te-actions button\s*\{[^}]*var\(--h-touch\)", css);
+        // The store, the header and the guard never reach the network: a fetch that counts its calls is not called while a
+        // person edits, leaves, discards and saves (the save goes to the action the page hands in).
+        var r = Run(Mk + "let fetched = 0; globalThis.fetch = async () => { fetched++; throw new Error('network'); };"
+            + "const s = mk(); const w = mkWin(); G.leaveGuard(s, { win: w, confirm: () => false }); s.set('title', 'B'); w.go('#/b'); s.discard(); H.indicatorText(s);"
+            + "let saved = 0; const p = T.renderShell(7, { store: mk(), actions: { save: async () => { saved++; return { version: 2 }; } } });"
+            + "const t = p.header.find('te-title'); t.value = 'Changed'; t.fire('input'); await p.header.find('te-save').click();"
+            + "console.log(JSON.stringify([fetched, saved]));");
+        if (r is not null) Assert.Equal("[0,1]", r.Value.GetRawText());
+
+        var css = CssSheet.Load();
+        Assert.Equal("sticky", css.Value(".te-header", "position"));
+        Assert.Equal("var(--surface)", css.Value(".te-header", "background"));
+        var touch = css.For(".te-actions button", "(max-width: 600px)").SelectMany(rule => rule.Declarations);
+        Assert.Contains(touch, d => d.Value.Contains("var(--h-touch)", StringComparison.Ordinal));
     }
 }
