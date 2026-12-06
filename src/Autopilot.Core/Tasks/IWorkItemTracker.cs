@@ -1,7 +1,7 @@
 namespace Autopilot.Core.Tasks;
 
 /// <summary>A work item as a tracker holds it.</summary>
-public sealed record TrackerItem(string ExternalId, string Title, string Body, IReadOnlyList<string> Labels, bool Closed, string? Url = null);
+public sealed record TrackerItem(string ExternalId, string Title, string Body, IReadOnlyList<string> Labels, bool Closed, string? Url = null, IReadOnlyList<TrackerComment>? Comments = null);
 
 /// <summary>A comment to show in the tracker. <see cref="Text"/> is markdown.</summary>
 public sealed record TrackerComment(string Author, string Text);

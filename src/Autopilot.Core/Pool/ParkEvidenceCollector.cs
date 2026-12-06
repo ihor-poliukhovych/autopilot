@@ -411,7 +411,7 @@ public sealed partial class ParkEvidenceCollector(GitClient git, AutopilotConfig
             var started = DateTime.UtcNow.AddSeconds(-2);
             var run = RunCommand is { } fake
                 ? await fake(command, path, ct).ConfigureAwait(false)
-                : await ShellRunner.RunAsync(command, path, TimeSpan.FromMinutes(30), GateFactsCollector.CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
+                : await ShellRunner.RunAsync(command, path, config.Gate.CommandTimeout(), GateFactsCollector.CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
             var counts = TrxTestCounts.Read(results, started);
             return run.Succeeded && counts.Total >= tests.Count && counts.Failed == 0 && counts.Skipped == 0
                 ? null

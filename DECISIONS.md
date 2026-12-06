@@ -1429,3 +1429,67 @@ now shows each as a muted "done" row with every step done and "Merged" or "Repor
 
 Consequences: the research step itself is one long agent run, so its dot stays on Research for most of the run, with
 the time beside it. The agent's single actions are not shown in the row.
+
+## D-097 An acceptance gap gets a fix round in the gate, and triage slices only past the size limits (accepted, 2026-12-05)
+
+Context: task 768 (group #767) ran as three slices, passed review and the gate with 5790 green tests, then publishing
+refused it because two acceptance tests counted as not covered. The pool master sent it back, the task was triaged
+again into four new slices and started over: about three hours of work on a second lap. The project allows 40 files
+in one round, so the slices were not needed either.
+
+Decision: the gate computes the acceptance results as before; a failed or not covered acceptance test gets the gate's
+one fix round on the same branch, also when the gate passed. The implementer gets each gap with its reason as a point
+to fix, and the reviewer reads the change again so its new status counts. Triage gets the size limits of one round in
+its prompt and plans slices only when the change would go past them.
+
+Consequences: a gap still open after the round is refused at publishing as before, and the pool's retry rules apply.
+A big task now usually runs as one implementer run and one review; it may take longer per run but saves the runs and
+test runs of the slices.
+
+## D-098 Test repositories are copied from a template built once per test host (accepted, 2026-12-06)
+
+Context: the CLI test project took 25 to 31 minutes on a loaded Windows computer, and almost all of it was starting
+`git` processes: about 11,100 per run, of which about 4,000 only set up test repositories (`git init`, config and a
+first commit, 9 calls each). Measurements are in `docs/knowledge/testing/test-repositories-from-templates.md`.
+
+Decision: `TestRepo.CreateAsync` builds each set of files once per test host in a template folder and copies the
+folder for every test. A test class does not run `git init` and a first commit itself. Rejected: more test threads (no
+gain on a saturated computer, and the limit of four protects the pool tests), a fake git for the pipeline tests, and
+merging tests.
+
+Consequences: tests that only need a repository start no process to get it; the command tests run more than twice as
+fast. Pipeline, eval and pool tests gain less because their `git` calls are the product's. Copies of one template
+share commit hashes.
+
+## D-100 A commit drops install folders and run output in one git call, and a git client reads core.longpaths once (accepted, 2026-12-06)
+
+Context: on a loaded Windows computer each `git` process takes 0.25 to 0.6 s to start, and a pipeline run starts
+about 40. A commit of a run reset install folders and run output in two `git reset` calls, and every worktree add
+read `core.longpaths` again, although nothing in Autopilot turns it off. Measurements are in
+`docs/knowledge/pipeline/git-processes-per-run.md`.
+
+Decision: one `git reset` with both pathspec lists; a pathspec that matches nothing does not fail it. A `GitClient`
+that has seen `core.longpaths` on, or turned it on, does not read it again; a new client reads it. Rejected: skipping
+the base fetch when the project has no remote, because finding that out costs a `git remote` call in every project
+that has one.
+
+Consequences: about one `git` process fewer per commit and per worktree add after the first. A person who turns
+`core.longpaths` off while a client lives is not corrected until the next client; worktree adds still pass
+`-c core.longpaths=true`.
+
+## D-099 Test databases keep their journal in memory, and the tasks page harness builds its folder once (accepted, 2026-12-06)
+
+Context: a two-minute Microsoft Defender recording on 6 Dec 2026, with pool gate runs going, showed 57,605
+real-time scans and 263 s of scan time, mostly files closed by test hosts: 15,325 scans of `.js` files (124 s), from
+the Web tests that copy the page modules into a new folder per test, and 26,511 scans of `.db-journal` files (81 s),
+from SQLite test workspaces. `git.exe` hardly appeared. Human chose a fix in the tests over antivirus exclusions.
+
+Decision: `SqliteJournal.InMemory` (internal to Autopilot.Core) makes every connection that Autopilot opens use
+`PRAGMA journal_mode=MEMORY`. Only the Core, Web and CLI test projects turn it on, in a module initializer; product
+defaults do not change, because a journal in memory can leave a database broken after a crash. `TasksHarness` copies
+the page modules, the fake DOM and the harness scripts into one folder per test host and runs every scenario there;
+the folder is read only after it is built and deleted when the host ends.
+
+Consequences: a test workspace writes no journal file, and the tasks page tests copy about 115 files once per host
+instead of per test. Other Web test classes still copy a few modules per test. A test that needs the real journal
+behaviour must turn the switch off in the `ProcessState` collection and restore it.

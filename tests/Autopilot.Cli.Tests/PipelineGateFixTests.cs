@@ -33,7 +33,13 @@ public sealed class PipelineGateFixTests
         public bool FixChangesNothing { get; set; }
         public int MaxFixRounds { get; set; } = FixRoundCap.Default;
         public StringWriter Log { get; } = new();
+
+        /// <summary>The task has one acceptance test; the reviewer reports it passed from this reviewer run on, else not covered.</summary>
+        public int AcceptanceCoveredFromReviewerRun { get; set; }
     }
+
+    private const string AcceptanceTest = "Add(2, 3) returns 5";
+    private const string AcceptanceTestName = "Adds_two_and_three";
 
     private sealed class Facts(World world) : IGateFactsCollector
     {
@@ -69,6 +75,11 @@ public sealed class PipelineGateFixTests
     private static async Task<(TestRepo Repo, AutopilotPipeline Pipeline, World World, Autopilot.Core.Runs.AgentRunStore Store)> SetupAsync(World world)
     {
         var repo = await PipelineTests.CreateProjectAsync();
+        if (world.AcceptanceCoveredFromReviewerRun > 0)
+        {
+            repo.Write(".autopilot/tasks/001-add.md", $"# Add numbers\nCalc.Add(a, b) should return a + b.\n\n## Acceptance tests\n\n- {AcceptanceTest}\n");
+        }
+
         var runner = new FakeAgentRunner((request, _) =>
         {
             switch (request.Role)
@@ -84,12 +95,24 @@ public sealed class PipelineGateFixTests
                         Directory.CreateDirectory(Path.Combine(request.WorkingDirectory, "tests"));
                         File.AppendAllText(Path.Combine(request.WorkingDirectory, "tests", "CalcTests.cs"), $"// run {world.ImplementerRuns}\n");
                         File.WriteAllText(Path.Combine(request.WorkingDirectory, "src", "Calc.cs"), $"public static class Calc {{ /* {world.ImplementerRuns} */ }}\n");
+                        if (world.AcceptanceCoveredFromReviewerRun > 0 && world.ImplementerRuns > 1)
+                        {
+                            // The fix round adds the test that proves the acceptance test.
+                            File.AppendAllText(Path.Combine(request.WorkingDirectory, "tests", "CalcTests.cs"), $"// {AcceptanceTestName}\n");
+                        }
                     }
 
                     return FakeAgentRunner.Answer(new { summary = "Done.", testsThatProveIt = new[] { "CalcTests.Add" }, doubts = Array.Empty<string>() });
                 default:
                     world.ReviewerRuns++;
                     world.Events.Add("reviewer " + world.ReviewerRuns);
+                    if (world.AcceptanceCoveredFromReviewerRun > 0)
+                    {
+                        var covered = world.ReviewerRuns >= world.AcceptanceCoveredFromReviewerRun;
+                        var results = new[] { new { acceptanceTest = AcceptanceTest, status = covered ? "passed" : "not-covered", detail = covered ? $"CalcTests.{AcceptanceTestName}" : "no test for it" } };
+                        return FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>(), notes = world.Notes, acceptanceTestResults = results });
+                    }
+
                     return world.ReviewerRuns <= world.ReviewerRequestsChanges
                         ? FakeAgentRunner.Answer(new { verdict = "request-changes", findings = world.Findings, notes = world.Notes })
                         : FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>(), notes = world.Notes });
@@ -303,6 +326,51 @@ public sealed class PipelineGateFixTests
         Assert.True(await repo.Git.IsAncestorAsync(green, branch));
         // The kept branch still has the broken commit.
         Assert.Contains("src/Broken.cs", await repo.GitAsync("ls-tree", "-r", "--name-only", branch + "-attempt-1"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_acceptance_test_not_covered_after_a_passed_gate_gets_a_fix_round_instead_of_a_refused_publish()
+    {
+        // Task 768: the gate passed, then publishing refused two "not covered" acceptance tests and the task started over.
+        var (repo, pipeline, world, store) = await SetupAsync(new World { AcceptanceCoveredFromReviewerRun = 2 });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(["implementer 1", "reviewer 1", "gate", "implementer 2", "reviewer 2", "gate"], world.Events);
+        Assert.Contains($"Acceptance test not-covered: {AcceptanceTest}", world.ImplementerPrompts[1], StringComparison.Ordinal);
+        var gate = Assert.Single(store.ForTask("001"), r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate);
+        Assert.Equal("fixed-after-acceptance", gate.Outcome);
+    }
+
+    [Fact]
+    public async Task An_acceptance_test_still_not_covered_after_its_round_is_refused_at_publishing_as_before()
+    {
+        var (repo, pipeline, world, _) = await SetupAsync(new World { AcceptanceCoveredFromReviewerRun = 100 });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Failed, result.Outcome);
+        Assert.Contains("not-covered: " + AcceptanceTest, result.Message, StringComparison.Ordinal);
+        // One fix round only, then the gate decides and publishing refuses as before.
+        Assert.Equal(["implementer 1", "reviewer 1", "gate", "implementer 2", "reviewer 2", "gate"], world.Events);
+    }
+
+    [Fact]
+    public void Classify_gives_a_passed_gate_a_round_only_for_acceptance_gaps()
+    {
+        var passed = new GateDecision(GateOutcome.Passed, []);
+
+        var fix = GateFix.Classify(passed, null, ["Acceptance test not-covered: a"]);
+
+        Assert.NotNull(fix);
+        Assert.True(fix.HasAcceptanceGaps);
+        Assert.Null(fix.FailedCheck);
+        Assert.Null(GateFix.Classify(passed, null, []));
+        Assert.Equal(["Acceptance test not-covered: b (no test)", "Acceptance test failed: c"],
+            GateFix.GapsOf([new AtResult("a", AtStatus.Passed, "T"), new AtResult("b", AtStatus.NotCovered, "no test"), new AtResult("c", AtStatus.Failed, null), new AtResult("d", AtStatus.Manual, "by hand")]));
     }
 
     [Fact]

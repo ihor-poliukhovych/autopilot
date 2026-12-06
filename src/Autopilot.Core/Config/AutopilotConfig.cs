@@ -147,6 +147,9 @@ public sealed record AutopilotConfig
     /// <summary>The Spec step: how a UI task is recognised, and whether the step runs at all.</summary>
     public SpecConfig Spec { get; init; } = new();
 
+    /// <summary>The optional model step that words the review guide of a draft pull request.</summary>
+    public ReviewGuideConfig ReviewGuide { get; init; } = new();
+
     public ModulesConfig Modules { get; init; } = new();
 
     /// <summary>The optional second-opinion reviewer: off by default.</summary>
@@ -323,6 +326,9 @@ public sealed record RolesConfig
     /// <summary>The Spec step's agent: writes the mockup file of a task and nothing else.</summary>
     public RoleConfig Spec { get; init; } = RoleConfig.SpecDefault;
 
+    /// <summary>The review-guide wording agent: gets facts in the prompt, needs no tool, returns prose only.</summary>
+    public RoleConfig ReviewGuide { get; init; } = RoleConfig.ReviewGuideDefault;
+
     public RoleConfig For(AgentRole role) => role switch
     {
         AgentRole.Triage => Triage,
@@ -331,6 +337,7 @@ public sealed record RolesConfig
         AgentRole.RedTest => RedTest,
         AgentRole.Research => Research,
         AgentRole.Spec => Spec,
+        AgentRole.ReviewGuide => ReviewGuide,
         _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
     };
 }
@@ -420,6 +427,13 @@ public sealed record RoleConfig
         AllowedTools = ["Read", "Grep", "Glob", "Write"],
     };
 
+    /// <summary>Read only, and a few calls: the facts are in the prompt, so the agent has nothing to look up.</summary>
+    public static RoleConfig ReviewGuideDefault { get; } = new()
+    {
+        MaxToolCalls = 5,
+        AllowedTools = ["Read"],
+    };
+
     public static RoleConfig ReviewerDefault { get; } = new()
     {
         MaxToolCalls = 40,
@@ -436,6 +450,13 @@ public enum AgentRole
     RedTest,
     Research,
     Spec,
+    ReviewGuide,
+}
+
+/// <summary>The review-guide wording step. Off by default; the guide's files and facts are always chosen by code.</summary>
+public sealed record ReviewGuideConfig
+{
+    public bool Enabled { get; init; }
 }
 
 /// <summary>

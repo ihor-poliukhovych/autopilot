@@ -299,7 +299,7 @@ public sealed class IntegrationService(
                 {
                     SaveCheckLog(checkLogPath, message, retry.Message);
                     var errors = FirstErrorLines(message);
-                    return new IntegrationResult(false, $"Build or tests failed after merging task {workItemId} into {branch}; the merge was undone. {(errors.Length > 0 ? errors : message)}");
+                    return new IntegrationResult(false, $"Build or tests failed after merging task {workItemId} into {branch}; the merge was undone. {Facts.GateTimeout.Reason(message) ?? (errors.Length > 0 ? errors : message)}");
                 }
             }
 
@@ -644,7 +644,13 @@ public sealed class IntegrationService(
 
         foreach (var (name, command) in new[] { ("build", config.Commands.Build), ("test", config.Commands.Test) })
         {
-            var result = await ShellRunner.RunAsync(command, path, TimeSpan.FromMinutes(30), null, ct, config.PassEnvironment).ConfigureAwait(false);
+            var timeout = config.Gate.CommandTimeout();
+            var result = await ShellRunner.RunAsync(command, path, timeout, null, ct, config.PassEnvironment).ConfigureAwait(false);
+            if (result.TimedOut)
+            {
+                return (false, $"{Facts.GateTimeout.Message(timeout, $"the merged branch ({name})")}\n{result.StandardOutput}\n{result.StandardError}".Trim());
+            }
+
             if (!result.Succeeded)
             {
                 return (false, $"The {name} command failed (exit code {result.ExitCode}).\n{result.StandardOutput}\n{result.StandardError}".Trim());

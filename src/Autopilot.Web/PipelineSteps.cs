@@ -11,7 +11,7 @@ public static class DotState
     public const string Current = "current";
     public const string Problem = "problem";
 
-    /// <summary>Stopped by a usage limit: shown in the amber pause style, not as a problem.</summary>
+    /// <summary>Stopped by a usage limit or a gate timeout (the machine, not the task): shown in the amber pause style, not as a problem.</summary>
     public const string Paused = "paused";
 }
 
@@ -69,7 +69,11 @@ public sealed record PipelineLogGroup(string Stage, string? From, string? To, IR
 /// it started while it runs (the page counts the time from there). <paramref name="Seconds"/> is the length of a finished
 /// step in seconds, for the total of the collapsed Implement line.
 /// </summary>
-public sealed record PipelineSubStep(string Name, string State, string? Time = null, DateTimeOffset? Since = null, int? Seconds = null, string? Note = null, string? Hint = null);
+/// <param name="Note">A short reason in plain words for a chip that did not pass on its merits, for example "gate timed out, not judged" or "fixed after review".</param>
+/// <param name="Hint">A longer explanation of the note, shown in the chip's title.</param>
+/// <param name="Attempt">For an Implement chip: the number of the attempt it belongs to, counted 1, 2... in the order the task's
+/// pipeline runs happened (a new pool run, or a new attempt within one). Null for the chips of other stages.</param>
+public sealed record PipelineSubStep(string Name, string State, string? Time = null, DateTimeOffset? Since = null, int? Seconds = null, string? Note = null, string? Hint = null, int? Attempt = null);
 
 /// <summary>One stage node of the detail stepper: its state follows the dot (null in a live overlay: keep the dot), plus its sub-steps.</summary>
 public sealed record PipelineStage(string Step, string? State, IReadOnlyList<PipelineSubStep> SubSteps);
