@@ -83,74 +83,30 @@ public sealed class TaskEditTriageTests
     }
 
     [Fact]
-    public void Triage_again_on_a_saved_task_calls_onTriage_with_no_prompt()
+    public void Stale_triage_shows_the_banner_and_the_dot_and_has_no_run_buttons()
     {
         var r = Run(Setup + """
-            let triaged = 0, asked = 0;
-            const el = m.TriageCard({ triage: verdict('agent-ready'), onTriage: () => { triaged++; }, prompt: async () => { asked++; return true; } });
-            const b = btn(el, 'te-triage-again'); b.click(); await tick();
-            console.log(JSON.stringify([b.textContent, triaged, asked]));
+            let dotStates = [];
+            const el = m.TriageCard({ triage: verdict('agent-ready'), textChangedAt: now, onStale: s => dotStates.push(s) });
+            console.log(JSON.stringify([texts(el, 'te-stale'), dotStates, all(el).filter(e => e.tagName === 'button').length]));
             """);
         if (r is null) return;
-        Assert.Equal("""["Triage again",1,0]""", Json(r));
+        Assert.Equal("""[["Triage is stale"],[true],0]""", Json(r));
     }
 
     [Fact]
-    public void Stale_triage_shows_banner_and_dot_disables_Add_to_pool_and_offers_Add_anyway()
+    public void Fresh_triage_has_no_banner_no_dot_and_no_buttons_in_any_state()
     {
         var r = Run(Setup + """
-            let anyway = 0, pool = 0, dotStates = [];
-            const el = m.TriageCard({ triage: verdict('agent-ready'), textChangedAt: now, onAddAnyway: () => anyway++, onAddToPool: () => pool++, onStale: s => dotStates.push(s) });
-            btn(el, 'te-add-pool').click(); btn(el, 'te-add-anyway').click();
-            console.log(JSON.stringify([texts(el, 'te-stale'), dotStates, btn(el, 'te-add-pool').disabled, texts(el, 'te-pool-warn').length, texts(el, 'te-add-anyway'), anyway, pool]));
-            """);
-        if (r is null) return;
-        Assert.Equal("""[["Triage is stale"],[true],true,1,["Add anyway"],1,0]""", Json(r));
-    }
-
-    [Fact]
-    public void Fresh_triage_has_no_banner_no_dot_and_Add_to_pool_is_enabled()
-    {
-        var r = Run(Setup + """
-            let pool = 0;
-            const el = m.TriageCard({ triage: verdict('agent-ready'), textChangedAt: new Date(Date.now() - 86400e3).toISOString(), onAddToPool: () => pool++ });
-            btn(el, 'te-add-pool').click();
+            const fresh = m.TriageCard({ triage: verdict('agent-ready'), textChangedAt: new Date(Date.now() - 86400e3).toISOString() });
+            const none = m.TriageCard({});
             const panel = p.sidePanel({ triage: { triage: verdict('agent-ready') } });
             const stale = p.sidePanel({ triage: { triage: verdict('agent-ready'), textChangedAt: now } });
             const dot = pnl => cls(pnl.sections.Triage, 'te-dot')[0].hidden;
-            console.log(JSON.stringify([cls(el, 'te-stale').length, cls(el, 'te-add-anyway').length, btn(el, 'te-add-pool').disabled, pool, dot(panel), dot(stale)]));
+            const buttons = el => all(el).filter(e => e.tagName === 'button').length;
+            console.log(JSON.stringify([cls(fresh, 'te-stale').length, buttons(fresh), buttons(none), dot(panel), dot(stale)]));
             """);
         if (r is null) return;
-        Assert.Equal("""[0,0,false,1,true,false]""", Json(r));
-    }
-
-    [Fact]
-    public void Triage_on_unsaved_changes_asks_Save_first_and_Save_and_triage_saves_then_triages()
-    {
-        var r = Run(Setup + """
-            const log = []; let prompts = [];
-            const mk = answer => m.TriageCard({ triage: verdict('agent-ready'), dirty: true,
-              onSave: async () => { log.push('save'); }, onTriage: async () => { log.push('triage'); },
-              prompt: async o => { prompts.push([o.title, o.confirm, o.cancel]); return answer; } });
-            const yes = mk(true); btn(yes, 'te-triage-again').click(); await tick();
-            const afterYes = log.slice();
-            const no = mk(false); btn(no, 'te-triage-again').click(); await tick();
-            console.log(JSON.stringify([prompts[0], afterYes, log]));
-            """);
-        if (r is null) return;
-        Assert.Equal("""[["Save first?","Save and triage","Cancel"],["save","triage"],["save","triage"]]""", Json(r));
-    }
-
-    [Fact]
-    public void Triage_controls_work_in_a_tracker_project_where_text_is_read_only()
-    {
-        var r = Run(Setup + """
-            let n = 0;
-            const el = p.sidePanel({ labels: ['ui'], readOnly: true, triage: { triage: verdict('needs-human'), onTriage: () => n++ } });
-            btn(el.triageCard, 'te-triage-again').click(); await tick();
-            console.log(JSON.stringify([n, btn(el.triageCard, 'te-triage-again').disabled, btn(el.triageCard, 'te-add-pool').disabled]));
-            """);
-        if (r is null) return;
-        Assert.Equal("""[1,false,false]""", Json(r));
+        Assert.Equal("""[0,0,0,true,false]""", Json(r));
     }
 }

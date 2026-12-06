@@ -37,15 +37,11 @@ export function changedMarkers(changedFields = []) {
 }
 
 /**
- * Items of the More bottom sheet, in order: Add to pool, Triage again, Close task (Reopen task when closed),
- * and Open in tracker only for tracker projects. Each item is { id, label }.
+ * Items of the More bottom sheet: only Open in tracker, and only for tracker projects. The run actions are the
+ * next-step bar of the task panel (D-087). Each item is { id, label }.
  */
-export function moreItems({ tracker = false, closed = false } = {}) {
-  const items = [
-    { id: 'add-pool', label: 'Add to pool' },
-    { id: 'triage', label: 'Triage again' },
-    { id: 'close', label: tracker ? 'Close in tracker' : closed ? 'Reopen task' : 'Close task' },
-  ];
+export function moreItems({ tracker = false } = {}) {
+  const items = [];
   if (tracker) items.push({ id: 'tracker', label: 'Open in tracker' });
   return items;
 }
@@ -54,8 +50,8 @@ export function moreItems({ tracker = false, closed = false } = {}) {
  * Phone layout of the task edit page (single column). `head` is the header from taskedit-header.js (built with
  * `multiline`); its number, state pill, unsaved note, title, error, Discard and Save are placed here and keep working.
  * Builds a task bar (back, number, pill, unsaved), the title, the accordion (Text = `editor`, then the `panel`
- * sections), a second accordion (History, Comments), a sticky bottom bar (Discard, Triage, Save, More) and the More
- * sheet. Triage, Add to pool and Close use the header buttons, so the same rules (disabled, confirm) apply.
+ * sections), a second accordion (History, Comments), a sticky bottom bar (Discard, Save; a tracker project has Open in
+ * tracker and More instead) and the More sheet.
  * `tracker` adds Open in tracker (a link to `trackerUrl`). `markers` adds error / changed markers per section.
  * Returns { top, body, bar, sheet, sections, openSheet(), closeSheet(), sync() }.
  */
@@ -88,11 +84,10 @@ export function phoneLayout({ head, store, editor, panel, history, comments, spe
   const second = h('div', { class: 'te-accordion', 'data-part': 'te-accordion-2' }, ...(spec ? [sections.Spec] : []), sections.History, sections.Comments);
   const body = h('div', { class: 'te-phone-body' }, titleRow, accordion, second);
 
-  const triage = h('button', { type: 'button', class: 'te-bar-triage', 'data-part': 'te-bar-triage', onclick: () => p.triage.click() }, 'Triage');
   const more = h('button', { type: 'button', class: 'te-more', 'data-part': 'te-more', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' }, 'More');
   // Tracker projects have no Save or Discard: the primary action is the link to the tracker.
   const bar = h('div', { class: 'te-bottombar', 'data-part': 'te-bottombar' },
-    ...(tracker ? [triage, p.tracker, more] : [p.discard, triage, p.save, more]));
+    ...(tracker ? [p.tracker, more] : [p.discard, p.save]));
 
   const list = h('div', { class: 'te-sheet-list' });
   const cancel = h('button', { type: 'button', class: 'te-sheet-cancel', 'data-part': 'te-sheet-cancel' }, 'Cancel');
@@ -102,22 +97,13 @@ export function phoneLayout({ head, store, editor, panel, history, comments, spe
   const sheet = h('div', { class: 'te-sheet-layer', 'data-part': 'te-sheet-layer' }, backdrop, panelEl);
   sheet.hidden = true;
 
-  const run = { 'add-pool': () => p.pool.click(), triage: () => p.triage.click(), close: () => p.close.click() };
-  const source = { 'add-pool': p.pool, triage: p.triage, close: p.close };
   const closeSheet = () => { sheet.hidden = true; more.setAttribute('aria-expanded', 'false'); };
   const fill = () => {
     list.replaceChildren();
-    for (const item of moreItems({ tracker, closed: head.mode.state === 'closed' })) {
-      let el;
-      if (item.id === 'tracker') {
-        el = h('a', { class: 'te-sheet-item', 'data-part': 'te-sheet-tracker', href: trackerUrl || undefined, target: '_blank', rel: 'noopener' }, item.label);
-        if (!trackerUrl) el.setAttribute('aria-disabled', 'true');
-        el.addEventListener('click', () => closeSheet());
-      } else {
-        el = h('button', { type: 'button', class: 'te-sheet-item', 'data-part': 'te-sheet-' + item.id,
-          onclick: async () => { closeSheet(); await run[item.id](); } }, item.label);
-        el.disabled = !!source[item.id].disabled || !!source[item.id].hidden;
-      }
+    for (const item of moreItems({ tracker })) {
+      const el = h('a', { class: 'te-sheet-item', 'data-part': 'te-sheet-tracker', href: trackerUrl || undefined, target: '_blank', rel: 'noopener' }, item.label);
+      if (!trackerUrl) el.setAttribute('aria-disabled', 'true');
+      el.addEventListener('click', () => closeSheet());
       list.append(el);
     }
   };
@@ -132,10 +118,8 @@ export function phoneLayout({ head, store, editor, panel, history, comments, spe
   backdrop.addEventListener('click', closeSheet);
   sheet.addEventListener('keydown', ev => { if (ev?.key === 'Escape') closeSheet(); });
 
-  const sync = () => { triage.disabled = !!p.triage.disabled || !!p.triage.hidden; };
+  const sync = () => {};
   const setState = head.setState;
-  head.setState = s => { setState(s); sync(); if (!sheet.hidden) fill(); };
-  store.subscribe(sync);
-  sync();
+  head.setState = s => { setState(s); if (!sheet.hidden) fill(); };
   return { top, body, bar, sheet, sections, openSheet, closeSheet, sync };
 }
