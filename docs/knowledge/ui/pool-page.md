@@ -54,7 +54,7 @@ task, with `PoolWaiting.ClassifyQueue` and `Count` over its parked records, agen
 answer. At or above the limit the task stays queued (not parked) with a slot wait text that starts with
 `PoolWaiting.ReviewLimitPrefix`; `Classify` puts it in the `pool` group with code `review-limit`, so a held task does
 not count itself. Running tasks finish and merge. The count is read again on each pass, so queued tasks start in the
-same run once it falls below the limit; a run with nothing running ends and leaves them queued (ADR 0048). A wrong
+same run once it falls below the limit; a run with nothing running ends and leaves them queued (ADR 0050). A wrong
 group for a new park reason therefore also stops or frees the pool.
 
 ## The estimate (#525)

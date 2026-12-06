@@ -72,6 +72,9 @@ public sealed record ProjectDraft
 
     public string Trust { get; init; } = TrustLevels.Ask;
 
+    /// <summary>The id of the project's pipeline (config key <c>pipeline</c>). An unknown id is refused when saving.</summary>
+    public string Pipeline { get; init; } = Autopilot.Core.Pipeline.PipelineRegistry.DefaultId;
+
     /// <summary>Which of the repository's own agent assets a run may see: none (the default), rules or rules+skills.</summary>
     public string RepoAssets { get; init; } = Core.Config.RepoAssets.None;
 
@@ -119,6 +122,7 @@ public sealed record ProjectDraft
             CommitTemplate = config.CommitTemplate,
             PrTitleTemplate = config.PrTitleTemplate,
             Trust = config.Trust,
+            Pipeline = config.Pipeline,
             RepoAssets = config.RepoAssets,
         };
     }
@@ -185,6 +189,7 @@ public sealed record ProjectDraft
             CommitTemplate = CommitTemplate is null ? current.CommitTemplate : Template(CommitTemplate),
             PrTitleTemplate = PrTitleTemplate is null ? current.PrTitleTemplate : Template(PrTitleTemplate),
             Trust = Trust,
+            Pipeline = Pipeline?.Trim() ?? string.Empty,
             RepoAssets = RepoAssets,
             Gate = current.Gate with
             {

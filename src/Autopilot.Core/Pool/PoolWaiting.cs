@@ -90,7 +90,9 @@ public static partial class PoolWaiting
             return OfParked(id, parked);
         }
 
-        if (agentFailure is not null)
+        // A failure the running pool will try again (its slot says "waiting") is not a person's matter: the record stays until
+        // the task starts, so the queue showed "Needs a person" for tasks only waiting for a free slot (769-771, 5 Dec).
+        if (agentFailure is not null && slot is not { State: "waiting" })
         {
             return new(id, PoolWaitGroup.You, PoolWaitCodes.AgentFailed, null, "failed to start");
         }

@@ -23,9 +23,12 @@ Every finding must carry evidence, or code drops it:
 - `fix`: how to fix it, in one sentence.
 - `severity`: `blocker` (the change breaks the work item or security), `major` (wrong behaviour, a missing acceptance criterion, a broken test) or `minor` (a small real defect that does not block). At most 5 blocker or major findings count per round, so list the most important first.
 
+A problem that was already in the code before this change is not a finding, even if it is serious: put it under `preExisting`. It never blocks the change.
+
 Say `approve` when there is no blocker or major finding and you are confident the change is correct and complete. Say `request-changes` when there is at least one blocker or major finding, or when you cannot tell whether the change is correct (then say in a finding what you could not check, with the file and line you could not check). Do not say `request-changes` because of minor findings or notes.
 
 Answer only with the JSON object the schema asks for:
 - `verdict`: `approve` or `request-changes`.
 - `findings`: the findings as objects (`severity`, `file`, `line`, `text`, `scenario` or `ruleId`, `fix`). Empty when you approve and found nothing.
 - `notes`: other remarks, each one sentence with the file it is about. They go into the draft for the person and do not block the change. Nothing a linter covers.
+- `preExisting` (optional): problems that came before this change, one sentence each with the file. Not blocking.
