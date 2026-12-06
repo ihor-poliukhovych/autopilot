@@ -488,6 +488,11 @@ public static class ConfigLoader
             problems.Add($"pool.selfCheckMinutes is {pool.SelfCheckMinutes}. Use a number of {PoolConfig.MinSelfCheckMinutes} or more.");
         }
 
+        if (pool.MaxWaitingForYou < 0)
+        {
+            problems.Add($"pool.maxWaitingForYou is {pool.MaxWaitingForYou}. Use 0 (off) or a positive number.");
+        }
+
         if (!PoolOverlapModes.All.Contains(pool.Overlap ?? string.Empty, StringComparer.OrdinalIgnoreCase))
         {
             problems.Add($"pool.overlap is \"{pool.Overlap}\". Use one of: {string.Join(", ", PoolOverlapModes.All)}.");
