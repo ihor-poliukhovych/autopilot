@@ -303,6 +303,8 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot ui require-key`: Ask for a key before the UI answers (for shared machines)
 - `autopilot intake`: Take in work from outside. Reads only; nothing is written to the source.
   - `autopilot intake github`: Turn the open GitHub issues of intake.github.repository (with the configured labels) into tasks in the Inbox. Safe to repeat: an imported issue is never imported twice.
+- `autopilot adr`: Architecture decision record numbers
+  - `autopilot adr next`: Print the next free ADR number (four digits) or decision number and mark it as taken. Use it instead of guessing a number.
 - `autopilot kb`: Search the project knowledge base
   - `autopilot kb index`: Rebuild the knowledge base search index
   - `autopilot kb search`: Search the knowledge base; prints ranked chunks with the path and a snippet
