@@ -44,6 +44,14 @@ A panel does not show every action at once. It shows where the task is and the o
 
 Close task is primary only when the task is merged. In every other state it waits in ⋯ with its confirm.
 
+## Code
+
+`js/nextbar.js`: `barModel(next, item)` is the pure state-to-bar table, `nextBar(key, item, next, ctx)` draws it.
+`detailPanel` in `pipeline.js` calls it once under the title and meta line, outside the tab content, with the `next`
+from `nextState` (states: not-triaged, triaging, agent-ready, stale, needs-human, pool-stopped, queued, running, merged,
+closed). Merged is the card status pill "Merged". Stop of a job goes through `stop()` (confirm); a pool slot pauses the
+pool now. Tests: `NextBarTests`.
+
 ## The group panel
 
 - The bar says the group's progress: "2 of 4 ready · 1 merged · 1 waits on you", with a thin bar of the same parts

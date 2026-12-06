@@ -706,8 +706,7 @@ export function editTaskForm({ key, task, onSaved, onCancel }) {
 }
 
 /**
- * The Task tab of the shared panel (#572): the actions (Edit, Triage again, Close task, and Start / Add to pool), the
- * facts (state and triage, labels, parent, depends on, created and updated), the triage notes, the description, the
+ * The Task tab of the shared panel (#572): the facts (state and triage, labels, parent, depends on, created and updated), the triage notes, the description, the
  * comments and the history. Used by the Tasks page and, through the same panel, the Pipeline page.
  * opts: inPanel (the panel shows number and title), titles (Map id -> title), open(id) to open a linked task here.
  */
@@ -733,25 +732,15 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
     }
     const t = detail.task;
     const tr = detail.triage;
-    const job = detail.triageJob;
     const pill = triagePill({ triage: tr });
     const deps = dependsOn(t.labels);
     const shownLabels = plainLabels(t.labels);
     const comment = h('textarea', { rows: 3, placeholder: 'Write a comment', 'aria-label': 'Comment' });
-    const act = async (button, path, done) => busy(button, async () => { try { await post(`${base(key)}/tasks/${encodeURIComponent(t.number)}/${path}`); toast(done); await load(); } catch (e) { toast(e.message, true); } });
     const fact = (label, ...value) => [h('dt', {}, label), h('dd', {}, ...value)];
     const { story, items: atItems } = parseAcceptance(t.body);
     clear(holder);
     append(holder, [
       inPanel ? null : h('h1', {}, `#${t.number} ${t.title}`),
-      h('div', { class: 'task-acts', 'data-part': 'task-actions' },
-        t.closed ? null : h('button', { type: 'button', class: 'link', onclick: ev => act(ev.currentTarget, 'start', 'Started. Follow it on the Pipeline page.') }, 'Start now'),
-        t.closed ? null : h('button', { type: 'button', class: 'link', onclick: async ev => { await busy(ev.currentTarget, async () => { try { await post(`${base(key)}/pool`, { id: t.id }); toast('Added to the pool.'); } catch (e) { toast(e.message, true); } }); } }, 'Add to pool'),
-        h('span', { class: 'task-acts-end' },
-          h('button', { type: 'button', class: 'sm', 'data-action': 'edit-task', 'aria-expanded': String(editing), onclick: () => { editing = !editing; load(); } }, 'Edit'),
-          t.closed ? null : h('button', { type: 'button', class: 'sm', 'data-action': 'triage-task', disabled: job?.isActive, onclick: ev => startTriage(ev.currentTarget, key, t.id, load) }, tr ? 'Triage again' : 'Triage'),
-          h('button', { type: 'button', class: t.closed ? 'sm' : 'sm danger', 'data-action': t.closed ? 'reopen-task' : 'close-task',
-            onclick: ev => act(ev.currentTarget, t.closed ? 'reopen' : 'close', t.closed ? 'Task reopened.' : 'Task closed.') }, t.closed ? 'Reopen' : 'Close task'))),
       h('dl', { class: 'tfacts', 'data-part': 'task-facts' },
         fact('State', t.state, ' · ', h('span', { class: `tt-tri ${pill.cls}` }, h('i', { 'aria-hidden': 'true' }), pill.text),
           tr && tr.stale ? h('span', { class: 'tt-stale-inline' }, tr.rulesChanged ? ' stale: the triage rules changed since triage' : ' stale: the text changed since triage') : null),

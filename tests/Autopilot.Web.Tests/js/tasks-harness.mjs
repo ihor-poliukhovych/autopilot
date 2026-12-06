@@ -196,7 +196,8 @@ switch (scenario) {
     const { view, stop } = await mount(['2']);
     const tabsOf = () => view.querySelectorAll('.ptab').map(b => b.getAttribute('data-tab'));
     const selected = view.querySelectorAll('.ptab').find(b => b.getAttribute('aria-selected') === 'true')?.getAttribute('data-tab');
-    const hasForm = view.querySelectorAll('.task-acts').some(c => c.textContent.includes('Edit'));
+    // D-087: the run actions moved to the next-step bar; the Task tab itself is there and has no action row.
+    const hasForm = view.querySelectorAll('.task-tab').length > 0 && view.querySelectorAll('.task-acts').length === 0;
     const panels = view.querySelectorAll('.pdetail').length;
     const tabs = tabsOf();
     view.querySelectorAll('.tt-item')[0].fire('click'); await settle();
@@ -271,12 +272,13 @@ switch (scenario) {
     const facts = view.querySelectorAll('.tfacts')[0];
     const dts = walk(facts).filter(e => e.tagName === 'dt').map(e => e.textContent);
     const dds = walk(facts).filter(e => e.tagName === 'dd').map(e => e.textContent);
-    const actions = view.querySelectorAll('.task-acts')[0];
+    const actions = view.querySelectorAll('.task-tab')[0];
     const buttons = walk(actions).filter(e => e.tagName === 'button').map(b => b.textContent);
     const body = view.querySelectorAll('.task-body')[0]?.textContent;
     const comments = view.querySelectorAll('.task-sec').map(e => e.textContent);
     const formBefore = view.querySelectorAll('.task-edit').length;
-    walk(actions).find(e => e.getAttribute('data-action') === 'edit-task').fire('click'); await settle();
+    // The form opens from the description's own Edit / Add acceptance tests button (the Edit pencil is its own task).
+    walk(actions).find(e => ['edit-at', 'add-at'].includes(e.getAttribute('data-action'))).fire('click'); await settle();
     const form = view.querySelectorAll('.task-edit')[0];
     const formText = form ? form.textContent : '';
     stop();
@@ -310,7 +312,7 @@ switch (scenario) {
     state.rich = true;
     state.body = 'Story text.\n\n## Acceptance tests\n\n- given a, when b, then c\n';
     const { view, stop } = await mount(['2']);
-    walk(view).find(e => e.getAttribute('data-action') === 'edit-task').fire('click'); await settle();
+    walk(view).find(e => ['edit-at', 'add-at'].includes(e.getAttribute('data-action'))).fire('click'); await settle();
     const form = view.querySelectorAll('.task-edit')[0];
     const part = p => walk(form).find(e => e.getAttribute('data-part') === p);
     const textareas = walk(form).filter(e => e.tagName === 'textarea');

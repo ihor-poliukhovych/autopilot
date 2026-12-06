@@ -44,13 +44,12 @@ public sealed class PipelineJobPanelTests
 
         const active = { job: { id: 'job-7', workItemId: 5, isActive: true, status: 'running', step: 'Implement', startedAt: new Date().toISOString() }, logTail: 'compiling...' };
         const section = jobSection('proj one', active, async () => {});
-        const stopBtn = section && find(section, e => e.attrs['data-action'] === 'stop-job')[0];
         const shown = section ? {
           id: text(find(section, e => e.attrs['data-row'] === 'job-id')[0]),
           step: text(find(section, e => e.attrs['data-row'] === 'job-step')[0]),
           started: text(find(section, e => e.attrs['data-row'] === 'job-started')[0]),
           log: text(find(section, e => e.attrs['data-row'] === 'job-log')[0]),
-          stopText: text(stopBtn),
+          sectionStops: find(section, e => e.attrs['data-action'] === 'stop-job').length,
         } : null;
         const noEntry = jobSection('p', undefined, () => {});
         const finished = jobSection('p', { job: { id: 'j', workItemId: 5, isActive: false, status: 'succeeded' }, logTail: 'x' }, () => {});
@@ -67,6 +66,9 @@ public sealed class PipelineJobPanelTests
         const ids = p => find(p, e => e.attrs['data-row'] === 'job-id').map(text);
         const stopsIn = p => find(p, e => e.attrs['data-action'] === 'stop-job').length;
         const p5 = panelFor(5), p6 = panelFor(6), p7 = panelFor(7);
+        // D-087: Stop is on the next-step bar of the panel, not in the job section.
+        const stopBtn = find(p5, e => e.attrs['data-action'] === 'stop-job')[0];
+        shown.stopText = text(stopBtn);
         const panel = { forTask: jobsForTask(all, '5').map(e => e.job.id), ids5: ids(p5), stops5: stopsIn(p5), ids6: ids(p6), ids7: ids(p7),
           none7: find(p7, e => e.attrs['data-part'] === 'jobs').length };
 
@@ -114,7 +116,7 @@ public sealed class PipelineJobPanelTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "taskquestions.js" })
+            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "ui.js", "pipeline-list.js", "nextbar.js","task-row.js", "stepdots.js", "taskquestions.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
