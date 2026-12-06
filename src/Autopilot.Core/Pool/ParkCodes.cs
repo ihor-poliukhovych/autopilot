@@ -130,6 +130,12 @@ public enum ParkCode
     /// not fix it (ADR 0052). Another agent round would repeat it, so a person decides; the re-check never puts it back.
     /// </summary>
     FindingStands,
+
+    /// <summary>
+    /// The tests that failed after the base branch was merged into a continued branch are in files the task did not touch,
+    /// and they fail the same way on a clean base worktree (ADR 0059). A retry cannot fix the base, so a person does.
+    /// </summary>
+    BaseRed,
 }
 
 /// <summary>
@@ -187,6 +193,8 @@ public static class ParkCodes
         [ParkCode.MergeWaiting] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false, EveryPark: true),
         // ADR 0052: the agents cannot close this finding, so no re-check and no retry: a person decides.
         [ParkCode.FindingStands] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
+        // ADR 0059: the base branch itself is red; no retry of the task changes that.
+        [ParkCode.BaseRed] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
     };
 
     public static ParkCodeProperties Of(ParkCode code) => Table[code];
