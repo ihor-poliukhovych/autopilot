@@ -1931,9 +1931,10 @@ public sealed class PoolRunner(
                 }
             }
         }
-        catch (Autopilot.Core.Git.BranchKeepException ex)
+        catch (Autopilot.Core.Git.BranchKeepException ex) when (!TransientLocks.Is(ex))
         {
             // Saving the earlier attempt's branch failed: a problem of the repository, not of the task. The re-check puts it back.
+            // A held git lock is not parked: it goes to WorkAsync, which tries the task again after a pause (ADR 0037).
             var reason = $"Infrastructure problem: {ex.Message}";
             return Parked(new ImplementResult(id, ImplementOutcome.Failed, reason), null, reason, ParkCode.TransientLock);
         }

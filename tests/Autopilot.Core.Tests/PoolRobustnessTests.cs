@@ -204,6 +204,21 @@ public sealed class PoolRobustnessTests : IDisposable
     }
 
     [Fact]
+    public async Task A_branch_kept_while_git_holds_a_lock_is_tried_again_after_a_pause()
+    {
+        Add("2");
+        _tasks.Faults["2"] = new Autopilot.Core.Git.BranchKeepException(
+            "autopilot/2", "autopilot/2-attempt-1", "fatal: Unable to create '/repo/.git/packed-refs.lock': File exists.");
+        _tasks.FaultTimes["2"] = 1;
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal("2", Assert.Single(result.Done).WorkItemId);
+        Assert.Empty(_state.Parked());
+        Assert.Equal([TimeSpan.FromSeconds(30)], _waits);
+    }
+
+    [Fact]
     public async Task Another_error_of_a_task_is_still_parked_at_once_without_a_pause()
     {
         Add("2");
