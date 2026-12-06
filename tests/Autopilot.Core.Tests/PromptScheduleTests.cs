@@ -194,6 +194,74 @@ public sealed class PromptScheduleTests : IDisposable
         Assert.False(BashAllowed(Assert.Single(agent.Requests), command));
     }
 
+    [Theory]
+    [InlineData("autopilot task list")]
+    [InlineData("autopilot task show 5")]
+    [InlineData("autopilot task comment 5 done")]
+    [InlineData("autopilot task close-merged --dry-run")]
+    [InlineData("autopilot list")]
+    [InlineData("autopilot pool status")]
+    [InlineData("autopilot runs --limit 5")]
+    [InlineData("autopilot intake github")]
+    [InlineData("autopilot stats")]
+    public async Task The_full_list_is_allowed_with_the_own_project_fixed(string command)
+    {
+        var store = Store();
+        store.Add(Hello());
+        var agent = new FakeAgent((_, _) => Task.FromResult(Ok("Hello!")));
+
+        await CliRunner(store, agent).RunAsync(store.Get("hello")!, false, default);
+
+        var request = Assert.Single(agent.Requests);
+        var parts = command.Split(' ');
+        var prefix = string.Join(' ', parts.Take(command.StartsWith("autopilot task", StringComparison.Ordinal) || command.StartsWith("autopilot pool", StringComparison.Ordinal) || command.StartsWith("autopilot intake", StringComparison.Ordinal) ? 3 : 2));
+        var rest = string.Join(' ', parts.Skip(prefix.Split(' ').Length));
+        var withProject = $"{prefix} --project demo {rest}".Trim();
+        Assert.True(BashAllowed(request, $"{prefix} --project demo" + (rest.Length == 0 ? "" : " " + rest)), withProject);
+        Assert.False(BashAllowed(request, command + " --project other"));
+        Assert.False(BashAllowed(request, command + " --project=other"));
+        Assert.False(BashAllowed(request, command + " --project demo --project other"));
+    }
+
+    [Theory]
+    [InlineData("autopilot pool run --project demo")]
+    [InlineData("autopilot pool run")]
+    [InlineData("autopilot task close 5 --project demo")]
+    [InlineData("autopilot task close 5")]
+    [InlineData("autopilot task list --project demo $(whoami)")]
+    [InlineData("autopilot task list --project demo | cat")]
+    [InlineData("autopilot task list --project demo && autopilot pool run --project demo")]
+    [InlineData("autopilot stats --project demo \"x\"")]
+    public async Task The_pool_run_and_task_close_and_shell_metacharacters_are_denied(string command)
+    {
+        var store = Store();
+        store.Add(Hello());
+        var agent = new FakeAgent((_, _) => Task.FromResult(Ok("Hello!")));
+
+        await CliRunner(store, agent).RunAsync(store.Get("hello")!, false, default);
+
+        Assert.False(BashAllowed(Assert.Single(agent.Requests), command));
+    }
+
+    [Fact]
+    public async Task The_allowed_cli_lines_are_exactly_the_nine_commands_each_with_the_project()
+    {
+        var store = Store();
+        store.Add(Hello());
+        var agent = new FakeAgent((_, _) => Task.FromResult(Ok("Hello!")));
+
+        await CliRunner(store, agent).RunAsync(store.Get("hello")!, false, default);
+
+        var lines = Assert.Single(agent.Requests).RoleConfig.AllowedCommands.Where(c => c.StartsWith("autopilot", StringComparison.Ordinal)).ToList();
+        Assert.Equal(
+            [
+                "autopilot task list --project demo", "autopilot task show --project demo", "autopilot task comment --project demo",
+                "autopilot task close-merged --project demo", "autopilot list --project demo", "autopilot pool status --project demo",
+                "autopilot runs --project demo", "autopilot intake github --project demo", "autopilot stats --project demo",
+            ],
+            lines);
+    }
+
     [Fact]
     public void The_implementer_commands_hold_no_autopilot_command()
     {

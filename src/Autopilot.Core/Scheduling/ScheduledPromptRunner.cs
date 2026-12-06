@@ -34,8 +34,22 @@ public sealed class ScheduledPromptRunner(
     string? projectKey = null,
     string? workspaceRoot = null)
 {
-    /// <summary>The Autopilot commands a scheduled run may use (slice 1: the task list); <c>--project</c> is added per run.</summary>
-    public static IReadOnlyList<string> CliCommands { get; } = ["autopilot task list"];
+    /// <summary>
+    /// The Autopilot commands a scheduled run may use (D-073, extended): reads, a task comment, closing merged tasks and the
+    /// GitHub intake. Nothing that starts a pool, merges, deletes or changes settings. <c>--project</c> is added per run.
+    /// </summary>
+    public static IReadOnlyList<string> CliCommands { get; } =
+    [
+        "autopilot task list",
+        "autopilot task show",
+        "autopilot task comment",
+        "autopilot task close-merged",
+        "autopilot list",
+        "autopilot pool status",
+        "autopilot runs",
+        "autopilot intake github",
+        "autopilot stats",
+    ];
 
     /// <summary>The allowed lines for one project: each command with <c>--project &lt;key&gt;</c> fixed.</summary>
     public static IReadOnlyList<string> CliCommandsFor(string projectKey) =>
