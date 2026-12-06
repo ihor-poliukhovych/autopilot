@@ -364,6 +364,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             saved = null;
         }
 
+        // The text the kept attempt was made for (ADR 0060); unknown for runs from before it.
+        var attemptTextHash = ReadAttemptTextHash(runFolder);
         var previousFindings = ReadPreviousFindings(Path.Combine(runFolder, "REJECTED.md"));
         if (previousFindings.Count == 0 && saved is not null)
         {
@@ -398,7 +400,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
         else
         {
-            created = await CreateWorktreeAsync(run, branch, baseCommit, worktree, runFolder, context, previousFindings, saved, ct, delta).ConfigureAwait(false);
+            created = await CreateWorktreeAsync(run, branch, baseCommit, worktree, runFolder, context, previousFindings, saved, ct, delta, attemptTextHash is not null && attemptTextHash != textHash).ConfigureAwait(false);
         }
 
         if (delta is not null && created.Retry is null)
@@ -442,6 +444,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         await checkpoint.SaveAsync(runFolder, ct).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(runFolder, AttemptTextFileName), textHash, ct).ConfigureAwait(false);
         run.Branch = branch;
         run.BaseCommit = baseCommit;
         run.Worktree = worktree;
@@ -542,6 +545,16 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
     }
 
+    public const string AttemptTextFileName = "attempt-text.txt";
+
+    private static string? ReadAttemptTextHash(string runFolder)
+    {
+        var path = Path.Combine(runFolder, AttemptTextFileName);
+        return File.Exists(path) ? File.ReadAllText(path).Trim() is { Length: > 0 } hash ? hash : null : null;
+    }
+
+    private Task<bool> KeptAttemptExistsAsync(string branch, CancellationToken ct) => _git.BranchExistsAsync($"{branch}-attempt-1", ct);
+
     private static string? ReadGreenCommit(string runFolder)
     {
         var path = Path.Combine(runFolder, GreenCommitFileName);
@@ -554,6 +567,64 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         {
             return null;
         }
+    }
+
+    /// <summary>File in the run folder with the last head a check failed on (the gate, the green test, the check after a merge).</summary>
+    public const string RedCommitFileName = "red-commit.txt";
+
+    private async Task SaveRedCommitAsync(string runFolder, string commit, CancellationToken ct)
+    {
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(runFolder, RedCommitFileName), commit, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Without it the next attempt continues from the kept head.
+        }
+    }
+
+    private static string? ReadRedCommit(string runFolder)
+    {
+        var path = Path.Combine(runFolder, RedCommitFileName);
+        try
+        {
+            var text = File.Exists(path) ? File.ReadAllText(path).Trim() : null;
+            return string.IsNullOrEmpty(text) ? null : text;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The commit a continued attempt starts from. The last green commit only when a check failed on a commit after it
+    /// (the red commit is a descendant of green and an ancestor of the kept head, or the head itself); else the kept head,
+    /// which may hold a resolved merge of the base branch and saved unfinished work that no check has judged bad.
+    /// </summary>
+    private async Task<(string Start, bool FromGreen)> ChooseContinueStartAsync(string id, string kept, string runFolder, CancellationToken ct)
+    {
+        if (ReadGreenCommit(runFolder) is not { } green
+            || await _git.TryGetCommitAsync(kept, ct).ConfigureAwait(false) is not { } keptHead
+            || string.Equals(keptHead, green, StringComparison.OrdinalIgnoreCase)
+            || !await _git.IsAncestorAsync(green, kept, ct).ConfigureAwait(false))
+        {
+            return (kept, false);
+        }
+
+        if (ReadRedCommit(runFolder) is { } red
+            && !string.Equals(red, green, StringComparison.OrdinalIgnoreCase)
+            && await _git.TryGetCommitAsync(red, ct).ConfigureAwait(false) is not null
+            && await _git.IsAncestorAsync(green, red, ct).ConfigureAwait(false)
+            && await _git.IsAncestorAsync(red, kept, ct).ConfigureAwait(false))
+        {
+            Write($"{id}: starting from the last green commit {Short(green)} of {kept}; a check failed on {Short(red)} after it, and the later commits stay on {kept}");
+            return (green, true);
+        }
+
+        Write($"{id}: continuing from {kept} at {Short(keptHead)}: no check failed after the green commit {Short(green)}");
+        return (kept, false);
     }
 
     private static string Short(string commit) => commit[..Math.Min(12, commit.Length)];
@@ -665,7 +736,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// </summary>
     private async Task<CreatedWorktree> CreateWorktreeAsync(
         StepRun run, string branch, string baseCommit, string worktree, string runFolder, ProjectContext context,
-        IReadOnlyList<string> findings, RunCheckpoint? saved, CancellationToken ct, DeltaRun? delta = null)
+        IReadOnlyList<string> findings, RunCheckpoint? saved, CancellationToken ct, DeltaRun? delta = null, bool textChanged = false)
     {
         var id = run.Id;
         if (saved is { RedTestUnfinished: true })
@@ -673,7 +744,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             // Half-written red tests must not pass for the red tests: the red-test step runs again on a clean start.
             saved = null;
         }
-        else if (_config.Pool.Retry.Continue || delta is not null)
+        else if ((_config.Pool.Retry.Continue || delta is not null) && !(textChanged && delta is null && await KeptAttemptExistsAsync(branch, ct).ConfigureAwait(false)))
         {
             // A delta attempt always continues the kept branch: the gated head is on it (ADR 0056).
             var attempt = 0;
@@ -686,16 +757,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             {
                 var kept = $"{branch}-attempt-{attempt}";
                 // The new attempt starts from the last green commit of the kept branch (not from its broken head, and not from base).
-                var start = kept;
-                var fromGreen = false;
-                if (ReadGreenCommit(runFolder) is { } green
-                    && await _git.GetCommitAsync(kept, ct).ConfigureAwait(false) is { } keptHead && keptHead != green
-                    && await _git.IsAncestorAsync(green, kept, ct).ConfigureAwait(false))
-                {
-                    start = green;
-                    fromGreen = true;
-                    Write($"{id}: starting from the last green commit {green[..Math.Min(12, green.Length)]} of {kept}; the later commits stay on {kept}");
-                }
+                var (start, fromGreen) = await ChooseContinueStartAsync(id, kept, runFolder, ct).ConfigureAwait(false);
 
                 await _git.AddWorktreeAsync(worktree, branch, start, ct).ConfigureAwait(false);
                 var message = $"Merge {_config.BaseBranch} into {branch}";
@@ -734,6 +796,10 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                     }
 
                     var failed = resolved ? await CheckAfterMergeAsync(id, worktree, runFolder, ct).ConfigureAwait(false) : null;
+                    if (failed is not null)
+                    {
+                        await SaveRedCommitAsync(runFolder, await _git.GetCommitAsync(branch, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+                    }
                     IReadOnlyList<string> open = failed is null ? findings : [.. findings, failed];
                     return new CreatedWorktree(new PromptLibrary.RetryContinuation(attempt, open, Interrupted: saved is not null), saved, resolved, failed is not null, FromGreen: fromGreen);
                 }
@@ -744,6 +810,19 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 await _git.DeleteBranchAsync(branch, ct).ConfigureAwait(false);
                 saved = null;
             }
+        }
+
+        if (textChanged && delta is null && _config.Pool.Retry.Continue && await KeptAttemptExistsAsync(branch, ct).ConfigureAwait(false))
+        {
+            // The kept work was made for another text: it can hold what the new text rules out (ADR 0060).
+            var number = 0;
+            while (await _git.BranchExistsAsync($"{branch}-attempt-{number + 1}", ct).ConfigureAwait(false))
+            {
+                number++;
+            }
+
+            Write($"{id}: the task text changed since attempt {number}; starting clean from {_config.BaseBranch}; {branch}-attempt-{number} keeps the earlier work.");
+            saved = null;
         }
 
         // Without a kept branch the unfinished run had committed nothing; its conversation can still be resumed.
@@ -1186,6 +1265,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 if (checks is not null)
                 {
                     await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct, dropRunOutput: true).ConfigureAwait(false);
+                    await SaveRedCommitAsync(runFolder, await _git.GetCommitAsync(branch, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
                     return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Rejected, checks.Summary + " (also after one more round)" + (claim is null ? string.Empty : $"; the implementer had said the slice was already done: {noChangeReason}"), carried).ConfigureAwait(false), null, 0);
                 }
             }
