@@ -29,7 +29,8 @@ public sealed class NextBarTests
             visible, more: find(bar, e => e.attrs['data-part'] === 'next-more').length,
             menu: menu ? menu.kids.map(k => (k.tag === 'hr' ? '---' : `${[...k.set].join('.')}:${k.kids[0].text}`)) : null,
             menuHidden: menu ? 'hidden' in menu.attrs : null,
-            old: find(p, e => OLD.includes(e.attrs['data-action'])).length,
+            // The Edit pencil (a `.bt.i` icon button of its own task, D-087 rule 4) is not a run action.
+            old: find(p, e => OLD.includes(e.attrs['data-action']) && !has(e, 'i')).length,
             outsideBar: find(p, e => e.tag === 'button' && ['triage', 'start', 'queue', 'close-task', 'reopen', 'stop-job', 'run-pool'].includes(e.attrs['data-action'])
               && !find(bars(p)[0], x => x === e).length).length,
             linkOrPrimary: find(p, e => e.tag === 'button' && (has(e, 'link') || has(e, 'primary')) && ['triage', 'start', 'queue', 'close-task', 'edit'].includes(e.attrs['data-action'])).length,
@@ -252,7 +253,7 @@ public sealed class NextBarTests
         foreach (var gone in new[] { "'Start now'", "'Add to pool'", "'triage-task'", "'reopen-task'", "task-acts" })
             Assert.DoesNotContain(gone, tasks, StringComparison.Ordinal);
         var pipeline = WwwrootFiles.Read("js/pipeline.js");
-        foreach (var gone in new[] { "nextBanner", "next-banner", "'triage-again'", "'Triage again'", "'Edit task'", "implement-now", "add-to-pool", "triage-this" })
+        foreach (var gone in new[] { "nextBanner", "next-banner", "'triage-again'", "'Triage again'", "label: 'Edit task'", "implement-now", "add-to-pool", "triage-this" })
             Assert.DoesNotContain(gone, pipeline, StringComparison.Ordinal);
         Assert.Contains("nextBar(", pipeline, StringComparison.Ordinal);
         // The taskedit-*.js files have no run action either: no Triage, Add to pool or Close button, no sheet item for them.

@@ -54,6 +54,7 @@ public sealed class TasksLookTests
         Assert.Contains("updated 29 Nov", dds[4]);
         // D-087: the run actions are on the next-step bar of the panel, not on the Task tab.
         Assert.DoesNotContain(Strings(r.GetProperty("buttons")), b => b is "Triage again" or "Close task" or "Start now" or "Add to pool");
+        Assert.Equal(0, r.GetProperty("editInActions").GetInt32());
         Assert.Equal("Split of 178, part 3.", r.GetProperty("body").GetString());
         Assert.Contains("Comments · 1", Strings(r.GetProperty("comments")));
         Assert.Equal(0, r.GetProperty("formBefore").GetInt32());

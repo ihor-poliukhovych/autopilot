@@ -58,8 +58,9 @@ public sealed class SharedTaskPanelTests
               order: kids.map(k => [...k.set][0]), closed,
               train: text(find(p, e => has(e, 'train'))[0]),
               newTab: find(p, e => e.attrs['data-action'] === 'open-new-tab').map(e => e.attrs.target),
-              acts: find(p, e => e.attrs['data-action'] === 'edit-task' || e.attrs['data-action'] === 'triage-again').map(text),
-              onTaskActs: find(onTask, e => e.attrs['data-action'] === 'edit-task' || e.attrs['data-action'] === 'triage-again').length,
+              acts: find(p, e => e.attrs['data-part'] === 'head-actions' || e.attrs['data-action'] === 'triage-again' || (e.attrs['data-action'] === 'edit-task' && !has(e, 'i'))).map(e => e.attrs.title || text(e)),
+              onTaskActs: find(onTask, e => e.attrs['data-action'] === 'triage-again').length,
+              onTaskPencil: find(onTask, e => e.attrs['data-action'] === 'edit-task').length,
               noClose: find(onTask, e => e.attrs['data-action'] === 'close-panel').length,
               sections: find(p, e => e.tag === 'h4').map(e => [...e.set].join(' ')),
             }));
@@ -72,6 +73,7 @@ public sealed class SharedTaskPanelTests
         // D-087: the head has no action buttons; the one next-step bar sits under the title on every tab.
         Assert.Equal(0, v.GetProperty("acts").GetArrayLength());
         Assert.Equal(0, v.GetProperty("onTaskActs").GetInt32());
+        Assert.Equal(1, v.GetProperty("onTaskPencil").GetInt32()); // D-087: the Edit pencil sits next to the title on every tab
         Assert.Equal(0, v.GetProperty("noClose").GetInt32());
         Assert.All(v.GetProperty("sections").EnumerateArray(), x => Assert.Equal("sec", x.GetString()));
         Assert.True(v.GetProperty("sections").GetArrayLength() >= 2);

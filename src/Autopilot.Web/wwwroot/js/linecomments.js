@@ -62,7 +62,7 @@ export function changedLines(key, run) {
     } catch (err) {
       show(
         h('div', { class: 'banner bad', role: 'alert' }, err.message || 'The changed lines could not be read.',
-          ' ', h('button', { type: 'button', class: 'link', 'data-action': 'lc-retry', onclick: reload }, 'Try again')));
+          ' ', h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-retry', onclick: reload }, 'Try again')));
     }
   };
 
@@ -112,7 +112,7 @@ export function changedLines(key, run) {
   const editor = ({ label, initial, onSave, onCancel }) => {
     const area = h('textarea', { class: 'lc-text', rows: 3, placeholder: 'What should change on this line?', 'aria-label': label });
     area.value = initial || '';
-    const saveBtn = h('button', { type: 'button', class: 'primary sm', 'data-action': 'lc-save', disabled: area.value.trim().length === 0 }, 'Save comment');
+    const saveBtn = h('button', { type: 'button', class: 'bt p', 'data-action': 'lc-save', disabled: area.value.trim().length === 0 }, 'Save comment');
     const errorLine = h('p', { class: 'lc-error', role: 'alert', hidden: true });
     const sync = () => { saveBtn.disabled = area.value.trim().length === 0; };
     const doSave = async () => {
@@ -165,9 +165,9 @@ export function changedLines(key, run) {
       h('p', { class: 'lc-body' }, comment.text),
       status === 'bad' && comment.mirrorError ? h('p', { class: 'lc-error', 'data-part': 'lc-reason' }, comment.mirrorError) : null,
       status === 'run' ? null : h('div', { class: 'lc-actions' },
-        status === 'bad' ? h('button', { type: 'button', class: 'link sm', 'data-action': 'lc-resend', onclick: () => sendAgain(comment) }, 'Send again') : null,
-        h('button', { type: 'button', class: 'link sm', 'data-action': 'lc-edit', onclick: () => { editingComment = comment.id; draw(); } }, 'Edit'),
-        h('button', { type: 'button', class: 'link sm', 'data-action': 'lc-delete', onclick: () => remove(comment) }, 'Delete')));
+        status === 'bad' ? h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-resend', onclick: () => sendAgain(comment) }, 'Send again') : null,
+        h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-edit', onclick: () => { editingComment = comment.id; draw(); } }, 'Edit'),
+        h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-delete', onclick: () => remove(comment) }, 'Delete')));
   };
 
   const row = (file, line) => {
@@ -240,7 +240,7 @@ export function changedLines(key, run) {
           statusOf(c) === 'ok' ? null : [' ', badge('Not on the PR', 'warn')]))),
       h('div', { class: 'row end' },
         h('button', { type: 'button', 'data-action': 'lc-confirm-cancel', onclick: finish }, 'Cancel'),
-        h('button', { type: 'button', class: 'primary', 'data-action': 'lc-confirm-start', onclick: start }, 'Start rework')));
+        h('button', { type: 'button', class: 'bt p', 'data-action': 'lc-confirm-start', onclick: start }, 'Start rework')));
     dialog.addEventListener('cancel', finish, { once: true });
     dialog.addEventListener('close', finish, { once: true });
     dialog.onkeydown = ev => {
@@ -258,7 +258,7 @@ export function changedLines(key, run) {
 
   const bar = () => {
     const pending = pendingOf(state.comments).length;
-    const start = h('button', { type: 'button', class: 'primary', 'data-action': 'lc-rework', disabled: !canStartRework(state.comments, state.busy),
+    const start = h('button', { type: 'button', class: 'bt p', 'data-action': 'lc-rework', disabled: !canStartRework(state.comments, state.busy),
       title: state.busy ? 'A run of this task is in progress.' : pending === 0 ? 'Add a comment first.' : null,
       onclick: () => confirmDialog(start) }, 'Start rework…');
     return h('div', { class: 'lc-bar', 'data-part': 'lc-bar' },

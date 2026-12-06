@@ -39,7 +39,7 @@ export function specPanel({ spec, projectKey, id, addToPool, onAdded } = {}) {
         : 'No Spec yet.'));
   }
 
-  const button = h('button', { type: 'button', class: 'primary te-spec-add', 'data-part': 'te-spec-add' }, 'Add to the pool');
+  const button = h('button', { type: 'button', class: 'bt p te-spec-add', 'data-part': 'te-spec-add' }, 'Add to the pool');
   button.addEventListener('click', async () => {
     button.disabled = true;
     try { await add(); toast('Added to the pool.'); if (onAdded) onAdded(); }

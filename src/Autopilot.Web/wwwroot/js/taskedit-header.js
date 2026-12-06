@@ -50,7 +50,7 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
   const showError = e => { error.textContent = e ? (e.message || String(e)) : ''; error.hidden = !e; };
   error.hidden = true;
 
-  const discard = h('button', { type: 'button', class: 'te-discard', 'data-part': 'te-discard', onclick: () => store.discard() }, 'Discard');
+  const discard = h('button', { type: 'button', class: 'bt te-discard', 'data-part': 'te-discard', onclick: () => store.discard() }, 'Discard');
   let pending = false;
   const requestSave = async () => {
     // One save at a time: a click or Ctrl+S while a save runs sends nothing.
@@ -71,9 +71,9 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
     store.markSaved();
     if (creating) { el.setState('open'); onCreated?.(result); }
   };
-  const save = h('button', { type: 'button', class: 'primary te-save', 'data-part': 'te-save', onclick: requestSave }, 'Save');
+  const save = h('button', { type: 'button', class: 'bt p te-save', 'data-part': 'te-save', onclick: requestSave }, 'Save');
   // Tracker projects: the primary action is a link to the tracker, and there is nothing to save or discard.
-  const tracker = h('a', { class: 'primary te-tracker-link', 'data-part': 'te-open-tracker', href: trackerUrl || undefined,
+  const tracker = h('a', { class: 'bt p te-tracker-link', 'data-part': 'te-open-tracker', href: trackerUrl || undefined,
     target: '_blank', rel: 'noopener noreferrer' }, 'Open in tracker');
   if (!trackerUrl) tracker.setAttribute('aria-disabled', 'true');
   tracker.hidden = !readOnly;
@@ -117,7 +117,7 @@ export function editHeader({ store, number, state = 'open', readOnly = false, on
     save.setAttribute('aria-busy', String(busy));
     // Tracker projects keep the title read only; while saving every field is read only.
     title.readOnly = readOnly || busy;
-    save.className = closed ? 'te-save' : 'primary te-save';
+    save.className = closed ? 'bt te-save' : 'bt p te-save';
     numberEl.textContent = mode.isNew ? 'New' : (mode.number === undefined || mode.number === null ? '' : `#${mode.number}`);
     title.setAttribute('placeholder', mode.isNew ? 'Title of the new task' : 'Title');
     note.textContent = failed ? 'Not saved' : indicatorText(store);

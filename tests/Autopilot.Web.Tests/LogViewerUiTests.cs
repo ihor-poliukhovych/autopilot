@@ -119,7 +119,8 @@ public sealed class LogViewerUiTests
         if (r is not { } v) return;
         Assert.DoesNotContain("prominent", v.GetProperty("ok").GetString(), StringComparison.Ordinal);
         Assert.Contains("prominent", v.GetProperty("failed").GetString(), StringComparison.Ordinal);
-        Assert.Contains("outline", v.GetProperty("failed").GetString(), StringComparison.Ordinal);
+        Assert.Contains("prominent", v.GetProperty("failed").GetString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("outline", v.GetProperty("failed").GetString(), StringComparison.Ordinal);
         Assert.Equal([1], v.GetProperty("inReason").EnumerateArray().Select(x => x.GetInt32()));
     }
 

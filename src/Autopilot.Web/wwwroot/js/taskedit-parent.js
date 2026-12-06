@@ -34,7 +34,7 @@ export function ParentSelect({ groups = [], parentId = null, projectKey, taskId,
   if (current !== '' && !targets.some(g => String(g.id) === current)) options.unshift(h('option', { value: current }, `#${current}`));
   const select = h('select', { class: 'te-parent-select', 'aria-label': 'Parent group' },
     h('option', { value: '' }, 'No group'), options);
-  const move = h('button', { type: 'button', class: 'sm te-parent-move', onclick: () => run() }, 'Move');
+  const move = h('button', { type: 'button', class: 'bt te-parent-move', onclick: () => run() }, 'Move');
 
   const sync = () => { move.disabled = moving || select.value === current; };
   select.value = current;

@@ -717,7 +717,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 [data-part="task-edit"] { --te-edge: #858380; --te-error: var(--red); --te-ok: #0b6a0b; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) [data-part="task-edit"] { --te-edge: #7a7876; --te-error: #ef7a72; --te-ok: var(--green); } }
 :root[data-theme="dark"] [data-part="task-edit"] { --te-edge: #7a7876; --te-error: #ef7a72; --te-ok: var(--green); }
-[data-part="task-edit"] .te-title, [data-part="task-edit"] textarea, [data-part="task-edit"] input, [data-part="task-edit"] button:not(.primary):not(.te-head) { border-color: var(--te-edge); }
+[data-part="task-edit"] .te-title, [data-part="task-edit"] textarea, [data-part="task-edit"] input, [data-part="task-edit"] button:not(.primary):not(.p):not(.te-head) { border-color: var(--te-edge); }
 [data-part="task-edit"] .te-error, [data-part="task-edit"] .te-banner-title, [data-part="task-edit"] .te-unsaved.is-failed { color: var(--te-error); }
 [data-part="task-edit"] .te-pill:not(.te-pill-closed):not(.te-pill-draft) { color: var(--te-ok); }
 
@@ -1550,6 +1550,10 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .task-tab { display: block; min-width: 0; }
 .task-acts { display: flex; align-items: center; gap: var(--sp-8); flex-wrap: wrap; padding: var(--sp-4) 0 var(--sp-10); border-bottom: 1px solid var(--line-soft); }
 .task-acts-end { margin-left: auto; display: flex; gap: var(--sp-8); flex-wrap: wrap; }
+/* Edit is a pencil (.bt.i) where the text is: next to the panel title and on the Description section (D-087 rule 4). */
+.task-sec-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); }
+.pdetail-head h2 .bt.i { margin-left: var(--sp-8); vertical-align: middle; }
+.ptabs .end .bt.i { text-decoration: none; }
 .tfacts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 14px 0; font-size: 13px; }
 .tfacts dt { color: var(--muted); }
 .tfacts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
@@ -2384,7 +2388,7 @@ button.more { font-size: 12px; }
 .lc { margin-top: var(--sp-12); }
 .lc-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); margin-bottom: var(--sp-12); }
 .lc-bar .lc-count { margin-right: auto; }
-.lc-bar button.primary:disabled { opacity: .45; cursor: not-allowed; }
+.lc-bar button.p:disabled { opacity: .45; cursor: not-allowed; }
 .lc-bad { border-color: var(--red); }
 .lc-card .lc-error { font-weight: 600; }
 .lc-confirm-list { margin: var(--sp-8) 0; padding-left: 1.1rem; overflow-wrap: anywhere; }
@@ -2421,7 +2425,7 @@ button.more { font-size: 12px; }
 @media (max-width: 640px) {
   /* On a phone the rework bar stays at the bottom of the panel with a full-width primary button. */
   .lc-bar { position: sticky; bottom: 0; z-index: 1; padding: var(--sp-8); background: var(--surface); border-top: 1px solid var(--line); }
-  .lc-bar button.primary { flex-basis: 100%; }
+  .lc-bar button.p { flex-basis: 100%; }
   #dialog .row.end button { flex: 1 1 100%; min-height: var(--h-control); }
 }
 
