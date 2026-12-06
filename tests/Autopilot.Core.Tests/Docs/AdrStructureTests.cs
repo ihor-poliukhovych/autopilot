@@ -251,7 +251,8 @@ public sealed class AdrStructureTests
         Assert.Contains("title", problem);
     }
 
-    private static List<string> Validate(string folder)
+    // Also called by AdrNumberRepairTests, on the folder the repair step leaves.
+    internal static List<string> Validate(string folder)
     {
         var problems = new List<string>();
         var files = Directory.GetFiles(folder, "*.md")

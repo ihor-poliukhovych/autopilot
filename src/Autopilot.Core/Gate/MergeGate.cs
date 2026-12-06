@@ -9,7 +9,7 @@ public static class MergeGate
     public static IReadOnlyList<string> ProtectedPaths { get; } = [".autopilot/**"];
 
     /// <summary>
-    /// Built-in paths that always need a person to review (ADR 0051). Agents may still change them;
+    /// Built-in paths that always need a person to review (ADR 0058). Agents may still change them;
     /// the gate only adds a high-risk finding. This is the one place to change the list.
     /// </summary>
     public static IReadOnlyList<string> NeedsPersonPaths { get; } =
@@ -121,6 +121,16 @@ public static class MergeGate
         {
             findings.Add(new("tests.build", "No build and test facts were collected."));
         }
+        else if (tests.NotRun is not null)
+        {
+            // The gate did not build or test because the evidence below already rejects the change (ADR 0052). No
+            // tests.* rule reads the empty facts; the check at the end fails closed when nothing else rejects.
+        }
+        else if (tests.TestsCutOff)
+        {
+            // A run that was cut off says nothing about the tests or their number: no drop is reported (ADR 0052).
+            findings.Add(new(TestsCutOffRule, TestsCutOffMessage));
+        }
         else
         {
             if (!tests.BuildSucceeded)
@@ -184,14 +194,9 @@ public static class MergeGate
             findings.Add(new("evidence.self-review", "The implementer gave no self-review."));
         }
 
-        if (evidence?.Review is null)
+        if (ReviewFinding(evidence) is { } reviewFinding)
         {
-            findings.Add(new("evidence.review", "No reviewer verdict."));
-        }
-        else if (evidence.Review.Verdict != Core.ReviewVerdict.Approve)
-        {
-            findings.Add(new("evidence.review",
-                $"The reviewer said {evidence.Review.Verdict}, not Approve."));
+            findings.Add(reviewFinding);
         }
 
         if (gate.RequireTestChange)
@@ -206,8 +211,58 @@ public static class MergeGate
             }
         }
 
+        if (tests?.NotRun is not null && findings.Count == 0)
+        {
+            // Never a pass without a build and a test run.
+            findings.Add(new("tests.build", "No build and test facts were collected."));
+        }
+
         return new GateDecision(findings.Count == 0 ? GateOutcome.Passed : GateOutcome.Rejected, findings) { Warnings = warnings };
     }
+
+    /// <summary>The rule id of the reviewer's verdict.</summary>
+    public const string ReviewRule = "evidence.review";
+
+    /// <summary>The <c>evidence.review</c> finding of a verdict that is missing or not Approve; null for an approval.</summary>
+    public static GateFinding? ReviewFinding(ReviewResult? review) =>
+        review is null ? new(ReviewRule, "No reviewer verdict.")
+        : review.Verdict != Core.ReviewVerdict.Approve ? new(ReviewRule, $"The reviewer said {review.Verdict}, not Approve.")
+        : null;
+
+    /// <summary>
+    /// The <c>evidence.review</c> finding of the evidence. The current verdict must be an approval. When it is a delta
+    /// review (ADR 0056: it read only the part since a gated head), every earlier round it stands on must be an approval
+    /// too, and there must be one; a delta attempt whose reviewer read the whole change needs only the current verdict.
+    /// </summary>
+    public static GateFinding? ReviewFinding(Evidence? evidence)
+    {
+        if (ReviewFinding(evidence?.Review) is { } current)
+        {
+            return current;
+        }
+
+        if (evidence?.Delta is not { FullReview: false } delta)
+        {
+            return null;
+        }
+
+        if (delta.Earlier.Count == 0)
+        {
+            return new(ReviewRule, "The review read only the part since an earlier head, and no approved review of that head is in the evidence.");
+        }
+
+        return delta.Earlier.FirstOrDefault(r => r.Review.Verdict != Core.ReviewVerdict.Approve) is { } open
+            ? new(ReviewRule, $"The review read only the part since an earlier head, and the earlier review of {open.Head} said {open.Review.Verdict}, not Approve.")
+            : null;
+    }
+
+    /// <summary>The rule of a branch test run that was cut off. It is not <c>tests.pass</c>: nothing failed, the run did not finish.</summary>
+    public const string TestsCutOffRule = "tests.cut-off";
+
+    /// <summary>What the gate says about a cut-off run. The pool reads the first sentence to tell it from a task defect.</summary>
+    public const string TestsCutOffMessage =
+        "The test run on the branch did not finish: the test command ended without complete results (stopped, killed or crashed), again on the same commit. "
+        + "Its test count says nothing about the change. See the gate log.";
 
     /// <summary>The size limits of a whole task with this many slices, and the multiplier used.</summary>
     public sealed record TaskSizeLimits(int MaxFilesChanged, int MaxSourceLinesChanged, int Multiplier);

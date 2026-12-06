@@ -62,6 +62,22 @@ public sealed record PoolConfig
 
     /// <summary>How often the pool checks itself while Autopilot mode is on, in minutes. Default 20, at least 5.</summary>
     public int SelfCheckMinutes { get; init; } = DefaultSelfCheckMinutes;
+
+    /// <summary>
+    /// pool.maxWaitingForYou: while this many tasks or more wait for a person (the "You" group of
+    /// <see cref="Autopilot.Core.Pool.PoolWaiting"/>), the pool starts no new task; running ones finish. 0 (default) is off.
+    /// </summary>
+    public int MaxWaitingForYou { get; init; }
+
+    public const int DefaultTaskSignalNoCommitHours = 3;
+
+    public const int MinTaskSignalNoCommitHours = 1;
+
+    /// <summary>
+    /// A running task with no new commit on its branch for this many hours gets a "no-commit" task signal (ADR 0054).
+    /// Default 3, at least 1.
+    /// </summary>
+    public int TaskSignalNoCommitHours { get; init; } = DefaultTaskSignalNoCommitHours;
 }
 
 /// <summary>The values of <c>pool.overlap</c>.</summary>

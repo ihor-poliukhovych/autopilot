@@ -17,3 +17,4 @@ When you are done, answer only with the JSON object the schema asks for:
 - `summary`: what you changed and why, in two to four plain sentences.
 - `testsThatProveIt`: the tests that check the acceptance criteria, by name.
 - `doubts`: anything you are unsure about or could not do. Empty when there is nothing.
+- `notFixed`: only when you were given reviewer findings or a failing check to fix and one of them is still open: name each and say why. Leave it out when you fixed all of them. Never report a finding as fixed when it is not: an open finding costs a full build and test run before it is found again.

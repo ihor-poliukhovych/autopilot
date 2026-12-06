@@ -76,7 +76,7 @@ public static class KbIndex
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
         using var db = Open(dbPath);
-        using var tx = db.BeginTransaction();
+        using var tx = Autopilot.Core.Workspace.Workspace.BeginWrite(db);
         if (force)
         {
             Exec(db, tx, "DELETE FROM files");
@@ -188,7 +188,7 @@ public static class KbIndex
     {
         var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ToString());
         db.Open();
-        Autopilot.Core.Workspace.SqliteJournal.Apply(db);
+        Autopilot.Core.Workspace.Workspace.ConfigureConnection(db, Autopilot.Core.Workspace.Workspace.DefaultBusyTimeout);
         using var cmd = db.CreateCommand();
         cmd.CommandText = """
             CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, hash TEXT NOT NULL);

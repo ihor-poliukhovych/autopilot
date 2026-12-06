@@ -25,6 +25,7 @@ public sealed class PoolOverlapModeTests : IDisposable
     private readonly Ws _workspace;
     private readonly PoolService _pool;
     private readonly PoolStateStore _state;
+    private readonly PoolRunEventStore _events;
     private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 11, 29, 1, 0, 0, TimeSpan.Zero));
     private readonly FakeMaster _master = new();
     private readonly FakeTasks _tasks = new();
@@ -35,6 +36,7 @@ public sealed class PoolOverlapModeTests : IDisposable
         _workspace = new Ws(Path.Combine(_temp, "ws"));
         _pool = new PoolService(_workspace, "demo");
         _state = new PoolStateStore(_workspace, "demo");
+        _events = new PoolRunEventStore(_workspace, "demo");
     }
 
     public void Dispose()
@@ -150,6 +152,7 @@ public sealed class PoolOverlapModeTests : IDisposable
                 State = _state,
                 TaskLock = new TaskRunLock(_workspace, _ => false),
                 Clock = _clock,
+                Events = _events,
                 PollInterval = TimeSpan.FromMilliseconds(20),
             }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None).NotCrashedAsync();
 
@@ -248,7 +251,7 @@ public sealed class PoolOverlapModeTests : IDisposable
     // ---------- conflicts at merge ----------
 
     [Fact]
-    public async Task A_merge_conflict_sends_the_task_back_once_with_the_files_named_without_using_a_retry()
+    public async Task A_merge_conflict_sends_the_task_back_once_without_using_a_retry_and_leaves_the_task_text_alone()
     {
         _pool.Add("1");
         var merges = 0;
@@ -263,7 +266,11 @@ public sealed class PoolOverlapModeTests : IDisposable
         Assert.Single(result.Done);
         Assert.Empty(_state.Parked());
         Assert.Equal(["1"], _tasks.Retried);
-        Assert.Contains("src/a.cs, src/b.cs", Assert.Single(_tasks.Answers).Text, StringComparison.Ordinal);
+        // ADR 0056: a conflict is not a change of the task, so nothing is written into its text; the files are in a pool event.
+        Assert.Empty(_tasks.Answers);
+        var note = Assert.Single(_events.OfKind(PoolRunEvent.DeltaAttempt));
+        Assert.Equal("1", note.TaskId);
+        Assert.Contains("src/a.cs, src/b.cs", note.Detail, StringComparison.Ordinal);
     }
 
     [Fact]

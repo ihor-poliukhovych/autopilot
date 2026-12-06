@@ -46,7 +46,7 @@ label", the label. `sync()` in `panel()` shows and hides them; `body()` sends re
 side panel) go through `put` of dom.js, never the browser's `append`, which prints "null". `AutomationsPageTests`
 checks the buttons and the empty state.
 
-## The Autopilot CLI in a run (task 762, D-105, ADR 0050)
+## The Autopilot CLI in a run (task 762, D-109, ADR 0055)
 
 A run's shell commands are `git status`, `git diff`, `git log` and the implementer's list, plus nine Autopilot commands,
 and the path guard keeps file tools in the repository (the workspace files are read through the CLI, not directly).
@@ -62,6 +62,24 @@ and the path guard keeps file tools in the repository (the workspace files are r
 - The implementer role has none of these commands (`ScheduledPromptRunner.CliCommands`, added only for scheduled runs).
   Without a build folder, project key and workspace the run has no autopilot command.
 - Code: `ScheduledPromptRunner.CliCommandsFor`; tests in `PromptScheduleTests`. Tasks 763-766 are the automations that use it.
+
+## The process review (task 788, D-111, ADR 0057)
+
+The automation `process-review` ("Daily process review") reads how the pool and its tasks went in the last 24 hours and
+writes tasks with the label `process-improvement`. Its prompt is `docs/schedules/process-review.md`.
+
+- On top of the list above, a scheduled run may call `pool decisions` and `pool parked` (reads) and three lines with a fixed
+  option: `task add --label process-improvement`, `pool add --require-label process-improvement` and
+  `pool move --require-label process-improvement`, each after `--project <own key>`. A second `--label` or
+  `--require-label` is denied. `pool add` and `pool move` print a message and change nothing when a task lacks the label.
+  `pool remove`, `pause`, `resume`, `unpark`, `clear` and `run` are denied.
+- A title or comment is given as plain words (no quotes in a scheduled run's shell commands); a body goes through
+  `--body-file` with a scratch file in the repository folder.
+- File tools read the project's own `out` folder (`out/runs/<task>/`, the pool run log) through `ReadOnlyFolders`; a write
+  there, and any read of another project's folder, is denied. Code: `ToolPolicyEvaluator`, `ScheduledPromptRunner`.
+- How to turn it on: on the Automations tab of dev-autopilot, create or open `process-review`, paste the text below the line
+  of `docs/schedules/process-review.md` as the prompt, set model Opus 5.5, repeat every day, at 07:00, time limit 30 minutes,
+  and switch it on (`autopilot schedule on process-review --project dev-autopilot`). Check with Run now.
 
 ## Why imports start off
 

@@ -32,6 +32,7 @@ public sealed class GateFactsCollectorTests
         if exist "%CD%\two.template" copy /y "%CD%\two.template" "%CD%\out.xml" >nul
         if "%RD%"=="" exit /b 7
         type "%CD%\result.trx" > "%RD%\r.trx"
+        if exist "%CD%\cutoff.marker" exit /b 1
         """;
 
     internal static string Trx(int total, int notExecuted, int failed = 0) => $"""
@@ -259,6 +260,91 @@ public sealed class GateFactsCollectorTests
         Assert.Equal(3, Directory.GetFiles(builds).Length); // one base, two branches
         Assert.All(both, g => Assert.Equal(3, g.Tests.TestCountBefore));
         Assert.All(both, g => Assert.True(g.Tests.TestCountsKnown));
+    }
+
+    /// <summary>A clock that moves one minute every time it is read, so a wait has a length without any sleeping.</summary>
+    private sealed class SteppingClock : TimeProvider
+    {
+        private long _reads;
+
+        public override DateTimeOffset GetUtcNow() =>
+            new DateTimeOffset(2026, 12, 6, 11, 2, 0, TimeSpan.Zero).AddMinutes(Interlocked.Increment(ref _reads));
+    }
+
+    [Fact]
+    public async Task A_gate_that_waits_for_another_tasks_base_result_measures_the_wait_apart_from_its_own_work()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        using var cache = new TempFolder();
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        var heads = new List<string>();
+        foreach (var name in new[] { "a", "b" })
+        {
+            await repo.GitAsync("checkout", "-q", "-b", name, "main");
+            repo.Write(name + ".txt", name);
+            await repo.Git.CommitAllAsync(repo.Root, name);
+            heads.Add(await repo.Git.GetCommitAsync(name));
+        }
+
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "ping -n 3 127.0.0.1 >nul & echo built", Test = "dotnet test" } };
+        var cacheFolder = cache.Combine("gate-base");
+        GateFactsCollector Collector() => new(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cacheFolder, Clock = new SteppingClock() };
+
+        var both = await Task.WhenAll(
+            Collector().CollectAsync("001", baseCommit, heads[0], NoEvidence, CancellationToken.None),
+            Collector().CollectAsync("002", baseCommit, heads[1], NoEvidence, CancellationToken.None));
+
+        // Which gate arrives second is not fixed, and one that arrives after the first has finished reads the cache and
+        // does not wait at all. What is fixed: a gate that says it waited has measured it, and the others measured nothing.
+        foreach (var gate in both)
+        {
+            var waited = gate.Tests.Log.Contains("waiting for its result", StringComparison.Ordinal);
+            Assert.Equal(waited, gate.Tests.Waited > TimeSpan.Zero);
+            Assert.Equal(waited, gate.Tests.WaitStarted is not null);
+            Assert.Equal(waited, gate.Tests.Log.Contains("-> waited 1 min for the other task (not this gate's own time)", StringComparison.Ordinal));
+        }
+
+        Assert.True(both.Count(g => g.Tests.Waited > TimeSpan.Zero) <= 1);
+    }
+
+    [Fact]
+    public async Task A_test_command_that_ends_without_complete_results_is_cut_off_and_its_count_is_not_a_drop()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        // Task 762: the test process was killed. The projects that had finished left 5208 passed tests of 5929.
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(5929, 0)));
+        using var cache = new TempFolder();
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        await repo.GitAsync("checkout", "-q", "-b", "work", "main");
+        repo.Write("result.trx", Trx(5208, 0));
+        repo.Write("cutoff.marker", "the fake dotnet ends with exit code 1 after it wrote the results");
+        await repo.Git.CommitAllAsync(repo.Root, "change");
+        var head = await repo.Git.GetCommitAsync("work");
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test" } };
+        var collector = new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cache.Path };
+
+        var input = await collector.CollectAsync("762", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.TestsCutOff, input.Tests.Log);
+        Assert.False(input.Tests.TestsSucceeded);
+        Assert.Contains("the run was cut off", input.Tests.Log, StringComparison.Ordinal);
+        var rules = MergeGate.Evaluate(input, config).Findings.Select(f => f.RuleId).ToList();
+        Assert.Contains(MergeGate.TestsCutOffRule, rules);
+        Assert.DoesNotContain("tests.count", rules);
+        Assert.DoesNotContain("tests.pass", rules);
+        // A cut-off run is never kept as the result of its tree: only the base is cached.
+        Assert.Single(Directory.GetFiles(cache.Path));
     }
 
     [Fact]
@@ -685,6 +771,8 @@ public sealed class TrxTestCountsTests
     [InlineData("dotnet testx", false)]
     [InlineData("npm test", false)]
     [InlineData("make test", false)]
+    [InlineData("dotnet test \"Platform.slnx\" && npm test --prefix web && .venv\\Scripts\\python -m pytest tools/report", false)]
+    [InlineData("dotnet test || npm test", false)]
     public void Trx_logger_is_added_only_to_dotnet_test(string command, bool added)
     {
         var result = TrxTestCounts.WithTrxLogger(command, @"C:\r\@trx");

@@ -23,7 +23,7 @@ Size alone is never a reason for `needs-human`, and never ask to split the item 
 
 If the prompt has a "Declared dependencies" section, those tasks are declared with `depends-on` labels and the pool already waits for them. When the only open problem is that a declared dependency has not merged yet, do not ask a question and do not answer `needs-human`: judge the item as if the dependency were merged, use that task's text as its contract, and answer `agent-ready` (or the usual verdict) with a note in the reason that it waits for the dependency. A dependency that is not declared stays a question as before.
 
-If the item changes the architecture, a public setting contract, a security rule or an integration, ask yourself "does this need an ADR?" (see the architecture decision records in the prompt and `docs/adr`). When it does, add an acceptance criterion that the same change adds a new record in `docs/adr` (an accepted record is never edited except its status), and include `docs/adr/**` in `writePaths`. When it contradicts an accepted record, mark it `needs-human` and name that record.
+If the item changes the architecture, a public setting contract, a security rule or an integration, ask yourself "does this need an ADR?" (see the architecture decision records in the prompt and `docs/adr`). When it does, add an acceptance criterion that the same change adds a new record in `docs/adr` (an accepted record is never edited except its status), and include `docs/adr/**` in `writePaths`. Do not name a number for the new record in your notes or criteria: the pool gives a record its final number when two tasks pick the same one. When it contradicts an accepted record, mark it `needs-human` and name that record.
 
 Search the knowledge base (`kb_search`, then `kb_read`) before you ask a question or guess a convention.
 
@@ -36,6 +36,7 @@ Answer only with the JSON object the schema asks for:
 - `reason`: one or two plain sentences a person can act on. For `needs-human`, ask the question to decide as a question, give two or three concrete options, and say which one you recommend and why, so the person can answer with one word.
 - `acceptanceCriteria`: short, checkable statements. Empty only for `needs-human`, and never empty when `alreadyDone` is true.
 - `alreadyDone`: true only for a `needs-human` item whose whole request already exists in the code and has tests.
+- `sameScope`: false, unless the prompt has the section "The text that already passed the gate". Then follow that section: true only when the edited text asks for the same scope as the earlier one.
 - `risk`: `low`, `medium`, or `high`.
 - `options`: for `needs-human`, the two or three answers a person can pick, one short self-contained sentence each, without a letter or number in front. Empty for `agent-ready`.
 - `optionActions`: one entry per option, in the same order, saying what saving that option does: `close` (the task is done, nothing is left), `close-and-follow-up` (close it and create a task for a person with the rest), `retry` (back to the pool with the answer as a note), `keep` (store the answer and triage again). Use `close` or `close-and-follow-up` for an option such as "close it as implemented"; use `keep` for an option that only decides how the work goes. Empty when `options` is empty.

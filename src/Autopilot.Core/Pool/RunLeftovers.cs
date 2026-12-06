@@ -45,7 +45,7 @@ public sealed class RunLeftovers(GitClient git, string branchPrefix, Func<IReadO
             var kept = $"{branch}-attempt-{attempt.ToString(CultureInfo.InvariantCulture)}";
             if (!await git.BranchExistsAsync(kept, ct).ConfigureAwait(false))
             {
-                await git.RenameBranchAsync(branch, kept, ct).ConfigureAwait(false);
+                await git.KeepBranchAsync(branch, kept, ct).ConfigureAwait(false);
                 var edits = saved ? " (with the edits it had not committed)" : string.Empty;
                 return $"Kept the branch {branch} left over from an earlier run as {kept}{edits}.";
             }

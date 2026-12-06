@@ -299,10 +299,12 @@ public static class TaskCommand
 
     private static Command CreateAdd(ProjectOptions options, CliContext context)
     {
-        var title = new Argument<string>("title") { Description = "Short title." };
+        // Several words are joined with a space, so a scheduled run (no quotes in its shell commands) can give a title.
+        var title = new Argument<string[]>("title") { Description = "Short title. Words after the first are joined with a space.", Arity = ArgumentArity.OneOrMore };
         var body = new Option<string?>("--body") { Description = "Description in markdown." };
         var bodyFile = new Option<string?>("--body-file") { Description = "Read the description from a file ('-' reads standard input)." };
-        var label = new Option<string[]>("--label") { Description = "A label. Repeat or separate with commas.", AllowMultipleArgumentsPerToken = true };
+        // One value per --label, so the words of an unquoted title after it are not taken as labels.
+        var label = new Option<string[]>("--label") { Description = "A label. Repeat or separate with commas." };
         var image = new Option<string[]>("--image") { Description = $"An image file ({TaskAttachments.AllowedTypesText}) to keep with the task and add to the end of the description. Repeat for more." };
         var at = AtOption();
         var atFile = AtFileOption();
@@ -338,7 +340,7 @@ public static class TaskCommand
                 text = AcceptanceTestsSection.Compose(AcceptanceTestsSection.Parse(text).Story, ats.Select(a => a.Trim()).Where(a => a.Length > 0).ToList());
             }
 
-            var task = service.Add(parse.GetRequiredValue(title), text, parse.GetValue(label));
+            var task = service.Add(string.Join(' ', parse.GetRequiredValue(title)), text, parse.GetValue(label));
             await Print(context, parse.GetValue(json) ? JsonSerializer.Serialize(task, Json) : $"Created task {task.Number}: {task.Title}").ConfigureAwait(false);
             return ExitCodes.Ok;
         });
@@ -478,12 +480,12 @@ public static class TaskCommand
     private static Command CreateComment(ProjectOptions options, CliContext context)
     {
         var id = IdArgument();
-        var text = new Argument<string>("text") { Description = "The comment (markdown)." };
+        var text = new Argument<string[]>("text") { Description = "The comment (markdown). Several words are joined with a space.", Arity = ArgumentArity.OneOrMore };
         var command = new Command("comment", "Add a comment to a task.") { id, text };
         command.SetAction(async (parse, _) =>
         {
             var number = Number(parse.GetRequiredValue(id));
-            Service(options, parse).Comment(number, parse.GetRequiredValue(text));
+            Service(options, parse).Comment(number, string.Join(' ', parse.GetRequiredValue(text)));
             await Print(context, $"Commented on task {number}.").ConfigureAwait(false);
             return ExitCodes.Ok;
         });

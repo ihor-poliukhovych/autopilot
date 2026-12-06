@@ -421,6 +421,48 @@ public class MergeGateTests
         Single(Run(Clean(evidence: GoodEvidence() with { Review = review })), "evidence.review");
     }
 
+    // ---------- evidence.review of a delta attempt (ADR 0056) ----------
+
+    private static readonly ReviewResult Approve = new(ReviewVerdict.Approve, []);
+
+    private static Evidence DeltaEvidence(IReadOnlyList<Autopilot.Core.Pipeline.ApprovedRound> earlier, bool fullReview = false, ReviewResult? now = null) =>
+        GoodEvidence() with
+        {
+            Review = now ?? Approve,
+            Delta = new Autopilot.Core.Pipeline.DeltaEvidence("abc123", "the merge conflicted", earlier, fullReview, ["src/App/Service.cs"]),
+        };
+
+    [Fact]
+    public void A_delta_approval_passes_with_the_earlier_approval()
+    {
+        var decision = Run(Clean(evidence: DeltaEvidence([new("abc123", 1, Approve)])));
+
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+    }
+
+    [Fact]
+    public void A_delta_approval_without_an_earlier_approval_is_rejected()
+    {
+        Assert.Contains("no approved review", Single(Run(Clean(evidence: DeltaEvidence([]))), "evidence.review").Message, StringComparison.Ordinal);
+
+        var asked = new Autopilot.Core.Pipeline.ApprovedRound("abc123", 1, new ReviewResult(ReviewVerdict.RequestChanges, ["bug"]));
+        Assert.Contains("abc123", Single(Run(Clean(evidence: DeltaEvidence([asked]))), "evidence.review").Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_delta_review_that_asks_for_changes_is_rejected_whatever_was_approved_before()
+    {
+        var evidence = DeltaEvidence([new("abc123", 1, Approve)], now: new ReviewResult(ReviewVerdict.RequestChanges, ["bug"]));
+
+        Single(Run(Clean(evidence: evidence)), "evidence.review");
+    }
+
+    [Fact]
+    public void A_delta_attempt_whose_reviewer_read_the_whole_change_needs_only_that_verdict()
+    {
+        Assert.Equal(GateOutcome.Passed, Run(Clean(evidence: DeltaEvidence([], fullReview: true))).Outcome);
+    }
+
     [Fact]
     public void Source_change_without_test_change_is_rejected()
     {

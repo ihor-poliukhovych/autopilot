@@ -24,6 +24,9 @@ public sealed class PoolPauseResumeTests : IDisposable
     private int _failures;
     private double? _usage;
     private Func<double?>? _usageOf;
+
+    // When set, task 1 finishes only after two tasks have started, so its free slot is never seen before task 2 counts.
+    private TaskCompletionSource? _twoStarted;
     private readonly PoolConfig _config = new() { Unattended = true, Concurrency = 2 };
 
     public PoolPauseResumeTests()
@@ -64,10 +67,23 @@ public sealed class PoolPauseResumeTests : IDisposable
         new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, _ => false), "demo",
             async (id, ct) =>
             {
-                lock (started) { started.Add(id); }
+                lock (started)
+                {
+                    started.Add(id);
+                    if (started.Count >= 2)
+                    {
+                        _twoStarted?.TrySetResult();
+                    }
+                }
+
                 if (id == "1" && Interlocked.Increment(ref _failures) == 1)
                 {
                     return new ImplementResult(id, ImplementOutcome.Failed, "The service is overloaded", "autopilot/" + id);
+                }
+
+                if (id == "1" && _twoStarted is { } both)
+                {
+                    await both.Task.WaitAsync(ct);
                 }
 
                 if (id == "2")
@@ -145,8 +161,10 @@ public sealed class PoolPauseResumeTests : IDisposable
     public async Task A_run_in_a_budget_pause_checks_the_budget_again_and_starts_tasks_once_it_has_room()
     {
         // Tasks 1 and 2 start (1 works, 2 holds a slot); once two have started the usage is at the stop limit, so the
-        // budget pause comes before task 3. Task 2 still runs, so the run stays and can resume.
+        // budget pause comes before task 3. Task 2 still runs, so the run stays and can resume. Task 1 ends only once
+        // task 2 has started: otherwise a slow task 2 lets task 3 take the slot task 1 freed.
         Interlocked.Exchange(ref _failures, 1);
+        _twoStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new List<string>();
         _usageOf = () => { lock (started) { return started.Count >= 2 ? _usage : null; } };
@@ -205,10 +223,123 @@ public sealed class PoolPauseResumeTests : IDisposable
         Assert.DoesNotContain("slot", wait.Text, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void The_self_check_names_the_pause_as_the_reason_for_idle_slots()
+    private PoolPause Kind(string kind)
     {
-        _state.Pause("The Claude service is overloaded. Try again later.", _clock.GetUtcNow().AddMinutes(30), _clock.GetUtcNow());
+        var now = _clock.GetUtcNow();
+        return kind switch
+        {
+            "person" => new PoolPause(PoolStateStore.PersonPauseReason, null, now),
+            "person-now" => new PoolPause(PoolStateStore.PersonPauseNowReason, null, now),
+            "infrastructure" => new PoolPause("The Claude service is overloaded. Try again later.", now.AddMinutes(30), now),
+            "usage-limit" => new PoolPause(Evals.UsageLimit.Reason, now.AddHours(2), now),
+            _ => new PoolPause(PoolRunner.BudgetPausePrefix + ", resets at 20:00. 40 agent runs in 24 hours are used up.", now.AddHours(1), now),
+        };
+    }
+
+    public static TheoryData<string> PauseKinds => new() { "person", "person-now", "infrastructure", "usage-limit", "budget" };
+
+    [Theory]
+    [MemberData(nameof(PauseKinds))]
+    public void A_waiting_slot_that_says_busy_is_classified_as_paused_with_the_exact_text(string kind)
+    {
+        var pause = Kind(kind);
+        var wait = PoolWaiting.Classify("3", "ready", null, new PoolSlot("3", "waiting", "all 4 slot(s) are busy", _clock.GetUtcNow()), pause, false, null, TimeZoneInfo.Utc);
+
+        Assert.Equal(PoolWaitCodes.Paused, wait.Code);
+        Assert.Equal(PoolWaitGroup.Pool, wait.Group);
+        Assert.Equal(PoolWaiting.PauseText(pause, TimeZoneInfo.Utc), wait.Text);
+        Assert.StartsWith("Paused: ", wait.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_run_paused_for_infrastructure_leaves_the_waiting_slots_with_the_pause_text()
+    {
+        var (run, release, _) = await PausedRunAsync();
+        var text = PoolWaiting.PauseText(_state.CurrentPause()!, _clock.LocalTimeZone);
+
+        await Wait.UntilAsync(() => _state.Slots().Any(s => s.WorkItemId == "3" && s.State == "waiting" && s.Detail == text), "task 3 to say it is paused");
+        Assert.DoesNotContain(_state.Slots(), s => s.State == "waiting" && (s.Detail ?? string.Empty).Contains("slot(s) are busy", StringComparison.Ordinal));
+
+        for (var i = 0; i < 15; i++)
+        {
+            await Task.Delay(20);
+            Assert.Equal(text, _state.Slots().Single(s => s.WorkItemId == "3").Detail);
+        }
+
+        release.SetResult();
+        await Wait.ForAsync(run, "the run to end");
+    }
+
+    [Theory]
+    [InlineData("person")]
+    [InlineData("budget")]
+    public async Task A_pause_while_a_task_runs_replaces_the_busy_text_of_waiting_slots(string kind)
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var config = new PoolConfig { Unattended = true, Concurrency = 1 };
+        var run = new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, _ => false), "demo",
+            async (id, ct) =>
+            {
+                if (id == "1")
+                {
+                    await release.Task.WaitAsync(ct);
+                }
+
+                return new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id);
+            },
+            new PoolRunOptions
+            {
+                Config = () => config,
+                Tasks = Tasks(),
+                State = _state,
+                Events = _events,
+                TaskLock = new TaskRunLock(_workspace, _ => false),
+                Clock = _clock,
+                PollInterval = TimeSpan.FromMilliseconds(20),
+            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        await Wait.UntilAsync(() => _state.Slots().Any(s => s.WorkItemId == "2" && (s.Detail ?? string.Empty).Contains("slot(s) are busy", StringComparison.Ordinal)), "task 2 to wait for a slot");
+
+        var pause = Kind(kind);
+        if (kind == "person")
+        {
+            _state.PauseByPerson(_clock.GetUtcNow());
+        }
+        else
+        {
+            _state.Pause(pause.Reason, pause.RetryAt, pause.CreatedAt);
+        }
+
+        var text = PoolWaiting.PauseText(_state.CurrentPause()!, _clock.LocalTimeZone);
+        await Wait.UntilAsync(() => new[] { "2", "3" }.All(id => _state.Slots().Any(s => s.WorkItemId == id && s.State == "waiting" && s.Detail == text)), "waiting tasks to say they are paused");
+        Assert.DoesNotContain(_state.Slots(), s => s.State == "waiting" && (s.Detail ?? string.Empty).Contains("slot(s) are busy", StringComparison.Ordinal));
+
+        // Several poll intervals later the pause text is still the stored detail, never the "takes no new tasks" text.
+        for (var i = 0; i < 15; i++)
+        {
+            await Task.Delay(20);
+            foreach (var id in new[] { "2", "3" })
+            {
+                Assert.Equal(text, _state.Slots().Single(s => s.WorkItemId == id).Detail);
+            }
+        }
+
+        _state.Resume();
+        release.SetResult();
+        await Wait.ForAsync(run, "the run to end");
+    }
+
+    [Theory]
+    [MemberData(nameof(PauseKinds))]
+    public void The_self_check_names_the_pause_as_the_reason_for_idle_slots(string kind)
+    {
+        var pause = Kind(kind);
+        _state.Pause(pause.Reason, pause.RetryAt, pause.CreatedAt);
+        if (kind.StartsWith("person", StringComparison.Ordinal))
+        {
+            _state.PauseByPerson(_clock.GetUtcNow(), kind == "person-now");
+        }
+
         _state.SetSlot("3", "waiting", "all 2 slot(s) are busy", _clock.GetUtcNow());
         var config = new PoolConfig { Concurrency = 2, Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
         var check = new PoolSelfCheck(_state, _events, _pool, () => config, _clock);
@@ -216,7 +347,7 @@ public sealed class PoolPauseResumeTests : IDisposable
         Assert.Null(check.Tick("run-1"));
         _clock.Advance(TimeSpan.FromMinutes(config.SelfCheckMinutes));
         var detail = check.Tick("run-1")!.Line;
-        Assert.Contains("paused: The Claude service is overloaded", detail, StringComparison.Ordinal);
+        Assert.Contains("paused: ", detail, StringComparison.Ordinal);
         Assert.DoesNotContain("reason not known", detail, StringComparison.Ordinal);
     }
 }

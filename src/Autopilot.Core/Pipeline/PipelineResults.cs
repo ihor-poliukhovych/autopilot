@@ -31,7 +31,15 @@ public sealed record ImplementResult(
     string? BranchName = null,
     string? Location = null,
     GateDecision? Decision = null,
-    AgentFailureKind? Kind = null);
+    AgentFailureKind? Kind = null)
+{
+    /// <summary>
+    /// Set on a rejected run that another agent round cannot help (ADR 0052): the reviewer's finding is still open and the
+    /// implementer left the branch as it was, or said itself that it could not fix it. The pool parks the task with this
+    /// text for a person instead of starting a new attempt.
+    /// </summary>
+    public string? PersonReason { get; init; }
+}
 
 /// <summary>What one build or test command run after a slice gave: whether it passed and its output.</summary>
 public sealed record SliceCommandResult(bool Succeeded, string Output);
