@@ -1,2 +1,4 @@
 .githooks/* text eol=lf
 *.yml text eol=lf
+docs/adr/README.md merge=union
+DECISIONS.md merge=union

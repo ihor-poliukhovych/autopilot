@@ -278,6 +278,21 @@ public sealed class IntegrationService(
                 return new IntegrationResult(false, $"Task {workItemId} conflicts with what is already in {branch}.{named} A person has to resolve it.") { ConflictFiles = conflicts };
             }
 
+            // The branch may have got an ADR with the number of one the task adds, after the task's own gate: the task's
+            // record gets the next free number here, in a commit on top of the merge (ADR 0053).
+            try
+            {
+                if ((await Pipeline.AdrNumberRepair.RunAsync(git, worktree, config.Adr.Path, taskBranch, before, ct).ConfigureAwait(false)).Count > 0)
+                {
+                    var renumbered = await GitClient.RunAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false);
+                    head = renumbered.Succeeded ? renumbered.StandardOutput.Trim() : head;
+                }
+            }
+            catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
+            {
+                // Not repaired: the merge commit is checked as it is, and the project's own tests show the clash.
+            }
+
             var (ok, message) = await ShouldSkipVerifyAsync(worktree, head, taskBranch, ct).ConfigureAwait(false)
                 ? (true, string.Empty)
                 : await _verify(worktree, ct).ConfigureAwait(false);
