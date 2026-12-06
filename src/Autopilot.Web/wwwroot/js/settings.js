@@ -209,7 +209,7 @@ export async function render({ view, key, refreshState }) {
     serial.addEventListener('input', () => { d.serialPaths = serial.value.split(/[\r\n,]+/).map(p => p.trim()).filter(Boolean); });
     const sched = scheduleBlock(key, s, schedule, () => open('pool'));
     const more = h('details', { class: 'set-more' }, h('summary', {}, 'More options'),
-      row(f('masterEnabled'), check(f('masterEnabled'))), row(f('overlap'), overlap), row(f('serialPaths'), serial), row(f('selfCheckMinutes'), num(f('selfCheckMinutes'))));
+      row(f('masterEnabled'), check(f('masterEnabled'))), row(f('overlap'), overlap), row(f('serialPaths'), serial), row(f('selfCheckMinutes'), num(f('selfCheckMinutes'))), row(f('taskSignalNoCommitHours'), num(f('taskSignalNoCommitHours'))));
     body.append(h('section', { class: 'card stack' },
       h('div', { class: 'purpose' }, 'A change applies to the next task. Working agents finish first.'),
       h('div', { class: 'form-grid' },

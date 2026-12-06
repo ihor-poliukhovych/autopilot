@@ -16,12 +16,27 @@ Pull requests are squash-merged, so the **pull request title** becomes the commi
 and must follow the commit format below. A title may start with the Autopilot task id, as the pool's own
 commits and pull requests do in the `id-conventional` style: `#784 fix(gate): keep the last green run`.
 
+## Integration and pool branches
+
+Never check out an integration or pool branch (`integration/...`) in a folder of your own. Git then refuses to let
+the pool move the branch, and a task that already passed the gate waits at its merge step (ADR 0051). `autopilot
+doctor` and the start of `autopilot pool run` report such a folder. For a manual merge use a detached worktree and
+move the branch from it:
+
+```
+git worktree add --detach <folder> <branch>
+# merge and check in <folder>, then:
+git push . HEAD:<branch>
+```
+
 ## Architecture decision records
 
 A change that alters the architecture, a public setting contract, a security rule or an integration needs an
 ADR in the same pull request. Copy [docs/adr/template.md](docs/adr/template.md), take the next free number and add
 the record to the index in [docs/adr/README.md](docs/adr/README.md). An ADR is never edited after it is accepted,
-except its status; to change a decision, write a new ADR that supersedes it.
+except its status; to change a decision, write a new ADR that supersedes it. In the pool, two tasks can pick the
+same number; the pool then gives the later record the next free number itself (ADR 0053). Outside the pool, take
+a new number when the base branch got yours first.
 
 ## Commit format
 

@@ -818,6 +818,90 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.Equal(0, PoolRunner.MergesWithoutVerdict(new PoolRunResult([result!], [], [], [], null, null)));
     }
 
+    // ---------- ADR 0051: the integration branch is checked out in a person's folder (the case of task 762) ----------
+
+    private async Task<(PipelinePoolTasks Tasks, IntegrationService Integration, string Gated)> GatedTaskAsync()
+    {
+        await InitAsync();
+        await TaskBranchAsync();
+        var (integration, config, _) = await IntegrationAsync((_, _) => Task.FromResult((true, string.Empty)));
+        var items = new LocalWorkItemSource(Root);
+        var tasks = new PipelinePoolTasks(await PipelineAsync(_ => Implemented()), items, new TriageStore(Root), null, _git, config, integration);
+        var gated = await GitAsync("rev-parse", Branch);
+        await new RunCheckpoint(TriageStore.TextHash((await items.GetAsync("001", CancellationToken.None))!)) { GatedHead = gated }.SaveAsync(RunFolder);
+        return (tasks, integration, gated);
+    }
+
+    private string ManualFolder => Path.Combine(_dir, "integ-merge2");
+
+    [Fact]
+    public async Task A_merge_into_a_branch_a_person_checked_out_keeps_the_gated_head_and_merges_once_the_folder_is_free()
+    {
+        var (tasks, integration, _) = await GatedTaskAsync();
+        var published = new ImplementResult("001", ImplementOutcome.Published, "ok", Branch);
+        Assert.Null(await tasks.GatedEarlierAsync("001", CancellationToken.None)); // nothing waits before a merge was tried
+        await GitAsync("worktree", "add", "--quiet", ManualFolder, "integration/x");
+
+        var busy = await Assert.ThrowsAsync<IntegrationBranchBusyException>(() => tasks.IntegrateAsync(published, CancellationToken.None));
+
+        Assert.Contains("The integration branch integration/x is checked out in ", busy.Message, StringComparison.Ordinal);
+        Assert.Contains("integ-merge2", busy.Message, StringComparison.Ordinal);
+        Assert.Empty(integration.Info().Merges);
+        var waiting = await tasks.GatedEarlierAsync("001", CancellationToken.None);
+        Assert.Equal(ImplementOutcome.Published, waiting?.Outcome);
+        Assert.Equal(Branch, waiting?.BranchName);
+
+        // The person switches the folder away; only the merge runs.
+        await GitAsync("worktree", "remove", "--force", ManualFolder);
+        var before = _requests.Count;
+        var merged = await tasks.IntegrateAsync(waiting!, CancellationToken.None);
+
+        Assert.True(merged?.Merged, merged?.Message);
+        Assert.Equal(before, _requests.Count);
+        Assert.Equal("001", Assert.Single(integration.Info().Merges).WorkItemId);
+        Assert.Null(await tasks.GatedEarlierAsync("001", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_gated_head_the_task_branch_no_longer_points_at_is_not_merged_without_a_new_run()
+    {
+        var (tasks, _, _) = await GatedTaskAsync();
+        await GitAsync("worktree", "add", "--quiet", ManualFolder, "integration/x");
+        await Assert.ThrowsAsync<IntegrationBranchBusyException>(() =>
+            tasks.IntegrateAsync(new ImplementResult("001", ImplementOutcome.Published, "ok", Branch), CancellationToken.None));
+        Assert.NotNull(await tasks.GatedEarlierAsync("001", CancellationToken.None));
+
+        // Someone commits on the task branch after the gate: that head was never gated.
+        var worktree = Path.Combine(Worktrees, "001");
+        await _git.AddWorktreeOnBranchAsync(worktree, Branch);
+        Edit(worktree, "later.txt");
+        await _git.CommitAllAsync(worktree, "after the gate");
+        await _git.RemoveWorktreeAsync(worktree);
+
+        Assert.Null(await tasks.GatedEarlierAsync("001", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task The_pool_start_refuses_an_integration_branch_that_is_checked_out_in_another_folder()
+    {
+        await InitAsync();
+        var (integration, _, _) = await IntegrationAsync((_, _) => Task.FromResult((true, string.Empty)));
+        Assert.Null(await integration.CheckedOutElsewhereAsync(CancellationToken.None));
+        await GitAsync("worktree", "add", "--quiet", ManualFolder, "integration/x");
+
+        var busy = await Assert.ThrowsAsync<IntegrationBranchBusyException>(() => integration.EnsureBranchAsync(DateTimeOffset.UtcNow, CancellationToken.None));
+
+        Assert.Equal("integration/x", busy.Branch);
+        Assert.Contains("integ-merge2", busy.Folder, StringComparison.Ordinal);
+        Assert.Equal(IntegrationBranchBusyException.Text("integration/x", busy.Folder), busy.Message);
+        Assert.Equal(busy.Message, await integration.CheckedOutElsewhereAsync(CancellationToken.None));
+
+        // A detached checkout of the same commit, which is what the rule for people asks for, does not block the pool.
+        await GitAsync("worktree", "remove", "--force", ManualFolder);
+        await GitAsync("worktree", "add", "--quiet", "--detach", ManualFolder, "integration/x");
+        Assert.Equal("integration/x", await integration.EnsureBranchAsync(DateTimeOffset.UtcNow, CancellationToken.None));
+    }
+
     private sealed class RecoveredTasks : IPoolTasks
     {
         public Task<ImplementResult?> FinishedEarlierAsync(string workItemId, CancellationToken ct) =>

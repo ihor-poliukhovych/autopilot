@@ -251,8 +251,18 @@ public sealed class PipelinePoolTasks(
         IntegrationResult? merged = null;
         if (integration is { Enabled: true } && result.BranchName is not null)
         {
-            merged = await integration.MergeAsync(result.WorkItemId, result.BranchName, ct,
-                Path.Combine(runFolder, "post-merge-check.log"), merging).ConfigureAwait(false);
+            try
+            {
+                merged = await integration.MergeAsync(result.WorkItemId, result.BranchName, ct,
+                    Path.Combine(runFolder, "post-merge-check.log"), merging).ConfigureAwait(false);
+            }
+            catch (IntegrationBranchBusyException)
+            {
+                // ADR 0051: the gated head stays, marked so that the next pass only merges it.
+                var waiting = result.BranchName;
+                await RunCheckpoint.UpdateAsync(runFolder, c => c with { MergeWaiting = waiting }, CancellationToken.None).ConfigureAwait(false);
+                throw;
+            }
         }
 
         // The run is over, merged or not. A merge that was interrupted threw instead, and keeps the checkpoint.
@@ -282,6 +292,27 @@ public sealed class PipelinePoolTasks(
         // The gate decision was not kept with the checkpoint; gate.json in the run folder is what shows it passed with an approving review.
         var decision = Local.GateReport.ReadPassedAndApproved(runFolder) ? new Gate.GateDecision(Gate.GateOutcome.Passed, []) : null;
         return new ImplementResult(workItemId, ImplementOutcome.Published, $"Merged into {target} before the pool stopped.", branch, runFolder, decision);
+    }
+
+    public async Task<ImplementResult?> GatedEarlierAsync(string workItemId, CancellationToken ct)
+    {
+        if (integration is not { Enabled: true } || integration.CurrentBranch() is not { } target)
+        {
+            return null;
+        }
+
+        // Only the head the gate passed is merged without a new run: the task text is the same and the task branch still points at it.
+        var runFolder = RunFolder(workItemId);
+        if (await RunCheckpoint.LoadAsync(runFolder, ct).ConfigureAwait(false) is not { GatedHead: { } gated, MergeWaiting: { } branch } checkpoint
+            || await items.GetAsync(workItemId, ct).ConfigureAwait(false) is not { } item
+            || checkpoint.TextHash != TriageStore.TextHash(item)
+            || await git.ResolveBranchAsync(branch, ct).ConfigureAwait(false) is not { } head
+            || !string.Equals(head.Commit, gated, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return new ImplementResult(workItemId, ImplementOutcome.Published, $"The gate passed earlier; only the merge into {target} was left.", branch, runFolder);
     }
 
     // The pipeline keeps its runs under the same data folder as the triage store: <data>/out/triage.

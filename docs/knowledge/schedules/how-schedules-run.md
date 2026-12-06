@@ -46,7 +46,7 @@ label", the label. `sync()` in `panel()` shows and hides them; `body()` sends re
 side panel) go through `put` of dom.js, never the browser's `append`, which prints "null". `AutomationsPageTests`
 checks the buttons and the empty state.
 
-## The Autopilot CLI in a run (task 762, D-105, ADR 0050)
+## The Autopilot CLI in a run (task 762, D-109, ADR 0055)
 
 A run's shell commands are `git status`, `git diff`, `git log` and the implementer's list, plus nine Autopilot commands,
 and the path guard keeps file tools in the repository (the workspace files are read through the CLI, not directly).
