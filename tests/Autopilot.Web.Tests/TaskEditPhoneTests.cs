@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace Autopilot.Web.Tests;
 
 /// <summary>Phone layout of the task edit page (js/taskedit-phone.js): run in Node on a tiny fake DOM, CSS read as text.</summary>
-public sealed class TaskEditPhoneTests
+public sealed class TaskEditPhoneTests : IClassFixture<NodeRunner>
 {
     private const string FakeDom = """
         class Node {}
@@ -30,29 +30,19 @@ public sealed class TaskEditPhoneTests
         const texts = el => el.children.map(c => c.textContent);
         """;
 
-    private static JsonElement? Run(string body)
+    private readonly NodeRunner node;
+
+    public TaskEditPhoneTests(NodeRunner node) => this.node = node;
+
+    private JsonElement? Run(string body)
     {
-        string Uri(string f) => new Uri(WwwrootFiles.FullPath("js/" + f)).AbsoluteUri;
+        string Uri(string f) => NodeRunner.Wwwroot("js/" + f);
         var script = FakeDom + $"\nconst S = await import('{Uri("taskedit-store.js")}'); const P = await import('{Uri("taskedit-phone.js")}');"
             + $" const T = await import('{Uri("taskedit.js")}');\n{body}";
-        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        info.ArgumentList.Add("--input-type=module");
-        info.ArgumentList.Add("-e");
-        info.ArgumentList.Add(script);
-        Process? started;
-        try { started = Process.Start(info); }
-        catch (System.ComponentModel.Win32Exception) { return null; }
-        using var process = started ?? throw new InvalidOperationException("node did not start");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, error);
-        return JsonDocument.Parse(output).RootElement.Clone();
+        return node.RunJson(script);
     }
 
     private const string Mk = "const mk = () => S.createChangeStore({ title: { label: 'Title', value: 'Sample task' }, text: { label: 'Text', value: 'Some text' }, labels: { label: 'Labels', value: ['ui'] } });\n";
-
-    private static string Css() => File.ReadAllText(WwwrootFiles.FullPath("app.css")).Replace("\r\n", "\n");
 
     [Fact]
     public void DefaultOpen_opens_Text_and_sections_with_an_error_or_changed_marker_only()
@@ -169,23 +159,26 @@ public sealed class TaskEditPhoneTests
     [Fact]
     public void Phone_css_is_scoped_sticky_safe_area_padded_44px_and_tokened()
     {
-        var css = Css();
-        var start = css.IndexOf("/* Task edit, phone layout", StringComparison.Ordinal);
-        Assert.True(start >= 0);
-        var end = css.IndexOf(".stepper {", start, StringComparison.Ordinal);
-        var block = css[start..end];
-        Assert.Matches(@"\.te-bottombar \{[^}]*position: sticky; bottom: 0;[^}]*env\(safe-area-inset-bottom\)", block);
-        Assert.Matches(@"\.te-sheet \{[^}]*env\(safe-area-inset-bottom\)", block);
-        Assert.Matches(@"\.te-bottombar button \{[^}]*flex: 1 1 0;[^}]*min-height: var\(--h-touch\)", block);
-        Assert.Contains(".te-bottombar .te-save { flex: 2 1 0;", block);
-        Assert.Matches(@"\.te-page\.is-phone button, [^{]*\{ min-height: var\(--h-touch\); \}", block);
-        Assert.Matches(@"\.te-sheet-item \{[^}]*min-height: var\(--h-touch\)", block);
-        Assert.Matches(@"\.te-back \{[^}]*min-height: var\(--h-touch\)", block);
+        var css = CssSheet.Load();
+        Assert.Equal("sticky", css.Value(".te-bottombar", "position"));
+        Assert.Equal("0", css.Value(".te-bottombar", "bottom"));
+        Assert.Contains("env(safe-area-inset-bottom)", string.Join(" ", css.For(".te-bottombar").SelectMany(r => r.Declarations.Select(d => d.Value))));
+        Assert.Contains("env(safe-area-inset-bottom)", string.Join(" ", css.For(".te-sheet").SelectMany(r => r.Declarations.Select(d => d.Value))));
+        Assert.Equal("1 1 0", css.Value(".te-bottombar button", "flex"));
+        Assert.Equal("var(--h-touch)", css.Value(".te-bottombar button", "min-height"));
+        Assert.StartsWith("2 1 0", css.Value(".te-bottombar .te-save", "flex"));
+        Assert.Equal("var(--h-touch)", css.Value(".te-page.is-phone button", "min-height"));
+        Assert.Equal("var(--h-touch)", css.Value(".te-sheet-item", "min-height"));
+        Assert.Equal("var(--h-touch)", css.Value(".te-back", "min-height"));
         // Colours come only from the theme tokens, so light and dark both work.
-        Assert.DoesNotMatch(new Regex(@"#[0-9a-fA-F]{3,8}\b|rgba?\("), block);
-        // Desktop selectors are not restyled: shared ones are only touched under .te-page.is-phone.
-        Assert.DoesNotContain("\n.te-head {", block);
-        Assert.DoesNotContain("\n.te-header {", block);
-        Assert.DoesNotContain("\n.te-columns", block);
+        Assert.Empty(css.RawColours(@"is-phone|\.te-(bottombar|sheet|back|taskbar|accordion)", includeRgb: true));
+        // Desktop selectors are not restyled by the phone rules (they sit between .te-bottombar and .stepper in the sheet):
+        // the shared ones are only touched under .te-page.is-phone.
+        var first = css.Rules.ToList().FindIndex(r => r.Selectors.Any(s => s.StartsWith(".te-bottombar", StringComparison.Ordinal)));
+        Assert.True(first >= 0);
+        var last = css.Rules.ToList().FindIndex(first, r => r.Selectors.Contains(".stepper"));
+        Assert.True(last > first);
+        var phoneRules = css.Rules.Skip(first).Take(last - first).ToList();
+        Assert.DoesNotContain(phoneRules, r => r.Selectors.Any(s => s is ".te-head" or ".te-header" || s.StartsWith(".te-columns", StringComparison.Ordinal)));
     }
 }

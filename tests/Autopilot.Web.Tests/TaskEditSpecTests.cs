@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace Autopilot.Web.Tests;
 
 /// <summary>Runs the real Spec tab (js/taskedit-spec.js and the tabs strip) in Node on a tiny fake DOM. Does nothing without Node.</summary>
-public sealed class TaskEditSpecTests
+public sealed class TaskEditSpecTests : IClassFixture<NodeRunner>
 {
     private const string FakeDom = """
         class Node {}
@@ -32,25 +32,16 @@ public sealed class TaskEditSpecTests
         const tick = () => new Promise(r => setTimeout(r, 0));
         """;
 
-    private static JsonElement? Run(string body)
-    {
-        var spec = new Uri(WwwrootFiles.FullPath("js/taskedit-spec.js")).AbsoluteUri;
-        var tabs = new Uri(WwwrootFiles.FullPath("js/taskedit-tabs.js")).AbsoluteUri;
-        var script = FakeDom + $"\nconst s = await import('{spec}'); const t = await import('{tabs}');\n{body}";
-        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        info.ArgumentList.Add("--input-type=module");
-        info.ArgumentList.Add("-e");
-        info.ArgumentList.Add(script);
-        Process? started;
-        try { started = Process.Start(info); }
-        catch (System.ComponentModel.Win32Exception) { return null; }
+    private readonly NodeRunner node;
 
-        using var process = started ?? throw new InvalidOperationException("node did not start");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, error);
-        return JsonDocument.Parse(output).RootElement.Clone();
+    public TaskEditSpecTests(NodeRunner node) => this.node = node;
+
+    private JsonElement? Run(string body)
+    {
+        var spec = NodeRunner.Wwwroot("js/taskedit-spec.js");
+        var tabs = NodeRunner.Wwwroot("js/taskedit-tabs.js");
+        var script = FakeDom + $"\nconst s = await import('{spec}'); const t = await import('{tabs}');\n{body}";
+        return node.RunJson(script);
     }
 
     private const string Setup = """
