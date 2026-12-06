@@ -27,6 +27,8 @@
     <!-- The one wait helper, the fake clock and the test collections (docs/TESTING.md). -->
     <Compile Include="..\Shared\*.cs" LinkBase="Shared" />
     <Content Include="..\xunit.runner.json" Link="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- A trimmed copy of the run data of task 762, replayed by the task signal tests. -->
+    <None Include="Pool\Resources\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

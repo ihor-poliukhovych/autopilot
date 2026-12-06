@@ -20,6 +20,21 @@ public sealed record IntegrationCarryReport(IReadOnlyList<string> Carried, IRead
     public static IntegrationCarryReport Empty { get; } = new([], []);
 }
 
+/// <summary>
+/// The integration branch is checked out in a folder that is not the pool's (a person opened it in a worktree of their
+/// own), so git will not let the pool move it (ADR 0051). It says nothing about the task: the pool keeps the gated
+/// head and only merges again once the folder is on another branch.
+/// </summary>
+public sealed class IntegrationBranchBusyException(string branch, string folder) : GitException(Text(branch, folder))
+{
+    public string Branch { get; } = branch;
+
+    public string Folder { get; } = folder;
+
+    public static string Text(string branch, string folder) =>
+        $"The integration branch {branch} is checked out in {folder}. Switch that folder to another branch, then try again.";
+}
+
 public sealed record IntegrationInfo(bool Enabled, string? Branch, string BaseBranch, IReadOnlyList<IntegrationMerge> Merges, string? FinalPrUrl);
 
 /// <summary>
@@ -61,6 +76,34 @@ public sealed class IntegrationService(
         return template.Replace("{date}", now.ToLocalTime().ToString("yyyyMMdd", CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The preflight of ADR 0051: null when the pool can move the integration branch, else the sentence that names the
+    /// branch and the folder that has it checked out. Null too when integration is off or there is no branch yet.
+    /// </summary>
+    public async Task<string?> CheckedOutElsewhereAsync(CancellationToken ct)
+    {
+        if (!Enabled || CurrentBranch() is not { } branch)
+        {
+            return null;
+        }
+
+        return await BusyFolderAsync(branch, ct).ConfigureAwait(false) is { } folder ? IntegrationBranchBusyException.Text(branch, folder) : null;
+    }
+
+    private Task<string?> BusyFolderAsync(string branch, CancellationToken ct) => BusyFolderAsync(git, branch, worktreeRoot, ct);
+
+    /// <summary>
+    /// The first folder that has the branch checked out and is not one of the pool's own merge checkouts under
+    /// <paramref name="worktreeRoot"/> (those are detached anyway), or null. Read only; doctor uses it too.
+    /// </summary>
+    public static async Task<string?> BusyFolderAsync(GitClient git, string branch, string worktreeRoot, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(git);
+        string[] own = [Path.Combine(worktreeRoot, WorktreeName), Path.Combine(worktreeRoot, WorktreeName + "-check")];
+        return (await git.WorktreesOfBranchAsync(branch, ct).ConfigureAwait(false))
+            .FirstOrDefault(folder => !own.Any(o => Paths.SamePathComparer.Same(o, folder)));
+    }
+
     /// <summary>The stored branch of this project, or null before the first pool run.</summary>
     public string? CurrentBranch() => StoredBranch(workspace, projectKey);
 
@@ -86,7 +129,14 @@ public sealed class IntegrationService(
         Guard(branch);
         LastCarry = IntegrationCarryReport.Empty;
         var created = false;
-        if (!await git.BranchExistsAsync(branch, ct).ConfigureAwait(false))
+        var exists = await git.BranchExistsAsync(branch, ct).ConfigureAwait(false);
+        if (exists && await BusyFolderAsync(branch, ct).ConfigureAwait(false) is { } busy)
+        {
+            // ADR 0051: said at the start, not after an hour of implement, review and gate, when the merge would find it.
+            throw new IntegrationBranchBusyException(branch, busy);
+        }
+
+        if (!exists)
         {
             // <remote>/<base> when the local base branch is only behind it, so the branch never starts from old code.
             var baseRef = (await git.ResolveBaseAsync(BaseBranch, config.Remote, ct).ConfigureAwait(false))?.Branch
@@ -260,9 +310,9 @@ public sealed class IntegrationService(
     {
         var worktree = Path.Combine(worktreeRoot, WorktreeName);
         await RemoveAsync(worktree).ConfigureAwait(false);
-        if (await git.WorktreesOfBranchAsync(branch, ct).ConfigureAwait(false) is [var checkout, ..])
+        if (await BusyFolderAsync(branch, ct).ConfigureAwait(false) is { } checkout)
         {
-            throw new GitException($"The integration branch {branch} is checked out in {checkout}. Switch that folder to another branch, then try again.");
+            throw new IntegrationBranchBusyException(branch, checkout);
         }
 
         // The merge is made and checked on a detached checkout, and the branch moves only after the check passed:
@@ -276,6 +326,21 @@ public sealed class IntegrationService(
             {
                 var named = conflicts.Count > 0 ? $" Conflicting files: {string.Join(", ", conflicts)}." : string.Empty;
                 return new IntegrationResult(false, $"Task {workItemId} conflicts with what is already in {branch}.{named} A person has to resolve it.") { ConflictFiles = conflicts };
+            }
+
+            // The branch may have got an ADR with the number of one the task adds, after the task's own gate: the task's
+            // record gets the next free number here, in a commit on top of the merge (ADR 0053).
+            try
+            {
+                if ((await Pipeline.AdrNumberRepair.RunAsync(git, worktree, config.Adr.Path, taskBranch, before, ct).ConfigureAwait(false)).Count > 0)
+                {
+                    var renumbered = await GitClient.RunAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false);
+                    head = renumbered.Succeeded ? renumbered.StandardOutput.Trim() : head;
+                }
+            }
+            catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
+            {
+                // Not repaired: the merge commit is checked as it is, and the project's own tests show the clash.
             }
 
             var (ok, message) = await ShouldSkipVerifyAsync(worktree, head, taskBranch, ct).ConfigureAwait(false)

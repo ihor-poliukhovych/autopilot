@@ -13,6 +13,7 @@ export const POOL_FIELDS = [
   { key: 'overlap', label: 'Tasks that share files', def: 'off', more: true },
   { key: 'serialPaths', label: 'Hot files', def: [], more: true },
   { key: 'selfCheckMinutes', label: 'Self-check every (minutes)', def: 20, min: 5, max: 1440, more: true },
+  { key: 'taskSignalNoCommitHours', label: 'Task signal after hours without a commit', def: 3, min: 1, max: 168, more: true },
 ];
 
 export const poolField = key => POOL_FIELDS.find(f => f.key === key);

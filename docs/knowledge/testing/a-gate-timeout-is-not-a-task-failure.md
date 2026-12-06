@@ -23,4 +23,7 @@ The gate builds and tests the base and the branch on clean checkouts. Each setup
   person although every test had passed (the last test project was still running).
 - When many slots run at once and the suite is slow, raise `gate.commandTimeoutMinutes`; do not lower the number of tests.
 
+- A test command that ends early without a timeout (killed, crashed) is handled the same way the first time; see
+  `pipeline/known-gate-rejection.md` (ADR 0052).
+
 Decision: ADR 0034 (D-080). Reference: `docs/GATE.md`.

@@ -66,6 +66,13 @@ public interface IPoolMaster
     /// </summary>
     Task<BudgetEndAnswer> DecideBudgetEndAsync(BudgetEndQuestion question, CancellationToken ct) =>
         Task.FromResult(new BudgetEndAnswer(BudgetOutcomes.Person, "The pool master cannot choose a final outcome."));
+
+    /// <summary>
+    /// Says what to do about a running task the self-check signalled as stuck (ADR 0054), from the closed list of
+    /// <see cref="SignalOutcomes"/>. <see cref="SignalGuard"/> checks the answer. A master that cannot do this leaves the task as it is.
+    /// </summary>
+    Task<SignalAnswer> DecideSignalAsync(SignalQuestion question, CancellationToken ct) =>
+        Task.FromResult(new SignalAnswer(SignalOutcomes.Leave, "The pool master cannot decide about task signals."));
 }
 
 /// <summary>Code that checks the master's answer. The model suggests, the code decides what is allowed.</summary>
@@ -476,6 +483,55 @@ public sealed class ClaudePoolMaster(
             ? [.. list.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.Object).Select(t => new BudgetSubtask(Text(t, "title"), Text(t, "body")))]
             : null;
         return new BudgetEndAnswer(Text(json, "outcome"), Text(json, "reason"), NullIfEmpty(Text(json, "title")), NullIfEmpty(Text(json, "body")), subtasks);
+    }
+
+    private const string SignalSchema = """
+        {"type":"object","additionalProperties":false,
+         "required":["outcome","reason","note"],
+         "properties":{
+           "outcome":{"type":"string","enum":["park","attempt","leave"]},
+           "reason":{"type":"string","description":"why this outcome, in one or two sentences a person can check"},
+           "note":{"type":["string","null"],"description":"for attempt: what the next attempt must do differently, concretely"}}}
+        """;
+
+    private const string SignalPrompt = """
+        You are the pool master of Autopilot. Nobody is watching. A task is running, and the pool's self-check, which is
+        plain code, found a sign that it is stuck. Read the facts, and the code if you need to. Choose once:
+        - park: stop the task's run and leave it to a person. Choose it when another round would repeat the same
+          result, for example the agent says it cannot do what the finding asks, or lacks a tool or a permission.
+        - attempt: let the task go on and give its next attempt a note. Choose it only when you can say exactly what
+          the next attempt must do differently; write that in the note, and name the file and the finding.
+        - leave: the sign is harmless and the task is making progress. Say why.
+        Always choose park when the task needs a secret, money, a step that cannot be undone, or a decision about
+        security design, and when you are not sure. You cannot merge, close or delete anything.
+        Code checks your answer and leaves the task to a person when the answer does not hold.
+        """;
+
+    public async Task<SignalAnswer> DecideSignalAsync(SignalQuestion question, CancellationToken ct)
+    {
+        var prompt = new StringBuilder()
+            .AppendLine("Task " + question.WorkItemId + ": " + question.Title)
+            .AppendLine()
+            .AppendLine("Task text:").AppendLine(question.TaskText)
+            .AppendLine()
+            .AppendLine("Signal: " + question.Kind)
+            .AppendLine("Facts:");
+        foreach (var fact in question.Facts)
+        {
+            prompt.AppendLine("- " + fact);
+        }
+
+        prompt.AppendLine().AppendLine("Evidence files:");
+        foreach (var file in question.Evidence)
+        {
+            prompt.AppendLine("- " + file);
+        }
+
+        prompt.AppendLine().AppendLine("Project rules:").AppendLine(string.IsNullOrWhiteSpace(rules) ? "(none given)" : rules);
+        var (result, error) = await RunAsync(SignalPrompt, prompt.ToString(), SignalSchema, "signal-" + question.WorkItemId, question.WorkItemId, ct).ConfigureAwait(false);
+        return result is { } json
+            ? new SignalAnswer(Text(json, "outcome"), Text(json, "reason"), NullIfEmpty(Text(json, "note")))
+            : new SignalAnswer(SignalOutcomes.Leave, NoAnswerReason, Failure: error ?? NoAnswerReason);
     }
 
     private static string? NullIfEmpty(string text) => text.Length == 0 ? null : text;
