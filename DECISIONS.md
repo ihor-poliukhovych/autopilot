@@ -1554,3 +1554,18 @@ that does not start with the type; the default stays `conventional`.
 
 Consequences: a project switches by setting `"commitStyle": "id-conventional"`. The ids are local Autopilot ids,
 not GitHub issue numbers, so on GitHub a `#784` in a title may link to an unrelated issue or pull request.
+
+## D-105 A scheduled run may call the Autopilot CLI of its own project (accepted, 2026-12-06)
+
+Extends D-073. Context: a scheduled run could not call `autopilot`, and the `autopilot` on PATH may be an older global
+tool. The automations that close merged tasks, report on the pool, triage stale tasks and run the GitHub intake need the
+CLI of the build that runs them. Record: ADR 0050.
+
+Decision: the child gets the running build's folder first on PATH, `AUTOPILOT` and `AUTOPILOT_WORKSPACE`. For scheduled
+runs only, nine commands are allowed, each with `--project <own key>` fixed: `task list`, `task show`, `task comment`,
+`task close-merged`, `list`, `pool status`, `runs`, `intake github`, `stats`. The tool policy denies a second
+`--project`, the `--project=other` form, any `--workspace`, a command without the fixed project, `pool run`,
+`task close <id>` and the shell metacharacters. The implementer's commands are unchanged.
+
+Consequences: a run can comment on and close merged tasks of its own project, never start a pool, merge, delete or
+change settings, and never reach another project.
