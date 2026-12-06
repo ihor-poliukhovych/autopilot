@@ -4,7 +4,7 @@ namespace Autopilot.Core.Workspace;
 
 /// <summary>
 /// Where SQLite keeps the journal of a transaction. Autopilot uses SQLite's default: a journal file next to the
-/// database, created and deleted by every write. Only the test projects turn <see cref="InMemory"/> on (D-101): a test
+/// database, created and deleted by every write. Only the test projects turn <see cref="InMemory"/> on (D-099): a test
 /// database is thrown away after the test, and on Windows the antivirus scans each journal file when it is closed.
 /// </summary>
 internal static class SqliteJournal

@@ -26,7 +26,7 @@ internal static class TasksHarness
     }
 
     // One folder per test host, read only after it is built: copying 100 modules for every test made the antivirus
-    // scan each copy (D-101). Deleted when the test host ends.
+    // scan each copy (D-099). Deleted when the test host ends.
     private static readonly Lazy<string> Work = new(BuildWork);
 
     public static JsonElement? Run(string scenario) => Run(scenario, "tasks-harness.mjs");

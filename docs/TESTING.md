@@ -52,7 +52,7 @@ A fake that stands in for a program writes new files. On Windows `copy` keeps th
 that reads only files written during a run then ignores the copy: write with `type source > target`.
 
 The Core, Web and CLI test projects keep SQLite journals in memory (`SqliteJournal.InMemory`, set in
-`TestDatabases.cs`): on Windows the antivirus scans every journal file a write leaves behind (D-101). Product code
+`TestDatabases.cs`): on Windows the antivirus scans every journal file a write leaves behind (D-099). Product code
 never sets it.
 
 SQLite keeps connections in a pool, which keeps `autopilot.db` open. Call `SqliteConnection.ClearAllPools()` before
@@ -77,6 +77,12 @@ slow it down.
 
 Prefer an in-memory fake to starting `git`, `dotnet` or `claude`. Tests of the git client, of the gate and of the
 command line do start real programs, because the program is what they test; each uses its own temporary folder.
+
+A test that needs a git repository takes it from `TestRepo.CreateAsync`. The first request for a set of files builds
+the repository with git in a template folder of the test host; every request copies that folder, so getting a
+repository starts no process. Do not run `git init` and a first commit in a test class. Why: starting a process on a
+loaded Windows computer takes a quarter of a second or more, and the CLI tests started about 11,000 `git` processes per
+run ([test repositories from templates](knowledge/testing/test-repositories-from-templates.md)).
 
 ## Repeats
 

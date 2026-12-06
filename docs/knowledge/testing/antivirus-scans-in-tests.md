@@ -4,13 +4,13 @@ kind: feature
 tags: [testing, performance, windows, sqlite, node]
 status: current
 updated: 2026-12-06
-sources: [D-101]
+sources: [D-099]
 roles: [implementer, reviewer]
 ---
 # Antivirus scans of files the tests write
 
 On Windows, Microsoft Defender scans a file when a process closes it after writing. Tests that write many small
-files pay for each scan. The decision is D-101; the rule for SQLite is in `docs/TESTING.md`, "Shared process state".
+files pay for each scan. The decision is D-099; the rule for SQLite is in `docs/TESTING.md`, "Shared process state".
 
 ## What was measured (6 Dec 2026, two-minute Defender recording, pool gate runs going)
 
