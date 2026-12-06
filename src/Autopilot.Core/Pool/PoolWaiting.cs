@@ -82,7 +82,9 @@ public static partial class PoolWaiting
             return OfParked(id, parked);
         }
 
-        if (agentFailure is not null)
+        // A failure the running pool will try again (its slot says "waiting") is not a person's matter: the record stays until
+        // the task starts, so the queue showed "Needs a person" for tasks only waiting for a free slot (769-771, 5 Dec).
+        if (agentFailure is not null && slot is not { State: "waiting" })
         {
             return new(id, PoolWaitGroup.You, PoolWaitCodes.AgentFailed, null, "failed to start");
         }
@@ -133,6 +135,27 @@ public static partial class PoolWaiting
         return word == "not triaged"
             ? new(id, PoolWaitGroup.Slot, PoolWaitCodes.NotTriaged, null, "the pool triages it when its turn comes")
             : new(id, PoolWaitGroup.Slot, PoolWaitCodes.Queued, null, "queued");
+    }
+
+    /// <summary>
+    /// The waiting reasons of the queued tasks (id, readiness word). The last parked record and the last slot of an id
+    /// count; a task whose slot is running is left out unless it is also parked. Pure: no I/O.
+    /// </summary>
+    public static List<PoolWaitReason> ClassifyQueue(
+        IEnumerable<(string Id, string? Readiness)> queue,
+        IEnumerable<ParkedTask> parked,
+        IEnumerable<PoolSlot> slots,
+        PoolPause? pause,
+        bool masterAnswers,
+        IReadOnlyDictionary<string, string> agentFailures,
+        string? decisionWindow = null)
+    {
+        var parkedById = parked.GroupBy(p => p.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
+        var slotById = slots.GroupBy(s => s.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
+        return queue
+            .Where(q => slotById.GetValueOrDefault(q.Id)?.State != "running" || parkedById.ContainsKey(q.Id))
+            .Select(q => Classify(q.Id, q.Readiness, parkedById.GetValueOrDefault(q.Id), slotById.GetValueOrDefault(q.Id), pause, masterAnswers, agentFailures.GetValueOrDefault(q.Id), decisionWindow: decisionWindow))
+            .ToList();
     }
 
     /// <summary>The counts per group.</summary>

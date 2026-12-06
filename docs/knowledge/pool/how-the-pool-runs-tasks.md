@@ -4,7 +4,7 @@ kind: feature
 tags: [pool, gate, integration-branch, triage]
 status: current
 updated: 2026-12-05
-sources: [565, 566, 693, 767]
+sources: [565, 566, 693, 767, 768]
 roles: [triage, implementer, reviewer]
 ---
 # How the pool runs tasks side by side
@@ -21,7 +21,9 @@ the integration branch. This entry is the short picture; the settings are in `do
 3. **Catch up.** Before the gate the task merges the current head of the integration branch into its
    branch. A conflict is resolved in place by one implementer run; if that fails the merge is undone (D-023).
 4. **Gate.** Builds and tests the base and the branch on clean checkouts. Results are cached by git tree,
-   and the branch's result is kept, so the next task's base usually comes from the cache.
+   and the branch's result is kept, so the next task's base usually comes from the cache. An acceptance test that
+   is failed or not covered gets one fix round on the same branch, even when the gate passed, and the reviewer reports
+   it again; only when it is still open after that round does publishing refuse the change (D-097, task 768).
 5. **Merge.** Into the integration branch, one merge at a time (a shared lock). When the merged tree is the
    tree the gate checked, the post-merge build is skipped (`pool.integration.verify: changed`), so the lock
    lasts seconds. The slot shows "waiting to merge" while it waits for the lock, then "merging".
@@ -44,6 +46,8 @@ creates the branch, a stored branch always wins, and the summary shows that same
 
 A task that is too big runs as a plan of vertical slices on one branch, not as new items (D-025, task 565).
 A slice goes through every layer it needs and builds and passes on its own; layers are not slices.
+"Too big" means past the gate's size limits of one round, which triage gets in its prompt. A change within them runs
+in one round however big the pull request is, because every slice costs its own agent run and test run (D-097).
 
 ## Three causes of parking that are prevented (task 622)
 
@@ -104,10 +108,18 @@ starts. With a usage-limit pause, Run is disabled until the reset time, with "Pa
   overwritten: that task ends as interrupted. While a folder has the branch checked out, the pool refuses to
   merge. A new integration branch (also the one of a group run) starts from `origin/<base>` when the
   local base branch is only behind it (D-094), so the tasks never build on old code.
-- **Carry into a new integration branch (ADR 0047, issue #207).** When a new branch is created (after
+- **Carry into a new integration branch (ADR 0048, issue #207).** When a new branch is created (after
   `pool integration new`, or by a group run), each task branch recorded in `pool_integration_merges` for an earlier
   branch whose commit is not in the base branch is merged into it with the usual merge and check, oldest first, and
   recorded under the new branch. A conflict, a failed check or a missing task branch puts the task back in the pool
   with a note. `pool run` prints the carried and the put-back tasks (`IntegrationService.LastCarry`). A carry stopped
   partway (Ctrl+C, Pause now) is finished by the next run: the branch stays carry-pending
   (`pool_integration_carry_pending`) until the whole carry ended.
+- **A task put back during a run.** The running pool reads the queue every cycle. A task this run already
+  finished or parked runs again when it is back in the queue with a newer time (`pool unpark`, `pool add`),
+  unless it is parked again. Before 6 Dec 2026 only the master's put-backs did this, and task 769 waited for
+  a restart after a person unparked it.
+- **Triage of a task that already has work.** Triage reads the base branch, except for one task whose branch
+  `autopilot/<id>` has commits the base lacks: then it reads that branch and the prompt lists the files the branch
+  changed against the merge base. Before 6 Dec 2026 triage of task 769 said "actions.md does not exist yet" while
+  the task branch already had it.

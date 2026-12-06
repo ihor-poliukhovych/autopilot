@@ -142,4 +142,15 @@ public sealed class PoolAgentFailureTests : IDisposable
         Assert.Equal("failed to start", wait.Text);
         Assert.Equal("the pool triages it when its turn comes", PoolWaiting.Classify("1", "not triaged", null, null, null, false).Text);
     }
+
+    [Fact]
+    public void A_failed_task_the_running_pool_will_retry_waits_for_a_slot_and_not_for_a_person()
+    {
+        var slot = new PoolSlot("1", "waiting", "all 4 slot(s) are busy", DateTimeOffset.UnixEpoch);
+
+        var wait = PoolWaiting.Classify("1", "ready", null, slot, null, false, "The gate timed out after 30 minutes.");
+
+        Assert.NotEqual(PoolWaitGroup.You, wait.Group);
+        Assert.NotEqual(PoolWaitCodes.AgentFailed, wait.Code);
+    }
 }
