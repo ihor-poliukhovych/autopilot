@@ -16,7 +16,7 @@ import { isOldRuns, runRedirect } from './pipelinelink.js';
 import { headerStatus } from './headerstatus.js';
 import { themeButton } from './theme.js';
 import { headerSwitch, refreshMode } from './settingsautopilot.js';
-import { parseRoute, projectPage } from './routes.js';
+import { parseRoute, projectPage, withProjectKey } from './routes.js';
 import { installScopeGuard } from './projectscope.js';
 import { watchBuild } from './build.js';
 import { updateBanner } from './update.js';
@@ -125,6 +125,14 @@ async function route() {
   try {
     if (r.name === 'project') {
       if (!state.projects.some(p => p.key === r.key)) await refreshState();
+      if (!state.projects.some(p => p.key === r.key)) {
+        // A renamed project (ADR 0059): the server answers the old key with the project under its new key.
+        const renamed = await get(`/projects/${encodeURIComponent(r.key)}`).catch(() => null);
+        if (renamed && renamed.key && renamed.key !== r.key) {
+          if (mine === generation) location.replace(withProjectKey(location.hash, renamed.key));
+          return;
+        }
+      }
       const project = state.projects.find(p => p.key === r.key);
       if (!project) {
         stage.append(h('div', { class: 'banner bad' }, `There is no project "${r.key}".`));

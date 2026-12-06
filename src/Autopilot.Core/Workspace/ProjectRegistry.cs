@@ -69,6 +69,10 @@ public sealed partial class ProjectRegistry(Workspace workspace)
         {
             problems.Add($"A project with the key \"{project.Key}\" already exists.");
         }
+        else if (AliasTarget(project.Key) is { } renamed)
+        {
+            problems.Add($"The key \"{project.Key}\" is an alias of project \"{renamed}\" (it was renamed). Pick another key.");
+        }
 
         problems.AddRange(ValidateFields(project.RepositoryFolder, project.BaseBranch, project.TaskSource, project.SettingsJson));
         return problems;
@@ -143,6 +147,47 @@ public sealed partial class ProjectRegistry(Workspace workspace)
         command.Parameters.AddWithValue("$k", key);
         using var reader = command.ExecuteReader();
         return reader.Read() ? Read(reader) : null;
+    }
+
+    /// <summary>SQL that creates the alias table. It is created on first use, with no numbered migration, so an older running pool keeps working (ADR 0059).</summary>
+    public const string AliasTableSql = "CREATE TABLE IF NOT EXISTS project_aliases (alias TEXT NOT NULL PRIMARY KEY, key TEXT NOT NULL, created_at TEXT NOT NULL)";
+
+    /// <summary>The project an old key now points to, or null when the key is not an alias.</summary>
+    public string? AliasTarget(string alias)
+    {
+        if (!File.Exists(Workspace.DatabasePath) || !IsValidKey(alias))
+        {
+            return null;
+        }
+
+        using var connection = Workspace.Open();
+        using (var exists = connection.CreateCommand())
+        {
+            exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'project_aliases'";
+            if (Convert.ToInt32(exists.ExecuteScalar(), CultureInfo.InvariantCulture) == 0)
+            {
+                return null;
+            }
+        }
+
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT key FROM project_aliases WHERE alias = $a";
+        command.Parameters.AddWithValue("$a", alias);
+        return command.ExecuteScalar() as string;
+    }
+
+    /// <summary>
+    /// The project of a key or of an alias a rename left behind. <c>ViaAlias</c> is the old key that was used, or null
+    /// when the key is the project's own. A project key always wins over an alias.
+    /// </summary>
+    public (ProjectRecord Project, string? ViaAlias)? Resolve(string key)
+    {
+        if (Get(key) is { } own)
+        {
+            return (own, null);
+        }
+
+        return AliasTarget(key) is { } target && Get(target) is { } renamed ? (renamed, key) : null;
     }
 
     public ProjectRecord Update(string key, ProjectUpdate change)

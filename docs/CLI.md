@@ -125,6 +125,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot project list` | List the registered projects. |
 | `autopilot project show` | Show one project. |
 | `autopilot project remove` | Unlink a project. The repository is never touched; workspace data stays unless --delete-data --yes is given. |
+| `autopilot project rename` | Rename a project key: `autopilot project rename <old> <new> [--yes]`. Moves its workspace folder and every row keyed by it, and keeps the old key as an alias, so `--project <old>` and `#/p/<old>/...` still work and name the new key. Refused while a pool run, a job or a triage of the project is active. A dry run without --yes. |
 | `autopilot project import-local` | Register a project from an existing .autopilot/ folder: copies its settings and tasks into the workspace and leaves the source untouched. |
 | `autopilot ado` | Azure DevOps: preview the query, check the connection, import work items as local tasks. |
 | `autopilot ado preview` | Show the work items the query would read, without changing anything. |
