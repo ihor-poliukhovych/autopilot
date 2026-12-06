@@ -1,0 +1,121 @@
+using Autopilot.Core.Config;
+using Autopilot.Core.Pipeline;
+using Autopilot.Core.Pool;
+using Autopilot.Core.Runs;
+using Autopilot.TestSupport;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
+using Ws = Autopilot.Core.Workspace.Workspace;
+
+namespace Autopilot.Core.Tests;
+
+/// <summary>A lock on the workspace database held by another connection must not stop the pool at once (task 696).</summary>
+public sealed class PoolDatabaseBusyTests : IDisposable
+{
+    private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 12, 5, 1, 0, 0, TimeSpan.Zero));
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_temp))
+        {
+            // The -wal and -shm side files go with the folder.
+            Directory.Delete(_temp, recursive: true);
+        }
+    }
+
+    private static SqliteConnection HoldWriteLock(Ws workspace)
+    {
+        using (workspace.Open())
+        {
+        }
+
+        var holder = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = workspace.DatabasePath, Pooling = false }.ToString());
+        holder.Open();
+        using var begin = holder.CreateCommand();
+        begin.CommandText = "BEGIN IMMEDIATE";
+        begin.ExecuteNonQuery();
+        return holder;
+    }
+
+    private static void Release(SqliteConnection holder)
+    {
+        using (var end = holder.CreateCommand())
+        {
+            end.CommandText = "ROLLBACK";
+            end.ExecuteNonQuery();
+        }
+
+        holder.Dispose();
+    }
+
+    private Task<PoolRunResult> RunAsync(Ws workspace)
+    {
+        var pool = new PoolService(workspace, "demo");
+        pool.Add("1");
+        return new PoolRunner(pool, new RunStore(workspace, "demo"), new ProjectRunLock(workspace, _ => false), "demo",
+            (id, _) => Task.FromResult(new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id)),
+            new PoolRunOptions
+            {
+                Config = () => new PoolConfig { Unattended = true, Concurrency = 1 },
+                Master = new FakeMaster(),
+                Tasks = new FakeTasks(),
+                State = new PoolStateStore(workspace, "demo"),
+                TaskLock = new TaskRunLock(workspace, _ => false),
+                Clock = _clock,
+                PollInterval = TimeSpan.FromMilliseconds(20),
+            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+    }
+
+    [Fact]
+    public void The_workspace_database_runs_in_wal_mode_with_a_busy_timeout()
+    {
+        var workspace = new Ws(Path.Combine(_temp, "ws"));
+        using var connection = workspace.Open();
+        using var mode = connection.CreateCommand();
+        mode.CommandText = "PRAGMA journal_mode";
+        Assert.Equal("wal", mode.ExecuteScalar());
+        using var timeout = connection.CreateCommand();
+        timeout.CommandText = "PRAGMA busy_timeout";
+        Assert.Equal(30000L, timeout.ExecuteScalar());
+    }
+
+    [Fact]
+    public async Task A_write_lock_held_for_a_few_seconds_does_not_stop_the_pool()
+    {
+        var workspace = new Ws(Path.Combine(_temp, "ws"));
+        var holder = HoldWriteLock(workspace);
+        var run = RunAsync(workspace);
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        Assert.False(run.IsCompleted, "the pool should be waiting for the lock");
+        Release(holder);
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.DoesNotContain("locked", result.StoppedBecause ?? "", StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("unexpected error", result.StoppedBecause ?? "", StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(result.Done, d => d.WorkItemId == "1");
+    }
+
+    [Fact]
+    public async Task A_lock_that_outlasts_the_wait_is_an_infrastructure_stop_that_names_the_store()
+    {
+        var workspace = new Ws(Path.Combine(_temp, "ws")) { BusyTimeout = TimeSpan.FromMilliseconds(100) };
+        var holder = HoldWriteLock(workspace);
+        PoolRunResult result;
+        try
+        {
+            result = await RunAsync(workspace).WaitAsync(TimeSpan.FromSeconds(60));
+        }
+        finally
+        {
+            Release(holder);
+        }
+
+        Assert.NotNull(result.StoppedBecause);
+        Assert.Contains("database busy in ", result.StoppedBecause, StringComparison.Ordinal);
+        Assert.Matches("database busy in \\w*(Store|Service|Index)", result.StoppedBecause);
+        Assert.DoesNotContain("unexpected error", result.StoppedBecause, StringComparison.Ordinal);
+    }
+}
