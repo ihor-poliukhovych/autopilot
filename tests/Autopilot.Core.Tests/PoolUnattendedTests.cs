@@ -854,18 +854,21 @@ public sealed class PoolUnattendedTests : IDisposable
     // Waits until the slot of a task shows a detail the test looks for; fails when the run ends first.
     private async Task<string> WaitForSlotAsync(string id, Func<string, bool> match, Task run)
     {
-        for (var i = 0; i < 1000; i++)
-        {
-            if (_state.Slots().FirstOrDefault(s => s.WorkItemId == id)?.Detail is { } detail && match(detail))
+        string? found = null;
+        await Wait.UntilAsync(
+            () =>
             {
-                return detail;
-            }
+                if (_state.Slots().FirstOrDefault(s => s.WorkItemId == id)?.Detail is { } detail && match(detail))
+                {
+                    found = detail;
+                    return true;
+                }
 
-            Assert.False(run.IsCompleted, "The run ended before the task waited.");
-            await Task.Delay(10);
-        }
-
-        throw new TimeoutException($"Task {id} never waited.");
+                Assert.False(run.IsCompleted, "The run ended before the task waited.");
+                return false;
+            },
+            $"task {id} to wait");
+        return found!;
     }
 
     [Fact]

@@ -112,6 +112,39 @@ public sealed class PoolWaitingTests
         Assert.Null(limit.FreeAt());
     }
 
+    /// <summary>A fake clock that moves by <see cref="Step"/> right after each look at it.</summary>
+    private sealed class MovingClock(DateTimeOffset start) : Microsoft.Extensions.Time.Testing.FakeTimeProvider(start)
+    {
+        public TimeSpan Step { get; set; }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            var now = base.GetUtcNow();
+            Advance(Step);
+            return now;
+        }
+    }
+
+    [Fact]
+    public void Whether_a_run_may_wait_for_the_window_is_answered_with_one_look_at_the_clock()
+    {
+        // The oldest decision leaves the window between two looks. Asked as HasRoom() then FreeAt(), the first look
+        // says full and the second says there is nothing to wait for: the run ended with the held task still queued.
+        var clock = new MovingClock(new DateTimeOffset(2026, 12, 5, 8, 0, 0, TimeSpan.Zero));
+        var limit = new PoolDecisionLimit(() => new PoolMasterConfig { MaxDecisions = 1, DecisionWindowHours = 6 }, null, clock);
+        Assert.True(limit.TryReserve());
+        limit.Made("1");
+
+        clock.Step = TimeSpan.FromHours(6) + TimeSpan.FromMinutes(1);
+        Assert.False(limit.HasRoom() || limit.FreeAt() is not null);
+
+        clock.Step = TimeSpan.Zero;
+        Assert.True(limit.TryReserve());
+        limit.Made("2");
+        clock.Step = TimeSpan.FromHours(6) + TimeSpan.FromMinutes(1);
+        Assert.True(limit.HasRoomBy(null));
+    }
+
     [Fact]
     public void A_triage_running_elsewhere_is_held_by_the_pool()
     {
