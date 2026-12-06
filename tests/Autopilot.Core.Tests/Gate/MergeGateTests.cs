@@ -416,6 +416,37 @@ public class MergeGateTests
     }
 
     [Fact]
+    public void Symlink_change_is_high_risk_and_named()
+    {
+        var decision = Run(Clean([Source(), Test(), new("src/App/link", FileChangeKind.Added, 1, 0, IsSymlink: true)]));
+
+        var finding = Single(decision, "paths.symlink");
+        Assert.True(finding.HighRisk);
+        Assert.Contains("src/App/link", finding.Message);
+        Assert.DoesNotContain("paths.submodule", Rules(decision));
+    }
+
+    [Fact]
+    public void Submodule_change_is_high_risk_and_named()
+    {
+        var decision = Run(Clean([Source(), Test(), new("src/App/lib", FileChangeKind.Modified, 1, 1, IsSubmodule: true)]));
+
+        var finding = Single(decision, "paths.submodule");
+        Assert.True(finding.HighRisk);
+        Assert.Contains("src/App/lib", finding.Message);
+        Assert.DoesNotContain("paths.symlink", Rules(decision));
+    }
+
+    [Fact]
+    public void No_symlink_or_submodule_finding_without_the_flags()
+    {
+        var decision = Run(Clean([Source(), Test()]));
+
+        Assert.DoesNotContain("paths.symlink", Rules(decision));
+        Assert.DoesNotContain("paths.submodule", Rules(decision));
+    }
+
+    [Fact]
     public void Unknown_test_counts_are_a_warning_not_a_rejection()
     {
         var decision = Run(Clean(tests: GoodTests() with { TestCountsKnown = false }));
