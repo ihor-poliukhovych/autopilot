@@ -355,6 +355,7 @@ internal static class PoolUnattendedCommands
         pool.Subcommands.Add(Status(options, context));
         pool.Subcommands.Add(Pause(options, context));
         pool.Subcommands.Add(Resume(options, context));
+        pool.Subcommands.Add(PoolSelfUpdateCommand.Create(options, context));
         pool.Subcommands.Add(Decisions(options, context));
         pool.Subcommands.Add(PoolSignalsCommand.Create(options, context));
         pool.Subcommands.Add(Parked(options, context));

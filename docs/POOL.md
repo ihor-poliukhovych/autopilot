@@ -335,6 +335,28 @@ with `retry.continue: false`. A repeated agent run counts against `budget.maxAge
 retry. If only the pool process was killed, check that none of its `claude` processes still runs before
 you start the pool again.
 
+**Self-update (off by default).** Fixes merged to `main` take effect without a person when `pool.selfUpdate` is on
+(`autopilot pool self-update --on`; `--off` turns it off). Run `autopilot pool self-update` from an OS schedule or a
+terminal, from the app folder of the running build (not from the UI, which the update stops); `--check` only says whether
+an update would run. One update does this (ADR 0067, D-120):
+
+1. Fetch `origin/main`. Nothing happens when it is the running build or a commit that failed before.
+2. The commit's CI must be green (`gh`); when CI is unknown, a local build and `dotnet test --filter "Category!=E2E"`
+   must pass.
+3. Publish it into `app-<sha>` next to the running build. The running folder is never touched, and an existing folder
+   is never published over.
+4. Pause the pools and wait for the running tasks; after 90 minutes "pause now" saves their work (D-059). Stop the UI.
+   Old and new build never run at the same time.
+5. Start pool and UI from the new folder (a cmd script through WMI, outside the app container, logging to
+   `<workspace>/self-update`). Within five minutes the new pool must beat and the UI answer.
+6. Healthy: re-install the OS job of every enabled prompt schedule for the new exe, lift the pause the update made, write
+   a `SelfUpdate` pool event. Not healthy: stop the new processes and start the old build again; one Inbox item says it
+   was rolled back and the commit is not tried again. If the new commit has a database migration the old build cannot open
+   the database, so there is no rollback: the pool stays stopped and paused and one Inbox item tells a person.
+
+Only one update runs at a time. State, log and the alert are files in `<workspace>/self-update` (`state.json`,
+`self-update.log`, `alert.txt`). After you looked at the Inbox item, run `autopilot pool self-update --clear`.
+
 **The site.** `autopilot ui restart` stops the UI only: a pool or a job started from the UI keeps
 working. **Update** is different: its helper script kills the UI with every process it started,
 including a pool started with **Run pool**. Pause the pool and wait before an update; if you do not, the

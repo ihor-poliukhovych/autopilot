@@ -337,6 +337,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot pool status`: Who is working on what, what waits and why, the pause, parked tasks and the master's decisions
   - `autopilot pool pause`: Pause the pool: no new task starts, started ones finish (with --now they stop at once)
   - `autopilot pool resume`: Lift the pause of the pool (after an infrastructure failure or a used-up budget)
+  - `autopilot pool self-update`: Move the pool to a newer, green build of origin/main between tasks, with a way back (off unless `pool.selfUpdate` is on)
   - `autopilot pool decisions`: What the pool master decided, newest first
     - `autopilot pool decisions revert`: Undo a decision of the master: its answer is taken out of the task and the task goes back into the pool
   - `autopilot pool signals`: Task signals the pool self-check wrote: tasks that look stuck, with the facts and where the evidence is. The default is the last 24 hours
