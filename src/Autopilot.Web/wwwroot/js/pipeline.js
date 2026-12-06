@@ -329,9 +329,10 @@ function stepper(stages, models, reason = null) {
     const list = subs.length ? h('ul', { class: 'substeps', 'data-part': 'sub-steps' }, subs.map(x => {
       const state = x.state || 'pending';
       const time = x.time || (state === 'current' && x.since ? elapsed(x.since) : '');
-      return h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}`, title: `${x.name}${time ? ' ' + time : ''}` },
+      const title = x.note ? `${x.base}: ${x.hint || x.note}${/[.!?]$/.test(x.hint || x.note) ? '' : '.'}${time ? ' ' + time : ''}` : `${x.name}${time ? ' ' + time : ''}`;
+      return h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}`, title },
         h('span', { class: 'sdot', 'aria-hidden': 'true' }),
-        h('span', { class: 'sname' }, x.base, x.attempt > 1 ? h('i', { class: 'sretry' }, ` ×${x.attempt}`) : null),
+        h('span', { class: 'sname' }, x.note ? `${x.base} · ${x.note}` : x.base, x.attempt > 1 ? h('i', { class: 'sretry' }, ` ×${x.attempt}`) : null),
         h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[state] || state})`));
     })) : null;
     return h('li', { class: `stage ${s.state}`, 'data-stage': s.step },

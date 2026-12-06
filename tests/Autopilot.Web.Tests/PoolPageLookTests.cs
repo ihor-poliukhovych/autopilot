@@ -11,6 +11,8 @@ public sealed class PoolPageLookTests
 {
     private static string Js(string file) => WwwrootFiles.Read("js/" + file);
 
+    internal static JsonElement? EvalPublic(string expression) => Eval(expression);
+
     private static JsonElement? Eval(string expression)
     {
         var module = new Uri(WwwrootFiles.FullPath("js/poolstatus.js")).AbsoluteUri;
