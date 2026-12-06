@@ -112,3 +112,7 @@ starts. With a usage-limit pause, Run is disabled until the reset time, with "Pa
   finished or parked runs again when it is back in the queue with a newer time (`pool unpark`, `pool add`),
   unless it is parked again. Before 6 Dec 2026 only the master's put-backs did this, and task 769 waited for
   a restart after a person unparked it.
+- **Triage of a task that already has work.** Triage reads the base branch, except for one task whose branch
+  `autopilot/<id>` has commits the base lacks: then it reads that branch and the prompt lists the files the branch
+  changed against the merge base. Before 6 Dec 2026 triage of task 769 said "actions.md does not exist yet" while
+  the task branch already had it.

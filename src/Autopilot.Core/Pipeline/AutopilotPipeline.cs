@@ -227,17 +227,19 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             return;
         }
 
-        // Triage reads the code at the base branch, in a worktree outside the project.
+        // Triage reads the code at the base branch, in a worktree outside the project. One item whose task branch already
+        // has commits of its own is read at that branch instead, so triage sees the work an earlier run did.
         // One item gets its own folder, so two triages of different items (a pool with several agents, a person
         // in the web UI) do not remove each other's worktree.
+        var branchWork = workItemId is null ? null : await TaskBranchWorkAsync(workItemId, baseCommit, ct).ConfigureAwait(false);
         var worktree = Path.Combine(options.WorktreeRoot, workItemId is null ? TriageWorktreeName : $"{TriageWorktreeName}-{ProjectPaths.SafeId(workItemId)}");
         await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
-        await _git.AddDetachedWorktreeAsync(worktree, baseCommit, ct).ConfigureAwait(false);
+        await _git.AddDetachedWorktreeAsync(worktree, branchWork?.Commit ?? baseCommit, ct).ConfigureAwait(false);
         try
         {
             foreach (var item in items)
             {
-                results.Add(await TriageOneAsync(item, worktree, baseCommit, context, ct).ConfigureAwait(false));
+                results.Add(await TriageOneAsync(item, worktree, baseCommit, context, ct, branchWork).ConfigureAwait(false));
             }
         }
         finally
@@ -813,7 +815,24 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         catch (Exception ex) when (ex is not OperationCanceledException) { return []; }
     }
 
-    private async Task<TriageItemResult> TriageOneAsync(WorkItem item, string worktree, string baseCommit, ProjectContext context, CancellationToken ct)
+    // The task branch's own work: null when there is no branch, or it has no commit that the base lacks.
+    private async Task<PromptLibrary.TaskBranchWork?> TaskBranchWorkAsync(string workItemId, string baseCommit, CancellationToken ct)
+    {
+        var branch = _config.BranchPrefix + workItemId;
+        if (!await _git.BranchExistsAsync(branch, ct).ConfigureAwait(false)
+            || await _git.ResolveBranchAsync(branch, ct).ConfigureAwait(false) is not { } resolved
+            || await _git.IsAncestorAsync(resolved.Commit, baseCommit, ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        // Against the merge base, so base commits the branch has not merged yet do not show as the branch's work.
+        var since = await _git.MergeBaseAsync(baseCommit, resolved.Commit, ct).ConfigureAwait(false) ?? baseCommit;
+        var files = (await _git.GetChangesAsync(since, resolved.Commit, ct).ConfigureAwait(false)).Select(c => c.Path).ToList();
+        return files.Count == 0 ? null : new PromptLibrary.TaskBranchWork(branch, resolved.Commit, files);
+    }
+
+    private async Task<TriageItemResult> TriageOneAsync(WorkItem item, string worktree, string baseCommit, ProjectContext context, CancellationToken ct, PromptLibrary.TaskBranchWork? branchWork = null)
     {
         Write($"{item.Id}: triage");
         var tests = Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body).Items;
@@ -828,7 +847,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         var answered = EarlierAnswers.Answered(ReadEarlierQuestions(item.Id));
-        var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, BlockedPaths(), context, dependencies, answered, _config.Gate);
+        var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, BlockedPaths(), context, dependencies, answered, _config.Gate, branchWork);
         var images = (item.Images ?? []).Concat(dependencies.SelectMany(d => d.Images ?? [])).ToList();
         var run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt, [], ct, images: images).ConfigureAwait(false);
         if (!run.Succeeded)
