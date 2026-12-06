@@ -42,6 +42,7 @@ public static class PoolWaitCodes
     public const string BlockedFiles = "blocked-files";
     public const string AlreadyDone = "already-done";
     public const string ResearchFailed = "research-failed";
+    public const string ReviewLimit = "review-limit";
 }
 
 /// <summary>Why one task waits: its group, a reason code, the task it waits for (if any) and a short text.</summary>
@@ -64,6 +65,13 @@ public static partial class PoolWaiting
 
     private const int QuestionLength = 80;
 
+    /// <summary>The start of the slot wait text of a task held by <c>pool.maxWaitingForYou</c>.</summary>
+    public const string ReviewLimitPrefix = "held: waiting for you";
+
+    /// <summary>The slot wait text of a task held by <c>pool.maxWaitingForYou</c>.</summary>
+    public static string ReviewLimitText(int count, int limit) =>
+        $"{ReviewLimitPrefix}: {count} task(s) wait for you (limit {limit}); new tasks start when you have cleared some";
+
     /// <param name="id">The task.</param>
     /// <param name="readiness">The queue's readiness word: ready, needs an answer, not triaged, waits for &lt;id&gt;, parked.</param>
     /// <param name="parked">The parked record when the task is parked.</param>
@@ -82,7 +90,9 @@ public static partial class PoolWaiting
             return OfParked(id, parked);
         }
 
-        if (agentFailure is not null)
+        // A failure the running pool will try again (its slot says "waiting") is not a person's matter: the record stays until
+        // the task starts, so the queue showed "Needs a person" for tasks only waiting for a free slot (769-771, 5 Dec).
+        if (agentFailure is not null && slot is not { State: "waiting" })
         {
             return new(id, PoolWaitGroup.You, PoolWaitCodes.AgentFailed, null, "failed to start");
         }
@@ -104,6 +114,13 @@ public static partial class PoolWaiting
         if (slot is { State: "waiting", Detail: { } limited } && limited.StartsWith(PoolDecisionLimit.WaitPrefix, StringComparison.Ordinal))
         {
             return new(id, PoolWaitGroup.Pool, PoolWaitCodes.DecisionLimit, null, limited);
+        }
+
+        // pool.maxWaitingForYou: the run holds the task in the queue while too many tasks wait for a person. It is a
+        // Pool wait so that the held task does not count itself.
+        if (slot is { State: "waiting", Detail: { } review } && review.StartsWith(ReviewLimitPrefix, StringComparison.Ordinal))
+        {
+            return new(id, PoolWaitGroup.Pool, PoolWaitCodes.ReviewLimit, null, review);
         }
 
         if (word == "needs an answer")
@@ -133,6 +150,27 @@ public static partial class PoolWaiting
         return word == "not triaged"
             ? new(id, PoolWaitGroup.Slot, PoolWaitCodes.NotTriaged, null, "the pool triages it when its turn comes")
             : new(id, PoolWaitGroup.Slot, PoolWaitCodes.Queued, null, "queued");
+    }
+
+    /// <summary>
+    /// The waiting reasons of the queued tasks (id, readiness word). The last parked record and the last slot of an id
+    /// count; a task whose slot is running is left out unless it is also parked. Pure: no I/O.
+    /// </summary>
+    public static List<PoolWaitReason> ClassifyQueue(
+        IEnumerable<(string Id, string? Readiness)> queue,
+        IEnumerable<ParkedTask> parked,
+        IEnumerable<PoolSlot> slots,
+        PoolPause? pause,
+        bool masterAnswers,
+        IReadOnlyDictionary<string, string> agentFailures,
+        string? decisionWindow = null)
+    {
+        var parkedById = parked.GroupBy(p => p.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
+        var slotById = slots.GroupBy(s => s.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
+        return queue
+            .Where(q => slotById.GetValueOrDefault(q.Id)?.State != "running" || parkedById.ContainsKey(q.Id))
+            .Select(q => Classify(q.Id, q.Readiness, parkedById.GetValueOrDefault(q.Id), slotById.GetValueOrDefault(q.Id), pause, masterAnswers, agentFailures.GetValueOrDefault(q.Id), decisionWindow: decisionWindow))
+            .ToList();
     }
 
     /// <summary>The counts per group.</summary>
@@ -215,6 +253,8 @@ public static partial class PoolWaiting
                 return "its budget is used up: you decide what happens to it";
             case ParkCode.BudgetPending:
                 return "its budget is used up: the pool master chooses its outcome when it has room";
+            case ParkCode.FindingStands:
+                return "a review finding the agents could not fix: you decide";
             case ParkCode.BudgetSplit:
                 return "split into subtasks when its budget was used up: close it when they are done";
             case ParkCode.NotReady:

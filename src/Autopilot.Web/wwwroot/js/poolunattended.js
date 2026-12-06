@@ -28,7 +28,7 @@ export async function render({ key, reload, onChange = () => {}, onSubmit = () =
 function paint(holder, key, status, schedule, reload, draft, stage, onSubmit) {
   clear(holder);
   const s = status.settings;
-  place(holder, h('section', { class: 'card', 'data-part': 'pool-selfcheck-settings' }, selfCheckField(draft, stage, onSubmit)), settingsPanel(key, s, status, schedule, draft, stage, reload, onSubmit));
+  place(holder, h('section', { class: 'card', 'data-part': 'pool-selfcheck-settings' }, selfCheckField(draft, stage, onSubmit), noCommitField(draft, stage, onSubmit)), settingsPanel(key, s, status, schedule, draft, stage, reload, onSubmit));
 }
 
 /** pool.selfCheckMinutes, next to the Autopilot mode switch. It is part of the dialog's draft and goes with Save. */
@@ -38,6 +38,15 @@ function selfCheckField(draft, stage, onSubmit) {
   input.addEventListener('input', () => stage({ selfCheckMinutes: input.value }));
   input.addEventListener('keydown', ev => { if (ev.key === 'Enter') onSubmit(); });
   return setting('set-selfcheck', 'Self-check every (minutes)', 'While Autopilot mode is on, the pool checks itself on this timer and writes what it found to the pool events. Off when Autopilot mode is off.', input);
+}
+
+/** pool.taskSignalNoCommitHours, under the self-check timer: the self-check writes the task signals. */
+function noCommitField(draft, stage, onSubmit) {
+  const input = h('input', { id: 'set-nocommit', type: 'number', inputmode: 'numeric', min: 1, max: 168, step: 1, class: 'pool-num', 'aria-describedby': 'set-nocommit-hint' });
+  input.value = draft.taskSignalNoCommitHours;
+  input.addEventListener('input', () => stage({ taskSignalNoCommitHours: input.value }));
+  input.addEventListener('keydown', ev => { if (ev.key === 'Enter') onSubmit(); });
+  return setting('set-nocommit', 'Task signal after hours without a commit', 'A running task with no new commit for this long gets a task signal. Task signals are written with Autopilot mode on or off.', input);
 }
 
 /** One settings row: the label (and a short hint) on the left, the control on the right. */

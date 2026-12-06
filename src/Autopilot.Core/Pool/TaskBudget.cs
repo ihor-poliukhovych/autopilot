@@ -10,12 +10,21 @@ namespace Autopilot.Core.Pool;
 /// </summary>
 public sealed record TaskBudgetUse(int Runs, int? MaxRuns, DateTimeOffset? FirstRun, int? MaxHours, DateTimeOffset Now)
 {
-    /// <summary>Whole hours since the first work run; 0 before any.</summary>
-    public int Hours => FirstRun is { } first ? Math.Max(0, (int)Math.Floor((Now - first).TotalHours)) : 0;
+    /// <summary>
+    /// The time since the first work run that the task's gates only waited for another task's build and test (ADR 0052).
+    /// It is not the task's own time and is left out of the hours.
+    /// </summary>
+    public TimeSpan Waited { get; init; }
+
+    /// <summary>The time since the first work run that counts: the wall clock without <see cref="Waited"/>. Null before any run.</summary>
+    public TimeSpan? Used => FirstRun is { } first ? TimeSpan.FromTicks(Math.Max(0, (Now - first - Waited).Ticks)) : null;
+
+    /// <summary>Whole hours since the first work run, without the waiting; 0 before any.</summary>
+    public int Hours => Used is { } used ? (int)Math.Floor(used.TotalHours) : 0;
 
     public bool RunsUsedUp => MaxRuns is { } max && Runs >= max;
 
-    public bool HoursUsedUp => MaxHours is { } max && FirstRun is { } first && Now - first >= TimeSpan.FromHours(max);
+    public bool HoursUsedUp => MaxHours is { } max && Used is { } used && used >= TimeSpan.FromHours(max);
 
     public bool UsedUp => RunsUsedUp || HoursUsedUp;
 
@@ -60,7 +69,8 @@ public static class TaskBudget
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(config);
-        return Use(state.TaskRuns(workItemId).Where(r => Counts(r.Kind)).Select(r => r.StartedAt).ToList(), config, now);
+        return Use(state.TaskRuns(workItemId).Where(r => Counts(r.Kind)).Select(r => r.StartedAt).ToList(), config, now,
+            [.. state.TaskWaits(workItemId).Select(w => (w.StartedAt, w.Waited))]);
     }
 
     /// <summary>The use of every task that has a counted run, by id.</summary>
@@ -68,12 +78,18 @@ public static class TaskBudget
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(config);
+        var waits = state.TaskWaits().ToLookup(w => w.WorkItemId, w => (w.StartedAt, w.Waited), StringComparer.Ordinal);
         return state.TaskRuns().Where(r => Counts(r.Kind)).GroupBy(r => r.WorkItemId, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => Use(g.Select(r => r.StartedAt).ToList(), config, now), StringComparer.Ordinal);
+            .ToDictionary(g => g.Key, g => Use(g.Select(r => r.StartedAt).ToList(), config, now, [.. waits[g.Key]]), StringComparer.Ordinal);
     }
 
-    private static TaskBudgetUse Use(List<DateTimeOffset> starts, PoolBudgetConfig config, DateTimeOffset now) =>
-        new(starts.Count, config.TaskRuns, starts.Count > 0 ? starts.Min() : null, config.TaskHours, now);
+    // Only the waiting after the first counted run is taken off: a fresh budget (ResetTaskBudget) starts without the old waits.
+    private static TaskBudgetUse Use(List<DateTimeOffset> starts, PoolBudgetConfig config, DateTimeOffset now, IReadOnlyList<(DateTimeOffset StartedAt, TimeSpan Waited)> waits)
+    {
+        DateTimeOffset? first = starts.Count > 0 ? starts.Min() : null;
+        var waited = first is { } from ? TimeSpan.FromTicks(waits.Where(w => w.StartedAt >= from).Sum(w => w.Waited.Ticks)) : TimeSpan.Zero;
+        return new(starts.Count, config.TaskRuns, first, config.TaskHours, now) { Waited = waited };
+    }
 }
 
 /// <summary>The closed list of final outcomes for a task whose budget is used up.</summary>

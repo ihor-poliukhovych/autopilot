@@ -24,6 +24,9 @@ public sealed class PoolPauseResumeTests : IDisposable
     private int _failures;
     private double? _usage;
     private Func<double?>? _usageOf;
+
+    // When set, task 1 finishes only after two tasks have started, so its free slot is never seen before task 2 counts.
+    private TaskCompletionSource? _twoStarted;
     private readonly PoolConfig _config = new() { Unattended = true, Concurrency = 2 };
 
     public PoolPauseResumeTests()
@@ -64,10 +67,23 @@ public sealed class PoolPauseResumeTests : IDisposable
         new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, _ => false), "demo",
             async (id, ct) =>
             {
-                lock (started) { started.Add(id); }
+                lock (started)
+                {
+                    started.Add(id);
+                    if (started.Count >= 2)
+                    {
+                        _twoStarted?.TrySetResult();
+                    }
+                }
+
                 if (id == "1" && Interlocked.Increment(ref _failures) == 1)
                 {
                     return new ImplementResult(id, ImplementOutcome.Failed, "The service is overloaded", "autopilot/" + id);
+                }
+
+                if (id == "1" && _twoStarted is { } both)
+                {
+                    await both.Task.WaitAsync(ct);
                 }
 
                 if (id == "2")
@@ -145,8 +161,10 @@ public sealed class PoolPauseResumeTests : IDisposable
     public async Task A_run_in_a_budget_pause_checks_the_budget_again_and_starts_tasks_once_it_has_room()
     {
         // Tasks 1 and 2 start (1 works, 2 holds a slot); once two have started the usage is at the stop limit, so the
-        // budget pause comes before task 3. Task 2 still runs, so the run stays and can resume.
+        // budget pause comes before task 3. Task 2 still runs, so the run stays and can resume. Task 1 ends only once
+        // task 2 has started: otherwise a slow task 2 lets task 3 take the slot task 1 freed.
         Interlocked.Exchange(ref _failures, 1);
+        _twoStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new List<string>();
         _usageOf = () => { lock (started) { return started.Count >= 2 ? _usage : null; } };

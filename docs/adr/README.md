@@ -7,7 +7,9 @@ decision: why we made it, what we chose, and what it costs.
 
 - Each ADR is one file named `NNNN-short-title.md`, where `NNNN` is a four-digit number
   (for example `0001-local-task-store.md`).
-- Numbers are unique and never reused. A new ADR takes the next free number.
+- Numbers are unique and never reused. A new ADR takes the next free number. When a pool task's record meets
+  another record with the same number in a merge, the pool gives the task's record the next free number itself
+  (ADR 0053); nobody renumbers it by hand.
 - The first line is `# NNNN. Title`, and its number must equal the file name prefix.
 - Copy [template.md](template.md) to start a new ADR. Every ADR has these sections:
   Status, Date, Context, Decision, Consequences, Alternatives considered.
@@ -72,7 +74,17 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0044](0044-a-dependent-waits-for-its-root-and-is-parked-only-when-the-root-is-left-for-a-person.md) | A dependent waits for its root and is parked only when the root is left for a person | accepted | 2026-12-05 |
 | [0045](0045-the-master-decision-limit-is-a-sliding-window-that-holds-tasks-in-the-queue.md) | The master decision limit is a sliding window that holds tasks in the queue | accepted | 2026-12-05 |
 | [0046](0046-a-task-has-a-total-budget-and-a-final-outcome-without-a-person.md) | A task has a total budget and a final outcome without a person | accepted | 2026-12-05 |
-| [0047](0047-unreached-task-merges-are-carried-into-a-new-integration-branch.md) | Unreached task merges are carried into a new integration branch | accepted | 2026-12-05 |
+| [0047](0047-git-reads-run-in-process-with-libgit2.md) | Git reads run in-process with libgit2 | accepted | 2026-12-06 |
+| [0048](0048-unreached-task-merges-are-carried-into-a-new-integration-branch.md) | Unreached task merges are carried into a new integration branch | accepted | 2026-12-05 |
+| [0049](0049-the-implementer-may-git-rm-files-inside-its-writable-paths.md) | The implementer may git rm files inside its writable paths | accepted | 2026-12-06 |
+| [0050](0050-the-pool-takes-no-new-task-while-too-many-wait-for-you.md) | The pool takes no new task while too many tasks wait for you | accepted | 2026-12-06 |
+| [0051](0051-a-merge-that-finds-the-integration-branch-checked-out-is-not-a-failure-of-the-task.md) | A merge that finds the integration branch checked out is not a failure of the task | accepted | 2026-12-06 |
+| [0052](0052-the-gate-does-not-build-for-a-rejection-it-already-knows.md) | The gate does not build for a rejection it already knows, a cut-off test run is not judged, and waiting is not the task's time | accepted | 2026-12-06 |
+| [0053](0053-the-pool-renumbers-a-task-adr-when-its-number-is-taken.md) | The pool renumbers a task's ADR when its number is taken | accepted | 2026-12-06 |
+| [0054](0054-the-self-check-writes-task-signals-and-the-master-decides-once-per-problem.md) | The self-check writes task signals, and the master decides once per problem | accepted | 2026-12-06 |
+| [0055](0055-a-scheduled-run-may-call-the-autopilot-cli-of-its-own-project.md) | A scheduled run may call the Autopilot CLI of its own project | accepted | 2026-12-06 |
+| [0056](0056-a-small-change-after-a-passed-gate-is-a-delta-attempt-on-the-gated-head.md) | A small change after a passed gate is a delta attempt on the gated head | accepted | 2026-12-06 |
+| [0057](0057-a-scheduled-run-may-add-process-improvement-tasks-and-read-its-run-folders.md) | A scheduled run may add process-improvement tasks, move them in the pool and read its run folders | accepted | 2026-12-06 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

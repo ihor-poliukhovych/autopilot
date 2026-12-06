@@ -31,9 +31,14 @@ Bad: a test line that does not start with `dotnet test` loses the harness TRX: n
 failed tests, no re-run of named tests for park evidence, and the .NET part is counted only if it writes its own
 report (see `docs/knowledge/testing/test-counts-from-reports.md`). The line depends on the shell `ShellRunner` uses;
 changing it to PowerShell 5.1 would break every chained command. The implementer may run the configured line as a
-whole, but each part on its own needs its own `allowedCommands` entry. In the code at the time of writing, `init`
-proposes the primary stack's commands and lists the other stacks' commands as alternatives; it does not chain them
-itself, so a person joins them.
+whole, but each part on its own needs its own `allowedCommands` entry. `StackDetector.Commands` chains the commands of
+every detected stack with `&&` into one build and one test line, and `autopilot init` uses that analysis
+(`ProjectProposal.DetectAsync` and `AnalysisApplier.ToConfig`), so it proposes the chained line itself. Each part names
+its own folder (a path, `--prefix`, `-C`, ...) instead of `cd`, so the line runs from the project root. A root
+`package.json` whose scripts already run the other stacks still leads alone and is not chained a second time.
+A chained line that starts with `dotnet test` is not a harness `dotnet test` command either
+(`TrxTestCounts.IsPlainDotnetTest`): the gate adds no TRX options to it, since they would reach the last part, and
+treats it like any other non-dotnet line (no affected tests, no rerun of failed tests, counts from report files).
 
 ## Alternatives considered
 

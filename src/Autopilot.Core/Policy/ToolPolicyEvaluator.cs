@@ -266,6 +266,7 @@ public static class ToolPolicyEvaluator
         // Every path argument, whatever the tool, must stay inside the worktree.
         var relativePaths = new Dictionary<string, string>(StringComparer.Ordinal);
         var inExtraFolder = new HashSet<string>(StringComparer.Ordinal);
+        var inReadOnlyFolder = new HashSet<string>(StringComparer.Ordinal);
         if (hasObject)
         {
             foreach (var field in PathFields)
@@ -300,6 +301,24 @@ public static class ToolPolicyEvaluator
                     }
                 }
 
+                if (check.Error is not null && Path.IsPathRooted(raw))
+                {
+                    // A full path may lie in a read-only folder (the run folders of the scheduled run's own project).
+                    foreach (var folder in policy.ReadOnlyFolders ?? [])
+                    {
+                        if (!string.IsNullOrWhiteSpace(folder) && Path.IsPathFullyQualified(folder))
+                        {
+                            var inside = ResolveInsideWorktree(raw, folder);
+                            if (inside.Error is null)
+                            {
+                                check = inside;
+                                inReadOnlyFolder.Add(field);
+                                break;
+                            }
+                        }
+                    }
+                }
+
                 if (check.Error is not null)
                 {
                     return PolicyDecision.Deny($"{field} '{raw}': {check.Error}");
@@ -315,6 +334,11 @@ public static class ToolPolicyEvaluator
             if (!relativePaths.TryGetValue(field, out var relative) || relative.Length == 0)
             {
                 return PolicyDecision.Deny($"{tool} needs a '{field}' that names a file");
+            }
+
+            if (inReadOnlyFolder.Contains(field))
+            {
+                return PolicyDecision.Deny($"'{relative}' is in a read-only folder and cannot be written");
             }
 
             if (inExtraFolder.Contains(field))
@@ -437,6 +461,11 @@ public static class ToolPolicyEvaluator
             return PolicyDecision.Deny(textProblem);
         }
 
+        if (command.Equals("git rm", StringComparison.Ordinal) || command.StartsWith("git rm ", StringComparison.Ordinal))
+        {
+            return EvaluateGitRemove(command["git rm".Length..], policy);
+        }
+
         foreach (var entry in allowed)
         {
             var prefix = entry?.Trim();
@@ -448,7 +477,8 @@ public static class ToolPolicyEvaluator
             if (command.Equals(prefix, StringComparison.Ordinal)
                 || command.StartsWith(prefix + " ", StringComparison.Ordinal))
             {
-                var argumentProblem = CheckArguments(command[prefix.Length..])
+                var argumentProblem = (prefix.StartsWith("autopilot ", StringComparison.Ordinal) ? AutopilotProjectProblem(prefix, command[prefix.Length..]) : null)
+                    ?? CheckArguments(command[prefix.Length..])
                     ?? (prefix.Equals("git branch", StringComparison.Ordinal) ? GitBranchProblem(command[prefix.Length..]) : null);
                 return argumentProblem is null
                     ? PolicyDecision.Allow($"shell command matches allowed '{prefix}'")
@@ -457,6 +487,110 @@ public static class ToolPolicyEvaluator
         }
 
         return PolicyDecision.Deny($"shell command '{command}' is not on the allowed list");
+    }
+
+    /// <summary>
+    /// An allowed <c>autopilot ...</c> line already carries its own <c>--project &lt;key&gt;</c>; any further <c>--project</c>
+    /// (also <c>--project=x</c>) after it is refused, so the project stays the one in the allowed line.
+    /// </summary>
+    private static string? AutopilotProjectProblem(string prefix, string rest)
+    {
+        // An allowed line may also fix a label option ("--label process-improvement", "--require-label process-improvement"):
+        // the option is part of the prefix, so it cannot be dropped, and it cannot be given again (a second value would add
+        // a label or, for a single-value option, replace the fixed one).
+        var fixedOptions = prefix.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Where(t => t is "--label" or "--require-label").ToList();
+        foreach (var token in rest.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        {
+            foreach (var option in fixedOptions)
+            {
+                if (token.Equals(option, StringComparison.OrdinalIgnoreCase) || token.StartsWith(option + "=", StringComparison.OrdinalIgnoreCase))
+                {
+                    return $"'{option}' is fixed by the allowed command and cannot be given again";
+                }
+            }
+
+            if (token.Equals("--project", StringComparison.OrdinalIgnoreCase) || token.StartsWith("--project=", StringComparison.OrdinalIgnoreCase))
+            {
+                return "the project of an autopilot command is fixed; '--project' cannot be given again";
+            }
+
+            if (token.Equals("--workspace", StringComparison.OrdinalIgnoreCase) || token.StartsWith("--workspace=", StringComparison.OrdinalIgnoreCase))
+            {
+                return "the workspace of an autopilot command is fixed; '--workspace' cannot be given";
+            }
+        }
+
+        return null;
+    }
+
+    // The only options of "git rm" a role may pass. -r, -f, --cached and the rest are refused.
+    private static readonly string[] GitRemoveOptions = ["-q", "--quiet", "--"];
+
+    /// <summary>
+    /// <c>git rm</c> of single files, for a role that may write them: every path must pass the checks of the Write tool (inside
+    /// the worktree, not protected, inside the writable paths). Removing a file is the same right as overwriting it, and without
+    /// it a run loops when a reviewer asks to delete a leftover file.
+    /// </summary>
+    private static PolicyDecision EvaluateGitRemove(string arguments, ToolPolicy policy)
+    {
+        if (policy.WritablePaths is not { Count: > 0 } || !policy.AllowedTools.Any(WriteTools.Contains))
+        {
+            return PolicyDecision.Deny($"the {policy.Role} role cannot change files, so it cannot git rm");
+        }
+
+        var paths = new List<string>();
+        foreach (var token in arguments.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (token.StartsWith('-'))
+            {
+                if (!GitRemoveOptions.Contains(token, StringComparer.Ordinal))
+                {
+                    return PolicyDecision.Deny($"git rm option '{token}' is not allowed; only git rm [-q] [--] <file>... is");
+                }
+
+                continue;
+            }
+
+            if (token.IndexOfAny(['*', '?', '[']) >= 0)
+            {
+                return PolicyDecision.Deny($"git rm '{token}' is a pattern; name each file");
+            }
+
+            var problem = CheckArguments(" " + token);
+            if (problem is not null)
+            {
+                return PolicyDecision.Deny($"git rm: {problem}");
+            }
+
+            var check = ResolveInsideWorktree(token, policy.WorktreeRoot);
+            if (check.Error is not null)
+            {
+                return PolicyDecision.Deny($"git rm '{token}': {check.Error}");
+            }
+
+            var relative = check.Relative!;
+            if (relative.Length == 0 || Directory.Exists(Path.Combine(policy.WorktreeRoot, relative)))
+            {
+                return PolicyDecision.Deny($"git rm '{token}' needs files, not a folder");
+            }
+
+            if (GlobMatcher.IsMatch(relative, policy.ProtectedPaths ?? []))
+            {
+                return PolicyDecision.Deny($"'{relative}' is protected and cannot be removed");
+            }
+
+            if (!GlobMatcher.IsMatch(relative, policy.WritablePaths))
+            {
+                return PolicyDecision.Deny($"'{relative}' is outside the writable paths");
+            }
+
+            paths.Add(relative);
+        }
+
+        return paths.Count == 0
+            ? PolicyDecision.Deny("git rm needs files: git rm [-q] [--] <file>...")
+            : PolicyDecision.Allow($"git rm of {string.Join(", ", paths)}, inside the writable paths");
     }
 
     /// <summary>Why the shell text is refused (chaining, redirection, variables, quotes, newlines), or null.</summary>

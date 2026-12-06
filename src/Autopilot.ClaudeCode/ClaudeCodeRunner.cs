@@ -61,6 +61,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         }
 
         ClaudeEnvironment.Apply(startInfo.Environment, Options.PassEnvironment);
+        ClaudeEnvironment.AddRunEnvironment(startInfo.Environment, request.Environment);
 
         using var process = new Process { StartInfo = startInfo };
         try
@@ -119,7 +120,8 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
             ct.ThrowIfCancellationRequested();
             return ClaudeResultParser.Failure(
                 Autopilot.Core.Pool.AgentTimeout.Message(limit),
-                clock.Elapsed);
+                clock.Elapsed,
+                AgentFailureKind.Timeout);
         }
 
         AgentRunResult result = ClaudeResultParser.Parse(
@@ -169,6 +171,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         {
             Succeeded = false,
             Error = $"the policy hook did not run: Claude Code reported {result.Turns} turns but {PreToolUseHook.LogFileName} is missing or empty, so the run is not trusted.",
+            Kind = AgentFailureKind.Policy,
         };
     }
 

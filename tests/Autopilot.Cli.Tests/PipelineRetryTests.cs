@@ -8,6 +8,7 @@ using Autopilot.Core.Pipeline;
 namespace Autopilot.Cli.Tests;
 
 /// <summary>A retry continues from the previous attempt's kept branch (pool.retry.continue).</summary>
+[Trait("Category", "E2E")]
 public sealed class PipelineRetryTests
 {
     private sealed class Facts : IGateFactsCollector
