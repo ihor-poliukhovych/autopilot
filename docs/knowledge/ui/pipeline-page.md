@@ -49,8 +49,10 @@ Each stage shows its models short and once ("Opus 5.5", or "Sonnet 5.5 · Opus 5
 tooltip. Sub-steps are left-aligned chips at the width of the column. Within one attempt a sub-step is shown once
 (owner, 30 Nov): its repeats merge into the chip of the first, with the state and time of the latest, so a retry that
 passed turns the red chip green. Implement, when it ran several attempts (owner, 6 Dec, task 762), groups its chips
-under a small grey header per attempt ("▸ Attempt 1 · gate timed out, not judged", "▾ Attempt 2"; the text wraps in
-the narrow column); only the last attempt is open, and the header of an earlier one says why it ended. Other stages are
+under a header per attempt shaped like a sub-step pill: the arrow (▸ folded, ▾ open) in the place of the dot and the
+colour of how the attempt ended (amber for a gate timeout or usage limit, red for a failure, green while it runs). The
+header says only "Attempt N": to see why an attempt ended, open it (the reason is also its tooltip). Only the last
+attempt is open. Other stages are
 never grouped. The server numbers the attempt of each Implement chip (`PipelineSubStep.Attempt`): a new pool run (another
 pipeline run id) or a new attempt within one starts the next group, because a run resumed after a reboot keeps attempt 1.
 Within a group the chips keep the order they ran in and pending chips come last; one attempt has no header and looks as

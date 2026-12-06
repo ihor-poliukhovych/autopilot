@@ -234,7 +234,7 @@ public sealed class PipelineLiveStepsTests
             const heads = find(panel, e => has(e, 'attempt-head'));
             const chips = () => find(panel, e => e.tag === 'li' && has(e, 'sub')).map(c => ({ text: text(c), cls: [...c.set].join(' '), attempt: c.attrs['data-attempt'], hidden: 'hidden' in c.attrs }));
             const before = chips();
-            const headsBefore = heads.map(e => ({ text: text(e), open: e.attrs['aria-expanded'] }));
+            const headsBefore = heads.map(e => ({ text: text(find(e, x => has(x, 'attempt-text'))[0]), all: text(e), cls: [...e.set].join(' '), open: e.attrs['aria-expanded'], title: e.attrs.title ?? null }));
             heads[0].listeners.click();
             const opened = chips().filter(c => !c.hidden).length;
             console.log(JSON.stringify({ heads: headsBefore, before, opened, firstOpen: heads[0].attrs['aria-expanded'] }));
@@ -242,9 +242,14 @@ public sealed class PipelineLiveStepsTests
         if (r is not { } v) return;
         var heads = v.GetProperty("heads").EnumerateArray().ToArray();
         Assert.Equal(2, heads.Length);
-        Assert.Contains("Attempt 1 · gate timed out, not judged", heads[0].GetProperty("text").GetString(), StringComparison.Ordinal);
+        // Owner, 6 Dec: the header names no reason, only its colour says how the attempt ended; the reason is the tooltip.
+        Assert.Equal("Attempt 1", heads[0].GetProperty("text").GetString());
+        Assert.DoesNotContain("timed out", heads[0].GetProperty("all").GetString(), StringComparison.Ordinal);
+        Assert.Equal("attempt-head paused", heads[0].GetProperty("cls").GetString());
+        Assert.Equal("gate timed out, not judged", heads[0].GetProperty("title").GetString());
         Assert.Equal("false", heads[0].GetProperty("open").GetString());
-        Assert.Contains("Attempt 2", heads[1].GetProperty("text").GetString(), StringComparison.Ordinal);
+        Assert.Equal("Attempt 2", heads[1].GetProperty("text").GetString());
+        Assert.Equal("attempt-head current", heads[1].GetProperty("cls").GetString());
         Assert.Equal("true", heads[1].GetProperty("open").GetString());
 
         var chips = v.GetProperty("before").EnumerateArray().Select(c => (Text: c.GetProperty("text").GetString()!, Cls: c.GetProperty("cls").GetString()!,
@@ -400,6 +405,7 @@ public sealed class PipelineLiveStepsTests
               qualifyHeads: find(stage('Qualify'), e => has(e, 'attempt-head')).length,
               qualifyChips: find(stage('Qualify'), e => has(e, 'sub')).map(e => text(find(e, x => has(x, 'sname'))[0])),
               heads: heads.map(e => text(find(e, x => has(x, 'attempt-text'))[0])),
+              headCls: heads.map(e => [...e.set].join(' ')),
               second: find(stage('Implement'), e => has(e, 'sub') && e.attrs['data-attempt'] === '2').map(e => text(find(e, x => has(x, 'sname'))[0])),
               before, after,
             }));
@@ -407,7 +413,8 @@ public sealed class PipelineLiveStepsTests
         if (r is not { } v) return;
         Assert.Equal(0, v.GetProperty("qualifyHeads").GetInt32());
         Assert.Equal(["Triage", "spec", "Triage"], v.GetProperty("qualifyChips").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal(["Attempt 1 · publish failed", "Attempt 2"], v.GetProperty("heads").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Attempt 1", "Attempt 2"], v.GetProperty("heads").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["attempt-head problem", "attempt-head current"], v.GetProperty("headCls").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["Implementer 1", "Review 1", "Implementer 2", "Gate", "Publish"], v.GetProperty("second").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["▸", "▾"], v.GetProperty("before").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["▾", "▾"], v.GetProperty("after").EnumerateArray().Select(x => x.GetString()));
@@ -417,7 +424,10 @@ public sealed class PipelineLiveStepsTests
         var rule = css[css.IndexOf(".substeps .attempt-head {", StringComparison.Ordinal)..];
         rule = rule[..rule.IndexOf('}', StringComparison.Ordinal)];
         Assert.Contains("white-space: normal", rule, StringComparison.Ordinal);
-        Assert.Contains("justify-content: flex-start", rule, StringComparison.Ordinal); // a short header starts on the left, not centred like a button
+        Assert.Contains("display: block", rule, StringComparison.Ordinal); // a pill like a sub-step, starting on the left (not a centred flex button)
+        Assert.Contains("text-align: left", rule, StringComparison.Ordinal);
+        Assert.Contains(".substeps .attempt-head.problem {", css, StringComparison.Ordinal);
+        Assert.Contains(".substeps .attempt-head.paused {", css, StringComparison.Ordinal);
         Assert.DoesNotContain("anywhere", css[css.IndexOf(".substeps .attempt-text", StringComparison.Ordinal)..].Split('\n')[0], StringComparison.Ordinal);
     }
 

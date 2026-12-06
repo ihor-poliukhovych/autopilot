@@ -344,14 +344,17 @@ function stepper(stages, models, reason = null) {
       const pills = g.chips.map(x => chip(x, folded));
       // The chevron points down on the open attempt and right on a folded one.
       const chevron = h('span', { class: 'attempt-chevron', 'aria-hidden': 'true' }, folded ? '▸' : '▾');
-      const head = h('button', { type: 'button', class: 'attempt-head', 'aria-expanded': String(!folded),
+      // The header is a pill like a sub-step (owner, 6 Dec): the arrow in the place of the dot and the colour of how the attempt
+      // ended. It names no reason: the person opens the attempt to see which chip failed (the reason is only the tooltip).
+      const head = h('button', { type: 'button', class: `attempt-head ${g.state}`, 'aria-expanded': String(!folded), title: g.reason || null,
         onclick: () => {
           const open = head.getAttribute('aria-expanded') !== 'true';
           head.setAttribute('aria-expanded', String(open));
           chevron.textContent = open ? '▾' : '▸';
           for (const p of pills) { if (open) p.removeAttribute('hidden'); else p.setAttribute('hidden', ''); }
         } },
-        chevron, h('span', { class: 'attempt-text' }, `Attempt ${g.attempt}${g.reason ? ` · ${g.reason}` : ''}`));
+        chevron, h('span', { class: 'attempt-text' }, `Attempt ${g.attempt}`),
+        h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[g.state] || g.state})`));
       return [h('li', { class: 'attempt', 'data-part': 'attempt', 'data-attempt': g.attempt }, head), ...pills];
     }) : (groups[0] ? groups[0].chips.map(x => chip(x, false)) : []);
     const list = items.length ? h('ul', { class: 'substeps', 'data-part': 'sub-steps' }, items) : null;
@@ -394,7 +397,11 @@ export function attemptGroups(subSteps) {
     const stop = i < groups.length - 1 ? [...chips].reverse().find(x => x.state === 'problem' || x.state === 'paused') : null;
     const what = stop ? stop.base.toLowerCase() : '';
     const reason = !stop ? null : stop.note || (stop.state === 'paused' ? `${what} paused by a usage limit` : `${what} failed`);
-    return { attempt: g.attempt, chips, reason };
+    const last = i === groups.length - 1;
+    const fail = [...chips].reverse().find(x => x.state === 'problem' || x.state === 'paused');
+    const state = last && chips.some(x => x.state === 'current') ? 'current' : stop ? stop.state
+      : last && fail ? fail.state : chips.every(x => x.state === 'pending') ? 'pending' : 'done';
+    return { attempt: g.attempt, chips, reason, state };
   });
 }
 
