@@ -219,31 +219,118 @@ public sealed class PipelineLiveStepsTests
     }
 
     [Fact]
-    // Owner, 30 Nov: a sub-step is shown once; a retry that passed turns the red chip green.
-    public void A_retried_sub_step_is_one_chip_with_the_latest_state_and_the_attempt_mark()
+    // Owner, 30 Nov: a sub-step is shown once within an attempt; a retry that passed turns the red chip green.
+    // Owner, 6 Dec: several attempts are grouped under a header each, only the last one open, with no "×N".
+    public void Several_attempts_are_grouped_under_a_header_each_and_only_the_last_is_open()
     {
         var r = RunNode("""
             const { detailPanel } = await import('./pipeline.js');
             const card = { detail: { meta: [], result: '-', note: '-' }, dots: [], stages: [{ step: 'Implement', state: 'pending', subSteps: [] }] };
             const steps = { live: true, log: [], cost: { total: 'n/a', rows: [] }, stages: [{ step: 'Implement', state: 'current', subSteps: [
-              { name: 'Implementer 1', state: 'done', time: '5 min' }, { name: 'Gate', state: 'problem', time: '2 min' },
+              { name: 'Implementer 1', state: 'done', time: '5 min' }, { name: 'Gate', state: 'paused', time: '60 min', note: 'gate timed out, not judged' },
               { name: 'Implementer 1 (attempt 2)', state: 'done', time: '14 min' }, { name: 'Review 1 (attempt 2)', state: 'problem', time: '26 s' },
-              { name: 'Review 1 (attempt 2)', state: 'done', time: '43 s' }, { name: 'Gate (attempt 2)', state: 'done', time: '3 min' }, { name: 'Publish', state: 'pending' }] }] };
+              { name: 'Review 1 (attempt 2)', state: 'done', time: '43 s' }, { name: 'Gate', state: 'current', since: new Date().toISOString() }, { name: 'Publish', state: 'pending' }] }] };
             const panel = detailPanel('k', { id: 7, title: 't' }, card, { tab: 'progress' }, () => {}, [], async () => {}, steps);
-            const chips = find(panel, e => e.tag === 'li' && has(e, 'sub'));
-            console.log(JSON.stringify(chips.map(c => ({ text: text(c), cls: [...c.set].join(' '), title: c.attrs.title }))));
+            const heads = find(panel, e => has(e, 'attempt-head'));
+            const chips = () => find(panel, e => e.tag === 'li' && has(e, 'sub')).map(c => ({ text: text(c), cls: [...c.set].join(' '), attempt: c.attrs['data-attempt'], hidden: 'hidden' in c.attrs }));
+            const before = chips();
+            const headsBefore = heads.map(e => ({ text: text(e), open: e.attrs['aria-expanded'] }));
+            heads[0].listeners.click();
+            const opened = chips().filter(c => !c.hidden).length;
+            console.log(JSON.stringify({ heads: headsBefore, before, opened, firstOpen: heads[0].attrs['aria-expanded'] }));
             """);
         if (r is not { } v) return;
-        var chips = v.EnumerateArray().Select(c => (Text: c.GetProperty("text").GetString()!, Cls: c.GetProperty("cls").GetString()!, Title: c.GetProperty("title").GetString()!)).ToArray();
+        var heads = v.GetProperty("heads").EnumerateArray().ToArray();
+        Assert.Equal(2, heads.Length);
+        Assert.Contains("Attempt 1 · gate timed out, not judged", heads[0].GetProperty("text").GetString(), StringComparison.Ordinal);
+        Assert.Equal("false", heads[0].GetProperty("open").GetString());
+        Assert.Contains("Attempt 2", heads[1].GetProperty("text").GetString(), StringComparison.Ordinal);
+        Assert.Equal("true", heads[1].GetProperty("open").GetString());
+
+        var chips = v.GetProperty("before").EnumerateArray().Select(c => (Text: c.GetProperty("text").GetString()!, Cls: c.GetProperty("cls").GetString()!,
+            Attempt: c.GetProperty("attempt").GetString(), Hidden: c.GetProperty("hidden").GetBoolean())).ToArray();
+        Assert.Equal(6, chips.Length);
+        Assert.All(chips, c => Assert.DoesNotContain("×", c.Text, StringComparison.Ordinal));
+        Assert.Equal(["1", "1", "2", "2", "2", "2"], chips.Select(c => c.Attempt));
+        Assert.Equal([true, true, false, false, false, false], chips.Select(c => c.Hidden));
+        Assert.Contains("paused", chips[1].Cls, StringComparison.Ordinal); // the timed-out gate is amber, not red
+        Assert.StartsWith("Review 1", chips[3].Text, StringComparison.Ordinal);
+        Assert.Contains("done", chips[3].Cls, StringComparison.Ordinal); // the retry within attempt 2 passed
+        Assert.StartsWith("Gate", chips[4].Text, StringComparison.Ordinal);
+        Assert.StartsWith("Publish", chips[5].Text, StringComparison.Ordinal);
+        Assert.Equal(6, v.GetProperty("opened").GetInt32()); // a click on a folded header opens it
+        Assert.Equal("true", v.GetProperty("firstOpen").GetString());
+    }
+
+    [Fact]
+    public void One_attempt_has_no_header_and_an_earlier_attempts_failure_is_not_the_last_failure()
+    {
+        var r = RunNode("""
+            const { detailPanel, implementFailure } = await import('./pipeline.js');
+            const card = { detail: { meta: [], result: '-', note: '-' }, dots: [], stages: [{ step: 'Implement', state: 'pending', subSteps: [] }] };
+            const one = { live: true, log: [], cost: { total: 'n/a', rows: [] }, stages: [{ step: 'Implement', state: null, subSteps: [
+              { name: 'Implementer 1', state: 'done' }, { name: 'Review 1', state: 'done' }, { name: 'Gate', state: 'problem' }, { name: 'Publish', state: 'pending' }] }] };
+            const panel = detailPanel('k', { id: 7, title: 't' }, card, { tab: 'progress' }, () => {}, [], async () => {}, one);
+            const stage = subSteps => ({ stages: [{ step: 'Implement', subSteps }] });
+            console.log(JSON.stringify({
+              heads: find(panel, e => has(e, 'attempt-head')).length,
+              chips: find(panel, e => e.tag === 'li' && has(e, 'sub')).map(c => ({ text: text(c), hidden: 'hidden' in c.attrs, attempt: c.attrs['data-attempt'] ?? null })),
+              one: implementFailure(one),
+              timedOut: implementFailure(stage([{ name: 'Implementer 1', state: 'done' }, { name: 'Gate', state: 'paused', note: 'gate timed out, not judged' }])),
+              later: implementFailure(stage([{ name: 'Review 1', state: 'problem' }, { name: 'Implementer 1 (attempt 2)', state: 'done' }, { name: 'Gate (attempt 2)', state: 'done' }])),
+              second: implementFailure(stage([{ name: 'Gate', state: 'paused' }, { name: 'Implementer 1 (attempt 2)', state: 'done' }, { name: 'Gate (attempt 2)', state: 'problem' }])),
+            }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(0, v.GetProperty("heads").GetInt32());
+        var chips = v.GetProperty("chips").EnumerateArray().ToArray();
         Assert.Equal(4, chips.Length);
-        Assert.StartsWith("Implementer 1 ×2", chips[0].Text, StringComparison.Ordinal);
-        Assert.Contains("done", chips[0].Cls, StringComparison.Ordinal);
-        Assert.Equal("Implementer 1 (attempt 2) 14 min", chips[0].Title);
-        Assert.StartsWith("Gate ×2", chips[1].Text, StringComparison.Ordinal);
-        Assert.Contains("done", chips[1].Cls, StringComparison.Ordinal);
-        Assert.StartsWith("Review 1 ×2", chips[2].Text, StringComparison.Ordinal);
-        Assert.Contains("done", chips[2].Cls, StringComparison.Ordinal);
-        Assert.StartsWith("Publish", chips[3].Text, StringComparison.Ordinal);
+        Assert.All(chips, c => Assert.False(c.GetProperty("hidden").GetBoolean()));
+        Assert.All(chips, c => Assert.Equal(JsonValueKind.Null, c.GetProperty("attempt").ValueKind));
+        Assert.Equal("Gate", v.GetProperty("one").GetProperty("at").GetString());
+        Assert.Equal(1, v.GetProperty("one").GetProperty("attempts").GetInt32());
+        Assert.Equal(JsonValueKind.Null, v.GetProperty("timedOut").ValueKind);
+        Assert.Equal(JsonValueKind.Null, v.GetProperty("later").ValueKind);
+        Assert.Equal("Gate", v.GetProperty("second").GetProperty("at").GetString());
+        Assert.Equal(2, v.GetProperty("second").GetProperty("attempts").GetInt32());
+    }
+
+    [Fact]
+    // Task 762: a gate that ran out of gate.commandTimeoutMinutes judged nothing: it is paused like a usage limit, not a problem.
+    public void A_timed_out_gate_is_paused_with_a_note_not_a_problem_and_the_next_attempt_gets_its_pending_chips()
+    {
+        var timeout = Autopilot.Core.Facts.GateTimeout.Message(TimeSpan.FromMinutes(60), "the task branch");
+        var timedOutGate = new AgentRunRecord(3, "7", "pool-1", AgentRunRoles.Gate, null, 1, T0.AddMinutes(4), T0.AddMinutes(64), false, TokenUsage.Zero, null, null, timeout);
+        var failedGate = timedOutGate with { Error = "Tests failed: 3 of 120." };
+
+        var stages = ByStep(PipelineRunView.StagesOf([
+            Run(1, AgentRunRoles.Implementer, 0, 1),
+            Run(2, AgentRunRoles.Reviewer, 2, 1),
+            timedOutGate,
+        ], null));
+        var gate = stages["Implement"].SubSteps.Single(c => c.Name == "Gate");
+        Assert.Equal(DotState.Paused, gate.State);
+        Assert.NotEqual(DotState.Problem, gate.State);
+        Assert.Equal(PipelineLiveSteps.GateTimedOutNote, gate.Note);
+        Assert.NotEqual(DotState.Problem, stages["Implement"].State);
+        Assert.NotEqual(DotState.Pending, stages["Merge"].State);
+
+        // A gate that judged the change and failed it stays a problem.
+        var failed = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Implementer, 0, 1), failedGate], null));
+        Assert.Equal(DotState.Problem, failed["Implement"].SubSteps.Single(c => c.Name == "Gate").State);
+        Assert.Null(failed["Implement"].SubSteps.Single(c => c.Name == "Gate").Note);
+        Assert.Equal(DotState.Problem, failed["Implement"].State);
+
+        // Attempt 2 restarts at Implementer 1: Review 1, Gate and Publish are pending for it, and attempt 1's failed review does not fail it.
+        var second = ByStep(PipelineRunView.StagesOf([
+            Run(1, AgentRunRoles.Implementer, 0, 1),
+            Run(2, AgentRunRoles.Reviewer, 2, 1, ok: false),
+            timedOutGate,
+            Run(4, AgentRunRoles.Implementer, 70, 1, attempt: 2),
+        ], null));
+        Assert.Equal(["Implementer 1:done", "Review 1:problem", "Gate:paused", "Implementer 1 (attempt 2):done", "Review 1:pending", "Gate:pending", "Publish:pending"],
+            Chips(second["Implement"]));
+        Assert.Null(second["Implement"].State);
     }
 
     internal static JsonElement? RunNode(string body, string? api = null)

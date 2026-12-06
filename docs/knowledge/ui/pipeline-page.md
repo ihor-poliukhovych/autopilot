@@ -46,9 +46,16 @@ full time in the tooltip).
 ## Stages and sub-steps
 
 Each stage shows its models short and once ("Opus 5.5", or "Sonnet 5.5 · Opus 5.5"), the roles with full ids in the
-tooltip. Sub-steps are left-aligned chips at the width of the column. A sub-step is shown once (owner, 30 Nov): its
-retries ("Gate (attempt 2)") and repeats merge into the chip of the first, with the state and time of the latest and
-the attempt as "×2", so a retry that passed turns the red chip green (`latestSubSteps` in `js/pipeline.js`).
+tooltip. Sub-steps are left-aligned chips at the width of the column. Within one attempt a sub-step is shown once
+(owner, 30 Nov): its repeats merge into the chip of the first, with the state and time of the latest, so a retry that
+passed turns the red chip green. A stage that ran several attempts (owner, 6 Dec, task 762) groups its chips under a
+small grey header per attempt ("Attempt 1", "Attempt 2", with a chevron); only the last attempt is open, and the header
+of an earlier one says why it ended ("Attempt 1 · gate timed out, not judged"). A chip named "Gate (attempt 2)" is of
+attempt 2; one without the suffix belongs to the attempt before it, so the live and pending chips belong to the last
+attempt. One attempt has no header and looks as before (`attemptGroups` in `js/pipeline.js`). The server adds the
+pending default chips after the last attempt's chips only, and a gate that ran out of `gate.commandTimeoutMinutes`
+is amber (paused, like a usage limit) with that note, not red: it judged nothing (`PipelineLiveSteps`). Only the last
+attempt can make Implement the failed step.
 
 ## No Runs pages (D-056)
 
@@ -68,7 +75,7 @@ or `$12` from $10. `PoolRunningView.Slot` names the pool slot shown in the Next 
 - **Wide list**: Task, Autopilot steps (the shared step dots), Updated; the same 52px row as the Tasks list, no Triage
   column. The compact list beside the panel is the same card as on the Tasks page.
 - **Task page pipeline**: step names above, big circles on one line, under each step an always-open list of sub-step pills
-  (done bold with a green dot, not run grey and hollow, running a green pill, failed a red pill, repeats "×2", times only in
-  tooltips). There is no dropdown and no Implement summary line.
+  (done bold with a green dot, not run grey and hollow, running a green pill, failed a red pill, paused amber, several attempts
+  grouped under a folding header each, times only in tooltips). There is no dropdown and no Implement summary line.
 - **Cost**: "Cost $X at API prices" in the title, one row per run (name, when, price on the right).
   **Log**: one block per step with its time span, a bar on the left and a dark monospace block with one line per event.

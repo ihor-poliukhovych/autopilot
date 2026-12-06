@@ -80,13 +80,14 @@ public static class PipelineLiveSteps
             merge.Insert(0, new PipelineSubStep(WaitingToMerge, DotState.Done));
         }
 
-        // What comes next stays pending, so the person sees the rest of the way.
+        // What comes next stays pending, so the person sees the rest of the way. The pending chips belong to the last attempt:
+        // a new attempt starts again at Implementer 1, so the chips of an earlier attempt do not count here.
         foreach (var (stage, defaults) in DefaultChips)
         {
-            var list = chips[stage];
+            var list = LastAttempt(chips[stage]);
             var names = list.Select(c => Base(c.Name)).ToHashSet(StringComparer.Ordinal);
             var reached = list.Count == 0 ? -1 : list.Max(c => Array.IndexOf(defaults, Slot(Base(c.Name))));
-            list.AddRange(defaults.Skip(reached + 1).Where(n => !names.Contains(n)).Select(n => new PipelineSubStep(n, DotState.Pending)));
+            chips[stage].AddRange(defaults.Skip(reached + 1).Where(n => !names.Contains(n)).Select(n => new PipelineSubStep(n, DotState.Pending)));
         }
 
         if (ordered.Count > 0 || live is not null)
@@ -97,8 +98,9 @@ public static class PipelineLiveSteps
 
         // A step of Implement that failed and was not run again successfully (the latest chip of that name is a problem) makes
         // Implement the problem step and keeps Merge pending: the work never reached Gate and Publish (task 626, owner 2 Dec).
+        // Only the last attempt counts: an earlier attempt's failure was followed by a new one. A timed-out gate is paused, not a problem.
         var implementProblem = !chips["Implement"].Any(c => c.State == DotState.Current)
-            && chips["Implement"].GroupBy(c => Base(c.Name)).Any(g => g.Last().State == DotState.Problem);
+            && LastAttempt(chips["Implement"]).GroupBy(c => Base(c.Name)).Any(g => g.Last().State == DotState.Problem);
 
         string? StateFor(string stage) =>
             chips[stage].Any(c => c.State == DotState.Current) ? DotState.Current
@@ -146,11 +148,36 @@ public static class PipelineLiveSteps
             name += $" (attempt {run.Attempt})";
         }
 
-        // A skipped step (it has its reason in Error) did not run: it shows as off, not as a problem.
+        // A skipped step (it has its reason in Error) did not run: it shows as off, not as a problem. A gate that ran out of
+        // time judged nothing (the machine was too slow): it is paused like a usage limit, not a failure of the task.
+        var timedOut = GateTimedOut(run);
         var state = run.Running ? DotState.Current : run.Skipped ? Off : run.Succeeded == true ? DotState.Done
-            : run.StoppedByUsageLimit ? DotState.Paused : DotState.Problem;
+            : run.StoppedByUsageLimit || timedOut ? DotState.Paused : DotState.Problem;
         return new PipelineSubStep(name, state, run.EndedAt is { } end ? Duration(end - run.StartedAt) : null, run.Running ? run.StartedAt : null,
-            run.EndedAt is { } ended ? Math.Max(0, (int)Math.Round((ended - run.StartedAt).TotalSeconds)) : null);
+            run.EndedAt is { } ended ? Math.Max(0, (int)Math.Round((ended - run.StartedAt).TotalSeconds)) : null,
+            timedOut ? GateTimedOutNote : null);
+    }
+
+    /// <summary>The note of a gate chip that ran out of time.</summary>
+    public const string GateTimedOutNote = "gate timed out, not judged";
+
+    /// <summary>A finished gate run that ended by <c>gate.commandTimeoutMinutes</c> rather than by a verdict.</summary>
+    private static bool GateTimedOut(AgentRunRecord run) =>
+        run.Role == AgentRunRoles.Gate && run.Succeeded == false && Autopilot.Core.Facts.GateTimeout.Reason(run.Error) is not null;
+
+    /// <summary>The attempt of a chip from its name: N for "Gate (attempt N)", 1 without the suffix.</summary>
+    private static int AttemptOf(string name)
+    {
+        var at = name.IndexOf(" (attempt ", StringComparison.Ordinal);
+        return at >= 0 && int.TryParse(name.AsSpan(at + 10).TrimEnd(')'), out var n) ? n : 1;
+    }
+
+    /// <summary>The chips of the last attempt: from its first chip on (chips with no suffix after it, such as the live one, belong to it).</summary>
+    private static List<PipelineSubStep> LastAttempt(List<PipelineSubStep> list)
+    {
+        var last = list.Count == 0 ? 1 : list.Max(c => AttemptOf(c.Name));
+        var from = last > 1 ? list.FindIndex(c => AttemptOf(c.Name) == last) : 0;
+        return list.GetRange(from, list.Count - from);
     }
 
     /// <summary>The chip of a slot stage: its stage and name. Null stage for a stage word this page does not know.</summary>
