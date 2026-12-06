@@ -1708,6 +1708,8 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .kb-tree .kb-entry-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .kb-tree .kb-entry-text .tree-title { min-width: 0; }
 .kb-tree .kb-entry-summary { font-size: var(--fs-sm); line-height: 1.3; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kb-date { flex: none; font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
+.kb-tree .kb-recent-end { border-bottom: 1px solid var(--line-soft); }
 .kb-tree .tree-row:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .kb-tree-card .empty { padding: var(--s5) var(--s4); }
 @media (max-width: 900px) {

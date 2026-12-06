@@ -76,6 +76,33 @@ public sealed class KnowledgePageTests
     }
 
     [Fact]
+    public void Changed_this_week_is_the_first_group_with_the_last_seven_days_newest_first_and_the_entries_stay_in_their_kind_group()
+    {
+        if (Run("recent") is not { } r) return;
+        Assert.Equal("G:Changed this week", r.GetProperty("first").GetString());
+        // 6 Dec is today: 5 Dec yesterday, 30 Nov is 6 days back (in), 29 Nov is 7 days back (out), a future date and a bad date are out.
+        Assert.Equal(["Today one", "Yesterday one", "Edge"], Strings(r.GetProperty("recentTitles")));
+        var dates = r.GetProperty("dates").EnumerateArray().ToList();
+        Assert.Equal(["today", "yesterday", "Nov 30"], [.. dates.Select(d => d.GetProperty("text").GetString()!)]);
+        Assert.Equal(["Updated 2026-12-06", "Updated 2026-12-05", "Updated 2026-11-30"], [.. dates.Select(d => d.GetProperty("title").GetString()!)]);
+        Assert.Equal("1", r.GetProperty("groupLevel").GetString());
+        Assert.Equal("true", r.GetProperty("expanded").GetString());
+        Assert.Equal("3", r.GetProperty("groupCount").GetString());
+        Assert.Equal("3 entries", r.GetProperty("groupCountLabel").GetString());
+        Assert.Equal([false, false, true], [.. r.GetProperty("recentEnd").EnumerateArray().Select(x => x.GetBoolean())]);
+        Assert.Equal(2, r.GetProperty("todayRowsTotal").GetInt32());
+        Assert.Equal("8 entries", r.GetProperty("count").GetString());
+        Assert.Equal(["2", "6"], Strings(r.GetProperty("kindGroupCounts")));
+        var closed = Strings(r.GetProperty("closed"));
+        Assert.Equal(["G:Changed this week", "G:Rules"], closed.Take(2));
+        Assert.Contains("recent", r.GetProperty("stored").GetString());
+        Assert.Equal(["G:Rules", "E:Old", "G:Notes", "E:None"], Strings(r.GetProperty("noneRows")));
+        Assert.Equal(0, r.GetProperty("noneDates").GetInt32());
+        Assert.Equal(["a", "b"], Strings(r.GetProperty("weekHelper")));
+        Assert.Equal(["2026-12-01", "(null)"], [.. r.GetProperty("flat").EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Null ? "(null)" : x.GetString()!)]);
+    }
+
+    [Fact]
     public void An_entry_with_a_summary_shows_it_on_a_second_line_and_other_rows_are_unchanged()
     {
         if (Run("summary") is not { } r) return;
