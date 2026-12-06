@@ -41,4 +41,23 @@ public class TaskPathsTests
         Assert.DoesNotContain("Paths this task allows", PromptLibrary.ImplementerPrompt(Item, open, ["src/**"], new CommandsConfig()));
         Assert.DoesNotContain("allows changes only", PromptLibrary.ReviewerPrompt(Item, open, "diff"));
     }
+
+    [Fact]
+    public void Declared_paths_line_wins_over_triage_task_paths()
+    {
+        var triage = new TriageResult(TriageLabel.AgentReady, "ok", ["a"], RiskLevel.Low, TaskPaths: ["src/**"]);
+
+        var scoped = Autopilot.Core.Gate.TaskScope.WithDeclaredPaths(triage, "Do it.\nPaths: docs/AUDIT.md, `docs/x/**`");
+
+        Assert.Equal(["docs/AUDIT.md", "docs/x/**"], scoped.TaskPaths);
+    }
+
+    [Fact]
+    public void Without_a_paths_line_triage_task_paths_stay()
+    {
+        var triage = new TriageResult(TriageLabel.AgentReady, "ok", ["a"], RiskLevel.Low, TaskPaths: ["src/**"]);
+
+        Assert.Same(triage, Autopilot.Core.Gate.TaskScope.WithDeclaredPaths(triage, "No scope here."));
+        Assert.Null(Autopilot.Core.Gate.TaskScope.WithDeclaredPaths(triage with { TaskPaths = null }, null).TaskPaths);
+    }
 }

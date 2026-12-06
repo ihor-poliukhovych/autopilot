@@ -843,8 +843,7 @@ public sealed partial class AutopilotPipeline
                 }
 
                 // A Paths: line a person wrote in the task text is an explicit scope and wins over triage's taskPaths (ADR 0061).
-                var declared = Autopilot.Core.Pool.PoolTaskHints.PathsFrom(run.Item.Body);
-                var gateTriage = declared.Count > 0 ? run.Triage with { TaskPaths = declared } : run.Triage;
+                var gateTriage = Autopilot.Core.Gate.TaskScope.WithDeclaredPaths(run.Triage, run.Item.Body);
                 evidence = new Evidence(id, gateTriage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { Delta = run.Delta?.Evidence };
                 try
                 {
