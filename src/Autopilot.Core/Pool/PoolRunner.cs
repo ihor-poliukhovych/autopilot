@@ -772,7 +772,10 @@ public sealed class PoolRunner(
                     if (BudgetProblem() is { } problem)
                     {
                         stopped = problem;
-                        pauseResumable = unattended && state?.CurrentPause() is { } budgetPause && !PoolStateStore.IsPersonPause(budgetPause);
+                        // Unattended, BudgetProblem has just written the budget pause: the run may resume from it. Not
+                        // read back from the store, where a person may already have removed it ("Resume now"); the top
+                        // of the loop then resumes at once, and a person pause set since ends the run there.
+                        pauseResumable = unattended && state is not null;
                         break;
                     }
 
@@ -921,7 +924,7 @@ public sealed class PoolRunner(
                 // Unattended, a run with nothing else to do waits for the master's decision window, as for a slot: the
                 // held tasks start as soon as it has room. Not past --until; a pause or Ctrl+C still ends the run.
                 var waitForWindow = unattended && stopped is null && !limitReached && waitingForLimit.Count > 0 && pending.All(StaysQueued)
-                    && (decisionLimit.HasRoom() || (decisionLimit.FreeAt() is { } opens && (deadline is null || opens < deadline)));
+                    && decisionLimit.HasRoomBy(deadline);
                 if (!waitForWindow)
                 {
                     if (pending.Any(p => !StaysQueued(p)) && stopped is null && !limitReached)
