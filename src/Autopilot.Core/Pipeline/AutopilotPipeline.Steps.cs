@@ -572,6 +572,7 @@ public sealed partial class AutopilotPipeline
             }
 
             var decision = new GateDecision(GateOutcome.Rejected, findings);
+            await p.SaveRedCommitAsync(run.RunFolder, await p._git.GetCommitAsync(run.Branch, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
             await WriteRejectedAsync(run.RunFolder, run.Item, run.Branch, $"The green test step rejected the change after {attempts}.", findings, decision).ConfigureAwait(false);
             return new ImplementResult(id, ImplementOutcome.Rejected, RejectedMessage(decision, null), run.Branch, run.RunFolder, decision);
         }
@@ -936,6 +937,7 @@ public sealed partial class AutopilotPipeline
 
             if (decision.Outcome != GateOutcome.Passed)
             {
+                await p.SaveRedCommitAsync(run.RunFolder, headCommit, ct).ConfigureAwait(false);
                 await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "change.patch"), diff, ct).ConfigureAwait(false);
                 await report.WriteAsync(run.RunFolder, ct).ConfigureAwait(false);
                 await WriteRejectedAsync(run.RunFolder, run.Item, branch, "The merge gate rejected the change.", decision.Findings, decision, report, run.Review?.Findings, run.Review?.Dropped).ConfigureAwait(false);
