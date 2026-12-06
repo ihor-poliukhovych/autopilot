@@ -578,9 +578,11 @@ public sealed class TaskOperations(WebUiOptions options)
             .Select(item => item with { Master = MasterAnswerDiagnoses.For(item.Id, decisions, item.ParkReason, item.Question?.Question) })
             .ToList();
         // A process-improvement task the scheduled review left outside the pool carries one question for a person (ADR 0056).
-        // It has no triage verdict, so it is listed here until it is answered, closed or put in the pool.
+        // It has no triage verdict, so it is listed here until it is answered, closed or put in the pool. A task the pool
+        // already ran (parked, or merged and not closed) is not a question: its parked card or its run says what happened.
+        var parkedIds = parkedEntries.Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal);
         questions.AddRange(items
-            .Where(i => i.Triage is not { Label: "needs-human" } && !i.InPool && !WaitsForOpenTask(i)
+            .Where(i => i.Triage is not { Label: "needs-human" } && !i.InPool && i.LastRun is null && !parkedIds.Contains(i.Id) && !WaitsForOpenTask(i)
                 && (i.Labels ?? []).Contains(Autopilot.Core.Scheduling.ScheduledPromptRunner.ProcessImprovementLabel, StringComparer.OrdinalIgnoreCase))
             .Select(i => ProcessImprovementQuestion(scope, i))
             .OfType<InboxItem>());

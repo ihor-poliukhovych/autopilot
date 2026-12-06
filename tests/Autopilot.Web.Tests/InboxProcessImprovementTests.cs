@@ -40,6 +40,22 @@ public sealed class InboxProcessImprovementTests
     }
 
     [Fact]
+    public async Task A_parked_process_improvement_task_shows_as_parked_not_as_a_question()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var task = new LocalTaskService(ui.Workspace, "demo").Add("Share the gate cache", Body, ["process-improvement"]);
+        new Autopilot.Core.Pool.PoolStateStore(ui.Workspace, "demo").Park(task.Number.ToString(), null, "The merge gate rejected the change.", DateTimeOffset.UtcNow);
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        var item = Assert.Single(items.EnumerateArray());
+        Assert.Equal("parked", item.GetProperty("kind").GetString());
+        Assert.Equal(task.Number.ToString(), item.GetProperty("id").GetString());
+        Assert.Contains("merge gate", item.GetProperty("parkReason").GetString());
+    }
+
+    [Fact]
     public async Task A_task_without_the_label_is_not_a_process_question()
     {
         await using var ui = new UiFixture();
