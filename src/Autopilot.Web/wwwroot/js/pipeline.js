@@ -15,7 +15,7 @@ export function signInBannerFor(groups, note) {
   return slot;
 }
 import { questionsSection, gateRow, gateChecks, resultRows } from './taskquestions.js';
-import { stepLegend, tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows } from './pipeline-list.js';
+import { tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows } from './pipeline-list.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 const link = (key, path) => `#/p/${encodeURIComponent(key)}/${path}`;
@@ -798,10 +798,8 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   const tab = id => h('button', { type: 'button', role: 'tab', class: `ptab${active === id ? ' active on' : ''}`, 'aria-selected': String(active === id), 'data-tab': id,
     onclick: () => choose(id) }, TAB_LABELS[id]);
   const stages = liveStages(c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, state: d.state, subSteps: [] })), steps);
-  // A task that was never triaged gets a visible next step: Run triage (the same endpoint as Triage again).
-  const untriaged = !item.triage;
-  const triageAgain = h('button', { type: 'button', class: untriaged ? 'sm primary' : 'sm', 'data-action': untriaged ? 'run-triage' : 'triage-again',
-    onclick: ev => import('./tasks.js').then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }, untriaged ? 'Run triage' : 'Triage again');
+  const triageAgain = h('button', { type: 'button', class: 'sm', 'data-action': 'triage-again',
+    onclick: ev => import('./tasks.js').then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }, 'Triage again');
   let body;
   if (active === 'diff') body = diffTab(key, item.lastRun, hasDiffPage(item, c));
   else if (active === 'task') body = h('div', { class: 'pdetail-task', 'data-part': 'task-tab' }, opts.taskTab || h('p', { class: 'muted' }, 'Loading the task…'));
@@ -905,7 +903,7 @@ export async function render({ view, key, rest, go }) {
       for (const name of Object.keys(ui.chips)) ui.chips[name].update(options[name]);
     }
     const { list, detail } = ui;
-    ui.stats.replaceChildren(...statsOf(tasks.items, tasks.cards, running, runs.stats)
+    ui.stats.replaceChildren(...statsOf(tasks.items, tasks.cards, running, Array.isArray(inbox) ? inbox.length : null, runs.stats)
       .map(s => h('span', { class: s.hot && s.n ? 'hot' : null, title: s.title || null }, s.label, h('b', {}, String(s.n)))));
     const close = () => { selected = null; tabState.tab = null; replaceHash(link(key, 'pipeline')); paintList(); paintDetail(true); };
     // force: a person's action. A refresh (not forced) leaves an open diff frame alone, so it keeps its scroll.
@@ -1006,7 +1004,6 @@ export async function render({ view, key, rest, go }) {
       ui.layout.className = `app-layout ${selected ? 'pipe-split' : 'pipe-wide'}`;
       clear(holder);
       holder.append(h('div', { class: 'bar', 'data-part': 'pipeline-bar' }, ui.stats),
-        stepLegend(),
         h('div', { class: 'pipeline-page' }, filterBar, ui.layout));
     }
     keepStickyFit(detail);

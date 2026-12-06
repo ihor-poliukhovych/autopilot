@@ -73,34 +73,15 @@ export function miniSteps(dots, running = null, c = null) {
     : x.state === 'problem' ? (running ? 'now' : 'wait')
       : x.state === 'current' ? (running ? 'now' : waits ? 'human' : '') : '';
   return h('span', { class: 'ap', role: 'img', 'aria-label': d.map(x => `${x.step}: ${x.state}`).join(', ') },
-    d.flatMap((x, i) => [i ? h('b', { class: x.state !== 'pending' ? 'ok' : '' }) : null, statusDot(stateOf(x), '', x.step)]));
-}
-
-/** What each of the seven step circles means: the legend on the Pipeline page. */
-export const STEP_LEGEND = [
-  ['Start', 'the task is created'],
-  ['Qualify', 'triage decides if the agent can do it'],
-  ['Implement', 'the agent writes the change, then review and gate'],
-  ['Merge', 'a draft pull request waits for a person'],
-  ['Verify dev', 'check the change on dev'],
-  ['Verify prod', 'check the change in production'],
-  ['Done', 'finished'],
-];
-
-export function stepLegend() {
-  return h('p', { class: 'step-legend', 'data-part': 'step-legend' }, 'Steps: ',
-    STEP_LEGEND.flatMap(([n, t], i) => [i ? ' · ' : null, h('b', {}, n), ` ${t}`]));
+    d.flatMap((x, i) => [i ? h('b', { class: x.state !== 'pending' ? 'ok' : '' }) : null, statusDot(stateOf(x))]));
 }
 
 export { lastTime, ageText };
 
-/** The one word of a card's action: the short form when the action text is long (a park reason, a run's problem). */
-const actionWord = c => (c && (c.actionShort || c.actionLabel)) || null;
-
-/** The NEXT column's value: Running, the card's action word, or None. */
+/** The NEXT column's value: Running, the card's action label, or None. */
 export function nextOf(c, running) {
   if (running) return 'Running';
-  return c && c.actionDue && actionWord(c) ? actionWord(c) : 'None';
+  return c && c.actionDue && c.actionLabel ? c.actionLabel : 'None';
 }
 
 const slotText = running => {
@@ -140,15 +121,14 @@ export function listItem(key, item, c, opts = {}) {
   });
 }
 
-/** The counts of the bar. "Needs you" counts the rows with an action due; a draft is such a row whose Merge is current. */
-export function statsOf(items, cards, running, gate = null) {
+/** The counts of the bar. "Needs you" is the Inbox count when it is known, so the bar and the Inbox badge agree. */
+export function statsOf(items, cards, running, inboxCount = null, gate = null) {
   const card = i => (cards && cards[i.id]) || {};
-  // Not every row at Merge is a draft: a draft the person rejected is a problem there.
-  const drafts = items.filter(i => { const c = card(i); return c.actionDue && dotsOf(c).some(d => d.step === 'Merge' && d.state === 'current'); }).length;
+  const drafts = items.filter(i => { const c = card(i); return c.actionDue && stageOf(c) === 'Merge'; }).length;
   return [
     { label: 'Work items', n: items.length },
     { label: 'Running', n: items.filter(i => running.has(String(i.id))).length },
-    { label: 'Needs you', n: items.filter(i => card(i).actionDue).length, hot: true },
+    { label: 'Needs you', n: Number.isInteger(inboxCount) ? inboxCount : items.filter(i => card(i).actionDue).length, hot: true },
     // Shown only when a real draft waits: a count of 0 is noise, and a count with no draft behind it is wrong.
     ...(drafts > 0 ? [{ label: 'Drafts to review', n: drafts }] : []),
     { label: 'Not started', n: items.filter(i => card(i).outsideAutopilot).length },

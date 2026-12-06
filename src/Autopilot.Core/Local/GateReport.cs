@@ -82,6 +82,14 @@ public sealed record GateReport(
 {
     public const string FileName = "gate.json";
 
+    /// <summary>Set when the gate did not build or test because the evidence already rejected the change (ADR 0052): why. The test facts are then empty.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? NotBuiltOrTested { get; init; }
+
+    /// <summary>True when the branch's test run was cut off, so its result and count were not judged (ADR 0052). Left out otherwise.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TestsCutOff { get; init; }
+
     public static GateReport Create(GateInput input, GateDecision decision, AutopilotConfig config)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -125,10 +133,66 @@ public sealed record GateReport(
             decision.Warnings,
             GateReportApproval.From(
                 ApprovalTierClassifier.Classify(files.Select(f => f.Path).Concat(files.Where(f => f.OldPath is not null).Select(f => f.OldPath!)), config),
-                (evidence?.Review?.Findings.Count ?? 0) > 0));
+                (evidence?.Review?.Findings.Count ?? 0) > 0))
+        {
+            NotBuiltOrTested = tests?.NotRun,
+            TestsCutOff = tests?.TestsCutOff ?? false,
+        };
     }
 
     public string ToJson() => JsonSerializer.Serialize(this, ConfigLoader.JsonOptions);
+
+    /// <summary>
+    /// True when the <c>gate.json</c> of a run folder shows a Passed gate and an Approve reviewer verdict.
+    /// False when the file is missing or unreadable, or shows anything else.
+    /// </summary>
+    public static bool ReadPassedAndApproved(string runFolder)
+    {
+        try
+        {
+            var file = System.IO.Path.Combine(runFolder, FileName);
+            if (!File.Exists(file))
+            {
+                return false;
+            }
+
+            using var json = JsonDocument.Parse(File.ReadAllText(file));
+            var root = json.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !TryGet(root, "outcome", out var outcome)
+                || !TryGet(root, "evidence", out var evidence)
+                || evidence.ValueKind != JsonValueKind.Object
+                || !TryGet(evidence, "reviewVerdict", out var verdict))
+            {
+                return false;
+            }
+
+            var passed = outcome.ValueKind == JsonValueKind.String
+                ? string.Equals(outcome.GetString(), nameof(GateOutcome.Passed), StringComparison.OrdinalIgnoreCase)
+                : outcome.ValueKind == JsonValueKind.Number && outcome.TryGetInt32(out var n) && n == (int)GateOutcome.Passed;
+            return passed && verdict.ValueKind == JsonValueKind.String
+                && string.Equals(verdict.GetString(), "approve", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+
+        static bool TryGet(JsonElement element, string name, out JsonElement value)
+        {
+            foreach (var property in element.EnumerateObject())
+            {
+                if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = property.Value;
+                    return true;
+                }
+            }
+
+            value = default;
+            return false;
+        }
+    }
 
     public async Task WriteAsync(string folder, CancellationToken ct)
     {
@@ -145,9 +209,11 @@ public sealed record GateReport(
         text.AppendLine($"| Files changed | {FilesChanged}{BinaryNote()} |");
         text.AppendLine($"| Lines changed outside tests | {N(SourceLinesChanged)} |");
         text.AppendLine($"| Lines changed in tests | {N(TestLinesChanged)} |");
-        text.AppendLine($"| Build on a clean checkout | {(BuildSucceeded ? "succeeded" : "failed")} |");
-        text.AppendLine($"| Tests on a clean checkout | {(TestsSucceeded ? "passed" : "failed")} |");
-        text.AppendLine(TestCountsKnown
+        text.AppendLine($"| Build on a clean checkout | {(NotBuiltOrTested is not null ? NotBuiltOrTested : BuildSucceeded ? "succeeded" : "failed")} |");
+        text.AppendLine($"| Tests on a clean checkout | {(NotBuiltOrTested is not null ? "not run" : TestsCutOff ? "cut off (the run did not finish)" : TestsSucceeded ? "passed" : "failed")} |");
+        text.AppendLine(NotBuiltOrTested is not null || TestsCutOff
+            ? "| Test count (base -> branch) | not compared |"
+            : TestCountsKnown
             ? $"| Test count (base -> branch) | {N(TestCountBefore)} -> {N(TestCountAfter)} |"
             : "| Test count (base -> branch) | test count unknown (could not be counted) |");
         text.AppendLine($"| Tests newly skipped | {SkipsAdded} |");

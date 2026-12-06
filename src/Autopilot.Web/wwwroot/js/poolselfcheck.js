@@ -17,6 +17,28 @@ export function selfCheckLine(status, now = new Date()) {
   return `Self-check ${ago} min ago: ${verdict}. ${next}`;
 }
 
+const SIGNAL_WORDS = {
+  'same-finding': 'the same finding is open again on an unchanged head',
+  'gate-without-approve': 'the gate started without an approve of the reviewer',
+  'no-commit': 'no new commit for hours',
+  'budget-half': 'more than half of the budget is used and no gate passed',
+};
+
+const agoText = ms => { const m = minutes(ms); return m < 90 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+
+/**
+ * The task signals of the last 24 hours as lines for the Pool page, newest first:
+ * { taskId, verdict, text, title }. `title` holds the facts and the evidence paths. Shown in both modes.
+ */
+export function taskSignalLines(status, now = new Date()) {
+  return (status?.taskSignals ?? []).map(s => ({
+    taskId: s.taskId,
+    verdict: s.verdict,
+    text: `Task #${s.taskId}: ${SIGNAL_WORDS[s.kind] ?? s.kind} (${s.verdict}, ${agoText(now - new Date(s.at))}).`,
+    title: [...(s.facts ?? []), ...(s.evidence ?? []).map(p => 'Evidence: ' + p)].join('\n'),
+  }));
+}
+
 /** The banner of a problem: { reason, action }. Null for ok, a warning, no check yet or the mode off. */
 export function selfCheckBanner(status) {
   const last = status?.selfCheck?.last;

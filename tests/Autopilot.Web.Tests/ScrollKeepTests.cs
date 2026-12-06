@@ -79,24 +79,6 @@ public sealed class ScrollKeepTests
     }
 
     [Fact]
-    public void The_Pipeline_page_shows_the_step_legend_naming_all_seven_steps()
-    {
-        var r = PipelineLiveStepsTests.RunNode(Setup + """
-            const view = document.createElement('div');
-            const stop = await pm.render({ view, key: 'k', rest: [], go: () => {} });
-            const legend = find(view, e => e.attrs['data-part'] === 'step-legend')[0];
-            const flat = e => (e.text !== undefined ? e.text : (e.kids || []).map(flat).join(''));
-            stop();
-            console.log(JSON.stringify({ found: !!legend, text: legend ? flat(legend) : '' }));
-            """, Api);
-        if (r is not { } v) return;
-        Assert.True(v.GetProperty("found").GetBoolean());
-        var text = v.GetProperty("text").GetString()!;
-        foreach (var n in new[] { "Start", "Qualify", "Implement", "Merge", "Verify dev", "Verify prod", "Done" })
-            Assert.Contains(n, text);
-    }
-
-    [Fact]
     public void The_browser_does_not_move_the_page_when_a_detail_column_changes_height()
     {
         var css = File.ReadAllText(WwwrootFiles.FullPath("app.css"));

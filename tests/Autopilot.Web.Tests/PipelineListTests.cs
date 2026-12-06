@@ -44,22 +44,6 @@ public sealed class PipelineListTests
     }
 
     [Fact]
-    public void Each_step_circle_has_a_tooltip_with_the_step_name_and_the_legend_names_all_seven_steps()
-    {
-        var r = Run("""
-            const titles = find(pl.miniSteps(cards[338].dots, null, cards[338]), e => has(e, 'dot')).map(e => e.attrs.title);
-            const flat = e => (e.text !== undefined ? e.text : (e.kids || []).map(flat).join(''));
-            console.log(JSON.stringify({ titles, legend: flat(pl.stepLegend()) }));
-            """);
-        if (r is not { } v) return;
-        Assert.Equal(["Start", "Qualify", "Implement", "Merge", "Verify dev", "Verify prod", "Done"],
-            v.GetProperty("titles").EnumerateArray().Select(x => x.GetString()));
-        var legend = v.GetProperty("legend").GetString()!;
-        foreach (var n in new[] { "Start", "Qualify", "Implement", "Merge", "Verify dev", "Verify prod", "Done" })
-            Assert.Contains(n, legend);
-    }
-
-    [Fact]
     public void The_mini_stepper_has_seven_dots_joined_by_lines_and_only_running_work_pulses()
     {
         var r = Run("""
@@ -134,14 +118,13 @@ public sealed class PipelineListTests
     }
 
     [Fact]
-    public void The_stats_count_the_list_and_Needs_you_counts_the_rows_with_an_action_due()
+    public void The_stats_count_the_list_and_take_Needs_you_from_the_Inbox()
     {
         var r = Run("""
-            console.log(JSON.stringify(pl.statsOf(items, cards, running).map(s => `${s.label}=${s.n}${s.hot ? '!' : ''}`)));
+            console.log(JSON.stringify(pl.statsOf(items, cards, running, 7).map(s => `${s.label}=${s.n}${s.hot ? '!' : ''}`)));
             """);
         if (r is not { } v) return;
-        // #626: Needs you is the rows with actionDue (527 and 330), not the Inbox count.
-        Assert.Equal(["Work items=5", "Running=1", "Needs you=2!", "Drafts to review=1", "Not started=1", "Stale triage=1"],
+        Assert.Equal(["Work items=5", "Running=1", "Needs you=7!", "Drafts to review=1", "Not started=1", "Stale triage=1"],
             v.EnumerateArray().Select(x => x.GetString()));
     }
 

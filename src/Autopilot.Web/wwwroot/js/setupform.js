@@ -2,7 +2,6 @@
 import { get, post } from './api.js';
 import { h, clear, put, field, badge, toast, busy } from './dom.js';
 import { contextPicker } from './contextpicker.js';
-import { pipelineField } from './pipelinechoice.js';
 import { notWritableText } from './writablepaths.js';
 import { pipelineField } from './pipelinechoice.js';
 

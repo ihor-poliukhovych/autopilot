@@ -63,6 +63,48 @@ public sealed class BackendCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_add_and_move_with_require_label_change_nothing_for_a_task_without_the_label()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "Fix the merge abort", "--label", "process-improvement", "--project", "demo")).Exit);
+        Assert.Equal(0, (await RunAsync("task", "add", "A plain task", "--project", "demo")).Exit);
+        Assert.Equal(0, (await RunAsync("task", "add", "Another process task", "--label", "process-improvement", "--project", "demo")).Exit);
+
+        var refusedAdd = await RunAsync("pool", "add", "1", "2", "--require-label", "process-improvement", "--project", "demo");
+        Assert.Equal(1, refusedAdd.Exit);
+        Assert.Contains("task 2 does not have the label \"process-improvement\"", refusedAdd.Err);
+        Assert.Contains("empty", (await RunAsync("pool", "list", "--project", "demo")).Out);
+
+        var missing = await RunAsync("pool", "add", "9", "--require-label", "process-improvement", "--project", "demo");
+        Assert.Equal(1, missing.Exit);
+        Assert.Contains("no task \"9\"", missing.Err);
+
+        Assert.Equal(0, (await RunAsync("pool", "add", "1", "3", "--require-label", "process-improvement", "--project", "demo")).Exit);
+        Assert.Equal(0, (await RunAsync("pool", "add", "2", "--project", "demo")).Exit);
+
+        var refusedMove = await RunAsync("pool", "move", "2", "1", "--require-label", "process-improvement", "--project", "demo");
+        Assert.Equal(1, refusedMove.Exit);
+        Assert.Contains("task 2 does not have the label", refusedMove.Err);
+        Assert.Equal(0, (await RunAsync("pool", "move", "3", "1", "--require-label", "process-improvement", "--project", "demo")).Exit);
+
+        using var json = JsonDocument.Parse((await RunAsync("pool", "list", "--json", "--project", "demo")).Out);
+        Assert.Equal(["3", "1", "2"], json.RootElement.EnumerateArray().Select(e => e.GetProperty("workItemId").GetString()));
+    }
+
+    [Fact]
+    public async Task Task_add_and_comment_take_an_unquoted_title_and_text_and_a_label_does_not_swallow_them()
+    {
+        using var repo = await AddProjectAsync();
+
+        var add = await RunAsync("task", "add", "--label", "process-improvement", "Fix", "the", "merge", "abort", "--project", "demo");
+        Assert.Equal(0, add.Exit);
+        Assert.Contains("Created task 1: Fix the merge abort", add.Out);
+        Assert.Equal(0, (await RunAsync("task", "comment", "1", "Seen", "again", "in", "task", "5", "--project", "demo")).Exit);
+        Assert.Contains("process-improvement", (await RunAsync("task", "list", "--label", "process-improvement", "--project", "demo")).Out);
+        Assert.Contains("Seen again in task 5", (await RunAsync("task", "show", "1", "--project", "demo")).Out);
+    }
+
+    [Fact]
     public async Task Ado_commands_explain_when_the_project_does_not_use_azure_devops()
     {
         using var repo = await AddProjectAsync();

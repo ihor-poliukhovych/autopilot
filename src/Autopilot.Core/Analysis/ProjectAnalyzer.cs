@@ -123,7 +123,6 @@ public static partial class ProjectAnalyzer
             TestPaths = testPaths,
             Tools = tools,
             RiskPaths = risk,
-            RootEntries = [.. index.Entries.Where(e => e.Parent == ".").Select(e => e.IsDirectory ? e.Path + "/" : e.Path)],
             Context = context,
             TaskSource = taskSource,
             AzureDevOps = ado,

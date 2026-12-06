@@ -13,6 +13,9 @@ public static class DecisionKinds
 
     /// <summary>The final outcome of a task whose budget is used up (see <see cref="TaskBudgetEnd"/>).</summary>
     public const string BudgetEnd = "budget-end";
+
+    /// <summary>What the master did about a task signal of the self-check (see <see cref="TaskSignalActor"/>).</summary>
+    public const string Signal = "task-signal";
 }
 
 /// <summary>One thing the pool master decided: the task, the question, the answer and why.</summary>
@@ -116,12 +119,16 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     // A final outcome of a used-up budget (task 748) is stored the same way, as 'failure' with this category.
     private const string BudgetEndMarker = "@budget-end";
 
+    // A decision about a task signal (ADR 0054) is stored the same way.
+    private const string SignalMarker = "@task-signal";
+
     public PoolDecision AddDecision(string workItemId, string kind, string question, string answer, string reason, string? category, DateTimeOffset at, bool selfAnsweredForHuman = false)
     {
         var marker = kind switch
         {
             DecisionKinds.PutBack => PutBackMarker,
             DecisionKinds.BudgetEnd => BudgetEndMarker,
+            DecisionKinds.Signal => SignalMarker,
             _ => null,
         };
         using var connection = workspace.Open();
@@ -178,6 +185,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         {
             PutBackMarker => DecisionKinds.PutBack,
             BudgetEndMarker => DecisionKinds.BudgetEnd,
+            SignalMarker => DecisionKinds.Signal,
             _ => null,
         };
         return new(r.GetInt64(0), r.GetString(1), kind ?? r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), kind is not null ? null : category,
@@ -880,6 +888,43 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             "SELECT work_item_id, kind, started_at FROM pool_agent_runs WHERE project_key = $k AND work_item_id IS NOT NULL" + (workItemId is null ? string.Empty : " AND work_item_id = $i"),
             ("$k", projectKey), ("$i", workItemId));
         return [.. rows.Where(r => !starts.TryGetValue(r.Item1, out var since) || r.Item3 > since).OrderBy(r => r.Item3)];
+    }
+
+    private const string CreateTaskWaits = """
+        CREATE TABLE IF NOT EXISTS pool_task_waits (
+            project_key TEXT NOT NULL,
+            work_item_id TEXT NOT NULL,
+            started_at TEXT NOT NULL,
+            seconds INTEGER NOT NULL
+        )
+        """;
+
+    /// <summary>
+    /// Stores that the task's gate waited for another task's build and test (ADR 0052): from <paramref name="started"/>,
+    /// for <paramref name="waited"/>. That time does not count against the task's hours.
+    /// </summary>
+    public void AddTaskWait(string workItemId, DateTimeOffset started, TimeSpan waited)
+    {
+        if (waited <= TimeSpan.Zero)
+        {
+            return;
+        }
+
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateTaskWaits);
+        Db.Execute(connection, "INSERT INTO pool_task_waits (project_key, work_item_id, started_at, seconds) VALUES ($k, $i, $t, $s)",
+            ("$k", projectKey), ("$i", workItemId), ("$t", Db.Stamp(started)), ("$s", (long)Math.Round(waited.TotalSeconds)));
+    }
+
+    /// <summary>The waits of the tasks' gates, oldest first. <paramref name="workItemId"/> narrows it to one task.</summary>
+    public IReadOnlyList<(string WorkItemId, DateTimeOffset StartedAt, TimeSpan Waited)> TaskWaits(string? workItemId = null)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateTaskWaits);
+        var rows = Db.Query(connection, r => (r.GetString(0), Db.ParseStamp(r.GetString(1)), TimeSpan.FromSeconds(r.GetInt64(2))),
+            "SELECT work_item_id, started_at, seconds FROM pool_task_waits WHERE project_key = $k" + (workItemId is null ? string.Empty : " AND work_item_id = $i"),
+            ("$k", projectKey), ("$i", workItemId));
+        return [.. rows.OrderBy(r => r.Item2)];
     }
 
     /// <summary>Starts a fresh budget for the task: runs before <paramref name="at"/> no longer count.</summary>

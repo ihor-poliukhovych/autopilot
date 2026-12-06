@@ -1,4 +1,5 @@
 using System.CommandLine;
+using Autopilot.Core.Analysis;
 using Autopilot.Core.Config;
 using Autopilot.Core.Git;
 using Autopilot.Core.Local;
@@ -85,6 +86,15 @@ public static class InitCommand
     public static async Task<AutopilotConfig> BuildDefaultsAsync(string projectRoot, CancellationToken ct, string? baseBranch = null)
     {
         var defaults = new AutopilotConfig();
+        var branch = baseBranch ?? await DetectBaseBranchAsync(projectRoot, ct).ConfigureAwait(false) ?? defaults.BaseBranch;
+
+        // The same analysis as 'project add' and the web setup: build, test, setup, writable, test and risk paths come from the stacks found.
+        var detection = await ProjectProposal.DetectAsync(projectRoot, ct).ConfigureAwait(false);
+        if (detection.Analysis.Stacks.Count > 0)
+        {
+            var proposed = AnalysisApplier.ToConfig(detection.Analysis);
+            return proposed with { BaseBranch = branch, WritablePaths = [.. proposed.WritablePaths.OrderBy(p => p.Replace("/**", string.Empty, StringComparison.Ordinal), StringComparer.OrdinalIgnoreCase)] };
+        }
 
         var solution = Directory.EnumerateFiles(projectRoot, "*.slnx")
             .Concat(Directory.EnumerateFiles(projectRoot, "*.sln"))
@@ -111,7 +121,7 @@ public static class InitCommand
 
         return defaults with
         {
-            BaseBranch = baseBranch ?? await DetectBaseBranchAsync(projectRoot, ct).ConfigureAwait(false) ?? defaults.BaseBranch,
+            BaseBranch = branch,
             Commands = commands,
             WritablePaths = writable,
         };

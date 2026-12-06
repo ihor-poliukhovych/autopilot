@@ -315,16 +315,6 @@ public sealed partial class SetupService(WebUiOptions options)
                 };
             }
 
-            if (withBuild && await PythonVersionLineAsync(folder, ct).ConfigureAwait(false) is { } pythonLine)
-            {
-                lines.Add(pythonLine);
-            }
-
-            if (withBuild && await UvLineAsync(draft, folder, ct).ConfigureAwait(false) is { } uvLine)
-            {
-                lines.Add(uvLine);
-            }
-
             var all = await RunDoctorAsync(checkDraft, folder, skipBuild: !withBuild || hit is not null, ct).ConfigureAwait(false);
             if (hit is not null && !all.Any(l => l.Name == "config" && l.Status == CheckLine.Fail))
             {
@@ -382,69 +372,6 @@ public sealed partial class SetupService(WebUiOptions options)
         var passed = lines.All(l => l.Status != CheckLine.Fail)
             && Required(step).All(name => lines.Any(l => l.Name == name && l.Status is CheckLine.Ok or CheckLine.Warn));
         return new StepCheckResult(step, passed, lines, reused);
-    }
-
-    /// <summary>
-    /// A warning when requires-python, .python-version or uv.lock does not fit the interpreter found. It comes before the
-    /// build and test check, which takes long and would only fail with an unrelated error. Null when nothing conflicts.
-    /// </summary>
-    private async Task<CheckLine?> PythonVersionLineAsync(string folder, CancellationToken ct)
-    {
-        var requirements = PythonVersionCheck.Requirements(folder);
-        if (requirements.Count == 0)
-        {
-            return null;
-        }
-
-        string? found;
-        try
-        {
-            found = options.PythonVersion is { } probe
-                ? await probe(folder, ct).ConfigureAwait(false)
-                : (await Autopilot.Core.Process.ShellRunner.RunAsync("python --version", folder, TimeSpan.FromSeconds(10), ct: ct).ConfigureAwait(false)) is { Succeeded: true } r ? r.Output : null;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            found = null;
-        }
-
-        return PythonVersionCheck.Warning(requirements, found) is { } warning
-            ? new CheckLine(CheckLine.Warn, "python version", warning,
-                "Install the Python version the project asks for and make the build and test commands use it (for example through a virtual environment made with it), or check the files above if the requirement is wrong.")
-            : null;
-    }
-
-    /// <summary>
-    /// When a command uses uv, or uv.lock exists, says whether uv is installed. A warning when it is missing: the
-    /// proposed "uv run pytest" cannot run without it. Null when uv is not needed or is installed.
-    /// </summary>
-    private async Task<CheckLine?> UvLineAsync(ProjectDraft draft, string folder, CancellationToken ct)
-    {
-        static bool UsesUv(string command) => command.TrimStart().StartsWith("uv ", StringComparison.OrdinalIgnoreCase) || command.Contains("&& uv ", StringComparison.OrdinalIgnoreCase);
-        var uses = UsesUv(draft.BuildCommand ?? string.Empty) || UsesUv(draft.TestCommand ?? string.Empty);
-        if (!uses && !File.Exists(Path.Combine(folder, "uv.lock")))
-        {
-            return null;
-        }
-
-        string? found;
-        try
-        {
-            found = options.UvVersion is { } probe
-                ? await probe(folder, ct).ConfigureAwait(false)
-                : (await Autopilot.Core.Process.ShellRunner.RunAsync("uv --version", folder, TimeSpan.FromSeconds(10), ct: ct).ConfigureAwait(false)) is { Succeeded: true } r ? r.Output : null;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            found = null;
-        }
-
-        return string.IsNullOrWhiteSpace(found)
-            ? new CheckLine(CheckLine.Warn, "uv", uses
-                ? "uv is not installed on this computer, but a command uses it, so the build and test check will fail."
-                : "uv.lock exists, so \"uv run pytest\" is the proposed test command, but uv is not installed on this computer.",
-                "Install uv (https://docs.astral.sh/uv/getting-started/installation/) and run the checks again, or use a test command that does not need it (for example a virtual environment and python -m pytest).")
-            : null;
     }
 
     /// <summary>Shows items from Azure DevOps for the draft's settings, so a person sees the query finds the right work.</summary>

@@ -1066,15 +1066,6 @@ a.pool-chip { text-decoration: underline; }
 .pool-meta > li:not(:last-child)::after { content: "·"; margin: 0 8px; color: var(--faint); }
 .pool-meta code { font-size: 12px; }
 .pool-branch { overflow-wrap: anywhere; }
-.pool-pipeline { color: var(--text); font-weight: 600; }
-
-/* Pipeline choice (task 459): one select, the description and the ordered steps read only under it. Tokens only, so light and dark follow the theme. */
-.pipeline-choice { display: grid; gap: var(--sp-8); }
-.pipeline-choice select { min-height: var(--h-control); }
-.pipeline-details { display: grid; gap: var(--sp-8); padding: var(--sp-8) var(--sp-12); background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-panel); }
-.pipeline-desc { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
-.pipeline-steps { margin: 0; padding-left: 1.4em; color: var(--text); font-size: var(--fs-sm); }
-.pipeline-steps li::marker { color: var(--faint); font-variant-numeric: tabular-nums; }
 .pool-meta > li:has(.pool-branch) { white-space: normal; }
 .pool-pipeline { color: var(--text); font-weight: 600; }
 
@@ -1277,6 +1268,7 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .autopilot-off { margin: 0; font-size: 12.5px; color: var(--muted); }
 .pool-selfcheck[data-verdict="warning"] { color: var(--amber-text); }
 .pool-selfcheck[data-verdict="problem"] { color: var(--red); }
+.pool-signals { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 12.5px; }
 .pool-selfcheck-problem { padding: .45rem .6rem; border: 1px solid var(--red); border-radius: var(--radius-panel); background: var(--red-soft); color: var(--text); }
 .pool-selfcheck-problem p { margin: 0; }
 .pool-selfcheck-problem p + p { margin-top: .2rem; }
