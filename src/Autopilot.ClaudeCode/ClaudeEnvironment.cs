@@ -50,5 +50,10 @@ public static class ClaudeEnvironment
         {
             environment["AUTOPILOT"] = extra.AutopilotPath;
         }
+
+        if (!string.IsNullOrWhiteSpace(extra.WorkspaceRoot))
+        {
+            environment["AUTOPILOT_WORKSPACE"] = extra.WorkspaceRoot;
+        }
     }
 }

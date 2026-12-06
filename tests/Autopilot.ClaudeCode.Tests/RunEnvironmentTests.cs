@@ -17,6 +17,16 @@ public sealed class RunEnvironmentTests
     }
 
     [Fact]
+    public void The_workspace_root_is_passed_as_autopilot_workspace()
+    {
+        var env = new Dictionary<string, string?> { ["PATH"] = "old" };
+
+        ClaudeEnvironment.AddRunEnvironment(env, new AgentEnvironment("build", "build/autopilot", "/ws"));
+
+        Assert.Equal("/ws", env["AUTOPILOT_WORKSPACE"]);
+    }
+
+    [Fact]
     public void No_environment_changes_nothing()
     {
         var env = new Dictionary<string, string?> { ["PATH"] = "old" };

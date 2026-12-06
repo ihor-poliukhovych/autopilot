@@ -31,7 +31,8 @@ public sealed class ScheduledPromptRunner(
     Func<PromptSchedule, TimeSpan>? timeLimit = null,
     PromptScheduleJobs? jobs = null,
     string? buildFolder = null,
-    string? projectKey = null)
+    string? projectKey = null,
+    string? workspaceRoot = null)
 {
     /// <summary>The Autopilot commands a scheduled run may use (slice 1: the task list); <c>--project</c> is added per run.</summary>
     public static IReadOnlyList<string> CliCommands { get; } = ["autopilot task list"];
@@ -194,7 +195,7 @@ public sealed class ScheduledPromptRunner(
 
     private AgentRunRequest Request(PromptSchedule schedule, string folder, string preface)
     {
-        var hasCli = !string.IsNullOrWhiteSpace(buildFolder) && !string.IsNullOrWhiteSpace(projectKey);
+        var hasCli = !string.IsNullOrWhiteSpace(buildFolder) && !string.IsNullOrWhiteSpace(projectKey) && !string.IsNullOrWhiteSpace(workspaceRoot);
         var commands = BaseCommands.Concat(allowedCommands ?? []).Concat(hasCli ? CliCommandsFor(projectKey!) : []).Distinct(StringComparer.Ordinal).ToList();
         var servers = McpServersOf(repositoryFolder, schedule.McpServers);
         var tools = Tools.Concat(servers.Keys.Select(name => $"mcp__{name}")).ToList();
@@ -215,7 +216,7 @@ public sealed class ScheduledPromptRunner(
             McpServers: servers.Count == 0 ? null : servers,
             Model: schedule.Model,
             ExtraFolders: schedule.ExtraWriteFolders.Count == 0 ? null : schedule.ExtraWriteFolders,
-            Environment: hasCli ? new AgentEnvironment(buildFolder, Path.Combine(buildFolder!, OperatingSystem.IsWindows() ? "autopilot.exe" : "autopilot")) : null);
+            Environment: hasCli ? new AgentEnvironment(buildFolder, Path.Combine(buildFolder!, OperatingSystem.IsWindows() ? "autopilot.exe" : "autopilot"), workspaceRoot) : null);
     }
 
     /// <summary>

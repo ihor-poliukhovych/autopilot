@@ -472,6 +472,11 @@ public static class ToolPolicyEvaluator
             {
                 return "the project of an autopilot command is fixed; '--project' cannot be given again";
             }
+
+            if (token.Equals("--workspace", StringComparison.OrdinalIgnoreCase) || token.StartsWith("--workspace=", StringComparison.OrdinalIgnoreCase))
+            {
+                return "the workspace of an autopilot command is fixed; '--workspace' cannot be given";
+            }
         }
 
         return null;

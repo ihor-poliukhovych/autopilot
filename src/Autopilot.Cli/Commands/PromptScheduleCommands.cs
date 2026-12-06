@@ -267,7 +267,7 @@ internal static class PromptScheduleCommands
         var agent = context.RunnerFactory?.Invoke()
             ?? new ClaudeCodeRunner(ProjectServices.RunnerOptions(context, config) with { Timeout = limit + TimeSpan.FromMinutes(2) });
         return new ScheduledPromptRunner(store, agent, target.RepoRoot, Path.Combine(workspace.ProjectFolder(projectKey), "schedule-runs"), config.Roles.Implementer.AllowedCommands,
-            buildFolder: AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), projectKey: projectKey);
+            buildFolder: AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), projectKey: projectKey, workspaceRoot: workspace.Root);
     }
 
     /// <summary>

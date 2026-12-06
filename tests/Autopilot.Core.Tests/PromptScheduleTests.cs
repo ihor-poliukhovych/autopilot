@@ -142,7 +142,7 @@ public sealed class PromptScheduleTests : IDisposable
     }
 
     private ScheduledPromptRunner CliRunner(PromptScheduleStore store, IAgentRunner agent) =>
-        new(store, agent, Repo, RunsFolder, ["dotnet build"], buildFolder: Path.Combine(_temp, "build"), projectKey: "demo");
+        new(store, agent, Repo, RunsFolder, ["dotnet build"], buildFolder: Path.Combine(_temp, "build"), projectKey: "demo", workspaceRoot: Path.Combine(_temp, "ws"));
 
     private static bool BashAllowed(AgentRunRequest request, string command)
     {
@@ -165,6 +165,7 @@ public sealed class PromptScheduleTests : IDisposable
         var request = Assert.Single(agent.Requests);
         Assert.Equal(Path.Combine(_temp, "build"), request.Environment!.PathPrefix);
         Assert.StartsWith(Path.Combine(_temp, "build"), request.Environment.AutopilotPath, StringComparison.Ordinal);
+        Assert.Equal(Path.Combine(_temp, "ws"), request.Environment.WorkspaceRoot);
         Assert.Contains("autopilot task list --project demo", request.RoleConfig.AllowedCommands);
         Assert.True(BashAllowed(request, "autopilot task list --project demo"));
         Assert.True(BashAllowed(request, "autopilot task list --project demo --status open"));
@@ -179,6 +180,8 @@ public sealed class PromptScheduleTests : IDisposable
     [InlineData("autopilot task list --project demo --project=other")]
     [InlineData("autopilot task list --project demo; autopilot pool run")]
     [InlineData("autopilot task list --project demo > out.txt")]
+    [InlineData("autopilot task list --project demo --workspace sub")]
+    [InlineData("autopilot task list --project demo --workspace=sub")]
     [InlineData("autopilot pool run --project demo")]
     public async Task A_scheduled_run_cannot_use_another_project_or_chain_commands(string command)
     {
