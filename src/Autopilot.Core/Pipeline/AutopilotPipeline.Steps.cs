@@ -735,7 +735,11 @@ public sealed partial class AutopilotPipeline
 
             // The base branch (in a pool, the integration branch) may have moved while the agents worked. Its new head is
             // merged in now, so the gate checks the very files that will be merged and nothing is left to build after it.
+            var beforeCatchUp = await p._git.GetCommitAsync(branch, ct).ConfigureAwait(false);
             var baseCommit = run.BaseCommit = await p.CatchUpAsync(run.Item, run.Triage, branch, run.BaseCommit, run.Worktree, run.Context, ct).ConfigureAwait(false);
+
+            // Another task may have taken the number of an ADR this task added: code gives the task's record the next free one (ADR 0053).
+            await p.RepairAdrNumbersAsync(id, run.Worktree, beforeCatchUp, baseCommit, ct).ConfigureAwait(false);
 
             // The gate collects its own facts on clean checkouts.
             p.ReportStage(id, "gate");

@@ -1554,3 +1554,24 @@ that does not start with the type; the default stays `conventional`.
 
 Consequences: a project switches by setting `"commitStyle": "id-conventional"`. The ids are local Autopilot ids,
 not GitHub issue numbers, so on GitHub a `#784` in a title may link to an unrelated issue or pull request.
+
+## D-108 The pool renumbers a task's ADR when another record took its number (accepted, 2026-12-06)
+
+Context: parallel pool tasks each pick "the next free number" for a new record in `docs/adr`, from the commit they
+started on. Task 762 and another task both wrote 0047; the files have different names, so the merge had no conflict
+and the branch held two records numbered 0047. `AdrStructureTests` failed, a triage note said "use 0048", the agent
+could not finish the renumbering, and the task looped for hours. A person renumbered by hand twice more that day.
+
+Decision (ADR 0053, [the record](docs/adr/0053-the-pool-renumbers-a-task-adr-when-its-number-is-taken.md)):
+`AdrNumberRepair` runs in code after the pool merges the base branch into a task branch (the catch-up before the
+gate, and the merge that continues a kept attempt) and after it merges a task branch into the integration branch.
+A record that is neither on the other side of the merge nor in the merge base is the task's. When such a record
+shares its number with a record that is not the task's, it moves with `git mv` to the highest number plus one; its
+heading, its row in the index, links to its file and the words `ADR NNNN` on the task's own lines follow; the step
+commits `docs(adr): renumber NNNN to MMMM`. Nothing to renumber means no change and no commit. `docs/adr/README.md`
+and `DECISIONS.md` merge as a union (`.gitattributes`), so two tasks that both append to them do not conflict. The
+prompts tell agents not to renumber by hand. Rejected: a placeholder name until the merge, because it changes the
+file name rule, the validator, the Decisions page and the knowledge keeper.
+
+Consequences: a number an agent wrote outside the repository (a summary, an earlier pull request body) can differ
+from the final one. The `D-NNN` numbers of this file are picked the same way and are not repaired.

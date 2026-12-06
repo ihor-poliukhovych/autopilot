@@ -21,7 +21,9 @@ commits and pull requests do in the `id-conventional` style: `#784 fix(gate): ke
 A change that alters the architecture, a public setting contract, a security rule or an integration needs an
 ADR in the same pull request. Copy [docs/adr/template.md](docs/adr/template.md), take the next free number and add
 the record to the index in [docs/adr/README.md](docs/adr/README.md). An ADR is never edited after it is accepted,
-except its status; to change a decision, write a new ADR that supersedes it.
+except its status; to change a decision, write a new ADR that supersedes it. In the pool, two tasks can pick the
+same number; the pool then gives the later record the next free number itself (ADR 0053). Outside the pool, take
+a new number when the base branch got yours first.
 
 ## Commit format
 

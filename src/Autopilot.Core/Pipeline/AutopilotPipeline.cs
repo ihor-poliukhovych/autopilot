@@ -596,6 +596,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 if (head is not null || resolved)
                 {
                     Write($"{id}: continued from attempt {attempt} ({kept}), merged with {_config.BaseBranch}");
+                    await RepairAdrNumbersAsync(id, worktree, start, baseCommit, ct).ConfigureAwait(false);
                     // Setup runs on the merged tree, so the cache key and the installed packages match what the agent works on.
                     if (await RunWorktreeSetupAsync(id, worktree, runFolder, ct).ConfigureAwait(false) is { } setupFailure)
                     {
@@ -1364,6 +1365,26 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         await _git.AbortMergeAsync(worktree, ct).ConfigureAwait(false);
         Write($"{id}: the conflicts were not resolved, the merge was undone");
         return baseCommit;
+    }
+
+    /// <summary>
+    /// After the base branch was merged into the task branch: when a record the task added in <c>adr.path</c> has a
+    /// number that a record of the base branch also has, the task's record gets the next free number, in code and
+    /// in its own commit (ADR 0053). A failure is written to the log and the run goes on; the gate then shows the clash.
+    /// </summary>
+    private async Task RepairAdrNumbersAsync(string id, string worktree, string taskRevision, string baseCommit, CancellationToken ct)
+    {
+        try
+        {
+            foreach (var moved in await AdrNumberRepair.RunAsync(_git, worktree, _config.Adr.Path, taskRevision, baseCommit, ct).ConfigureAwait(false))
+            {
+                Write($"{id}: {_config.BaseBranch} already has an ADR numbered {moved.OldNumber}; this task's record is now {moved.To}");
+            }
+        }
+        catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
+        {
+            Write($"{id}: the ADR numbers could not be repaired after the merge: {ex.Message}");
+        }
     }
 
     /// <summary>
