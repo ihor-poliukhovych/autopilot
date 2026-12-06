@@ -117,6 +117,43 @@ public sealed class GateReportTests
     }
 
     [Fact]
+    public void New_tests_on_base_are_listed_with_their_labels_and_left_out_when_empty()
+    {
+        var decision = new GateDecision(GateOutcome.Passed, []);
+        var withResults = Input() with
+        {
+            Tests = new TestFacts(true, true, 12, 13, 1, "log", TestCountsKnown: true)
+            {
+                NewTestsOnBase =
+                [
+                    new BaseTestResult("FixTests", "tests/FixTests.cs", BaseTestOutcome.FailsOnBase),
+                    new BaseTestResult("NoopTests", "tests/NoopTests.cs", BaseTestOutcome.PassesOnBase),
+                    new BaseTestResult("BrokenTests", "tests/BrokenTests.cs", BaseTestOutcome.DoesNotBuildOnBase),
+                ],
+            },
+        };
+
+        var report = GateReport.Create(withResults, decision, new AutopilotConfig());
+        var table = report.FactsTable();
+        using var json = JsonDocument.Parse(report.ToJson());
+
+        Assert.Contains("| `FixTests` | `tests/FixTests.cs` | fails on base (proves the fix) |", table);
+        Assert.Contains("| `NoopTests` | `tests/NoopTests.cs` | passes on base (proves nothing) |", table);
+        Assert.Contains("| `BrokenTests` | `tests/BrokenTests.cs` | does not build on base |", table);
+        Assert.Equal(3, json.RootElement.GetProperty("newTestsOnBase").GetArrayLength());
+
+        foreach (var none in new IReadOnlyList<BaseTestResult>?[] { null, [] })
+        {
+            var input = Input() with { Tests = new TestFacts(true, true, 12, 13, 1, "log", TestCountsKnown: true) { NewTestsOnBase = none } };
+            var empty = GateReport.Create(input, decision, new AutopilotConfig());
+            using var emptyJson = JsonDocument.Parse(empty.ToJson());
+
+            Assert.DoesNotContain("New tests on the base commit", empty.FactsTable());
+            Assert.False(emptyJson.RootElement.TryGetProperty("newTestsOnBase", out _));
+        }
+    }
+
+    [Fact]
     public async Task Cli_prints_gate_warnings_for_a_passed_item()
     {
         var decision = new GateDecision(GateOutcome.Passed, []) { Warnings = [new GateFinding("tests.count", "test count unknown")] };
