@@ -1,3 +1,7 @@
+---
+title: How schedules run (the Automations tab)
+sources: [762, 788]
+---
 # How schedules run (the Automations tab)
 
 An automation is a prompt with a trigger: a time (`repeat` daily, weekdays or days), a single date (`repeat` none) or
