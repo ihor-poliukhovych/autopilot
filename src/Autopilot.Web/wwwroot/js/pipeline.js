@@ -333,10 +333,13 @@ function stepper(stages, models, reason = null) {
     const chip = (x, folded) => {
       const state = x.state || 'pending';
       const time = x.time || (state === 'current' && x.since ? elapsed(x.since) : '');
-      return h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}`, title: `${x.name}${time ? ' ' + time : ''}${x.note ? ' · ' + x.note : ''}`,
+      const title = x.hint
+        ? `${x.base}: ${x.hint}${/[.!?]$/.test(x.hint) ? '' : '.'}${time ? ' ' + time : ''}`
+        : `${x.name}${time ? ' ' + time : ''}${x.note ? ' · ' + x.note : ''}`;
+      return h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}`, title,
           'data-attempt': groups.length > 1 ? x.attempt : null, hidden: folded },
         h('span', { class: 'sdot', 'aria-hidden': 'true' }),
-        h('span', { class: 'sname' }, x.base),
+        h('span', { class: 'sname' }, x.hint && x.note ? `${x.base} · ${x.note}` : x.base),
         h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[state] || state})`));
     };
     const items = groups.length > 1 ? groups.flatMap((g, i) => {

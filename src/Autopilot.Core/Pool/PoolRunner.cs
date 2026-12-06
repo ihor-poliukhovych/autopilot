@@ -563,6 +563,8 @@ public sealed class PoolRunner(
         var infos = new Dictionary<string, PoolTaskInfo>(StringComparer.Ordinal);
         var pending = new List<string>(queue);
         var handled = new HashSet<string>(StringComparer.Ordinal);
+        // Handled tasks that were seen out of the pool; one that shows up in the pool again was put back by a person.
+        var handledGone = new HashSet<string>(StringComparer.Ordinal);
         var running = new Dictionary<Task<Processed>, (string Id, DateTimeOffset Started, int Slot)>();
         var finished = new HashSet<string>(StringComparer.Ordinal);
         var failedIds = new HashSet<string>(StringComparer.Ordinal);
@@ -690,7 +692,35 @@ public sealed class PoolRunner(
 
             // Read the queue again: a task added, unparked or moved by a person takes effect at once, and a task
             // removed while it waits is never started. Tasks this run already started or parked are not added again.
-            var current = (await DropGoneAsync(pool.List().Select(e => e.WorkItemId).ToList(), ct, id => running.Values.Any(r => r.Id == id)).ConfigureAwait(false)).Where(id => !handled.Contains(id) && !running.Values.Any(r => r.Id == id)).ToList();
+            var inPool = (await DropGoneAsync(pool.List().Select(e => e.WorkItemId).ToList(), ct, id => running.Values.Any(r => r.Id == id)).ConfigureAwait(false)).ToList();
+            // A task this run handled and removed from the pool that is in the pool again (unparked, retried from the
+            // site, added again) was put back by a person: it is a new task for this run and gets a slot like any other.
+            var inPoolSet = inPool.ToHashSet(StringComparer.Ordinal);
+            foreach (var h in handled.ToList())
+            {
+                if (running.Values.Any(r => r.Id == h))
+                {
+                    continue;
+                }
+
+                if (!inPoolSet.Contains(h))
+                {
+                    handledGone.Add(h);
+                }
+                else if (handledGone.Remove(h))
+                {
+                    handled.Remove(h);
+                    failedIds.Remove(h);
+                    forPerson.Remove(h);
+                    parkedBehind.Remove(h);
+                    finished.Remove(h);
+                    infos.Remove(h);
+                    parked.RemoveAll(p => p.WorkItemId == h);
+                    lastWait.Remove(h);
+                }
+            }
+
+            var current = inPool.Where(id => !handled.Contains(id) && !running.Values.Any(r => r.Id == id)).ToList();
             foreach (var gone in pending.Except(current, StringComparer.Ordinal).ToList())
             {
                 state?.ClearSlot(gone);
@@ -778,6 +808,7 @@ public sealed class PoolRunner(
                             handled.Add(id);
                             state?.ClearSlot(id);
                             pool.Remove(id);
+                            handledGone.Add(id);
                             continue;
                         }
 
@@ -820,6 +851,18 @@ public sealed class PoolRunner(
                     Record(PoolRunEvent.SlotGranted, id, $"slot {slot}");
                     SyncTask(id, Autopilot.Core.Config.SyncEvents.Started, "started");
                     running[Work(id, unattended, (w, k) => Reserve(w, k), decisions, bugs, cleanedUp, decisionLimit, Record, AheadWaitAsync, stopNow.Token)] = (id, started, slot);
+                }
+            }
+
+            // A run that takes no new tasks on purpose says so on the slot row of each queued task.
+            var holdReason = stopped is not null
+                ? $"starts after the current tasks: the run takes no new tasks ({stopped.TrimEnd('.')})"
+                : limit is { } cap && tried >= cap ? $"starts after the current tasks: the run's limit of {cap} task(s) is reached" : null;
+            if (holdReason is not null)
+            {
+                foreach (var queued in pending)
+                {
+                    SetWait(queued, holdReason);
                 }
             }
 
@@ -870,6 +913,7 @@ public sealed class PoolRunner(
                             handled.Add(id);
                             state?.ClearSlot(id);
                             pool.Remove(id);
+                            handledGone.Add(id);
                         }
 
                         pending.RemoveAll(p => !StaysQueued(p));
@@ -962,10 +1006,12 @@ public sealed class PoolRunner(
                 case BucketReport:
                     // The report is written and the task stays open for a person; the pool is done with it.
                     pool.Remove(doneId);
+                    handledGone.Add(doneId);
                     break;
                 default:
                     runs.Record(outcome.Result!, doneStarted, null, _options.ResolveModels?.Invoke(doneId));
                     pool.Remove(doneId);
+                    handledGone.Add(doneId);
                     switch (outcome.Bucket)
                     {
                         case BucketDone:

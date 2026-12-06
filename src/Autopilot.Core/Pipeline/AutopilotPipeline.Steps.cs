@@ -39,6 +39,9 @@ internal sealed class StepRun(WorkItem item)
     public SecondOpinion? SecondOpinion { get; set; }
     public int ReviewRound { get; set; } = 1;
 
+    /// <summary>Fix rounds started so far in this run, by the review step and the gate together (see <see cref="FixRoundCap"/>).</summary>
+    public int FixRoundsUsed { get; set; }
+
     /// <summary>The depth the review step asked the reviewer for; a review after a fix round at the gate uses the same.</summary>
     public string ReviewerDepth { get; set; } = "standard";
     public Evidence? Evidence { get; set; }
@@ -119,6 +122,24 @@ public sealed partial class AutopilotPipeline
     {
         ValidateDefinition(definition);
         return [.. definition.Steps.Select(s => (StepClasses.First(c => c.Id == s.Id).Create(this), s))];
+    }
+
+    /// <summary>
+    /// Counts one fix round against the run's cap. False (after logging "round cap (N)" and writing it to the last record of
+    /// review-rounds.json, when that file exists) when the cap is reached: no more fix rounds start.
+    /// </summary>
+    private async Task<bool> TryTakeFixRoundAsync(StepRun run, CancellationToken ct)
+    {
+        var cap = Math.Max(0, options.MaxFixRounds);
+        if (run.FixRoundsUsed >= cap)
+        {
+            Write($"{run.Id}: no more fix rounds: {FixRoundCap.Reason(cap)}");
+            await FixRoundCap.WriteReasonAsync(run.RunFolder, cap, ct).ConfigureAwait(false);
+            return false;
+        }
+
+        run.FixRoundsUsed++;
+        return true;
     }
 
     private static int IntParameter(PipelineStep step, string name, int fallback) =>
@@ -629,8 +650,14 @@ public sealed partial class AutopilotPipeline
 
             // The reviewer reads the whole change once, after the last slice.
             var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth).ConfigureAwait(false);
+            await RecordRoundAsync(run, reviewRound, review, ct).ConfigureAwait(false);
             for (var done = 1; done < rounds && review is { Verdict: ReviewVerdict.RequestChanges }; done++)
             {
+                if (!await p.TryTakeFixRoundAsync(run, ct).ConfigureAwait(false))
+                {
+                    break;
+                }
+
                 p.Write($"{id}: reviewer asked for changes, implementer round {reviewRound + 1}");
                 var fix = await p.RunAgentAsync(id, AgentRole.Implementer, run.Worktree,
                     PromptLibrary.ImplementerPrompt(run.Item, run.Triage, writable, p._config.Commands, review.Findings, run.Context, blockedPaths: p.BlockedPaths()), writable, ct, round: reviewRound + 1, images: run.Item.Images).ConfigureAwait(false);
@@ -656,6 +683,7 @@ public sealed partial class AutopilotPipeline
                 reviewRound++;
                 await p.MarkImplementedAsync(run.Branch, run.RunFolder, run.SelfReview, reviewRound, ct).ConfigureAwait(false);
                 review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth).ConfigureAwait(false);
+                await RecordRoundAsync(run, reviewRound, review, ct).ConfigureAwait(false);
             }
 
             run.Review = review;
@@ -668,6 +696,23 @@ public sealed partial class AutopilotPipeline
             // Advice only: it runs after the review, changes neither the verdict nor the files, and its failure never fails the run.
             await p.RunSecondOpinionAsync(run, ct).ConfigureAwait(false);
             return null;
+        }
+    }
+
+    /// <summary>Appends the finished review round to review-rounds.json. A history that cannot be written is logged and never fails the run.</summary>
+    private static async Task RecordRoundAsync(StepRun run, int round, ReviewResult? review, CancellationToken ct)
+    {
+        if (review is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await Autopilot.Core.Review.ReviewRoundHistory.AppendAsync(run.RunFolder, round, review, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
         }
     }
 
@@ -744,7 +789,7 @@ public sealed partial class AutopilotPipeline
                 // An acceptance test that is failed or not covered would stop publishing after a passed gate and send the
                 // task to a whole new attempt (task 768): it is fixed in this round on the same branch instead (D-097).
                 var fix = rounds < GateFix.MaxRounds ? GateFix.Classify(decision, run.Review, GateFix.GapsOf(atResults)) : null;
-                if (fix is null)
+                if (fix is null || !await p.TryTakeFixRoundAsync(run, ct).ConfigureAwait(false))
                 {
                     break;
                 }
@@ -864,6 +909,7 @@ public sealed partial class AutopilotPipeline
                 var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, run.ReviewRound, ct, run.ReviewerDepth).ConfigureAwait(false);
                 run.Review = review;
                 run.ReviewerFailed = review is null;
+                await RecordRoundAsync(run, run.ReviewRound, review, ct).ConfigureAwait(false);
                 if (review is not null)
                 {
                     await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { Review = review, SelfReview = run.SelfReview }, ct).ConfigureAwait(false);
