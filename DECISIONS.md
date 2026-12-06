@@ -1445,3 +1445,18 @@ its prompt and plans slices only when the change would go past them.
 Consequences: a gap still open after the round is refused at publishing as before, and the pool's retry rules apply.
 A big task now usually runs as one implementer run and one review; it may take longer per run but saves the runs and
 test runs of the slices.
+
+## D-098 Test repositories are copied from a template built once per test host (accepted, 2026-12-06)
+
+Context: the CLI test project took 25 to 31 minutes on a loaded Windows computer, and almost all of it was starting
+`git` processes: about 11,100 per run, of which about 4,000 only set up test repositories (`git init`, config and a
+first commit, 9 calls each). Measurements are in `docs/knowledge/testing/test-repositories-from-templates.md`.
+
+Decision: `TestRepo.CreateAsync` builds each set of files once per test host in a template folder and copies the
+folder for every test. A test class does not run `git init` and a first commit itself. Rejected: more test threads (no
+gain on a saturated computer, and the limit of four protects the pool tests), a fake git for the pipeline tests, and
+merging tests.
+
+Consequences: tests that only need a repository start no process to get it; the command tests run more than twice as
+fast. Pipeline, eval and pool tests gain less because their `git` calls are the product's. Copies of one template
+share commit hashes.
