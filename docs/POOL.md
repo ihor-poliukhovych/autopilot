@@ -329,7 +329,8 @@ window, a killed process, a reboot) goes on with its work too (D-059):
 | merge | the change and the review; a merge that landed counts | if it did not land: the gate, publish and the merge (no agent) |
 
 Ctrl+C commits the edits before the process ends. After a kill or a reboot the next run does it. A run
-starts over when the task text changed, when a conflict between the base and the kept branch stays unresolved, or
+starts over when the task text changed (a small edit after a passed gate, which triage finds to have the same
+scope, gets a delta attempt instead: ADR 0056), when a conflict between the base and the kept branch stays unresolved, or
 with `retry.continue: false`. A repeated agent run counts against `budget.maxAgentRuns`. A restart uses no
 retry. If only the pool process was killed, check that none of its `claude` processes still runs before
 you start the pool again.
@@ -390,8 +391,12 @@ are working finish first. Rules:
   glob such as `src/**` and any path under `tests/` never counts), for files that clash without a text
   conflict, such as numbered migrations. `strict`: the rule in the next item. A conflict that is still
   there at the merge into the integration branch (the implementer could not resolve it, or the branch
-  moved again) sends the task back to the queue once with the conflicting files named; a second
-  conflict uses one of the `onFailure` retries, and after the last one the task is parked;
+  moved again) is not written into the task text: the task gets a delta attempt on top of the head that
+  passed the gate (ADR 0056). That attempt merges the integration branch, an implementer run resolves
+  only the conflicting files, the reviewer reads only the part since the gated head (the whole change
+  when that part touches a risk path or a protected path), and the gate runs again. No triage runs.
+  The first conflict uses no retry; a second one uses one of the `onFailure` retries, and after the
+  last one the task is parked;
 - in `strict` mode, two tasks that may write the same files do not run together. A task's write paths are the globs in
   a `Paths:` line of its text (`Paths: src/Billing/**, tests/Billing.Tests/**`), else the expected
   write paths triage stored for it (`writePaths`, a structured field), else the project's

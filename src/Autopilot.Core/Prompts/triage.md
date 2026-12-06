@@ -36,6 +36,7 @@ Answer only with the JSON object the schema asks for:
 - `reason`: one or two plain sentences a person can act on. For `needs-human`, ask the question to decide as a question, give two or three concrete options, and say which one you recommend and why, so the person can answer with one word.
 - `acceptanceCriteria`: short, checkable statements. Empty only for `needs-human`, and never empty when `alreadyDone` is true.
 - `alreadyDone`: true only for a `needs-human` item whose whole request already exists in the code and has tests.
+- `sameScope`: false, unless the prompt has the section "The text that already passed the gate". Then follow that section: true only when the edited text asks for the same scope as the earlier one.
 - `risk`: `low`, `medium`, or `high`.
 - `options`: for `needs-human`, the two or three answers a person can pick, one short self-contained sentence each, without a letter or number in front. Empty for `agent-ready`.
 - `optionActions`: one entry per option, in the same order, saying what saving that option does: `close` (the task is done, nothing is left), `close-and-follow-up` (close it and create a task for a person with the rest), `retry` (back to the pool with the answer as a note), `keep` (store the answer and triage again). Use `close` or `close-and-follow-up` for an option such as "close it as implemented"; use `keep` for an option that only decides how the work goes. Empty when `options` is empty.

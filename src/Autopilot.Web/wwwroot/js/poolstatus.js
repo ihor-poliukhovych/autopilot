@@ -495,6 +495,7 @@ const EVENT_TEXT = {
   RunFinished: () => ['The run finished', 'ok'],
   AppContainerWarning: () => ['Started inside an app container: builds may fail', 'bad'],
   FetchWarning: (_t, detail) => [detail ? `Warning: ${detail}` : 'Warning: the base branch could not be fetched', 'need'],
+  DeltaAttempt: (t, detail) => [detail ? `${t}: ${detail}` : `${t} goes on with an attempt on top of its earlier work`, 'run'],
 };
 
 /** Text and dot tone of one timeline entry. `taskId` names the task when the event is about one. */

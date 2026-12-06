@@ -29,6 +29,9 @@ internal sealed class StepRun(WorkItem item)
     /// <summary>Set when an interrupted run had finished the implementer's change, and that change is on the branch.</summary>
     public RunCheckpoint? Resumed { get; set; }
 
+    /// <summary>Set when this run is a delta attempt on a head that passed the gate (ADR 0056).</summary>
+    public DeltaRun? Delta { get; set; }
+
     /// <summary>True when the reviewer gave no verdict, so a rejection says nothing about the change.</summary>
     public bool ReviewerFailed { get; set; }
 
@@ -692,7 +695,8 @@ public sealed partial class AutopilotPipeline
             run.ReviewerDepth = depth;
             var writable = p._config.WritablePaths;
             var reviewRound = run.ReviewRound;
-            if (run.Resumed?.Review is { } finished)
+            // A delta attempt reviews its part again after a stop: what the review read is evidence, and it is not in the checkpoint.
+            if (run.Delta is null && run.Resumed?.Review is { } finished)
             {
                 p.Write($"{id}: reviewer skipped: the interrupted run had finished the review of this change");
                 run.Review = finished;
@@ -700,7 +704,7 @@ public sealed partial class AutopilotPipeline
             }
 
             // The reviewer reads the whole change once, after the last slice.
-            var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth).ConfigureAwait(false);
+            var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta).ConfigureAwait(false);
             await RecordRoundAsync(run, reviewRound, review, ct).ConfigureAwait(false);
             for (var done = 1; done < rounds && review is { Verdict: ReviewVerdict.RequestChanges }; done++)
             {
@@ -743,7 +747,7 @@ public sealed partial class AutopilotPipeline
                 reviewRound++;
                 await p.MarkImplementedAsync(run.Branch, run.RunFolder, run.SelfReview, reviewRound, ct).ConfigureAwait(false);
                 var asked = review.Findings;
-                review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth).ConfigureAwait(false);
+                review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta).ConfigureAwait(false);
                 await RecordRoundAsync(run, reviewRound, review, ct).ConfigureAwait(false);
                 if (review is { Verdict: ReviewVerdict.RequestChanges } && secondSelfReview is { SaysNotFixed: true })
                 {
@@ -837,7 +841,7 @@ public sealed partial class AutopilotPipeline
                     atResults = Autopilot.Core.Tasks.AtVerifier.Resolve(acceptanceTests, run.SelfReview, run.Review, atDiff, Autopilot.Core.Tasks.AtVerifier.RepoLookup(run.Worktree));
                 }
 
-                evidence = new Evidence(id, run.Triage, run.SelfReview, run.Review, atResults, run.SecondOpinion);
+                evidence = new Evidence(id, run.Triage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { Delta = run.Delta?.Evidence };
                 try
                 {
                     // The reviewer's verdict is evidence the gate already has. When it alone rejects the change, the build
@@ -939,7 +943,34 @@ public sealed partial class AutopilotPipeline
             }
 
             await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { GatedHead = headCommit }, ct).ConfigureAwait(false);
+            await SaveGatedAsync(run, headCommit, ct).ConfigureAwait(false);
             return null;
+        }
+
+        // ADR 0056: the passed gate is kept as gated.json, with the review rounds it stands on, so a small change after
+        // it (a conflict at the merge, a small edit of the text) can go on top of this head. Without an approval, no record.
+        private static async Task SaveGatedAsync(StepRun run, string head, CancellationToken ct)
+        {
+            if (run.Review is not { Verdict: ReviewVerdict.Approve } review)
+            {
+                GatedRecord.Delete(run.RunFolder);
+                return;
+            }
+
+            IReadOnlyList<ApprovedRound> approved = run.Delta switch
+            {
+                { Read: { FullReview: false, Files.Count: 0 } } delta => delta.Record.Approved,
+                { Read: { FullReview: false } read } delta => [.. delta.Record.Approved, new ApprovedRound(head, run.ReviewRound, review, delta.Record.GatedHead, read.Files)],
+                _ => [new ApprovedRound(head, run.ReviewRound, review)],
+            };
+            await new GatedRecord(TriageStore.TextHash(run.Item), head)
+            {
+                Title = run.Item.Title,
+                Body = run.Item.Body ?? string.Empty,
+                SelfReview = run.SelfReview,
+                ReviewRound = run.ReviewRound,
+                Approved = approved,
+            }.SaveAsync(run.RunFolder, ct).ConfigureAwait(false);
         }
 
         // Changed: the fix round committed a change, so the gate runs again. Failure: the agent could not run.
@@ -1018,7 +1049,7 @@ public sealed partial class AutopilotPipeline
             // acceptance test wins, so without a new review the old "not covered" would stay.
             if (fix.Review || fix.HasAcceptanceGaps)
             {
-                var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, run.ReviewRound, ct, run.ReviewerDepth).ConfigureAwait(false);
+                var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, run.ReviewRound, ct, run.ReviewerDepth, run.Delta).ConfigureAwait(false);
                 run.Review = review;
                 run.ReviewerFailed = review is null;
                 await RecordRoundAsync(run, run.ReviewRound, review, ct).ConfigureAwait(false);

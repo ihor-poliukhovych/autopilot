@@ -20,6 +20,7 @@ the integration branch. This entry is the short picture; the settings are in `do
 2. **Implementer, reviewer.** On the task's own branch.
 3. **Catch up.** Before the gate the task merges the current head of the integration branch into its
    branch. A conflict is resolved in place by one implementer run; if that fails the merge is undone (D-023).
+   A conflict that only shows at the merge, after the gate passed, leads to a [delta attempt](delta-attempt.md).
 4. **Gate.** Builds and tests the base and the branch on clean checkouts. Results are cached by git tree,
    and the branch's result is kept, so the next task's base usually comes from the cache. An acceptance test that
    is failed or not covered gets one fix round on the same branch, even when the gate passed, and the reviewer reports

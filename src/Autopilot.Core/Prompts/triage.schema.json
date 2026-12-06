@@ -23,8 +23,9 @@
       }
     },
     "reviewEachSlice": { "type": "boolean" },
-    "alreadyDone": { "type": "boolean" }
+    "alreadyDone": { "type": "boolean" },
+    "sameScope": { "type": "boolean" }
   },
-  "required": ["label", "reason", "acceptanceCriteria", "risk", "options", "optionActions", "recommended", "topic", "writePaths", "slices", "reviewEachSlice", "alreadyDone"],
+  "required": ["label", "reason", "acceptanceCriteria", "risk", "options", "optionActions", "recommended", "topic", "writePaths", "slices", "reviewEachSlice", "alreadyDone", "sameScope"],
   "additionalProperties": false
 }
