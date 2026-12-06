@@ -1391,6 +1391,17 @@ public sealed class PoolRunner(
                             lock (decisions) { decisions.Add(decision); }
                             putBack.Enqueue((decision.WorkItemId, Interlocked.Increment(ref seq)));
                         }).ConfigureAwait(false);
+
+                    // Autopilot mode: the master also decides the process-improvement questions of the Inbox (ADR 0059).
+                    if (_options.Master is { } inboxMaster && state is not null && _options.Tasks is { } inboxTasks)
+                    {
+                        var made = await new ProcessImprovementReview(state, pool, inboxTasks, _options.Config, clock, inboxMaster)
+                            .RunAsync((w, k) => Reserve(w, k, pause: false), decisionLimit, token).ConfigureAwait(false);
+                        lock (decisions) { decisions.AddRange(made); }
+                        var checks = await new WeeklyCheckReview(state, pool, inboxTasks, _options.Config, clock, inboxMaster)
+                            .RunAsync((w, k) => Reserve(w, k, pause: false), decisionLimit, token).ConfigureAwait(false);
+                        lock (decisions) { decisions.AddRange(checks); }
+                    }
                 }
                 catch (Exception)
                 {
@@ -2348,6 +2359,14 @@ public sealed class PoolRunner(
             if (_options.State?.MasterAnswersLeftOpen(id) is { } answered && answered >= ParkTexts.MaxMasterAnswers)
             {
                 return NotReadyPark(null, ParkTexts.MasterStopped(answered, triage.Label, Excerpt(triage.Detail)), ParkCode.MasterStopped);
+            }
+
+            // Triage asks again what the master already answered for this task (a put-back clears the counter above, the
+            // stored decisions stay): do not ask the master in a loop, a person decides (ADR 0062).
+            if (_options.State is { } known
+                && TriageRepeat.Answered(id, triage.Detail, known.Decisions()) is var earlier && earlier > 0)
+            {
+                return NotReadyPark(null, ParkTexts.TriageAskedAgain(earlier, Excerpt(triage.Detail)), ParkCode.MasterStopped);
             }
 
             var info = await tasks.DescribeAsync(id, ct).ConfigureAwait(false);

@@ -77,6 +77,12 @@ public enum ImportOutcome
 /// </summary>
 public sealed class LocalTaskService(Workspace.Workspace workspace, string projectKey)
 {
+    /// <summary>The workspace this service reads and writes.</summary>
+    public Workspace.Workspace Workspace => workspace;
+
+    /// <summary>The key of the project whose tasks this service keeps.</summary>
+    public string ProjectKey => projectKey;
+
     public const string OpenState = "open";
     public const string ClosedState = "closed";
     public const int MaxTitleLength = 300;

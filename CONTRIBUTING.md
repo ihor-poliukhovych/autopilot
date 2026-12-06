@@ -32,7 +32,8 @@ git push . HEAD:<branch>
 ## Architecture decision records
 
 A change that alters the architecture, a public setting contract, a security rule or an integration needs an
-ADR in the same pull request. Copy [docs/adr/template.md](docs/adr/template.md), take the next free number and add
+ADR in the same pull request. Copy [docs/adr/template.md](docs/adr/template.md), get the number from `autopilot adr next --project <key>` (for a `D-` entry in
+`DECISIONS.md`: `--kind decision`; never guess one) and add
 the record to the index in [docs/adr/README.md](docs/adr/README.md). An ADR is never edited after it is accepted,
 except its status; to change a decision, write a new ADR that supersedes it. In the pool, two tasks can pick the
 same number; the pool then gives the later record the next free number itself (ADR 0053). Outside the pool, take

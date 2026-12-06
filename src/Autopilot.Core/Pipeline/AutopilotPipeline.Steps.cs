@@ -572,6 +572,7 @@ public sealed partial class AutopilotPipeline
             }
 
             var decision = new GateDecision(GateOutcome.Rejected, findings);
+            await p.SaveRedCommitAsync(run.RunFolder, await p._git.GetCommitAsync(run.Branch, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
             await WriteRejectedAsync(run.RunFolder, run.Item, run.Branch, $"The green test step rejected the change after {attempts}.", findings, decision).ConfigureAwait(false);
             return new ImplementResult(id, ImplementOutcome.Rejected, RejectedMessage(decision, null), run.Branch, run.RunFolder, decision);
         }
@@ -841,7 +842,9 @@ public sealed partial class AutopilotPipeline
                     atResults = Autopilot.Core.Tasks.AtVerifier.Resolve(acceptanceTests, run.SelfReview, run.Review, atDiff, Autopilot.Core.Tasks.AtVerifier.RepoLookup(run.Worktree));
                 }
 
-                evidence = new Evidence(id, run.Triage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { Delta = run.Delta?.Evidence };
+                // A Paths: line a person wrote in the task text is an explicit scope and wins over triage's taskPaths (ADR 0061).
+                var gateTriage = Autopilot.Core.Gate.TaskScope.WithDeclaredPaths(run.Triage, run.Item.Body);
+                evidence = new Evidence(id, gateTriage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { Delta = run.Delta?.Evidence };
                 try
                 {
                     // The reviewer's verdict is evidence the gate already has. When it alone rejects the change, the build
@@ -936,6 +939,7 @@ public sealed partial class AutopilotPipeline
 
             if (decision.Outcome != GateOutcome.Passed)
             {
+                await p.SaveRedCommitAsync(run.RunFolder, headCommit, ct).ConfigureAwait(false);
                 await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "change.patch"), diff, ct).ConfigureAwait(false);
                 await report.WriteAsync(run.RunFolder, ct).ConfigureAwait(false);
                 await WriteRejectedAsync(run.RunFolder, run.Item, branch, "The merge gate rejected the change.", decision.Findings, decision, report, run.Review?.Findings, run.Review?.Dropped).ConfigureAwait(false);
