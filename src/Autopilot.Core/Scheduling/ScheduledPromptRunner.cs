@@ -32,7 +32,8 @@ public sealed class ScheduledPromptRunner(
     PromptScheduleJobs? jobs = null,
     string? buildFolder = null,
     string? projectKey = null,
-    string? workspaceRoot = null)
+    string? workspaceRoot = null,
+    IReadOnlyList<string>? readOnlyFolders = null)
 {
     /// <summary>
     /// The Autopilot commands a scheduled run may use (D-073, extended): reads, a task comment, closing merged tasks and the
@@ -49,11 +50,40 @@ public sealed class ScheduledPromptRunner(
         "autopilot runs",
         "autopilot intake github",
         "autopilot stats",
+        "autopilot pool decisions",
+        "autopilot pool parked",
     ];
 
-    /// <summary>The allowed lines for one project: each command with <c>--project &lt;key&gt;</c> fixed.</summary>
+    /// <summary>The label of the tasks the process review writes, and the only label a scheduled run may add or move.</summary>
+    public const string ProcessImprovementLabel = "process-improvement";
+
+    /// <summary>
+    /// Commands with an option fixed in the allowed line (ADR 0051): <c>task add</c> always carries the label, and
+    /// <c>pool add</c> and <c>pool move</c> refuse a task without it (<c>--require-label</c>).
+    /// </summary>
+    public static IReadOnlyList<string> LabelledCliCommands { get; } =
+    [
+        $"autopilot task add --label {ProcessImprovementLabel}",
+        $"autopilot pool add --require-label {ProcessImprovementLabel}",
+        $"autopilot pool move --require-label {ProcessImprovementLabel}",
+    ];
+
+    /// <summary>
+    /// The allowed lines for one project: each command with <c>--project &lt;key&gt;</c> fixed, and the labelled commands with
+    /// the project and then their fixed label option.
+    /// </summary>
     public static IReadOnlyList<string> CliCommandsFor(string projectKey) =>
-        [.. CliCommands.Select(c => $"{c} --project {projectKey}")];
+    [
+        .. CliCommands.Select(c => $"{c} --project {projectKey}"),
+        .. LabelledCliCommands.Select(c => InsertProject(c, projectKey)),
+    ];
+
+    // "autopilot task add --label x" becomes "autopilot task add --project <key> --label x".
+    private static string InsertProject(string line, string projectKey)
+    {
+        var at = line.IndexOf(" --", StringComparison.Ordinal);
+        return $"{line[..at]} --project {projectKey}{line[at..]}";
+    }
 
     /// <summary>The tools of a scheduled run. The path guard keeps the file tools inside the repository folder.</summary>
     public static IReadOnlyList<string> Tools { get; } = ["Read", "Grep", "Glob", "Bash", "Write", "Edit", "Skill"];
@@ -230,6 +260,7 @@ public sealed class ScheduledPromptRunner(
             McpServers: servers.Count == 0 ? null : servers,
             Model: schedule.Model,
             ExtraFolders: schedule.ExtraWriteFolders.Count == 0 ? null : schedule.ExtraWriteFolders,
+            ReadOnlyFolders: hasCli && readOnlyFolders is { Count: > 0 } ? readOnlyFolders : null,
             Environment: hasCli ? new AgentEnvironment(buildFolder, Path.Combine(buildFolder!, OperatingSystem.IsWindows() ? "autopilot.exe" : "autopilot"), workspaceRoot) : null);
     }
 

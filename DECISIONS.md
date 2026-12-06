@@ -1569,3 +1569,17 @@ runs only, nine commands are allowed, each with `--project <own key>` fixed: `ta
 
 Consequences: a run can comment on and close merged tasks of its own project, never start a pool, merge, delete or
 change settings, and never reach another project.
+
+## D-106 A scheduled run may add process-improvement tasks, move them in the pool and read its run folders (accepted, 2026-12-06)
+
+Extends D-105. Context: the daily process review (schedule `process-review`) must read the project's run folders, add
+tasks and put a critical one first in the pool. Owner's answer (6 Dec): option A. Record: ADR 0051.
+
+Decision: `pool decisions` and `pool parked` are allowed; `task add` only with the fixed `--label process-improvement`;
+`pool add` and `pool move` only with the fixed `--require-label process-improvement`, which makes the CLI refuse, and
+change nothing, for a task without the label. A second `--label` or `--require-label` is denied. `pool remove`, `pause`,
+`resume`, `unpark`, `clear` and `run` stay denied. The policy gets `ReadOnlyFolders` (Read, Grep, Glob, never writes): a
+scheduled run gets its own project's `out` folder, so another project's runs stay unreachable. The prompt is
+`docs/schedules/process-review.md`. `task add` and `task comment` accept several unquoted words.
+
+Consequences: a schedule's prompt can create labelled tasks and queue them; the label is the only guard.

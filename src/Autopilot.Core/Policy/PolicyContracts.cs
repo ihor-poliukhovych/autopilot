@@ -40,7 +40,12 @@ public sealed record ToolPolicy(
     /// Absolute folders outside the worktree where the file tools may read and write (the extra write folders of a
     /// scheduled prompt). Only a full path inside one of them counts; Bash keeps refusing absolute paths. Null or empty: none.
     /// </summary>
-    IReadOnlyList<string>? ExtraFolders = null);
+    IReadOnlyList<string>? ExtraFolders = null,
+    /// <summary>
+    /// Absolute folders outside the worktree where the file tools may only read (Read, Grep, Glob): the run folders of the
+    /// scheduled run's own project. Write, Edit and the rest are denied there. Null or empty: none.
+    /// </summary>
+    IReadOnlyList<string>? ReadOnlyFolders = null);
 
 /// <summary>A tool call as Claude Code sends it to a PreToolUse hook.</summary>
 public sealed record ToolCall(string ToolName, JsonElement ToolInput);
