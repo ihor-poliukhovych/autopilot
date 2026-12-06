@@ -87,6 +87,19 @@ internal sealed class FakeTasks : IPoolTasks
     /// <summary>The open process-improvement tasks a person has not answered (ADR 0059).</summary>
     public List<ProcessImprovementItem> ProcessImprovements { get; } = [];
 
+    /// <summary>The weekly checks of the stale-triage schedule, the tasks closed and the comments added.</summary>
+    public List<WeeklyCheckItem> WeeklyChecks { get; } = [];
+
+    public List<(string Id, string Text)> Comments { get; } = [];
+
+    public Task<IReadOnlyList<WeeklyCheckItem>> WeeklyChecksAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<WeeklyCheckItem>>([.. WeeklyChecks]);
+
+    public Task CommentAsync(string id, string text, CancellationToken ct)
+    {
+        Comments.Add((id, text));
+        return Task.CompletedTask;
+    }
+
     public Task<IReadOnlyList<ProcessImprovementItem>> ProcessImprovementsAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<ProcessImprovementItem>>([.. ProcessImprovements]);
 
     /// <summary>A whole stored triage, when the question text alone is not enough.</summary>

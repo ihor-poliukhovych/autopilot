@@ -1749,3 +1749,14 @@ Approvals on risk or protected paths, secrets, paid work and anything the master
 
 Consequences: the master may queue a task the owner would have left out. Follow-ups: closing parked tasks whose parent
 was split or whose done-proof passed, and other mechanical Inbox kinds.
+
+## D-117 In Autopilot mode the master closes the junk the weekly check finds (accepted, 2026-12-06)
+
+Extends D-113 and D-109. Context: `stale-triage` cannot close tasks. Record: ADR 0063.
+
+Decision: `WeeklyCheckReview` acts on `Weekly check:` comments of the groups `split`, `done` and `duplicate`. Code finds the
+evidence (children exist, the commit is in main, the other task is open); without it the task is kept with a comment, with
+it one master run confirms and the task is closed. Never a `person` task, a task in the pool or running, or one with an
+unmerged `autopilot/<id>` branch. One `weekly-check` decision per task; undo reopens it. Other groups get no action.
+
+Consequences: a wrong confirmation closes a task until undone; the open-PR guard is a branch check.
