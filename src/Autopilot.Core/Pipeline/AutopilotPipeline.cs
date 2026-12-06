@@ -60,6 +60,12 @@ public sealed record AutopilotPipelineOptions
     public McpServerSpec? DiagnosticsServer { get; init; }
 
     /// <summary>
+    /// How an implementer calls <c>autopilot adr next</c> for its own project to get an ADR or decision number. Null: it cannot,
+    /// and takes the next free number it sees.
+    /// </summary>
+    public AdrNumberCli? AdrNumbers { get; init; }
+
+    /// <summary>
     /// Takes the per-task triage lock (the id of the work item is the argument) and returns the handle that releases it.
     /// Throws <see cref="Pool.TaskLockHeldException"/> when a live process already triages that task. Null means no lock.
     /// </summary>
@@ -1792,6 +1798,15 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             };
         }
 
+        // The implementer gets its ADR and decision numbers from the workspace counter, never by guessing (ADR 0063).
+        AgentEnvironment? environment = null;
+        if (overrides is null && role == AgentRole.Implementer && options.AdrNumbers is { } numbers && roleConfig.AllowedTools.Contains("Bash", StringComparer.Ordinal))
+        {
+            roleConfig = roleConfig with { AllowedCommands = roleConfig.AllowedCommands.Concat(numbers.Commands).Distinct(StringComparer.Ordinal).ToList() };
+            environment = numbers.Environment;
+            prompt += numbers.PromptNote;
+        }
+
         string? model = null;
         string? effort = null;
         if (role == AgentRole.Implementer)
@@ -1829,7 +1844,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             effort,
             sessionId,
             resumeSession,
-            images?.Select(i => i.Path).Distinct(StringComparer.Ordinal).ToList());
+            images?.Select(i => i.Path).Distinct(StringComparer.Ordinal).ToList(),
+            Environment: environment);
 
         AgentRunResult result;
         var step = AgentRunRecorder?.Begin(id, recordAs ?? roleName, round);
