@@ -8,6 +8,7 @@ using Autopilot.Core.Pool;
 
 namespace Autopilot.Cli.Tests;
 
+[Trait("Category", "E2E")]
 public sealed class IntegrationBranchReadTests
 {
     private const string Branch = "integration/test";

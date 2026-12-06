@@ -8,6 +8,7 @@ using Autopilot.Core.Pipeline;
 namespace Autopilot.Cli.Tests;
 
 /// <summary>Task 641: a failed gate gets one fix round on the same branch instead of a whole new attempt.</summary>
+[Trait("Category", "E2E")]
 public sealed class PipelineGateFixTests
 {
     private sealed class World

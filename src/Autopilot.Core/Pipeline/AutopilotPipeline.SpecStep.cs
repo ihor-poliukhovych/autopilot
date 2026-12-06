@@ -68,9 +68,7 @@ public sealed partial class AutopilotPipeline
             }
 
             // The mockup is the first commit of the branch, before any test or code.
-            var message = string.Equals(p._config.CommitStyle, CommitStyles.Plain, StringComparison.Ordinal)
-                ? $"{id}: mockup for {run.Item.Title}"
-                : $"docs(design): add the mockup for task {id}\n\nRefs: #{id}";
+            var message = CommitMessages.Mockup(p._config.CommitStyle, run.Item);
             if (spec.Mockup is not null)
             {
                 await p._git.CommitAllAsync(run.Worktree, message, ct).ConfigureAwait(false);

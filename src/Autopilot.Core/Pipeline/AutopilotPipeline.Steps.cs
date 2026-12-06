@@ -245,9 +245,7 @@ public sealed partial class AutopilotPipeline
         private async Task SnapshotAsync(StepRun run, IReadOnlyList<string> testPaths, CancellationToken ct)
         {
             var id = run.Id;
-            var message = string.Equals(p._config.CommitStyle, CommitStyles.Plain, StringComparison.Ordinal)
-                ? $"{id}: failing tests for {run.Item.Title}"
-                : $"test: failing tests for {run.Item.Title}\n\nRefs: #{id}";
+            var message = CommitMessages.FailingTests(p._config.CommitStyle, run.Item);
             var redCommit = await p._git.CommitAllAsync(run.Worktree, message, ct, dropRunOutput: true).ConfigureAwait(false);
             if (redCommit is null)
             {
