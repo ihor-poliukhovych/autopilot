@@ -20,6 +20,47 @@ public sealed class PipelineLiveStepsTests
 
     private static string[] Chips(PipelineStage s) => s.SubSteps.Select(x => $"{x.Name}:{x.State}").ToArray();
 
+    private static PipelineStage GateStage(string? outcome, string? details, bool ok, string? error = null)
+    {
+        var gate = new AgentRunRecord(2, "7", "pool-1", AgentRunRoles.Gate, null, 1, T0.AddMinutes(5), T0.AddMinutes(9), ok, TokenUsage.Zero, 0m, null, error, outcome, details);
+        return ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Implementer, 0, 1), gate], null))["Implement"];
+    }
+
+    [Theory]
+    [InlineData("fixed-after-review", "fixed after review, 1 round", "the reviewer asked for changes; 1 fix round fixed them")]
+    [InlineData("fixed-after-tests", "fixed after tests, 1 round", "the build or the tests failed on a clean checkout; 1 fix round fixed them")]
+    public void A_gate_fixed_in_a_round_is_a_done_chip_with_a_note_and_does_not_fail_Implement(string outcome, string note, string hint)
+    {
+        var stage = GateStage(outcome, "1 round", ok: true);
+        var gate = stage.SubSteps.Single(c => c.Name == "Gate");
+        Assert.Equal("done", gate.State);
+        Assert.Equal(note, gate.Note);
+        Assert.Equal(hint, gate.Hint);
+        Assert.NotEqual("problem", stage.State);
+    }
+
+    [Fact]
+    public void A_gate_rejected_after_a_fix_round_is_a_problem_chip_with_the_first_finding_and_fails_Implement()
+    {
+        var stage = GateStage("rejected-after-fix", "1 round", ok: false, error: "tests.pass: 2 failed\nsecond line");
+        var gate = stage.SubSteps.Single(c => c.Name == "Gate");
+        Assert.Equal("problem", gate.State);
+        Assert.Equal("rejected after 1 fix round", gate.Note);
+        Assert.Equal("rejected after 1 fix round. tests.pass: 2 failed", gate.Hint);
+        Assert.Equal("problem", stage.State);
+        Assert.Equal("rejected after 2 fix rounds", GateStage("rejected-after-fix", "2 rounds", ok: false).SubSteps.Single(c => c.Name == "Gate").Note);
+        Assert.Equal("rejected after a fix round", GateStage("rejected-after-fix", null, ok: false).SubSteps.Single(c => c.Name == "Gate").Note);
+    }
+
+    [Fact]
+    public void A_gate_without_an_outcome_has_no_note()
+    {
+        var gate = GateStage(null, null, ok: true).SubSteps.Single(c => c.Name == "Gate");
+        Assert.Null(gate.Note);
+        Assert.Null(gate.Hint);
+        Assert.Equal("done", gate.State);
+    }
+
     [Fact]
     public void Stored_steps_become_chips_with_their_state_and_time_and_the_running_one_is_current()
     {

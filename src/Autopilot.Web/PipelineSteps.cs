@@ -69,7 +69,7 @@ public sealed record PipelineLogGroup(string Stage, string? From, string? To, IR
 /// it started while it runs (the page counts the time from there). <paramref name="Seconds"/> is the length of a finished
 /// step in seconds, for the total of the collapsed Implement line.
 /// </summary>
-public sealed record PipelineSubStep(string Name, string State, string? Time = null, DateTimeOffset? Since = null, int? Seconds = null);
+public sealed record PipelineSubStep(string Name, string State, string? Time = null, DateTimeOffset? Since = null, int? Seconds = null, string? Note = null, string? Hint = null);
 
 /// <summary>One stage node of the detail stepper: its state follows the dot (null in a live overlay: keep the dot), plus its sub-steps.</summary>
 public sealed record PipelineStage(string Step, string? State, IReadOnlyList<PipelineSubStep> SubSteps);
