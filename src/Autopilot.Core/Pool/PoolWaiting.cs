@@ -135,6 +135,27 @@ public static partial class PoolWaiting
             : new(id, PoolWaitGroup.Slot, PoolWaitCodes.Queued, null, "queued");
     }
 
+    /// <summary>
+    /// The waiting reasons of the queued tasks (id, readiness word). The last parked record and the last slot of an id
+    /// count; a task whose slot is running is left out unless it is also parked. Pure: no I/O.
+    /// </summary>
+    public static List<PoolWaitReason> ClassifyQueue(
+        IEnumerable<(string Id, string? Readiness)> queue,
+        IEnumerable<ParkedTask> parked,
+        IEnumerable<PoolSlot> slots,
+        PoolPause? pause,
+        bool masterAnswers,
+        IReadOnlyDictionary<string, string> agentFailures,
+        string? decisionWindow = null)
+    {
+        var parkedById = parked.GroupBy(p => p.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
+        var slotById = slots.GroupBy(s => s.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
+        return queue
+            .Where(q => slotById.GetValueOrDefault(q.Id)?.State != "running" || parkedById.ContainsKey(q.Id))
+            .Select(q => Classify(q.Id, q.Readiness, parkedById.GetValueOrDefault(q.Id), slotById.GetValueOrDefault(q.Id), pause, masterAnswers, agentFailures.GetValueOrDefault(q.Id), decisionWindow: decisionWindow))
+            .ToList();
+    }
+
     /// <summary>The counts per group.</summary>
     public static PoolWaitCounts Count(IEnumerable<PoolWaitReason> reasons)
     {
