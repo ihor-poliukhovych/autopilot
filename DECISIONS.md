@@ -1460,3 +1460,19 @@ merging tests.
 Consequences: tests that only need a repository start no process to get it; the command tests run more than twice as
 fast. Pipeline, eval and pool tests gain less because their `git` calls are the product's. Copies of one template
 share commit hashes.
+
+## D-100 A commit drops install folders and run output in one git call, and a git client reads core.longpaths once (accepted, 2026-12-06)
+
+Context: on a loaded Windows computer each `git` process takes 0.25 to 0.6 s to start, and a pipeline run starts
+about 40. A commit of a run reset install folders and run output in two `git reset` calls, and every worktree add
+read `core.longpaths` again, although nothing in Autopilot turns it off. Measurements are in
+`docs/knowledge/pipeline/git-processes-per-run.md`.
+
+Decision: one `git reset` with both pathspec lists; a pathspec that matches nothing does not fail it. A `GitClient`
+that has seen `core.longpaths` on, or turned it on, does not read it again; a new client reads it. Rejected: skipping
+the base fetch when the project has no remote, because finding that out costs a `git remote` call in every project
+that has one.
+
+Consequences: about one `git` process fewer per commit and per worktree add after the first. A person who turns
+`core.longpaths` off while a client lives is not corrected until the next client; worktree adds still pass
+`-c core.longpaths=true`.

@@ -280,7 +280,8 @@ public sealed class GitClient
     /// never global or system. Does nothing on other platforms. Returns true when the setting is on.
     /// The setting is written only when it is not on yet: all worktrees share .git/config, and parallel pool runs
     /// that wrote it every time raced for .git/config.lock (bug #578). When the write still loses that race, the
-    /// setting is read again, as the other writer may have turned it on.
+    /// setting is read again, as the other writer may have turned it on. Once this client has seen the setting on, it
+    /// does not read it again (D-100): a new client reads it.
     /// </summary>
     public Task<bool> EnsureLongPathsAsync(CancellationToken ct = default) =>
         EnsureLongPathsAsync(OperatingSystem.IsWindows(), ct);
@@ -293,8 +294,9 @@ public sealed class GitClient
             return false;
         }
 
-        if (await LongPathsOnAsync(ct).ConfigureAwait(false))
+        if (_longPathsOn || await LongPathsOnAsync(ct).ConfigureAwait(false))
         {
+            _longPathsOn = true;
             return true;
         }
 
@@ -304,8 +306,12 @@ public sealed class GitClient
             throw new GitException($"git config --local core.longpaths true failed (exit code {write.ExitCode}): {write.StandardError.Trim()}");
         }
 
+        _longPathsOn = true;
         return true;
     }
+
+    // Set once the setting is known to be on; a race only costs one more read.
+    private volatile bool _longPathsOn;
 
     private async Task<bool> LongPathsOnAsync(CancellationToken ct)
     {
@@ -608,11 +614,9 @@ public sealed class GitClient
         }
 
         await RunCheckedAsync(worktreePath, ["add", "--all"], ct).ConfigureAwait(false);
-        await RunGitAsync(worktreePath, ["reset", "--quiet", "--", .. InstallFolderPathspecs], ct).ConfigureAwait(false);
-        if (dropRunOutput)
-        {
-            await RunGitAsync(worktreePath, ["reset", "--quiet", "--", .. RunOutputPathspecs], ct).ConfigureAwait(false);
-        }
+        // One git process for both lists: a pathspec that matches nothing does not fail a reset.
+        string[] dropped = dropRunOutput ? [.. InstallFolderPathspecs, .. RunOutputPathspecs] : InstallFolderPathspecs;
+        await RunGitAsync(worktreePath, ["reset", "--quiet", "--", .. dropped], ct).ConfigureAwait(false);
 
         var status = await RunCheckedAsync(worktreePath, ["status", "--porcelain"], ct).ConfigureAwait(false);
         if (!allowEmpty && string.IsNullOrWhiteSpace(status))
