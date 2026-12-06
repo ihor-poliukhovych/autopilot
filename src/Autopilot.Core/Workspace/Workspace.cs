@@ -87,6 +87,10 @@ public sealed class Workspace
     public static void ConfigureConnection(SqliteConnection connection, TimeSpan busyTimeout)
     {
         ArgumentNullException.ThrowIfNull(connection);
+
+        // Microsoft.Data.Sqlite retries SQLITE_BUSY itself until the command timeout (0 would mean forever), so the
+        // wait that applies is this one, rounded up to whole seconds, not only the PRAGMA.
+        connection.DefaultTimeout = Math.Max(1, (int)Math.Ceiling(busyTimeout.TotalSeconds));
         using (var timeout = connection.CreateCommand())
         {
             timeout.CommandText = "PRAGMA busy_timeout = " + ((long)busyTimeout.TotalMilliseconds).ToString(CultureInfo.InvariantCulture);

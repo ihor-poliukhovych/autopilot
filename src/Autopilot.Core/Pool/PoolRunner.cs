@@ -1062,7 +1062,15 @@ public sealed class PoolRunner(
         await aheadCts.CancelAsync().ConfigureAwait(false);
         await aheadTask.ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        state?.ClearSlots();
+        try
+        {
+            state?.ClearSlots();
+        }
+        catch (Exception ex) when (stopped is not null && IsDatabaseBusy(ex))
+        {
+            // The stop is already an infrastructure stop for a busy database; the slots go stale and the next run clears them.
+        }
+
         // "All tasks were worked" only when tasks were worked (done, parked or sent to a person). A run whose agent
         // failed and that worked nothing ends as failed, with the reason.
         var worked = done.Count(r => !agentFailed.ContainsKey(r.WorkItemId))
@@ -2469,7 +2477,17 @@ public sealed class PoolRunner(
 
         public void Touch() => _state?.Beat(_pid, _clock.GetUtcNow());
 
-        public void Dispose() => _state?.EndBeat(_pid);
+        public void Dispose()
+        {
+            try
+            {
+                _state?.EndBeat(_pid);
+            }
+            catch (Microsoft.Data.Sqlite.SqliteException e) when (e.SqliteErrorCode is 5 or 6)
+            {
+                // Busy past the wait: the run has already reported it. The beat goes stale and is recovered by the next run.
+            }
+        }
     }
 
     private static string Excerpt(string text) => text.Length <= 2000 ? text : text[..2000] + "...";
