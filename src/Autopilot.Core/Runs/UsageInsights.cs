@@ -13,6 +13,9 @@ public sealed record UsageInsights(
 {
     public const string UnknownModel = "unknown";
 
+    /// <summary>The seven speed and quality metrics (task 678), next to the usage data. Empty until a caller sets them.</summary>
+    public IReadOnlyList<QualityMetric> Quality { get; init; } = [];
+
     /// <summary>
     /// Builds the view from stored steps. Only agent steps count as calls: a harness step (gate, publish, merge) and a
     /// step that did not run use nothing. A running call counts as a call with no cost yet. Lists are newest or biggest first

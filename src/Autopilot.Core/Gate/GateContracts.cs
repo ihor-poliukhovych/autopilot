@@ -44,7 +44,29 @@ public sealed record TestFacts(
 
     /// <summary>When that waiting began; null when the gate did not wait.</summary>
     public DateTimeOffset? WaitStarted { get; init; }
+
+    /// <summary>
+    /// How the branch's new or changed test classes behave on the base commit, one entry per class. Null when the branch
+    /// added or changed no test file, or the step was skipped. Advice only: no gate rule reads it.
+    /// </summary>
+    public IReadOnlyList<BaseTestResult>? NewTestsOnBase { get; init; }
 }
+
+/// <summary>What happened to a new or changed test class when it ran on the base commit.</summary>
+public enum BaseTestOutcome
+{
+    /// <summary>At least one test of the class fails on the base: it tests the new behaviour.</summary>
+    FailsOnBase,
+
+    /// <summary>The class builds and all its tests pass on the base.</summary>
+    PassesOnBase,
+
+    /// <summary>The base with the class copied in does not build, or its run timed out or gave no result.</summary>
+    DoesNotBuildOnBase,
+}
+
+/// <summary>One test class from a test file the branch added or changed, and its outcome on the base commit.</summary>
+public sealed record BaseTestResult(string ClassName, string File, BaseTestOutcome Outcome);
 
 public sealed record GateInput(
     IReadOnlyList<FileChange> Changes,

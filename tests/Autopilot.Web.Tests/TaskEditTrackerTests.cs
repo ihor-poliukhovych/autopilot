@@ -7,7 +7,7 @@ using Autopilot.Core.Tasks;
 namespace Autopilot.Web.Tests;
 
 /// <summary>Read-only mode of the task edit page for tracker projects (step 12): run in Node on a tiny fake DOM, CSS read as text.</summary>
-public sealed class TaskEditTrackerTests
+public sealed class TaskEditTrackerTests : IClassFixture<NodeRunner>
 {
     private const string FakeDom = """
         class Node {}
@@ -34,26 +34,16 @@ public sealed class TaskEditTrackerTests
         + "const opts = (o = {}) => ({ readOnly: true, trackerUrl: 'https://tracker.example/7', lastSyncedAt: new Date(2026, 10, 30, 14, 5), openTracker: u => opened.push(u), ...o });\n"
         + "const opened = [];\n";
 
-    private static JsonElement? Run(string body)
-    {
-        string Uri(string f) => new Uri(WwwrootFiles.FullPath("js/" + f)).AbsoluteUri;
-        var script = FakeDom + $"\nconst S = await import('{Uri("taskedit-store.js")}'); const T = await import('{Uri("taskedit.js")}'); const L = await import('{Uri("taskedit-lock.js")}');\n{body}";
-        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        info.ArgumentList.Add("--input-type=module");
-        info.ArgumentList.Add("-e");
-        info.ArgumentList.Add(script);
-        Process? started;
-        try { started = Process.Start(info); }
-        catch (System.ComponentModel.Win32Exception) { return null; }
-        using var process = started ?? throw new InvalidOperationException("node did not start");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, error);
-        return JsonDocument.Parse(output).RootElement.Clone();
-    }
+    private readonly NodeRunner node;
 
-    private static string Css() => File.ReadAllText(WwwrootFiles.FullPath("app.css")).Replace("\r\n", "\n");
+    public TaskEditTrackerTests(NodeRunner node) => this.node = node;
+
+    private JsonElement? Run(string body)
+    {
+        string Uri(string f) => NodeRunner.Wwwroot("js/" + f);
+        var script = FakeDom + $"\nconst S = await import('{Uri("taskedit-store.js")}'); const T = await import('{Uri("taskedit.js")}'); const L = await import('{Uri("taskedit-lock.js")}');\n{body}";
+        return node.RunJson(script);
+    }
 
     [Fact]
     public void TrackerProps_marks_a_task_with_an_external_id_or_url_as_read_only()
@@ -130,9 +120,25 @@ public sealed class TaskEditTrackerTests
     [Fact]
     public void The_tasks_page_builds_the_edit_shell_from_shellOptions()
     {
-        var js = File.ReadAllText(WwwrootFiles.FullPath("js/tasks.js"));
-        Assert.Contains("await shellOptions(ctx.key, sel.id, get,", js);
-        Assert.Contains("renderShell(sel.id, opts)", js);
+        // The Tasks page (js/tasks.js, fake API) reads the task detail and hands its tracker props to the shell: a tracker
+        // task opens read only with the banner and the Open in tracker link, a local task opens editable.
+        var script = $$"""
+            const env = await import('{{NodeRunner.TestFile("js/page-env.mjs")}}');
+            const run = async detail => {
+              const e = env.install({ routes: env.tasksRoutes({ detail }) });
+              const tasks = await import('{{NodeRunner.Wwwroot("js/tasks.js")}}');
+              const view = e.element('div');
+              await tasks.render({ view, key: 'k', rest: ['2', 'edit'], project: {}, state: {}, go() {}, refreshState() {} });
+              await e.settle();
+              const one = sel => view.querySelector(sel);
+              return { read: e.calls.filter(c => c === 'GET /projects/k/tasks/2').length > 0, banner: !!one('[data-part="te-tracker-banner"]'),
+                link: one('[data-part="te-open-tracker"]')?.getAttribute('href') ?? null, locked: one('[data-part="te-title"]').className.includes('is-locked') };
+            };
+            console.log(JSON.stringify([await run({ externalId: 'T-7', externalUrl: 'https://tracker.example/7' }), await run({})]));
+            """;
+        var r = node.RunJson(script);
+        if (r is null) return;
+        Assert.Equal("""[{"read":true,"banner":true,"link":"https://tracker.example/7","locked":true},{"read":true,"banner":false,"link":null,"locked":false}]""", r.Value.GetRawText());
     }
 
     [Fact]
@@ -211,14 +217,16 @@ public sealed class TaskEditTrackerTests
     [Fact]
     public void Tracker_css_uses_warm_tokens_a_dashed_border_and_44px_touch_targets()
     {
-        var css = Css();
-        Assert.Contains(".te-title.is-locked, .te-textarea.is-locked { background: transparent; border: 1px dashed var(--muted); }", css);
-        var start = css.IndexOf("/* Task edit, tracker projects", StringComparison.Ordinal);
-        var end = css.IndexOf("/* Task edit, phone layout", StringComparison.Ordinal);
-        Assert.True(start >= 0 && end > start);
-        var block = css[start..end];
-        Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}\b", block);
-        Assert.Contains(".te-info {", block);
-        Assert.Contains("min-height: var(--h-touch)", block);
+        var css = CssSheet.Load();
+        foreach (var selector in new[] { ".te-title.is-locked", ".te-textarea.is-locked" })
+        {
+            Assert.Equal("transparent", css.Value(selector, "background"));
+            Assert.Equal("1px dashed var(--muted)", css.Value(selector, "border"));
+        }
+
+        Assert.True(css.Has(".te-info"));
+        Assert.Empty(css.RawColours(@"\.te-(info|lock|tracker-link)|is-locked"));
+        Assert.Equal("var(--h-touch)", css.Value(".te-tracker-link", "min-height", "(max-width: 600px)"));
+        Assert.Equal("var(--h-touch)", css.Value(".te-tracker-link", "min-width", "(max-width: 600px)"));
     }
 }
