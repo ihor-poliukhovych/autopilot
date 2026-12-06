@@ -35,6 +35,6 @@ failure of a task (ADR 0051, D-105). The rule for people and the commands for a 
   after a merge was tried, allows the merge-only pass.
 - The merge-only pass must not call `ReleaseLeftoversAsync`: it would rename the task branch to `-attempt-N`.
 - When the integration branch moved meanwhile, the merge itself builds and tests the result or reports a conflict;
-  a conflict goes back to implement and uses a run, as for any task.
+  a conflict leads to a [delta attempt](delta-attempt.md) and uses a run, as for any task.
 - The check does not see the project folder itself (`WorktreesOfBranchAsync` leaves it out) or a detached checkout.
 - The re-check only runs in Autopilot mode. Otherwise a person puts the task back.

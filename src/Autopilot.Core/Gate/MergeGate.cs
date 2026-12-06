@@ -159,7 +159,7 @@ public static class MergeGate
             findings.Add(new("evidence.self-review", "The implementer gave no self-review."));
         }
 
-        if (ReviewFinding(evidence?.Review) is { } reviewFinding)
+        if (ReviewFinding(evidence) is { } reviewFinding)
         {
             findings.Add(reviewFinding);
         }
@@ -193,6 +193,33 @@ public static class MergeGate
         review is null ? new(ReviewRule, "No reviewer verdict.")
         : review.Verdict != Core.ReviewVerdict.Approve ? new(ReviewRule, $"The reviewer said {review.Verdict}, not Approve.")
         : null;
+
+    /// <summary>
+    /// The <c>evidence.review</c> finding of the evidence. The current verdict must be an approval. When it is a delta
+    /// review (ADR 0056: it read only the part since a gated head), every earlier round it stands on must be an approval
+    /// too, and there must be one; a delta attempt whose reviewer read the whole change needs only the current verdict.
+    /// </summary>
+    public static GateFinding? ReviewFinding(Evidence? evidence)
+    {
+        if (ReviewFinding(evidence?.Review) is { } current)
+        {
+            return current;
+        }
+
+        if (evidence?.Delta is not { FullReview: false } delta)
+        {
+            return null;
+        }
+
+        if (delta.Earlier.Count == 0)
+        {
+            return new(ReviewRule, "The review read only the part since an earlier head, and no approved review of that head is in the evidence.");
+        }
+
+        return delta.Earlier.FirstOrDefault(r => r.Review.Verdict != Core.ReviewVerdict.Approve) is { } open
+            ? new(ReviewRule, $"The review read only the part since an earlier head, and the earlier review of {open.Head} said {open.Review.Verdict}, not Approve.")
+            : null;
+    }
 
     /// <summary>The rule of a branch test run that was cut off. It is not <c>tests.pass</c>: nothing failed, the run did not finish.</summary>
     public const string TestsCutOffRule = "tests.cut-off";
