@@ -278,8 +278,31 @@ public sealed class AutomationsPageTests
         Assert.False(v.GetProperty("nullText").GetBoolean());
         Assert.True(v.GetProperty("inPanel").GetBoolean());
         var templates = v.GetProperty("templates").EnumerateArray().Select(x => x.GetString()!).ToArray();
-        Assert.Equal(5, templates.Length);
+        Assert.Equal(6, templates.Length);
         Assert.All(templates, t => Assert.Equal("bt", t));
+    }
+
+    [Fact]
+    public void The_close_merged_template_is_offered_and_fills_name_repeat_time_and_a_policy_safe_prompt()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const m = await import('./automations-model.js');
+            const fill = m.templateFill('close-merged');
+            console.log(JSON.stringify({ fill, offered: m.TEMPLATES.filter(t => t.key === 'close-merged').map(t => t.label) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(["Close merged tasks"], v.GetProperty("offered").EnumerateArray().Select(x => x.GetString()!));
+        var fill = v.GetProperty("fill");
+        Assert.Equal("Close merged tasks", fill.GetProperty("name").GetString());
+        Assert.Equal("daily", fill.GetProperty("repeat").GetString());
+        Assert.Equal("07:30", fill.GetProperty("at").GetString());
+        var prompt = fill.GetProperty("prompt").GetString()!;
+        Assert.Contains("autopilot task close-merged --project <key> --yes", prompt, StringComparison.Ordinal);
+        Assert.Contains("blocked", prompt, StringComparison.Ordinal);
+        Assert.Contains("nothing was closed", prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("$", prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("|", prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("`", prompt, StringComparison.Ordinal);
     }
 
     // Task 764: the template "Pool run report" fills the event trigger, the model and 15 minutes, and its text is the prompt doc.
