@@ -1,12 +1,12 @@
-import { get, del, post } from './api.js';
+import { get, del, post, put } from './api.js';
 import { h, clear, toast, emptyState, ask, svgIcon } from './dom.js';
 import { btn } from './buttons.js';
 import { expandedStore } from './tree.js';
-import { flattenEntries, groupByKind, renderKbTree } from './knowledge-tree.js';
+import { flattenEntries, groupByKind, renderKbTree, staleSince, isoDay } from './knowledge-tree.js';
 import { savedText, pendingNote, pendingPaths, pendingLabel } from './kb-updates.js';
 import { renderProposals } from './knowledge-proposals.js';
 import { renderEntry } from './knowledge-reader.js';
-import { renderEditor, isEditable } from './knowledge-editor.js';
+import { renderEditor, isEditable, toBody } from './knowledge-editor.js';
 import { createSearch } from './knowledge-search.js';
 import { analysisAction } from './knowledge-analysis.js';
 
@@ -97,6 +97,17 @@ export async function render(ctx) {
     if (n) waiting.append(h('b', {}, String(n)), ` ${n === 1 ? 'proposal waits' : 'proposals wait'} for you`);
   }
 
+  // Path -> staleSince result for the entries under docs/knowledge that were not reviewed for a long time.
+  function staleEntries() {
+    const today = new Date();
+    const out = new Map();
+    for (const e of page.entries) {
+      const s = isEditable(e.path) ? staleSince(e, today) : null;
+      if (s) out.set(e.path, s);
+    }
+    return out;
+  }
+
   function paintTree() {
     clear(count).append(h('b', {}, String(page.entries.length)), ` ${page.entries.length === 1 ? 'entry' : 'entries'}`);
     const files = page.pending?.files?.length || 0;
@@ -112,7 +123,7 @@ export async function render(ctx) {
       treeBox.append(emptyState('Add Markdown files under docs/knowledge in the project and they show up here, grouped by kind.', null, 'No entries yet'));
       return;
     }
-    renderKbTree(treeBox, { groups: page.groups, selected: page.selected, expanded, onSelect: path => select(path), pendingPaths: pendingPaths(page.pending), pendingLabel: pendingLabel(page.pending) });
+    renderKbTree(treeBox, { groups: page.groups, selected: page.selected, expanded, onSelect: path => select(path), pendingPaths: pendingPaths(page.pending), pendingLabel: pendingLabel(page.pending), stale: staleEntries() });
   }
 
   // The number of proposals that wait, read with the tree (the proposals view also reports it after each decision).
@@ -182,8 +193,32 @@ export async function render(ctx) {
       ? btn({ label: 'Delete', kind: 'danger', attrs: { 'data-part': 'kb-delete' }, onclick: ev => removeEntry(entry, ev.currentTarget) })
       : null;
     const pending = pendingPaths(page.pending).has(entry.path) ? { label: pendingLabel(page.pending), url: page.pending?.url || null } : null;
-    clear(pane).append(renderEntry({ entry, key, known, pending, onOpen: path => select(path), actions: [edit, remove].filter(Boolean) }));
+    // Only entries this page can save get the not-reviewed bar.
+    const stale = !entry.generated && editable ? staleSince(entry) : null;
+    clear(pane).append(renderEntry({ entry, key, known, pending, stale, onMarkReviewed: () => markReviewed(entry), onOpen: path => select(path), actions: [edit, remove].filter(Boolean) }));
     announce.textContent = `Opened ${entry.title || entry.path}`;
+  }
+
+  // Saves the entry as it is with `reviewed` set to today, through the same PUT as the editor. True when it worked.
+  async function markReviewed(entry) {
+    const values = {
+      path: entry.path, title: entry.title || '', kind: entry.kind, tags: (entry.tags || []).join(', '), status: entry.status || '',
+      updated: entry.updated || '', reviewed: isoDay(), sources: (entry.sources || []).join(', '), always: !!entry.always,
+      roles: (entry.roles || []).join(', '), markdown: entry.markdown ?? '',
+    };
+    let saved;
+    try {
+      saved = await put(`${api(key)}/entry`, toBody(values, entry.version));
+    } catch (e) {
+      announce.textContent = `Mark reviewed failed: ${e.message}`;
+      toast(`Mark reviewed failed: ${e.message}`, true);
+      return false;
+    }
+    toast(savedText(`Saved ${saved?.path || entry.path}.`, saved?.update));
+    await loadTree();
+    await select(entry.path, { force: true });
+    announce.textContent = `Marked ${entry.path} reviewed`;
+    return true;
   }
 
   // Asks first and names the entry and the entries that link to it; a failed DELETE leaves the entry open.

@@ -1,6 +1,6 @@
 import { h } from './dom.js';
 import { renderMarkdown } from './taskedit-editor.js';
-import { kindLabel } from './knowledge-tree.js';
+import { kindLabel, STALE_DAYS, staleText } from './knowledge-tree.js';
 
 const entryAddress = (key, path) => `#/p/${encodeURIComponent(key)}/knowledge/${encodeURIComponent(path)}`;
 
@@ -57,13 +57,41 @@ function entryBar(state, part, sentence, why, action) {
     action ? h('div', { class: 'kb-nb-acts' }, action) : null);
 }
 
+// The bar of an entry nobody reviewed for a long time, with the one primary button of the reader.
+function staleBar(stale, onMarkReviewed) {
+  const why = stale.since
+    ? `Older than ${STALE_DAYS} days. Read it, fix what is wrong, then mark it reviewed.`
+    : 'This entry has no reviewed or updated date. Read it, fix what is wrong, then mark it reviewed.';
+  const acts = h('div', { class: 'kb-nb-acts' });
+  const bar = entryBar('wait', 'kb-stale-bar', staleText(stale), why, acts);
+  let running = false;
+  const button = h('button', { type: 'button', class: 'bt p', 'data-part': 'kb-mark-reviewed', onclick: async () => {
+    if (running || !onMarkReviewed) return;
+    running = true;
+    bar.setAttribute('aria-busy', 'true');
+    acts.replaceChildren(h('span', { class: 'kb-prop-busy', 'data-part': 'kb-stale-busy', role: 'status' },
+      h('span', { class: 'spinner', 'aria-hidden': 'true' }), 'Saving to the pull request…'));
+    let ok = false;
+    try { ok = await onMarkReviewed(); } catch { ok = false; }
+    if (ok) return; // the page reloads the entry
+    running = false;
+    bar.removeAttribute('aria-busy');
+    acts.replaceChildren(button);
+    button.focus?.();
+  } }, 'Mark reviewed');
+  acts.append(button);
+  return bar;
+}
+
 /**
  * Read-only view of one entry (GET /kb/entry): kind and tags, the title with the actions, one line of facts, the
  * rendered markdown and the links to and from other entries. `known` is the set of entry paths; `onOpen(path)` opens
  * one. `actions` are the buttons next to the title (Edit and Delete). `pending` ({ label, url }) says a change to this
  * file waits in the knowledge pull request. A generated page and a pending one get a bar; a plain entry has none.
+ * `stale` (a staleSince result, or null) adds the not-reviewed bar when there is no other bar; `onMarkReviewed()` saves
+ * and resolves true on success, false after it told the person why it failed.
  */
-export function renderEntry({ entry, key, known, onOpen, actions = [], pending = null }) {
+export function renderEntry({ entry, key, known, onOpen, actions = [], pending = null, stale = null, onMarkReviewed = null }) {
   const taskLink = id => h('a', { href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(id)}` }, `#${id}`);
   const facts = [
     entry.status ? ['Status', h('b', {}, entry.status)] : null,
@@ -81,9 +109,11 @@ export function renderEntry({ entry, key, known, onOpen, actions = [], pending =
     : pending
       ? entryBar('chg', 'kb-pending-bar', `A change waits: ${pending.label}`, 'Agents read the merged version until it is merged.',
         pending.url ? h('a', { class: 'bt', href: pending.url, target: '_blank', rel: 'noopener' }, 'Open the pull request ↗') : null)
-      : null;
+      : stale
+        ? staleBar(stale, onMarkReviewed)
+        : null;
 
-  const body = h('div', { class: 'kb-body md', 'data-part': 'kb-body' });
+  const body =h('div', { class: 'kb-body md', 'data-part': 'kb-body' });
   body.innerHTML = renderMarkdown(linkEntries(entry.markdown, entry.path, known, key));
   // Links to other entries open here, in the same tab; every other link keeps opening in a new tab.
   body.querySelectorAll?.('a[href^="#/"]').forEach(a => a.removeAttribute('target'));

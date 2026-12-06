@@ -12,6 +12,37 @@ const LABELS = {
 };
 export const kindLabel = kind => LABELS[kind] || (kind ? kind[0].toUpperCase() + kind.slice(1) : 'Other');
 
+/** An entry counts as not reviewed when its newest date is more than this many days old. One constant, not a setting. */
+export const STALE_DAYS = 60;
+
+const DAY_MS = 86400000;
+const dayNumber = text => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(text ?? '').trim());
+  if (!m) return null;
+  const t = Date.UTC(+m[1], +m[2] - 1, +m[3]);
+  const d = new Date(t);
+  // 2026-02-30 is not a date: the round trip must give the same day.
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3] ? t / DAY_MS : null;
+};
+/** Local date as yyyy-MM-dd. */
+export const isoDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/**
+ * The 60-day rule. `entry` has `updated` and `reviewed` (yyyy-MM-dd or null); `today` is a Date or a yyyy-MM-dd text.
+ * Returns { since: '<newer date>' } when today minus that date is more than STALE_DAYS, { since: null } when there is
+ * no usable date, and null when the entry is fresh. A date that cannot be read counts as missing.
+ */
+export function staleSince(entry, today = new Date()) {
+  const now = dayNumber(typeof today === 'string' ? today : isoDay(today));
+  const dates = [entry?.reviewed, entry?.updated].filter(d => dayNumber(d) !== null).sort();
+  if (!dates.length) return { since: null };
+  const newest = dates[dates.length - 1];
+  return now - dayNumber(newest) > STALE_DAYS ? { since: newest } : null;
+}
+
+/** The text of the marker and of the bar's sentence. */
+export const staleText = stale => (stale?.since ? `Not reviewed since ${stale.since}` : 'Not reviewed yet');
+
 /** Every entry under the roots of GET /kb/tree, depth first. */
 export function flattenEntries(roots) {
   const out = [];
@@ -19,7 +50,7 @@ export function flattenEntries(roots) {
     if (!n) return;
     if (n.type === 'entry') {
       const summary = typeof n.summary === 'string' && n.summary.trim() ? n.summary.trim() : null;
-      out.push({ path: n.path, title: n.title || n.name, kind: n.kind || 'note', tags: n.tags || [], summary });
+      out.push({ path: n.path, title: n.title || n.name, kind: n.kind || 'note', tags: n.tags || [], summary, updated: n.updated ?? null, reviewed: n.reviewed ?? null });
     }
     for (const c of n.children || []) walk(c);
   };
@@ -68,7 +99,8 @@ function icon(name) {
 /**
  * Draws the groups into `box`.
  * opts: groups, selected (path or null), expanded ({ get(kind), set(kind, open) }), onSelect(path),
- * pendingPaths (Set of paths that wait in the pull request) and pendingLabel (the dot's tooltip).
+ * pendingPaths (Set of paths that wait in the pull request) and pendingLabel (the dot's tooltip),
+ * stale (Map of path -> staleSince result for the entries that get the amber dot).
  */
 export function renderKbTree(box, opts) {
   const { groups, expanded, onSelect } = opts;
@@ -116,6 +148,10 @@ export function renderKbTree(box, opts) {
       // The whole title gets the row; tags are on the entry. A file that waits in the pull request gets a dot.
       opts.pendingPaths?.has(e.path)
         ? h('span', { class: 'kb-pdot', 'data-part': 'kb-pending-tag', role: 'img', title: opts.pendingLabel || 'Pending', 'aria-label': opts.pendingLabel || 'Pending' })
+        : null,
+      // Not reviewed for a long time: a small amber dot after the blue one. Not focusable; the reader bar says the same.
+      opts.stale?.has(e.path)
+        ? h('span', { class: 'kb-sdot', 'data-part': 'kb-stale-tag', role: 'img', title: staleText(opts.stale.get(e.path)), 'aria-label': staleText(opts.stale.get(e.path)) })
         : null));
     }
   }
