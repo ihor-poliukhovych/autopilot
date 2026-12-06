@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "properties": {
+    "wording": { "type": "string" }
+  },
+  "required": ["wording"],
+  "additionalProperties": false
+}

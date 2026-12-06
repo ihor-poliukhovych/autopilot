@@ -424,7 +424,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     /// machine runs several tasks at once), not on the change: returns their names. Otherwise returns none.
     /// </summary>
     private async Task<IReadOnlyList<string>> RetryFailedAsync(string label, string results, DateTime started, TrxCounts counts,
-        StringBuilder log, Func<string, CancellationToken, Task<ProcessResult>> shell, CancellationToken ct)
+        StringBuilder log, Func<string, CancellationToken, Task<ProcessResult>> shell, CancellationToken ct, string? testCommand = null)
     {
         var failed = TrxTestCounts.FailedTests(results, started);
         if (failed.Count == 0 || failed.Count > MaxRetriedTests || counts.Failed != failed.Count)
@@ -437,7 +437,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         Directory.CreateDirectory(retryResults);
         try
         {
-            var retry = TrxTestCounts.RetryCommand(config.Commands.Test, failed);
+            var retry = TrxTestCounts.RetryCommand(testCommand ?? config.Commands.Test, failed);
             var command = retry is null ? null : TrxTestCounts.WithTrxLogger(retry, retryResults);
             if (command is null)
             {
@@ -471,7 +471,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     /// line there; null runs it in the shell.
     /// </summary>
     public async Task<TestCommandRun> RunTestsAsync(string workItemId, string label, string path,
-        Func<string, CancellationToken, Task<ProcessResult>>? shell, CancellationToken ct)
+        Func<string, CancellationToken, Task<ProcessResult>>? shell, CancellationToken ct, string? testCommand = null)
     {
         shell ??= InCheckout(path);
         var log = new StringBuilder();
@@ -479,16 +479,16 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         Directory.CreateDirectory(results);
         try
         {
-            var plain = config.Commands.Test.Trim();
-            var command = (UsesHarnessTrx() ? TrxTestCounts.WithTrxLogger(plain, results) : null) ?? plain;
+            var plain = (testCommand ?? config.Commands.Test).Trim();
+            var command = (UsesHarnessTrx(plain) ? TrxTestCounts.WithTrxLogger(plain, results) : null) ?? plain;
             log.AppendLine($"== {label}: {command}");
             var started = DateTime.UtcNow.AddSeconds(-2);
             var run = await shell(command, ct).ConfigureAwait(false);
             AppendLog(log, run);
             IReadOnlyList<string> flaky = [];
-            if (!run.Succeeded && !run.TimedOut && UsesHarnessTrx())
+            if (!run.Succeeded && !run.TimedOut && UsesHarnessTrx(plain))
             {
-                flaky = await RetryFailedAsync(label, results, started, ReadCounts(results, started, log), log, shell, ct).ConfigureAwait(false);
+                flaky = await RetryFailedAsync(label, results, started, ReadCounts(results, started, log), log, shell, ct, plain).ConfigureAwait(false);
             }
 
             return new TestCommandRun(run.Succeeded || flaky.Count > 0, log.ToString(), flaky);
@@ -600,10 +600,10 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     }
 
     /// <summary>True for <c>dotnet test</c> with the default report setting: the harness' own TRX folder is counted.</summary>
-    private bool UsesHarnessTrx()
+    private bool UsesHarnessTrx(string? testCommand = null)
     {
         var report = config.Gate.TestReport ?? new TestReportConfig();
-        return IsDotnetTest(config.Commands.Test)
+        return IsDotnetTest(testCommand ?? config.Commands.Test)
             && string.IsNullOrWhiteSpace(report.Path)
             && report.Kind is TestReportKinds.Auto or TestReportKinds.Trx;
     }

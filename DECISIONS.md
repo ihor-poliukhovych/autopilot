@@ -1429,3 +1429,143 @@ now shows each as a muted "done" row with every step done and "Merged" or "Repor
 
 Consequences: the research step itself is one long agent run, so its dot stays on Research for most of the run, with
 the time beside it. The agent's single actions are not shown in the row.
+
+## D-097 An acceptance gap gets a fix round in the gate, and triage slices only past the size limits (accepted, 2026-12-05)
+
+Context: task 768 (group #767) ran as three slices, passed review and the gate with 5790 green tests, then publishing
+refused it because two acceptance tests counted as not covered. The pool master sent it back, the task was triaged
+again into four new slices and started over: about three hours of work on a second lap. The project allows 40 files
+in one round, so the slices were not needed either.
+
+Decision: the gate computes the acceptance results as before; a failed or not covered acceptance test gets the gate's
+one fix round on the same branch, also when the gate passed. The implementer gets each gap with its reason as a point
+to fix, and the reviewer reads the change again so its new status counts. Triage gets the size limits of one round in
+its prompt and plans slices only when the change would go past them.
+
+Consequences: a gap still open after the round is refused at publishing as before, and the pool's retry rules apply.
+A big task now usually runs as one implementer run and one review; it may take longer per run but saves the runs and
+test runs of the slices.
+
+## D-098 Test repositories are copied from a template built once per test host (accepted, 2026-12-06)
+
+Context: the CLI test project took 25 to 31 minutes on a loaded Windows computer, and almost all of it was starting
+`git` processes: about 11,100 per run, of which about 4,000 only set up test repositories (`git init`, config and a
+first commit, 9 calls each). Measurements are in `docs/knowledge/testing/test-repositories-from-templates.md`.
+
+Decision: `TestRepo.CreateAsync` builds each set of files once per test host in a template folder and copies the
+folder for every test. A test class does not run `git init` and a first commit itself. Rejected: more test threads (no
+gain on a saturated computer, and the limit of four protects the pool tests), a fake git for the pipeline tests, and
+merging tests.
+
+Consequences: tests that only need a repository start no process to get it; the command tests run more than twice as
+fast. Pipeline, eval and pool tests gain less because their `git` calls are the product's. Copies of one template
+share commit hashes.
+
+## D-100 A commit drops install folders and run output in one git call, and a git client reads core.longpaths once (accepted, 2026-12-06)
+
+Context: on a loaded Windows computer each `git` process takes 0.25 to 0.6 s to start, and a pipeline run starts
+about 40. A commit of a run reset install folders and run output in two `git reset` calls, and every worktree add
+read `core.longpaths` again, although nothing in Autopilot turns it off. Measurements are in
+`docs/knowledge/pipeline/git-processes-per-run.md`.
+
+Decision: one `git reset` with both pathspec lists; a pathspec that matches nothing does not fail it. A `GitClient`
+that has seen `core.longpaths` on, or turned it on, does not read it again; a new client reads it. Rejected: skipping
+the base fetch when the project has no remote, because finding that out costs a `git remote` call in every project
+that has one.
+
+Consequences: about one `git` process fewer per commit and per worktree add after the first. A person who turns
+`core.longpaths` off while a client lives is not corrected until the next client; worktree adds still pass
+`-c core.longpaths=true`.
+
+## D-099 Test databases keep their journal in memory, and the tasks page harness builds its folder once (accepted, 2026-12-06)
+
+Context: a two-minute Microsoft Defender recording on 6 Dec 2026, with pool gate runs going, showed 57,605
+real-time scans and 263 s of scan time, mostly files closed by test hosts: 15,325 scans of `.js` files (124 s), from
+the Web tests that copy the page modules into a new folder per test, and 26,511 scans of `.db-journal` files (81 s),
+from SQLite test workspaces. `git.exe` hardly appeared. Human chose a fix in the tests over antivirus exclusions.
+
+Decision: `SqliteJournal.InMemory` (internal to Autopilot.Core) makes every connection that Autopilot opens use
+`PRAGMA journal_mode=MEMORY`. Only the Core, Web and CLI test projects turn it on, in a module initializer; product
+defaults do not change, because a journal in memory can leave a database broken after a crash. `TasksHarness` copies
+the page modules, the fake DOM and the harness scripts into one folder per test host and runs every scenario there;
+the folder is read only after it is built and deleted when the host ends.
+
+Consequences: a test workspace writes no journal file, and the tasks page tests copy about 115 files once per host
+instead of per test. Other Web test classes still copy a few modules per test. A test that needs the real journal
+behaviour must turn the switch off in the `ProcessState` collection and restore it.
+
+## D-101 Git reads run in-process with libgit2; git.exe keeps every write (accepted, 2026-12-06)
+
+Context: `GitClient` started one `git.exe` per operation, 80 to 600 ms each on the Windows computer that runs the pool;
+one run of the CLI tests started 11,917 git processes and one pipeline run 41 of its own. Measurements are in
+`docs/knowledge/pipeline/git-reads-in-process.md`.
+
+Decision: ref, commit, tree, config and repository-root reads in `GitClient` run in-process with LibGit2Sharp, opening
+the repository for each read; worktrees, add, reset, status, commit, merge, diff, fetch and push stay on `git.exe`.
+A repository libgit2 cannot open, and any read that fails in libgit2, is answered by `git.exe`. A fetch from a remote
+that is not configured returns git's error line without starting git. The full record is ADR 0047.
+
+Consequences: the CLI tests start 7,356 git processes instead of 11,917 and a pipeline test 20 of its own instead of
+41; reads are the cheap calls, so the time saved is smaller than the count. Autopilot ships libgit2's native library
+(GPLv2 with the linking exception). `worktree prune` after each remove stays: it also clears worktrees deleted outside
+git, and the pool reuses worktree paths.
+
+## D-102 The implementer may git rm files inside its writable paths (accepted, 2026-12-06)
+
+Context: the implementer could not delete a file, so a reviewer finding that asked for a deletion came back every
+round (task 762 looped for about five hours). Full record: `docs/adr/0049-the-implementer-may-git-rm-files-inside-its-writable-paths.md`.
+
+Decision: the tool policy allows `git rm [-q|--quiet] [--] <file>...` for a role with writable paths and a write tool;
+each path passes the Write checks. Folders, patterns, `..` and other options are denied. Rejected: plain `rm`, a
+Delete tool of our own.
+
+Consequences: no path becomes writable that was not; a change to Write checks must also be made in the git rm check.
+
+## D-103 End-to-end test classes carry a trait, and a local run may leave them out (accepted, 2026-12-06)
+
+Context: after D-098 the CLI test project still spent about three quarters of its time in 19 classes that run the
+whole pipeline, a pool run or an eval run against a real repository, each test starting dozens of `git` processes.
+A person waited for them on every local run.
+
+Decision: these classes have `[Trait("Category", "E2E")]`. A local run while working may use
+`dotnet test --filter "Category!=E2E"`; before a push and in CI on all three systems, `dotnet test` runs everything.
+No test is skipped, removed or made conditional. A new class of this kind gets the trait.
+
+Consequences: a local run without the end-to-end classes finds most mistakes in minutes; a mistake that only those
+classes catch shows in the full run before the push or in CI.
+
+## D-104 The task id can start the first line of the agent's commits and pull requests, as a separate style (accepted, 2026-12-06)
+
+Context: the agent's commits and pull request titles were `type(scope): subject` with the task id only in a
+`Refs: #<id>` footer, and the group pull request was `feat(pool): merge N tasks from <branch>`. In a list of
+commits or pull requests the task behind a line could not be seen without opening it. The owner asked for the id
+at the start, `#784 fix(gate): subject`, the form the owner's other projects use (`#{id} Short description`).
+
+Decision: a third `commitStyle`, `id-conventional`, writes `#<id> ` and then the conventional header in every
+commit the pipeline makes (round 1, review rounds, the mockup, the failing tests, unfinished work) and in the
+draft pull request title; the whole first line still fits in 72 characters. The `Refs:` footer is left out in
+this style, since it would repeat the first line. The final pull request of an integration branch starts with the
+group's id when the branch is a group's (`...-group-767`), else with the task's id when one task was merged. An id
+that is not a task id (the knowledge base branch's `kb/updates`) gets no prefix. Commits pass
+`--cleanup=whitespace`, so a `commit.cleanup=strip` setting does not drop a first line that starts with `#`. This
+repository's commit-msg hook and pull request title check accept an optional `#<digits> ` before the type.
+Rejected: changing the `conventional` style, because the usual commitlint hooks of other projects reject a subject
+that does not start with the type; the default stays `conventional`.
+
+Consequences: a project switches by setting `"commitStyle": "id-conventional"`. The ids are local Autopilot ids,
+not GitHub issue numbers, so on GitHub a `#784` in a title may link to an unrelated issue or pull request.
+
+## D-105 A scheduled run may call the Autopilot CLI of its own project (accepted, 2026-12-06)
+
+Extends D-073. Context: a scheduled run could not call `autopilot`, and the `autopilot` on PATH may be an older global
+tool. The automations that close merged tasks, report on the pool, triage stale tasks and run the GitHub intake need the
+CLI of the build that runs them. Record: ADR 0050.
+
+Decision: the child gets the running build's folder first on PATH, `AUTOPILOT` and `AUTOPILOT_WORKSPACE`. For scheduled
+runs only, nine commands are allowed, each with `--project <own key>` fixed: `task list`, `task show`, `task comment`,
+`task close-merged`, `list`, `pool status`, `runs`, `intake github`, `stats`. The tool policy denies a second
+`--project`, the `--project=other` form, any `--workspace`, a command without the fixed project, `pool run`,
+`task close <id>` and the shell metacharacters. The implementer's commands are unchanged.
+
+Consequences: a run can comment on and close merged tasks of its own project, never start a pool, merge, delete or
+change settings, and never reach another project.

@@ -170,7 +170,7 @@ public sealed class NotFoundRouteTests
         var pool = File.ReadAllText(Wwwroot("js/pool.js"));
         Assert.Contains("const run = runPoolButton(items.length, status?.pause);", pool);
         Assert.Contains("h('span', { class: 'hint pool-run-hint', id: run.hint.id }, run.hint.text)", pool);
-        Assert.Contains("h('button', { ...run.attrs, onclick: () => runPool(run.resume) }, run.label)", pool);
+        Assert.Contains("h('button', { ...run.attrs, class: resumeShown ? 'bt' : 'bt p', onclick: () => runPool(run.resume) }, run.label)", pool);
         Assert.DoesNotContain("title: items.length ? null : 'Add tasks to the pool first.'", pool);
     }
 }

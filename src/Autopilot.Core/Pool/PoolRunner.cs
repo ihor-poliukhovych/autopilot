@@ -563,6 +563,8 @@ public sealed class PoolRunner(
         var infos = new Dictionary<string, PoolTaskInfo>(StringComparer.Ordinal);
         var pending = new List<string>(queue);
         var handled = new HashSet<string>(StringComparer.Ordinal);
+        // Handled tasks that were seen out of the pool; one that shows up in the pool again was put back by a person.
+        var handledGone = new HashSet<string>(StringComparer.Ordinal);
         var running = new Dictionary<Task<Processed>, (string Id, DateTimeOffset Started, int Slot)>();
         var finished = new HashSet<string>(StringComparer.Ordinal);
         var failedIds = new HashSet<string>(StringComparer.Ordinal);
@@ -598,6 +600,8 @@ public sealed class PoolRunner(
         var putBack = new System.Collections.Concurrent.ConcurrentQueue<(string Id, long Seq)>();
         var startedSeq = new System.Collections.Concurrent.ConcurrentDictionary<string, long>(StringComparer.Ordinal);
         long seq = 0;
+        // The time each task was last seen added to the queue, to notice a task a person put back.
+        var queuedAt = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
         var recheckTask = Task.CompletedTask;
         var recheckAgain = false;
 
@@ -645,6 +649,28 @@ public sealed class PoolRunner(
                 }
             }
 
+            // A task this run already handled that is back in the queue with a newer time was put back by a person
+            // ("pool unpark", "pool add"): it is taken like a put-back of the master. One still parked stays for a person.
+            var readded = new List<string>();
+            foreach (var entry in pool.List())
+            {
+                if (queuedAt.TryGetValue(entry.WorkItemId, out var seenAt) && entry.AddedAt > seenAt && handled.Contains(entry.WorkItemId))
+                {
+                    readded.Add(entry.WorkItemId);
+                }
+
+                queuedAt[entry.WorkItemId] = entry.AddedAt;
+            }
+
+            if (readded.Count > 0)
+            {
+                var parkedNow = state?.Parked().Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal) ?? [];
+                foreach (var again in readded.Where(r => !parkedNow.Contains(r)))
+                {
+                    putBack.Enqueue((again, Interlocked.Increment(ref seq)));
+                }
+            }
+
             // Tasks the master put back since the last turn may run again in this run. A task that runs, or was
             // started after its put-back, already counts as put back: its state is left alone.
             while (putBack.TryDequeue(out var entry))
@@ -666,7 +692,35 @@ public sealed class PoolRunner(
 
             // Read the queue again: a task added, unparked or moved by a person takes effect at once, and a task
             // removed while it waits is never started. Tasks this run already started or parked are not added again.
-            var current = (await DropGoneAsync(pool.List().Select(e => e.WorkItemId).ToList(), ct, id => running.Values.Any(r => r.Id == id)).ConfigureAwait(false)).Where(id => !handled.Contains(id) && !running.Values.Any(r => r.Id == id)).ToList();
+            var inPool = (await DropGoneAsync(pool.List().Select(e => e.WorkItemId).ToList(), ct, id => running.Values.Any(r => r.Id == id)).ConfigureAwait(false)).ToList();
+            // A task this run handled and removed from the pool that is in the pool again (unparked, retried from the
+            // site, added again) was put back by a person: it is a new task for this run and gets a slot like any other.
+            var inPoolSet = inPool.ToHashSet(StringComparer.Ordinal);
+            foreach (var h in handled.ToList())
+            {
+                if (running.Values.Any(r => r.Id == h))
+                {
+                    continue;
+                }
+
+                if (!inPoolSet.Contains(h))
+                {
+                    handledGone.Add(h);
+                }
+                else if (handledGone.Remove(h))
+                {
+                    handled.Remove(h);
+                    failedIds.Remove(h);
+                    forPerson.Remove(h);
+                    parkedBehind.Remove(h);
+                    finished.Remove(h);
+                    infos.Remove(h);
+                    parked.RemoveAll(p => p.WorkItemId == h);
+                    lastWait.Remove(h);
+                }
+            }
+
+            var current = inPool.Where(id => !handled.Contains(id) && !running.Values.Any(r => r.Id == id)).ToList();
             foreach (var gone in pending.Except(current, StringComparer.Ordinal).ToList())
             {
                 state?.ClearSlot(gone);
@@ -754,6 +808,7 @@ public sealed class PoolRunner(
                             handled.Add(id);
                             state?.ClearSlot(id);
                             pool.Remove(id);
+                            handledGone.Add(id);
                             continue;
                         }
 
@@ -796,6 +851,18 @@ public sealed class PoolRunner(
                     Record(PoolRunEvent.SlotGranted, id, $"slot {slot}");
                     SyncTask(id, Autopilot.Core.Config.SyncEvents.Started, "started");
                     running[Work(id, unattended, (w, k) => Reserve(w, k), decisions, bugs, cleanedUp, decisionLimit, Record, AheadWaitAsync, stopNow.Token)] = (id, started, slot);
+                }
+            }
+
+            // A run that takes no new tasks on purpose says so on the slot row of each queued task.
+            var holdReason = stopped is not null
+                ? $"starts after the current tasks: the run takes no new tasks ({stopped.TrimEnd('.')})"
+                : limit is { } cap && tried >= cap ? $"starts after the current tasks: the run's limit of {cap} task(s) is reached" : null;
+            if (holdReason is not null)
+            {
+                foreach (var queued in pending)
+                {
+                    SetWait(queued, holdReason);
                 }
             }
 
@@ -846,6 +913,7 @@ public sealed class PoolRunner(
                             handled.Add(id);
                             state?.ClearSlot(id);
                             pool.Remove(id);
+                            handledGone.Add(id);
                         }
 
                         pending.RemoveAll(p => !StaysQueued(p));
@@ -938,10 +1006,12 @@ public sealed class PoolRunner(
                 case BucketReport:
                     // The report is written and the task stays open for a person; the pool is done with it.
                     pool.Remove(doneId);
+                    handledGone.Add(doneId);
                     break;
                 default:
                     runs.Record(outcome.Result!, doneStarted, null, _options.ResolveModels?.Invoke(doneId));
                     pool.Remove(doneId);
+                    handledGone.Add(doneId);
                     switch (outcome.Bucket)
                     {
                         case BucketDone:
@@ -1710,7 +1780,7 @@ public sealed class PoolRunner(
                     || (result.Outcome == ImplementOutcome.NotReady && InfrastructureErrors.Classify(result.Message) is not null))
                 {
                     // The agent ended in an error: say so on the task and in the events, and never count it as worked.
-                    var failure = AgentFailure.Describe(result.Message);
+                    var failure = AgentFailure.Describe(result.Message, result.Kind);
 
                     // A usage limit pauses the pool; it is not a failure of the task or the run, and the pause event says it.
                     if (!(unattended && failure.Reason == UsageLimit.Reason))
@@ -1722,7 +1792,7 @@ public sealed class PoolRunner(
                     if (failure.Environment)
                     {
                         // Not signed in, claude missing, usage limit: every task would fail the same way, so the run stops once.
-                        return InfrastructurePause(result.Message, config) ?? Pause(id, failure.Reason, config);
+                        return InfrastructurePause(result.Message, config, result.Kind) ?? Pause(id, failure.Reason, config);
                     }
                 }
 
@@ -2213,9 +2283,10 @@ public sealed class PoolRunner(
         // A usage limit or a lost sign-in is not the task's fault, whichever agent (triage, implementer, master) met
         // it: the task stays queued, no retry is used, and the pool pauses until the reset time in the message (or
         // the configured minutes). Null when the message is not an infrastructure error.
-        Processed? InfrastructurePause(string? message, PoolConfig config) =>
-            InfrastructureErrors.Classify(message) is { } reason
-                ? Pause(id, reason, config, UsageLimit.IsUsageLimit(message) ? UsageLimit.ParseResetTime(message, _options.Clock) : null)
+        // The kind of the failing run, when it reached here, decides first; a null kind falls back to the text check.
+        Processed? InfrastructurePause(string? message, PoolConfig config, AgentFailureKind? kind = null) =>
+            InfrastructureErrors.ClassifyKind(kind, message) is { } reason
+                ? Pause(id, reason, config, kind == AgentFailureKind.UsageLimit || UsageLimit.IsUsageLimit(message) ? UsageLimit.ParseResetTime(message, _options.Clock) : null)
                 : null;
 
         // Task 745: the pool master gave no answer on any try. Not the task's fault: the pool pauses as for infrastructure

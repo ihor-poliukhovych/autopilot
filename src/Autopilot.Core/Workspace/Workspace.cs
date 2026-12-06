@@ -87,6 +87,7 @@ public sealed class Workspace
         connection.Open();
         try
         {
+            SqliteJournal.Apply(connection);
             Migrate(connection);
         }
         catch

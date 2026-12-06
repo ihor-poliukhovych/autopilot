@@ -42,7 +42,8 @@ that the branch grew.
 - An optional setup step (`commands.setup`, see below) runs on each clean checkout before build and test.
 - A setup, build or test command may run for `gate.commandTimeoutMinutes` (default 30, between 1 and 1440, checked like
   `roles.<role>.timeoutMinutes`). A command that runs out of it is an infrastructure stop, not a task failure: see
-  "A gate command that times out" below.
+  "A gate command that times out" below. The same limit applies to the build and test after a merge into the integration
+  branch, to the slice commands and to the named-test rerun of a parked task.
 - Test counts from report files: TRX that `dotnet test` writes into a folder the gate owns, JUnit XML, or Jest/Vitest JSON.
   Summary text in the output is ignored, so a test that prints a fake summary changes
   nothing.

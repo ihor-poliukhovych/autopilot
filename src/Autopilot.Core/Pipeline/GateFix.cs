@@ -6,7 +6,9 @@ namespace Autopilot.Core.Pipeline;
 /// <param name="Review">The reviewer asked for changes (a blocking finding).</param>
 /// <param name="BuildFailed">The build failed on the clean checkout.</param>
 /// <param name="TestsFailed">The tests failed on the clean checkout.</param>
-public sealed record GateFix(bool Review, bool BuildFailed, bool TestsFailed)
+/// <param name="AcceptanceGaps">Acceptance tests that are failed or not covered, each with why (D-097). Publishing refuses them,
+/// so a gate that passed with them would only send the task to a whole new attempt.</param>
+public sealed record GateFix(bool Review, bool BuildFailed, bool TestsFailed, IReadOnlyList<string>? AcceptanceGaps = null)
 {
     /// <summary>How many fix rounds a failed gate gets before it decides as it always did.</summary>
     public const int MaxRounds = 1;
@@ -15,19 +17,30 @@ public sealed record GateFix(bool Review, bool BuildFailed, bool TestsFailed)
     public string? FailedCheck => BuildFailed ? "build" : TestsFailed ? "test" : null;
 
     /// <summary>The words of the event the pipeline stores when a fix round made the gate pass.</summary>
-    public string Outcome => Review ? "fixed-after-review" : "fixed-after-tests";
+    public string Outcome => Review ? "fixed-after-review" : BuildFailed || TestsFailed ? "fixed-after-tests" : "fixed-after-acceptance";
+
+    /// <summary>True when the round has acceptance tests to cover; the reviewer then reads the change again to report them.</summary>
+    public bool HasAcceptanceGaps => AcceptanceGaps is { Count: > 0 };
+
+    /// <summary>The acceptance tests that block publishing (failed or not covered), as lines for the implementer.</summary>
+    public static IReadOnlyList<string> GapsOf(IReadOnlyList<AtResult>? results) =>
+        (results ?? []).Where(r => r.Status is AtStatus.Failed or AtStatus.NotCovered)
+            .Select(r => $"Acceptance test {AtResult.StatusText(r.Status)}: {r.AcceptanceTest}" + (string.IsNullOrWhiteSpace(r.Detail) ? string.Empty : $" ({r.Detail.Trim()})"))
+            .ToList();
 
     /// <summary>
     /// A rejection that is only the reviewer's request for changes, a failed build or failed tests can be fixed in one round.
     /// Size, paths, risk, a deleted or skipped test, a missing triage or review and the like end the attempt as before.
-    /// Null when the rejection cannot be fixed this way.
+    /// A gate with <paramref name="acceptanceGaps"/> gets a round for them too, even when it passed: publishing would refuse
+    /// the change after the gate (D-097). Null when the rejection cannot be fixed this way.
     /// </summary>
-    public static GateFix? Classify(GateDecision decision, ReviewResult? review)
+    public static GateFix? Classify(GateDecision decision, ReviewResult? review, IReadOnlyList<string>? acceptanceGaps = null)
     {
         ArgumentNullException.ThrowIfNull(decision);
+        var gaps = acceptanceGaps is { Count: > 0 } ? acceptanceGaps : null;
         if (decision.Outcome == GateOutcome.Passed || decision.Findings.Count == 0)
         {
-            return null;
+            return decision.Outcome == GateOutcome.Passed && gaps is not null ? new GateFix(false, false, false, gaps) : null;
         }
 
         var reviewFinding = false;
@@ -57,6 +70,6 @@ public sealed record GateFix(bool Review, bool BuildFailed, bool TestsFailed)
             return null;
         }
 
-        return new GateFix(reviewFinding, build, tests);
+        return new GateFix(reviewFinding, build, tests, gaps);
     }
 }

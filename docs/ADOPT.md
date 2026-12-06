@@ -67,7 +67,11 @@ Open `.autopilot/autopilot.json` and check at least:
   `ci`, `build`, `chore`/`maintenance`; anything else is `feat`), an optional scope from a
   `scope:xyz` label, and the subject is the task title in lower case, cut at a word so the
   first line is at most 72 characters. The task id goes in a `Refs: #<id>` footer. No
-  agent or co-author trailer is ever added. `"plain"` keeps the old `<id>: <title>`.
+  agent or co-author trailer is ever added. `"id-conventional"` puts the task id first
+  instead, `#784 fix(gate): subject` for commits and pull request titles, with no footer; the
+  whole first line still fits in 72 characters. Pick it only when your commit-msg hook accepts
+  a `#<id> ` before the type: the usual Conventional Commits hooks reject it. `"plain"` keeps
+  the old `<id>: <title>`.
 - `stripAgentTrailers`: `true` removes `Co-Authored-By:` and "Generated with ..." lines from the
   commits the pool makes. Default `false`: messages stay as they are. Commits already made are
   not rewritten.

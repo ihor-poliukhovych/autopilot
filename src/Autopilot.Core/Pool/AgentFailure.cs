@@ -13,9 +13,9 @@ public static class AgentFailure
     /// <summary>The reason, whether the machine is to blame (the run stops once) and whether signing in again may fix it.</summary>
     public sealed record Info(string Reason, bool Environment, bool SignIn);
 
-    public static Info Describe(string? message)
+    public static Info Describe(string? message, AgentFailureKind? kind = null)
     {
-        if (InfrastructureErrors.Classify(message) is { } reason)
+        if (InfrastructureErrors.ClassifyKind(kind, message) is { } reason)
         {
             return new Info(reason, true, InfrastructureErrors.IsAccountProblem(reason));
         }

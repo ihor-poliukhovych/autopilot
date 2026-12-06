@@ -35,6 +35,37 @@ public sealed class PoolDashboardTests
     private static (string Id, int Position)[] Moves(JsonElement r) =>
         r.GetProperty("posts").EnumerateArray().Select(p => (p.GetProperty("id").GetString()!, p.GetProperty("position").GetInt32())).ToArray();
 
+    // ----- #664: Resume now in a paused sub-status -----
+
+    [Theory]
+    [InlineData("resumeSub")]
+    [InlineData("resumeSubBudget")]
+    public void A_paused_sub_status_without_a_pause_record_offers_Resume_now_that_posts_to_resume(string scenario)
+    {
+        var r = Run(scenario);
+        Assert.True(r.GetProperty("sub").GetBoolean());
+        Assert.Equal(1, r.GetProperty("buttons").GetInt32());
+        Assert.EndsWith("/pool/resume", r.GetProperty("posts")[0].GetProperty("resume").GetString());
+    }
+
+    [Theory]
+    [InlineData("resumeWorking")]
+    [InlineData("resumeAccount")]
+    public void Working_or_an_account_pause_shows_no_sub_status_block(string scenario)
+    {
+        var r = Run(scenario);
+        Assert.False(r.GetProperty("sub").GetBoolean());
+        Assert.Equal(0, r.GetProperty("buttons").GetInt32());
+    }
+
+    [Fact]
+    public void A_pause_record_shows_only_its_own_block()
+    {
+        var r = Run("resumeRecord");
+        Assert.False(r.GetProperty("sub").GetBoolean());
+        Assert.Equal(1, r.GetProperty("buttons").GetInt32());
+    }
+
     // ----- the dashboard card -----
 
     [Fact]
