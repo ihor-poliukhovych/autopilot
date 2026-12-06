@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<!--
+  Mockup for task #674: undo for state changes, and a run log that never hides failures.
+  Decisions this mockup fixes:
+  - Park, close, pause and drop show an Undo toast for about 10 seconds (bottom left, pauses while hovered).
+  - Undo meaning: park -> unpark, close -> reopen, pause -> resume, drop -> put back in the pool.
+  - A deleted task is NOT restored; delete keeps its own confirmation and has no Undo toast.
+  - Run log folding: only passing steps fold into a group; failed steps, denials and questions are always expanded.
+-->
+<title>Task 674: Undo toast and run log folding</title>
+<style>
+:root[data-theme="dark"] { --page:#1e1e1e; --surface:#252423; --raised:#2d2c2b; --log:#1b1a19; --line:#3b3a39; --line-soft:#323130; --text:#f3f2f1; --muted:#c8c6c4; --faint:#a19f9d; --blue:#4fa3e3; --blue-hover:#72b6ea; --link:#4fa3e3; --green:#54b054; --amber:#f1a940; --red:#e05a52; --violet:#b4a0e5; --sel:rgba(79,163,227,.10); --pop:0 10px 28px rgba(0,0,0,.45); }
+:root[data-theme="light"] { --page:#faf9f8; --surface:#fff; --raised:#f3f2f1; --log:#f3f2f1; --line:#e1dfdd; --line-soft:#edebe9; --text:#201f1e; --muted:#605e5c; --faint:#6f6d6b; --blue:#0078d4; --blue-hover:#106ebe; --link:#0062ad; --green:#107c10; --amber:#c87d0a; --red:#c4314b; --violet:#8764b8; --sel:rgba(0,120,212,.08); --pop:0 10px 28px rgba(0,0,0,.18); }
+:root { --blue-soft:color-mix(in srgb,var(--blue) 14%,transparent); --green-soft:color-mix(in srgb,var(--green) 14%,transparent); --amber-soft:color-mix(in srgb,var(--amber) 16%,transparent); --red-soft:color-mix(in srgb,var(--red) 12%,transparent); --sans:"Segoe UI",system-ui,sans-serif; --mono:Consolas,"Cascadia Mono",ui-monospace,monospace; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--page); color:var(--text); font:13px/1.45 var(--sans); padding:24px 24px 80px; max-width:1100px; }
+h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:15px; margin:34px 0 8px; }
+p.lead { color:var(--muted); margin:0 0 6px; max-width:860px; }
+.theme { position:fixed; top:16px; right:24px; z-index:50; }
+.bt { font:600 12px/1 var(--sans); height:28px; padding:0 10px; border-radius:6px; display:inline-flex; align-items:center; gap:6px; cursor:pointer; border:1px solid var(--line); background:var(--surface); color:var(--text); white-space:nowrap; }
+.bt:hover { background:var(--raised); } .bt.p { background:var(--blue); border-color:var(--blue); color:var(--surface); } .bt.q { border-color:transparent; background:transparent; color:var(--muted); }
+.lbl { font:600 10.5px/1 var(--sans); letter-spacing:.06em; text-transform:uppercase; color:var(--faint); margin:16px 0 6px; }
+.panel { background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:14px 16px; }
+a { color:var(--link); text-decoration:none; } a:hover { text-decoration:underline; }
+kbd { font:600 11px var(--mono); border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:1px 5px; background:var(--raised); color:var(--muted); }
+code { font:12px var(--mono); }
+.note { color:var(--muted); font-size:12px; max-width:860px; } .note b { color:var(--text); }
+table.dec { border-collapse:collapse; width:100%; max-width:860px; font-size:12px; } table.dec th,table.dec td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line-soft); vertical-align:top; } table.dec th { color:var(--faint); font:600 10.5px var(--sans); letter-spacing:.06em; text-transform:uppercase; }
+.states { display:grid; gap:14px; }
+.state > .lbl { margin-top:0; }
+.toast { display:flex; align-items:center; gap:12px; background:var(--surface); border:1px solid var(--line); border-radius:8px; box-shadow:var(--pop); padding:10px 12px; max-width:440px; position:relative; overflow:hidden; }
+.toast .m { flex:1; } .toast .m b { display:block; } .toast .m span { color:var(--muted); font-size:12px; }
+.toast .bar { position:absolute; left:0; bottom:0; height:3px; background:var(--blue); width:70%; }
+.toast.err .bar { background:var(--red); }
+.grid { display:grid; grid-template-columns:1fr 1fr; gap:12px 24px; max-width:960px; }
+.log { background:var(--log); border:1px solid var(--line); border-radius:8px; padding:8px 0; font:12px/1.5 var(--mono); max-width:860px; }
+.log .r { display:flex; gap:10px; padding:2px 14px; } .log .r .t { color:var(--faint); width:44px; flex:none; } .log .r.fail { background:var(--red-soft); border-left:3px solid var(--red); padding-left:11px; } .log .r.q { background:var(--amber-soft); border-left:3px solid var(--amber); padding-left:11px; }
+.log .fold { padding:2px 14px; color:var(--muted); cursor:pointer; display:flex; gap:8px; font-family:var(--sans); } .log .fold:hover { background:var(--raised); }
+.log .ok::before { content:"✓ "; color:var(--green); } .log .no::before { content:"✕ "; color:var(--red); } .log .qq::before { content:"? "; color:var(--amber); }
+.log .det { margin:2px 0 2px 56px; color:var(--muted); white-space:pre-wrap; }
+.cmp { display:grid; grid-template-columns:1fr 1fr; gap:16px; max-width:1060px; } @media (max-width:900px){ .cmp,.grid{grid-template-columns:1fr;} }
+</style>
+</head>
+<body>
+<button class="bt theme" onclick="var r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'">Light / dark</button>
+<h1>Task 674: Undo toast and run log folding</h1>
+<p class="lead">Part A adds a way back after a state change. Part B lets the run log fold passing tool calls without ever hiding a failure.</p>
+
+<h2>A · Undo toast (about 10 s)</h2>
+<p class="note">Appears bottom left after the action and disappears after 10 s; the bar shows the time left, and it stays while the pointer is over it. One toast at a time: a new action replaces the old one (the old action stays done). Undo also works with <kbd>Ctrl</kbd>+<kbd>Z</kbd> while the toast is visible. Undo is a normal state change and shows in the task history.</p>
+<div class="grid">
+<div class="toast"><div class="m"><b>Task #412 parked</b><span>Undo returns it to the Inbox as unparked.</span></div><button class="bt p">Undo</button><button class="bt q" title="Dismiss">✕</button><i class="bar"></i></div>
+<div class="toast"><div class="m"><b>Task #412 closed</b><span>Undo reopens it.</span></div><button class="bt p">Undo</button><button class="bt q">✕</button><i class="bar" style="width:40%"></i></div>
+<div class="toast"><div class="m"><b>Pool paused</b><span>Undo resumes it. Running work is not touched.</span></div><button class="bt p">Undo</button><button class="bt q">✕</button><i class="bar" style="width:90%"></i></div>
+<div class="toast"><div class="m"><b>Task #412 dropped</b><span>Undo puts it back in the pool.</span></div><button class="bt p">Undo</button><button class="bt q">✕</button><i class="bar" style="width:20%"></i></div>
+</div>
+<div class="lbl">If Undo fails</div>
+<div class="toast err"><div class="m"><b>Could not undo</b><span>Task #412 was changed meanwhile (reopened by the master). Nothing was changed.</span></div><button class="bt q">✕</button><i class="bar" style="width:100%"></i></div>
+<h2>Undo meaning</h2>
+<table class="dec"><tr><th>Action</th><th>Undo does</th><th>Not covered</th></tr>
+<tr><td>Park</td><td>Unpark: the task returns to where it was</td><td>—</td></tr>
+<tr><td>Close</td><td>Reopen the task with its earlier state</td><td>A branch or PR already closed by the close stays closed</td></tr>
+<tr><td>Pause</td><td>Resume the pool or the task</td><td>—</td></tr>
+<tr><td>Drop</td><td>Put the task back in the pool</td><td>Work the drop already discarded</td></tr>
+<tr><td>Delete</td><td colspan="2"><b>Not restored.</b> Keeps its confirmation dialog; no Undo toast.</td></tr></table>
+
+<h2>B · Run log folding</h2>
+<div class="cmp"><div><div class="lbl">Before: a long flat list</div>
+<div class="log"><div class="r"><span class="t">12:01</span><span class="ok">Read src/Gate.cs</span></div><div class="r"><span class="t">12:01</span><span class="ok">Read src/GateTests.cs</span></div><div class="r"><span class="t">12:02</span><span class="ok">Grep "CleanCheckout"</span></div><div class="r fail"><span class="t">12:03</span><span class="no">Bash dotnet test: exit 1</span></div><div class="r"><span class="t">12:04</span><span class="ok">Edit src/Gate.cs</span></div><div class="r"><span class="t">12:05</span><span class="ok">Bash dotnet test: exit 0</span></div></div></div>
+<div><div class="lbl" style="color:var(--green)">After: passing steps folded</div>
+<div class="log"><div class="fold">▸ 3 steps passed <span style="color:var(--faint)">Read, Read, Grep · 12:01–12:02</span></div>
+<div class="r fail"><span class="t">12:03</span><span class="no">Bash dotnet test: exit 1</span></div><div class="det">Failed GateTests.CleanCheckout: expected 0 files, found 2</div>
+<div class="fold">▸ 2 steps passed <span style="color:var(--faint)">Edit, Bash · 12:04–12:05</span></div></div></div></div>
+
+<div class="lbl">Rules, with a denial and a question in the same log</div>
+<div class="log">
+<div class="fold">▾ 4 steps passed <span style="color:var(--faint)">click to fold</span></div>
+<div class="r"><span class="t">12:01</span><span class="ok">Read src/Gate.cs</span></div><div class="r"><span class="t">12:01</span><span class="ok">Read src/Program.cs</span></div><div class="r"><span class="t">12:02</span><span class="ok">Grep "CleanCheckout"</span></div><div class="r"><span class="t">12:02</span><span class="ok">Glob **/*.csproj</span></div>
+<div class="r fail"><span class="t">12:06</span><span class="no">Denied: Bash git push --force</span></div><div class="det">Blocked by the project's permission rules.</div>
+<div class="r q"><span class="t">12:07</span><span class="qq">Question: which of the two gates should change?</span></div></div>
+<p class="note" style="margin-top:10px"><b>Rules.</b> (1) Only a run of two or more consecutive passing steps folds, and the group is folded by default once a run finishes; while it runs, the log shows everything. (2) A failed step (non-zero exit, tool error), a denial and a question are never folded and never counted inside a group; they stay visible and highlighted even when the group around them is folded. (3) The fold row names the step kinds and time range. (4) "Expand all" and "Fold passing" sit in the log header; the choice is not saved. (5) A step that failed and was retried successfully stays visible: the failure is not hidden by the retry.</p>
+</body></html>

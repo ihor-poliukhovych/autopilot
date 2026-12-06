@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<!--
+  Mockup for task #728: "Ask" box on the Knowledge page (wwwroot/js/knowledge*.js).
+  Decisions this mockup fixes:
+  - The box sits above the entry reader on the Knowledge page: one question field and an Ask button.
+  - Ask starts a read-only Claude Code run (Sonnet, only the kb_search and kb_read tools).
+  - States: empty, running, answered, error. The answer links to the knowledge entries and ADRs it cites.
+  - Nothing is saved: no history, reload clears the answer. A new question replaces the old answer.
+-->
+<title>Task 728: Ask the knowledge base</title>
+<style>
+:root[data-theme="dark"] { --page:#1e1e1e; --surface:#252423; --raised:#2d2c2b; --log:#1b1a19; --line:#3b3a39; --line-soft:#323130; --text:#f3f2f1; --muted:#c8c6c4; --faint:#a19f9d; --blue:#4fa3e3; --blue-hover:#72b6ea; --link:#4fa3e3; --green:#54b054; --amber:#f1a940; --red:#e05a52; --violet:#b4a0e5; --sel:rgba(79,163,227,.10); --pop:0 10px 28px rgba(0,0,0,.45); }
+:root[data-theme="light"] { --page:#faf9f8; --surface:#fff; --raised:#f3f2f1; --log:#f3f2f1; --line:#e1dfdd; --line-soft:#edebe9; --text:#201f1e; --muted:#605e5c; --faint:#6f6d6b; --blue:#0078d4; --blue-hover:#106ebe; --link:#0062ad; --green:#107c10; --amber:#c87d0a; --red:#c4314b; --violet:#8764b8; --sel:rgba(0,120,212,.08); --pop:0 10px 28px rgba(0,0,0,.18); }
+:root { --blue-soft:color-mix(in srgb,var(--blue) 14%,transparent); --green-soft:color-mix(in srgb,var(--green) 14%,transparent); --amber-soft:color-mix(in srgb,var(--amber) 16%,transparent); --red-soft:color-mix(in srgb,var(--red) 12%,transparent); --sans:"Segoe UI",system-ui,sans-serif; --mono:Consolas,"Cascadia Mono",ui-monospace,monospace; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--page); color:var(--text); font:13px/1.45 var(--sans); padding:24px 24px 80px; max-width:1100px; }
+h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:15px; margin:34px 0 8px; }
+p.lead { color:var(--muted); margin:0 0 6px; max-width:860px; }
+.theme { position:fixed; top:16px; right:24px; z-index:50; }
+.bt { font:600 12px/1 var(--sans); height:28px; padding:0 10px; border-radius:6px; display:inline-flex; align-items:center; gap:6px; cursor:pointer; border:1px solid var(--line); background:var(--surface); color:var(--text); white-space:nowrap; }
+.bt:hover { background:var(--raised); } .bt.p { background:var(--blue); border-color:var(--blue); color:var(--surface); } .bt.q { border-color:transparent; background:transparent; color:var(--muted); }
+.lbl { font:600 10.5px/1 var(--sans); letter-spacing:.06em; text-transform:uppercase; color:var(--faint); margin:16px 0 6px; }
+.panel { background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:14px 16px; }
+a { color:var(--link); text-decoration:none; } a:hover { text-decoration:underline; }
+kbd { font:600 11px var(--mono); border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:1px 5px; background:var(--raised); color:var(--muted); }
+code { font:12px var(--mono); }
+.note { color:var(--muted); font-size:12px; max-width:860px; } .note b { color:var(--text); }
+table.dec { border-collapse:collapse; width:100%; max-width:860px; font-size:12px; } table.dec th,table.dec td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line-soft); vertical-align:top; } table.dec th { color:var(--faint); font:600 10.5px var(--sans); letter-spacing:.06em; text-transform:uppercase; }
+.states { display:grid; gap:14px; }
+.state > .lbl { margin-top:0; }
+.ask { display:flex; gap:8px; } .ask input { flex:1; height:32px; border:1px solid var(--line); border-radius:6px; background:var(--page); color:var(--text); padding:0 10px; font:13px var(--sans); } .ask input:focus { outline:2px solid var(--blue); outline-offset:-1px; }
+.hint { color:var(--faint); font-size:12px; margin-top:6px; }
+.chips { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; } .chip { border:1px solid var(--line); border-radius:999px; padding:3px 10px; font-size:12px; color:var(--muted); cursor:pointer; } .chip:hover { background:var(--raised); }
+.run { display:flex; align-items:center; gap:10px; margin-top:12px; color:var(--muted); } .spin { width:14px; height:14px; border-radius:50%; border:2px solid var(--line); border-top-color:var(--blue); animation:sp 1s linear infinite; } @keyframes sp { to { transform:rotate(360deg); } }
+.steps { margin-top:8px; font:12px var(--mono); color:var(--faint); display:grid; gap:2px; } .steps .ok::before { content:"✓ "; color:var(--green); }
+.answer { margin-top:12px; border-top:1px solid var(--line-soft); padding-top:12px; } .answer p { margin:0 0 8px; max-width:760px; }
+.src { margin-top:10px; } .src ul { margin:6px 0 0; padding:0; list-style:none; display:grid; gap:4px; } .src li { display:flex; gap:8px; align-items:center; } .tag { font:600 10px var(--sans); letter-spacing:.05em; border-radius:4px; padding:2px 6px; background:var(--blue-soft); color:var(--blue); } .tag.adr { background:var(--amber-soft); color:var(--amber); }
+.foot { display:flex; justify-content:space-between; align-items:center; margin-top:12px; color:var(--faint); font-size:12px; }
+.err { margin-top:12px; border:1px solid color-mix(in srgb,var(--red) 55%,var(--line)); background:var(--red-soft); border-radius:6px; padding:8px 10px; display:flex; align-items:center; gap:10px; } .err b { color:var(--red); } .err .bt { margin-left:auto; }
+</style>
+</head>
+<body>
+<button class="bt theme" onclick="var r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'">Light / dark</button>
+<h1>Task 728: Ask the knowledge base</h1>
+<p class="lead">A card at the top of the right column of the Knowledge page, above the entry reader. A question goes to a read-only Claude Code run (Sonnet, only <code>kb_search</code> and <code>kb_read</code>). The answer cites entries and ADRs as links. Nothing is saved.</p>
+
+<div class="states">
+<div class="state"><div class="lbl">1 · Empty</div>
+<div class="panel"><div class="ask"><input placeholder="Ask the knowledge base, e.g. why does the gate build on a clean checkout?"><button class="bt p" disabled style="opacity:.5">Ask</button></div>
+<div class="chips"><span class="chip">Why does the gate build on a clean checkout?</span><span class="chip">How does triage pick a task?</span></div>
+<div class="hint">Answers come from this project's knowledge entries and decisions only. Not saved. Enter asks, Esc clears.</div></div></div>
+
+<div class="state"><div class="lbl">2 · Running</div>
+<div class="panel"><div class="ask"><input value="Why does the gate build on a clean checkout?" disabled><button class="bt">Stop</button></div>
+<div class="run"><span class="spin"></span>Searching the knowledge base…</div>
+<div class="steps"><div class="ok">kb_search "clean checkout gate"</div><div class="ok">kb_read decisions/0031-gate-clean-checkout</div><div>kb_read …</div></div></div></div>
+
+<div class="state"><div class="lbl">3 · Answered</div>
+<div class="panel"><div class="ask"><input value="Why does the gate build on a clean checkout?"><button class="bt p">Ask</button></div>
+<div class="answer"><p>The gate builds the branch on a fresh checkout so a green result cannot depend on files that exist only in the agent's working folder, such as untracked or ignored files. It is the same build the pull request gets in CI.</p><p>The gate also runs the tests in that checkout, so a missing file shows up before merge, not after.</p>
+<div class="src"><div class="lbl" style="margin:0">Sources (3)</div><ul>
+<li><span class="tag adr">ADR</span><a href="#">ADR 0031 · The gate builds a clean checkout</a></li>
+<li><span class="tag">ENTRY</span><a href="#">Merge gate · What it checks</a></li>
+<li><span class="tag">ENTRY</span><a href="#">Worktrees · Why not the agent's folder</a></li></ul></div>
+<div class="foot"><span>Sonnet · read-only · 2 searches, 3 reads · 14 s · not saved</span><span><button class="bt q">Copy</button><button class="bt q">Clear</button></span></div></div></div></div>
+
+<div class="state"><div class="lbl">4 · Error</div>
+<div class="panel"><div class="ask"><input value="Why does the gate build on a clean checkout?"><button class="bt p">Ask</button></div>
+<div class="err"><span><b>Could not answer.</b> The run stopped: the Claude session limit is reached. Nothing was saved.</span><button class="bt">Try again</button></div>
+<div class="hint">Other errors use the same bar: run failed, timed out after 120 s, or the knowledge base has no entries. "No source found" is not an error: the answer says it found nothing and shows no sources.</div></div></div>
+</div>
+
+<h2>Decisions</h2>
+<table class="dec"><tr><th>Topic</th><th>Decision</th></tr>
+<tr><td>Where</td><td>Card above the reader on the Knowledge page; the tree and search stay as they are.</td></tr>
+<tr><td>Run</td><td>Read-only Claude Code run, Sonnet, tools <code>kb_search</code> and <code>kb_read</code> only.</td></tr>
+<tr><td>Sources</td><td>Every cited entry or ADR is a link that opens it in the reader. Answers without a source say so.</td></tr>
+<tr><td>Saving</td><td>None. One answer at a time; a new question or Clear removes it.</td></tr>
+<tr><td>Stop</td><td>The button turns into Stop while running; stopping shows the empty state.</td></tr></table>
+</body></html>
