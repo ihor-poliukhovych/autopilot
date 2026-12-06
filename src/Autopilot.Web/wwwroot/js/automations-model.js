@@ -100,6 +100,8 @@ export const TEMPLATES = [
     prompt: 'Write a short report of the last 7 days of the Autopilot pool in this project: tasks merged, parked or failed, the cost of the runs, and the usage. Read the pool report files and the workspace logs. Put the report in the final answer.' },
   { key: 'stale-tasks', label: 'Stale task reminder', name: 'Stale task reminder', repeat: 'weekdays', at: '09:00',
     prompt: 'List the open tasks of this project that were not updated in 14 days: number, title, last change. Say for each whether it looks still wanted. Do not change any task.' },
+  { key: 'close-merged', label: 'Close merged tasks', name: 'Close merged tasks', repeat: 'daily', at: '07:30',
+    prompt: 'Run the command autopilot task close-merged --project <key> --yes (replace <key> with the key of this project; no quotes, pipes or dollar signs). Then report the tasks it closed, one line each with the number and the title, or say in one line that nothing was closed. If the command fails, start your answer with the word "blocked" and say what failed.' },
 ];
 
 /** The body of the form when a template is picked: only fields the template names. */
