@@ -63,6 +63,69 @@ export function whenText(iso, now = new Date()) {
   return `${at.getDate()}.${String(at.getMonth() + 1).padStart(2, '0')}`;
 }
 
+/** The one open ⋯ menu of the page (only one at a time); a click anywhere else closes it. */
+let openMenu = null;
+globalThis.document?.addEventListener?.('click', () => openMenu?.close());
+
+/**
+ * The ⋯ menu of a card: a `.bt.i` button and a `.w-menu` with the less used actions. `entries` are
+ * `{ label, action, title, close, run(button) }` or 'sep'. A `close` entry ends in "…" (a dialog follows) and is red.
+ */
+function moreMenu(id, entries, busy = false) {
+  const label = `More actions for #${id}`;
+  const button = h('button', { type: 'button', class: 'bt i', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': label,
+    title: busy ? 'Working on it…' : 'More actions', disabled: busy }, '⋯');
+  const buttons = [];
+  const api = {};
+  const menu = h('div', { class: 'w-menu', role: 'menu', 'aria-label': label, hidden: true });
+  menu.hidden = true;
+  for (const entry of entries) {
+    if (entry === 'sep') { menu.append(h('div', { role: 'separator' })); continue; }
+    const item = h('button', { type: 'button', role: 'menuitem', class: entry.close ? 'close' : null, 'data-action': entry.action, title: entry.title,
+      onclick: () => { api.close(); return entry.run(button); } }, entry.close ? `${entry.label}…` : entry.label);
+    buttons.push(item);
+    menu.append(item);
+  }
+  api.close = refocus => {
+    menu.hidden = true; button.setAttribute('aria-expanded', 'false');
+    if (openMenu === api) openMenu = null;
+    if (refocus) button.focus();
+  };
+  const open = focusFirst => {
+    if (openMenu && openMenu !== api) openMenu.close();
+    menu.hidden = false; button.setAttribute('aria-expanded', 'true'); openMenu = api;
+    if (focusFirst) buttons[0]?.focus();
+  };
+  // Enter and Space reach here as a click with detail 0: they open the menu on its first item.
+  button.addEventListener('click', ev => {
+    ev?.stopPropagation?.();
+    if (!menu.hidden) api.close(); else open(!ev || ev.detail === 0);
+  });
+  button.addEventListener('keydown', ev => {
+    if (ev?.key !== 'ArrowDown') return;
+    ev.preventDefault?.();
+    open(true);
+  });
+  menu.addEventListener('keydown', ev => {
+    const at = buttons.indexOf(globalThis.document?.activeElement);
+    const go = to => { ev.preventDefault?.(); buttons[(to + buttons.length) % buttons.length]?.focus(); };
+    if (ev?.key === 'ArrowDown') go(at + 1);
+    else if (ev?.key === 'ArrowUp') go(at < 0 ? -1 : at - 1);
+    else if (ev?.key === 'Home') go(0);
+    else if (ev?.key === 'End') go(-1);
+    else if (ev?.key === 'Escape') { ev.preventDefault?.(); api.close(true); }
+    else if (ev?.key === 'Tab') api.close();
+  });
+  return { button, el: h('div', { class: 'w-more' }, button, menu) };
+}
+
+/** A close action asks first (danger dialog). Cancel sends nothing and puts the focus back on the ⋯ button. */
+const confirmClose = ({ title, body, confirm }, run) => async button => {
+  const ok = await ask({ title, body: h('p', {}, body), confirm, danger: true });
+  if (!ok) { button?.focus?.(); return undefined; }
+  return run();
+};
+
 const firstLine = text => String(text || '').split(/\r?\n/).find(l => l.trim()) || '';
 
 export async function render({ view, key }) {
@@ -155,14 +218,14 @@ export async function render({ view, key }) {
       const pause = item.pause || {};
       put(li, 
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Paused'), title,
-          h('span', { class: 'w-end' }, age, h('a', { class: 'lnk', href: `#/p/${encodeURIComponent(key)}/pool` }, 'Open pool'))),
+          h('span', { class: 'w-end' }, age, h('a', { href: `#/p/${encodeURIComponent(key)}/pool` }, 'Open pool'))),
         h('div', { class: 'w-why' }, item.parkReason || ''),
         pause.retryAt ? h('div', { class: 'w-why' }, pause.restartScheduled
           ? `A start is scheduled after ${new Date(pause.retryAt).toLocaleString()}. The tasks stay in the queue.`
           : `It can start again after ${new Date(pause.retryAt).toLocaleString()}. If no pool run is working then, start it with Run pool. The tasks stay in the queue.`) : null,
         h('div', { class: 'w-acts' },
-          pause.accountProblem ? signInButton('primary sm', 'Sign in again') : null,
-          h('button', { type: 'button', class: 'outline sm', onclick: async () => {
+          pause.accountProblem ? signInButton('bt p', 'Sign in again') : null,
+          h('button', { type: 'button', class: pause.accountProblem ? 'bt' : 'bt p', onclick: async () => {
             try { await post(`${base(key)}/pool/resume`); toast('Pause lifted. If no pool run is working, start it with Run pool.'); await load(); } catch (e) { toast(e.message, true); }
           } }, 'Resume now')));
       return { el: li, age };
@@ -172,7 +235,7 @@ export async function render({ view, key }) {
       put(li,
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Schedule'), title,
           h('span', { class: 'w-end' }, age,
-            h('a', { class: 'lnk', href: `#/p/${encodeURIComponent(key)}/automations` }, 'Open Automations'))),
+            h('a', { href: `#/p/${encodeURIComponent(key)}/automations` }, 'Open Automations'))),
         h('div', { class: 'w-why', title: item.parkReason || '' }, firstLine(item.parkReason) || ''));
       return { el: li, age };
     }
@@ -195,19 +258,24 @@ export async function render({ view, key }) {
       };
       put(li,
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Parked'), masterChip(item.master), idLink, title,
-          h('span', { class: 'w-end' }, age, h('a', { class: 'lnk', href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
+          h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
         h('div', { class: 'w-why', 'data-part': 'leftover', title: item.parkReason || '' }, item.leftover || item.parkReason || ''),
         masterLine(item.master),
         item.approval ? h('div', { class: 'w-why muted small', 'data-part': 'approval', title: 'Advice only: it blocks nothing and a person still merges.' }, 'Approval: ' + item.approval) : null,
         h('div', { class: 'w-acts' }, note,
-          h('button', { type: 'button', class: 'outline sm', 'data-action': 'retry-with-note', onclick: () => {
+          h('button', { type: 'button', class: 'bt p', 'data-action': 'retry-with-note', onclick: () => {
             const text = (note.value || '').trim();
             if (!text) { toast('Write the note first.', true); return undefined; }
             return end('retry', { text }, `#${item.id} is back in the pool with your note.`)();
           } }, 'Retry with a note'),
-          h('button', { type: 'button', class: 'outline sm', 'data-action': 'close-done', onclick: end('close-done', undefined, `#${item.id} is closed as done.`) }, 'Close as done'),
-          h('button', { type: 'button', class: 'outline sm', 'data-action': 'close-not-needed', onclick: end('close-not-needed', undefined, `#${item.id} is closed.`) }, 'Close (not needed)'),
-          h('button', { type: 'button', class: 'outline sm', 'data-action': 'take-it', title: 'Remove it from the pool and label it person', onclick: end('take', undefined, `#${item.id} is yours: it left the pool and has the label person.`) }, 'Take it myself')));
+          moreMenu(item.id, [
+            { label: 'Take it myself', action: 'take-it', title: 'Remove it from the pool and label it person', run: end('take', undefined, `#${item.id} is yours: it left the pool and has the label person.`) },
+            'sep',
+            { label: 'Close as done', action: 'close-done', close: true, run: confirmClose({ title: `Close #${item.id} as done?`, body: 'The task is closed as done and leaves the pool.', confirm: 'Close as done' },
+              end('close-done', undefined, `#${item.id} is closed as done.`)) },
+            { label: 'Close (not needed)', action: 'close-not-needed', close: true, run: confirmClose({ title: `Close #${item.id}? (not needed)`, body: 'The task is closed because it is not needed and leaves the pool.', confirm: 'Close (not needed)' },
+              end('close-not-needed', undefined, `#${item.id} is closed.`)) },
+          ]).el));
       return { el: li, age };
     }
 
@@ -216,12 +284,15 @@ export async function render({ view, key }) {
       const busy = working.has(item.id);
       put(li,
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, item.proven ? 'Done: proven' : 'Done?'), idLink, title,
-          h('span', { class: 'w-end' }, age, h('a', { class: 'lnk', href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
+          h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
         h('div', { class: 'w-why wrap done-evidence' }, String(item.parkReason || '').split('\n').map(line => h('div', {}, line))),
         local
           ? h('div', { class: 'w-acts' },
-            h('button', { type: 'button', class: item.proven ? 'primary sm' : 'outline sm', disabled: busy, onclick: () => closeDone(item) }, 'Close task'),
-            h('button', { type: 'button', class: 'outline sm', disabled: busy, onclick: () => buildAnyway(item) }, 'Not done, build it'))
+            h('button', { type: 'button', class: 'bt p', disabled: busy, title: busy ? 'Working on it…' : null, onclick: () => buildAnyway(item) }, 'Not done, build it'),
+            moreMenu(item.id, [
+              { label: 'Close task', action: 'close-task', close: true, run: confirmClose({ title: `Close #${item.id}?`, body: 'The task is closed. Reopen it on the Tasks page if that was wrong.', confirm: 'Close task' },
+                () => closeDone(item)) },
+            ], busy).el)
           : h('p', { class: 'qfoot' }, 'This task lives in the tracker. Close it there, or say in a comment what is missing.'));
       return { el: li, age };
     }
@@ -233,7 +304,7 @@ export async function render({ view, key }) {
       put(li, 
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, masterChip(item.master), idLink, title,
           h('span', { class: 'w-end' }, age,
-            h('button', { type: 'button', class: 'outline sm', onclick: () => { openId = item.id; paint(); } }, 'Answer'))),
+            h('button', { type: 'button', class: 'bt p', onclick: () => { openId = item.id; paint(); } }, 'Answer'))),
         h('div', { class: 'w-why', title: q.question || '' }, firstLine(q.question) || item.parkReason || ''),
         masterLine(item.master));
       return { el: li, age };
@@ -241,7 +312,7 @@ export async function render({ view, key }) {
 
     put(li, 
       h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, masterChip(item.master), idLink, title,
-        h('span', { class: 'w-end' }, age, h('a', { class: 'lnk', href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
+        h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
       h('p', { class: 'qt' }, q.question || ''),
       masterBox(item.master),
       item.parkReason ? h('p', { class: 'w-why wrap' }, `Parked: ${item.parkReason}`) : null,
@@ -294,15 +365,18 @@ export async function render({ view, key }) {
       h('p', { class: 'qt', 'data-part': 'earlier-answer' }, again.answer || ''),
       note,
       h('div', { class: 'qfoot' },
-        h('button', { type: 'button', class: 'outline sm', disabled: busy, 'data-action': 'close-task', onclick: () =>
-          run(() => post(`${base(key)}/tasks/${encodeURIComponent(id)}/close`), `#${id} is closed.`) }, 'Close task'),
-        h('button', { type: 'button', class: 'outline sm', disabled: busy, 'data-action': 'back-with-note', onclick: () => {
-          const text = note.value.trim();
-          if (!text) { noteShown.add(id); toast('Write the note first.', true); paint(); return; }
-          return run(async () => { await post(`${base(key)}/tasks/${encodeURIComponent(id)}/answer-and-continue`, { text }); writeDraft(key, id, ''); note.value = ''; notes.delete(id); },
-            `The note is saved. #${id} is back in the pool.`);
-        } }, 'Back to the pool with a note'),
-        h('a', { class: 'lnk', 'data-action': 'edit-task', href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(id)}` }, 'Edit the task')),
+        moreMenu(id, [
+          { label: 'Back to the pool with a note', action: 'back-with-note', run: () => {
+            const text = note.value.trim();
+            if (!text) { noteShown.add(id); toast('Write the note first.', true); paint(); return undefined; }
+            return run(async () => { await post(`${base(key)}/tasks/${encodeURIComponent(id)}/answer-and-continue`, { text }); writeDraft(key, id, ''); note.value = ''; notes.delete(id); },
+              `The note is saved. #${id} is back in the pool.`);
+          } },
+          'sep',
+          { label: 'Close task', action: 'close-task', close: true, run: confirmClose({ title: `Close #${id}?`, body: 'The task is closed and leaves the pool.', confirm: 'Close task' },
+            () => run(() => post(`${base(key)}/tasks/${encodeURIComponent(id)}/close`), `#${id} is closed.`)) },
+        ], busy).el,
+        h('a', { 'data-action': 'edit-task', href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(id)}` }, 'Edit the task')),
     ];
   }
 
@@ -332,9 +406,9 @@ export async function render({ view, key }) {
           index === q.recommended ? h('span', { class: 'rec' }, 'Recommended') : h('span', {})))) : null,
       noteShown.has(id) ? note : null,
       h('div', { class: 'qfoot' },
-        noteShown.has(id) ? null : h('button', { type: 'button', class: 'link', onclick: () => { noteShown.add(id); paint(); note.focus(); } }, options.length ? 'Add a note' : 'Write an answer'),
+        noteShown.has(id) ? null : h('button', { type: 'button', class: 'bt g', onclick: () => { noteShown.add(id); paint(); note.focus(); } }, options.length ? 'Add a note' : 'Write an answer'),
         h('span', {}, 'The answer goes to the task as a comment, then triage runs again.'),
-        h('button', { type: 'button', class: 'primary sp', disabled: busy, onclick: () => save(item, q) }, busy ? 'Saving…' : 'Save answer')),
+        h('button', { type: 'button', class: 'bt p sp', disabled: busy, title: busy ? 'Saving the answer…' : null, onclick: () => save(item, q) }, busy ? 'Saving…' : 'Save answer')),
     ];
   }
 
@@ -373,7 +447,7 @@ export async function render({ view, key }) {
         h('a', { class: 'w-id', href: pipelineTaskHref(key, d.workItemId), title: d.title, onclick: e => e?.stopPropagation?.() }, `#${d.workItemId}`),
         h('span', { class: 'w', title: d.question }, firstLine(d.question)),
         h('span', { class: 'a', title: d.reason || '' }, d.answer),
-        h('button', { type: 'button', class: 'link undo', onclick: async e => {
+        h('button', { type: 'button', class: 'bt g undo', onclick: async e => {
           e?.stopPropagation?.();
           const putBack = d.kind === 'put-back';
           const ok = await ask(putBack
@@ -417,7 +491,7 @@ export async function render({ view, key }) {
     const visible = showAllAnswered ? answered : answered.slice(0, 20);
     clear(answeredBody).append(...visible.map(answeredRow));
     if (visible.length < answered.length) {
-      answeredBody.append(h('div', { class: 'dec-more' }, h('button', { type: 'button', class: 'link', onclick: () => { showAllAnswered = true; paintAnswered(); } }, `Show all ${answered.length}`)));
+      answeredBody.append(h('div', { class: 'dec-more' }, h('button', { type: 'button', class: 'bt g', onclick: () => { showAllAnswered = true; paintAnswered(); } }, `Show all ${answered.length}`)));
     }
   }
 

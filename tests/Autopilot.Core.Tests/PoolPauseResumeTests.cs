@@ -22,6 +22,8 @@ public sealed class PoolPauseResumeTests : IDisposable
     private readonly PoolRunEventStore _events;
     private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 12, 2, 18, 0, 0, TimeSpan.Zero));
     private int _failures;
+    private double? _usage;
+    private Func<double?>? _usageOf;
     private readonly PoolConfig _config = new() { Unattended = true, Concurrency = 2 };
 
     public PoolPauseResumeTests()
@@ -84,6 +86,7 @@ public sealed class PoolPauseResumeTests : IDisposable
                 TaskLock = new TaskRunLock(_workspace, _ => false),
                 Clock = _clock,
                 PollInterval = TimeSpan.FromMilliseconds(20),
+                UsagePercent = () => _usageOf?.Invoke(),
             }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
 
     private async Task<(Task<PoolRunResult> Run, TaskCompletionSource Release, List<string> Started)> PausedRunAsync()
@@ -133,6 +136,34 @@ public sealed class PoolPauseResumeTests : IDisposable
         await Task.Delay(200);
         Assert.DoesNotContain("3", started);
         Assert.False(HasEvent(PoolRunEvent.Resume));
+
+        release.SetResult();
+        await Wait.ForAsync(run, "the run to end");
+    }
+
+    [Fact]
+    public async Task A_run_in_a_budget_pause_checks_the_budget_again_and_starts_tasks_once_it_has_room()
+    {
+        // Tasks 1 and 2 start (1 works, 2 holds a slot); once two have started the usage is at the stop limit, so the
+        // budget pause comes before task 3. Task 2 still runs, so the run stays and can resume.
+        Interlocked.Exchange(ref _failures, 1);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new List<string>();
+        _usageOf = () => { lock (started) { return started.Count >= 2 ? _usage : null; } };
+        _usage = 95;
+        var run = Run(release, started);
+        await Wait.UntilAsync(() => _state.CurrentPause() is not null, "the budget pause");
+        Assert.DoesNotContain("3", started);
+
+        // A person resumes, but the budget is still used up: the run pauses again and starts nothing.
+        Assert.True(_state.Resume());
+        await Wait.UntilAsync(() => _events.OfKind(PoolRunEvent.PauseBudget).Count >= 2 && _state.CurrentPause() is not null, "the second budget pause");
+        Assert.DoesNotContain("3", started);
+
+        _usage = 10;
+        Assert.True(_state.Resume());
+        await Wait.UntilAsync(() => { lock (started) { return started.Contains("3"); } }, "task 3 to start once the budget has room");
+        Assert.True(HasEvent(PoolRunEvent.Resume));
 
         release.SetResult();
         await Wait.ForAsync(run, "the run to end");
