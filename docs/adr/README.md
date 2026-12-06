@@ -72,6 +72,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0044](0044-a-dependent-waits-for-its-root-and-is-parked-only-when-the-root-is-left-for-a-person.md) | A dependent waits for its root and is parked only when the root is left for a person | accepted | 2026-12-05 |
 | [0045](0045-the-master-decision-limit-is-a-sliding-window-that-holds-tasks-in-the-queue.md) | The master decision limit is a sliding window that holds tasks in the queue | accepted | 2026-12-05 |
 | [0046](0046-a-task-has-a-total-budget-and-a-final-outcome-without-a-person.md) | A task has a total budget and a final outcome without a person | accepted | 2026-12-05 |
+| [0049](0049-the-implementer-may-git-rm-files-inside-its-writable-paths.md) | The implementer may git rm files inside its writable paths | accepted | 2026-12-06 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

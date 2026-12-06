@@ -1476,3 +1476,14 @@ that has one.
 Consequences: about one `git` process fewer per commit and per worktree add after the first. A person who turns
 `core.longpaths` off while a client lives is not corrected until the next client; worktree adds still pass
 `-c core.longpaths=true`.
+
+## D-102 The implementer may git rm files inside its writable paths (accepted, 2026-12-06)
+
+Context: the implementer could not delete a file, so a reviewer finding that asked for a deletion came back every
+round (task 762 looped for about five hours). Full record: `docs/adr/0049-the-implementer-may-git-rm-files-inside-its-writable-paths.md`.
+
+Decision: the tool policy allows `git rm [-q|--quiet] [--] <file>...` for a role with writable paths and a write tool;
+each path passes the Write checks. Folders, patterns, `..` and other options are denied. Rejected: plain `rm`, a
+Delete tool of our own.
+
+Consequences: no path becomes writable that was not; a change to Write checks must also be made in the git rm check.

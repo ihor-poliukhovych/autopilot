@@ -437,6 +437,11 @@ public static class ToolPolicyEvaluator
             return PolicyDecision.Deny(textProblem);
         }
 
+        if (command.Equals("git rm", StringComparison.Ordinal) || command.StartsWith("git rm ", StringComparison.Ordinal))
+        {
+            return EvaluateGitRemove(command["git rm".Length..], policy);
+        }
+
         foreach (var entry in allowed)
         {
             var prefix = entry?.Trim();
@@ -457,6 +462,75 @@ public static class ToolPolicyEvaluator
         }
 
         return PolicyDecision.Deny($"shell command '{command}' is not on the allowed list");
+    }
+
+    // The only options of "git rm" a role may pass. -r, -f, --cached and the rest are refused.
+    private static readonly string[] GitRemoveOptions = ["-q", "--quiet", "--"];
+
+    /// <summary>
+    /// <c>git rm</c> of single files, for a role that may write them: every path must pass the checks of the Write tool (inside
+    /// the worktree, not protected, inside the writable paths). Removing a file is the same right as overwriting it, and without
+    /// it a run loops when a reviewer asks to delete a leftover file.
+    /// </summary>
+    private static PolicyDecision EvaluateGitRemove(string arguments, ToolPolicy policy)
+    {
+        if (policy.WritablePaths is not { Count: > 0 } || !policy.AllowedTools.Any(WriteTools.Contains))
+        {
+            return PolicyDecision.Deny($"the {policy.Role} role cannot change files, so it cannot git rm");
+        }
+
+        var paths = new List<string>();
+        foreach (var token in arguments.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (token.StartsWith('-'))
+            {
+                if (!GitRemoveOptions.Contains(token, StringComparer.Ordinal))
+                {
+                    return PolicyDecision.Deny($"git rm option '{token}' is not allowed; only git rm [-q] [--] <file>... is");
+                }
+
+                continue;
+            }
+
+            if (token.IndexOfAny(['*', '?', '[']) >= 0)
+            {
+                return PolicyDecision.Deny($"git rm '{token}' is a pattern; name each file");
+            }
+
+            var problem = CheckArguments(" " + token);
+            if (problem is not null)
+            {
+                return PolicyDecision.Deny($"git rm: {problem}");
+            }
+
+            var check = ResolveInsideWorktree(token, policy.WorktreeRoot);
+            if (check.Error is not null)
+            {
+                return PolicyDecision.Deny($"git rm '{token}': {check.Error}");
+            }
+
+            var relative = check.Relative!;
+            if (relative.Length == 0 || Directory.Exists(Path.Combine(policy.WorktreeRoot, relative)))
+            {
+                return PolicyDecision.Deny($"git rm '{token}' needs files, not a folder");
+            }
+
+            if (GlobMatcher.IsMatch(relative, policy.ProtectedPaths ?? []))
+            {
+                return PolicyDecision.Deny($"'{relative}' is protected and cannot be removed");
+            }
+
+            if (!GlobMatcher.IsMatch(relative, policy.WritablePaths))
+            {
+                return PolicyDecision.Deny($"'{relative}' is outside the writable paths");
+            }
+
+            paths.Add(relative);
+        }
+
+        return paths.Count == 0
+            ? PolicyDecision.Deny("git rm needs files: git rm [-q] [--] <file>...")
+            : PolicyDecision.Allow($"git rm of {string.Join(", ", paths)}, inside the writable paths");
     }
 
     /// <summary>Why the shell text is refused (chaining, redirection, variables, quotes, newlines), or null.</summary>
