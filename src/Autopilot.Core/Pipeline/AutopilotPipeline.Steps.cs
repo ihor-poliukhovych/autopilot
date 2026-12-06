@@ -841,7 +841,10 @@ public sealed partial class AutopilotPipeline
                     atResults = Autopilot.Core.Tasks.AtVerifier.Resolve(acceptanceTests, run.SelfReview, run.Review, atDiff, Autopilot.Core.Tasks.AtVerifier.RepoLookup(run.Worktree));
                 }
 
-                evidence = new Evidence(id, run.Triage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { Delta = run.Delta?.Evidence };
+                // A Paths: line a person wrote in the task text is an explicit scope and wins over triage's taskPaths (ADR 0061).
+                var declared = Autopilot.Core.Pool.PoolTaskHints.PathsFrom(run.Item.Body);
+                var gateTriage = declared.Count > 0 ? run.Triage with { TaskPaths = declared } : run.Triage;
+                evidence = new Evidence(id, gateTriage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { Delta = run.Delta?.Evidence };
                 try
                 {
                     // The reviewer's verdict is evidence the gate already has. When it alone rejects the change, the build

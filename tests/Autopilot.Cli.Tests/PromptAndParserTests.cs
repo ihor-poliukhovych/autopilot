@@ -113,6 +113,15 @@ public sealed class PromptAndParserTests
     }
 
     [Fact]
+    public void Triage_reads_task_paths_and_drops_unsafe_ones()
+    {
+        var run = FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "a" }, risk = "low", taskPaths = new[] { "`docs\\AUDIT.md`", "../x", " " } });
+
+        Assert.True(OutputParser.TryParseTriage(run, out var triage, out _));
+        Assert.Equal(["docs/AUDIT.md"], triage.TaskPaths);
+    }
+
+    [Fact]
     public void Triage_from_structured_output()
     {
         var run = FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "a", " " }, risk = "medium" });

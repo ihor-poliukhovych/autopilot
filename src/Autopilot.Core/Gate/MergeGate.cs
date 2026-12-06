@@ -64,6 +64,16 @@ public static class MergeGate
                 $"Changed outside the writable paths: {Names(outside)}."));
         }
 
+        if (input.Evidence?.Triage?.TaskPaths is { Count: > 0 } taskPaths)
+        {
+            var outsideTask = touched.Where(p => !GlobMatcher.IsMatch(p, taskPaths)).ToList();
+            if (outsideTask.Count > 0)
+            {
+                findings.Add(new("scope.task-paths",
+                    $"Changed outside the paths this task allows ({string.Join(", ", taskPaths)}): {Names(outsideTask)}. Revert those changes."));
+            }
+        }
+
         var protectedPatterns = ProtectedPaths.Concat(ContextPaths.ProtectedPatterns(config.Context)).ToList();
         var protectedHits = touched.Where(p => GlobMatcher.IsMatch(p, protectedPatterns)).ToList();
         if (protectedHits.Count > 0)
