@@ -23,6 +23,27 @@ public sealed class InsightsApiTests
     }
 
     [Fact]
+    public async Task The_quality_list_has_seven_metrics_with_definitions_and_an_empty_project_has_none_available()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+
+        var (_, view) = await ui.GetAsync(Url);
+
+        var quality = view.GetProperty("quality").EnumerateArray().ToList();
+        Assert.Equal(
+            ["merged-per-week", "waiting-for-person", "diff-size", "restarts", "person-agrees-with-gate", "merges-without-review", "cost-per-merged-task"],
+            quality.Select(m => m.GetProperty("id").GetString()!));
+        Assert.All(quality, m =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(m.GetProperty("definition").GetString()));
+            Assert.False(m.GetProperty("available").GetBoolean());
+            Assert.False(m.GetProperty("warn").GetBoolean());
+            Assert.True(m.TryGetProperty("threshold", out _));
+        });
+    }
+
+    [Fact]
     public async Task Stored_steps_are_summed_per_task_model_and_role_and_harness_steps_are_not_calls()
     {
         await using var ui = new UiFixture();
