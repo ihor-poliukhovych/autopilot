@@ -96,6 +96,19 @@ limit).
   switch it on and check it with Run now.
 - Expected cost: $0.2-0.4 a run.
 
+## GitHub intake (task 766)
+
+The automation "GitHub intake" runs `autopilot intake github --project dev-autopilot` on weekdays at 08:00, so issues
+become tasks even while no pool run is going (`intake.github` is otherwise checked only inside an unattended pool run). It
+reports each new task by number and title, or that nothing was new; if the command fails the answer starts with `blocked`.
+Its prompt is `docs/schedules/github-intake.md`, and the same text is the template "GitHub intake" (`TEMPLATES`).
+
+- The command is on the allowed list of scheduled runs (`intake github`). Running it twice imports no issue twice
+  (`IntakeCommandTests.Imports_once_and_a_second_run_creates_none`).
+- How to turn it on: on the Automations tab of dev-autopilot, pick the template "GitHub intake", repeat weekdays, at 08:00,
+  model Sonnet 5.5, time limit 10 minutes. Save, switch it on and check it with Run now.
+- Expected cost: about $0.05 a run.
+
 ## Why imports start off
 
 Importing from the Claude app is a one-time copy. The Claude app task keeps running until the person turns it
