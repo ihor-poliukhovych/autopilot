@@ -559,8 +559,26 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .tree-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tree-progress { flex: 0 0 64px; height: 6px; background: var(--line-soft); border-radius: var(--radius-pill); overflow: hidden; }
 .tree-progress-fill { display: block; height: 100%; background: var(--green); }
-.group-progress { flex: 1 1 auto; max-width: 320px; }
-.group-actions { flex-wrap: wrap; }
+.group-bar-row { display: flex; align-items: center; gap: var(--sp-8); flex-wrap: wrap; border: 1px solid var(--line); border-radius: 8px; padding: var(--sp-8) var(--sp-8) var(--sp-8) var(--sp-12); background: var(--raised); }
+.group-bar-text { flex: 1 1 220px; min-width: 0; }
+.group-bar-text b { display: block; font-size: 13px; }
+.group-bar { height: 6px; border-radius: 3px; background: var(--line); display: flex; overflow: hidden; margin-top: 6px; }
+.group-seg { display: block; height: 100%; }
+.group-seg.is-merged { background: var(--violet); }
+.group-seg.is-ready { background: var(--green); }
+.group-seg.is-waits { background: var(--amber); }
+.group-actions { display: flex; align-items: center; gap: var(--sp-6); flex-wrap: wrap; }
+.group-more { position: relative; display: inline-block; }
+.group-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 20; min-width: 190px; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--pop); display: flex; flex-direction: column; gap: 2px; }
+.group-menu[hidden] { display: none; }
+.group-menu-item { justify-content: flex-start; text-align: left; white-space: nowrap; }
+.group-add { color: var(--muted); border-style: dashed; }
+.group-add:hover { color: var(--link); }
+.group-state { flex: 0 0 auto; margin-left: auto; font-size: var(--fs-sm); color: var(--muted); }
+.group-state.is-merged { color: var(--violet); }
+.group-state.is-ready { color: var(--green); }
+.group-state.is-waits { color: var(--amber-text); }
+.group-state.is-running { color: var(--blue); }
 .group-child { display: flex; align-items: center; gap: var(--sp-8); width: 100%; text-align: left; background: var(--raised); }
 .group-child .tree-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bulk-bar[hidden], .bulk-bar [hidden] { display: none; }

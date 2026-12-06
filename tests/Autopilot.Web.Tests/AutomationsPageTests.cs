@@ -278,7 +278,7 @@ public sealed class AutomationsPageTests
         Assert.False(v.GetProperty("nullText").GetBoolean());
         Assert.True(v.GetProperty("inPanel").GetBoolean());
         var templates = v.GetProperty("templates").EnumerateArray().Select(x => x.GetString()!).ToArray();
-        Assert.Equal(6, templates.Length);
+        Assert.Equal(7, templates.Length);
         Assert.All(templates, t => Assert.Equal("bt", t));
     }
 
@@ -422,6 +422,53 @@ public sealed class AutomationsPageTests
         Assert.Contains("autopilot schedule on stale-task-triage --project dev-autopilot", header, StringComparison.Ordinal);
         Assert.Contains("Monday at 09:00", header, StringComparison.Ordinal);
         Assert.Contains("$0.3-0.6 a week", header, StringComparison.Ordinal);
+    }
+
+    // Task 766: the template "GitHub intake" fills weekdays 08:00, Sonnet 5.5 and 10 minutes, and its text is the prompt doc.
+    [Fact]
+    public void The_GitHub_intake_template_fills_weekdays_0800_model_and_limit_and_matches_its_doc()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const m = await import('./automations-model.js');
+            console.log(JSON.stringify({ fill: m.templateFill('github-intake'), label: m.TEMPLATES.find(t => t.key === 'github-intake')?.label }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal("GitHub intake", v.GetProperty("label").GetString());
+        var fill = v.GetProperty("fill");
+        Assert.Equal("GitHub intake", fill.GetProperty("name").GetString());
+        Assert.Equal("weekdays", fill.GetProperty("repeat").GetString());
+        Assert.Equal("08:00", fill.GetProperty("at").GetString());
+        Assert.Equal("claude-sonnet-5-5", fill.GetProperty("model").GetString());
+        Assert.Equal(10, fill.GetProperty("timeLimitMinutes").GetInt32());
+        var prompt = fill.GetProperty("prompt").GetString()!;
+        var doc = File.ReadAllText(DocPath("docs/schedules/github-intake.md")).Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.Equal(prompt, doc[(doc.IndexOf("\n---\n", StringComparison.Ordinal) + 5)..].Trim().Replace("\n", " ", StringComparison.Ordinal));
+        Assert.Contains("autopilot intake github --project dev-autopilot", prompt, StringComparison.Ordinal);
+        Assert.Contains("blocked", prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Choosing_the_GitHub_intake_template_opens_the_form_with_weekdays_0800_model_and_10_minutes()
+    {
+        var api = Api.Replace("mcpServers: [], schedules };", "mcpServers: [], schedules: [] };", StringComparison.Ordinal);
+        Assert.NotEqual(Api, api);
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            find(view, e => e.tag === 'button' && e.attrs['data-template'] === 'github-intake')[0].listeners.click();
+            await flush();
+            const panel = find(view, e => has(e, 'auto-panel'))[0];
+            const byId = id => find(panel, e => e.attrs.id === id)[0];
+            console.log(JSON.stringify({
+              name: byId('auto-name').value, model: byId('auto-model').value, limit: byId('auto-limit').value,
+              at: byId('auto-at').value, prompt: text(byId('auto-prompt')),
+            }));
+            stop();
+            """, api);
+        if (r is not { } v) return;
+        Assert.Equal("GitHub intake", v.GetProperty("name").GetString());
+        Assert.Equal("claude-sonnet-5-5", v.GetProperty("model").GetString());
+        Assert.Equal("10", v.GetProperty("limit").GetString());
+        Assert.Equal("08:00", v.GetProperty("at").GetString());
+        Assert.Contains("autopilot intake github --project dev-autopilot", v.GetProperty("prompt").GetString(), StringComparison.Ordinal);
     }
 
     private static string DocPath(string relative)
