@@ -111,6 +111,21 @@ public sealed class GitClientLongPathsTests : IDisposable
         Assert.Equal(globalBefore, await ConfigAsync(_root, "--global", "--get-all", "core.longpaths"));
     }
 
+    [Fact]
+    public async Task EnsureLongPaths_reads_the_setting_once_per_client_and_a_new_client_reads_it_again()
+    {
+        var git = await CreateRepoAsync();
+        Assert.True(await git.EnsureLongPathsAsync(isWindows: true));
+
+        // Turned off by hand after the client saw it on: the same client does not start git to look again.
+        await GitAsync(git.RepositoryPath, "config", "--local", "core.longpaths", "false");
+        Assert.True(await git.EnsureLongPathsAsync(isWindows: true));
+        Assert.Equal("false", await ConfigAsync(git.RepositoryPath, "--local", "--get", "core.longpaths"));
+
+        Assert.True(await new GitClient(git.RepositoryPath).EnsureLongPathsAsync(isWindows: true));
+        Assert.Equal("true", await ConfigAsync(git.RepositoryPath, "--local", "--get", "core.longpaths"));
+    }
+
     // Bug #578: parallel pool runs wrote the setting on every worktree and raced for .git/config.lock.
     [Fact]
     public async Task EnsureLongPaths_does_not_write_when_the_setting_is_already_on_so_a_held_config_lock_does_not_fail_it()

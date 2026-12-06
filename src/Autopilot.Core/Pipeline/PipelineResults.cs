@@ -30,7 +30,8 @@ public sealed record ImplementResult(
     string Message,
     string? BranchName = null,
     string? Location = null,
-    GateDecision? Decision = null);
+    GateDecision? Decision = null,
+    AgentFailureKind? Kind = null);
 
 /// <summary>What one build or test command run after a slice gave: whether it passed and its output.</summary>
 public sealed record SliceCommandResult(bool Succeeded, string Output);

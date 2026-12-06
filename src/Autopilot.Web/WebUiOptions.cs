@@ -88,5 +88,5 @@ public sealed class WebUiOptions
         _cache = new Lazy<WorkItemCache>(() => new WorkItemCache(TrackerCacheTtl), LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
-    public string Version { get; init; } = "0.1.0";
+    public string Version { get; init; } = "1.0.0";
 }

@@ -134,7 +134,15 @@ public sealed record AgentRunRequest(
     /// </summary>
     IReadOnlyList<string>? ReadableFiles = null,
     /// <summary>Absolute folders outside the worktree the file tools may read and write (a scheduled prompt's extra write folders).</summary>
-    IReadOnlyList<string>? ExtraFolders = null);
+    IReadOnlyList<string>? ExtraFolders = null,
+    /// <summary>Extra environment for the child process, added after the allow-list. Null: none.</summary>
+    AgentEnvironment? Environment = null);
+
+/// <summary>
+/// What a run adds to its child's environment: a folder put first on PATH and the full path of the Autopilot program in
+/// the variable <c>AUTOPILOT</c> (a scheduled run calls the CLI of the build that runs it).
+/// </summary>
+public sealed record AgentEnvironment(string? PathPrefix, string? AutopilotPath, string? WorkspaceRoot = null);
 
 /// <summary>A stdio MCP server: the program and its arguments, one argv entry each.</summary>
 public sealed record McpServerSpec(string Command, IReadOnlyList<string> Args);
@@ -159,7 +167,20 @@ public sealed record AgentRunResult(
     TimeSpan Duration,
     string? Model,
     string? Error,
-    decimal? CostUsd = null);
+    decimal? CostUsd = null,
+    /// <summary>Why a run failed, when the runner knows. Null: only <see cref="Error"/> says, and the text checks apply.</summary>
+    AgentFailureKind? Kind = null);
+
+/// <summary>The typed reason of a failed agent run. Not the pool's <c>Autopilot.Core.Pool.FailureKind</c>.</summary>
+public enum AgentFailureKind
+{
+    UsageLimit,
+    Auth,
+    Timeout,
+    Protocol,
+    Policy,
+    Other,
+}
 
 public interface IAgentRunner
 {
@@ -221,7 +242,8 @@ public sealed record ReviewResult(
     IReadOnlyList<string> Findings,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Notes = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<DroppedFinding>? Dropped = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<DroppedFinding>? Dropped = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? PreExisting = null);
 
 /// <summary>The implementer's self-review. <paramref name="AcceptanceTestResults"/> is its status per acceptance test (null: none given).</summary>
 public sealed record SelfReview(string Summary, IReadOnlyList<string> TestsThatProveIt, IReadOnlyList<string> Doubts, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null);

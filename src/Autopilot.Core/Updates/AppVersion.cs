@@ -6,7 +6,7 @@ namespace Autopilot.Core.Updates;
 /// <summary>The version of this program: the number (for example 0.9.3) and the short commit it was built from, if known.</summary>
 public sealed record AppVersion(string Number, string? Commit)
 {
-    /// <summary>The number without a pre-release part: 0.1.0 for 0.1.0-main.1234.</summary>
+    /// <summary>The number without a pre-release part: 1.0.0 for 1.0.0-main.1234.</summary>
     public string BaseNumber => Number.Split('-', 2)[0];
 
     /// <summary>"0.9.3 (abc1234)", or just the number when the commit is unknown.</summary>

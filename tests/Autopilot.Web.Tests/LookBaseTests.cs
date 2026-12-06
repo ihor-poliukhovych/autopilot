@@ -62,7 +62,7 @@ public sealed class LookBaseTests
     public void Fonts_are_Overpass_served_from_the_app_with_the_Sep_face_first()
     {
         var css = Css();
-        Assert.Contains("@font-face { font-family: \"Sep\"; src: local(\"Segoe UI\"), local(\"Arial\"), local(\"Helvetica\"); font-weight: 100 900; unicode-range: U+00B7; }", css);
+        Assert.Contains("@font-face { font-family: \"Sep\"; src: local(\"Segoe UI\"), local(\"Arial\"), local(\"Helvetica\"); font-weight: 100 900; unicode-range: U+0060, U+00A8, U+00B4, U+00B7; }", css);
         Assert.Matches(@"--sans: Sep, Overpass, ""Segoe UI"", system-ui, sans-serif;", css);
         Assert.Matches(@"--mono: ""Overpass Mono"", ", css);
         Assert.Contains("font: 14px/1.5 var(--sans)", Rule(css, "body"));

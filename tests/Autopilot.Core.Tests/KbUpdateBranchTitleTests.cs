@@ -19,6 +19,12 @@ public sealed class KbUpdateBranchTitleTests
     }
 
     [Fact]
+    public void An_id_conventional_project_gets_no_id_on_the_knowledge_base_title()
+    {
+        Assert.Equal("docs(kb): knowledge base updates", Title(CommitStyles.IdConventional));
+    }
+
+    [Fact]
     public void A_plain_project_keeps_the_title_template()
     {
         Assert.Equal("[autopilot] Knowledge base updates", Title(CommitStyles.Plain));

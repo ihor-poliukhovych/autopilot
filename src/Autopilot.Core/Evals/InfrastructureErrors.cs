@@ -58,6 +58,29 @@ public static class InfrastructureErrors
     }
 
     /// <summary>
+    /// The reason of a failed run: the kind when it says (usage limit, sign-in, policy hook are infrastructure; timeout and
+    /// protocol are not), the text check when the kind is null or Other.
+    /// </summary>
+    public static string? ClassifyRun(AgentRunResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return ClassifyKind(result.Kind, result.Error);
+    }
+
+    /// <summary>Same as <see cref="ClassifyRun"/> for a kind and message that travelled apart from the run result.</summary>
+    public static string? ClassifyKind(AgentFailureKind? kind, string? error)
+    {
+        return kind switch
+        {
+            AgentFailureKind.UsageLimit => UsageLimit.Reason,
+            AgentFailureKind.Auth => NotSignedIn,
+            AgentFailureKind.Policy => Classify("the policy hook did not run"),
+            AgentFailureKind.Timeout or AgentFailureKind.Protocol => null,
+            _ => Classify(error),
+        };
+    }
+
+    /// <summary>
     /// True when <paramref name="reason"/> (a reason this class gave) is about the Claude Code account: a usage limit
     /// or a lost sign-in. Signing in with another account can end such a pause.
     /// </summary>

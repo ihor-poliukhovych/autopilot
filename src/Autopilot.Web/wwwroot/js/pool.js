@@ -91,7 +91,7 @@ export async function render({ view, key, rest = [] }) {
   let items = [];
   let status = null;
   let pipelineName = '';
-  get(`${base(key)}/pipelines`).then(c => { pipelineName = c.currentName || ''; if (status) dashView(); },() => { /* the header shows no pipeline */ });
+  get(`${base(key)}/pipelines`).then(c => { pipelineName = c.currentName || ''; if (status) dashView(); },() => { /* the meta line shows no pipeline */ });
   let counts = null;
   let showAllRows = false;
   let showAllEvents = false;

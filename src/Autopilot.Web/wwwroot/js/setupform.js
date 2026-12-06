@@ -4,6 +4,7 @@ import { h, clear, put, field, badge, toast, busy } from './dom.js';
 import { contextPicker } from './contextpicker.js';
 import { pipelineField } from './pipelinechoice.js';
 import { notWritableText } from './writablepaths.js';
+import { pipelineField } from './pipelinechoice.js';
 
 const getPath = (obj, path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), obj);
 function setPath(obj, path, value) {

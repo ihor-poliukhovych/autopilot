@@ -136,6 +136,15 @@ public sealed class ParkCodeTests : IDisposable
     }
 
     [Fact]
+    public void A_merge_check_that_timed_out_is_an_infrastructure_park()
+    {
+        var reason = "Build or tests failed after merging task 7 into integration/x; the merge was undone. "
+            + Autopilot.Core.Facts.GateTimeout.Message(TimeSpan.FromMinutes(120), "the merged branch (test)");
+
+        Assert.Equal(ParkCode.MergeUndoneInfrastructure, ParkCodes.Infer(reason));
+    }
+
+    [Fact]
     public void Migration_025_keeps_a_code_that_is_already_set()
     {
         using var connection = new Ws(_temp).Open();

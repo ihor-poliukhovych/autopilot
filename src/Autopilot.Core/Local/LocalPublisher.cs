@@ -167,6 +167,13 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             AppendList(text, noted.Notes!);
         }
 
+        if (evidence.Review is { PreExisting.Count: > 0 } older)
+        {
+            text.AppendLine("### Pre-existing problems (not blocking)");
+            text.AppendLine();
+            AppendList(text, older.PreExisting!);
+        }
+
         if (evidence.Review is { Dropped.Count: > 0 } withDropped)
         {
             text.AppendLine("### Reviewer findings dropped by code (not posted)");

@@ -600,6 +600,8 @@ public sealed class PoolRunner(
         var putBack = new System.Collections.Concurrent.ConcurrentQueue<(string Id, long Seq)>();
         var startedSeq = new System.Collections.Concurrent.ConcurrentDictionary<string, long>(StringComparer.Ordinal);
         long seq = 0;
+        // The time each task was last seen added to the queue, to notice a task a person put back.
+        var queuedAt = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
         var recheckTask = Task.CompletedTask;
         var recheckAgain = false;
 
@@ -644,6 +646,28 @@ public sealed class PoolRunner(
                 else if (PoolStateStore.IsPersonPause(pausedNow))
                 {
                     pauseResumable = false;
+                }
+            }
+
+            // A task this run already handled that is back in the queue with a newer time was put back by a person
+            // ("pool unpark", "pool add"): it is taken like a put-back of the master. One still parked stays for a person.
+            var readded = new List<string>();
+            foreach (var entry in pool.List())
+            {
+                if (queuedAt.TryGetValue(entry.WorkItemId, out var seenAt) && entry.AddedAt > seenAt && handled.Contains(entry.WorkItemId))
+                {
+                    readded.Add(entry.WorkItemId);
+                }
+
+                queuedAt[entry.WorkItemId] = entry.AddedAt;
+            }
+
+            if (readded.Count > 0)
+            {
+                var parkedNow = state?.Parked().Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal) ?? [];
+                foreach (var again in readded.Where(r => !parkedNow.Contains(r)))
+                {
+                    putBack.Enqueue((again, Interlocked.Increment(ref seq)));
                 }
             }
 
@@ -1756,7 +1780,7 @@ public sealed class PoolRunner(
                     || (result.Outcome == ImplementOutcome.NotReady && InfrastructureErrors.Classify(result.Message) is not null))
                 {
                     // The agent ended in an error: say so on the task and in the events, and never count it as worked.
-                    var failure = AgentFailure.Describe(result.Message);
+                    var failure = AgentFailure.Describe(result.Message, result.Kind);
 
                     // A usage limit pauses the pool; it is not a failure of the task or the run, and the pause event says it.
                     if (!(unattended && failure.Reason == UsageLimit.Reason))
@@ -1768,7 +1792,7 @@ public sealed class PoolRunner(
                     if (failure.Environment)
                     {
                         // Not signed in, claude missing, usage limit: every task would fail the same way, so the run stops once.
-                        return InfrastructurePause(result.Message, config) ?? Pause(id, failure.Reason, config);
+                        return InfrastructurePause(result.Message, config, result.Kind) ?? Pause(id, failure.Reason, config);
                     }
                 }
 
@@ -2253,9 +2277,10 @@ public sealed class PoolRunner(
         // A usage limit or a lost sign-in is not the task's fault, whichever agent (triage, implementer, master) met
         // it: the task stays queued, no retry is used, and the pool pauses until the reset time in the message (or
         // the configured minutes). Null when the message is not an infrastructure error.
-        Processed? InfrastructurePause(string? message, PoolConfig config) =>
-            InfrastructureErrors.Classify(message) is { } reason
-                ? Pause(id, reason, config, UsageLimit.IsUsageLimit(message) ? UsageLimit.ParseResetTime(message, _options.Clock) : null)
+        // The kind of the failing run, when it reached here, decides first; a null kind falls back to the text check.
+        Processed? InfrastructurePause(string? message, PoolConfig config, AgentFailureKind? kind = null) =>
+            InfrastructureErrors.ClassifyKind(kind, message) is { } reason
+                ? Pause(id, reason, config, kind == AgentFailureKind.UsageLimit || UsageLimit.IsUsageLimit(message) ? UsageLimit.ParseResetTime(message, _options.Clock) : null)
                 : null;
 
         // Task 745: the pool master gave no answer on any try. Not the task's fault: the pool pauses as for infrastructure

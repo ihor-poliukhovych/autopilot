@@ -1,9 +1,10 @@
 /* Autopilot UI. One file: fonts and tokens first, then base, shell, components, pages. The look (D-050):
    docs/knowledge/ui/look-base.md lists every shared class and token; docs/ui-tokens.md the contrast checks. */
 
-/* Overpass draws the middle dot (U+00B7) with zero width, so "Implement · Gate" collapses. This face gives that one
-   character the width of Segoe UI / Arial; it comes FIRST in every proportional stack (var(--sans)). */
-@font-face { font-family: "Sep"; src: local("Segoe UI"), local("Arial"), local("Helvetica"); font-weight: 100 900; unicode-range: U+00B7; }
+/* Overpass draws the backtick (U+0060), diaeresis (U+00A8), acute (U+00B4) and middle dot (U+00B7) with zero width, so
+   "Implement · Gate" collapses and "`autopilot init`" shows as "àutopilot inìt". This face gives those characters the
+   width of Segoe UI / Arial; it comes FIRST in every proportional stack (var(--sans)). */
+@font-face { font-family: "Sep"; src: local("Segoe UI"), local("Arial"), local("Helvetica"); font-weight: 100 900; unicode-range: U+0060, U+00A8, U+00B4, U+00B7; }
 /* Overpass and Overpass Mono, latin subset, variable weight (one file per family), served by the app: the content policy
    allows no outside fonts. Licence: fonts/OFL.txt (SIL Open Font License 1.1). An installed copy is used first. */
 @font-face { font-family: "Overpass"; src: local("Overpass"), url("fonts/overpass-latin.woff2") format("woff2"); font-weight: 400 800; font-display: swap; }
@@ -930,9 +931,18 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .substeps .sub.paused .sdot { background: var(--amber); border-color: var(--amber); }
 .substeps .sub.off { background: none; border: 1px dashed var(--track); font-style: italic; }
 .substeps .sub.pulse .sdot { animation: dot-pulse 1.6s ease-out infinite; }
-.substeps .sretry { font-style: normal; opacity: .75; }
-.substeps .stime { font-size: 10.5px; white-space: nowrap; }
-@media (prefers-reduced-motion: reduce) { .substeps .sub.pulse .sdot, .stepper .stage.current .node { animation: none; } }
+/* A stage that ran several attempts: a header per attempt shaped like a sub-step pill, with the arrow in the place of the
+   dot and the colour of how the attempt ended (no reason: open the attempt to see it). The pills of a folded attempt are hidden. */
+.substeps .attempt { list-style: none; }
+.substeps .attempt-head { position: relative; display: block; width: 100%; min-height: 0; height: auto; margin-top: 4px; padding: 2px 8px 2px 19px; border: 0; border-radius: 10px; background: var(--raised); color: var(--muted); font-size: 11.5px; font-weight: 600; line-height: 1.4; text-align: left; white-space: normal; cursor: pointer; }
+.substeps .attempt:first-child .attempt-head { margin-top: 0; }
+.substeps .attempt-head:hover:not(:disabled) { border-color: transparent; filter: brightness(1.15); }
+.substeps .attempt-head.done { color: var(--text); }
+.substeps .attempt-head.current { background: color-mix(in srgb, var(--green) 16%, transparent); color: var(--green); }
+.substeps .attempt-head.problem { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); }
+.substeps .attempt-head.paused { background: var(--amber-soft); color: var(--amber-text); }
+.substeps .attempt-chevron { position: absolute; left: 4px; top: 2px; width: 11px; font-size: 10px; text-align: center; }
+.substeps .attempt-text { min-width: 0; overflow-wrap: break-word; }
 /* questions: one line per answered question, the open one expanded in amber */
 .qa { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .qa li { display: grid; grid-template-columns: 16px minmax(0, 1.1fr) minmax(0, 1fr) 92px; gap: 10px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--line-soft); font-size: 13px; }
@@ -1066,6 +1076,15 @@ a.pool-chip { text-decoration: underline; }
 .pipeline-steps { margin: 0; padding-left: 1.4em; color: var(--text); font-size: var(--fs-sm); }
 .pipeline-steps li::marker { color: var(--faint); font-variant-numeric: tabular-nums; }
 .pool-meta > li:has(.pool-branch) { white-space: normal; }
+.pool-pipeline { color: var(--text); font-weight: 600; }
+
+/* Pipeline choice (task 459): one select, the description and the ordered steps read only under it. Tokens only, so light and dark follow the theme. */
+.pipeline-choice { display: grid; gap: var(--sp-8); }
+.pipeline-choice select { min-height: var(--h-control); }
+.pipeline-details { display: grid; gap: var(--sp-8); padding: var(--sp-8) var(--sp-12); background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-panel); }
+.pipeline-desc { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+.pipeline-steps { margin: 0; padding-left: 1.4em; color: var(--text); font-size: var(--fs-sm); }
+.pipeline-steps li::marker { color: var(--faint); font-variant-numeric: tabular-nums; }
 .pool-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .pool-actions .pool-run-hint { margin: 0; }
 .pool-notices { display: flex; flex-direction: column; gap: 8px; }

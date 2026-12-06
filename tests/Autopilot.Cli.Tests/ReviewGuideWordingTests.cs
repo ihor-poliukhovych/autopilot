@@ -9,6 +9,7 @@ using Autopilot.Core.Pipeline;
 namespace Autopilot.Cli.Tests;
 
 /// <summary>The optional model wording of the review guide: its text appears, the files stay as code chose them, and any failure falls back.</summary>
+[Trait("Category", "E2E")]
 public sealed class ReviewGuideWordingTests
 {
     private sealed class PassingFacts : IGateFactsCollector
