@@ -1493,3 +1493,19 @@ the folder is read only after it is built and deleted when the host ends.
 Consequences: a test workspace writes no journal file, and the tasks page tests copy about 115 files once per host
 instead of per test. Other Web test classes still copy a few modules per test. A test that needs the real journal
 behaviour must turn the switch off in the `ProcessState` collection and restore it.
+
+## D-101 Git reads run in-process with libgit2; git.exe keeps every write (accepted, 2026-12-06)
+
+Context: `GitClient` started one `git.exe` per operation, 80 to 600 ms each on the Windows computer that runs the pool;
+one run of the CLI tests started 11,917 git processes and one pipeline run 41 of its own. Measurements are in
+`docs/knowledge/pipeline/git-reads-in-process.md`.
+
+Decision: ref, commit, tree, config and repository-root reads in `GitClient` run in-process with LibGit2Sharp, opening
+the repository for each read; worktrees, add, reset, status, commit, merge, diff, fetch and push stay on `git.exe`.
+A repository libgit2 cannot open, and any read that fails in libgit2, is answered by `git.exe`. A fetch from a remote
+that is not configured returns git's error line without starting git. The full record is ADR 0047.
+
+Consequences: the CLI tests start 7,356 git processes instead of 11,917 and a pipeline test 20 of its own instead of
+41; reads are the cheap calls, so the time saved is smaller than the count. Autopilot ships libgit2's native library
+(GPLv2 with the linking exception). `worktree prune` after each remove stays: it also clears worktrees deleted outside
+git, and the pool reuses worktree paths.
