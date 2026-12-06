@@ -162,7 +162,7 @@ public sealed class SettingsModelTests
         Assert.Equal(["advanced"], Strings(naming.GetProperty("dirty")));
         Assert.Equal("x/{id}", naming.GetProperty("sent").GetString());
         Assert.NotEqual("x/{id}", naming.GetProperty("generalSent").GetString());
-        Assert.Equal(["general", "build", "access", "tasks", "pool", "agent", "context", "advanced"], Strings(r.GetProperty("ids")));
+        Assert.Equal(["general", "build", "access", "tasks", "pool", "releases", "agent", "context", "advanced"], Strings(r.GetProperty("ids")));
     }
 
     [Fact]

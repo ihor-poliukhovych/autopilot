@@ -54,6 +54,9 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
     public static IReadOnlyList<AtResult> BlockingResults(Evidence evidence) =>
         (evidence.AcceptanceTestResults ?? []).Where(r => r.Status is AtStatus.Failed or AtStatus.NotCovered).ToList();
 
+    /// <summary>Who merges. <c>merge.by</c> accepts only "human" (config check), so the draft always says so.</summary>
+    public const string MergedByLine = "- Merged by: a person";
+
     public static string PullRequestText(PublishRequest request)
     {
         var item = request.WorkItem;
@@ -70,6 +73,7 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
         text.AppendLine($"- Work item: {item.Id}");
         text.AppendLine($"- Branch: `{request.BranchName}`");
         text.AppendLine($"- Patch: `change.patch` in this folder");
+        text.AppendLine(MergedByLine);
         text.AppendLine();
 
         text.Append(ReviewGuide.Render(request.Diff, request.Decision, evidence, request.ReviewGuideWording, request.RiskPaths, request.TestPaths));
@@ -163,6 +167,35 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             AppendList(text, noted.Notes!);
         }
 
+        if (evidence.Review is { Dropped.Count: > 0 } withDropped)
+        {
+            text.AppendLine("### Reviewer findings dropped by code (not posted)");
+            text.AppendLine();
+            text.AppendLine("Kept for measurement. They had no evidence, were style-only or speculative, repeated another finding, or went over the limit of 5 per round. The verdict above is the reviewer's own.");
+            text.AppendLine();
+            AppendList(text, withDropped.Dropped!.Select(d => $"{d.Finding} (dropped: {d.Reason})").ToList());
+        }
+
+        if (evidence.SecondOpinion is { } second)
+        {
+            text.AppendLine("## Second opinion (advice only)");
+            text.AppendLine();
+            text.AppendLine($"Read by a second reviewer on the model `{second.Model}`. It is advice: it did not change the verdict above and it did not touch any file.");
+            text.AppendLine();
+            if (second.Findings.Count == 0)
+            {
+                text.AppendLine("It found nothing to report.");
+                text.AppendLine();
+            }
+            else
+            {
+                AppendList(text, second.Findings.Select(f => $"`{f.File}:{f.Line}`: {f.Text}"
+                    + (string.IsNullOrWhiteSpace(f.Scenario) ? string.Empty : $" Fails when: {f.Scenario}")
+                    + (string.IsNullOrWhiteSpace(f.RuleId) ? string.Empty : $" Rule: {f.RuleId}.")
+                    + (string.IsNullOrWhiteSpace(f.Fix) ? string.Empty : $" Fix: {f.Fix}")).ToList());
+            }
+        }
+
         text.AppendLine("## Gate result");
         text.AppendLine();
         text.AppendLine(request.Decision.Outcome == GateOutcome.Passed ? "Passed." : "Rejected.");
@@ -179,6 +212,14 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             text.AppendLine("Collected by the gate itself on clean checkouts; full facts in `gate.json`.");
             text.AppendLine();
             text.Append(report.FactsTable());
+        }
+
+        if (Evals.LabNote.Line(request.Diff) is { } lab)
+        {
+            text.AppendLine("## Lab");
+            text.AppendLine();
+            text.AppendLine(lab);
+            text.AppendLine();
         }
 
         text.AppendLine("## Waiting for a person");

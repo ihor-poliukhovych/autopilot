@@ -3,6 +3,7 @@ using Microsoft.Extensions.Time.Testing;
 using System.Text.Json;
 using Autopilot.Core.Config;
 using Autopilot.Core.Evals;
+using Autopilot.Core.Gate;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
@@ -50,6 +51,18 @@ internal sealed class FakeMaster : IPoolMaster
         lock (Verified) { Verified.Add(question.WorkItemId); }
         return Task.FromResult(Verify(question));
     }
+
+    /// <summary>The final outcome of a used-up budget (task 748); a person by default.</summary>
+    public Func<BudgetEndQuestion, BudgetEndAnswer> BudgetEnd { get; set; } =
+        _ => new BudgetEndAnswer(BudgetOutcomes.Person, "A person should look at this task.");
+
+    public List<BudgetEndQuestion> BudgetAsked { get; } = [];
+
+    public Task<BudgetEndAnswer> DecideBudgetEndAsync(BudgetEndQuestion question, CancellationToken ct)
+    {
+        lock (BudgetAsked) { BudgetAsked.Add(question); }
+        return Task.FromResult(BudgetEnd(question));
+    }
 }
 
 /// <summary>The tasks and the repository as a script.</summary>
@@ -86,10 +99,22 @@ internal sealed class FakeTasks : IPoolTasks
     /// <summary>An error the source throws when the pool touches this task (a locked worktree, for example).</summary>
     public Dictionary<string, Exception> Faults { get; } = [];
 
+    /// <summary>How many times the fault of a task is thrown before it is gone; without an entry, every time.</summary>
+    public Dictionary<string, int> FaultTimes { get; } = [];
+
     public Task<string?> ReleaseLeftoversAsync(string id, CancellationToken ct)
     {
         if (Faults.TryGetValue(id, out var fault))
         {
+            if (FaultTimes.TryGetValue(id, out var left))
+            {
+                FaultTimes[id] = left - 1;
+                if (left <= 1)
+                {
+                    Faults.Remove(id);
+                }
+            }
+
             throw fault;
         }
 
@@ -181,6 +206,38 @@ internal sealed class FakeTasks : IPoolTasks
         return Task.FromResult("#bug" + Bugs.Count);
     }
 
+    /// <summary>Task 748: the subtasks a split created, the texts a rewrite wrote and the tasks closed as won't-do.</summary>
+    public List<(string Parent, BudgetSubtask Subtask, string Id)> Subtasks { get; } = [];
+
+    public List<string> Closed { get; } = [];
+
+    public Task<IReadOnlyList<string>?> SplitAsync(string id, IReadOnlyList<BudgetSubtask> subtasks, CancellationToken ct)
+    {
+        var ids = new List<string>();
+        foreach (var subtask in subtasks)
+        {
+            var child = "s" + (Subtasks.Count + 1);
+            Subtasks.Add((id, subtask, child));
+            ids.Add(child);
+        }
+
+        return Task.FromResult<IReadOnlyList<string>?>(ids);
+    }
+
+    public Task<bool> RewriteAsync(string id, string title, string body, CancellationToken ct)
+    {
+        var old = Infos.TryGetValue(id, out var info) ? info : new PoolTaskInfo("Task " + id, "Body of " + id, ["src/" + id + "/**"], []);
+        Infos[id] = old with { Title = title, Body = body };
+        return Task.FromResult(true);
+    }
+
+    public Task<bool> CloseAsync(string id, string reason, CancellationToken ct)
+    {
+        Closed.Add(id);
+        Gone.Add(id);
+        return Task.FromResult(true);
+    }
+
     public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null)
     {
         merging?.Invoke();
@@ -223,6 +280,7 @@ public sealed class PoolUnattendedTests : IDisposable
             new PoolRunOptions
             {
                 Config = () => _config,
+                RiskPaths = () => _riskPaths,
                 Master = _master,
                 Tasks = _tasks,
                 State = _state,
@@ -231,10 +289,15 @@ public sealed class PoolUnattendedTests : IDisposable
                 UsagePercent = usage,
                 Until = until,
                 PollInterval = TimeSpan.FromMilliseconds(20),
+                Wait = (wait, _) => { lock (_waits) { _waits.Add(wait); } return Task.CompletedTask; },
+                Jitter = () => 0,
             });
 
+    // The free pauses the pool waited (task 745); a test never waits on a sleep.
+    private readonly List<TimeSpan> _waits = [];
+
     private Task<PoolRunResult> RunAsync(Func<string, Task<ImplementResult>> implement, int? limit = null, Func<double?>? usage = null, TimeOnly? until = null) =>
-        Runner(implement, usage, until).RunAsync(limit, Path.Combine(_temp, "report"), CancellationToken.None);
+        Runner(implement, usage, until).RunAsync(limit, Path.Combine(_temp, "report"), CancellationToken.None).NotCrashedAsync();
 
     private void Add(params string[] ids)
     {
@@ -337,6 +400,185 @@ public sealed class PoolUnattendedTests : IDisposable
         Assert.Equal(["1"], _master.Asked);
         Assert.Contains("Answer: option 2 (pool master)", Assert.Single(_tasks.Answers).Text, StringComparison.Ordinal);
         Assert.Equal(4, result.AgentRuns); // triage, master, triage, implement
+    }
+
+    [Fact]
+    public async Task A_master_pick_of_option_2_reaches_the_second_triage_as_a_fact_and_the_task_is_agent_ready()
+    {
+        Add("1");
+        _tasks.State["1"] = new PoolTriage(PoolTriageState.NeedsHuman, "Which backoff?") { Options = ["fixed", "exponential"], Recommended = 1 };
+        _tasks.Retriage = id => _tasks.Answers.Any(a => a.Id == id && a.Text.Contains("Decided (pool master): option 2 — exponential", StringComparison.Ordinal))
+            ? new PoolTriage(PoolTriageState.AgentReady, "Clear now.")
+            : new PoolTriage(PoolTriageState.NeedsHuman, "The answer is not a fact.");
+        MasterQuestion? seen = null;
+        _master.Answer = q => { seen = q; return new MasterAnswer(true, 2, string.Empty, "Easy to change.", PoolCategories.Other, true); };
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Single(result.Done);
+        Assert.Empty(result.Parked);
+        Assert.Empty(_state.Parked());
+        Assert.Equal(["fixed", "exponential"], seen!.Options);
+        Assert.Equal(1, seen.Recommended);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(null)]
+    public async Task A_master_option_outside_the_list_counts_as_no_answer(int? option)
+    {
+        Add("1");
+        _tasks.State["1"] = new PoolTriage(PoolTriageState.NeedsHuman, "Which backoff?") { Options = ["fixed", "exponential"], Recommended = 1 };
+        _master.Answer = _ => new MasterAnswer(true, option, "Use exponential.", "Fine.", PoolCategories.Other, true);
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Empty(_tasks.Answers);
+        Assert.Empty(_tasks.Triaged);
+        Assert.Empty(result.Done);
+        Assert.Contains("did not decide", Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+    }
+
+    // ---------- the default instead of a park (Autopilot mode, ADR 0036) ----------
+
+    private IReadOnlyList<string> _riskPaths = [];
+
+    // The master picks option 2 and the second triage still says needs-human; the question's safe default is option 1.
+    private void StillNeedsHumanAfterTheAnswer(string id = "1", string? topic = null, string body = "Body", PathSource source = PathSource.Triage)
+    {
+        _tasks.Infos[id] = new PoolTaskInfo("Backoff", body, ["src/" + id + "/**"], [], Topic: topic, PathSource: source);
+        _tasks.State[id] = new PoolTriage(PoolTriageState.NeedsHuman, "Which backoff?") { Options = ["fixed", "exponential"], Recommended = 1 };
+        _tasks.Retriage = _ => new PoolTriage(PoolTriageState.NeedsHuman, "Which backoff?") { Options = ["fixed", "exponential"], Recommended = 1 };
+        _master.Answer = _ => new MasterAnswer(true, 2, string.Empty, "Easy to change.", PoolCategories.Other, true);
+    }
+
+    private void AutopilotModeOn() => new WorkspaceSettings(_workspace).SetAutopilotMode(true);
+
+    [Fact]
+    public async Task In_autopilot_mode_a_task_that_is_still_needs_human_gets_the_default_option_and_is_not_parked()
+    {
+        AutopilotModeOn();
+        Add("1");
+        StillNeedsHumanAfterTheAnswer();
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Single(result.Done);
+        Assert.Empty(result.Parked);
+        Assert.Empty(_state.Parked());
+        Assert.Contains(_tasks.Answers, a => a.Text.StartsWith("Assumed (pool master): option 1 — fixed", StringComparison.Ordinal));
+        var decision = Assert.Single(_state.Decisions(), d => d.SelfAnsweredForHuman);
+        Assert.Equal(DecisionKinds.Answer, decision.Kind);
+        Assert.Equal("option 1 — fixed", decision.Answer);
+        Assert.DoesNotContain(result.Parked, p => p.Reason.Contains(ParkTexts.StillNotReadyPrefix, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task With_autopilot_mode_off_a_task_that_is_still_needs_human_parks_as_before()
+    {
+        Add("1");
+        StillNeedsHumanAfterTheAnswer();
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Empty(result.Done);
+        Assert.StartsWith(ParkTexts.StillNotReadyPrefix, Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(_tasks.Answers, a => a.Text.Contains("Assumed (pool master)", StringComparison.Ordinal));
+        Assert.DoesNotContain(_state.Decisions(), d => d.SelfAnsweredForHuman);
+    }
+
+    [Theory]
+    [InlineData("contracts")]
+    [InlineData("stored-data")]
+    [InlineData("rules")]
+    [InlineData("settings")]
+    [InlineData("secrets")]
+    [InlineData("paid")]
+    public async Task In_autopilot_mode_an_always_a_person_category_gets_no_default(string topic)
+    {
+        AutopilotModeOn();
+        Add("1");
+        StillNeedsHumanAfterTheAnswer(topic: topic);
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Empty(result.Done);
+        Assert.Single(_state.Parked());
+        Assert.DoesNotContain(_tasks.Answers, a => a.Text.Contains("Assumed (pool master)", StringComparison.Ordinal));
+        Assert.DoesNotContain(_state.Decisions(), d => d.Answer.StartsWith("option 1", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_category_in_stayHuman_gets_no_default()
+    {
+        AutopilotModeOn();
+        _state.SetOverride(new PoolOverride(null, null, null, null, null, ["other"]));
+        Add("1");
+        StillNeedsHumanAfterTheAnswer(topic: PoolCategories.Other);
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Empty(result.Done);
+        Assert.DoesNotContain(_tasks.Answers, a => a.Text.Contains("Assumed (pool master)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_security_question_filed_as_other_gets_no_default_even_in_autopilot_mode()
+    {
+        AutopilotModeOn();
+        Add("1");
+        StillNeedsHumanAfterTheAnswer(topic: PoolCategories.Other, body: "Change how the login checks the password.");
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Empty(result.Done);
+        Assert.StartsWith(ParkTexts.StillNotReadyPrefix, Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(_tasks.Answers, a => a.Text.Contains("Assumed (pool master)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_task_on_a_risk_path_gets_no_default_even_in_autopilot_mode()
+    {
+        AutopilotModeOn();
+        _riskPaths = ["src/1/**"];
+        Add("1");
+        StillNeedsHumanAfterTheAnswer(topic: PoolCategories.Other);
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Empty(result.Done);
+        Assert.StartsWith(ParkTexts.StillNotReadyPrefix, Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(_tasks.Answers, a => a.Text.Contains("Assumed (pool master)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Undo_of_a_default_applied_decision_reopens_the_question_and_parks_the_task_again()
+    {
+        AutopilotModeOn();
+        Add("1");
+        StillNeedsHumanAfterTheAnswer();
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+        var decision = Assert.Single(SelfAnsweredAudit.List(_state), d => d.Answer.StartsWith("option 1", StringComparison.Ordinal));
+
+        Assert.True(SelfAnsweredAudit.Undo(_state, _pool, null, decision.Id, "me", _clock.GetUtcNow()));
+
+        Assert.NotNull(_state.Decision(decision.Id)!.RevertedAt);
+        Assert.DoesNotContain(SelfAnsweredAudit.List(_state), d => d.Id == decision.Id);
+        Assert.Single(_state.Parked());
+        Assert.Contains(_pool.List(), e => e.WorkItemId == "1");
+    }
+
+    [Fact]
+    public void Retracting_the_answers_also_removes_the_assumption_block()
+    {
+        var body = "Task text.\n\n" + MasterGuard.AssumedLine(1, ["fixed", "exponential"], "Safe default.") + "\n\nA person's line.";
+
+        var retracted = MasterGuard.RetractAnswers(body);
+
+        Assert.DoesNotContain("Assumed (pool master)", retracted, StringComparison.Ordinal);
+        Assert.DoesNotContain("Safe default", retracted, StringComparison.Ordinal);
+        Assert.Contains("A person's line.", retracted, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -509,25 +751,121 @@ public sealed class PoolUnattendedTests : IDisposable
     }
 
     [Fact]
-    public async Task A_master_that_does_not_decide_parks_the_task_and_the_decision_limit_is_kept()
+    public async Task At_the_decision_limit_the_task_waits_in_the_queue_and_gets_its_decision_when_the_window_moves()
     {
+        // Task 747 acceptance: limit 2, three questions. The third waits, is never parked, and is answered once the
+        // first decision has left the window.
         Add("1", "2", "3");
         foreach (var id in new[] { "1", "2", "3" })
         {
             _tasks.Questions[id] = "Sort by name or by date?";
         }
 
-        _config = _config with { Master = new PoolMasterConfig { MaxDecisionsPerRun = 1 } };
-        _master.Answer = q => q.WorkItemId == "1"
-            ? new MasterAnswer(true, 1, "By name.", "Fine.", PoolCategories.Other, true)
-            : new MasterAnswer(false, null, string.Empty, "unclear", PoolCategories.Other, true);
+        _config = _config with { Master = new PoolMasterConfig { MaxDecisions = 2, DecisionWindowHours = 6 } };
+        _master.Answer = _ => new MasterAnswer(true, 1, "By name.", "Fine.", PoolCategories.Other, true);
         var seen = new HashSet<string>();
+        var run = RunAsync(id => Task.FromResult(seen.Add(id) ? Result(id, ImplementOutcome.NotReady, "needs-human") : Result(id, ImplementOutcome.Published)));
 
-        var result = await RunAsync(id => Task.FromResult(seen.Add(id) ? Result(id, ImplementOutcome.NotReady, "needs-human") : Result(id, ImplementOutcome.Published)));
+        var held = await WaitForSlotAsync("3", d => d.StartsWith(PoolDecisionLimit.WaitPrefix, StringComparison.Ordinal), run);
+        Assert.Contains("2 decisions in 6 h", held, StringComparison.Ordinal);
+        Assert.Equal(["1", "2"], _master.Asked);
+        Assert.Empty(_state.Parked());
+        Assert.Contains("3", _pool.List().Select(e => e.WorkItemId));
+        var waits = PoolWaiting.Classify("3", "needs an answer", null, _state.Slots().Single(s => s.WorkItemId == "3"), null, true);
+        Assert.Equal(PoolWaitGroup.Pool, waits.Group);
+        Assert.Equal(PoolWaitCodes.DecisionLimit, waits.Code);
 
-        Assert.Equal(["1"], result.Done.Select(d => d.WorkItemId));
-        Assert.Equal(["2", "3"], _state.Parked().Select(p => p.WorkItemId).Order());
-        Assert.Single(_state.Decisions());
+        _clock.Advance(TimeSpan.FromHours(6) + TimeSpan.FromMinutes(1));
+        var result = await run;
+
+        Assert.Equal(["1", "2", "3"], result.Done.Select(d => d.WorkItemId).Order(StringComparer.Ordinal));
+        Assert.Empty(result.Parked);
+        Assert.Empty(_state.Parked());
+        Assert.Equal(3, _state.Decisions().Count);
+        Assert.DoesNotContain(_state.Decisions(), d => d.Reason.Contains("decisions in this run", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_window_holds_across_runs_and_a_held_task_and_its_dependent_stay_queued()
+    {
+        Add("1", "2", "3");
+        _tasks.Questions["1"] = "Sort by name or by date?";
+        _tasks.Questions["2"] = "Sort by name or by date?";
+        _tasks.Infos["3"] = new PoolTaskInfo("Task 3", "Body of 3", ["src/3/**"], ["2"]);
+        _config = _config with { Master = new PoolMasterConfig { MaxDecisions = 1, DecisionWindowHours = 6 } };
+        _master.Answer = _ => new MasterAnswer(true, 1, "By name.", "Fine.", PoolCategories.Other, true);
+        var seen = new HashSet<string>();
+        Task<ImplementResult> Implement(string id) =>
+            Task.FromResult(_tasks.Questions.ContainsKey(id) && seen.Add(id) ? Result(id, ImplementOutcome.NotReady, "needs-human") : Result(id, ImplementOutcome.Published));
+
+        // The window opens again only after the stop time, so the run ends and leaves the held tasks queued.
+        var first = await RunAsync(Implement, until: new TimeOnly(2, 0));
+
+        Assert.Equal(["1"], first.Done.Select(d => d.WorkItemId));
+        Assert.Empty(first.Parked);
+        Assert.Empty(_state.Parked());
+        Assert.Equal(["2", "3"], _pool.List().Select(e => e.WorkItemId));
+        Assert.Contains(first.NotReached, n => n.StartsWith("2: not started, it waits for the pool master's decision window", StringComparison.Ordinal));
+
+        // A later run inside the window does not ask the master again.
+        _clock.Advance(TimeSpan.FromHours(1));
+        await RunAsync(Implement, until: new TimeOnly(3, 0));
+        Assert.Single(_master.Asked);
+        Assert.Equal(["2", "3"], _pool.List().Select(e => e.WorkItemId));
+
+        _clock.Advance(TimeSpan.FromHours(6));
+        var last = await RunAsync(Implement);
+        Assert.Equal(["2", "3"], last.Done.Select(d => d.WorkItemId));
+        Assert.Empty(_state.Parked());
+    }
+
+    [Fact]
+    public async Task Only_a_real_decision_counts_against_the_window()
+    {
+        Add("1", "2");
+        _tasks.Questions["1"] = "Sort by name or by date?";
+        _tasks.Questions["2"] = "Sort by name or by date?";
+        _config = _config with { Master = new PoolMasterConfig { MaxDecisions = 1 } };
+        // The first ask gets no answer on any try (task 745): no decision was made, so the place stays free.
+        var asks = 0;
+        _master.Answer = q => ++asks <= 1 + _config.OnFailure.PolicyFor(StepFailureKind.HelperFailure).Retries
+            ? new MasterAnswer(false, null, string.Empty, ClaudePoolMaster.NoAnswerReason, PoolCategories.Other, false, NoAnswer: true)
+            : new MasterAnswer(true, 1, "By name.", "Fine.", PoolCategories.Other, true);
+        var seen = new HashSet<string>();
+        await RunAsync(id => Task.FromResult(seen.Add(id) ? Result(id, ImplementOutcome.NotReady, "needs-human") : Result(id, ImplementOutcome.Published)));
+
+        Assert.Empty(_state.MasterDecisionsSince(DateTimeOffset.MinValue));
+        Assert.True(new PoolDecisionLimit(() => _config.Master, _state, _clock).HasRoom());
+    }
+
+    [Fact]
+    public async Task A_task_parked_at_the_old_per_run_limit_goes_back_to_the_queue_with_its_dependent()
+    {
+        _state.Park("1", null, "The master already made 100 decisions in this run.", _clock.GetUtcNow().AddHours(-1));
+        _state.Park("2", null, ParkTexts.DependencyFailed("1", null), _clock.GetUtcNow().AddHours(-1), ParkCode.DependencyParked);
+        _state.Park("3", null, "Triage says the question is about secrets, which is always left to a person.", _clock.GetUtcNow().AddHours(-1), ParkCode.AlwaysHuman);
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal(["1", "2"], result.Done.Select(d => d.WorkItemId).Order(StringComparer.Ordinal));
+        Assert.Equal(["3"], _state.Parked().Select(p => p.WorkItemId));
+    }
+
+    // Waits until the slot of a task shows a detail the test looks for; fails when the run ends first.
+    private async Task<string> WaitForSlotAsync(string id, Func<string, bool> match, Task run)
+    {
+        for (var i = 0; i < 1000; i++)
+        {
+            if (_state.Slots().FirstOrDefault(s => s.WorkItemId == id)?.Detail is { } detail && match(detail))
+            {
+                return detail;
+            }
+
+            Assert.False(run.IsCompleted, "The run ended before the task waited.");
+            await Task.Delay(10);
+        }
+
+        throw new TimeoutException($"Task {id} never waited.");
     }
 
     [Fact]
@@ -673,6 +1011,222 @@ public sealed class PoolUnattendedTests : IDisposable
         var always = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Rejected, "gate said no")));
         Assert.Empty(always.Done);
         Assert.Equal("3", Assert.Single(_state.Parked()).WorkItemId);
+    }
+
+    // Task 222: each kind of failure has its own retry policy.
+    private static ImplementResult Rejected(string id, string ruleId) =>
+        Result(id, ImplementOutcome.Rejected, "gate said no") with { Decision = new GateDecision(GateOutcome.Rejected, [new GateFinding(ruleId, "It failed.")]) };
+
+    [Fact]
+    public async Task A_test_failure_is_tried_again_as_often_as_its_row_says_and_every_retry_resumes_from_the_kept_attempt()
+    {
+        Add("1");
+        _config = _config with { OnFailure = new PoolFailureConfig { Steps = new Dictionary<string, StepRetryPolicy> { ["testFailure"] = new() { Retries = 2 } } } };
+        var calls = 0;
+
+        var result = await RunAsync(id => { calls++; return Task.FromResult(Rejected(id, "tests.pass")); });
+
+        Assert.Equal(3, calls);
+        Assert.Empty(result.Done);
+        Assert.Equal("1", Assert.Single(_state.Parked()).WorkItemId);
+        // Each retry goes through the task's retry preparation, which keeps the attempt's branch and checkpoint.
+        Assert.Equal(["1", "1"], _tasks.Retried);
+    }
+
+    [Fact]
+    public async Task Other_failures_keep_the_default_of_one_retry_while_a_test_failure_row_is_set()
+    {
+        Add("1");
+        _config = _config with { OnFailure = new PoolFailureConfig { Steps = new Dictionary<string, StepRetryPolicy> { ["testFailure"] = new() { Retries = 3 } } } };
+        var calls = 0;
+
+        await RunAsync(id => { calls++; return Task.FromResult(Rejected(id, "paths.protected")); });
+
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task A_failed_goal_check_is_not_tried_again_by_default_and_a_row_can_allow_it()
+    {
+        Add("1");
+        var calls = 0;
+        await RunAsync(id => { calls++; return Task.FromResult(Rejected(id, "goalcheck.failed")); });
+        Assert.Equal(1, calls);
+        Assert.Equal("1", Assert.Single(_state.Parked()).WorkItemId);
+
+        _state.Unpark("1");
+        Add("1");
+        _config = _config with { OnFailure = new PoolFailureConfig { Steps = new Dictionary<string, StepRetryPolicy> { ["goalCheck"] = new() { Retries = 1 } } } };
+        calls = 0;
+        await RunAsync(id => { calls++; return Task.FromResult(Rejected(id, "goalcheck.failed")); });
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task The_wait_after_a_network_failure_comes_from_its_row()
+    {
+        Add("1");
+        _config = _config with { OnFailure = new PoolFailureConfig { Steps = new Dictionary<string, StepRetryPolicy> { ["network"] = new() { WaitMinutes = 10 } } } };
+        _master.Classify = _ => new FailureVerdict(FailureKind.Infrastructure, string.Empty, "The network is down.", null);
+
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Failed, "could not reach the host")));
+
+        Assert.Equal(_clock.GetUtcNow().AddMinutes(10), _state.CurrentPause()!.RetryAt);
+    }
+
+    [Fact]
+    public async Task A_timeout_row_of_zero_makes_the_first_timeout_an_ordinary_failure()
+    {
+        Add("1");
+        _config = _config with { OnFailure = new PoolFailureConfig { Steps = new Dictionary<string, StepRetryPolicy> { ["timeout"] = new() { Retries = 0 } } } };
+        _master.Classify = _ => new FailureVerdict(FailureKind.Task, "Try again.", "It timed out.", null);
+        var timeout = "The implementer run failed: " + AgentTimeout.Message(TimeSpan.FromMinutes(60));
+
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Failed, timeout)));
+
+        // No free continuation: the master was asked at once, and the failure used the agent-failure retry.
+        Assert.NotEmpty(_state.Decisions());
+        Assert.Equal("1", Assert.Single(_state.Parked()).WorkItemId);
+    }
+
+    // ---------- a failed helper run (task 745) ----------
+
+    private static MasterAnswer NoAnswer() =>
+        new(false, null, string.Empty, ClaudePoolMaster.NoAnswerReason, PoolCategories.Other, false, "exit code 1", NoAnswer: true);
+
+    private static FailureVerdict NoVerdict() => new(FailureKind.Helper, string.Empty, ClaudePoolMaster.NoAnswerReason, null);
+
+    [Fact]
+    public async Task A_master_that_gives_no_answer_once_is_asked_again_and_its_second_answer_counts()
+    {
+        Add("1");
+        _tasks.Questions["1"] = "Sort by name or by date?";
+        var calls = 0;
+        _master.Answer = _ => ++calls == 1
+            ? NoAnswer()
+            : new MasterAnswer(true, null, "By name.", "Names are what people look for.", PoolCategories.Other, true);
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal("1", Assert.Single(result.Done).WorkItemId);
+        Assert.Equal(2, calls);
+        Assert.Contains(_tasks.Answers, a => a.Id == "1" && a.Text.Contains("By name.", StringComparison.Ordinal));
+        Assert.Equal([TimeSpan.FromSeconds(30)], _waits);
+        Assert.Null(_state.CurrentPause());
+        Assert.Equal(0, _state.HelperPauses("1"));
+    }
+
+    [Fact]
+    public async Task A_failure_the_master_could_not_look_at_once_keeps_the_tasks_retry_and_follows_the_second_verdict()
+    {
+        Add("1");
+        var classified = 0;
+        _master.Classify = _ => ++classified == 1
+            ? NoVerdict()
+            : new FailureVerdict(FailureKind.Task, "Mind the null case.", "The tests failed on a null.", null);
+        var attempts = 0;
+
+        var result = await RunAsync(id => Task.FromResult(++attempts == 1 ? Result(id, ImplementOutcome.Failed, "The tests failed.") : Result(id, ImplementOutcome.Published)));
+
+        // One retry is configured: the master's empty run did not use it, so the second verdict could.
+        Assert.Equal("1", Assert.Single(result.Done).WorkItemId);
+        Assert.Equal(2, attempts);
+        Assert.Equal(2, classified);
+        var decision = Assert.Single(_state.Decisions(), d => d.Kind == DecisionKinds.Failure);
+        Assert.Equal(nameof(FailureKind.Task), decision.Answer);
+        Assert.Equal("The tests failed on a null.", decision.Reason);
+        Assert.Contains(_tasks.Answers, a => a.Text.Contains("Mind the null case.", StringComparison.Ordinal));
+        Assert.Equal([TimeSpan.FromSeconds(30)], _waits);
+    }
+
+    [Fact]
+    public async Task A_master_that_gives_no_answer_on_every_try_pauses_the_pool_and_blames_no_task()
+    {
+        Add("1", "2");
+        _master.Classify = _ => NoVerdict();
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Failed, "The tests failed.")));
+
+        Assert.NotNull(result.StoppedBecause);
+        var pause = _state.CurrentPause();
+        Assert.NotNull(pause);
+        Assert.Contains("gave no answer", pause!.Reason, StringComparison.Ordinal);
+        Assert.Equal(_clock.GetUtcNow().AddMinutes(30), pause.RetryAt);
+        Assert.Equal(0, _state.Failures("1"));
+        Assert.Empty(_state.Parked());
+        Assert.DoesNotContain(_state.Decisions(), d => d.Kind == DecisionKinds.Failure);
+        Assert.Equal(["1", "2"], _pool.List().Select(e => e.WorkItemId));
+        Assert.Equal(1, _state.HelperPauses("1"));
+        Assert.Equal([TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2)], _waits);
+    }
+
+    [Fact]
+    public async Task Past_the_cap_of_free_pauses_a_master_without_an_answer_parks_the_task_for_the_recheck()
+    {
+        _config = _config with { OnFailure = _config.OnFailure with { MaxHelperPauses = 1 } };
+        Add("1");
+        _tasks.Questions["1"] = "Sort by name or by date?";
+        _master.Answer = _ => NoAnswer();
+        _state.CountHelperPause("1"); // an earlier run already paused once for this task
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        var parked = Assert.Single(_state.Parked());
+        Assert.Equal(ParkCodes.Name(ParkCode.HelperFailed), parked.Code);
+        Assert.Equal(PoolParkedRecheck.Cause.Infrastructure, PoolParkedRecheck.Classify(parked, [], []));
+        Assert.Null(_state.CurrentPause());
+        Assert.Equal(0, _state.HelperPauses("1"));
+        Assert.Equal(0, _state.Failures("1"));
+        Assert.Empty(result.Done);
+    }
+
+    [Fact]
+    public void The_free_kinds_have_their_own_rows_and_defaults()
+    {
+        var defaults = new PoolFailureConfig();
+        Assert.Equal(new ResolvedStepPolicy(2, 30), defaults.PolicyFor(StepFailureKind.HelperFailure));
+        Assert.Equal(new ResolvedStepPolicy(2, 30), defaults.PolicyFor(StepFailureKind.TransientLock));
+        Assert.Equal(3, defaults.MaxHelperPauses);
+        Assert.Equal(1, defaults.HighestRetries());
+
+        var config = ConfigLoader.Parse("""{ "pool": { "onFailure": { "maxHelperPauses": 5, "steps": { "helperFailure": { "retries": 1, "waitMinutes": 10 }, "transientLock": { "retries": 3 } } } } }""");
+        Assert.Empty(ConfigLoader.Validate(config));
+        Assert.Equal(new ResolvedStepPolicy(1, 10), config.Pool.OnFailure.PolicyFor(StepFailureKind.HelperFailure));
+        Assert.Equal(3, config.Pool.OnFailure.PolicyFor(StepFailureKind.TransientLock).Retries);
+        Assert.Equal(5, config.Pool.OnFailure.MaxHelperPauses);
+        Assert.Equal(1, config.Pool.OnFailure.HighestRetries());
+
+        var wrong = ConfigLoader.Parse("""{ "pool": { "onFailure": { "maxHelperPauses": 11 } } }""");
+        Assert.Contains(ConfigLoader.Validate(wrong), p => p.Contains("maxHelperPauses", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_retry_table_is_read_from_the_file_and_checked()
+    {
+        var config = ConfigLoader.Parse("""{ "pool": { "onFailure": { "retries": 1, "steps": { "testFailure": { "retries": 2 }, "network": { "waitMinutes": 5 } } } } }""");
+        Assert.Empty(ConfigLoader.Validate(config));
+        var failure = config.Pool.OnFailure;
+        Assert.Equal(new ResolvedStepPolicy(2, 30), failure.PolicyFor(StepFailureKind.TestFailure));
+        Assert.Equal(new ResolvedStepPolicy(1, 5), failure.PolicyFor(StepFailureKind.Network));
+        Assert.Equal(new ResolvedStepPolicy(0, 30), failure.PolicyFor(StepFailureKind.GoalCheck));
+        Assert.Equal(new ResolvedStepPolicy(1, 30), failure.PolicyFor(StepFailureKind.AgentFailure));
+        Assert.Equal(2, failure.HighestRetries());
+
+        string[] Problems(string steps) => [.. ConfigLoader.Validate(ConfigLoader.Parse($$"""{ "pool": { "onFailure": { "steps": {{steps}} } } }"""))];
+        Assert.Contains(Problems("""{ "gossip": {} }"""), p => p.Contains("unknown kind \"gossip\"", StringComparison.Ordinal));
+        Assert.Contains(Problems("""{ "agentFailure": { "retries": 4 } }"""), p => p.Contains("agentFailure.retries", StringComparison.Ordinal));
+        Assert.Contains(Problems("""{ "network": { "waitMinutes": 0 } }"""), p => p.Contains("network.waitMinutes", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_failed_run_is_sorted_into_its_kind()
+    {
+        Assert.Equal(StepFailureKind.UsageLimit, StepFailures.Classify(Result("1", ImplementOutcome.Failed, "You have hit your limit")));
+        Assert.Equal(StepFailureKind.Timeout, StepFailures.Classify(Result("1", ImplementOutcome.Failed, AgentTimeout.Message(TimeSpan.FromMinutes(60)))));
+        Assert.Equal(StepFailureKind.GoalCheck, StepFailures.Classify(Rejected("1", "goalcheck.failed")));
+        Assert.Equal(StepFailureKind.TestFailure, StepFailures.Classify(Rejected("1", "greentest.failed")));
+        Assert.Equal(StepFailureKind.AgentFailure, StepFailures.Classify(Rejected("1", "paths.protected")));
+        Assert.Equal(StepFailureKind.AgentFailure, StepFailures.Classify(Result("1", ImplementOutcome.Failed, "boom")));
     }
 
     // Task 637: a run that ran out of its time is not a failure the first time; the next attempt continues the not finished work.

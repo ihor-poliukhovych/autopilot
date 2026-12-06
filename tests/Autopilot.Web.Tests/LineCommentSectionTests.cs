@@ -1,0 +1,151 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Text.Json;
+
+namespace Autopilot.Web.Tests;
+
+/// <summary>
+/// Task 213, slice 4: the real 'Changed lines' section (linecomments.js) in Node, against a fake DOM and a fake server.
+/// Each test runs one scenario of tests/Autopilot.Web.Tests/js/linecomments-harness.mjs. Without Node the tests fail:
+/// they must never pass without checking anything.
+/// </summary>
+public sealed class LineCommentSectionTests
+{
+    private static JsonElement Run(string scenario)
+    {
+        var harness = KnowledgePageTests.Find("tests", "Autopilot.Web.Tests", "js", "linecomments-harness.mjs");
+        var js = KnowledgePageTests.Find("src", "Autopilot.Web", "wwwroot", "js");
+        var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = System.Text.Encoding.UTF8 };
+        foreach (var arg in new[] { harness, scenario, js }) info.ArgumentList.Add(arg);
+        Process process;
+        try { process = Process.Start(info)!; }
+        catch (Win32Exception e) { throw new Xunit.Sdk.XunitException("Node is required to run the Changed lines checks and was not found: " + e.Message); }
+        using (process)
+        {
+            var error = process.StandardError.ReadToEndAsync();
+            var output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            Assert.True(process.ExitCode == 0, error.Result);
+            return JsonDocument.Parse(output).RootElement.Clone();
+        }
+    }
+
+    [Fact]
+    public void The_helpers_name_a_comments_status_and_when_a_rework_can_start()
+    {
+        var r = Run("helpers");
+        Assert.Equal(["local", "ok", "bad", "run"], r.GetProperty("statuses").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(2, r.GetProperty("pending").GetInt32());
+        Assert.Equal([false, true, false, false], r.GetProperty("canStart").EnumerateArray().Select(x => x.GetBoolean()));
+        Assert.Equal("old", r.GetProperty("anchors")[0].GetProperty("side").GetString());
+        Assert.Equal(7, r.GetProperty("anchors")[2].GetProperty("line").GetInt32());
+    }
+
+    [Fact]
+    public void With_no_comments_the_section_says_so_keeps_the_button_off_and_notes_once_that_nothing_is_mirrored()
+    {
+        var r = Run("empty");
+        Assert.Contains("1 files", r.GetProperty("title").GetString());
+        Assert.Equal("No comments yet. Hover a line and press +, or Tab to it.", r.GetProperty("empty").GetString());
+        Assert.Equal("0 comments ready for rework", r.GetProperty("count").GetString());
+        Assert.True(r.GetProperty("reworkDisabled").GetBoolean());
+        Assert.Equal("Comments stay here and are not mirrored to the pull request.", r.GetProperty("localNote").GetString());
+        Assert.Contains("Comment on line 2 of src/A.cs", r.GetProperty("plusLabels").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
+    public void Saving_a_comment_then_confirming_starts_one_rework_and_cancelling_starts_nothing()
+    {
+        var r = Run("flow");
+        Assert.True(r.GetProperty("saveDisabledEmpty").GetBoolean());
+        Assert.True(r.GetProperty("saveDisabledBlank").GetBoolean());
+        Assert.True(r.GetProperty("saveEnabled").GetBoolean());
+        var posted = r.GetProperty("posted");
+        Assert.Equal("old", posted.GetProperty("side").GetString());
+        Assert.Equal(2, posted.GetProperty("line").GetInt32());
+        Assert.True(r.GetProperty("focusOnPlus").GetBoolean());
+        Assert.True(r.GetProperty("enabledAfterSave").GetBoolean());
+        Assert.Equal("1 comment ready for rework", r.GetProperty("countAfterSave").GetString());
+        Assert.Equal(0, r.GetProperty("reworkCallsBeforeConfirm").GetInt32());
+
+        var dialog = r.GetProperty("dialogInfo");
+        Assert.True(dialog.GetProperty("open").GetBoolean());
+        Assert.Equal("true", dialog.GetProperty("role").GetString());
+        Assert.Equal("lc-dialog-title", dialog.GetProperty("labelledBy").GetString());
+        Assert.Equal("Start a rework run for #5?", dialog.GetProperty("title").GetString());
+        Assert.StartsWith("src/A.cs:2 Keep the old name.", Assert.Single(dialog.GetProperty("items").EnumerateArray()).GetString());
+        Assert.True(dialog.GetProperty("focusOnCancel").GetBoolean());
+
+        var escaped = r.GetProperty("afterEscape");
+        Assert.False(escaped.GetProperty("open").GetBoolean());
+        Assert.Equal(0, escaped.GetProperty("reworkCalls").GetInt32());
+        Assert.Equal(1, escaped.GetProperty("commentKept").GetInt32());
+        Assert.True(escaped.GetProperty("focusBack").GetBoolean());
+
+        Assert.True(r.GetProperty("rework").GetProperty("confirm").GetBoolean());
+        Assert.Equal(1, r.GetProperty("rework").GetProperty("commentIds").GetArrayLength());
+        Assert.Equal(1, r.GetProperty("reworkCalls").GetInt32());
+        Assert.False(r.GetProperty("dialogOpenAfterStart").GetBoolean());
+        Assert.Contains("Rework run #j1", r.GetProperty("barAfter").GetString());
+        Assert.True(r.GetProperty("reworkDisabledAfter").GetBoolean());
+        Assert.Contains("In rework #j1", r.GetProperty("lockedBadge").GetString());
+        Assert.Equal(0, r.GetProperty("lockedActions").GetInt32());
+    }
+
+    [Fact]
+    public void A_comment_the_mirror_failed_on_shows_the_reason_and_Send_again_retries_it()
+    {
+        var r = Run("mirror");
+        Assert.Contains("Mirrored to PR !22", r.GetProperty("bar").GetString());
+        Assert.False(r.GetProperty("localNote").GetBoolean());
+        var bad = r.GetProperty("badText").GetString();
+        Assert.Contains("Not sent to PR", bad);
+        Assert.Contains("401 from Azure DevOps", bad);
+        Assert.Equal(["Send again", "Edit", "Delete"], r.GetProperty("badActions").EnumerateArray().Select(x => x.GetString()));
+        Assert.Contains("On PR !22", r.GetProperty("okText").GetString());
+        Assert.EndsWith("/line-comments/c1/mirror", r.GetProperty("mirrorCall").GetProperty("path").GetString());
+        Assert.Equal(["ok", "ok"], r.GetProperty("after").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
+    public void While_a_run_of_the_task_is_active_the_button_stays_off_and_the_bar_names_the_run()
+    {
+        var r = Run("busy");
+        Assert.True(r.GetProperty("disabled").GetBoolean());
+        Assert.Contains("Rework run #j9 · Gate", r.GetProperty("bar").GetString());
+    }
+
+    [Fact]
+    public void A_comment_in_a_rework_run_is_read_only_and_an_open_one_can_be_edited_and_deleted()
+    {
+        var locked = Run("locked");
+        Assert.Contains("In rework #j3", locked.GetProperty("lockedText").GetString());
+        Assert.Equal(0, locked.GetProperty("lockedButtons").GetInt32());
+        Assert.Equal(["Edit", "Delete"], locked.GetProperty("openButtons").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal("1 comment ready for rework", locked.GetProperty("count").GetString());
+
+        var edit = Run("edit-delete");
+        Assert.Equal("Use a constant.", edit.GetProperty("startText").GetString());
+        Assert.Equal("Use a named constant.", edit.GetProperty("put").GetProperty("text").GetString());
+        Assert.Contains("Use a named constant.", edit.GetProperty("edited").GetString());
+        Assert.True(edit.GetProperty("deleteCall").GetBoolean());
+        Assert.Equal(0, edit.GetProperty("left").GetInt32());
+    }
+
+    [Fact]
+    public void A_refresh_never_closes_an_open_editor_or_clears_its_text()
+    {
+        var r = Run("refresh-keeps-editor");
+        Assert.True(r.GetProperty("sameEditor").GetBoolean());
+        Assert.Equal("half typed", r.GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public void A_diff_that_cannot_be_read_shows_the_servers_reason_and_Try_again_instead_of_an_empty_list()
+    {
+        var r = Run("error");
+        Assert.Contains("The branch cannot be read.", r.GetProperty("banner").GetString());
+        Assert.True(r.GetProperty("retry").GetBoolean());
+        Assert.Equal(0, r.GetProperty("files").GetInt32());
+    }
+}

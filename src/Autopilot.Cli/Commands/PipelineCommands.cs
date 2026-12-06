@@ -1,5 +1,6 @@
 using System.CommandLine;
 using Autopilot.Core;
+using Autopilot.Core.Config;
 using Autopilot.Core.Git;
 using Autopilot.Core.Jobs;
 using Autopilot.Core.Local;
@@ -85,7 +86,8 @@ public static class PipelineCommands
         var source = SourceOption();
         var detach = new Option<bool>("--detach") { Description = "Start the run in the background and print the job id (see 'autopilot job')." };
         var job = new Option<string?>("--job") { Description = "Used by --detach: the job this process reports to.", Hidden = true };
-        var command = new Command("implement", "Implement one agent-ready item: worktree, implementer, reviewer, merge gate, draft. Exit code 0 only when a draft was published.") { id, source, detach, job };
+        var reworkFile = new Option<string?>("--rework-file") { Description = "A rework: continue on the task's existing branch with the text of this file (review comments, each prefixed with file:line) as the instruction.", Hidden = true };
+        var command = new Command("implement", "Implement one agent-ready item: worktree, implementer, reviewer, merge gate, draft. Exit code 0 only when a draft was published.") { id, source, detach, job, reworkFile };
         var flags = new ModelFlags();
         flags.AddTo(command);
         command.SetAction(async (parse, ct) =>
@@ -93,6 +95,7 @@ public static class PipelineCommands
             var ctx = flags.Apply(parse, context);
             var target = projectOption.Resolve(parse);
             var itemId = parse.GetRequiredValue(id);
+            var rework = ReadReworkFile(parse.GetValue(reworkFile));
             if (parse.GetValue(detach))
             {
                 return await StartDetachedAsync(target, itemId, ctx).ConfigureAwait(false);
@@ -100,17 +103,34 @@ public static class PipelineCommands
 
             if (parse.GetValue(job) is { } jobId)
             {
-                return await RunAsJobAsync(target, itemId, jobId, parse.GetValue(source), ctx, ct).ConfigureAwait(false);
+                return await RunAsJobAsync(target, itemId, jobId, parse.GetValue(source), ctx, ct, rework).ConfigureAwait(false);
             }
 
             return await WithPipelineAsync(target, parse.GetValue(source), ctx, ct, async pipeline =>
             {
-                var result = await RecordedAsync(target, ctx, null, () => pipeline.ImplementAsync(itemId, ct)).ConfigureAwait(false);
+                var result = await RecordedAsync(target, ctx, null, () => pipeline.ImplementAsync(itemId, ct, rework)).ConfigureAwait(false);
                 await PrintImplementAsync(ctx.Out, result).ConfigureAwait(false);
                 return result.Outcome == ImplementOutcome.Published ? ExitCodes.Ok : ExitCodes.Failure;
-            }).ConfigureAwait(false);
+            }, releaseOfItem: itemId).ConfigureAwait(false);
         });
         return command;
+    }
+
+    /// <summary>The instruction text of --rework-file; null without the option. A missing or empty file is a usage error.</summary>
+    internal static string? ReadReworkFile(string? path)
+    {
+        if (path is null)
+        {
+            return null;
+        }
+
+        if (!File.Exists(path))
+        {
+            throw new UsageException($"The rework file {path} does not exist.");
+        }
+
+        var text = File.ReadAllText(path);
+        return string.IsNullOrWhiteSpace(text) ? throw new UsageException($"The rework file {path} is empty.") : text;
     }
 
     /// <summary>Runs one implement under the project's run lock and records the run, when the project is registered.</summary>
@@ -147,7 +167,7 @@ public static class PipelineCommands
         return ExitCodes.Ok;
     }
 
-    private static async Task<int> RunAsJobAsync(ProjectTarget target, string itemId, string jobId, string? source, CliContext context, CancellationToken ct)
+    private static async Task<int> RunAsJobAsync(ProjectTarget target, string itemId, string jobId, string? source, CliContext context, CancellationToken ct, string? rework = null)
     {
         var (project, workspace) = target.RequireRegistered();
         var jobs = new JobService(workspace, project.Key, context.IsProcessAlive);
@@ -159,11 +179,11 @@ public static class PipelineCommands
         {
             var exit = await WithPipelineAsync(target, source, jobContext, ct, async pipeline =>
             {
-                var result = await RecordedAsync(target, context, jobId, () => pipeline.ImplementAsync(itemId, ct)).ConfigureAwait(false);
+                var result = await RecordedAsync(target, context, jobId, () => pipeline.ImplementAsync(itemId, ct, rework)).ConfigureAwait(false);
                 await PrintImplementAsync(log, result).ConfigureAwait(false);
                 jobs.Finish(jobId, result.Outcome == ImplementOutcome.Published ? JobStatus.Succeeded : JobStatus.Failed, result.Message);
                 return result.Outcome == ImplementOutcome.Published ? ExitCodes.Ok : ExitCodes.Failure;
-            }).ConfigureAwait(false);
+            }, releaseOfItem: itemId).ConfigureAwait(false);
 
             // Finish does nothing for a job that already ended, so this only marks a run that never got that far.
             jobs.Finish(jobId, JobStatus.Failed, "The job could not start; see the log.");
@@ -270,14 +290,41 @@ public static class PipelineCommands
         return repoRoot is not null && await new GitClient(repoRoot).BranchExistsAsync(branch, ct).ConfigureAwait(false) ? branch : null;
     }
 
-    internal static async Task<int> WithPipelineAsync(ProjectTarget target, string? source, CliContext context, CancellationToken ct, Func<AutopilotPipeline, Task<int>> body, bool onIntegrationBranch = false)
+    /// <summary>
+    /// The branch of the release a task belongs to, or null when the project defines no release or the task has none.
+    /// A task that cannot be read gives null here: the run itself then says the task is missing.
+    /// </summary>
+    private static async Task<string?> ReleaseBranchOfAsync(ProjectTarget target, string itemId, CancellationToken ct)
+    {
+        AutopilotConfig config;
+        try
+        {
+            config = ConfigLoader.Load(target.RepoRoot, target.DataFolder);
+        }
+        catch (ConfigException)
+        {
+            return null; // creating the pipeline reports the settings problem
+        }
+
+        if (config.Releases.Items.Count == 0)
+        {
+            return null;
+        }
+
+        var item = await ProjectServices.CreateModules(target.RepoRoot, config, target.DataFolder, target.LocalTasks).WorkItems.GetAsync(itemId, ct).ConfigureAwait(false);
+        return item is null ? null : new ReleaseCatalog(config.Releases).BranchOf(item.Labels, item.Iteration);
+    }
+
+    internal static async Task<int> WithPipelineAsync(ProjectTarget target, string? source, CliContext context, CancellationToken ct, Func<AutopilotPipeline, Task<int>> body, bool onIntegrationBranch = false, string? releaseOfItem = null)
     {
         AutopilotPipeline pipeline;
         try
         {
             var integrationBranch = onIntegrationBranch ? await IntegrationBaseAsync(target, ct).ConfigureAwait(false) : null;
+            // A run of one task builds on the branch of the task's release (task 198); a task without a release keeps the base branch.
+            var releaseBranch = releaseOfItem is null ? null : await ReleaseBranchOfAsync(target, releaseOfItem, ct).ConfigureAwait(false);
             pipeline = await ProjectServices.CreatePipelineAsync(target.RepoRoot, context, ct, source, target.DataFolder, target.LocalTasks,
-                c => integrationBranch is not null && c.Pool.Integration.Enabled ? c with { BaseBranch = integrationBranch } : c,
+                c => releaseBranch is not null ? c with { BaseBranch = releaseBranch } : integrationBranch is not null && c.Pool.Integration.Enabled ? c with { BaseBranch = integrationBranch } : c,
                 TriageLockFor(target, context)).ConfigureAwait(false);
         }
         catch (ProjectSetupException ex)

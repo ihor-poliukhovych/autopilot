@@ -1,5 +1,6 @@
 using System.Globalization;
 using Autopilot.Core.Config;
+using Autopilot.Core.Diff;
 using Autopilot.Core.Facts;
 using Autopilot.Core.Gate;
 using Autopilot.Core.Git;
@@ -33,6 +34,9 @@ internal sealed class StepRun(WorkItem item)
 
     public SelfReview? SelfReview { get; set; }
     public ReviewResult? Review { get; set; }
+
+    /// <summary>The advisory second opinion. Null when it did not run or gave no answer.</summary>
+    public SecondOpinion? SecondOpinion { get; set; }
     public int ReviewRound { get; set; } = 1;
 
     /// <summary>The depth the review step asked the reviewer for; a review after a fix round at the gate uses the same.</summary>
@@ -67,6 +71,7 @@ public sealed partial class AutopilotPipeline
         ("implement", p => new ImplementStep(p)),
         (FixStepId, p => new ImplementStep(p, fix: true)),
         (GreenTestStepId, p => new GreenTestStep(p)),
+        (GoalCheckStepId, p => new GoalCheckStep(p)),
         ("review", p => new ReviewStep(p)),
         (PipelineRegistry.GateStepId, p => new GateStep(p)),
         ("publish", p => new PublishStep(p)),
@@ -222,10 +227,13 @@ public sealed partial class AutopilotPipeline
             var message = string.Equals(p._config.CommitStyle, CommitStyles.Plain, StringComparison.Ordinal)
                 ? $"{id}: failing tests for {run.Item.Title}"
                 : $"test: failing tests for {run.Item.Title}\n\nRefs: #{id}";
-            if (await p._git.CommitAllAsync(run.Worktree, message, ct, dropRunOutput: true).ConfigureAwait(false) is null)
+            var redCommit = await p._git.CommitAllAsync(run.Worktree, message, ct, dropRunOutput: true).ConfigureAwait(false);
+            if (redCommit is null)
             {
                 p.Write($"{id}: the red-test step wrote no test, going on to the implementer");
             }
+
+            await DiffScopes.RecordAsync(run.RunFolder, DiffScopes.RedTest, redCommit, ct).ConfigureAwait(false);
 
             var head = await p._git.GetCommitAsync(run.Branch, ct).ConfigureAwait(false);
             var changes = await p._git.GetChangesAsync(run.BaseCommit, head, ct).ConfigureAwait(false);
@@ -372,6 +380,7 @@ public sealed partial class AutopilotPipeline
             OutputParser.TryParseSelfReview(implement, out var selfReview, out _);
             run.SelfReview = selfReview;
             var commit = await p._git.CommitAllAsync(run.Worktree, CommitMessages.Build(p._config.CommitStyle, item, 1), ct, dropRunOutput: true).ConfigureAwait(false);
+            await DiffScopes.RecordAsync(run.RunFolder, DiffScopes.Implement, commit, ct).ConfigureAwait(false);
             if (commit is null && run.Retry is null && await p._git.CountCommitsAsync(run.BaseCommit, run.Branch, ct).ConfigureAwait(false) == 0)
             {
                 return await p.RejectAsync(item, run.Branch, run.RunFolder, ImplementOutcome.Rejected, "The implementer made no changes.").ConfigureAwait(false);
@@ -622,6 +631,7 @@ public sealed partial class AutopilotPipeline
 
             // The reviewer reads the whole change once, after the last slice.
             var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth).ConfigureAwait(false);
+            await RecordRoundAsync(run, reviewRound, review, ct).ConfigureAwait(false);
             for (var done = 1; done < rounds && review is { Verdict: ReviewVerdict.RequestChanges }; done++)
             {
                 p.Write($"{id}: reviewer asked for changes, implementer round {reviewRound + 1}");
@@ -644,10 +654,12 @@ public sealed partial class AutopilotPipeline
                     run.SelfReview = secondSelfReview;
                 }
 
-                await p._git.CommitAllAsync(run.Worktree, CommitMessages.Build(p._config.CommitStyle, run.Item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
+                var reviewFix = await p._git.CommitAllAsync(run.Worktree, CommitMessages.Build(p._config.CommitStyle, run.Item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
+                await DiffScopes.RecordAsync(run.RunFolder, DiffScopes.SelfReview, reviewFix, ct).ConfigureAwait(false);
                 reviewRound++;
                 await p.MarkImplementedAsync(run.Branch, run.RunFolder, run.SelfReview, reviewRound, ct).ConfigureAwait(false);
                 review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth).ConfigureAwait(false);
+                await RecordRoundAsync(run, reviewRound, review, ct).ConfigureAwait(false);
             }
 
             run.Review = review;
@@ -657,7 +669,26 @@ public sealed partial class AutopilotPipeline
                 await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { Review = review, SelfReview = run.SelfReview }, ct).ConfigureAwait(false);
             }
 
+            // Advice only: it runs after the review, changes neither the verdict nor the files, and its failure never fails the run.
+            await p.RunSecondOpinionAsync(run, ct).ConfigureAwait(false);
             return null;
+        }
+    }
+
+    /// <summary>Appends the finished review round to review-rounds.json. A history that cannot be written is logged and never fails the run.</summary>
+    private static async Task RecordRoundAsync(StepRun run, int round, ReviewResult? review, CancellationToken ct)
+    {
+        if (review is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await Autopilot.Core.Review.ReviewRoundHistory.AppendAsync(run.RunFolder, round, review, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
         }
     }
 
@@ -706,7 +737,7 @@ public sealed partial class AutopilotPipeline
                     atResults = Autopilot.Core.Tasks.AtVerifier.Resolve(acceptanceTests, run.SelfReview, run.Review, atDiff, Autopilot.Core.Tasks.AtVerifier.RepoLookup(run.Worktree));
                 }
 
-                evidence = new Evidence(id, run.Triage, run.SelfReview, run.Review, atResults);
+                evidence = new Evidence(id, run.Triage, run.SelfReview, run.Review, atResults, run.SecondOpinion);
                 try
                 {
                     input = await p.Options.Facts.CollectAsync(id, baseCommit, headCommit, evidence, ct).ConfigureAwait(false);
@@ -715,6 +746,11 @@ public sealed partial class AutopilotPipeline
                 }
                 catch (Exception ex)
                 {
+                    if (ex is Facts.GateTimedOutException timedOut)
+                    {
+                        await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), timedOut.Log, CancellationToken.None).ConfigureAwait(false);
+                    }
+
                     gateStep?.End(false, ex.Message);
                     throw;
                 }
@@ -770,8 +806,8 @@ public sealed partial class AutopilotPipeline
             {
                 await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "change.patch"), diff, ct).ConfigureAwait(false);
                 await report.WriteAsync(run.RunFolder, ct).ConfigureAwait(false);
-                await WriteRejectedAsync(run.RunFolder, run.Item, branch, "The merge gate rejected the change.", decision.Findings, decision, report, run.Review?.Findings).ConfigureAwait(false);
-                return new ImplementResult(id, ImplementOutcome.Rejected, RejectedMessage(decision, run.Review?.Findings), branch, run.RunFolder, decision);
+                await WriteRejectedAsync(run.RunFolder, run.Item, branch, "The merge gate rejected the change.", decision.Findings, decision, report, run.Review?.Findings, run.Review?.Dropped).ConfigureAwait(false);
+                return new ImplementResult(id, ImplementOutcome.Rejected, RejectedMessage(decision, run.Review?.Findings, run.Review?.Dropped), branch, run.RunFolder, decision);
             }
 
             await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { GatedHead = headCommit }, ct).ConfigureAwait(false);
@@ -821,6 +857,7 @@ public sealed partial class AutopilotPipeline
             }
 
             var commit = await p._git.CommitAllAsync(run.Worktree, CommitMessages.Build(p._config.CommitStyle, run.Item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
+            await DiffScopes.RecordAsync(run.RunFolder, DiffScopes.SelfReview, commit, ct).ConfigureAwait(false);
             if (commit is null)
             {
                 p.Write($"{id}: the fix round changed nothing");
@@ -834,6 +871,7 @@ public sealed partial class AutopilotPipeline
                 var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, run.ReviewRound, ct, run.ReviewerDepth).ConfigureAwait(false);
                 run.Review = review;
                 run.ReviewerFailed = review is null;
+                await RecordRoundAsync(run, run.ReviewRound, review, ct).ConfigureAwait(false);
                 if (review is not null)
                 {
                     await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { Review = review, SelfReview = run.SelfReview }, ct).ConfigureAwait(false);

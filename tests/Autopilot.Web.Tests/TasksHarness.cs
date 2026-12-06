@@ -41,6 +41,7 @@ internal static class TasksHarness
                 if (Path.GetFileName(file) != "api.js") File.Copy(file, Path.Combine(work, Path.GetFileName(file)));
             }
 
+            File.Copy(Find("tests", "Autopilot.Web.Tests", "js", "fakedom.mjs"), Path.Combine(work, "fakedom.mjs"));
             var harness = Path.Combine(work, harnessFile);
             File.Copy(Find("tests", "Autopilot.Web.Tests", "js", harnessFile), harness);
 

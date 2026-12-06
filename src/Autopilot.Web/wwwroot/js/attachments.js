@@ -47,14 +47,34 @@ export function imageTile(key, { alt, name }, images = []) {
   return tile;
 }
 
+// Only the path the Spec step writes a task's mockup to.
+const MOCKUP = /^docs\/design\/task-(\d{1,9})-mockup\.html$/;
+
+export const mockupUrl = (key, id) => `/api/projects/${encodeURIComponent(key)}/tasks/${id}/mockup`;
+
+/**
+ * A task's mockup shown in the description: a frame that may not run scripts (the server also serves the page under a
+ * sandbox policy that blocks every request), and a link that opens it in a new tab. Null for any other path.
+ */
+export function mockupPreview(key, path) {
+  const id = MOCKUP.exec(String(path ?? ''))?.[1];
+  if (!id) return null;
+  const url = mockupUrl(key, id);
+  return h('figure', { class: 'desc-mockup', 'data-part': 'mockup-preview' },
+    h('iframe', { class: 'desc-mockup-frame', src: url, sandbox: true, loading: 'lazy', referrerpolicy: 'no-referrer', title: `Mockup of task ${id}` }),
+    h('figcaption', {}, h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Open the mockup in a new tab ↗'), ' ', h('code', {}, path)));
+}
+
 /**
  * A description as Markdown (see markdown.js): built as DOM nodes, raw HTML stays text, links are http(s) only, and
- * the only images loaded are the project's stored ones, shown as square tiles that open in the viewer.
+ * the only images loaded are the project's stored ones, shown as square tiles that open in the viewer. A link to a
+ * task's mockup (docs/design/task-<id>-mockup.html) shows the mockup itself.
  */
 export function descriptionNodes(text, key) {
   const images = [];
   const nodes = renderMarkdownNodes(text, {
     image: (alt, reference) => { const name = attachmentName(reference); return name ? imageTile(key, { alt, name }, images) : null; },
+    block: target => mockupPreview(key, target),
   });
   return [h('div', { class: 'md desc-md', 'data-part': 'description' }, ...nodes)];
 }

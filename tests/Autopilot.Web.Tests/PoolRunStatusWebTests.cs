@@ -84,6 +84,24 @@ public sealed class PoolRunStatusWebTests
     }
 
     [Fact]
+    public async Task A_task_that_ended_in_the_last_two_minutes_is_listed_as_just_finished()
+    {
+        // A finished task vanished from Running now at once, so nobody saw it end.
+        await using var ui = await WithProjectAsync();
+        var events = new PoolRunEventStore(ui.Workspace, "demo");
+        var now = DateTimeOffset.UtcNow;
+        events.Append("r", PoolRunEvent.Start, now.AddMinutes(-10));
+        events.Append("r", PoolRunEvent.TaskMerged, now.AddMinutes(-5), "1");
+        events.Append("r", PoolRunEvent.ReportReady, now.AddSeconds(-30), "2", "research/2.md");
+        events.Append("r", PoolRunEvent.TaskMerged, now.AddSeconds(-20), "3");
+
+        var (_, body) = await ui.GetAsync(StatusUrl);
+
+        var finished = body.GetProperty("finished").EnumerateArray().ToList();
+        Assert.Equal(["3:merged", "2:report"], finished.Select(f => f.GetProperty("id").GetString() + ":" + f.GetProperty("outcome").GetString()));
+    }
+
+    [Fact]
     public async Task Each_queue_task_gets_one_readiness_word()
     {
         await using var ui = await WithProjectAsync();

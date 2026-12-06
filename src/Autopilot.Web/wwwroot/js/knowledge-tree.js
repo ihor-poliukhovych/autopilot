@@ -8,7 +8,7 @@ import { h, clear } from './dom.js';
 // The order of the groups; a kind the server knows but this list does not goes last, in name order.
 export const KIND_ORDER = ['rule', 'context', 'feature', 'epic', 'skill', 'glossary', 'adr', 'note'];
 const LABELS = {
-  rule: 'Rules', context: 'Context', feature: 'Features', epic: 'Epics', skill: 'Skills', glossary: 'Glossary', adr: 'Decisions (ADR)', note: 'Notes',
+  system: 'System', rule: 'Rules', context: 'Context', feature: 'Features', epic: 'Epics', skill: 'Skills', glossary: 'Glossary', adr: 'Decisions (ADR)', note: 'Notes',
 };
 export const kindLabel = kind => LABELS[kind] || (kind ? kind[0].toUpperCase() + kind.slice(1) : 'Other');
 
@@ -17,7 +17,10 @@ export function flattenEntries(roots) {
   const out = [];
   const walk = n => {
     if (!n) return;
-    if (n.type === 'entry') out.push({ path: n.path, title: n.title || n.name, kind: n.kind || 'note', tags: n.tags || [] });
+    if (n.type === 'entry') {
+      const summary = typeof n.summary === 'string' && n.summary.trim() ? n.summary.trim() : null;
+      out.push({ path: n.path, title: n.title || n.name, kind: n.kind || 'note', tags: n.tags || [], summary });
+    }
     for (const c of n.children || []) walk(c);
   };
   for (const r of roots || []) walk(r);
@@ -64,7 +67,8 @@ function icon(name) {
 
 /**
  * Draws the groups into `box`.
- * opts: groups, selected (path or null), expanded ({ get(kind), set(kind, open) }), onSelect(path).
+ * opts: groups, selected (path or null), expanded ({ get(kind), set(kind, open) }), onSelect(path),
+ * pendingPaths (Set of paths that wait in the pull request) and pendingLabel (the dot's tooltip).
  */
 export function renderKbTree(box, opts) {
   const { groups, expanded, onSelect } = opts;
@@ -95,16 +99,24 @@ export function renderKbTree(box, opts) {
     if (!open) continue;
     for (const e of g.entries) {
       const selected = e.path === opts.selected;
+      const summary = typeof e.summary === 'string' && e.summary.trim() ? e.summary.trim() : null;
       box.append(h('div', {
-        class: 'tree-row tree-entry' + (selected ? ' selected' : ''), role: 'treeitem', tabindex: '0', 'aria-level': '2', 'aria-selected': String(selected),
+        class: 'tree-row tree-entry' + (summary ? ' has-summary' : '') + (selected ? ' selected' : ''), role: 'treeitem', tabindex: '0', 'aria-level': '2', 'aria-selected': String(selected),
         'aria-current': selected ? 'page' : null,
-        'data-path': e.path, title: e.path, style: '--depth:1',
+        'data-path': e.path, title: summary || e.path, style: '--depth:1',
         onclick: () => onSelect(e.path),
         onkeydown: ev => { if (ev.target === ev.currentTarget && ev.key === 'Enter') onSelect(e.path); },
       },
       icon('entry'),
-      h('span', { class: 'tree-title' }, e.title),
-      e.tags.slice(0, 2).map(t => h('span', { class: 'tree-tag' }, t))));
+      summary
+        ? h('span', { class: 'kb-entry-text' },
+          h('span', { class: 'tree-title' }, e.title),
+          h('span', { class: 'kb-entry-summary' }, summary))
+        : h('span', { class: 'tree-title' }, e.title),
+      // The whole title gets the row; tags are on the entry. A file that waits in the pull request gets a dot.
+      opts.pendingPaths?.has(e.path)
+        ? h('span', { class: 'kb-pdot', 'data-part': 'kb-pending-tag', role: 'img', title: opts.pendingLabel || 'Pending', 'aria-label': opts.pendingLabel || 'Pending' })
+        : null));
     }
   }
 }

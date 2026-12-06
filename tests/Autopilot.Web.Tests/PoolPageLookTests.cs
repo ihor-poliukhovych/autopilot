@@ -11,6 +11,8 @@ public sealed class PoolPageLookTests
 {
     private static string Js(string file) => WwwrootFiles.Read("js/" + file);
 
+    internal static JsonElement? EvalPublic(string expression) => Eval(expression);
+
     private static JsonElement? Eval(string expression)
     {
         var module = new Uri(WwwrootFiles.FullPath("js/poolstatus.js")).AbsoluteUri;
@@ -112,6 +114,31 @@ public sealed class PoolPageLookTests
         Assert.Equal(at, steps.Value.GetProperty("at").GetInt32());
         Assert.Equal(label, steps.Value.GetProperty("label").GetString());
         Assert.Equal(4, steps.Value.GetProperty("dots").GetArrayLength());
+    }
+
+    [Theory]
+    [InlineData("research", 0, "Research")]
+    [InlineData("research, adding proposals", 1, "Proposals")]
+    public void A_research_slot_has_its_own_steps(string stage, int at, string label)
+    {
+        // The Pool page showed a research task as the first of the four implementation steps, "Working", until it vanished.
+        var steps = Eval($"m.slotSteps('{stage}')");
+        if (steps is null) return;
+        Assert.Equal(at, steps.Value.GetProperty("at").GetInt32());
+        Assert.Equal(label, steps.Value.GetProperty("label").GetString());
+        Assert.Equal(["Research", "Proposals", "Report"], steps.Value.GetProperty("steps").EnumerateArray().Select(s => s.GetString()));
+        Assert.Equal(3, steps.Value.GetProperty("dots").GetArrayLength());
+    }
+
+    [Theory]
+    [InlineData("report", "Report ready", 3)]
+    [InlineData("merged", "Merged", 4)]
+    public void A_task_that_just_finished_shows_every_step_done_and_how_it_ended(string outcome, string label, int dots)
+    {
+        var steps = Eval($"m.finishedSteps('{outcome}')");
+        if (steps is null) return;
+        Assert.Equal(label, steps.Value.GetProperty("label").GetString());
+        Assert.Equal(Enumerable.Repeat("ok", dots), steps.Value.GetProperty("dots").EnumerateArray().Select(d => d.GetString()));
     }
 
     [Fact]

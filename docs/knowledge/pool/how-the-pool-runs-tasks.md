@@ -3,15 +3,15 @@ title: How the pool runs tasks side by side
 kind: feature
 tags: [pool, gate, integration-branch, triage]
 status: current
-updated: 2026-11-29
-sources: [565, 566]
+updated: 2026-12-05
+sources: [565, 566, 693, 767]
 roles: [triage, implementer, reviewer]
 ---
 # How the pool runs tasks side by side
 
 Up to four agents work at once (`pool.concurrency`). Each task has its own worktree and branch, cut from
 the integration branch. This entry is the short picture; the settings are in `docs/POOL.md`, the reasons in
-`DECISIONS.md` (D-021, D-023, D-024, D-025).
+`docs/adr` (ADR 0024, 0026, 0027, 0028).
 
 ## One task, start to merge
 
@@ -50,6 +50,12 @@ A slice goes through every layer it needs and builds and passes on its own; laye
 - **Work already on the branch.** A slice where the implementer changes nothing passes when the branch already holds a
   "not finished" commit of that slice (or the run continues a kept branch) and the slice's build and tests pass. No changes
   and no earlier commits is still a failure ("the implementer made no changes").
+- **A slice with nothing left to do (task 693, D-079).** When the implementer changes nothing, it may answer
+  `alreadyDone` with a reason and evidence (file and line). Code re-checks that each file exists in the worktree
+  (not outside it, not in `.git`) and has the line; the slice's build and tests have already passed. Then the slice is
+  done without changes: an empty commit carries the slice marker and "Already done by an earlier slice", the run log and
+  the task history say so, and the plan goes on, also from the last slice to the gate. Without a claim, or with evidence
+  that does not check out, the slice fails as before, and the park reason now holds the implementer's own reason.
 - **Run output in the commit.** `TestResults/`, `*.trx`, `coverage*` and `*.log` are added to `info/exclude` when a
   worktree is made (`GitClient.ExcludeRunOutputAsync`), and every commit of a run unstages files of those kinds. The
   implementer prompt says to write run output to the system temp folder.
@@ -96,4 +102,12 @@ starts. With a usage-limit pause, Run is disabled until the reset time, with "Pa
 - **The integration branch.** Only the pool moves it. It merges and checks on a detached checkout and moves
   the branch only after the check passed (D-059). A branch moved by hand during the check is not
   overwritten: that task ends as interrupted. While a folder has the branch checked out, the pool refuses to
-  merge.
+  merge. A new integration branch (also the one of a group run) starts from `origin/<base>` when the
+  local base branch is only behind it (D-094), so the tasks never build on old code.
+- **Carry into a new integration branch (ADR 0047, issue #207).** When a new branch is created (after
+  `pool integration new`, or by a group run), each task branch recorded in `pool_integration_merges` for an earlier
+  branch whose commit is not in the base branch is merged into it with the usual merge and check, oldest first, and
+  recorded under the new branch. A conflict, a failed check or a missing task branch puts the task back in the pool
+  with a note. `pool run` prints the carried and the put-back tasks (`IntegrationService.LastCarry`). A carry stopped
+  partway (Ctrl+C, Pause now) is finished by the next run: the branch stays carry-pending
+  (`pool_integration_carry_pending`) until the whole carry ended.

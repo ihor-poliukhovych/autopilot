@@ -15,3 +15,7 @@ artifacts/
 .env.*
 
 *.log
+
+# UI check (tools/ui-verify)
+tools/ui-verify/out/
+tools/ui-verify/node_modules/

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Autopilot.Core.Config;
+using Autopilot.Core.Net;
 
 namespace Autopilot.Core.Notifications;
 
@@ -40,7 +41,8 @@ public sealed class WebhookNotifier(
     TimeProvider? clock = null,
     Action<string, string, WebhookDelivery>? onFailed = null,
     Func<TimeSpan, CancellationToken, Task>? delay = null,
-    Func<WebhookConfig, string?>? secret = null) : ITaskNotifier
+    Func<WebhookConfig, string?>? secret = null,
+    string? allowedHost = null) : ITaskNotifier
 {
     /// <summary>The header that carries <c>sha256=</c> and the hex HMAC-SHA256 of the exact body bytes.</summary>
     public const string SignatureHeader = "X-Autopilot-Signature";
@@ -97,6 +99,22 @@ public sealed class WebhookNotifier(
         if (string.IsNullOrEmpty(key))
         {
             key = null;
+        }
+
+        // The address is a secret: it goes only to its own configured host (allowedHost, else the host of the address
+        // itself, which still enforces https). Checked before any request is built.
+        try
+        {
+            var target = new Uri(settings.Url!, UriKind.Absolute);
+            OutboundHostGuard.EnsureAllowed(target, "notification webhook", allowedHost ?? target.Host);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UriFormatException)
+        {
+            var host = Uri.TryCreate(settings.Url, UriKind.Absolute, out var u) ? u.Host : "(invalid address)";
+            var message = ex is InvalidOperationException
+                ? $"Refused: the notification webhook may not be sent to host '{host}'. Nothing was sent."
+                : "Refused: the notification webhook address is not a valid address. Nothing was sent.";
+            return Failed(taskId, state, new WebhookDelivery(true, false, null, message, 0), key);
         }
 
         var wait = delay ?? ((span, token) => Task.Delay(span, token));
@@ -166,6 +184,12 @@ public sealed class WebhookNotifier(
             timeout.CancelAfter(Timeout);
             using var response = await http.SendAsync(request, timeout.Token).ConfigureAwait(false);
             var code = (int)response.StatusCode;
+            if (code is >= 300 and <= 399)
+            {
+                var to = response.Headers.Location is { IsAbsoluteUri: true } l ? l.Host : "(same host)";
+                return new WebhookDelivery(true, false, code, $"The webhook answered with a redirect ({code}) to '{to}'; redirects are not followed.", attempt);
+            }
+
             return response.IsSuccessStatusCode
                 ? new WebhookDelivery(true, true, code, null, attempt)
                 : new WebhookDelivery(true, false, code, $"The webhook answered HTTP {code}.", attempt);

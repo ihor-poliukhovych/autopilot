@@ -148,6 +148,31 @@ public sealed partial class AzureDevOpsClient
         return result;
     }
 
+    /// <summary>
+    /// Opens one comment thread anchored to a file and line of a pull request. <paramref name="onOldSide"/> anchors it to the
+    /// left (removed) side. Returns the new thread id.
+    /// </summary>
+    public async Task<int> CreateLineThreadAsync(
+        string repositoryId, int pullRequestId, string filePath, int line, bool onOldSide, string content, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(repositoryId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+        var anchor = new { line, offset = 1 };
+        var path = "/" + filePath.TrimStart('/');
+        object context = onOldSide
+            ? new { filePath = path, leftFileStart = anchor, leftFileEnd = anchor }
+            : new { filePath = path, rightFileStart = anchor, rightFileEnd = anchor };
+        var body = Json(new
+        {
+            comments = new[] { new { parentCommentId = 0, content, commentType = 1 } },
+            status = 1,
+            threadContext = context,
+        });
+        var url = ProjectUrl($"_apis/git/repositories/{Uri.EscapeDataString(repositoryId)}/pullrequests/{Id(pullRequestId)}/threads");
+        using var doc = await SendJsonAsync($"comment on pull request {pullRequestId}", HttpMethod.Post, url, body, ct).ConfigureAwait(false);
+        return doc.RootElement.TryGetProperty("id", out var id) && id.TryGetInt32(out var value) ? value : 0;
+    }
+
     // ---------- Branches ----------
 
     /// <summary>Lists branches whose name starts with <paramref name="pattern"/> (all branches when empty).</summary>

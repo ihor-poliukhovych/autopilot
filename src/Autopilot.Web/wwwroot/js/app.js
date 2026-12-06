@@ -6,8 +6,10 @@ import * as home from './home.js';
 import * as pipeline from './pipeline.js';
 import * as tasks from './tasks.js';
 import * as pool from './pool.js';
+import * as automations from './automations.js';
 import * as needs from './needs.js';
 import * as knowledge from './knowledge.js';
+import * as decisions from './decisions.js';
 import * as settings from './settings.js';
 import * as wizard from './wizard.js';
 import { isOldRuns, runRedirect } from './pipelinelink.js';
@@ -19,11 +21,14 @@ import { installScopeGuard } from './projectscope.js';
 import { watchBuild } from './build.js';
 import { updateBanner } from './update.js';
 import { projectSwitch } from './projectswitch.js';
+import { loadReleases, releaseSelect, releaseUrl } from './release.js';
+import { countsRelease, withRelease } from './releasemodel.js';
 import { pageTitle } from './projectswitchmodel.js';
 import { rememberProject, startRedirect, touchRecent } from './projectswitchkeys.js';
 import './feedback.js';
 import { pauseBanner } from './pausebanner.js';
 import { setupWarning } from './setupwarning.js';
+import { projectChecklist } from './projectchecklist.js';
 headerSwitch();
 // The account pause banner under the header (D-063).
 const headerPause = pauseBanner({ host: document.getElementById('pause-host') });
@@ -32,7 +37,7 @@ updateBanner(document.getElementById('update-host'));
 
 const TABS = [
   ['inbox', 'Inbox', inbox], ['tasks', 'Tasks', tasks], ['pipeline', 'Pipeline', pipeline], ['pool', 'Pool', pool],
-  ['knowledge', 'Knowledge', knowledge], ['settings', 'Settings', settings],
+  ['automations', 'Automations', automations], ['knowledge', 'Knowledge', knowledge], ['decisions', 'Decisions', decisions], ['settings', 'Settings', settings],
 ];
 // Old addresses keep working; they sit under the Inbox tab.
 const LEGACY = { needs: needs };
@@ -43,7 +48,7 @@ let currentKey = null;
 const switcher = projectSwitch(document.getElementById('project-switch'), {
   onPick: (key) => go(`p/${encodeURIComponent(key)}/${lastTab}`),
   onAdd: () => go('new'),
-  loadCounts: (key) => get(`/projects/${encodeURIComponent(key)}/counts`),
+  loadCounts: (key) => get(withRelease(`/projects/${encodeURIComponent(key)}/counts`, countsRelease(localStorage, key))),
 });
 const status = headerStatus({ chip: document.getElementById('status-chip'), readRuns: key => get(`/projects/${encodeURIComponent(key)}/runs`), readPauses: () => get('/pauses'), readState: () => get('/state'), readCounts: key => get(`/projects/${encodeURIComponent(key)}/counts`), liveIndicator, mountLive, hasLive });
 let state = { projects: [] };
@@ -131,6 +136,7 @@ async function route() {
       } else {
         const page = projectPage(r.tab);
         lastTab = page;
+        await loadReleases(r.key); // before the page draws: every list asks for the selected release
         const isLegacy = Object.hasOwn(LEGACY, page);
         const screen = isLegacy ? LEGACY[page] : (TABS.find(t => t[0] === page) || TABS[0])[2];
         const current = isLegacy ? 'inbox' : page;
@@ -140,6 +146,8 @@ async function route() {
         // Each page draws its own columns and its own live indicator (the Pool page in its state bar, #574); the shell reserves none.
         stop = await screen.render({ view: stage, project, key: r.key, rest: r.rest, state, go, refreshState }) || null;
         // Task 644: a project added without a passing build and test shows its setup warning above the Pool page.
+        // Task 321: the project checklist stays above the first pages of a project until every item is done or skipped.
+        if (current === 'inbox' || current === 'tasks') { const checklist = await projectChecklist(r.key); if (checklist && mine === generation) stage.prepend(checklist); }
         if (current === 'pool') { const warning = await setupWarning(r.key); if (warning && mine === generation) stage.prepend(warning); }
       }
     } else if (r.name === 'new') {
@@ -186,12 +194,15 @@ function renderTabs(bar, r, current) {
     if (id === current) link.setAttribute('aria-current', 'page');
     bar.append(link);
     if (id === 'inbox') {
-      get(`/projects/${encodeURIComponent(r.key)}/inbox`).then(items => {
+      get(releaseUrl(r.key, `/projects/${encodeURIComponent(r.key)}/inbox`)).then(items => {
         link.querySelector('.count')?.remove();
         if (items.length) link.append(h('span', { class: 'count' }, String(items.length)));
       }).catch(() => { /* the badge is optional */ });
     }
   }
+  // Task 198: choosing a release only draws the page again; nothing is started or changed.
+  const picker = releaseSelect(r.key, () => { route(); });
+  if (picker) bar.append(picker);
 }
 
 addEventListener('hashchange', route);

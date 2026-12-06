@@ -22,7 +22,7 @@ public static class ToolPolicyEvaluator
     /// MCP tools (<c>mcp__*</c>) are also known; they are checked like any other tool.
     /// </summary>
     public static IReadOnlyList<string> KnownTools { get; } =
-        ["Read", "Grep", "Glob", "Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "WebFetch", "WebSearch", StructuredOutputTool];
+        ["Read", "Grep", "Glob", "Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "WebFetch", "WebSearch", "Skill", StructuredOutputTool];
 
     /// <summary>
     /// Shell text that could chain, redirect or substitute commands, expand variables or the home
@@ -87,6 +87,20 @@ public static class ToolPolicyEvaluator
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Decides a shell command line a person stored on a task (the goal check, D-071) by the same rules as the shell of an
+    /// agent: a project command exactly as configured, otherwise a command on the allowed list with arguments that pass
+    /// <see cref="ForbiddenArgumentPrefixes"/> and without chaining, redirection, substitution, variables or quotes.
+    /// </summary>
+    public static PolicyDecision EvaluateShellCommand(string command, IReadOnlyList<string> allowedCommands, IReadOnlyList<string> configuredCommands)
+    {
+        ArgumentNullException.ThrowIfNull(allowedCommands);
+        ArgumentNullException.ThrowIfNull(configuredCommands);
+        var input = JsonSerializer.SerializeToElement(new { command = command ?? string.Empty });
+        var policy = new ToolPolicy(Config.AgentRole.Implementer, Path.GetTempPath(), ["Bash"], [], [], allowedCommands, 1, string.Empty, configuredCommands);
+        return Evaluate(new ToolCall("Bash", input), policy, 1);
     }
 
     /// <summary>Decides one tool call. callNumber is 1 for the first call of the run.</summary>
@@ -221,7 +235,12 @@ public static class ToolPolicyEvaluator
             return PolicyDecision.Deny($"hard ceiling of {policy.MaxToolCalls} tool calls in one run reached (the run made too many calls in total). Give your final answer now.");
         }
 
-        if (!(policy.AllowedTools ?? []).Contains(tool, StringComparer.Ordinal))
+        // An entry "mcp__<server>" allows every tool of that MCP server (a scheduled prompt's picked servers).
+        var allowedTool = (policy.AllowedTools ?? []).Contains(tool, StringComparer.Ordinal)
+            || (policy.AllowedTools ?? []).Any(a => a.Length > "mcp__".Length && a.StartsWith("mcp__", StringComparison.Ordinal)
+                && a.IndexOf("__", "mcp__".Length, StringComparison.Ordinal) < 0
+                && tool.StartsWith(a + "__", StringComparison.Ordinal));
+        if (!allowedTool)
         {
             return PolicyDecision.Deny($"tool '{tool}' is not allowed for the {policy.Role} role");
         }
@@ -246,6 +265,7 @@ public static class ToolPolicyEvaluator
 
         // Every path argument, whatever the tool, must stay inside the worktree.
         var relativePaths = new Dictionary<string, string>(StringComparer.Ordinal);
+        var inExtraFolder = new HashSet<string>(StringComparer.Ordinal);
         if (hasObject)
         {
             foreach (var field in PathFields)
@@ -262,6 +282,24 @@ public static class ToolPolicyEvaluator
 
                 var raw = value.GetString()!;
                 var check = ResolveInsideWorktree(raw, policy.WorktreeRoot);
+                if (check.Error is not null && Path.IsPathRooted(raw))
+                {
+                    // A full path may lie in one of the extra folders of the run (a scheduled prompt's write folders).
+                    foreach (var extra in policy.ExtraFolders ?? [])
+                    {
+                        if (!string.IsNullOrWhiteSpace(extra) && Path.IsPathFullyQualified(extra))
+                        {
+                            var inside = ResolveInsideWorktree(raw, extra);
+                            if (inside.Error is null)
+                            {
+                                check = inside;
+                                inExtraFolder.Add(field);
+                                break;
+                            }
+                        }
+                    }
+                }
+
                 if (check.Error is not null)
                 {
                     return PolicyDecision.Deny($"{field} '{raw}': {check.Error}");
@@ -277,6 +315,11 @@ public static class ToolPolicyEvaluator
             if (!relativePaths.TryGetValue(field, out var relative) || relative.Length == 0)
             {
                 return PolicyDecision.Deny($"{tool} needs a '{field}' that names a file");
+            }
+
+            if (inExtraFolder.Contains(field))
+            {
+                return PolicyDecision.Allow($"{tool} on '{relative}' is inside an extra write folder");
             }
 
             if (GlobMatcher.IsMatch(relative, policy.ProtectedPaths ?? []))

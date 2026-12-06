@@ -35,9 +35,10 @@ runs, "Qualify · Answer the question", "Merge · Review the draft", "Done", "No
 
 ## The detail panel
 
-Tabs at the very top (Task, Pipeline, System diff when a diff page exists), "Open in a new tab" and × (the Pipeline
+Tabs at the very top (Task, Pipeline, System diff for a task with a run: the raw diff with a scope selector, and the explainer page below it when one exists), "Open in a new tab" and × (the Pipeline
 page closes the panel and goes back to the table). Then the big number, the title, Edit task and Triage again (left
-out on the Task tab, which has its own), and the meta line. The Pipeline tab, in order: the steps with their sub-steps,
+out on the Task tab, which has its own), and the meta line. The Task tab is the same content as on the Tasks page
+(`renderTaskTab`): for a group, the group view with its tasks. The panel shows at the top of its column (D-083). The Pipeline tab, in order: the steps with their sub-steps,
 Questions (answered ones on one line, the open one expanded on `--q-bg`), the background jobs and the run, Result and
 notes, Cost (step with its tokens, start, amount, total) and Log (one track per stage; times shown as clock times, the
 full time in the tooltip).

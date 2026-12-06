@@ -88,7 +88,11 @@ public static class PipelineRegistry
         [
             new("triage", "Triage", [new("triage", "Triage")]),
             new("spec", "Spec", [new("spec", "Spec")]),
-            new("implement", "Implement", [new("implement", "Implementer run", new Dictionary<string, string> { ["runs"] = "1" })]),
+            new("implement", "Implement",
+            [
+                new("implement", "Implementer run", new Dictionary<string, string> { ["runs"] = "1" }),
+                new("goal-check", "Goal check (only when the task has one)"),
+            ]),
             new("review", "Review", [new("review", "Review round", new Dictionary<string, string> { ["rounds"] = "2", ["reviewerDepth"] = "standard" })]),
             new("gate", "Gate", [new(GateStepId, "Gate: build and tests", GateDefaults("build,tests"))]),
             new("publish", "Publish", [new("publish", "Publish")]),
@@ -106,6 +110,7 @@ public static class PipelineRegistry
                 new("red-test", "Red test", new Dictionary<string, string> { ["expect"] = "fail" }),
                 new("fix", "Fix"),
                 new("green-test", "Green test", new Dictionary<string, string> { ["expect"] = "pass" }),
+                new("goal-check", "Goal check (only when the task has one)"),
             ]),
             new("review", "Review",
             [

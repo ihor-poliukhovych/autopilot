@@ -1,8 +1,9 @@
 namespace Autopilot.Web.Tests;
 
 /// <summary>
-/// Opening a task in a long list keeps the page where it is (D-045): the list is not rebuilt, the panel opens next to
-/// the view instead of at the top of its column, and the browser does not move the page when the panel changes height.
+/// Opening a task in a long list (D-083, was D-045): the list is not rebuilt, the panel shows at the top of its column and
+/// the page scrolls up to it when that top is above the screen, and the browser does not move the page when the panel
+/// changes height.
 /// </summary>
 public sealed class ScrollKeepTests
 {
@@ -30,13 +31,19 @@ public sealed class ScrollKeepTests
         """;
 
     [Fact]
-    public void The_panel_opens_level_with_the_view_and_never_above_its_column()
+    public void The_panel_shows_from_its_top_and_the_page_scrolls_up_only_when_that_top_is_above_the_screen()
     {
         var r = PipelineLiveStepsTests.RunNode(Setup + """
-            console.log(JSON.stringify([pm.panelOffset(1000, 5000), pm.panelOffset(1000, 0), pm.panelOffset(200, 300)]));
+            const moves = [];
+            globalThis.scrollBy = (x, y) => moves.push(y);
+            const at = top => ({ getBoundingClientRect: () => ({ top }) });
+            pm.revealPanel(at(-3000));
+            pm.revealPanel(at(120));
+            pm.revealPanel(at(0));
+            console.log(JSON.stringify(moves));
             """, Api);
         if (r is not { } v) return;
-        Assert.Equal([4016, 0, 116], v.EnumerateArray().Select(x => x.GetInt32()));
+        Assert.Equal([-3016], v.EnumerateArray().Select(x => x.GetInt32()));
     }
 
     [Fact]
@@ -95,6 +102,7 @@ public sealed class ScrollKeepTests
         var css = File.ReadAllText(WwwrootFiles.FullPath("app.css"));
         Assert.Matches(@"\.app-right\s*\{[^}]*overflow-anchor:\s*none", css);
         var tasks = File.ReadAllText(WwwrootFiles.FullPath("js/tasks.js"));
-        Assert.Contains("panelOffset(", tasks);
+        Assert.Contains("revealPanel(right)", tasks);
+        Assert.DoesNotContain("panelOffset", tasks + File.ReadAllText(WwwrootFiles.FullPath("js/pipeline.js")));
     }
 }

@@ -3,7 +3,7 @@ title: The new look, shared base (tokens, fonts, buttons, chips, header)
 kind: feature
 tags: [ui, design, tokens, css, components, header]
 status: current
-updated: 2026-11-29
+updated: 2026-12-05
 sources: [570, 344]
 roles: [implementer, reviewer]
 ---
@@ -39,6 +39,9 @@ the reference dashboard the owner likes. Use these classes and helpers; do not a
   mode switch (`.apm`, role=switch), the theme icons (`.theme-icons`, auto / light / dark with `aria-pressed`,
   stored in `localStorage` `autopilot-theme`) and Feedback (`feedback.js` replaces `#feedback-slot`). At phone width
   the controls take their own full-width row. There is no user name yet (the state API has none).
+- Tab icon (`favicon.svg`, D-089): the brand ring with a green dot inside, work that passed the gate. Two circles in
+  the token colours (`--blue` ring, `--surface` centre, `--green` dot), the dark values under `prefers-color-scheme: dark`
+  (an icon cannot follow the page's own theme switch). Change it together with `.brand-ring`.
 - Tabs: 600 weight, `8px 14px 10px`, 3px blue underline on the current one, 2px line under the row, red count badge.
 
 ## Buttons
@@ -87,7 +90,8 @@ on the left. `btn({ label, kind: 'secondary' | 'primary' | 'text' | 'danger', ic
 primary (`.bt.p`, one per view), secondary (`.bt`), toggle (`aria-pressed`, the label never changes), text (`.bt.g`),
 danger (`.bt.dz`, always asks to confirm), icon only (`.bt.i`, needs a tooltip and `aria-label`), disabled (45% opacity, the
 reason in `title`). `segmented({ items, onPick })` / `.bt-seg` with `.bt-seg-item` and a muted count in `.bt-c` is the
-segmented filter. Used on the Tasks and Pipeline toolbars and the bulk bar; other pages may follow.
+segmented filter. Used on the Tasks and Pipeline toolbars, the bulk bar, the Automations page (D-088) and the Knowledge page
+(D-092); other pages may follow.
 
 ## Step dots (task 646)
 
@@ -95,3 +99,9 @@ segmented filter. Used on the Tasks and Pipeline toolbars and the bulk bar; othe
 green done, blue ring running or waiting for its turn, amber waits (a person, a dependency, a usage limit), red failed,
 hollow not reached. Every dot's tooltip is "Step · state"; a parked or dependent task's reason is the tooltip of the strip.
 The step names come from the card's own dots (`PipelineSteps.Steps` on the server), never from a list in JS.
+
+## Confirm dialogs (`ask` in `dom.js`)
+
+The dialog opens with the focus on its confirm button (D-091), never on the first field of its body, so an optional
+field (Most tasks in the Run pool dialog) does not look required and Enter confirms with the defaults. A `danger`
+dialog opens on Cancel.

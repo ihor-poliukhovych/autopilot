@@ -39,14 +39,15 @@ export function ask({ title, body, confirm = 'Confirm', danger = false, cancel =
   return new Promise(resolve => {
     const done = value => { dialog.close(); resolve(value); };
     clear(dialog);
-    dialog.append(
-      h('h2', {}, title), h('div', { class: 'stack' }, body),
-      h('div', { class: 'row end' },
-        h('button', { type: 'button', onclick: () => done(false) }, cancel),
-        h('button', { type: 'button', class: danger ? 'danger' : 'primary', onclick: () => done(true) }, confirm)));
+    const no = h('button', { type: 'button', onclick: () => done(false) }, cancel);
+    const yes = h('button', { type: 'button', class: danger ? 'danger' : 'primary', onclick: () => done(true) }, confirm);
+    dialog.append(h('h2', {}, title), h('div', { class: 'stack' }, body), h('div', { class: 'row end' }, no, yes));
     dialog.addEventListener('cancel', () => resolve(false), { once: true });
     dialog.onkeydown = ev => trapTab(dialog, ev);
     dialog.showModal();
+    // The focus starts on the default button, not on the first field of the body (an optional field looked required).
+    // A danger dialog starts on Cancel, so Enter never deletes by accident.
+    (danger ? no : yes).focus();
   });
 }
 
@@ -151,7 +152,7 @@ export function liveIndicator({ every = 10, onRefresh } = {}) {
     timer = setInterval(() => (globalThis.document && document.hidden ? undefined : run().catch(() => {})), every * 1000);
     if (timer && typeof timer.unref === 'function') timer.unref();
   };
-  el.stop = () => { if (timer) clearInterval(timer); timer = null; if (mounted === el) { mounted = null; const slot = globalThis.document && document.getElementById(LIVE_SLOT); if (slot) { slot.replaceChildren(); slot.hidden = true; } } };
+  el.stop = () => { if (timer) clearInterval(timer); timer = null; if (mounted === el) { mounted = null; const slot = globalThis.document && document.getElementById(LIVE_SLOT); if (slot) { slot.replaceChildren();} } };
   return el;
 }
 
@@ -174,8 +175,8 @@ export function clearLive() {
   if (mounted && typeof mounted.stop === 'function') mounted.stop();
   mounted = null;
   if (!slot) return;
+  // The slot stays in the header with the width of the refresh icon, so the buttons after it do not move while a page loads.
   slot.replaceChildren();
-  slot.hidden = true;
 }
 
 export function statsStrip({ counts = [], onRefresh, every = 10000 } = {}) {

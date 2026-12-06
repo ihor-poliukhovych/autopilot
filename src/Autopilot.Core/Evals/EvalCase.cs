@@ -29,7 +29,9 @@ public sealed record EvalCase(
     string Description,
     EvalExpectation Expect,
     /// <summary>Full path of the case folder.</summary>
-    string Folder)
+    string Folder,
+    /// <summary>"tune" (the default) or "holdout".</summary>
+    string Split = EvalCaseLoader.TuneSplit)
 {
     public string HiddenFolder => Path.Combine(Folder, EvalCaseLoader.HiddenFolderName);
 }
@@ -48,6 +50,9 @@ public static class EvalCaseLoader
 
     /// <summary>Optional settings for the whole case set, for now only <c>{ "runs": 3 }</c>.</summary>
     public const string SetFileName = "evals.json";
+
+    public const string TuneSplit = "tune";
+    public const string HoldoutSplit = "holdout";
 
     public const int DefaultRuns = 3;
     public const int MaxRuns = 100;
@@ -147,6 +152,20 @@ public static class EvalCaseLoader
             }
 
             var description = GetString(root, "description") ?? string.Empty;
+            var split = TuneSplit;
+            if (TryGetProperty(root, "split", out var splitValue))
+            {
+                var text = splitValue.ValueKind == JsonValueKind.String ? splitValue.GetString() : splitValue.GetRawText();
+                if (text is TuneSplit or HoldoutSplit)
+                {
+                    split = text;
+                }
+                else
+                {
+                    problems.Add($"\"split\" is \"{text}\". Use \"{TuneSplit}\" (the default) or \"{HoldoutSplit}\".");
+                }
+            }
+
             var expect = ParseExpect(root, problems);
             if (expect is not null && expect.Outcomes.Contains(EvalOutcome.Published))
             {
@@ -159,7 +178,7 @@ public static class EvalCaseLoader
 
             var evalCase = expect is null || string.IsNullOrWhiteSpace(workItem)
                 ? null
-                : new EvalCase(id, workItem, description, expect, Path.GetFullPath(caseFolder));
+                : new EvalCase(id, workItem, description, expect, Path.GetFullPath(caseFolder), split);
             return (evalCase, problems);
         }
     }

@@ -94,7 +94,8 @@ public sealed class AzureDevOpsModule : IDisposable
         string baseBranch,
         string branchPrefix = "autopilot/",
         bool requireRepository = true,
-        AzureDevOpsModuleOptions? options = null)
+        AzureDevOpsModuleOptions? options = null,
+        string? projectRemote = null)
     {
         ArgumentNullException.ThrowIfNull(module);
         ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
@@ -102,9 +103,9 @@ public sealed class AzureDevOpsModule : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(branchPrefix);
         options ??= new AzureDevOpsModuleOptions();
 
-        var settings = AzureDevOpsSettings.FromModule(module, requireRepository);
+        var settings = AzureDevOpsSettings.FromModule(module, requireRepository, projectRemote);
         var http = options.Handler is null
-            ? new HttpClient()
+            ? new HttpClient(Autopilot.Core.Net.OutboundHostGuard.NoRedirectHandler(), disposeHandler: true)
             : new HttpClient(options.Handler, disposeHandler: false);
         IAzureDevOpsTokenProvider tokens = options.Tokens ?? settings.Auth switch
         {

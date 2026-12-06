@@ -77,7 +77,8 @@ public static class ClaudeRunFileWriter
             request.ConfiguredCommands is { Count: > 0 } configured ? configured : null,
             request.ReadableFiles is { Count: > 0 } readable ? readable : null,
             // Only a role that can change files has a stall check: for a role that reads, 40 reads in a row are its work.
-            request.RoleConfig.CanChangeFiles ? request.RoleConfig.StallCalls : 0);
+            request.RoleConfig.CanChangeFiles ? request.RoleConfig.StallCalls : 0,
+            request.ExtraFolders is { Count: > 0 } extra ? extra : null);
     }
 
     /// <summary>The hook command line: the configured command plus <c>--policy "&lt;file&gt;"</c>.</summary>

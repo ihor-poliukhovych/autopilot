@@ -9,9 +9,10 @@
         "type": "object",
         "properties": {
           "title": { "type": "string" },
-          "description": { "type": "string" }
+          "description": { "type": "string" },
+          "acceptanceTests": { "type": "array", "items": { "type": "string" } }
         },
-        "required": ["title", "description"],
+        "required": ["title", "description", "acceptanceTests"],
         "additionalProperties": false
       }
     }

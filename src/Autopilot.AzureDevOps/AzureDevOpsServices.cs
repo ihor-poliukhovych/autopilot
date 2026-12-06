@@ -144,6 +144,15 @@ public interface IAzureDevOpsPullRequests
 
     /// <summary>Replaces the description (and optionally the title). Nothing else about the pull request is changed.</summary>
     Task<DraftPullRequestResult> UpdateDescriptionAsync(int pullRequestId, string description, string? title, CancellationToken ct);
+
+    /// <summary>The pull request's status as Azure DevOps names it: active, completed or abandoned.</summary>
+    Task<string?> GetStatusAsync(int pullRequestId, CancellationToken ct);
+
+    /// <summary>
+    /// Posts one comment thread anchored to a file and line (<paramref name="side"/> is "new" or "old"). <paramref name="key"/> is the
+    /// idempotency key: a thread that already carries it is not posted again. Returns true when a thread was created.
+    /// </summary>
+    Task<bool> PostLineThreadAsync(int pullRequestId, string filePath, int line, string side, string text, string key, CancellationToken ct);
 }
 
 // ---------- Connection checks ----------

@@ -118,7 +118,7 @@ public static class PipelineLiveSteps
     private static string? StageOf(string role) => role switch
     {
         AgentRunRoles.Triage => "Qualify",
-        AgentRunRoles.RedTest or AgentRunRoles.Implementer or AgentRunRoles.Conflicts or AgentRunRoles.Reviewer or AgentRunRoles.Gate or AgentRunRoles.Publish => "Implement",
+        AgentRunRoles.Setup or AgentRunRoles.RedTest or AgentRunRoles.GoalCheck or AgentRunRoles.Implementer or AgentRunRoles.Conflicts or AgentRunRoles.Reviewer or AgentRunRoles.SecondOpinion or AgentRunRoles.Gate or AgentRunRoles.Publish => "Implement",
         AgentRunRoles.Merge => "Merge",
         _ => null,
     };
@@ -128,10 +128,13 @@ public static class PipelineLiveSteps
         var name = run.Role switch
         {
             AgentRunRoles.Triage => "Triage",
+            AgentRunRoles.Setup => "Setup",
             AgentRunRoles.RedTest => "Red Test",
             AgentRunRoles.Implementer => $"Implementer {run.Round ?? 1}",
             AgentRunRoles.Reviewer => $"Review {run.Round ?? 1}",
+            AgentRunRoles.SecondOpinion => "Second opinion",
             AgentRunRoles.Conflicts => "Conflicts",
+            AgentRunRoles.GoalCheck => $"Goal check {run.Round ?? 1}",
             AgentRunRoles.Gate => "Gate",
             AgentRunRoles.Publish => "Publish",
             AgentRunRoles.Merge => MergeIntoPoolBranch,
@@ -146,8 +149,45 @@ public static class PipelineLiveSteps
         // A skipped step (it has its reason in Error) did not run: it shows as off, not as a problem.
         var state = run.Running ? DotState.Current : run.Skipped ? Off : run.Succeeded == true ? DotState.Done
             : run.StoppedByUsageLimit ? DotState.Paused : DotState.Problem;
+        string? note = null, hint = null;
+        if (run.Role == AgentRunRoles.Gate && !run.Running)
+        {
+            (state, note, hint) = GateNote(run, state);
+        }
+
         return new PipelineSubStep(name, state, run.EndedAt is { } end ? Duration(end - run.StartedAt) : null, run.Running ? run.StartedAt : null,
-            run.EndedAt is { } ended ? Math.Max(0, (int)Math.Round((ended - run.StartedAt).TotalSeconds)) : null);
+            run.EndedAt is { } ended ? Math.Max(0, (int)Math.Round((ended - run.StartedAt).TotalSeconds)) : null, note, hint);
+    }
+
+    /// <summary>Task 653: a gate fixed in a fix round (done) or rejected after one (problem) says so on its pill.</summary>
+    private static (string State, string? Note, string? Hint) GateNote(AgentRunRecord run, string state)
+    {
+        var count = RoundCount(run.Details);
+        var rounds = count is null ? null : count == 1 ? "1 fix round" : $"{count} fix rounds";
+        var fixedRounds = count is null ? "a fix round" : rounds;
+        switch (run.Outcome)
+        {
+            case "fixed-after-review":
+                return (DotState.Done, "fixed after review" + (count is null ? "" : ", " + run.Details!.Trim()),
+                    $"the reviewer asked for changes; {fixedRounds} fixed them");
+            case "fixed-after-tests":
+                return (DotState.Done, "fixed after tests" + (count is null ? "" : ", " + run.Details!.Trim()),
+                    $"the build or the tests failed on a clean checkout; {fixedRounds} fixed them");
+            case "rejected-after-fix":
+                var first = run.Error?.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+                var head = $"rejected after {fixedRounds}";
+                return (DotState.Problem, count is null ? "rejected after a fix round" : head, head + "." + (first is null ? "" : " " + first));
+            default:
+                return (state, null, null);
+        }
+    }
+
+    /// <summary>The number a Details text such as "2 rounds" starts with, or null.</summary>
+    private static int? RoundCount(string? details)
+    {
+        var text = details?.TrimStart() ?? "";
+        var digits = new string(text.TakeWhile(char.IsAsciiDigit).ToArray());
+        return digits.Length > 0 && int.TryParse(digits, out var n) ? n : null;
     }
 
     /// <summary>The chip of a slot stage: its stage and name. Null stage for a stage word this page does not know.</summary>

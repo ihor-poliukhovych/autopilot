@@ -65,6 +65,17 @@ public interface IClaudeAccount
     ClaudeLoginStart StartLogin();
 }
 
+/// <summary>
+/// Puts a line comment on the pull request of a run as a thread. Only the tracker that has writeback code handles it (Azure DevOps);
+/// the command line project supplies it. <see cref="PostAsync"/> is safe to repeat for the same comment and throws when it fails.
+/// </summary>
+public interface ILineThreadMirror
+{
+    bool Handles(AutopilotConfig config);
+
+    Task PostAsync(AutopilotConfig config, string repositoryFolder, int pullRequestId, Autopilot.Core.Diff.LineComment comment, CancellationToken ct);
+}
+
 /// <summary>Builds the work item source of a project (the local tasks, the task files or a tracker).</summary>
 public interface IWorkItemSourceFactory
 {
