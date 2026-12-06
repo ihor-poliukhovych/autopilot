@@ -190,6 +190,33 @@ public sealed class PoolSelfCheck(
                 why.Add("dependencies");
             }
 
+            if (held.Any(d => d.Contains("decision window", StringComparison.OrdinalIgnoreCase) || d.Contains("decision limit", StringComparison.OrdinalIgnoreCase)))
+            {
+                why.Add("decision limit");
+            }
+
+            if (held.Any(d => d.Contains("machine busy", StringComparison.OrdinalIgnoreCase)))
+            {
+                why.Add("machine busy");
+            }
+
+            if (held.Any(d => d.Contains("slot(s) are busy", StringComparison.OrdinalIgnoreCase)))
+            {
+                why.Add("all slots busy");
+            }
+
+            if (held.Any(d => d.StartsWith("starts after", StringComparison.OrdinalIgnoreCase) || d.Contains("stopped", StringComparison.OrdinalIgnoreCase)))
+            {
+                why.Add("the run takes no new tasks");
+            }
+
+            // A queued task with no slot row at all has not been looked at by the run yet.
+            var rowIds = slots.Select(s => s.WorkItemId).ToHashSet(StringComparer.Ordinal);
+            if (waitingIds.Any(id => !rowIds.Contains(id)))
+            {
+                why.Add("not yet seen by the run");
+            }
+
             if (pause is not null)
             {
                 why.Insert(0, $"paused: {pause.Reason.TrimEnd('.')}");

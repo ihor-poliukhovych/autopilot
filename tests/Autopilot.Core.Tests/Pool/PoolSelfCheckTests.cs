@@ -148,6 +148,38 @@ public sealed class PoolSelfCheckTests : IDisposable
     }
 
     [Fact]
+    public void Idle_slots_with_a_held_task_name_the_known_reason_and_never_say_reason_not_known()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        _pool.Add("3");
+        _state.SetSlot("1", "running", null, _clock.GetUtcNow());
+        _state.SetSlot("2", "waiting", "waits for the pool master's decision window: its limit is reached", _clock.GetUtcNow());
+        _events.Append(Run, PoolRunEvent.TaskMerged, _clock.GetUtcNow(), "9");
+
+        var result = FirstCheck();
+
+        Assert.Contains("decision limit", result.Line, StringComparison.Ordinal);
+        Assert.Contains("not yet seen by the run", result.Line, StringComparison.Ordinal);
+        Assert.DoesNotContain("reason not known", result.Line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Idle_slots_with_a_machine_busy_task_name_it()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        _state.SetSlot("1", "running", null, _clock.GetUtcNow());
+        _state.SetSlot("2", "waiting", "machine busy: CPU is over 80%", _clock.GetUtcNow());
+        _events.Append(Run, PoolRunEvent.TaskMerged, _clock.GetUtcNow(), "9");
+
+        var result = FirstCheck();
+
+        Assert.Contains("machine busy", result.Line, StringComparison.Ordinal);
+        Assert.DoesNotContain("reason not known", result.Line, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void No_merge_for_an_hour_while_work_waits_is_a_warning_and_two_hours_a_problem()
     {
         _pool.Add("1");
