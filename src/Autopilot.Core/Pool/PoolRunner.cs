@@ -690,6 +690,7 @@ public sealed class PoolRunner(
                 finished.Remove(back);
                 infos.Remove(back);
                 parked.RemoveAll(p => p.WorkItemId == back);
+                needsHuman.RemoveAll(r => r.WorkItemId == back);
             }
 
             // Read the queue again: a task added, unparked or moved by a person takes effect at once, and a task
@@ -718,6 +719,7 @@ public sealed class PoolRunner(
                     finished.Remove(h);
                     infos.Remove(h);
                     parked.RemoveAll(p => p.WorkItemId == h);
+                    needsHuman.RemoveAll(r => r.WorkItemId == h);
                     lastWait.Remove(h);
                 }
             }
