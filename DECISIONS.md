@@ -1493,3 +1493,24 @@ the folder is read only after it is built and deleted when the host ends.
 Consequences: a test workspace writes no journal file, and the tasks page tests copy about 115 files once per host
 instead of per test. Other Web test classes still copy a few modules per test. A test that needs the real journal
 behaviour must turn the switch off in the `ProcessState` collection and restore it.
+
+## D-101 The task id can start the first line of the agent's commits and pull requests, as a separate style (accepted, 2026-12-06)
+
+Context: the agent's commits and pull request titles were `type(scope): subject` with the task id only in a
+`Refs: #<id>` footer, and the group pull request was `feat(pool): merge N tasks from <branch>`. In a list of
+commits or pull requests the task behind a line could not be seen without opening it. The owner asked for the id
+at the start, `#784 fix(gate): subject`, the form the owner's other projects use (`#{id} Short description`).
+
+Decision: a third `commitStyle`, `id-conventional`, writes `#<id> ` and then the conventional header in every
+commit the pipeline makes (round 1, review rounds, the mockup, the failing tests, unfinished work) and in the
+draft pull request title; the whole first line still fits in 72 characters. The `Refs:` footer is left out in
+this style, since it would repeat the first line. The final pull request of an integration branch starts with the
+group's id when the branch is a group's (`...-group-767`), else with the task's id when one task was merged. An id
+that is not a task id (the knowledge base branch's `kb/updates`) gets no prefix. Commits pass
+`--cleanup=whitespace`, so a `commit.cleanup=strip` setting does not drop a first line that starts with `#`. This
+repository's commit-msg hook and pull request title check accept an optional `#<digits> ` before the type.
+Rejected: changing the `conventional` style, because the usual commitlint hooks of other projects reject a subject
+that does not start with the type; the default stays `conventional`.
+
+Consequences: a project switches by setting `"commitStyle": "id-conventional"`. The ids are local Autopilot ids,
+not GitHub issue numbers, so on GitHub a `#784` in a title may link to an unrelated issue or pull request.

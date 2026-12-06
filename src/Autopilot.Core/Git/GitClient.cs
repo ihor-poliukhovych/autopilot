@@ -630,7 +630,8 @@ public sealed class GitClient
                 "-c", "user.name=" + Identity.Name,
                 "-c", "user.email=" + Identity.Email,
                 "-c", "commit.gpgsign=false",
-                "commit", "--quiet", "--no-edit", .. extra, "-m", message,
+                // A first line may start with "#784" (the id-conventional style): a commit.cleanup=strip setting would drop it as a comment.
+                "commit", "--quiet", "--no-edit", "--cleanup=whitespace", .. extra, "-m", message,
             ],
             ct,
             new Dictionary<string, string?>

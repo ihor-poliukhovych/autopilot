@@ -370,6 +370,70 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.Contains("`autopilot/8`", many.Body, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task With_the_id_conventional_style_the_final_pr_title_starts_with_the_task_id()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var service = Service(repo, Config(c => c with { CommitStyle = CommitStyles.IdConventional, Pool = c.Pool with { Integration = new IntegrationConfig { Branch = "integration/night" } } }));
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default);
+        var pattern = new System.Text.RegularExpressions.Regex(PrTitlePattern());
+
+        await TaskBranchAsync(repo, "autopilot/7", "src/seven.cs", "class Seven {}\n");
+        await service.MergeAsync("7", "autopilot/7", default);
+        Assert.Equal("#7 feat(pool): merge task 7 from integration/night", service.FinalPrText().Title);
+        Assert.Matches(pattern, service.FinalPrText().Title);
+
+        await TaskBranchAsync(repo, "autopilot/8", "src/eight.cs", "class Eight {}\n");
+        await service.MergeAsync("8", "autopilot/8", default);
+        Assert.Equal("feat(pool): merge 2 tasks from integration/night", service.FinalPrText().Title);
+    }
+
+    [Fact]
+    public async Task With_the_id_conventional_style_a_group_branch_puts_the_group_id_first()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var service = Service(repo, Config(c => c with { CommitStyle = CommitStyles.IdConventional }));
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default, "integration/20261205-group-767");
+
+        await TaskBranchAsync(repo, "autopilot/7", "src/seven.cs", "class Seven {}\n");
+        await service.MergeAsync("7", "autopilot/7", default);
+        await TaskBranchAsync(repo, "autopilot/8", "src/eight.cs", "class Eight {}\n");
+        await service.MergeAsync("8", "autopilot/8", default);
+
+        var title = service.FinalPrText().Title;
+        Assert.Equal("#767 feat(pool): merge 2 tasks from integration/20261205-group-767", title);
+        Assert.Matches(new System.Text.RegularExpressions.Regex(PrTitlePattern()), title);
+    }
+
+    [Fact]
+    public async Task With_the_conventional_style_a_group_branch_title_has_no_id()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var service = Service(repo, Config());
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default, "integration/20261205-group-767");
+
+        await TaskBranchAsync(repo, "autopilot/7", "src/seven.cs", "class Seven {}\n");
+        await service.MergeAsync("7", "autopilot/7", default);
+
+        Assert.Equal("feat(pool): merge task 7 from integration/20261205-group-767", service.FinalPrText().Title);
+    }
+
+    /// <summary>The pattern of the repository's pull request title check, read from <c>.github/workflows/pr-title.yml</c>.</summary>
+    private static string PrTitlePattern()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var file = Path.Combine(dir.FullName, ".github", "workflows", "pr-title.yml");
+            if (File.Exists(file))
+            {
+                var line = File.ReadAllLines(file).Select(l => l.Trim()).First(l => l.StartsWith("pattern='", StringComparison.Ordinal));
+                return line["pattern='".Length..^1];
+            }
+        }
+
+        throw new FileNotFoundException("The repository's .github/workflows/pr-title.yml was not found above the test folder.");
+    }
+
     // ---------- command line ----------
 
     private async Task<TestRepo> AddProjectAsync()

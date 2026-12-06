@@ -309,9 +309,9 @@ public sealed class IntegrationService(
     public (string Title, string Body) FinalPrText(IReadOnlyList<string>? changedPaths = null)
     {
         var info = Info();
-        var title = info.Merges.Count == 1
+        var title = FinalPrIdPrefix(info) + (info.Merges.Count == 1
             ? $"feat(pool): merge task {info.Merges[0].WorkItemId} from {info.Branch}"
-            : $"feat(pool): merge {info.Merges.Count} tasks from {info.Branch}";
+            : $"feat(pool): merge {info.Merges.Count} tasks from {info.Branch}");
         var body = new StringBuilder()
             .AppendLine("## What and why")
             .AppendLine()
@@ -333,6 +333,27 @@ public sealed class IntegrationService(
         }
 
         return (title, body.ToString());
+    }
+
+    /// <summary>
+    /// In the <c>id-conventional</c> commit style, the id that starts the final PR title: the group's id when the branch
+    /// was made for one task group (<c>...-group-767</c>), else the task's id when only one was merged; otherwise empty.
+    /// </summary>
+    private string FinalPrIdPrefix(IntegrationInfo info)
+    {
+        const string GroupMark = "-group-";
+        var branch = info.Branch ?? string.Empty;
+        var mark = branch.LastIndexOf(GroupMark, StringComparison.Ordinal);
+        if (mark >= 0)
+        {
+            var group = branch[(mark + GroupMark.Length)..];
+            if (group.Length > 0 && group.All(char.IsAsciiDigit))
+            {
+                return CommitMessages.IdPrefix(config.CommitStyle, group);
+            }
+        }
+
+        return info.Merges.Count == 1 ? CommitMessages.IdPrefix(config.CommitStyle, info.Merges[0].WorkItemId) : string.Empty;
     }
 
     /// <summary>The files the final PR changes against the base branch, or null when git cannot say (the tier is then left out).</summary>

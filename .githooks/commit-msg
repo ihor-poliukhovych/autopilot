@@ -3,9 +3,9 @@
 msg_file="$1"
 first=$(head -n 1 "$msg_file")
 case "$first" in Merge*|Revert*|fixup!*|squash!*) exit 0 ;; esac
-pattern='^(feat|fix|docs|refactor|test|perf|build|ci|chore)(\([a-z0-9-]+\))?!?: [a-z0-9].{0,71}$'
+pattern='^(#[0-9]+ )?(feat|fix|docs|refactor|test|perf|build|ci|chore)(\([a-z0-9-]+\))?!?: [a-z0-9].{0,71}$'
 if ! printf '%s' "$first" | grep -Eq "$pattern"; then
-  echo "commit-msg: first line must look like 'type(scope): subject' (see CONTRIBUTING.md)." >&2
+  echo "commit-msg: first line must look like 'type(scope): subject' or '#123 type(scope): subject' (see CONTRIBUTING.md)." >&2
   echo "  got: $first" >&2
   exit 1
 fi
