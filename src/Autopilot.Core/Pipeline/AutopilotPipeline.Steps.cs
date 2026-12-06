@@ -479,6 +479,7 @@ public sealed partial class AutopilotPipeline
 
             // The reviewer reads the whole change once, after the last slice.
             var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth).ConfigureAwait(false);
+            await RecordRoundAsync(run, reviewRound, review, ct).ConfigureAwait(false);
             for (var done = 1; done < rounds && review is { Verdict: ReviewVerdict.RequestChanges }; done++)
             {
                 p.Write($"{id}: reviewer asked for changes, implementer round {reviewRound + 1}");
@@ -506,6 +507,7 @@ public sealed partial class AutopilotPipeline
                 reviewRound++;
                 await p.MarkImplementedAsync(run.Branch, run.RunFolder, run.SelfReview, reviewRound, ct).ConfigureAwait(false);
                 review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth).ConfigureAwait(false);
+                await RecordRoundAsync(run, reviewRound, review, ct).ConfigureAwait(false);
             }
 
             run.Review = review;
@@ -518,6 +520,23 @@ public sealed partial class AutopilotPipeline
             // Advice only: it runs after the review, changes neither the verdict nor the files, and its failure never fails the run.
             await p.RunSecondOpinionAsync(run, ct).ConfigureAwait(false);
             return null;
+        }
+    }
+
+    /// <summary>Appends the finished review round to review-rounds.json. A history that cannot be written is logged and never fails the run.</summary>
+    private static async Task RecordRoundAsync(StepRun run, int round, ReviewResult? review, CancellationToken ct)
+    {
+        if (review is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await Autopilot.Core.Review.ReviewRoundHistory.AppendAsync(run.RunFolder, round, review, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
         }
     }
 
@@ -700,6 +719,7 @@ public sealed partial class AutopilotPipeline
                 var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, run.ReviewRound, ct, run.ReviewerDepth).ConfigureAwait(false);
                 run.Review = review;
                 run.ReviewerFailed = review is null;
+                await RecordRoundAsync(run, run.ReviewRound, review, ct).ConfigureAwait(false);
                 if (review is not null)
                 {
                     await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { Review = review, SelfReview = run.SelfReview }, ct).ConfigureAwait(false);
